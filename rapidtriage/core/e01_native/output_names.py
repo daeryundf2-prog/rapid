@@ -116,6 +116,7 @@ class _OutputNames:
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
         self.report: list[dict[str, object]] = []
+        self.uninitialized: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
         self.deleted_dir = _OutputEntry(self, self.root, DELETED_SWEEP_DIR, None, DELETED_SWEEP_DIR, None)
         if reserve_deleted_dir:
@@ -152,18 +153,32 @@ class _OutputNames:
                     "output_path": None if path is None else path.relative_to(root).as_posix(),
                     "source_name": entry.source_name,
                     "source_path": entry.source_path,
-                    **(
-                        {"mft_segment": entry.segment, "mft_sequence": entry.sequence}
-                        if self.tag == "mft"
-                        else {"fat_entry": entry.segment}
-                    ),
+                    **self._identity(entry),
                 }
             )
+
+    def _identity(self, entry: _OutputEntry) -> dict[str, object]:
+        if self.tag == "mft":
+            return {"mft_segment": entry.segment, "mft_sequence": entry.sequence}
+        return {"fat_entry": entry.segment}
 
     def unresolved(self, entry: _OutputEntry) -> None:
         """``entry`` (a file) was not written: no name was left for it or for its directory."""
         self.stats["name_collisions_unresolved"] = self.stats.get("name_collisions_unresolved", 0) + 1
         self._record(entry, "file", "unresolved", None)
+
+    def uninitialized_tail(self, entry: _OutputEntry, size: int, valid_data_length: int) -> None:
+        """``entry`` (a file) was written with zeros behind its valid data length."""
+        if len(self.uninitialized) < OUTPUT_NAME_COLLISION_REPORT_LIMIT:
+            self.uninitialized.append(
+                {
+                    "source_name": entry.source_name,
+                    "source_path": entry.source_path,
+                    **self._identity(entry),
+                    "size": size,
+                    "valid_data_length": valid_data_length,
+                }
+            )
 
     def directory(self, entry: _OutputEntry) -> Path | None:
         """``entry``'s output directory, created with its parents; None when no name is left."""

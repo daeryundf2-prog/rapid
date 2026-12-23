@@ -8,14 +8,18 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from ..doc_text.decoding import decode_text_bytes
 from ..doc_text.inflate import (
     MAX_DECOMPRESSED_STREAM_BYTES,
-    TextTooLarge,
+    ZIP_MEMBER_ERRORS,
     _inflate,
     read_zip_member,
 )
+from ..doc_text.pdf_syntax import _pdf_literal_bytes, _pdf_loose_literals
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 
+# WHY: Word splits one word over runs (w:r) in the document format, so only these elements separate evidence text.
+_DOCX_SPACES = {"p": "\n", "br": "\n", "cr": "\n", "tab": "\t"}
 PDF_INFLATED_TOTAL_BYTES = 4 * MAX_DECOMPRESSED_STREAM_BYTES
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".csv", ".tsv", ".xml"}
 
@@ -24,7 +28,7 @@ def extract_text_for_rule_matching(path: Path) -> list[str]:
     suffix = path.suffix.lower()
     if suffix in TEXT_EXTS:
         try:
-            return [path.read_text(encoding="utf-8", errors="ignore")]
+            return [decode_text_bytes(path.read_bytes())]
         except (FileNotFoundError, PermissionError, OSError):
             return []
     if suffix == ".docx":
@@ -38,7 +42,7 @@ def _extract_docx_text(path: Path) -> str:
     try:
         with zipfile.ZipFile(path) as archive:
             xml_data = read_zip_member(archive, "word/document.xml")
-    except (FileNotFoundError, PermissionError, OSError, zipfile.BadZipFile, KeyError, TextTooLarge):
+    except ZIP_MEMBER_ERRORS:
         return ""
     try:
         root = safe_xml_fromstring(xml_data)
@@ -46,9 +50,12 @@ def _extract_docx_text(path: Path) -> str:
         return ""
     texts = []
     for node in root.iter():
-        if node.tag.endswith("}t") and node.text:
-            texts.append(node.text)
-    return " ".join(texts)
+        name = str(node.tag).rpartition("}")[2]
+        if name == "t":
+            texts.append(node.text or "")
+        elif name in _DOCX_SPACES:
+            texts.append(_DOCX_SPACES[name])
+    return "".join(texts).strip()
 
 
 def _extract_pdf_text(path: Path) -> str:
@@ -76,16 +83,8 @@ def _extract_pdf_text(path: Path) -> str:
 
 def _extract_pdf_literal_strings(blob: bytes) -> list[str]:
     found = []
-    for raw in re.findall(rb"\((.*?)(?<!\\)\)", blob, re.DOTALL):
-        text = (
-            raw.replace(b"\\n", b"\n")
-            .replace(b"\\r", b"\r")
-            .replace(b"\\t", b"\t")
-            .replace(b"\\(", b"(")
-            .replace(b"\\)", b")")
-            .replace(b"\\\\", b"\\")
-        )
-        cleaned = text.decode("latin-1", errors="ignore").strip()
+    for literal in _pdf_loose_literals(blob):
+        cleaned = _pdf_literal_bytes(literal).decode("latin-1", errors="ignore").strip()
         if cleaned:
             found.append(cleaned)
     return found

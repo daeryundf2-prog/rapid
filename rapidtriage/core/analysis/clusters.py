@@ -36,7 +36,8 @@ def build_result_clusters(
     for (family, value), indices in sorted(buckets.items(), key=lambda item: (-len(item[1]), item[0])):
         if len(indices) < 2 and family not in {"source", "keyword"}:
             continue
-        sample_matches = [matches[index] for index in indices[:MAX_CLUSTER_REPRESENTATIVES]]
+        members = [matches[index] for index in indices]
+        sample_matches = members[:MAX_CLUSTER_REPRESENTATIVES]
         clusters.append(
             {
                 "cluster_id": stable_id("cluster", family, value),
@@ -46,16 +47,16 @@ def build_result_clusters(
                 "match_count": len(indices),
                 "match_indices": indices[:MAX_CLUSTER_REPRESENTATIVES],
                 "truncated_match_indices": len(indices) > MAX_CLUSTER_REPRESENTATIVES,
-                "sources": sorted({str(item.get("source") or "unknown") for item in sample_matches}),
+                "sources": sorted({str(item.get("source") or "unknown") for item in members}),
                 "keywords": sorted(
                     {
                         str(keyword)
-                        for item in sample_matches
+                        for item in members
                         for keyword in item.get("matched_keywords", [])
                     }
                 ),
                 "representative_titles": [str(item.get("title") or item.get("path") or "") for item in sample_matches[:5]],
-                "top_paths": most_common_paths(sample_matches),
+                "top_paths": most_common_paths(members),
                 "review_hint": cluster_review_hint(family, value, len(indices)),
             }
         )

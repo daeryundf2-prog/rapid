@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
+from ..._shared import file_hashes, mapping_field
 from ..common import build_forensic_review, isoformat_from_timestamp
 from ..ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
 from ..ese_native import EseDatabase
@@ -44,12 +44,16 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
         "errors": [],
     }
     try:
+        file_size = path.stat().st_size
         with path.open("rb") as handle:
-            blob = handle.read(min(path.stat().st_size, max_bytes))
+            blob = handle.read(min(file_size, max_bytes))
     except OSError as exc:
         profile["errors"] = [f"read-error:{exc}"]
         return profile
     profile["native_ese_decode_attempted"] = True
+    profile["file_size"] = file_size
+    profile["read_bytes"] = len(blob)
+    profile["read_truncated"] = file_size > len(blob)
     try:
         database = EseDatabase(blob)
     except (IndexError, struct.error, ValueError) as exc:
@@ -61,12 +65,19 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     profile["catalog_record_failure_count"] = len(catalog_failures)
     profile["catalog_anomaly_count"] = len(database.catalog_anomalies)
     profile["catalog_incomplete_tables"] = [table.name for table in database.tables if table.catalog_incomplete]
+    profile["catalog_unreadable_pages"] = sorted({number for number, _reason in database.page_failures})
+    profile["table_count"] = len(database.tables)
     if not database.tables:
         return profile
     # A lost, out-of-order or orphaned catalog record may hide or misplace a
     # table or a column: the catalog is then listed (tables marked) but never
     # reported as decoded.
-    incomplete = catalog_failures or database.catalog_anomalies or profile["catalog_incomplete_tables"]
+    incomplete = (
+        catalog_failures
+        or database.catalog_anomalies
+        or profile["catalog_incomplete_tables"]
+        or profile["catalog_unreadable_pages"]
+    )
     profile["catalog_status"] = "incomplete" if incomplete else "complete"
     profile["catalog_decoded"] = profile["catalog_status"] == "complete"
     profile["tables"] = [
@@ -78,6 +89,29 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
         for table in database.tables[:64]
     ]
     return profile
+
+
+def state_decoded_rows(details: dict[str, object]) -> None:
+    """The item rows of a ``Windows.edb`` were decoded: replace what its inventory record said before they were read."""
+    decoded = dict.fromkeys(
+        ("row_level_decoding_available", "timestamps_decoded_from_native_rows", "deleted_state_decoded_from_native_rows"), True
+    )
+    checks = {**mapping_field(details, "validation_checks"), **decoded}
+    matrix = search_index_validation_matrix(checks)
+    details.update(
+        validation_checks=checks,
+        search_index_validation_matrix=matrix,
+        search_index_report_grade_assessment=search_index_report_grade_assessment(
+            matrix, validation_required=True, extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS
+        ),
+        native_validation={
+            **mapping_field(details, "native_validation"),
+            **decoded,
+            "bounded_string_scan_only": False,
+            "path_url_content_candidates_only": False,
+            "row_candidate_decode_status": "item-rows-decoded",
+        },
+    )
 
 
 def build_edb_inventory_record(path: Path) -> ArtifactRecord:
@@ -103,7 +137,8 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         "ese_page_map_built": bool(page_map.get("page_map_available")),
         "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
         "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
-        "row_level_decoding_available": bool(native_catalog.get("catalog_decoded")),
+        # WHY: evidence claim: a decoded catalog lists tables, not rows; ``state_decoded_rows`` follows the reading of the rows.
+        "row_level_decoding_available": False,
         "timestamps_decoded_from_native_rows": False,
         "deleted_state_decoded_from_native_rows": False,
         "requires_windows_search_parser": True,
@@ -171,7 +206,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "page_map_method": page_map.get("method_id", "ese-page-map-string-correlation-v1"),
                 "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
                 "bounded_string_scan_only": True,
-                "ese_catalog_decoded": False,
+                "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
                 "row_level_decoding_available": False,
                 "row_candidate_decode_status": "correlated-native-string-candidates-only",
                 "path_url_content_candidates_only": True,

@@ -38,11 +38,19 @@ fn utf16_units(blob: &[u8]) -> impl Iterator<Item = u16> + '_ {
         .map(|pair| u16::from_le_bytes(*pair))
 }
 
-/// Python `blob.decode("utf-16le", errors="ignore")`.
-pub fn utf16_ignore(blob: &[u8]) -> String {
-    char::decode_utf16(utf16_units(blob))
-        .filter_map(Result::ok)
-        .collect()
+/// Python `blob.decode("utf-16le", errors="replace")`: U+FFFD for an unpaired surrogate or a last odd byte.
+pub fn utf16_replace(blob: &[u8]) -> String {
+    let mut text: String = char::decode_utf16(utf16_units(blob))
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    // Python takes a last odd byte after a high surrogate as one broken pair.
+    let after_high_surrogate = utf16_units(blob)
+        .last()
+        .is_some_and(|unit| (0xD800..0xDC00).contains(&unit));
+    if !blob.len().is_multiple_of(2) && !after_high_surrogate {
+        text.push(char::REPLACEMENT_CHARACTER);
+    }
+    text
 }
 
 /// Python `blob.decode("utf-16le")` (strict); `None` where Python raises.
@@ -98,9 +106,10 @@ mod tests {
     #[test]
     fn utf16_decoders_match_python_error_modes() {
         let lone_surrogate = [0x41, 0x00, 0x00, 0xD8, 0x42, 0x00];
-        assert_eq!(utf16_ignore(&lone_surrogate), "AB");
+        assert_eq!(utf16_replace(&lone_surrogate), "A\u{fffd}B");
         assert_eq!(utf16_strict(&lone_surrogate), None);
-        assert_eq!(utf16_ignore(&[0x41, 0x00, 0x42]), "A");
+        assert_eq!(utf16_replace(&[0x41, 0x00, 0x42]), "A\u{fffd}");
+        assert_eq!(utf16_replace(&[0x41, 0x00, 0x00, 0xD8, 0x42]), "A\u{fffd}");
         assert_eq!(utf16_strict(&[0x41, 0x00, 0x42]), None);
         assert_eq!(utf16_strict(&[0x41, 0x00]).as_deref(), Some("A"));
     }

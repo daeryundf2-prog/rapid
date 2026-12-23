@@ -78,7 +78,7 @@ def load_json_document(path: Path, label: str) -> tuple[JsonValue | None, Manife
             message=f"{label} JSON parse error: {exc.msg}",
             validator="json",
         )
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return None, ManifestValidationError(
             path="$",
             message=f"{label} file could not be read: {exc}",

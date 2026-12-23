@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from .field_aliases import REGISTRY_FIELD_ALIASES
 from .field_diff import (
     build_field_index,
-    common_record_keys,
+    common_record_pairs,
     diff_common_fields,
     field_indexes,
 )
@@ -77,18 +77,17 @@ def compare_registry_fields(
     reference_dataset: Mapping[str, object],
 ) -> dict[str, object]:
     rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, "registry_field_index")
-    common_key_variants, common_keys = common_record_keys(rapid_index, reference_index, ("cell_offset", "key_path"))
+    common_key_variants, pairs = common_record_pairs(rapid_index, reference_index, ("value_name",))
     return {
         "mode": "registry-key-value-deleted-cell-field-diff",
         "rapid_indexed_registry_count": len(rapid_index),
         "reference_indexed_registry_count": len(reference_index),
-        "common_registry_count": len(common_keys),
+        "common_registry_count": len(pairs),
         "common_registry_key_variant_count": len(common_key_variants),
         **diff_common_fields(
-            rapid_index,
-            reference_index,
-            common_keys,
+            pairs,
             key_name="registry_key",
             row_limit=MAX_REGISTRY_FIELD_DIFF_ROWS,
+            index_truncated=rapid_index.truncated or reference_index.truncated,
         ),
     }

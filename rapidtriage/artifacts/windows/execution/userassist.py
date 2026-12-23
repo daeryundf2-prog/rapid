@@ -25,7 +25,7 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import looks_like_executable_path
+from .values import looks_like_executable_path, without_userassist_event
 
 
 def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dict[str, object]]:
@@ -36,7 +36,8 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
         if decoded_name.upper() in USERASSIST_METADATA_NAMES:
             continue
         try:
-            data = bytes.fromhex(value)
+            # WHY: A literal left as "hex:..." has damaged octets; its program is still evidence, without counters.
+            data = b"" if value.lower().startswith("hex:") else bytes.fromhex(value)
         except ValueError:
             continue
         display_name, folder_guid = resolve_userassist_known_folder(decoded_name)
@@ -81,7 +82,7 @@ def build_userassist_schema_entry_record(
     source_key: str = "",
 ) -> ArtifactRecord:
     display_path = str(row.get("display_path") or "")
-    executable_path = display_path if looks_like_executable_path(display_path) else ""
+    executable_path = without_userassist_event(display_path) if looks_like_executable_path(display_path) else ""
     timestamp = str(row.get("timestamp") or "")
     count_key = source_key or f"NTUSER\\Explorer\\UserAssist\\{row.get('guid', '')}\\Count"
     validation_checks = {

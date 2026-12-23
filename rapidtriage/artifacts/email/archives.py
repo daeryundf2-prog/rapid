@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import lzma
 import zipfile
-import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -16,11 +14,13 @@ from ...core.archive_entry import (
     open_zip_archive,
     refusal_reason,
 )
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.memory_file import MemoryFile
 from ...core.models import ArtifactRecord
 from ...core.pst.mailbox import MAILBOX_SUFFIXES
 from ...core.pst.msg import MSG_SUFFIXES
-from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
+from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
+from ...core.zip_names import zip_entry_name
 from .._coverage import failed_source_record
 from ..email_pst import collect_outlook_container, msg_records
 from .constants import PROVIDER_NAME
@@ -28,8 +28,6 @@ from .sources import emlx_message_rows, mbox_rows, message_rows
 
 ZIP_MAIL_SUFFIXES = {".eml", ".emlx", ".mbox"} | MSG_SUFFIXES | MAILBOX_SUFFIXES
 _READ_CHUNK = 1024 * 1024
-# WHY: a damaged member's stream raises its codec's zlib.error, LZMAError or OSError, not BadZipFile (ZIP APPNOTE 4.4.5).
-MEMBER_READ_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError, ValueError, OSError)
 
 
 def collect_zip_mail(path: Path, *, in_cloud_export: Callable[[Path], bool] = lambda _path: False) -> Iterator[ArtifactRecord]:
@@ -146,7 +144,7 @@ def _member_rows(
             else:
                 yield from message_rows(held, hashes, 0, data, source_format="eml", extra_details=member)
             return
-    except MEMBER_READ_ERRORS as exc:
+    except ZIP_MEMBER_ERRORS as exc:
         reason = f"{type(exc).__name__}: {exc}"
     yield _unread_row(
         path,

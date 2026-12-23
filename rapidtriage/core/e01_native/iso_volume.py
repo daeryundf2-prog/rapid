@@ -79,11 +79,12 @@ class IsoVolume(DiscVolume):
             if data[0] == 2 and data[88:91] in JOLIET_ESCAPES:
                 joliet, chosen = True, data
         extent, size = struct.unpack_from("<I4xI", chosen, 158)
-        head = self._try_read(extent * SECTOR, 34)
+        start = extent + chosen[157]  # WHY: ISO 9660 puts an extended attribute record before the content
+        head = self._try_read(start * SECTOR, 34)
         # WHY: ISO 9660 extents count from the start of the disc, so only a session of this disc finds its root there.
         if not isinstance(head, bytes) or head[0] < 34 or head[32:34] != b"\x01\0" or struct.unpack_from("<I", head, 2)[0] != extent:
             return None
-        root = DiscNode("", True, size, extent, 0, ATTR_DIRECTORY, extents=((extent, size),))
+        root = DiscNode("", True, size, start, 0, ATTR_DIRECTORY, extents=((start, size),))
         return _text(chosen[40:72], joliet), root, joliet
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
@@ -96,6 +97,7 @@ class IsoVolume(DiscVolume):
         data = b"".join(self._content(folder))
         position = 0
         parts: tuple[Extent, ...] = ()
+        opened = b""
         while position < len(data):
             length = data[position]
             if not length:
@@ -104,12 +106,15 @@ class IsoVolume(DiscVolume):
             record = data[position : position + length]
             if length < 34 or len(record) < length or 33 + record[32] > length:
                 yield FatEntryError(INVALID_ENTRY)
-                return
+                position = (position // SECTOR + 1) * SECTOR
+                parts = ()
+                continue
             name = record[33 : 33 + record[32]]
             extent, size = struct.unpack_from("<I4xI", record, 2)
             flags = record[25]
             if name not in (b"\0", b"\x01"):
-                parts = (*parts, (extent + record[1], size))
+                parts = (*(parts if name == opened else ()), (extent + record[1], size))
+                opened = name
                 if not flags & _MORE_EXTENTS:
                     yield self._node(record, _name(name, self._joliet), parts, folder.first_cluster * SECTOR + position)
                     parts = ()

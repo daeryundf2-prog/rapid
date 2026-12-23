@@ -17,9 +17,9 @@ from ..failures import (
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..run.plan import settled_run_plan, unfinished_tasks
+from ..run_summary_file import confine_imported_output_dir
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
-    confine_imported_output_dir,
     declared_import_dir,
     default_run_output_dir,
     imported_summary_path,

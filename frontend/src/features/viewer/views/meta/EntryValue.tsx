@@ -67,7 +67,7 @@ export function TimeValue({
   label: string;
   kind?: string;
   filetime?: unknown;
-  /** WHY: a timestamp whose source zone is undetermined is shown as written, never shifted. */
+  /** WHY: evidence time zone label: a wall clock of undetermined zone is shown as written. */
   sourceZone?: string | null;
   runId: string;
 }) {

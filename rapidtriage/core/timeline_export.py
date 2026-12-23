@@ -51,6 +51,11 @@ def build_unified_timeline_export(
     the result goes to ``assumed_utc``/``assumed_timezone`` and decides the
     range, and the source ``timestamp`` stays as written.
     """
+    if limit < 0:
+        raise TimelineExportError("limit must be 0 (every event) or a positive number of events")
+    for name, bound in (("start", start), ("end", end)):
+        if bound and event_utc_ticks({"timestamp": bound}) is None:
+            raise TimelineExportError(f"{name} is not an ISO 8601 time: {bound!r}")
     summary = load_run_summary(run_output)
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
     timeline_path = Path(str(outputs.get("timeline") or ""))
@@ -101,6 +106,7 @@ def build_unified_timeline_export(
     # Integer UTC 100 ns ticks decide order (string order of ISO text with
     # different fraction lengths/offsets is not time order).
     events.sort(key=_range_sort_key)
+    matched_count = len(events)
     if limit:
         events = events[:limit]
     for event in (*events, *undetermined):
@@ -114,6 +120,9 @@ def build_unified_timeline_export(
         "filters": filters,
         "summary": {
             "event_count": len(events),
+            "matched_event_count": matched_count,
+            "omitted_by_limit_count": matched_count - len(events),
+            "unreadable_event_count": sum(1 for event in raw_events if not isinstance(event, Mapping)),
             "source_counts": count_by(events, "source"),
             "event_type_counts": count_by(events, "event_type"),
             "earliest_event_at": _range_endpoint(events),
@@ -156,7 +165,7 @@ def normalize_event(
     normalized: dict[str, object] = {
         "event_id": event_id,
         "timestamp": timestamp,
-        "timestamp_kind": timestamp_kind(event_type),
+        "timestamp_kind": timestamp_kind(event_type, str(event.get("timestamp_kind") or "")),
         "source_timestamp_kind": str(event.get("timestamp_kind") or ""),
         "timezone": timezone or None,
         "zone_status": zone_status,
@@ -193,8 +202,16 @@ def stable_event_id(timestamp: str, source: str, event_type: str, path: str, sum
     return f"evt-{digest[:16]}"
 
 
-def timestamp_kind(event_type: str) -> str:
-    lowered = event_type.lower()
+def timestamp_kind(event_type: str, source_kind: str = "") -> str:
+    """Coarse class of an event time: from the event's own kind, or from the event type when it has none."""
+    # WHY: an event type starts with its artifact type, so "artifact-execution-pca-last-written" would read as a run timestamp.
+    lowered = (source_kind or event_type).lower()
+    if "eventlog" in event_type.lower() and source_kind in ("", "event"):
+        return "event-created"
+    if lowered == "run" or lowered.startswith(("run-", "last-run")):
+        return "executed"
+    if "mft-modified" in lowered or "mft-changed" in lowered:
+        return "changed"
     if "visited" in lowered:
         return "visited"
     if "download" in lowered:
@@ -207,8 +224,6 @@ def timestamp_kind(event_type: str) -> str:
         return "accessed"
     if "review" in lowered:
         return "reviewed"
-    if "eventlog" in lowered:
-        return "event-created"
     if "execut" in lowered or "prefetch" in lowered:
         return "executed"
     return "observed"
@@ -314,7 +329,8 @@ def _assumed_utc_candidates(timestamp: str, zone: dt.tzinfo) -> list[int] | None
     Each candidate round-trips: converted back into ``zone`` it is the same wall
     clock. One candidate on an ordinary day, none in a daylight-saving gap (the
     wall clock never existed) and two in a repeated hour, earlier first.
-    ``None`` when the timestamp is not a wall clock.
+    ``None`` when the timestamp is not a wall clock, or when its UTC instant is
+    outside years 1-9999.
     """
     wall = event_timestamp_utc_ticks(timestamp)
     if wall[0] is None or wall[1] != "iso-no-offset-assumed-utc":
@@ -326,8 +342,11 @@ def _assumed_utc_candidates(timestamp: str, zone: dt.tzinfo) -> list[int] | None
         offset = local.replace(tzinfo=zone, fold=fold).utcoffset()
         if offset is None:
             continue
-        instant = local - offset
-        back = instant.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        try:
+            instant = local - offset
+            back = instant.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        except OverflowError:
+            return None
         if back == local:
             candidates.add(wall[0] - int(offset.total_seconds()) * FILETIME_TICKS_PER_SECOND)
     return sorted(candidates)

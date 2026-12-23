@@ -51,7 +51,11 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
     root = next((entry for entry in entries if entry["type"] == 5), entries[0])
     mini_fat_data = read_cfb_chain(data, fat, mini_fat_start, sector_size, MAX_OLE_STREAM_BYTES)
     mini_fat = [read_u32(mini_fat_data, offset) for offset in range(0, len(mini_fat_data), 4)]
-    mini_stream = read_cfb_chain(data, fat, int(root["start_sector"]), sector_size, MAX_OLE_STREAM_BYTES)
+    # WHY: Without a declared mini stream (specification: MS-CFB 2.2, 2.6.2) a short stream can only be in regular sectors.
+    has_mini_stream = read_u32(data, 0x40) != 0 or any(
+        start not in (CFB_FREESECT, CFB_ENDOFCHAIN) for start in (mini_fat_start, int(root["start_sector"]))
+    )
+    mini_stream = read_cfb_chain(data, fat, int(root["start_sector"]), sector_size, len(data))
 
     streams: list[dict[str, object]] = []
     for entry_index, path_parts in walk_cfb_directory(entries, int(root.get("child_id", CFB_ENDOFCHAIN)), ()):
@@ -59,15 +63,19 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
         if entry["type"] != 2:
             continue
         size = int(entry["size"])
-        if size < mini_cutoff_size and mini_stream and mini_fat:
+        if sector_size == 512:
+            # WHY: Format rule of MS-CFB 2.6.1: older version 3 writers left the high 32 bits of the size uninitialized.
+            size &= 0xFFFFFFFF
+        # WHY: Format rule of MS-CFB 2.6.3: below the cutoff the start sector counts mini sectors; the regular sector
+        # of that number belongs to another stream.
+        in_mini_stream = has_mini_stream and size < mini_cutoff_size
+        if in_mini_stream:
             stream_data = read_cfb_mini_chain(mini_stream, mini_fat, int(entry["start_sector"]), mini_sector_size, size)
-            if not stream_data and int(entry["start_sector"]) < len(fat):
-                stream_data = read_cfb_chain(data, fat, int(entry["start_sector"]), sector_size, min(size, MAX_OLE_STREAM_BYTES))[:size]
         else:
             stream_cap = MAX_DESTLIST_STREAM_BYTES if str(entry["name"]).lower() == "destlist" else MAX_OLE_STREAM_BYTES
             stream_data = read_cfb_chain(data, fat, int(entry["start_sector"]), sector_size, min(size, stream_cap))[:size]
-        if len(stream_data) == size:
-            digest_hex, hashed_bytes = sha256_bytes(stream_data), size
+        if in_mini_stream or len(stream_data) == size:
+            digest_hex, hashed_bytes = sha256_bytes(stream_data), len(stream_data)
         else:
             # Parsing keeps at most MAX_OLE_STREAM_BYTES; the stream hash covers
             # every byte of the sector chain, not the parsed prefix.
@@ -164,7 +172,7 @@ def read_cfb_mini_chain(
         chunks.append(chunk)
         collected += len(chunk)
         sector_id = mini_fat[sector_id]
-        if collected >= size:
+        if collected >= size or len(chunk) < mini_sector_size:
             break
     return b"".join(chunks)[:size]
 

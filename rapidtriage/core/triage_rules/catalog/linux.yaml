@@ -29,7 +29,7 @@ families:
     semantic: path
     label: 원본 경로
     format: path
-  - key: source_index
+  - key: source_offset
     label: 이력 줄 번호
     format: number
   - key: risk_flags
@@ -48,7 +48,7 @@ families:
   - linux-auth-log-event
   core_columns:
   - key: timestamp_hint
-    label: 로그 시각(연도 없음)
+    label: 로그 시각(원문)
     format: mono
     width: 140
   - key: event_type
@@ -57,6 +57,7 @@ families:
       ssh-accepted: SSH 로그인 성공
       ssh-failed: SSH 로그인 실패
       sudo-command: sudo 명령
+      sudo-denied: sudo 거부(실행 안 됨)
       user-added: 사용자 추가
       cron-command: cron 명령
   - key: user
@@ -77,6 +78,21 @@ families:
     label: 기록 프로세스
     format: mono
   aux_columns:
+  - key: timestamp
+    label: 로그 시각(시간대가 적힌 로그만)
+    format: time
+    ts_kind: event
+  - key: years_before_last_line
+    label: 로그 끝까지 남은 해 바뀜 횟수
+    format: number
+  - key: run_as
+    label: sudo 대상 계정
+    format: mono
+  - key: denied_reason
+    label: sudo 거부 사유
+  - key: repeat_count
+    label: 반복 횟수
+    format: number
   - key: message
     label: 로그 원문
   - key: pid
@@ -86,7 +102,7 @@ families:
     semantic: path
     label: 로그 파일
     format: path
-  - key: source_index
+  - key: source_offset
     label: 로그 줄 번호
     format: number
   - key: risk_flags
@@ -118,6 +134,10 @@ families:
     semantic: path
     label: 실행 파일
     format: path
+  - key: command_line
+    label: 명령줄 (EXECVE·PROCTITLE)
+    format: mono
+    width: 320
   - key: name
     label: 대상 경로
     format: path
@@ -139,6 +159,12 @@ families:
   - key: cwd
     label: 작업 디렉터리
     format: path
+  - key: acct
+    label: 대상 계정 (acct)
+    format: mono
+  - key: addr
+    label: 원격 주소 (addr)
+    format: mono
   - key: ses
     label: 세션 ID
     format: mono
@@ -150,7 +176,7 @@ families:
   - key: source_path
     label: 로그 파일
     format: path
-  - key: source_index
+  - key: source_offset
     label: 로그 줄 번호
     format: number
   - key: risk_flags
@@ -184,7 +210,7 @@ families:
     label: 원본 경로
     format: path
   aux_columns:
-  - key: source_index
+  - key: source_offset
     label: 파일 줄 번호
     format: number
   - key: risk_flags
@@ -259,14 +285,20 @@ families:
     label: 원문(키 값 가림)
     width: 360
   aux_columns:
+  - key: fingerprint_sha256
+    label: 공개키 지문 (SHA256)
+    format: mono
   - key: key_sha256
     semantic: hash
     label: 공개키 SHA-256
     format: mono
+  - key: marker
+    label: known_hosts 표시(@revoked 등)
+    format: mono
   - key: source_path
     label: 원본 경로
     format: path
-  - key: source_index
+  - key: source_offset
     label: 파일 줄 번호
     format: number
   - key: risk_flags
@@ -317,8 +349,8 @@ families:
     semantic: path
     label: 원본 경로
     format: path
-  - key: source_index
-    label: 원본 줄 번호
+  - key: source_offset
+    label: 로그 줄 번호
     format: number
   rules: []
 # artifacts/linux.py:522-545 (collect_container_artifacts) + parse_docker_container_config
@@ -396,7 +428,7 @@ families:
   - key: source_path
     label: 원본 경로
     format: path
-  - key: source_index
+  - key: source_offset
     label: passwd 줄 번호
     format: number
   - key: risk_flags

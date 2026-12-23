@@ -343,7 +343,8 @@ class PstItem(StoredItem):
 
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
 _LINE_ENDS = re.compile(r"<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", re.IGNORECASE)
-_TAGS = re.compile(r"<[^>]*>")
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+_TAGS = re.compile(r"<(?=[A-Za-z/!?])[^>]*>")
 
 
 def html_text(content: str) -> str:

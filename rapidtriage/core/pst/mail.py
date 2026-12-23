@@ -12,7 +12,7 @@ from email.parser import HeaderParser
 from email.utils import format_datetime
 
 from ..filetime import filetime_to_datetime
-from ..mail_decoding import MAIL_POLICY, parse_mail_date, raw_mail_date
+from ..mail_decoding import MAIL_POLICY, parse_mail_date
 from . import items as props
 from .errors import PstError
 from .items import Attachment, StoredItem
@@ -56,7 +56,7 @@ class MailHeaders:
 
     @property
     def date(self) -> dt.datetime | None:
-        return self.submitted or self.delivered or parse_mail_date(raw_mail_date(self.parsed))
+        return self.submitted or self.delivered or parse_mail_date(header_text(self.parsed, "Date"))
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:

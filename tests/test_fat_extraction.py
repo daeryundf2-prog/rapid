@@ -340,6 +340,8 @@ class ExfatTests(ExtractionCase):
             },
         )
         self.assertEqual((result["volume_name"], result["serial"], result["stats"]["errors"]), ("블랙박스", 0x5678CDEF, 0))
+        tails = [(row["source_path"], row["size"], row["valid_data_length"]) for row in result["uninitialized_tails"]]
+        self.assertEqual((tails, result["stats"]["uninitialized_tail_files"]), ([("tail.bin", 6000, 1000)], 1))
         moment = STAMP + dt.timedelta(milliseconds=500)
         self.assertEqual((self.tree / "tail.bin").stat().st_mtime, moment.replace(tzinfo=KST).timestamp())
         west = dt.timezone(-dt.timedelta(minutes=210))
@@ -505,6 +507,21 @@ class ImageRouteTests(ExtractionCase):
         self.assertEqual(payload["recovered_root_manifest"]["engine"], "raw+rapid-fat(python)")
         stages = {stage["id"]: stage["status"] for stage in payload["raw_split_workflow_manifest"]["stages"]}
         self.assertEqual((stages["dependency-preflight"], stages["filesystem-extraction"]), ("complete", "complete"))
+
+    def test_bytes_after_a_missing_split_part_are_not_read_as_those_before_it(self) -> None:
+        volume = FatBuilder(16, 5000)
+        lost = content(9 * 512, 4)
+        volume.add(volume.root, "kept.bin", b"k" * 600)
+        volume.add(volume.root, "lost.bin", lost)
+        volume.add(volume.root, "later.bin", content(40 * 512, 5))
+        image = volume.image()
+        start = image.index(lost)
+        for number, part in ((1, image[:start]), (3, image[start + len(lost) :])):
+            (self.base / f"card.{number:03d}").write_bytes(part)
+        result = extract_raw_image_to_directory(self.base / "card.001", self.base / "stage", tool_resolver=no_tools)
+        self.assertEqual([path.name for path in result.extract_dir.iterdir()], ["kept.bin"])
+        self.assertTrue(any("벗어난 항목 2개" in warning for warning in result.warnings))
+        self.assertTrue(result.split_part_warnings)
 
     def test_logical_drives_of_an_extended_partition_can_be_extracted(self) -> None:
         volumes = []

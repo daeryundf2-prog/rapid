@@ -256,13 +256,13 @@ class TimelineDedupeTests(unittest.TestCase):
         self.assertEqual(disclosures["indicators"]["cap_policy"], cap_policy)
         self.assertEqual(disclosures["documents"]["size_caps"], size_caps)
         truncation = disclosures["input_row_truncation"]
-        self.assertEqual((truncation["payload_truncated_rows"], truncation["preview_truncated_rows"], truncation["level"]), (5, 7, "warning"))
+        self.assertEqual((truncation["payload_truncated_rows"], truncation["preview_truncated_rows"], truncation["level"]), (3, 3, "warning"))
         self.assertEqual(set(truncation["by_step"]), {"artifacts-eventlog", "artifacts-browser"})
         self.assertIn("timeline_excluded", disclosures)  # existing keys kept
         section = build_disclosure_section(disclosures)
         self.assertIn("지표 상한: 상한 없음", section)
         self.assertIn("문서 크기 상한: 크기 상한 초과 2건", section)
-        self.assertIn("행 단위 절단: 원문 일부만 보존 5건", section)
+        self.assertIn("행 단위 절단: 원문 일부만 보존 3건", section)
         empty = build_run_disclosures(
             files_payload={}, docs_payload={}, timeline_payload={}, indicators_payload={}, artifact_payloads={}, steps=[{"name": "docs"}],
         )

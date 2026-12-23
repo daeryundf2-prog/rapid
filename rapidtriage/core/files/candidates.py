@@ -449,7 +449,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
     content, path_state = str(row["content"]), str(row["path_state"])
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
     valid = row.get("valid_size")
-    damaged = not written or valid is not None or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
+    damaged = not written or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
     candidate.recovery = build_recovery_record(
         CANDIDATE_KIND_PARTIAL_CORRUPT
         if damaged
@@ -465,7 +465,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
         limitations=[
             "삭제된 파일입니다. "
             + (notes[content].format_map(row) if written else "내용은 추출하지 못했고 이름, 크기, 시각만 있습니다."),
-            f"파일에 실제로 기록된 것은 앞 {valid:,}바이트뿐입니다. 그 뒤는 그 자리에 남아 있던 다른 내용이며 이 파일의 것이 아닙니다."
+            f"파일에 실제로 기록된 것은 앞 {valid:,}바이트뿐입니다. 그 뒤는 Windows에서처럼 0으로 채웠고, 그 자리에 남아 있던 다른 내용은 넣지 않았습니다."
             if written and isinstance(valid, int)
             else "",
             _DELETED_PATH_NOTES.get(path_state, ""),

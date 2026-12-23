@@ -90,8 +90,9 @@ def list_roots() -> list[str]:
 
 def _is_evidence_candidate(path: Path) -> bool:
     suffix = path.suffix.lower()
-    # WHY: every segment of a split EWF set (.E02 .. .E99, .Ex02 ..) is evidence like its .E01.
-    return suffix in EVIDENCE_FILE_SUFFIXES or ewf_segment_number(path) is not None
+    # WHY: every segment of a split EWF set (.E02 .. .E99, .Ex02 ..) is evidence like its .E01. The names after
+    # .E99 (.EAA ..) also fit .EXE and .TXT, so a name alone does not make them evidence.
+    return suffix in EVIDENCE_FILE_SUFFIXES or (ewf_segment_number(path) or 100) < 100
 
 
 def browse_directory(

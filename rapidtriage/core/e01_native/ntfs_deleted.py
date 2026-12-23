@@ -271,12 +271,12 @@ class _DeletedFiles:
             return {"size": 0, "content": CONTENT_UNKNOWN}
         size = parts[0].data_size()
         facts: dict[str, object] = {"size": size}
-        # WHY: NTFS returns zeros past the valid data length; the extraction engines copy the clusters' bytes there.
-        valid = int.from_bytes(parts[0].raw[0x38:0x40], "little")
+        # WHY: NTFS returns zeros past the valid data length and so do the extraction engines: clusters there hold none of the file.
+        valid = min(parts[0].valid_data_length(), size)
         if valid < size:
             facts["valid_size"] = valid
         unknown: dict[str, object] = {**facts, "content": CONTENT_UNKNOWN}
-        needed = -(-size // self._volume._cluster_size)
+        needed = -(-valid // self._volume._cluster_size)
         vcn = total = used = 0
         try:
             for part in parts:
@@ -403,7 +403,7 @@ def deleted_file_notes(facts: dict[str, object]) -> list[str]:
     if number("not-written-whole"):
         text += (
             f" {number('not-written-whole'):,}개는 정해 둔 크기만큼 내용이 기록되지 않은 파일이라 "
-            "뒷부분이 그 자리에 남아 있던 다른 내용입니다."
+            "뒷부분은 Windows에서처럼 0으로 채웠습니다."
         )
     broken = number(f"path-{PATH_PARENT_GONE}") + number(f"path-{PATH_PARENT_REUSED}")
     if broken:

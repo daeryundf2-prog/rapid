@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
 import json
-import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
 
-from .._shared import mapping_field, normalize_key, optional_text
+from .._json_prefix import json_until_break
+from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
 from .._text_encoding import (
     codec_and_errors,
     decode_export_text,
@@ -26,19 +25,23 @@ _normalized_key = lru_cache(maxsize=4096)(normalize_key)
 
 
 def parse_json_export(data: bytes) -> tuple[object | None, str, str]:
-    """``(payload, encoding, error)`` of an exported JSON document; the payload is ``None`` on an error."""
+    """``(payload, encoding, error)`` of an exported JSON document.
+
+    With an ``error`` the payload is what stands before the break (see :func:`json_until_break`): only
+    ``whole_cloud_records`` of it may become rows.
+    """
     text, encoding = decode_export_text(data)
-    try:
-        return json.loads(text), encoding, ""
-    except (ValueError, RecursionError) as exc:
-        return None, encoding, str(exc)
+    errors: list[str] = []
+    payload = json_until_break(text, errors)
+    return payload, encoding, "; ".join(errors)
 
 
 def load_json(path: Path) -> object | None:
     try:
-        return parse_json_export(path.read_bytes())[0]
+        payload, _encoding, error = parse_json_export(path.read_bytes())
     except OSError:
         return None
+    return None if error else payload
 
 
 class CsvExportRows:
@@ -71,8 +74,16 @@ class CsvExportRows:
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    for row in csv.DictReader(iter(lambda: text.readline(CSV_LINE_MAX_CHARS), "")):
-        yield {str(key): value for key, value in row.items() if key is not None}
+    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY):
+        yield {str(key): value for key, value in row.items()}
+
+
+def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
+    for line in iter(lambda: text.readline(CSV_LINE_MAX_CHARS), ""):
+        # WHY: csv ends a record where its input item ends, so a cut line would become rows that the evidence does not hold.
+        if len(line) == CSV_LINE_MAX_CHARS and not line.endswith(("\r", "\n")):
+            raise csv.Error(f"line longer than {CSV_LINE_MAX_CHARS:,} characters")
+        yield line
 
 
 def first_csv_row(path: Path) -> Mapping[str, object] | None:
@@ -159,43 +170,11 @@ def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
     return ""
 
 
-def zip_datetime_iso(info: zipfile.ZipInfo) -> str:
-    """ZIP DOS times are writer-local wall-clock time: emit naive ISO only.
-
-    Callers publish ``*_timezone: "local-unknown"`` next to the value; the
-    value is never presented as UTC.
-    """
-
-    try:
-        return dt.datetime(*info.date_time).isoformat()
-    except (TypeError, ValueError):
-        return ""
-
-
 def e7_to_decimal(value: object) -> float | None:
     try:
         return round(float(value) / 10_000_000, 7)
     except (TypeError, ValueError):
         return None
-
-
-def normalize_timestamp(value: object) -> str:
-    text = optional_text(value)
-    if not text:
-        return ""
-    if text.isdigit():
-        try:
-            timestamp = int(text)
-            if timestamp > 10_000_000_000:
-                timestamp = timestamp // 1000
-            return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
-        except (OverflowError, OSError, ValueError):
-            # WHY: an out-of-range epoch timestamp keeps its evidence row, verbatim, and the rest of the export.
-            return text
-    try:
-        return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
-    except ValueError:
-        return text
 
 
 def normalize_products(value: object) -> list[str]:

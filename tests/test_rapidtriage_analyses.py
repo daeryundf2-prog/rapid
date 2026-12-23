@@ -51,7 +51,7 @@ from rapidtriage.core.search_index.build import build_search_index
 from tests import carving_r3_fixtures, ntfs_r3_fixtures
 
 TOKEN = "analyses-test-token"
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF\x00" + b"\x11" * 64 + b"\xff\xd9"
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x11" * 9 + b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00" + b"\x11" * 45 + b"\xff\xd9"
 
 
 def filetime(value: str) -> int:
@@ -1144,7 +1144,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(summary["logfile_transaction_count"], 4)
         self.assertEqual(summary["logfile_record_page_count"], 3)
         self.assertEqual(summary["logfile_corrupt_page_count"], 1)
-        self.assertEqual(summary["source_counts"], {"mft": 5, "timestamp-mismatch": 1, "logfile-transaction": 4})
+        self.assertEqual(summary["source_counts"], {"mft": 5, "timestamp-mismatch": 1, "timestamp-mismatch-system": 0, "logfile-transaction": 4})
         analysis_id = str(state["analysis_id"])
 
         mismatch = self.rows(analysis_id, source="timestamp-mismatch")
@@ -1154,10 +1154,9 @@ class AnalysisApiTests(unittest.TestCase):
         details = row["details"]
         self.assertEqual(details["entry_number"], 67)
         self.assertEqual(details["path"], "\\Users\\stomped.exe")
-        self.assertEqual(details["related_rules"], ["ntfs.si_before_fn", "ntfs.zero_subsecond"])
+        self.assertEqual(details["related_rules"], ["ntfs.zero_subsecond"])
         self.assertTrue(details["si_created_at"].startswith("2019-01-01"))
         self.assertTrue(details["fn_created_at"].startswith("2024-02-01"))
-        # The cross-link: the MFT row it points at is the same entry (where ntfs.si_before_fn fires).
         mft_row = self.client.get(
             f"/api/runs/{self.run_id}/analyses/{analysis_id}/rows", params={"limit": 1, "offset": details["mft_row_index"]}
         ).json()["rows"][0]
@@ -1181,10 +1180,9 @@ class AnalysisApiTests(unittest.TestCase):
         ntfs_node = next(node for node in analyses_node["children"] if node["id"] == "analysis:ntfs-meta")
         self.assertEqual(ntfs_node["latest_completed"]["source_counts"]["timestamp-mismatch"], 1)
 
-        # 특이사항: ntfs.si_before_fn fires on the MFT row the mismatch row points at.
         flags = self.wait(str(self.submit("triage-flags", {"include_analyses": True})["analysis_id"]))
         self.assertEqual(flags["status"], "completed", flags)
-        flagged = self.rows(analysis_id, flag="ntfs.si_before_fn")
+        flagged = self.rows(analysis_id, flag="ntfs.zero_subsecond")
         self.assertEqual([r["record_index"] for r in flagged["rows"]], [details["mft_row_index"]])
 
     def test_ntfs_meta_timestamp_mismatch_in_use_filter(self) -> None:
@@ -1200,7 +1198,13 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(summary["timestamp_mismatch_in_use_count"], 1)
         self.assertEqual(summary["timestamp_mismatch_deleted_count"], 1)
         self.assertEqual(
-            summary["source_in_use_counts"], {"timestamp-mismatch:in-use": 1, "timestamp-mismatch:deleted": 1}
+            summary["source_in_use_counts"],
+            {
+                "timestamp-mismatch:in-use": 1,
+                "timestamp-mismatch:deleted": 1,
+                "timestamp-mismatch-system:in-use": 0,
+                "timestamp-mismatch-system:deleted": 0,
+            },
         )
         analysis_id = str(state["analysis_id"])
 
@@ -1226,9 +1230,61 @@ class AnalysisApiTests(unittest.TestCase):
         analyses_node = next(node for node in tree["nodes"] if node["id"] == "analyses")
         ntfs_node = next(node for node in analyses_node["children"] if node["id"] == "analysis:ntfs-meta")
         self.assertEqual(
-            ntfs_node["latest_completed"]["source_in_use_counts"],
-            {"timestamp-mismatch:in-use": 1, "timestamp-mismatch:deleted": 1},
+            ntfs_node["latest_completed"]["source_in_use_counts"], summary["source_in_use_counts"]
         )
+
+    def test_ntfs_meta_os_folder_mismatches_have_their_own_source(self) -> None:
+        si = ("2019-01-01T00:00:00Z", "2019-01-01T00:00:00Z", "2024-02-01T00:00:00.5Z", "2024-02-01T00:00:00.5Z")
+        fn = ("2024-02-01T00:00:00.25Z",) * 4
+        wiped = ("1601-01-01T00:00:00.001Z",) * 4
+
+        def file(name: str, parent: int, times=si, **extra) -> bytes:
+            return ntfs_r3_fixtures.mft_record_times(name=name, parent=parent, si=times, fn=fn, **extra)
+
+        state = self.run_ntfs(
+            mft=synthetic_mft(
+                {
+                    67: mft_record(name="Windows", parent=5, in_use=True, directory=True, created="2024-01-01T00:00:00Z"),
+                    68: file("live.dll", 67),
+                    69: file("gone.dll", 67, in_use=False),
+                    70: file("wiped.dll", 67, wiped),
+                    71: file("user.exe", 64),
+                }
+            )
+        )
+        self.assertEqual(state["status"], "completed", state)
+        summary = state["summary"]
+        self.assertEqual(summary["source_counts"]["timestamp-mismatch"], 2)
+        self.assertEqual(summary["source_counts"]["timestamp-mismatch-system"], 2)
+        self.assertEqual(
+            summary["source_in_use_counts"],
+            {
+                "timestamp-mismatch:in-use": 2,
+                "timestamp-mismatch:deleted": 0,
+                "timestamp-mismatch-system:in-use": 1,
+                "timestamp-mismatch-system:deleted": 1,
+            },
+        )
+        self.assertEqual(summary["timestamp_mismatch_total_count"], 4)
+        self.assertEqual(summary["timestamp_mismatch_reason_counts"]["wiped_time"], 1)
+        self.assertNotIn("wiped_time", summary["timestamp_mismatch_system_reason_counts"])
+        self.assertEqual(summary["source_row_ranges"]["timestamp-mismatch-system"], summary["source_row_ranges"]["mft"])
+        analysis_id = str(state["analysis_id"])
+
+        def entries(**params) -> list[int]:
+            return [row["details"]["entry_number"] for row in self.rows(analysis_id, **params)["rows"]]
+
+        self.assertEqual(entries(source="timestamp-mismatch"), [70, 71])
+        self.assertEqual(entries(source="timestamp-mismatch-system"), [68, 69])
+        self.assertEqual(entries(source="timestamp-mismatch-system", in_use="false"), [69])
+
+    def test_ntfs_meta_counts_of_a_summary_without_the_system_source(self) -> None:
+        from rapidtriage.api.app.analysis_kinds import _ntfs_source_in_use_counts
+        from rapidtriage.api.app.analysis_kinds.ntfs_meta import _ntfs_source_counts
+
+        old = {"mft_record_count": 9, "timestamp_mismatch_count": 3, "timestamp_mismatch_in_use_count": 2, "timestamp_mismatch_deleted_count": 1}
+        self.assertEqual(dict(_ntfs_source_counts(old)), {"mft": 9, "timestamp-mismatch": 3})
+        self.assertEqual(_ntfs_source_in_use_counts(old), {"timestamp-mismatch:in-use": 2, "timestamp-mismatch:deleted": 1})
 
     def test_ntfs_meta_source_filter_pages_from_recorded_row_ranges(self) -> None:
         """R3 review C2/C13/C15: ``source=`` reads only that source's rows (recorded ranges), the

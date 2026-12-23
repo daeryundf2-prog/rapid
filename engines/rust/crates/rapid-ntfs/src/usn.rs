@@ -1,4 +1,4 @@
-use crate::bytes::{int_from_u128, u16_at, u32_at, u64_at, utf16_ignore, utf16_strict};
+use crate::bytes::{int_from_u128, u16_at, u32_at, u64_at, utf16_replace, utf16_strict};
 use crate::dict;
 use crate::filetime::filetime_to_iso;
 use crate::flags::{
@@ -97,7 +97,16 @@ fn decode_reference(value: u128, size: usize) -> Value {
             "sequence_number" => (value >> 48) & 0xFFFF,
         }
     } else {
-        dict! { "format" => "file-id-128", "hex" => format!("{value:032x}") }
+        let mut decoded = vec![
+            ("format", Value::from("file-id-128")),
+            ("hex", Value::from(format!("{value:032x}"))),
+        ];
+        // On NTFS a FILE_ID_128 is the 64-bit file reference with zeros above it.
+        if let Ok(reference) = u64::try_from(value) {
+            decoded.push(("record_number", (reference & 0x0000_FFFF_FFFF_FFFF).into()));
+            decoded.push(("sequence_number", (reference >> 48).into()));
+        }
+        Value::Dict(decoded)
     }
 }
 
@@ -106,6 +115,9 @@ struct Parsed {
     next_cursor: usize,
     record_length: usize,
     timestamp: String,
+    has_warnings: bool,
+    /// The length is not a multiple of 8 or the v4 extents do not fit.
+    has_layout_warnings: bool,
 }
 
 fn parse_usn_v4_record(record: &[u8], offset: usize) -> Option<Parsed> {
@@ -234,7 +246,19 @@ fn parse_usn_v4_record(record: &[u8], offset: usize) -> Option<Parsed> {
         next_cursor: end,
         record_length: length,
         timestamp: String::new(),
+        has_warnings: !warnings.is_empty(),
+        has_layout_warnings: !length.is_multiple_of(8)
+            || extent_size < 16
+            || table + expected_bytes > length,
     })
+}
+
+/// Whether a USN record can end at `offset`: page padding, the header of another record or the end of the data.
+fn usn_boundary_at(blob: &[u8], offset: usize) -> bool {
+    let length = u32_at(blob, offset);
+    length == 0
+        || ((60..=65536).contains(&length)
+            && (offset + 6 > blob.len() || (2..=4).contains(&u16_at(blob, offset + 4))))
 }
 
 /// `parse_usn_record_at` of filesystem.py.
@@ -269,7 +293,7 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
     let name_blob = &record[name_offset..name_offset + name_length];
     let (file_name, decode_status) = match utf16_strict(name_blob) {
         Some(name) => (name, "valid"),
-        None => (utf16_ignore(name_blob), "invalid-utf16"),
+        None => (utf16_replace(name_blob), "invalid-utf16"),
     };
     let mut warnings: Vec<&str> = Vec::new();
     if !length.is_multiple_of(8) {
@@ -365,6 +389,8 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
         next_cursor: end,
         record_length: length,
         timestamp,
+        has_warnings: !warnings.is_empty(),
+        has_layout_warnings: !length.is_multiple_of(8),
     })
 }
 
@@ -384,8 +410,17 @@ pub fn parse_usn_record_scan(
     let mut offset = start;
     let mut skipped: u64 = 0;
     let mut partial = false;
+    let mut in_step = true;
     while offset + 60 <= stop {
-        let Some(record) = parse_usn_record_at(blob, offset) else {
+        // Inside a damaged record a security ID and the attribute SYSTEM read as the length and version of a v4
+        // record, whose length would hide the intact records behind it.
+        let found = parse_usn_record_at(blob, offset).filter(|record| {
+            in_step
+                || !record.has_warnings
+                || (!record.has_layout_warnings && usn_boundary_at(blob, record.next_cursor))
+        });
+        in_step = found.is_some();
+        let Some(record) = found else {
             skipped += 1;
             if blob[offset] == 0 {
                 let gap_end = blob[offset..stop]

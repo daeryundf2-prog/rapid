@@ -30,6 +30,7 @@ from .values import (
     unix_millis_to_iso,
 )
 
+FIREFOX_VISIT_TYPE_DOWNLOAD = 7
 FIREFOX_VISIT_TYPES = {
     1: "LINK",
     2: "TYPED",
@@ -73,7 +74,7 @@ FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
 def extract_firefox_history(
-    places_db: Path, *, errors: list[dict[str, object]] | None = None, database_copy: DatabaseCopy | None = None
+    places_db: Path, *, errors: list[Exception] | None = None, database_copy: DatabaseCopy | None = None
 ) -> list[dict[str, object]]:
     # The summary cites the same file set (places.sqlite + WAL) the visit rows
     # name, so a WAL-only visit resolves to the WAL bytes it came from.
@@ -117,14 +118,7 @@ def extract_firefox_history(
             return history_rows
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
-            errors.append(
-                {
-                    "source_path": str(places_db),
-                    "reason": "SQLite 스냅숏/질의 실패",
-                    "error_type": type(exc).__name__,
-                    "error_message": str(exc),
-                }
-            )
+            errors.append(exc)
         return []
 
 
@@ -300,9 +294,14 @@ def firefox_download_rows(
             continue
         bucket = destinations if destination_id is not None and browser_int(row["anno_attribute_id"]) == destination_id else metadata
         bucket.setdefault(place_id, row)
-    visited: dict[int, object] = {}
-    if sqlite_table_exists(connection, "moz_places") and "last_visit_date" in sqlite_table_columns(connection, "moz_places"):
-        visited = {int(row["id"]): row["last_visit_date"] for row in connection.execute("SELECT id, last_visit_date FROM moz_places")}
+    started: dict[int, object] = {}
+    if {"place_id", "visit_date", "visit_type"} <= sqlite_table_columns(connection, "moz_historyvisits"):
+        started = dict(
+            connection.execute(
+                "SELECT place_id, MAX(visit_date) FROM moz_historyvisits WHERE visit_type = ? AND place_id IS NOT NULL GROUP BY place_id",
+                (FIREFOX_VISIT_TYPE_DOWNLOAD,),
+            ).fetchall()
+        )
     records: list[ArtifactRecord] = []
     for place_id in sorted(set(destinations) | set(metadata)):
         destination = destinations.get(place_id)
@@ -326,9 +325,9 @@ def firefox_download_rows(
         state = browser_int(payload.get("state"))
         file_size = browser_int(payload.get("fileSize")) or 0
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
-        # The TRANSITION_DOWNLOAD visit on the source URL is the download start
-        # (same field plaso reads); the annotation date is the fallback.
-        started_at = unix_micros_to_iso(visited.get(place_id)) or annotated_at
+        # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
+        # a place's last_visit_date also moves with every later ordinary visit.
+        started_at = unix_micros_to_iso(started.get(place_id)) or annotated_at
         records.append(
             firefox_download_record(
                 context,

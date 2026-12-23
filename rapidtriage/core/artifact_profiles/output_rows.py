@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Iterator, Mapping
-from pathlib import Path
+from itertools import islice
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..eventlog_channels import EVENTLOG_KIND
@@ -15,23 +17,23 @@ from .hoist_rules import PROFILE_REF_KEY, PROFILES_PAYLOAD_KEY
 def resolve_records_path(payload: Mapping[str, object], payload_path: Path | str | None = None) -> Path | None:
     """Locate the JSONL record stream of a per-kind artifacts payload.
 
-    Prefers ``records_path``; falls back to ``records_file`` next to the
-    payload file so relocated run directories keep working. ``None`` means
-    the payload carries its records inline in ``artifacts``.
+    ``records_file`` lies next to the payload file, so a copied or moved run
+    directory reads its own rows and never the original's. ``records_path``
+    (absolute, as recorded) is used for a payload without ``records_file`` or
+    a caller without ``payload_path``. ``None`` means the payload carries its
+    records inline in ``artifacts``.
     """
     raw = payload.get("records_path")
-    candidates: list[Path] = []
-    if raw:
-        candidates.append(Path(str(raw)))
     name = payload.get("records_file")
     if name and payload_path is not None:
-        candidates.append(Path(payload_path).expanduser().resolve().parent / str(name))
-    if not candidates:
+        return Path(payload_path).expanduser().resolve().parent / str(name)
+    if not raw:
         return None
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return candidates[0]
+    if payload_path is not None:
+        beside = Path(payload_path).expanduser().resolve().parent / PureWindowsPath(str(raw)).name
+        if beside.is_file():
+            return beside
+    return Path(str(raw))
 
 
 def payload_row_kernels(payload: Mapping[str, object]) -> Any:
@@ -83,6 +85,39 @@ def iter_payload_records(
             yield expand_profile(row, profiles, copy_templates=False, native=native)
         else:
             yield row
+
+
+def read_payload_record(
+    payload: Mapping[str, object],
+    index: int,
+    *,
+    payload_path: Path | str | None = None,
+    expand: bool = True,
+) -> dict[str, object] | None:
+    """The artifact row a ``/artifacts/<index>`` locator cites, or ``None`` when that record holds no row.
+
+    JSONL records are numbered as in ``api.app.jsonl_records``: only lines that start with ``{`` take an
+    index. The lines before the record are not parsed, so a damaged one neither shifts nor hides it.
+    """
+    records_path = resolve_records_path(payload, payload_path)
+    row: object = None
+    if records_path is None:
+        inline = payload.get("artifacts")
+        if isinstance(inline, list) and 0 <= index < len(inline):
+            row = inline[index]
+    else:
+        with open(records_path, "rb") as handle:
+            records = (line for line in map(bytes.strip, handle) if line.startswith(b"{"))
+            try:
+                row = json.loads(next(islice(records, index, None), b"null")) if index >= 0 else None
+            except ValueError:
+                return None
+    if not isinstance(row, dict):
+        return None
+    profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
+    if isinstance(profiles, Mapping) and profiles and row.get(PROFILE_REF_KEY):
+        return expand_profile(row, profiles, copy_templates=False, native=payload_row_kernels(payload))
+    return row
 
 
 def payload_record_count(payload: Mapping[str, object]) -> int:

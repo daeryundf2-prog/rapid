@@ -743,6 +743,15 @@ describe("한 파일·한 DB 에서 나온 행들이 항목 열에서 서로 구
         tcc,
       ),
     ).toEqual({ title: "kTCCServiceScreenCapture · osascript", detail: "허용 · 3 · /Users/a/t/osascript" });
+    const access = (allowed: unknown) =>
+      summarizeArtifact("macos-tcc-permission", { service: "kTCCServicePhotos", client: "a", allowed }, tcc)
+        .detail;
+    expect(["limited", "unknown", "", false].map(access)).toEqual([
+      "제한적 허용 · a",
+      "불명 · a",
+      "불명 · a",
+      "거부 · a",
+    ]);
     expect(titleOf("macos-tcc-permission", { service: "kTCCServiceCamera", client: "/A/zoom.us" }, tcc)).toBe(
       "kTCCServiceCamera · zoom.us",
     );

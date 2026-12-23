@@ -21,6 +21,7 @@ from ..core.collector_errors import (
 )
 from ..core.link_safe_walk import info_is_link
 from ..core.models import ArtifactRecord
+from ..core.provider_progress import StageCancelled
 from ._shared import (
     SnapshotScratchError,
     changed_source_record,
@@ -112,13 +113,33 @@ def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[st
 
 
 def isolated_rows(
-    provider: str, path: Path, collect: Callable[[], Iterable[ArtifactRecord]], *, subject_ko: str = "이 경로를"
+    provider: str,
+    path: Path,
+    collect: Callable[[], Iterable[ArtifactRecord]],
+    *,
+    subject_ko: str = "이 경로를",
+    **details: object,
 ) -> Iterator[ArtifactRecord]:
-    """Rows of ``collect()``; an unreadable path ends them with one refusal row instead of the whole collector."""
+    """Rows of ``collect()``; a failure ends them with one row that says so, and the caller goes on with the next source."""
     try:
         yield from collect()
+    except StageCancelled:
+        raise
     except OSError as exc:
-        yield unreadable_path_record(provider, path, exc, subject_ko=subject_ko)
+        record = unreadable_path_record(provider, path, exc, subject_ko=subject_ko)
+        record.details.update(details)
+        yield record
+    except Exception as exc:
+        # WHY: evidence completeness: one damaged source is reported and the others are still read.
+        yield failed_source_record(
+            provider,
+            path,
+            f"{subject_ko} 읽는 중 오류가 나 남은 항목이 빠졌습니다({type(exc).__name__}: {str(exc)[:200]}). "
+            "이 오류를 개발사에 알리고 해당 항목은 원본에서 직접 확인하세요.",
+            reason="collector-stopped",
+            error_type=type(exc).__name__,
+            **details,
+        )
 
 
 def collect_homes(

@@ -50,7 +50,7 @@ _BITLOCKER_TO_GO = (424, bytes.fromhex("3bd66749292ed84a8399f6a339e3d001"))
 
 COPY_BYTES = 4 << 20
 _DIRECTORY_CHUNK_BYTES = 32 << 10
-_DIRECTORY_HEAD_BYTES = 1 << 10  # WHY: the exFAT specification allows sets of 19 entries of 32 bytes
+_DIRECTORY_HEAD_BYTES = 1 << 10  # WHY: exFAT format: holds the largest entry set, 19 entries
 _MAX_FAT_DIRECTORY_BYTES = 65_536 * ENTRY_BYTES
 _TABLE_PAGE_BYTES = 64 << 10
 _TABLE_PAGES = 64

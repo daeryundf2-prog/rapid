@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ..._walk import sorted_evidence_files
+
+
+class ProfileAttributions:
+    """:func:`windows_user_profile_attribution` for many files; the SIDs of a profile are looked up once."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._profiles: dict[Path, dict[str, object]] = {}
+
+    def of(self, path: Path) -> dict[str, object]:
+        resolved = path.resolve()
+        for profile, attribution in self._profiles.items():
+            if profile in resolved.parents:
+                return {**attribution, "relative_path": str(resolved.relative_to(profile))}
+        attribution = windows_user_profile_attribution(path, root=self._root)
+        if attribution["profile_name"] and attribution["relative_path"]:
+            self._profiles[Path(str(attribution["profile_root"])).resolve()] = attribution
+        return attribution
 
 
 def windows_user_profile_attribution(path: Path, *, root: Path | None = None) -> dict[str, object]:
@@ -15,7 +34,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
         try:
             parts = list(resolved_path.relative_to(root.resolve()).parts)
         except ValueError:
-            parts = list(resolved_path.parts)
+            parts = []
     else:
         parts = list(resolved_path.parts)
     lowered = [part.lower() for part in parts]
@@ -23,7 +42,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
         if part == "users" and index + 1 < len(parts):
             user_name = parts[index + 1]
             relative_parts = parts[index + 2 :]
-            sid_candidates = profile_sid_candidates(root, user_name) if root else []
+            sid_candidates = profile_sid_candidates(root, user_name, resolved_path) if root else []
             profile_root = root / Path(*parts[: index + 2]) if root is not None else Path(*parts[: index + 2])
             return {
                 "profile_name": user_name,
@@ -49,24 +68,34 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
     }
 
 
-def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
+def profile_sid_candidates(
+    root: Path | None, profile_name: str, path: Path, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024
+) -> list[dict[str, object]]:
+    """SIDs that the ProfileList of the installation ``path`` belongs to gives to the profile folder."""
+    from ..registry import earlier_installation_folder, is_earlier_windows_path
+
     if root is None or not profile_name:
         return []
-    profile_token = rf"\\users\\{re.escape(profile_name.lower())}"
+    # WHY: evidence attribution: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
+    profile_token = rf"\\{{1,2}}users\\{{1,2}}{re.escape(profile_name.lower())}" + r'(?=["\\\x00]|\s*$)'
+    root = root.resolve()
+    installation = earlier_installation_folder(path, root)
+    sources = [
+        source
+        for source in map(Path.resolve, filter(may_hold_profile_list, sorted_evidence_files(root)))
+        if earlier_installation_folder(source, root) == installation
+    ]
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
-    for candidate in sorted_evidence_files(root):
+    for candidate in sorted(sources, key=lambda item: is_earlier_windows_path(item, root)):
         if scanned >= max_files:
             break
         lowered_name = candidate.name.lower()
-        lowered_path = str(candidate).lower()
-        if not (
-            (
-                lowered_name.endswith((".reg", ".txt", ".log"))
-                or lowered_name in {"software", "software.dat"}
-            )
-            and any(token in lowered_path for token in ("software", "profilelist", "registry", "system32/config"))
-        ):
+        profiles = software_hive_profiles(candidate) if lowered_name in {"software", "software.dat"} else ()
+        if profiles:
+            scanned += 1
+            folder = f"\\users\\{profile_name.casefold()}"
+            sid_candidates.extend(dict(item) for image, item in profiles if image.endswith(folder))
             continue
         try:
             if candidate.stat().st_size > max_bytes:
@@ -88,6 +117,57 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         if sid and sid not in deduped:
             deduped[sid] = item
     return list(deduped.values())[:10]
+
+
+def may_hold_profile_list(path: Path) -> bool:
+    lowered_name = path.name.lower()
+    lowered_path = str(path).lower()
+    return (lowered_name.endswith((".reg", ".txt", ".log")) or lowered_name in {"software", "software.dat"}) and any(
+        token in lowered_path for token in ("software", "profilelist", "registry", "system32/config")
+    )
+
+
+def software_hive_profiles(path: Path) -> tuple[tuple[str, dict[str, object]], ...]:
+    """``(case-folded profile folder, SID candidate)`` of every ProfileList key; empty for an unreadable hive."""
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return ()
+    return _hive_profiles(str(path.resolve()), stat_result.st_size, stat_result.st_mtime_ns)
+
+
+@lru_cache(maxsize=8)
+def _hive_profiles(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, dict[str, object]], ...]:
+    from ..registry import NativeRegistryHive
+
+    hive = NativeRegistryHive.open(Path(path))
+    if hive is None:
+        return ()
+    try:
+        profile_list = hive.open_key(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
+        profiles = []
+        for key in hive.subkeys(profile_list) if profile_list is not None else []:
+            image = hive.values_dict(key).get("ProfileImagePath")
+            if isinstance(image, str) and re.fullmatch(r"S-1-\d+(?:-\d+)+", str(key.name), re.IGNORECASE):
+                profiles.append((image.replace("/", "\\").rstrip("\\").casefold(), str(key.name), 4096 + int(key.offset)))
+    finally:
+        hive.close()
+    source_sha256 = compute_sha256(Path(path)) if profiles else ""
+    return tuple(
+        (
+            image,
+            {
+                "sid": sid,
+                "source_path": path,
+                "line_number": None,
+                "source_sha256": source_sha256,
+                "basis": "profilelist-profileimagepath-native-hive",
+                "key_cell_offset": offset,
+                "validation_required": True,
+            },
+        )
+        for image, sid, offset in profiles
+    )
 
 
 def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str) -> list[dict[str, object]]:
@@ -121,12 +201,13 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
     except OSError:
         return []
     candidates: list[dict[str, object]] = []
-    profile_fragment = profile_token.replace("\\\\", "\\")
     for encoding, text in (
         ("utf-16le", blob.decode("utf-16le", errors="ignore")),
         ("latin1", blob.decode("latin1", errors="ignore")),
     ):
         normalized_text = text.replace("\x00", "\n")
+        found = re.search(profile_token, text.lower())
+        profile_fragment = found[0] if found else ""
         for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token):
             candidate["basis"] = "profilelist-profileimagepath-native-string-scan"
             candidate["encoding"] = encoding
@@ -137,9 +218,10 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
                 profile_fragment=profile_fragment,
             )
             candidates.append(candidate)
-        compact_text = re.sub(r"\s+", " ", normalized_text)
+        compact_text = re.sub(r"[^\S\x00]+", " ", re.sub(r"\s*\n\s*", "\x00", normalized_text))
         for match in re.finditer(
-            r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14}).{0,400}?ProfileImagePath.{0,400}?"
+            r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14})(?:(?!ProfileList\\).){0,400}?"
+            r"ProfileImagePath(?:(?!ProfileList\\).){0,400}?"
             + profile_token,
             compact_text,
             flags=re.IGNORECASE,

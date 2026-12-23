@@ -10,6 +10,7 @@ columns rather than the derived tables' value/count schema.
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -24,7 +25,7 @@ from ...core.user_activity import (
     classify_row,
 )
 from .analyses import run_scope
-from .helpers import get_named_output, get_output_path
+from .helpers import get_job, get_named_output, get_output_path
 from .jsonl_records import iter_artifact_records
 
 ACCOUNT_KIND = "windows-os-account"
@@ -63,6 +64,14 @@ def _activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], 
     return activity_rows, sid_name_map
 
 
+def _evidence_roots(store: RunJobStore, run_id: str) -> tuple[str, ...]:
+    """Folders that stand for the evidence volume, longest first: user folders count only below them."""
+    summary = get_job(store, run_id).summary or {}
+    source = summary.get("source") if isinstance(summary.get("source"), Mapping) else {}
+    values = (summary.get("scan_scope_root"), source.get("analysis_root"), source.get("stage_dir"), summary.get("root"))
+    return tuple(sorted({value for value in values if isinstance(value, str) and value}, key=len, reverse=True))
+
+
 def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str]]:
     account_rows: list[dict[str, object]] = []
     try:
@@ -73,6 +82,7 @@ def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityR
         pass
     sid_name_map = build_sid_name_map(account_rows)
 
+    evidence_roots = _evidence_roots(store, run_id)
     activity_rows: list[ActivityRow] = []
     for kind in ARTIFACT_ACTION_MAP:
         output_name = f"artifacts_{kind}"
@@ -83,7 +93,7 @@ def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityR
             continue
         for _index, row in iter_artifact_records(payload, payload_path=path):
             artifact_type = str(row.get("artifact_type") or "")
-            activity = classify_row(artifact_type, kind, row)
+            activity = classify_row(artifact_type, kind, row, evidence_roots)
             if activity is not None:
                 activity_rows.append(activity)
     return activity_rows, sid_name_map
@@ -94,8 +104,8 @@ def build_user_activity_router(store: RunJobStore) -> APIRouter:
 
     @router.get("/api/runs/{run_id}/user-activity")
     def get_user_activity(run_id: str) -> dict[str, object]:
-        """``{run_id, categories: [{id, label, count, direct_count, inferred_count}, ...]}`` (model
-        §3): every action category is listed, 0-count categories included."""
+        """``{run_id, categories: [{id, label, count, direct_count, inferred_count,
+        unknown_count}, ...]}`` (model §3): every action category is listed, 0-count categories included."""
         run_scope(store, run_id, require_ready=False)
         activity_rows, sid_name_map = _activity_rows(store, run_id)
         result = aggregate_user_activity(activity_rows, sid_name_map)
@@ -110,7 +120,8 @@ def build_user_activity_router(store: RunJobStore) -> APIRouter:
         limit: int = Query(default=250, ge=1, le=2000),
     ) -> dict[str, object]:
         """``{run_id, total, rows: [{time, user, user_sid, action, action_label, target, app,
-        direct, basis}, ...]}`` (grid columns 시각·사용자·행위·대상·앱·직접/추정·근거): ``user``
+        direct, basis, other_time, other_time_label}, ...]}`` (grid columns 시각·사용자·행위·대상·앱·
+        직접/추정·근거·참고 시각; ``time`` is empty when the row does not record it): ``user``
         matches the display name or the raw value; ``action`` is one of the category ids."""
         run_scope(store, run_id, require_ready=False)
         activity_rows, sid_name_map = _activity_rows(store, run_id)
@@ -136,6 +147,7 @@ def tree_user_activity_node(store: RunJobStore, run_id: str) -> dict[str, object
             "kind": entry["id"],
             "direct_count": entry["direct_count"],
             "inferred_count": entry["inferred_count"],
+            "unknown_count": entry["unknown_count"],
         }
         for entry in result["categories"]
     ]

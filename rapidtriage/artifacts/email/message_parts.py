@@ -14,17 +14,17 @@ from pathlib import PurePath
 
 from ...core.mail_decoding import (
     MAIL_POLICY,
-    is_attachment_part,
+    is_enclosed_message,
+    iter_attachment_parts,
     parse_mail_date,
-    part_content,
-    raw_mail_date,
+    part_text,
+    unknown_charset,
 )
 from ...core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES
 from .._shared import sha256_text
 from ..email_pst import enclosed_msg
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
-    ENCLOSED_MESSAGE_TYPES,
     MAX_ENCLOSURE_DEPTH,
     MAX_MESSAGE_ATTACHMENTS,
 )
@@ -57,7 +57,7 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     parts: list[str] = []
     for part in message_body_parts(message):
         try:
-            text = part_content(part)
+            text = part_text(part)
         except (LookupError, UnicodeDecodeError, AttributeError):
             continue
         if isinstance(text, str):
@@ -65,6 +65,12 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     body = "\n".join(item.strip() for item in parts if item.strip())
     preview = " ".join(body.split())[:4000]
     return preview, sha256_text(body) if body else "", len(body) > len(preview)
+
+
+def unknown_body_charsets(message: EmailMessage) -> dict[str, list[str]]:
+    """``{"body_unknown_charsets": [...]}`` when a body part names a charset nothing can decode, else empty."""
+    labels = dict.fromkeys(filter(None, map(unknown_charset, message_body_parts(message))))
+    return {"body_unknown_charsets": list(labels)} if labels else {}
 
 
 def sender_address_type(value: str) -> str:
@@ -80,9 +86,8 @@ def attachment_payloads(
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
-    The one attachment enumeration for collector rows and attachment export: the
-    :func:`~rapidtriage.core.mail_decoding.is_attachment_part` parts of ``message``'s own MIME tree (an enclosed
-    message counts once; its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
+    The one attachment enumeration for collector rows and attachment export: the ``attachment_parts`` of
+    ``message``. ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
@@ -90,9 +95,8 @@ def attachment_payloads(
 
 
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    for part in own_message_parts(message):
-        if part is not message and is_attachment_part(part):
-            yield part
+    """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
+    return iter_attachment_parts(message, own_message_parts(message))
 
 
 def attachment_limit_fields(message: EmailMessage, attachments: list[dict[str, object]]) -> dict[str, object]:
@@ -168,10 +172,6 @@ def _attachment_summaries(
     return attachments
 
 
-def is_enclosed_message(part: EmailMessage) -> bool:
-    return part.get_content_type() in ENCLOSED_MESSAGE_TYPES and part.is_multipart()
-
-
 def enclosed_message_summary(
     enclosed: EmailMessage,
     raw: bytes | None,
@@ -196,6 +196,7 @@ def enclosed_message_summary(
             "body_preview": body_preview,
             "body_sha256": body_hash,
             "body_truncated": body_truncated,
+            **unknown_body_charsets(enclosed),
             "attachment_count": len(nested),
             "attachments": nested,
         }
@@ -307,7 +308,7 @@ def email_thread_profile(message: EmailMessage) -> dict[str, object]:
         "participant_count": len(participants),
         "participants": participants[:50],
         "date_raw": header_value(message, "Date"),
-        "date_utc": email_date_to_utc(raw_mail_date(message)),
+        "date_utc": email_date_to_utc(header_value(message, "Date")),
         "thread_graph_validation_status": "known-answer-required",
     }
 

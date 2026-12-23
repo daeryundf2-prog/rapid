@@ -8,8 +8,9 @@ import importlib.metadata
 import io
 import itertools
 import os
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from ..e01_extract_engine import (
     E01_EXTRACT_BUILD_HINT,
@@ -196,7 +197,7 @@ class RawMediaHandle:
     bytes_per_sector = 512
 
     def __init__(self, *parts: Path):
-        self._files: list[Any] = []
+        self._files: list[BinaryIO] = []
         self._ends: list[int] = []
         self._position = 0
         try:
@@ -216,7 +217,7 @@ class RawMediaHandle:
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self.get_media_size()}[whence]
-        self._position = base + offset
+        self._position = max(0, base + offset)
         return self._position
 
     def read(self, size: int = -1) -> bytes:
@@ -246,22 +247,32 @@ class NativeImageError(RuntimeError):
 
 
 EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
+EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"
 GPT_SIGNATURE = b"EFI PART"
 
 
 def is_ewf_file(path: Path) -> bool:
     try:
         with Path(path).open("rb") as handle:
-            return handle.read(8) == EWF_SIGNATURE
+            return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
     except OSError:
         return False
 
 
+def contiguous_raw_parts(parts: Sequence[Path]) -> list[Path]:
+    """``parts`` of a raw image (media order) up to the first missing one: offsets after it are unknown."""
+    if len(parts) < 2:
+        return list(parts)
+    first = int(parts[0].suffix[1:])
+    return [part for index, part in enumerate(parts) if int(part.suffix[1:]) == first + index]
+
+
 @contextlib.contextmanager
 def open_image_media(image: Path):
-    """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image (stdlib).
+    """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image, split or not (stdlib).
 
     Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing."""
+    from ..disk_image import discover_split_image_parts
     from ..e01 import discover_e01_segments
 
     if is_ewf_file(image):
@@ -276,7 +287,7 @@ def open_image_media(image: Path):
         kind = "ewf"
     else:
         try:
-            handle = RawMediaHandle(Path(image))
+            handle = RawMediaHandle(*contiguous_raw_parts(discover_split_image_parts(Path(image))))
         except OSError as exc:
             raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
         kind = "raw"

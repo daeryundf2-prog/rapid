@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 import zipfile
 from collections import Counter
@@ -22,12 +21,8 @@ from ..archive_entry import (
 from ..memory_file import MemoryFile
 from ..models import DocumentCandidate
 from ..pst.mailbox import MailboxItems
-from ..zip_members import (
-    ARCHIVED_SOURCE_SEPARATOR,
-    SourceReadError,
-    find_zip_entry,
-    zip_entry_name,
-)
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
+from ..zip_names import zip_datetime_iso, zip_entry_name
 from .formats import MAX_EXTRACT_TEXT_BYTES, SUPPORTED_DOC_EXTS, TextExtractionTooLarge
 
 # WHY: configuration, log and markup files inside a ZIP are program content (installers, web exports), thousands per
@@ -141,7 +136,7 @@ class ArchiveScan:
                 path=f"{path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 kind=suffix.lstrip("."),
                 size=info.file_size,
-                modified_at=_entry_local_time(info),
+                modified_at=zip_datetime_iso(info),
                 modified_at_origin=ZIP_ENTRY_TIME_ORIGIN,
             )
 
@@ -153,10 +148,3 @@ class ArchiveScan:
             "unreadable_count": self.unreadable_count,
             "unreadable": self.unreadable,
         }
-
-
-def _entry_local_time(info: zipfile.ZipInfo) -> str:
-    try:
-        return dt.datetime(*info.date_time).isoformat()
-    except (TypeError, ValueError):
-        return ""

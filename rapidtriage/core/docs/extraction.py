@@ -29,12 +29,13 @@ from ..doc_text import (
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
-from ..mail_decoding import is_attachment_part
+from ..mail_decoding import iter_attachment_parts
 from ..memory_file import MemoryFile
 from ..pst.errors import PROBLEM_LABELS, PstError
 from ..pst.mailbox import split_item_path
 from ..pst.msg import MsgFile
-from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
+from ..zip_names import zip_entry_name
 from .archive_members import ARCHIVED_DOC_EXTS, ContainerDocuments, EncryptedMemberError
 from .formats import (
     HANCOM_OOXML_KINDS,
@@ -189,9 +190,7 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
         texts.append(email_message_to_text(message))
         if kind == "eml":
             title = " ".join(str(message.get("Subject") or "").split())
-        for part in message.walk():
-            if part is message or not is_attachment_part(part):
-                continue
+        for part in iter_attachment_parts(message, message.walk()):
             name = part.get_filename() or ""
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth

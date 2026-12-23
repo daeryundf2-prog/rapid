@@ -192,9 +192,9 @@ def decode_runlist(blob: bytes) -> list[tuple[int | None, int]]:
     return runs
 
 
-def bitmap_data_attribute(record: bytes, sector_size: int) -> tuple[bytes | None, list[tuple[int | None, int]], int]:
+def bitmap_data_attribute(record: bytes) -> tuple[bytes | None, list[tuple[int | None, int]], int]:
     """``(resident content or None, runlist, data size)`` of the unnamed ``$DATA`` of a FILE record."""
-    data = apply_fixups(record, sector_size if sector_size in (512, 1024, 2048, 4096) else 512)
+    data = apply_fixups(record)
     if data is None:
         raise NtfsUnallocError("$Bitmap MFT 레코드(#6)가 FILE 레코드가 아닙니다")
     offset = int.from_bytes(data[0x14:0x16], "little")
@@ -336,7 +336,7 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
     mft_offset = partition_offset + int(vbr["mft_lcn"]) * cluster_size  # type: ignore[call-overload]
     reader.seek(mft_offset + BITMAP_INODE * record_size)
     record = reader.read(record_size)
-    content, runlist, data_size = bitmap_data_attribute(record, int(vbr.get("bytes_per_sector") or 512))  # type: ignore[call-overload]
+    content, runlist, data_size = bitmap_data_attribute(record)
     if content is not None:
         return content
     wanted = min(data_size, (total_clusters + 7) // 8)
@@ -479,9 +479,7 @@ def boot_mft_consistency(boot: bytes, mft_head: bytes, mft_record_size: int) -> 
     if isinstance(boot_record_size, int) and boot_record_size != mft_record_size:
         return "mismatch", f"$Boot의 MFT 레코드 크기({boot_record_size})가 $MFT({mft_record_size})와 다릅니다(다른 볼륨)"
     try:
-        content, runlist, _size = bitmap_data_attribute(
-            mft_head[:mft_record_size], int(vbr.get("bytes_per_sector") or 512)  # type: ignore[call-overload]
-        )
+        content, runlist, _size = bitmap_data_attribute(mft_head[:mft_record_size])
     except NtfsUnallocError:
         return "unverified", "$MFT 레코드 0의 $DATA를 읽지 못해 $Boot와 같은 볼륨인지 확인하지 못했습니다"
     first_lcn = next((lcn for lcn, _count in runlist if lcn is not None), None)

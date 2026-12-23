@@ -55,6 +55,9 @@ class _Attribute:
     def data_size(self) -> int:
         return int.from_bytes(self.raw[0x30:0x38], "little")
 
+    def valid_data_length(self) -> int:
+        return int.from_bytes(self.raw[0x38:0x40], "little")
+
 
 def _record_attributes(record: bytes) -> Iterator[_Attribute]:
     """The record's attributes up to its end marker or the first one that does not fit in it."""
@@ -139,6 +142,8 @@ class NtfsVolumeFacts:
         if data is None:
             raise NativeImageError("$MFT의 첫 레코드에 $DATA가 없어 파일 목록을 읽을 수 없습니다")
         self.mft_size = data.data_size()
+        # WHY: a $MFT whose own record states no valid data at all is damaged evidence, not an empty table.
+        self._mft_valid = min(data.valid_data_length() or self.mft_size, self.mft_size)
         self.mft_times = _restorable_times(attributes)
         self._runs = data.runs()
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
@@ -195,7 +200,11 @@ class NtfsVolumeFacts:
         return bytes(out)
 
     def read_mft(self, offset: int, size: int) -> bytes:
-        return self._read_runs(self._runs, offset, min(size, self.mft_size - offset)) if offset < self.mft_size else b""
+        """``size`` bytes at ``offset`` of the ``$MFT``, zeros behind its valid data length."""
+        size = max(min(size, self.mft_size - offset), 0)
+        stored = max(min(size, self._mft_valid - offset), 0)
+        data = self._read_runs(self._runs, offset, stored) if stored else b""
+        return data if len(data) < stored else data + bytes(size - stored)
 
     def dump_mft(self, out_path: Path) -> bool:
         """Write the ``$MFT`` stream to ``out_path``; False when it is incomplete: the image ends first, or

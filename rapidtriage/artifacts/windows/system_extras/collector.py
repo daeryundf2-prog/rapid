@@ -8,9 +8,8 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._coverage import (
-    failed_source_record,
+    isolated_rows,
     truncated_source_record,
-    unreadable_path_record,
     without_repeated_refusals,
 )
 from ..._walk import iter_evidence_paths
@@ -91,21 +90,15 @@ def _collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord
         collect_ahnlab_v3,
     )
     for collector in collectors:
-        try:
-            for record in collector(root, provider):
-                if counter.allow(record.artifact_type):
-                    yield record
-        except OSError as exc:
-            yield unreadable_path_record(provider, root, exc, subject_ko="시스템 항목 폴더를")
-        except Exception as exc:
-            yield failed_source_record(
-                provider,
-                root,
-                f"시스템 항목 수집기({collector.__name__})가 멈춰 그 뒤의 항목이 빠졌습니다({type(exc).__name__}). "
-                "이 오류를 개발사에 알리고 해당 항목은 원본에서 직접 확인하세요.",
-                collector=collector.__name__,
-                error_type=type(exc).__name__,
-            )
+        for record in isolated_rows(
+            provider,
+            root,
+            lambda collector=collector: collector(root, provider),
+            subject_ko=f"시스템 항목({collector.__name__})을",
+            collector=collector.__name__,
+        ):
+            if counter.allow(record.artifact_type):
+                yield record
     for artifact_type, total in counter.capped().items():
         yield truncated_source_record(
             provider,
@@ -116,7 +109,6 @@ def _collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord
             rows_total=total,
             row_type=artifact_type,
         )
-
 
 
 def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecord]:

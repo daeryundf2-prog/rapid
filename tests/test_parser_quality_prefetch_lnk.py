@@ -218,6 +218,17 @@ class PrefetchParserQualityTests(unittest.TestCase):
         self.assertEqual(hints["run_count_offset"], 0xC8)
         self.assertTrue(hints["run_count_cross_check"]["switched_to_alternate"])
 
+    def test_run_count_of_a_recognized_layout_is_never_replaced(self) -> None:
+        """libscca, version 30 variant 2: run count at 0xC8 (116); 0xD0 (124) is an unknown field, "Seen: 3". Variant 1: 0xD0 only."""
+        cases = ((0x128, {"run_count_c8": 5, "run_count_d0": 3}), (0x130, {"run_count_c8": 3, "run_count_d0": 5}))
+        for metrics_offset, counts in cases:
+            with self.subTest(metrics_offset=hex(metrics_offset)):
+                blob = build_scca(version=30, metrics_offset=metrics_offset, paths=KOREAN_PATHS[:1], run_times=RUN_TIMES[:3], **counts)
+                hints = self.hints(blob)
+                self.assertEqual(hints["run_count"], 5)
+                self.assertFalse(hints["run_count_cross_check"]["consistent"])
+                self.assertEqual(hints["run_count_cross_check"]["alternate_value"], 3)
+
     def test_header_name_is_the_29_character_field_not_a_path(self) -> None:
         long_name = "AM_DELTA_PATCH_1.429.176.0.EX"  # 29 characters, truncated by Windows
         blob = build_scca(

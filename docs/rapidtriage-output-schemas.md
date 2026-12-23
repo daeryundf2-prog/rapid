@@ -601,7 +601,7 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `srum-app-resource-usage`
 - `windows-filesystem`
   - `mft-record`
-  - `mft-file`
+  - `mft-file` (`si_modified_before_created_count`: listed records whose $STANDARD_INFORMATION modification is before their creation; normal for copied files, so they get no flag)
   - `usn-record`
   - `usn-journal-file`
 - `windows-search-index`

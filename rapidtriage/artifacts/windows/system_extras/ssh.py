@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import hashlib
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote_to_bytes
 
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows
 from ..._shared import read_prefix
 from ..common import collect_user_homes
 from .values import (
@@ -68,6 +70,18 @@ WINSCP_PROTOCOLS = {"0": "SCP", "1": "SFTP(SCP 대체)", "2": "SFTP", "5": "FTP"
 SECRET_INI_KEYS = frozenset({"password", "proxypassword", "tunnelpassword", "passphrase", "encryptedpassword"})
 
 
+KEY_LINE_FIELD = re.compile(r'(?:[^\s"]|"(?:\\.|[^"\\])*"|")+')
+
+
+def winscp_text(value: str) -> str:
+    """A WinSCP storage string: ``%XX`` escapes, UTF-8 behind an escaped byte order mark, else the ANSI code page
+    (WinSCP ``HierarchicalStorage.cpp`` ``UnMungeStr``)."""
+    raw = unquote_to_bytes(value)
+    if raw.startswith(codecs.BOM_UTF8):
+        return raw[len(codecs.BOM_UTF8) :].decode("utf-8", errors="replace")
+    return raw.decode("cp949", errors="replace") if "%" in value else value
+
+
 def openssh_fingerprint(blob: bytes) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=") if blob else ""
 
@@ -102,7 +116,8 @@ def blob_key_type(blob: bytes) -> str:
 
 def parse_public_key_line(line: str) -> dict[str, object]:
     """``[options] <type> <base64> [comment]`` -> type, fingerprint, comment (the key text itself is public)."""
-    parts = line.split()
+    # WHY: format rule (sshd(8), AUTHORIZED_KEYS FILE FORMAT): options hold spaces only inside double quotes.
+    parts = KEY_LINE_FIELD.findall(line)
     index = next((position for position, part in enumerate(parts) if part.startswith(SSH_KEY_TYPES)), -1)
     if index < 0 or index + 1 >= len(parts):
         return {"key_type": "", "fingerprint_sha256": "", "key_comment": "", "options": "", "parse_status": "unrecognized"}
@@ -121,21 +136,23 @@ def parse_public_key_line(line: str) -> dict[str, object]:
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     yield from collect_user_homes(provider, root, lambda home: _user_ssh_files(home, provider))
     program_ssh = root / "ProgramData" / "ssh"
-    if program_ssh.is_dir():
-        yield from _ssh_directory(program_ssh, provider, user="", scope="machine")
+    yield from isolated_rows(
+        provider, program_ssh, lambda: _ssh_directory(program_ssh, provider, user="", scope="machine"), subject_ko="SSH 폴더를"
+    )
 
 
 def _user_ssh_files(home: Path, provider: str) -> Iterable[ArtifactRecord]:
     ssh_dir = home / ".ssh"
-    if ssh_dir.is_dir():
-        yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
+    yield from isolated_rows(
+        provider, ssh_dir, lambda: _ssh_directory(ssh_dir, provider, user=home.name, scope="user"), subject_ko="SSH 폴더를"
+    )
     ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
     if ini.is_file():
         yield from parse_winscp_ini(ini, provider, user=home.name)
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:
-    for path in folder_entries(directory):
+    for path in folder_entries(directory) if directory.is_dir() else ():
         if not path.is_file():
             continue
         name = path.name.lower()
@@ -182,7 +199,7 @@ def parse_known_hosts(path: Path, provider: str, *, user: str) -> Iterable[Artif
                 "client": "openssh",
                 "client_label": "OpenSSH",
                 "user": user,
-                "host": "" if hashed else hosts.split(",")[0],
+                "host": "" if hashed else _without_port(hosts.split(",")[0]),
                 "host_patterns": "" if hashed else hosts[:500],
                 "host_hashed": hashed,
                 "port": _bracket_port(hosts),
@@ -196,6 +213,11 @@ def parse_known_hosts(path: Path, provider: str, *, user: str) -> Iterable[Artif
             }
         )
         yield make_record(provider, "ssh-known-host", path, details)
+
+
+def _without_port(host: str) -> str:
+    match = re.match(r"^\[(?P<host>[^\]]+)\]:\d+$", host)
+    return match.group("host") if match else host
 
 
 def _bracket_port(hosts: str) -> int | None:
@@ -253,7 +275,11 @@ def parse_ssh_config(path: Path, provider: str, *, user: str) -> Iterable[Artifa
         if key in {"host", "match"}:
             current = (number, f"{'Match ' if key == 'match' else ''}{value}", {})
             blocks.append(current)
-        elif current is not None and key in SSH_CONFIG_KEYS:
+        elif key in SSH_CONFIG_KEYS:
+            if current is None:
+                # WHY: format rule (ssh_config(5)): a setting before the first Host or Match line applies to every host.
+                current = (number, "*", {})
+                blocks.append(current)
             current[2].setdefault(SSH_CONFIG_KEYS[key], value[:500])
     for number, alias, values in blocks:
         port = values.get("port", "")
@@ -466,7 +492,8 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
         lowered = section.lower()
         folded = {key.lower(): value for key, value in values.items()}
         if lowered.startswith("sessions\\"):
-            host = folded.get("hostname", "")
+            host = winscp_text(folded.get("hostname", ""))
+            user_name = winscp_text(folded.get("username", ""))
             if not host:
                 continue
             port = folded.get("portnumber", "")
@@ -480,24 +507,25 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                     "client": "winscp",
                     "client_label": "WinSCP(INI)",
                     "user": user,
-                    "session_name": unquote(section.split("\\", 1)[1]),
+                    "session_name": winscp_text(section.split("\\", 1)[1]),
                     "host_name": host,
-                    "user_name": folded.get("username", ""),
+                    "user_name": user_name,
                     "port": int(port) if port.isdigit() else None,
                     "protocol": WINSCP_PROTOCOLS.get(folded.get("fsprotocol", ""), folded.get("fsprotocol", "")),
-                    "public_key_file": unquote(folded.get("publickeyfile", "")),
-                    "proxy_host": folded.get("proxyhost", ""),
+                    "public_key_file": winscp_text(folded.get("publickeyfile", "")),
+                    "proxy_host": winscp_text(folded.get("proxyhost", "")),
                     "password_saved": bool(saved & {"password", "encryptedpassword"}),
                     "proxy_password_saved": "proxypassword" in saved,
                     "secret_values_stored": False,
                     "label": "저장된 접속 세션(WinSCP.ini)",
                     "risk_flags": ["ssh-password-saved"] if saved & {"password", "encryptedpassword"} else [],
-                    "raw_preview": f"WinSCP {folded.get('username', '')}@{host}:{port}".strip(":"),
+                    "raw_preview": f"WinSCP {user_name}@{host}:{port}".strip(":"),
                 }
             )
             yield make_record(provider, "ssh-client-session", path, details)
         elif lowered == "sshhostkeys":
-            for name, value in values.items():
+            for stored_name, value in values.items():
+                name = winscp_text(stored_name)
                 match = re.match(r"^(?P<type>[^@]+)@(?P<port>\d+):(?P<host>.+)$", name)
                 details = base_details(path, source_format="winscp-ini", hashes=False)
                 details.update(
@@ -511,7 +539,8 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                         "host": match.group("host") if match else name,
                         "port": int(match.group("port")) if match else None,
                         "key_type": match.group("type") if match else "",
-                        "key_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value else "",
+                        # WHY: evidence value: the INI holds key numbers as text, so no digest of the key blob is known here.
+                        "key_text_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value else "",
                         "fingerprint_sha256": "",
                         "label": "SSH 호스트 키(WinSCP.ini)",
                         "raw_preview": f"WinSCP {name}",

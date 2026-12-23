@@ -784,7 +784,7 @@ def build_minimal_binxml_template_instance(command: str) -> bytes:
         + encoded_command
     )
     template_id = bytes.fromhex("00112233445566778899aabbccddeeff")
-    return b"\x0c\xb0" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
+    return b"\x0c\x00" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
 
 
 def build_minimal_binxml_fragment(strings: list[str]) -> bytes:
@@ -853,10 +853,12 @@ def _binxml_element_with_attributes(name: str, attributes: list[tuple[str, str]]
 
 
 def _binxml_element_with_raw_attributes(name: str, attributes: list[tuple[str, bytes]], children: list[bytes]) -> bytes:
+    attribute_list = b"".join(_binxml_attribute_raw(attribute_name, value) for attribute_name, value in attributes)
     return (
         b"\x41\xff\xff\x00\x00\x00\x00"
         + _binxml_name(name)
-        + b"".join(_binxml_attribute_raw(attribute_name, value) for attribute_name, value in attributes)
+        + len(attribute_list).to_bytes(4, "little")
+        + attribute_list
         + b"\x02"
         + b"".join(children)
         + b"\x04"
@@ -935,7 +937,10 @@ def build_minimal_registry_hive(timestamp: datetime, embedded_name: str, strings
     header[40:44] = (4096).to_bytes(4, "little")
     header[44:48] = (1).to_bytes(4, "little")
     header[48:112] = embedded_name.encode("utf-16le")[:64].ljust(64, b"\x00")
-    header[508:512] = (0x12345678).to_bytes(4, "little")
+    checksum = 0
+    for offset in range(0, 508, 4):
+        checksum ^= int.from_bytes(header[offset : offset + 4], "little")
+    header[508:512] = checksum.to_bytes(4, "little")
     has_run_string = any("Run" in value for value in strings)
     root_name = "Software" if has_run_string else embedded_name
     child_name = "Run" if has_run_string else f"{embedded_name[:16]}Key"
@@ -1523,7 +1528,7 @@ def _write_user_profile_fixtures(profile_path: Path, reg_path: Path) -> None:
 "PasswordLastSet"="2024-03-15T12:34:56Z"
 "UserAccountControl"=dword:00000200
 "AdminCount"=dword:00000001
-"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0200)}
+"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0010)}
 "V"=hex:{sam_v_reg_hex("alice", "Alice Example")}
 """,
         encoding="utf-16",

@@ -23,6 +23,7 @@ from ..e01 import (
     image_validation_matrix,
     mark_selected_partition,
     mmls_first_filesystem,
+    mmls_sector_size_bytes,
     parse_mmls_partitions,
     recovered_inventory_fingerprint,
     select_mmls_filesystem,
@@ -34,6 +35,7 @@ from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.external_extraction import run_e01_extraction_gap_stage
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import ExtractProgress, partition_gap_facts
+from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner, default_stream_runner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
@@ -442,10 +444,11 @@ def extract_raw_image_to_directory(
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
+    sector_size = mmls_sector_size_bytes(mmls_result.stdout or "")
     command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        *sector_offset_arguments(start_sector),
+        *sector_offset_arguments(start_sector, sector_size),
         *image_arguments,
         str(extract_dir),
     ]
@@ -457,6 +460,8 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
+    volume_offset = (start_sector or 0) * sector_size
+    write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     selected_partition_table = mark_selected_partition(partition_table, start_sector)
 
@@ -484,6 +489,7 @@ def extract_raw_image_to_directory(
         extract_dir=extract_dir,
         raw_image=image_paths,
         start_sector=start_sector or 0,
+        sector_size=sector_size,
         runner=runner,
         stream_runner=default_stream_runner if stream_runner is None and runner is default_runner else stream_runner,
         tool_resolver=tool_resolver,

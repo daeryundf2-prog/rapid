@@ -22,6 +22,13 @@ class SqliteSnapshotError(sqlite3.OperationalError):
     pass
 
 
+class SqliteSourceChangedError(SqliteSnapshotError):
+    """The database was rewritten or replaced while it was copied."""
+
+    # WHY: evidence claim: a failed read (SQLITE_IOERR), not a damaged file, which an error without a code counts as.
+    sqlite_errorcode = 10
+
+
 @dataclass
 class DatabaseCopy:
     """The private database copy that a snapshot's rows are read from.
@@ -109,7 +116,7 @@ def _fingerprint(path: Path) -> dict[str, object]:
     after = path.lstat()
     keys = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns", "st_mode")
     if any(getattr(before, key) != getattr(after, key) for key in keys):
-        raise SqliteSnapshotError(f"SQLite source changed while fingerprinting: {path}")
+        raise SqliteSourceChangedError(f"SQLite source changed while fingerprinting: {path}")
     return {
         "path": str(path),
         "exists": True,
@@ -192,10 +199,10 @@ def open_sqlite_snapshot(
                     else:
                         digest = compute_sha256(destination)
                     if digest != before[kind]["sha256"]:
-                        raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
+                        raise SqliteSourceChangedError(f"SQLite working copy hash mismatch: {paths[kind]}")
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
             if before != after:
-                raise SqliteSnapshotError("SQLite source set changed during snapshot copying")
+                raise SqliteSourceChangedError("SQLite source set changed during snapshot copying")
             if provenance is None:
                 provenance = {}
             provenance.update({
@@ -232,6 +239,8 @@ def open_sqlite_snapshot(
                 connection.close()
         finally:
             _remove_working_copy(holder)
+    except collection_index.ChangedDuringCollectionError as exc:
+        raise SqliteSourceChangedError(f"SQLite source changed during collection: {path}") from exc
     except OSError as exc:
         raise SqliteSnapshotError(f"SQLite snapshot filesystem failure: {exc}") from exc
 

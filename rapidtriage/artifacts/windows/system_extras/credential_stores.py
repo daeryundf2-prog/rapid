@@ -12,7 +12,6 @@ from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     _is_guid,
     base_details,
     file_mtime,
@@ -60,7 +59,7 @@ def _credential_entries(base: Path, family: str) -> Iterator[tuple[Path, str, st
             if entry.is_file():
                 yield entry, "dpapi-credhist" if entry.name.upper() == "CREDHIST" else "protect-other", "", ""
             elif entry.is_dir() and SID_PATTERN.match(entry.name):
-                for path in sorted(entry.rglob("*"), key=lambda item: str(item).lower())[:MAX_DIR_FILES]:
+                for path in sorted(entry.rglob("*"), key=lambda item: str(item).lower()):
                     if not path.is_file():
                         continue
                     kind = "dpapi-preferred" if path.name.lower() == "preferred" else "dpapi-master-key"
@@ -86,12 +85,7 @@ def collect_credential_store_presence(root: Path, provider: str) -> Iterable[Art
     )
     system_homes = [(root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES]
     for home, owner, roots in (*system_homes, (root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS)):
-        yield from isolated_rows(
-            provider,
-            home,
-            lambda home=home, owner=owner, roots=roots: _credential_home_rows(home, owner, roots, provider),
-            subject_ko="시스템 자격 증명 폴더를",
-        )
+        yield from _credential_home_rows(home, owner, roots, provider)
 
 
 def _credential_home_rows(
@@ -99,8 +93,18 @@ def _credential_home_rows(
 ) -> Iterable[ArtifactRecord]:
     for parts, family, family_label in roots:
         base = home.joinpath(*parts)
-        if not base.is_dir():
-            continue
+        yield from isolated_rows(
+            provider,
+            base,
+            lambda base=base, family=family, family_label=family_label: _credential_rows(
+                base, provider, owner, family, family_label
+            ),
+            subject_ko="자격 증명 폴더를",
+        )
+
+
+def _credential_rows(base: Path, provider: str, owner: str, family: str, family_label: str) -> Iterable[ArtifactRecord]:
+    if base.is_dir():
         for path, kind, sid, container in _credential_entries(base, family):
             size = file_size(path)
             details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")

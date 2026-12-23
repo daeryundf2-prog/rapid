@@ -24,6 +24,8 @@ from .report_markdown import (
     inline_segments,
     markdown_blocks,
     markdown_code,
+    markdown_line,
+    markdown_note,
     markdown_text,
 )
 from .report_pdf import render_report_pdf
@@ -101,11 +103,11 @@ def build_case_report_markdown(
         "",
         "## 1. 사건 정보",
         "",
-        f"- 보고서 제목: {markdown_text(case_title)}",
-        f"- 사건 번호: {markdown_text(case_id or '미기재')}",
-        f"- 분석자: {markdown_text(investigator or '미기재')}",
-        f"- 소속/기관: {markdown_text(organization or '미기재')}",
-        f"- 의뢰자/의뢰기관: {markdown_text(requester or '미기재')}",
+        f"- 보고서 제목: {markdown_line(case_title)}",
+        f"- 사건 번호: {markdown_line(case_id or '미기재')}",
+        f"- 분석자: {markdown_line(investigator or '미기재')}",
+        f"- 소속/기관: {markdown_line(organization or '미기재')}",
+        f"- 의뢰자/의뢰기관: {markdown_line(requester or '미기재')}",
         f"- 생성 시각: {markdown_code(submission_manifest.get('generated_at', ''))}",
         "",
     ]
@@ -217,7 +219,7 @@ def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> N
         )
         output_suffix = f", 산출물 {markdown_code(step['output'])}" if step.get("output") else ""
         lines.append(
-            f"- {step_text(step.get('name'))}: {markdown_text(label(STATUS_LABELS, step.get('status')))}"
+            f"- {step_text(step.get('name'))}: {markdown_line(label(STATUS_LABELS, step.get('status')))}"
             f"{output_suffix}{duration_suffix}"
         )
     if not any(isinstance(step, Mapping) for step in run_summary.get("steps", [])):
@@ -227,8 +229,8 @@ def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> N
 def _review_pivot_lines(rows: list[dict[str, object]], empty: str) -> list[str]:
     lines = [
         f"- {markdown_code(item.get('summary'))}: {markdown_text(label(REVIEW_LABELS, item.get('status')))},"
-        f" 보고서 포함 {yes_no(item.get('include_in_report'))}, 태그 {markdown_text(item.get('tags') or '없음')},"
-        f" 메모 {markdown_text(item.get('note') or '없음')}"
+        f" 보고서 포함 {yes_no(item.get('include_in_report'))}, 태그 {markdown_line(item.get('tags') or '없음')},"
+        f" 메모 {markdown_note(item.get('note') or '없음')}"
         for item in rows
     ]
     return [*(lines or [empty]), ""]
@@ -240,7 +242,7 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
     source_hits = extract_source_hit_notes(str(item.get("note") or ""))
     lines = [
-        f"### 5.{index}. {markdown_text(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
+        f"### 5.{index}. {markdown_line(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
         "",
         f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
         f"- 파일명: {markdown_code(evidence.get('name', ''))}",
@@ -249,8 +251,8 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
         f"- 크기: {evidence.get('size', 0)}바이트",
         *modified_time_lines(evidence),
         f"- 검토 상태: {markdown_text(label(REVIEW_LABELS, review.get('status') or 'unreviewed'))}",
-        f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
-        f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
+        f"- 태그: {markdown_line(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
+        f"- 분석자 메모: {markdown_note(item.get('note') or '없음')}",
     ]
     record_time_line = bookmark_record_time_line(item)
     if record_time_line:
@@ -258,21 +260,21 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     if source_hits:
         lines.append("- 원문 검색에서 인용한 결과:")
         for hit in source_hits:
-            lines.append(f"  - 인용: {markdown_text(hit.get('citation', ''))}")
+            lines.append(f"  - 인용: {markdown_line(hit.get('citation', ''))}")
             if hit.get("source_type"):
                 lines.append(f"    - 검색 위치: {label(HIT_SOURCE_LABELS, hit.get('source_type'))}")
             if hit.get("structured_citation"):
-                lines.append(f"    - 상세 인용: {markdown_text(hit.get('structured_citation'))}")
+                lines.append(f"    - 상세 인용: {markdown_line(hit.get('structured_citation'))}")
             if hit.get("source_locator"):
                 lines.append(f"    - 원본 위치: {markdown_code(hit.get('source_locator'))}")
             if hit.get("matched_terms"):
-                lines.append(f"    - 일치한 검색어: {markdown_text(hit.get('matched_terms'))}")
+                lines.append(f"    - 일치한 검색어: {markdown_line(hit.get('matched_terms'))}")
             if hit.get("result_hash"):
                 lines.append(f"    - 결과 해시: {markdown_code(hit.get('result_hash'))}")
             if hit.get("snippet"):
-                lines.append(f"    - 원문 일부: {markdown_text(hit.get('snippet'))}")
+                lines.append(f"    - 원문 일부: {markdown_line(hit.get('snippet'))}")
             if hit.get("review_hint"):
-                lines.append(f"    - 확인할 점: {markdown_text(hit.get('review_hint'))}")
+                lines.append(f"    - 확인할 점: {markdown_line(hit.get('review_hint'))}")
     lines.extend(
         [
             f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -289,7 +291,7 @@ def _skipped_item_lines(submission_manifest: Mapping[str, object]) -> list[str]:
     if not isinstance(skipped, list) or not skipped:
         return ["- 없음"]
     return [
-        f"- {markdown_code(item.get('path', ''))}: {markdown_text(label(SKIP_REASON_LABELS, item.get('reason', '')))}"
+        f"- {markdown_code(item.get('path', ''))}: {markdown_line(label(SKIP_REASON_LABELS, item.get('reason', '')))}"
         for item in skipped
         if isinstance(item, Mapping)
     ]
@@ -330,8 +332,8 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
     elif state == "live":
         state_text = " (레코드 상태: 활성)"
     else:
-        state_text = f" (레코드 상태: 복원 후보 `{state}` — 활성 기록이 아니며 활성 합계에 넣지 않음)"
-    return f"- 기록 시각: `{timestamp or '미상'}`{state_text}"
+        state_text = f" (레코드 상태: 복원 후보 {markdown_code(state)} — 활성 기록이 아니며 활성 합계에 넣지 않음)"
+    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{state_text}"
 
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
@@ -348,7 +350,7 @@ def deleted_file_lines(evidence: Mapping[str, object]) -> list[str]:
     return [
         "- 삭제 상태: 삭제된 파일을 복구한 사본",
         *([f"- 삭제 전 경로: {markdown_code(original)}"] if original else []),
-        *([f"- 복구 한계: {markdown_text(limits)}"] if limits else []),
+        *([f"- 복구 한계: {markdown_line(limits)}"] if limits else []),
     ]
 
 
@@ -450,20 +452,15 @@ def trim_report_inline_text(value: str, *, limit: int = 240) -> str:
     return f"{normalized[: limit - 3]}..."
 
 
-def build_case_indicator_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
-    return build_case_source_review_rows(case_payload, "indicators", limit=limit)
+def build_case_indicator_rows(case_payload: Mapping[str, object]) -> list[dict[str, object]]:
+    return build_case_source_review_rows(case_payload, "indicators")
 
 
-def build_case_compare_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
-    return build_case_source_review_rows(case_payload, "compare", limit=limit)
+def build_case_compare_rows(case_payload: Mapping[str, object]) -> list[dict[str, object]]:
+    return build_case_source_review_rows(case_payload, "compare")
 
 
-def build_case_source_review_rows(
-    case_payload: Mapping[str, object],
-    source_command: str,
-    *,
-    limit: int = 20,
-) -> list[dict[str, object]]:
+def build_case_source_review_rows(case_payload: Mapping[str, object], source_command: str) -> list[dict[str, object]]:
     bookmarks = case_payload.get("bookmarks")
     if not isinstance(bookmarks, list):
         return []
@@ -484,8 +481,6 @@ def build_case_source_review_rows(
                 "note": str(bookmark.get("note") or ""),
             }
         )
-        if len(rows) >= limit:
-            break
     return rows
 
 
@@ -506,7 +501,7 @@ def build_hash_only_report(
             hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
             lines.extend(
                 [
-                    f"### 2.{index}. {markdown_text(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
+                    f"### 2.{index}. {markdown_line(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
                     "",
                     f"- 경로: {markdown_code(evidence.get('path', ''))}",
                     f"- MD5: {markdown_code(hashes.get('md5', ''))}",

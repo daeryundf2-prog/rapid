@@ -279,6 +279,8 @@ def query_columnar_artifact_records(
             "install_hint": capabilities.get("install_hint", "pip install .[columnar]"),
             "parquet_path": str(parquet_path),
         }
+    from .source_reader.sqlite_tables import escape_sqlite_like
+
     bounded_limit = max(1, min(int(limit), COLUMNAR_ARTIFACTS_QUERY_MAX_LIMIT))
     bounded_offset = max(0, int(offset))
     conditions: list[str] = []
@@ -290,8 +292,11 @@ def query_columnar_artifact_records(
         conditions.append("artifact_type = ?")
         parameters.append(artifact_type)
     if keyword:
-        conditions.append("lower(fields_json) LIKE ?")
-        parameters.append(f"%{keyword.lower()}%")
+        lowered = keyword.lower()
+        # WHY: fields_json is JSON text, where a backslash, quote or tab inside a value is written escaped (RFC 8259 s7).
+        patterns = dict.fromkeys((lowered, json.dumps(lowered, ensure_ascii=False)[1:-1]))
+        conditions.append("(" + " OR ".join(["lower(fields_json) LIKE ? ESCAPE '\\'"] * len(patterns)) + ")")
+        parameters.extend(f"%{escape_sqlite_like(pattern)}%" for pattern in patterns)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     started = time.perf_counter()
     with duckdb.connect(database=":memory:") as connection:

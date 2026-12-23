@@ -11763,6 +11763,17 @@
       "api": [],
       "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
     },
+    "user-activity-cut": {
+      "label": "user-activity-cut",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-cut"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
     "user-activity-error": {
       "label": "user-activity-error",
       "kind": "panel",

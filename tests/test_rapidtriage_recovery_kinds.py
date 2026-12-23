@@ -125,7 +125,7 @@ class CarvingRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case"
             root.mkdir()
-            (root / "unallocated.bin").write_bytes(b"noise%PDF-1.7\nbody%%EOFtail")
+            (root / "unallocated.bin").write_bytes(b"noise\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRbodyIEND\xaeB`\x82tail")
 
             payload = run_bounded_carving(root, Path(tmp_dir) / "carve")
 
@@ -135,7 +135,7 @@ class CarvingRecoveryTests(unittest.TestCase):
             self.assertEqual(recovery["confidence"], "high")
             self.assertEqual(recovery["validation_status"], "partial")
             self.assertEqual(recovery["boundary_method"], "signature-footer")
-            self.assertEqual(recovery["signature_type"], "pdf")
+            self.assertEqual(recovery["signature_type"], "png")
             self.assertEqual(recovery["source_offset"], entry["offset"])
             self.assertEqual(payload["summary"]["candidate_kind_counts"], {"carved": 1})
 
@@ -245,7 +245,10 @@ class FilesystemRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             mft = Path(tmp_dir) / "$MFT"
             mft.write_bytes(b"\x00" * 64)
-            record = {"record_number_candidate": 5, "in_use": True, "path_candidates": ["Windows/a.txt"]}
+            record = {
+                "record_number_candidate": 5, "in_use": True, "path_candidates": ["Windows/a.txt"],
+                "file_name_entries": [{"file_name": "a.txt"}],
+            }
 
             artifact = build_native_mft_record(mft, record, 0)
 

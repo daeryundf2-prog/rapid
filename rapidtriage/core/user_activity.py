@@ -8,14 +8,18 @@ rows, with a thin FastAPI route (routes_user_activity.py) doing the run-output I
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import PureWindowsPath
 
 # WHY: Action category ids mirror the model's artifact evidence categories, not UI labels.
 
 DOCUMENT_OPEN = "document-open"
+FOLDER_OPEN = "folder-open"
 PROGRAM_EXECUTION = "program-execution"
+PROGRAM_PRESENCE = "program-presence"
 WEB_VISIT = "web-visit"
 DOWNLOAD = "download"
 USB_CONNECT = "usb-connect"
@@ -24,7 +28,9 @@ FILE_DELETE = "file-delete"
 
 ACTION_CATEGORY_LABELS: dict[str, str] = {
     DOCUMENT_OPEN: "문서 열람",
+    FOLDER_OPEN: "폴더 열람",
     PROGRAM_EXECUTION: "프로그램 실행",
+    PROGRAM_PRESENCE: "프로그램 존재 흔적(실행 증거 아님)",
     WEB_VISIT: "웹 방문",
     DOWNLOAD: "다운로드",
     USB_CONNECT: "USB 연결",
@@ -35,7 +41,9 @@ ACTION_CATEGORY_LABELS: dict[str, str] = {
 # WHY: Fixed order keeps 0-count categories listed, so the artifact evidence set stays complete.
 ACTION_CATEGORY_ORDER: tuple[str, ...] = (
     DOCUMENT_OPEN,
+    FOLDER_OPEN,
     PROGRAM_EXECUTION,
+    PROGRAM_PRESENCE,
     WEB_VISIT,
     DOWNLOAD,
     USB_CONNECT,
@@ -51,6 +59,11 @@ class ArtifactActionRule:
     WHY: Every parser (os_account.py, browser.py, eventlog.py, ...) writes its own field names into
     ``details``; a candidate-field chain (first present field wins) keeps this table a plain
     lookup instead of one branch per artifact schema.
+
+    ``time_fields`` hold the time of the action itself. A time of something else (the opened file's own
+    modified time, a key's last write) goes to ``other_times`` with the label that says what it is.
+    ``when`` = (field, accepted values): other rows of the type are no such action.
+    ``needs_any``: a row with none of these fields filled records no action.
     """
 
     category: str
@@ -58,75 +71,166 @@ class ArtifactActionRule:
     target_fields: tuple[str, ...]
     app_fields: tuple[str, ...] = ()
     app_literal: str | None = None
+    other_times: tuple[tuple[str, str], ...] = ()
+    when: tuple[str, tuple[object, ...]] | None = None
+    needs_any: tuple[str, ...] = ()
 
+    def accepts(self, details: Mapping[str, object]) -> bool:
+        if self.when is not None and details.get(self.when[0]) not in self.when[1]:
+            return False
+        return not self.needs_any or any(details.get(name) for name in self.needs_any)
+
+
+_TARGET_MODIFIED = (("target_modified_at", "대상 파일 수정 시각"),)
 
 # WHY: Keyed by kind then artifact_type so the route reads only the run-output schema it needs.
-ARTIFACT_ACTION_MAP: dict[str, dict[str, ArtifactActionRule]] = {
+ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
     "recent-files": {
-        "recent-shortcut": ArtifactActionRule(
-            DOCUMENT_OPEN,
-            ("target_modified_at", "accessed_at", "modified_at"),
-            ("target_path", "path"),
-            app_literal="Windows Explorer",
+        # WHY: evidence semantics: the header times of a shortcut are the target file's own times; the
+        # shortcut does not record when the document was opened, so that time stays empty.
+        "recent-shortcut": (
+            ArtifactActionRule(
+                DOCUMENT_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer", other_times=_TARGET_MODIFIED
+            ),
         ),
-        "shell-shortcut": ArtifactActionRule(
-            DOCUMENT_OPEN,
-            ("target_modified_at", "accessed_at", "modified_at"),
-            ("target_path", "path"),
-            app_literal="Windows Explorer",
+        # WHY: evidence semantics: only a DestList entry records a use; pinned and task links do not.
+        "jumplist-entry": (
+            ArtifactActionRule(
+                DOCUMENT_OPEN,
+                ("destlist_last_modified_at",),
+                ("target_path", "destlist_path"),
+                ("application_name", "application_id_hash"),
+                other_times=_TARGET_MODIFIED,
+                when=("destlist_entry_present", (True,)),
+            ),
         ),
     },
     "windows-shellbags": {
-        "shellbag-entry": ArtifactActionRule(
-            DOCUMENT_OPEN, ("last_write_time", "modified_at"), ("folder_path", "path"), app_literal="Windows Explorer"
+        "shellbag-entry": (
+            ArtifactActionRule(
+                FOLDER_OPEN,
+                (),
+                ("shell_path",),
+                app_literal="Windows Explorer",
+                other_times=(("key_last_written_at", "셸백 키 기록 시각"),),
+                needs_any=("shell_path",),
+            ),
         ),
     },
     "windows-registry": {
-        "registry-user-activity": ArtifactActionRule(
-            DOCUMENT_OPEN, ("last_written_at", "modified_at"), ("value", "path"), app_literal="Windows Explorer"
+        # WHY: evidence semantics: ``timestamp`` is set only on the entry the key time belongs to (head of the MRU list).
+        "registry-user-activity": (
+            ArtifactActionRule(
+                DOCUMENT_OPEN,
+                ("timestamp",),
+                ("activity_value",),
+                app_literal="Windows Explorer",
+                when=("user_activity_category", ("recent-document",)),
+                needs_any=("activity_value",),
+            ),
+            ArtifactActionRule(
+                WEB_VISIT,
+                ("timestamp",),
+                ("activity_value",),
+                app_literal="Internet Explorer",
+                when=("user_activity_category", ("typed-url",)),
+                needs_any=("activity_value",),
+            ),
+            ArtifactActionRule(
+                PROGRAM_EXECUTION,
+                ("timestamp",),
+                ("activity_value",),
+                app_literal="실행 창(RunMRU)",
+                when=("user_activity_category", ("run-dialog-mru",)),
+                needs_any=("activity_value",),
+            ),
+        ),
+        "windows-usb-device": (
+            ArtifactActionRule(
+                USB_CONNECT,
+                ("last_arrival_at",),
+                ("friendly_name", "device_class_id", "serial_number"),
+                app_literal="USB",
+                other_times=(("first_install_at", "처음 설치 시각"), ("install_at", "설치 시각")),
+            ),
         ),
     },
     "windows-execution": {
-        "userassist-schema-entry": ArtifactActionRule(
-            PROGRAM_EXECUTION, ("last_executed_at", "run_at"), ("program_path", "path"), ("program_name",)
+        # WHY: evidence semantics: an entry without a run time and with run counter 0 records no run.
+        "userassist-schema-entry": (
+            ArtifactActionRule(
+                PROGRAM_EXECUTION, ("timestamp",), ("executable_path", "display_path"), needs_any=("timestamp", "run_counter")
+            ),
         ),
-        "bam-schema-entry": ArtifactActionRule(
-            PROGRAM_EXECUTION, ("last_execution_time", "run_at"), ("program_path", "path"), ("program_name",)
+        "bam-schema-entry": (
+            ArtifactActionRule(PROGRAM_EXECUTION, ("timestamp",), ("executable_path",), needs_any=("timestamp",)),
         ),
-        "shimcache-schema-entry": ArtifactActionRule(
-            PROGRAM_EXECUTION, ("last_modified_time", "run_at"), ("path",), ("program_name",)
+        # WHY: evidence semantics: ShimCache and Amcache prove that the file was present, not that it ran.
+        "shimcache-schema-entry": (
+            ArtifactActionRule(
+                PROGRAM_PRESENCE,
+                (),
+                ("executable_path", "packaged_app"),
+                other_times=(("timestamp", "프로그램 파일 수정 시각"),),
+                needs_any=("executable_path", "packaged_app"),
+            ),
         ),
-        "amcache-schema-row": ArtifactActionRule(
-            PROGRAM_EXECUTION, ("install_time", "last_modified_time"), ("path", "program_path"), ("program_name",)
+        "amcache-schema-row": (
+            ArtifactActionRule(
+                PROGRAM_PRESENCE,
+                (),
+                ("executable_path", "product_name"),
+                other_times=(("key_last_written_at", "Amcache 항목 기록 시각"),),
+                needs_any=("executable_path", "product_name"),
+            ),
         ),
     },
     "windows-prefetch": {
-        "prefetch-file": ArtifactActionRule(
-            PROGRAM_EXECUTION, ("last_run_time", "modified_at"), ("executable_name", "path"), ("executable_name",)
+        "prefetch-file": (
+            ArtifactActionRule(PROGRAM_EXECUTION, ("last_run_at",), ("executable_path", "executable_hint"), ("executable_hint",)),
         ),
     },
     "browser": {
-        "browser-history": ArtifactActionRule(WEB_VISIT, ("visit_time", "last_visit_time"), ("url",), ("browser",)),
-        "browser-history-downloads": ArtifactActionRule(
-            DOWNLOAD, ("download_time", "start_time"), ("target_path", "url"), ("browser",)
+        "browser-visit": (ArtifactActionRule(WEB_VISIT, ("timestamp",), ("url",), ("browser",)),),
+        # WHY: evidence rows: Chromium and Firefox visits are ``browser-visit`` rows; only WebCache has none.
+        "browser-history": (
+            ArtifactActionRule(
+                WEB_VISIT,
+                ("accessed_at",),
+                ("url",),
+                ("browser",),
+                other_times=(("last_visited_local_at", "마지막 방문 시각(PC 현지 시각)"),),
+                when=("row_kind", ("webcache-history", "webcache-history-period")),
+            ),
         ),
+        "browser-download": (ArtifactActionRule(DOWNLOAD, ("started_at",), ("target_path", "url"), ("browser",)),),
     },
     "windows-system": {
-        "usb-setupapi-device": ArtifactActionRule(
-            USB_CONNECT, ("install_time", "first_install_time"), ("device_description", "device_id"), app_literal="USB"
-        ),
-        "usb-setupapi-device-install-candidate": ArtifactActionRule(
-            USB_CONNECT, ("install_time", "first_install_time"), ("device_description", "device_id"), app_literal="USB"
+        # WHY: evidence semantics: SetupAPI records the installation of a device, not a connection.
+        "usb-setupapi-device": (
+            ArtifactActionRule(
+                USB_CONNECT,
+                (),
+                ("product", "usb_instance_id"),
+                app_literal="USB",
+                other_times=(("first_install_at", "처음 설치 시각"),),
+            ),
         ),
     },
     "windows-filesystem": {
-        "recycle-bin-entry": ArtifactActionRule(
-            FILE_DELETE, ("deleted_at", "deletion_time"), ("original_path", "path"), app_literal="Windows Explorer"
+        "recycle-bin-entry": (
+            ArtifactActionRule(FILE_DELETE, ("deleted_at",), ("original_path", "recycle_id"), app_literal="Windows Explorer"),
         ),
     },
     "eventlog": {
-        "eventlog-logon-session": ArtifactActionRule(
-            LOGON, ("logon_time", "time"), ("logon_type", "workstation_name"), app_literal="winlogon"
+        "eventlog-logon-session": (
+            ArtifactActionRule(
+                LOGON,
+                ("started_at",),
+                ("workstation_name", "source_ip", "computer"),
+                app_literal="winlogon",
+                other_times=(("ended_at", "로그오프 시각"),),
+            ),
         ),
     },
 }
@@ -135,14 +239,28 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, ArtifactActionRule]] = {
 _DIRECT_USER_FIELDS: tuple[str, ...] = (
     "target_user_name",
     "user_name",
+    "user",
     "hive_user",
     "profile_owner",
     "account_name",
 )
-_DIRECT_SID_FIELDS: tuple[str, ...] = ("user_sid", "sid", "owner_sid")
-# WHY: A per-user profile path is itself artifact evidence of the owning account (direct, per the model).
-_PROFILE_PATH_RE = re.compile(r"[\\/]Users[\\/]([^\\/]+)[\\/]", re.IGNORECASE)
+_DIRECT_SID_FIELDS: tuple[str, ...] = ("user_sid", "sid", "owner_sid", "sid_hint")
 _SID_RE = re.compile(r"^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=4096)
+def profile_owner(source_path: str, evidence_roots: tuple[str, ...]) -> str:
+    """Name of the profile folder that holds ``source_path``, counted below the evidence root; ``""`` when unknown.
+
+    WHY: evidence attribution: a copy under ``C:\\Users\\<examiner>\\case`` names the examiner, not the evidence user.
+    """
+    from ..artifacts.windows.common import evidence_profile_folder
+
+    for root in evidence_roots:
+        folder = evidence_profile_folder(PureWindowsPath(source_path), PureWindowsPath(root))
+        if folder is not None:
+            return folder.name
+    return ""
 
 
 def _first_present(details: Mapping[str, object], fields: Sequence[str]) -> str:
@@ -160,7 +278,7 @@ def _field_of(details: Mapping[str, object], fields: Sequence[str], value: str) 
     return fields[0] if fields else ""
 
 
-def classify_user(details: Mapping[str, object]) -> tuple[str, bool, str]:
+def classify_user(details: Mapping[str, object], evidence_roots: tuple[str, ...] = ()) -> tuple[str, bool, str]:
     """``(user_raw, direct, basis)`` of one row's ``details``.
 
     WHY: Direct = the artifact record itself names the user (eventlog TargetUserName, a hive's
@@ -170,21 +288,21 @@ def classify_user(details: Mapping[str, object]) -> tuple[str, bool, str]:
     direct_name = _first_present(details, _DIRECT_USER_FIELDS)
     if direct_name:
         return direct_name, True, _field_of(details, _DIRECT_USER_FIELDS, direct_name)
-    direct_sid = _first_present(details, _DIRECT_SID_FIELDS)
-    if direct_sid:
-        return direct_sid, True, _field_of(details, _DIRECT_SID_FIELDS, direct_sid)
+    for name in _DIRECT_SID_FIELDS:
+        sid = str(details.get(name) or "")
+        if _SID_RE.match(sid):
+            return sid, True, name
     source_path = _first_present(details, ("source_path", "path"))
-    if source_path:
-        match = _PROFILE_PATH_RE.search(source_path)
-        if match:
-            return match.group(1), True, "per-user profile path"
+    owner = profile_owner(source_path, evidence_roots) if source_path else ""
+    if owner:
+        return owner, True, "per-user profile path"
     inferred = _first_present(details, ("inferred_user_hint",))
     if inferred:
         return inferred, False, "휴리스틱 추정(경로 패턴)"
     return "", False, ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ActivityRow:
     time: str
     user_raw: str
@@ -195,6 +313,8 @@ class ActivityRow:
     app: str
     direct: bool
     basis: str
+    other_time: str = ""
+    other_time_label: str = ""
 
 
 def build_sid_name_map(account_rows: Iterable[Mapping[str, object]]) -> dict[str, str]:
@@ -224,25 +344,38 @@ def display_name(user_raw: str, sid_name_map: Mapping[str, str]) -> str:
     return sid_name_map.get(user_raw, user_raw)
 
 
-def classify_row(artifact_type: str, kind: str, row: Mapping[str, object]) -> ActivityRow | None:
+def classify_row(
+    artifact_type: str, kind: str, row: Mapping[str, object], evidence_roots: tuple[str, ...] = ()
+) -> ActivityRow | None:
     """One run-output row (``{artifact_type, details}``) -> an :class:`ActivityRow`, or ``None``
-    when ``artifact_type``/``kind`` is not in :data:`ARTIFACT_ACTION_MAP` (not a 사용자 행위 source)."""
-    rule = ARTIFACT_ACTION_MAP.get(kind, {}).get(artifact_type)
-    if rule is None:
+    when no rule of :data:`ARTIFACT_ACTION_MAP` accepts it (not a 사용자 행위 source)."""
+    rules = ARTIFACT_ACTION_MAP.get(kind, {}).get(artifact_type, ())
+    if not rules:
         return None
     details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
-    user_raw, direct, basis = classify_user(details)
+    rule = next((item for item in rules if item.accepts(details)), None)
+    if rule is None:
+        return None
+    user_raw, direct, basis = classify_user(details, evidence_roots)
+    target = _first_present(details, rule.target_fields)
+    category = rule.category
+    if category == WEB_VISIT and target.lower().startswith("file:"):
+        # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
+        category = DOCUMENT_OPEN
+    other = next(((str(details[name]), label) for name, label in rule.other_times if details.get(name)), ("", ""))
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(
         time=_first_present(details, rule.time_fields),
         user_raw=user_raw,
         user_display=user_raw,
-        action=rule.category,
-        action_label=ACTION_CATEGORY_LABELS[rule.category],
-        target=_first_present(details, rule.target_fields),
+        action=category,
+        action_label=ACTION_CATEGORY_LABELS[category],
+        target=target,
         app=app,
         direct=direct,
         basis=basis or artifact_type,
+        other_time=other[0],
+        other_time_label=other[1],
     )
 
 
@@ -253,23 +386,10 @@ def aggregate_user_activity(
     user: str | None = None,
     action: str | None = None,
 ) -> dict[str, object]:
-    """``{categories: [{id, label, count, direct_count, inferred_count}, ...], rows: [...]}``
+    """``{categories: [{id, label, count, direct_count, inferred_count, unknown_count}, ...], rows: [...]}``
     (model §3): every category of :data:`ACTION_CATEGORY_ORDER` is listed even with 0 rows;
     ``user``/``action`` filter the grid rows (the chips always count the whole run)."""
-    resolved = [
-        ActivityRow(
-            time=row.time,
-            user_raw=row.user_raw,
-            user_display=display_name(row.user_raw, sid_name_map),
-            action=row.action,
-            action_label=row.action_label,
-            target=row.target,
-            app=row.app,
-            direct=row.direct,
-            basis=row.basis,
-        )
-        for row in activity_rows
-    ]
+    resolved = [replace(row, user_display=display_name(row.user_raw, sid_name_map)) for row in activity_rows]
     categories: list[dict[str, object]] = []
     for action_id in ACTION_CATEGORY_ORDER:
         of_action = [row for row in resolved if row.action == action_id]
@@ -279,7 +399,8 @@ def aggregate_user_activity(
                 "label": ACTION_CATEGORY_LABELS[action_id],
                 "count": len(of_action),
                 "direct_count": sum(1 for row in of_action if row.direct),
-                "inferred_count": sum(1 for row in of_action if not row.direct),
+                "inferred_count": sum(1 for row in of_action if row.user_raw and not row.direct),
+                "unknown_count": sum(1 for row in of_action if not row.user_raw),
             }
         )
     filtered = resolved
@@ -298,6 +419,8 @@ def aggregate_user_activity(
             "app": row.app,
             "direct": row.direct,
             "basis": row.basis,
+            "other_time": row.other_time,
+            "other_time_label": row.other_time_label,
         }
         for row in filtered
     ]

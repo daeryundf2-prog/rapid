@@ -259,6 +259,9 @@ class _FatWalk:
         self._restore_times(node, target.path)
         self.stats["files"] += 1
         self.stats["bytes"] += size
+        if node.valid_size is not None and node.valid_size < size:
+            self.stats["uninitialized_tail_files"] += 1
+            self.names.uninitialized_tail(target, size, node.valid_size)
         return True
 
     def _restore_times(self, node: FatNode, path: Path) -> None:
@@ -279,7 +282,7 @@ class _FatWalk:
         self._recover_queued(listed)
         try:
             orphans = list(self.volume.orphan_directories(listed, lambda: _notify_progress(self.on_progress, self.stats)))
-            # WHY: a directory records no name of its own in either format; its parent's entry has it, so parents go first.
+            # WHY: evidence naming: an orphan folder below another one is listed through it, which gives it its name.
             inner = {
                 entry.first_cluster
                 for cluster, foreign in orphans
@@ -480,6 +483,7 @@ def extract_fat_partition(
     return {
         "fat_extraction": facts,
         "output_name_collisions": names.report,
+        "uninitialized_tails": names.uninitialized,
         "system_artifacts": {} if log_path is None else {"fat_entries": str(log_path)},
         "volume_name": volume.volume_name,
         "serial": volume.serial,
@@ -553,6 +557,12 @@ def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> 
         notes.append(
             f"삭제 폴더 {stats['deleted_folders_incomplete']:,}개는 파일 목록의 일부나 전부를 읽지 못했습니다. "
             f"그 안에 있던 삭제 파일이 결과에 빠졌을 수 있습니다. 목록은 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        )
+    if stats["uninitialized_tail_files"]:
+        notes.append(
+            f"파일 {stats['uninitialized_tail_files']:,}개는 크기보다 앞부분까지만 기록됐습니다(exFAT ValidDataLength). 그 뒤는 Windows에서처럼 "
+            "0으로 채웠고, 같은 위치의 클러스터에 남아 있을 수 있는 이전 파일의 내용은 넣지 않았습니다. "
+            "목록은 native_uninitialized_tails에 있습니다(앞 1,000개)."
         )
     skipped = [f"{_SKIP_TEXT_KO[reason]} {stats[reason]:,}개" for reason in SKIP_REASONS if stats[reason]]
     if skipped:

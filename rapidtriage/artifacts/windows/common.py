@@ -14,6 +14,10 @@ from ..review import (
 )
 
 WINDOWS_USERS_DIRNAME = "Users"
+# WHY: an evidence timestamp outside 1980-01-01 .. 2100-01-01 comes from a wrong unit or damaged bytes.
+PLAUSIBLE_UNIX_SECONDS = (315_532_800, 4_102_444_800)
+WINDOWS_PROFILE_PARENTS = frozenset({"users", "documents and settings"})
+WINDOWS_PROFILE_APPDATA = frozenset({"appdata", "application data", "local settings"})
 
 
 def _user_home_candidates(root: Path) -> list[Path]:
@@ -47,6 +51,31 @@ def collect_user_homes(
 ) -> Iterator[ArtifactRecord]:
     """``collect_home`` rows of every Windows profile; an unreadable profile gives one row and the next user follows."""
     return collect_homes(provider, root / WINDOWS_USERS_DIRNAME, lambda: _user_home_candidates(root), collect_home)
+
+
+def evidence_profile_folder(path: Path, root: Path) -> Path | None:
+    r"""Profile folder (``Users\<name>``) that holds ``path``, counted from the evidence ``root``; None when unknown.
+
+    The place of an evidence copy (``C:\Users\<examiner>\case``) names the examiner, not the evidence user. The
+    path above the root counts only when the root itself is a ``Users`` folder, a profile, or part of a
+    profile's ``AppData`` other than ``Temp`` and RapidTriage's own folder, where evidence copies are unpacked.
+    """
+    try:
+        below = path.relative_to(root).parts
+    except ValueError:
+        return None
+    for index, part in enumerate(below[:-2]):
+        if part.lower() in WINDOWS_PROFILE_PARENTS:
+            return root.joinpath(*below[: index + 2])
+    above = [part.lower() for part in root.parts]
+    for index in range(len(above) - 1, -1, -1):
+        if above[index] in WINDOWS_PROFILE_PARENTS:
+            inner = above[index + 2 :]
+            if inner and (inner[0] not in WINDOWS_PROFILE_APPDATA or not {"temp", "rapidtriage"}.isdisjoint(inner)):
+                return None
+            parts = (*root.parts, *below)
+            return Path(*parts[: index + 2]) if index + 2 < len(parts) else None
+    return None
 
 
 def isoformat_from_timestamp(timestamp: float | None) -> str | None:

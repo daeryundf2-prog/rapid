@@ -10,7 +10,7 @@ existing browser row types:
 container              artifact type               fields
 =====================  ==========================  ========================================
 History, MSHist*       ``browser-history``          url, user (``Visited: user@url``), visit_count,
-                                                   last visited / created / modified / expires
+                                                   last visited (UTC or local), expires
 Content                ``browser-cache-entry``      url, response headers, cached file (INetCache)
                                                    size + SHA-256 when the file is present
 Cookies                ``browser-cookie``           host, path, created / last accessed / expires
@@ -19,7 +19,9 @@ iedownload             ``browser-download``         source URL and target path (
 =====================  ==========================  ========================================
 
 Other containers (``DOMStore``, ``feedplat``, ``iecompat`` …) are only counted in the
-decode summary. Times are FILETIME (100 ns since 1601-01-01 UTC). The reader does not
+decode summary. Times are FILETIME (100 ns since 1601-01-01 UTC), except ``ModifiedTime`` of an
+``MSHist*`` row: the last visit on the wall clock of the computer. ``AccessedTime`` is that visit in
+UTC in a daily container, and only the creation of the period in a weekly one. The reader does not
 replay the transaction log: a dirty database (``WebCacheV01.jfm`` next to it, dirty
 state in the header) may miss its newest rows; the summary carries that limitation.
 """
@@ -51,7 +53,14 @@ MAX_CONTENT_FILE_HASH_BYTES = 4 * 1024 * 1024
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 FILETIME_MIN = 116_444_736_000_000_000  # 1970-01-01
 FILETIME_MAX = 160_000_000_000_000_000  # ~2108
-UTF16_STRING = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+# WHY: format: an ASCII run, or the start of a path whose first folder name is not ASCII.
+UTF16_STRING = re.compile(rb"(?:[\x20-\x7e]\x00){6,}|[A-Za-z]\x00:\x00\\\x00|\\\x00\\\x00")
+# WHY: encoding: UTF-16LE code units of text only, so no control character, no unpaired surrogate, no U+FFFE / U+FFFF.
+UTF16_TEXT = re.compile(
+    rb"(?:[\x20-\x7e\xa0-\xff]\x00|[\x00-\xff][\x01-\xd7\xe0-\xfe]|[\x00-\xfd]\xff|[\x00-\xff][\xd8-\xdb][\x00-\xff][\xdc-\xdf])*",
+    re.DOTALL,
+)
+MIN_UTF16_CHARS = 6
 # One path component of the INetCache layout: no separators, no drive / UNC / device
 # prefixes, no ``..``; a SecureDirectories slot is exactly 8 such characters.
 SAFE_COMPONENT = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,255}$")
@@ -103,7 +112,8 @@ def split_user_url(url: str) -> tuple[str, str]:
         elif text.lower().startswith("cookie:"):
             text = text[7:]
     user, sep, rest = text.partition("@")
-    if sep and "/" not in user and " " not in user:
+    # WHY: the cache format is <username>@<URI>; an account name may hold spaces (USER_INFO_1), never "/" or ":".
+    if sep and "/" not in user and ":" not in user:
         return user, rest
     return "", text
 
@@ -117,9 +127,30 @@ def host_of(url: str) -> str:
 
 
 def utf16_strings(blob: object, limit: int = 32) -> list[str]:
+    """UTF-16LE strings that start with ASCII and end at a NUL or at the end of ``blob``; else only the ASCII run."""
     if not isinstance(blob, (bytes, bytearray)):
         return []
-    return [match.group(0).decode("utf-16-le", "replace") for match in UTF16_STRING.finditer(bytes(blob))][:limit]
+    data = bytes(blob)
+    strings: list[str] = []
+    consumed = 0
+    unterminated = [0, 0]
+    for match in UTF16_STRING.finditer(data):
+        start, end = match.span()
+        if start < consumed:
+            continue
+        # WHY: byte offsets up to here already read as text without a terminator; reading them again is quadratic.
+        if end >= unterminated[end % 2]:
+            text = UTF16_TEXT.match(data, end)
+            text_end = text.end() if text else end
+            if text_end >= len(data) - 1 or data[text_end : text_end + 2] == b"\x00\x00":
+                end = consumed = text_end
+            else:
+                unterminated[end % 2] = text_end
+        if end - start >= MIN_UTF16_CHARS * 2:
+            strings.append(data[start:end].decode("utf-16-le", "replace"))
+        if len(strings) >= limit:
+            break
+    return strings
 
 
 def safe_component(value: str) -> bool:
@@ -339,6 +370,38 @@ def _safe_rows(database: EseDatabase, table: EseTable, entry: dict[str, object])
         entry["error"] = f"{type(exc).__name__}"
 
 
+def is_daily_history(container: str) -> bool:
+    """``MSHist01<from><to>`` with one day between the two dates (``YYYYMMDD``)."""
+    period = re.fullmatch(r"mshist\d\d(\d{8})(\d{8})", container.lower())
+    if period is None:
+        return False
+    try:
+        start, end = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) for day in period.groups())
+    except ValueError:
+        return False
+    return end - start == dt.timedelta(days=1)
+
+
+def _history_times(container: str, fields: dict[str, object]) -> tuple[str | None, str]:
+    """Set the visit times of a history row in ``fields``; returns its time and what that time is."""
+    accessed, modified = fields["accessed_at"], fields["modified_at"]
+    if container.lower() == "history":
+        fields["last_visited_at"] = accessed
+        return accessed or modified, "last-visited" if accessed else "modified"
+    # WHY: format: libmsiecf documents the second time of a daily and weekly history as the last visit in local time.
+    local = str(modified).removesuffix("+00:00") if modified else None
+    fields.update(modified_at=None, last_visited_local_at=local)
+    if is_daily_history(container):
+        fields["last_visited_at"] = accessed
+        if accessed or not local:
+            return accessed, "last-visited"
+    else:
+        fields.update(accessed_at=None, history_created_at=accessed, last_visited_at=local)
+    if local:
+        fields["timestamp_timezone"] = "local-unknown"
+    return local, "last-visited"
+
+
 def map_container_row(
     path: Path,
     mapped: str,
@@ -381,7 +444,8 @@ def map_container_row(
                 "hidden": False,
             }
         )
-        return mapped, accessed or modified, "last-visited" if accessed else "modified", common
+        timestamp, timestamp_kind = _history_times(container, common)
+        return mapped, timestamp, timestamp_kind, common
     if mapped == "browser-cookie":
         host, _, cookie_path = url.partition("/")
         common.update(

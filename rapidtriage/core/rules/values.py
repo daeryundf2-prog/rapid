@@ -16,7 +16,12 @@ from .model import Rule, RuleConfigError
 # Rule IOC hashes: MD5, SHA-1 or SHA-256 (indicator rows carry all three;
 # file content matching compares SHA-256 only).
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
-URL_RE = re.compile(r"https?://[^\s\]\[\)\(\}\{\"'<>]+", re.IGNORECASE)
+# WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+URL_RE = re.compile(
+    r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\]\[\)\(\}\{\"'<>|]+"
+    r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
+    re.IGNORECASE,
+)
 DOMAIN_LITERAL_RE = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
     re.IGNORECASE,
@@ -27,15 +32,11 @@ def is_domain_literal(value: str) -> bool:
     return bool(DOMAIN_LITERAL_RE.fullmatch(value)) and " " not in value and "/" not in value
 
 
-def rule_has_terms(rule: Rule) -> bool:
-    return any((rule.keywords, rule.hashes, rule.domains, rule.urls))
-
-
 def dedupe_rules(rules: Sequence[Rule]) -> list[Rule]:
     deduped: list[Rule] = []
     seen: set[tuple[object, ...]] = set()
     for rule in rules:
-        key = (rule.id, rule.keywords, rule.hashes, rule.domains, rule.urls)
+        key = (rule.id, rule.keywords, rule.hashes, rule.domains, rule.urls, rule.match_all)
         if key in seen:
             continue
         seen.add(key)
@@ -90,7 +91,10 @@ def parse_timestamp(value: str | None) -> dt.datetime | None:
             return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
+    try:
+        return parsed.astimezone(dt.timezone.utc)
+    except OverflowError:
+        return None
 
 
 def compute_sha256(path: str) -> str | None:

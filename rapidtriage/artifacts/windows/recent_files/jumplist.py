@@ -93,6 +93,7 @@ def jump_list_metadata(
             "sha256_scope": str(stream.get("sha256_scope") or ""),
             "hashed_bytes": int(stream.get("hashed_bytes") or 0),
             "parsed_bytes": int(stream.get("parsed_bytes") or 0),
+            **({"readable_prefix_sha256": stream["readable_prefix_sha256"]} if "readable_prefix_sha256" in stream else {}),
         }
         for stream in ole_streams[:MAX_OLE_STREAMS]
     ]

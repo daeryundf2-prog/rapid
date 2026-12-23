@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from .field_aliases import (
     MFT_FIELD_ALIASES,
+    MFT_IN_USE_ALIASES,
     USN_FIELD_ALIASES,
     USN_STATE_REPLAY_FIELD_ALIASES,
 )
@@ -13,10 +14,12 @@ from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import MAX_NTFS_FIELD_DIFF_ROWS, MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
+    mft_path_value,
     normalize_field_value,
     normalize_hash_value,
     normalize_key,
     normalize_ntfs_deleted,
+    normalize_ntfs_deleted_from_in_use,
     normalize_ntfs_file_name,
     normalize_ntfs_list,
     ntfs_int_value,
@@ -53,7 +56,7 @@ def usn_state_replay_field_index(rows: Sequence[Mapping[str, object]]) -> dict[s
 
 def mft_key_variants(row: Mapping[str, object]) -> list[str]:
     record_number = ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
-    file_path = ntfs_path_value(row, MFT_FIELD_ALIASES["file_path"])
+    file_path = mft_path_value(row, MFT_FIELD_ALIASES["file_path"])
     record_offset = ntfs_int_value(row, MFT_FIELD_ALIASES["record_offset"])
     if not record_number and not record_offset:
         return []
@@ -111,9 +114,11 @@ def mft_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
         if canonical in {"record_number", "sequence_number", "parent_reference", "record_offset"}:
             value = ntfs_int_value(row, aliases)
         elif canonical == "file_path":
-            value = ntfs_path_value(row, aliases)
+            value = mft_path_value(row, aliases)
         elif canonical == "deleted":
-            value = normalize_ntfs_deleted(first_value(row, aliases))
+            value = normalize_ntfs_deleted(first_value(row, aliases)) or normalize_ntfs_deleted_from_in_use(
+                first_value(row, MFT_IN_USE_ALIASES)
+            )
         elif canonical == "attribute_types":
             value = normalize_ntfs_list(first_value(row, aliases))
         elif canonical == "resident_data_sha256":

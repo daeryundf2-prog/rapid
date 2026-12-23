@@ -65,6 +65,10 @@ rejected_token_counts?: {
 scanned_outputs?: unknown[]
 field_policy?: (string | null)
 rule_count?: number
+skipped_rules?: {
+rule: string
+reason: string
+}[]
 rules_loaded?: boolean
 display_label?: (string | null)
 rule_status_message?: (string | null)

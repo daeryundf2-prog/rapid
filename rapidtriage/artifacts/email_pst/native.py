@@ -331,7 +331,7 @@ def message_fields(item: StoredItem, attachments: list[dict[str, object]]) -> di
         "body_source": body_source,
         **attachment_counts(attachments),
         "attachments": attachments,
-        **body_fields(body),
+        **body_fields(body, html=False),
     }
     if mail.sent_by:
         fields["sent_by"] = mail.sent_by

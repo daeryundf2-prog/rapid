@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..e01_native import media
+from ..e01_native.vss_volume import blkcat_volume, image_volume, write_vss_volume_copy
 from ..extraction_failures import (
     StreamRunner,
     default_stream_runner,
@@ -53,6 +55,7 @@ from .tools import (
     tsk_recover_timeout_seconds,
     unmount_e01_mount,
 )
+from .workflow_records import sector_offset_arguments
 
 EWFMOUNT_STRATEGY = "ewfmount-fuse"
 DIRECT_EWF_STRATEGY = "sleuthkit-direct-ewf"
@@ -91,6 +94,7 @@ def run_e01_extraction_gap_stage(
     extract_dir: Path,
     raw_image: Path | Sequence[Path],
     start_sector: int,
+    sector_size: int,
     runner: CommandRunner,
     stream_runner: StreamRunner | None,
     tool_resolver: ToolResolver,
@@ -124,6 +128,7 @@ def run_e01_extraction_gap_stage(
                 extract_dir=extract_dir,
                 image=raw_image,
                 offset_sector=start_sector,
+                sector_size=sector_size,
                 stream_runner=effective_runner,
                 tsk_stderr=tsk_stderr,
                 workers=workers,
@@ -250,6 +255,7 @@ def extract_e01_external(
             extract_dir=extract_dir,
             raw_image=raw_image,
             start_sector=start_sector,
+            sector_size=_table_sector_size(partition_table),
             runner=runner,
             stream_runner=stream_runner,
             tool_resolver=tool_resolver,
@@ -258,6 +264,13 @@ def extract_e01_external(
             checkpoint_path=checkpoint_path,
             command_history=command_history,
         )
+        sector_size = _table_sector_size(partition_table)
+        if media.pyewf is None and media.is_ewf_file(raw_image) and tool_resolver("blkcat") is not None:
+            blkcat = ["blkcat", *sector_offset_arguments(start_sector, sector_size), str(raw_image)]
+            effective_runner, _workers = _resolve_stream_runner(runner, stream_runner)
+            write_vss_volume_copy(extract_dir, lambda: blkcat_volume(blkcat, effective_runner))
+        else:
+            write_vss_volume_copy(extract_dir, lambda: image_volume(raw_image, start_sector * sector_size))
         warnings: list[str] = []
         if direct_ewf_read:
             warnings.append(
@@ -403,6 +416,10 @@ def _enumerate_partitions(
     return partition_table, recommended_sector, start_sector
 
 
+def _table_sector_size(partition_table: list[dict[str, object]]) -> int:
+    return int(partition_table[0].get("sector_size_bytes") or 512) if partition_table else 512
+
+
 def _run_tsk_recover(
     context: ExtractionContext,
     checkpoint_payload: dict[str, object],
@@ -414,13 +431,12 @@ def _run_tsk_recover(
     recover_command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        "-o",
-        str(start_sector),
+        *sector_offset_arguments(start_sector, _table_sector_size(partition_table)),
         str(raw_image),
         str(context.extract_dir),
     ]
     selected_partition = next(
-        (p for p in partition_table if int(p.get("start_sector") or -1) == start_sector),
+        (p for p in partition_table if p.get("start_sector") == start_sector),
         {},
     )
     selected_partition_bytes = int(

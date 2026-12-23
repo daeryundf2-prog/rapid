@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..doctor import default_app_data_dir
-from ..run_summary_file import RUN_SUMMARY_NAME, move_run_outputs
+from ..run_summary_file import RUN_SUMMARY_NAME
 from .statuses import UNCONFINED_IMPORT_MESSAGE
 
 if TYPE_CHECKING:
@@ -87,31 +87,6 @@ def imported_summary_path(job: RunJob) -> Path | None:
 def declared_import_dir(job: RunJob) -> str | None:
     """The folder an imported run's summary declared, when it was imported from another one."""
     return _latest_import_detail(job, "declared_output_dir")
-
-
-def confine_imported_output_dir(summary: dict[str, object], import_dir: Path, *, declared_dir: str | None = None) -> bool:
-    """Pin an imported summary's ``output_dir`` to ``import_dir`` (resolved); ``True`` when it was replaced.
-
-    The output files of a moved folder are then the ones found at the same place in ``import_dir``.
-    ``declared_dir`` names the recorded folder of a summary saved after its ``output_dir`` was replaced.
-
-    A declared folder that resolves to ``import_dir`` is kept as written. Every reader that
-    serves run outputs confines them to :func:`run_output_dir`, so after this no imported
-    output resolves outside the folder the summary was imported from.
-    """
-    declared = summary.get("output_dir")
-    if isinstance(declared, str) and declared:
-        try:
-            if Path(declared).expanduser().resolve() == import_dir:
-                if declared_dir and "recorded_output_dir" not in summary:
-                    move_run_outputs(summary, declared_dir, import_dir)
-                return False
-        except (OSError, RuntimeError):
-            pass
-    summary["output_dir"] = str(import_dir)
-    if isinstance(declared, str) and declared:
-        move_run_outputs(summary, declared, import_dir)
-    return True
 
 
 def summary_evidence_root(summary: Mapping[str, object]) -> str:

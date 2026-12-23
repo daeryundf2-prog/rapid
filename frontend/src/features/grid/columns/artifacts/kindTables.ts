@@ -1,5 +1,5 @@
 import { flatValue } from "../../../../utils/flatValue";
-import { AGENT_ROLE_KO } from "../artifactSummary";
+import { AGENT_ROLE_KO, tccAccessLabel } from "../artifactSummary";
 import { isRecord } from "../common";
 import { firstOfList, firstValue, type KindColumnDef } from "./kindColumn";
 import { registryValueKind } from "./registryCells";
@@ -293,8 +293,8 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     {
       header: "권한 허용",
       keys: ["allowed"],
-      width: 90,
-      display: (value) => (value === true ? "허용" : value === false ? "거부" : ""),
+      width: 100,
+      display: (value, details) => tccAccessLabel(value ?? details.allowed),
       tooltip: (d) => (d.auth_reason ? `사유: ${String(d.auth_reason)}` : ""),
     },
     { header: "권한 기록", keys: ["last_modified_at"], width: 180, time: true },

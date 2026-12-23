@@ -215,14 +215,17 @@ def pdf_find_object(data: bytes | mmap.mmap, number: int, generation: int) -> tu
     last = None
     for match in pattern.finditer(data):
         last = match
+    # WHY: an incremental PDF update is appended, so the definition furthest in the file is the current one, whether it lies there directly or in an object stream.
+    for container in reversed([match.start() for match in re.finditer(rb"/Type\s*/ObjStm", data)]):
+        if last is not None and container < last.start():
+            break
+        body = pdf_object_from_stream(data, container, number)
+        if body is not None:
+            return body, "object-stream"
     if last is not None:
         end = find_bytes(data, b"endobj", last.end())
         stop = end if end >= 0 else min(len(data), last.end() + 65536)
         return bytes(data[last.end() : stop]), "indirect-object"
-    for match in re.finditer(rb"/Type\s*/ObjStm", data):
-        body = pdf_object_from_stream(data, match.start(), number)
-        if body is not None:
-            return body, "object-stream"
     return None, "object-not-found"
 
 
@@ -384,10 +387,12 @@ def pdf_date_to_iso(value: str) -> str:
     minute = int(match.group(5) or 0)
     second = int(match.group(6) or 0)
     tzinfo: dt.tzinfo | None = None
+    offset_hours, offset_minutes = int(match.group(9) or 0), int(match.group(10) or 0)
     if match.group(7):
         tzinfo = dt.timezone.utc
-    elif match.group(8):
-        offset = dt.timedelta(hours=int(match.group(9) or 0), minutes=int(match.group(10) or 0))
+    elif match.group(8) and offset_hours <= 23 and offset_minutes <= 59:
+        # WHY: format: an offset past 23'59 is none; the timestamp stays the wall clock it is, without a zone.
+        offset = dt.timedelta(hours=offset_hours, minutes=offset_minutes)
         tzinfo = dt.timezone(-offset if match.group(8) == "-" else offset)
     try:
         moment = dt.datetime(year, month, day, hour, minute, second, tzinfo=tzinfo)

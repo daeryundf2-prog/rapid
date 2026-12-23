@@ -76,7 +76,7 @@ def compare_datasets(
         reference_quality=reference_quality,
     )
     status = "pass"
-    if reference_keys and overlap_ratio < min_overlap:
+    if not overlap or overlap_ratio < min_overlap:
         status = "failed"
     elif abs(row_count_delta) > max(int(reference_dataset.get("row_count", 0)) * 0.25, 10):
         status = "warning"
@@ -85,6 +85,8 @@ def compare_datasets(
         comparison = field_comparisons[name] = compare_fields(rapid_dataset, reference_dataset)
         if comparison["mismatch_count"] or (missing_field_fails and comparison["missing_common_field_count"]):
             status = "failed"
+    if status == "pass" and any(comparison["truncated"] for comparison in field_comparisons.values()):
+        status = "warning"
     if input_quality_blockers:
         status = "failed"
     return {
@@ -129,6 +131,10 @@ def input_quality_blockers_for_comparison(
     reference_quality: Mapping[str, object],
 ) -> list[str]:
     blockers: list[str] = []
+    if not rapid_dataset.get("row_count"):
+        blockers.append("rapid-output-no-rows")
+    if not reference_dataset.get("row_count"):
+        blockers.append("reference-output-no-rows")
     if bool(rapid_dataset.get("truncated")):
         blockers.append("rapid-output-row-cap-truncated")
     if bool(reference_dataset.get("truncated")):

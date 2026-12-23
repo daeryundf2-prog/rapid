@@ -6,9 +6,11 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .._json_prefix import CUT_MARK
 from .._shared import normalize_key, optional_text
 from .values import nested_value
 
+CLOUD_RECORD_LIST_KEYS = ("messages", "mail", "files", "items", "events", "auditRecords", "records", "Records", "value")
 CLOUD_HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 CLOUD_MAIL_SENDER_KEYS = {"from", "sender", "senderemailaddress", "fromaddress", "senderaddress", "fromemail"}
 CLOUD_MAIL_RECIPIENT_KEYS = {"to", "torecipients", "recipients", "cc", "bcc", "ccrecipients", "bccrecipients", "toaddress"}
@@ -170,11 +172,22 @@ def extract_google_location_rows(payload: object) -> list[Mapping[str, object]]:
     return []
 
 
+def whole_cloud_records(payload: object) -> object | None:
+    """``payload`` without the records that a break left half read; None when nothing whole remains."""
+    if isinstance(payload, list):
+        return [item for item in payload if not (isinstance(item, Mapping) and CUT_MARK in item)]
+    if not isinstance(payload, Mapping) or CUT_MARK not in payload:
+        return payload
+    # WHY: an object that evidence cut is no record itself; only the record lists it had opened can be used.
+    lists = {key: whole_cloud_records(payload[key]) for key in ("locations", *CLOUD_RECORD_LIST_KEYS) if isinstance(payload.get(key), list)}
+    return {key: records for key, records in lists.items() if records} or None
+
+
 def extract_list_or_single_rows(payload: object) -> list[Mapping[str, object]]:
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, Mapping)]
     if isinstance(payload, Mapping):
-        for key in ("messages", "mail", "files", "items", "events", "auditRecords", "records", "Records", "value"):
+        for key in CLOUD_RECORD_LIST_KEYS:
             value = payload.get(key)
             if isinstance(value, list):
                 return [item for item in value if isinstance(item, Mapping)]

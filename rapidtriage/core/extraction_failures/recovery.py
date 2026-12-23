@@ -129,38 +129,42 @@ def gap_recovery_workers() -> int:
         return 4
 
 
-def exists_in_extraction(extract_dir: Path, relative_hint: str) -> bool:
+def exists_in_extraction(extract_dir: Path, relative_hint: str, size: int | None = None) -> bool:
     """Whether ``relative_hint`` exists under the extraction root.
 
     Lossy ``?`` components are matched as single-character wildcards against the
-    parent directory listing; extended-length paths avoid ``MAX_PATH``.
+    parent directory listing; extended-length paths avoid ``MAX_PATH``. A wildcard
+    also fits other files, so a lossy path counts only when the file has the listed ``size`` (if given).
     """
     parts = [part for part in relative_hint.split("/") if part]
     if not parts:
         return False
     if "?" not in relative_hint:
         return os.path.lexists(extended_length_path(extract_dir.joinpath(*parts)))
-    current = extended_length_path(extract_dir)
-    for index, part in enumerate(parts):
+    current = [extended_length_path(extract_dir)]
+    for part in parts:
         if "?" not in part:
-            nxt = os.path.join(current, part)
-            if not os.path.lexists(nxt):
-                return False
-            current = nxt
+            current = [path for path in (os.path.join(parent, part) for parent in current) if os.path.lexists(path)]
             continue
-        pattern = fnmatch.translate(part.replace("[", "[[]").casefold())
-        regex = re.compile(pattern)
-        try:
-            names = os.listdir(current)
-        except OSError:
-            return False
-        found = next((name for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())), None)
-        if found is None:
-            return False
-        current = os.path.join(current, found)
-        if index == len(parts) - 1:
-            return True
-    return True
+        regex = re.compile(fnmatch.translate(part.replace("[", "[[]").casefold()))
+        found = []
+        for parent in current:
+            try:
+                names = os.listdir(parent)
+            except OSError:
+                continue
+            found.extend(
+                os.path.join(parent, name) for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())
+            )
+        current = found
+    return any(size is None or _size_on_disk(path) == size for path in current)
+
+
+def _size_on_disk(path: str) -> int | None:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return None
 
 
 def extraction_path_too_long(extract_dir: Path, relative_hint: str) -> bool:
@@ -218,7 +222,9 @@ def select_long_path_targets(
             qualifies = prefixes.match(key) is not None
         if not qualifies:
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             continue
         seen.add(entry.inode)
         targets.append(entry)
@@ -254,8 +260,14 @@ def _image_arguments(image: ImagePaths) -> list[str]:
     return [str(image)] if isinstance(image, (str, Path)) else [str(part) for part in image]
 
 
-def _icat_command(image: ImagePaths, offset_sector: int, address: str) -> list[str]:
-    return ["icat", "-o", str(offset_sector), *_image_arguments(image), address]
+def _offset_arguments(offset_sector: int, sector_size: int) -> list[str]:
+    from ..e01.workflow_records import sector_offset_arguments
+
+    return sector_offset_arguments(offset_sector, sector_size)
+
+
+def _icat_command(image: ImagePaths, offset_sector: int, sector_size: int, address: str) -> list[str]:
+    return ["icat", *_offset_arguments(offset_sector, sector_size), *_image_arguments(image), address]
 
 
 def _recover_all(
@@ -273,6 +285,7 @@ def recover_long_path_files(
     stage: Path,
     image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_files: int = LONG_PATH_FALLBACK_MAX_FILES,
     max_bytes: int = LONG_PATH_FALLBACK_MAX_BYTES,
@@ -296,7 +309,7 @@ def recover_long_path_files(
 
     def recover(entry: FlsEntry) -> dict[str, object]:
         dest = long_dir / f"{entry.inode}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, str(entry.inode)), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), dest)
         row: dict[str, object] = {
             "inode": entry.inode,
             "address": entry.address,
@@ -358,7 +371,9 @@ def build_zero_byte_listing(
         if extracted_inodes is not None and entry.inode in extracted_inodes:
             skipped_on_disk += 1
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             skipped_on_disk += 1
             continue
         rows.append(
@@ -392,6 +407,7 @@ def recover_ads_streams(
     stage: Path,
     image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
     max_streams: int = ADS_MAX_STREAMS,
@@ -425,7 +441,7 @@ def recover_ads_streams(
             row["status"] = "skipped-no-attribute-id"
             return row
         dest = ads_dir / f"{entry.inode}-{entry.attr_type}-{entry.attr_id}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, entry.address), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, entry.address), dest)
         row["recovered_path"] = str(dest)
         try:
             size, sha256 = _hash_file(dest)
@@ -517,6 +533,21 @@ def _resolve_failure_inodes(failures: Sequence[dict[str, object]], entries: Sequ
             row["candidate_inodes"] = [entry.inode for entry in hits[:16]]
 
 
+def _metadata_failures(entries: Sequence[FlsEntry]) -> list[dict[str, object]]:
+    """Allocated file names whose metadata the listing could not read: neither content nor size is known."""
+    return [
+        {
+            "path": None,
+            "relative_path": _json_text(entry.name_hint),
+            "reason": "metadata-unavailable",
+            "inode": entry.inode,
+            "name_lossy": entry.name_lossy,
+        }
+        for entry in entries
+        if entry.meta_type == "-" and classify_listing_entry(entry) == "size-unknown"
+    ]
+
+
 def _write_failures(stage: Path, failures: Sequence[Mapping[str, object]]) -> None:
     _write_json(
         stage / EXTRACTION_FAILURES_NAME,
@@ -535,6 +566,7 @@ def run_extraction_gap_recovery(
     extract_dir: Path,
     image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     tsk_stderr: str | None = None,
     reuse_listing: bool = False,
@@ -555,7 +587,7 @@ def run_extraction_gap_recovery(
 
     listing_path = stage / FLS_LISTING_NAME
     if not (reuse_listing and listing_path.is_file()):
-        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", "-o", str(offset_sector), *_image_arguments(image)]
+        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", *_offset_arguments(offset_sector, sector_size), *_image_arguments(image)]
         fls_result = stream_runner(fls_command, listing_path)
         commands.append({"purpose": "fls-coverage-listing", "command": list(fls_result.args), "returncode": fls_result.returncode,
                          "stderr_preview": str(fls_result.stderr or "")[:2000]})
@@ -576,7 +608,7 @@ def run_extraction_gap_recovery(
         class_counts[cls] = class_counts.get(cls, 0) + 1
 
     def read_file(entry: FlsEntry, target: Path) -> str:
-        result = stream_runner(_icat_command(image, offset_sector, str(entry.inode)), target)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), target)
         return "" if result.returncode == 0 else f"icat exit {result.returncode}"
 
     separated = separate_deleted_versions(entries, extract_dir=extract_dir, read_file=read_file, workers=workers)
@@ -605,6 +637,13 @@ def run_extraction_gap_recovery(
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
     _resolve_failure_inodes(failures, entries)
+    without_metadata = _metadata_failures(entries)
+    if without_metadata:
+        failures.extend(without_metadata)
+        warnings.append(
+            f"{len(without_metadata)} listed file names have no readable metadata; size and content are unknown "
+            f"({EXTRACTION_FAILURES_NAME}, reason metadata-unavailable)"
+        )
     _write_failures(stage, failures)
 
     targets = select_long_path_targets(entries, extract_dir=extract_dir, failures=failures, extracted_inodes=extracted_inodes)
@@ -613,6 +652,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_files=long_path_max_files,
         max_bytes=long_path_max_bytes,
@@ -625,6 +665,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_stream_bytes=ads_max_stream_bytes,
         workers=workers,
@@ -634,7 +675,7 @@ def run_extraction_gap_recovery(
     commands.append(
         {
             "purpose": "icat-gap-recovery",
-            "command": ["icat", "-o", str(offset_sector), *_image_arguments(image), "<inode|inode-type-id>"],
+            "command": _icat_command(image, offset_sector, sector_size, "<inode|inode-type-id>"),
             "returncode": 0 if icat_failures == 0 else 1,
             "invocation_count": int(long_payload["attempted_count"]) + sum(
                 1 for row in ads_payload["streams"] if row.get("recovered_path")

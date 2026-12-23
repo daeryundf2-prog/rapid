@@ -30,7 +30,7 @@ MZ = "4d5a90000300000004000000"
 
 
 def outbound(count: int, to: str, mailbox: str = MAILBOX, sender: str = "alice@example.com") -> list[dict[str, object]]:
-    return [message(mailbox, **{"from": sender, "to": to, "subject": f"update {index}"}) for index in range(count)]
+    return [message(mailbox, **{"from": sender, "to": to, "subject": f"update {index}", "message_id": f"<update-{index}@mail.example.com>"}) for index in range(count)]
 
 
 CASES = {

@@ -116,6 +116,15 @@ class R3PositiveTests(unittest.TestCase):
         entries = accepted(carve(fx.slack(fx.m4a(), fx.mp4())))
         self.assertEqual([entry["kind"] for entry in entries], ["m4a", "mp4"])
 
+    def test_movies_without_a_gap_are_carved_one_by_one(self) -> None:
+        """ISO/IEC 14496-12 4.3: a file has exactly one ftyp box, so a second one is the next file."""
+        first, second, audio = fx.mp4(), fx.mp4(), fx.m4a()
+        hits = accepted(carve(first + second + audio, ("m4a", "mp4")))
+        self.assertEqual(
+            [(hit["kind"], hit["offset"], hit["size"]) for hit in hits],
+            [("mp4", 0, len(first)), ("mp4", len(first), len(second)), ("m4a", len(first + second), len(audio))],
+        )
+
     def test_scan_source_matches_carve_buffer_across_chunks(self) -> None:
         from rapidtriage.core import carving
 

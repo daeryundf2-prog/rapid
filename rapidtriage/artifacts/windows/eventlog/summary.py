@@ -35,12 +35,13 @@ class EventlogSummaryAccumulator:
     counters keep per-row-group insertion order (events, detections, record
     candidates, chunks) so ``most_common`` tie order is unchanged, first/last
     timestamps are tracked instead of sorting every timestamp, record ids are
-    kept per channel as sets (``record_sequence_gaps`` de-duplicates anyway),
+    kept per channel and computer as sets (``record_sequence_gaps`` de-duplicates anyway),
     and high-risk rows are pruned to a stable top ``HIGH_RISK_KEEP``.
     """
 
     GROUPS = ("event", "detection", "candidate", "chunk")
     HIGH_RISK_KEEP = 50
+    SEQUENCE_GAP_KEEP = 50
     RECOVERY_CANDIDATE_KEEP = 100
 
     def __init__(self) -> None:
@@ -51,7 +52,7 @@ class EventlogSummaryAccumulator:
         self.first_event: tuple[int, str] | None = None
         self.last_event: tuple[int, str] | None = None
         self.recovery_candidates: list[dict[str, object]] = []
-        self.record_ids_by_channel: dict[str, set[int]] = defaultdict(set)
+        self.record_ids_by_log: dict[tuple[str, str], set[int]] = defaultdict(set)
         self.high_risk: dict[str, list[dict[str, object]]] = {"event": [], "detection": []}
         self.truncated_files: dict[str, int] = {}
         self.truncated_fields: Counter[str] = Counter()
@@ -211,7 +212,7 @@ class EventlogSummaryAccumulator:
         # file, including rollover. Sorting these with EVTX IDs invents gaps.
         if (details.get("source_format") != "evt" and record_id is not None
                 and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok"):
-            self.record_ids_by_channel[channel].add(record_id)
+            self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
                 "event",
@@ -288,7 +289,7 @@ class EventlogSummaryAccumulator:
         if timestamp and timestamp_status == "ok" and is_active_event_record(details):
             self._timestamp(details, timestamp)
         if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok":
-            self.record_ids_by_channel[channel].add(record_id)
+            self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
                 "detection",
@@ -343,6 +344,7 @@ class EventlogSummaryAccumulator:
         parsed = self.counts["event"] + self.counts["detection"] + self.counts["candidate"]
         if not parsed and not self.counts["inventory"]:
             return None
+        sequence_gaps = record_sequence_gaps(self.record_ids_by_log)
         details = {
             "parser": "windows-eventlog-summary",
             "parser_version": PARSER_VERSION,
@@ -422,7 +424,8 @@ class EventlogSummaryAccumulator:
             "recovery_candidate_events": list(self.recovery_candidates),
             "recovery_candidate_events_truncated": self.counts["recovery_candidate_event"] > len(self.recovery_candidates),
             "high_risk_events": _top_risk_events([*self.high_risk["event"], *self.high_risk["detection"]]),
-            "record_sequence_gaps": record_sequence_gaps(self.record_ids_by_channel),
+            "record_sequence_gaps": sequence_gaps[: self.SEQUENCE_GAP_KEEP],
+            "record_sequence_gap_count": len(sequence_gaps),
             "summary_notes": [
                 "Review record_sequence_gaps as triage hints only; filtered exports may naturally contain non-contiguous EventRecordID values.",
                 "Binary EVTX rows include partial native record scans when recoverable; native_binxml_status_counts shows whether BinXML field decoding is complete.",

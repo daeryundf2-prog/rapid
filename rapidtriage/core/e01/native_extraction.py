@@ -206,6 +206,7 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),
         "extraction_notes_ko": notes,
@@ -405,6 +406,22 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             f"{stats.get('name_collisions_unresolved'):,} recovered files were not written because no "
             "free output name was left for them or their folder; they are listed as unresolved in "
             "native_output_name_collisions and counted as errors."
+        )
+    if stats.get("short_files"):
+        warnings.append(
+            f"{stats.get('short_files'):,} recovered files are shorter than the size their MFT record states: "
+            "their data runs reach past the end of the partition or image (cut acquisition or damage). The missing "
+            "end is not in the copies, so their hashes are not those of the original files."
+        )
+    if stats.get("uninitialized_tail_files"):
+        warnings.append(
+            f"{stats.get('uninitialized_tail_files'):,} recovered files are longer than their valid data length: "
+            "nothing was written behind it through the file system, so the copies hold zeros there, as Windows shows "
+            "them. The shadow copy catalog and stores, which Windows writes below the file system, are read from the "
+            "volume instead. Clusters "
+            "allocated behind that point can still hold data of earlier files. It is not in the copies or in the "
+            "unallocated area; native_uninitialized_tails lists the MFT record and both lengths of each file (the first "
+            "1,000), and icat -s reads those bytes from the image."
         )
     if stats.get("time_restore_skips"):
         warnings.append(

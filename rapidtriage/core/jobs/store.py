@@ -32,7 +32,11 @@ from ..run.plan import (
     report_started,
 )
 from ..run.progress import load_run_progress_view
-from ..run_summary_file import imported_run_id, read_run_summary_bytes
+from ..run_summary_file import (
+    confine_imported_output_dir,
+    imported_run_id,
+    read_run_summary_bytes,
+)
 from .execution import (
     RunControlConflict,
     execute_run_request,
@@ -49,7 +53,6 @@ from .output_cache import (
 )
 from .output_dirs import (
     _same_dir,
-    confine_imported_output_dir,
     confined_run_output_dir,
     fresh_retry_output_dir,
     imported_summary_path,
@@ -396,7 +399,8 @@ class RunJobStore:
             raise ValueError("run summary does not include outputs")
         digest = hashlib.sha256(data).hexdigest()
         declared_output_dir = summary.get("output_dir")
-        summary.pop("recorded_output_dir", None)
+        if not isinstance(summary.get("recorded_output_dir"), str):
+            summary.pop("recorded_output_dir", None)
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
         output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)

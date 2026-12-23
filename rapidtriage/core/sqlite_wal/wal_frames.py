@@ -9,15 +9,39 @@ from pathlib import Path
 
 from .btree import sqlite_page_profile
 from .constants import (
+    SQLITE_DATABASE_HEADER_SIZE,
     SQLITE_WAL_FRAME_HEADER_SIZE,
     SQLITE_WAL_HEADER_SIZE,
     SQLITE_WAL_MAGIC_VALUES,
 )
 from .files import file_row
-from .schema import sqlite_cell_schema_mapping, sqlite_schema_rootpage_map
+from .schema import (
+    sqlite_cell_schema_mapping,
+    sqlite_header_fields,
+    sqlite_header_text_encoding,
+    sqlite_schema_rootpage_map,
+)
 
 
-def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, object]:
+def wal_checksum(data: bytes, word_order: str, seed: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    """Running WAL checksum over pairs of 32-bit words (file format 4.2); ``word_order`` is ``<`` or ``>``."""
+    s0, s1 = seed
+    words = struct.unpack(f"{word_order}{len(data) // 4}I", data)
+    for index in range(0, len(words), 2):
+        s0 = (s0 + words[index] + s1) & 0xFFFFFFFF
+        s1 = (s1 + words[index + 1] + s0) & 0xFFFFFFFF
+    return s0, s1
+
+
+def parse_sqlite_wal_file(
+    wal_path: Path, *, max_frames: int, header_profile: dict[str, object] | None = None
+) -> dict[str, object]:
+    """Frames of a WAL file; ``header_profile`` is the header of its database, replaced by a page 1 found in the WAL.
+
+    ``checksum_valid`` is SQLite's own test for a frame: the salts match the header and the running checksum
+    holds from the header up to this frame. SQLite ignores the first frame that fails it and all later ones.
+    """
+    database_header = header_profile or {}
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
         header = handle.read(SQLITE_WAL_HEADER_SIZE)
@@ -25,11 +49,13 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
             return {**file_row(wal_path), "status": "invalid-short-header", "frames": []}
         magic, version, page_size, checkpoint_sequence, salt1, salt2, checksum1, checksum2 = struct.unpack(">IIIIIIII", header)
         endian = SQLITE_WAL_MAGIC_VALUES.get(magic, "unknown")
-        if page_size == 0:
-            page_size = 1024
+        valid_page_size = 512 <= page_size <= 65536 and not page_size & (page_size - 1)
+        word_order = "<" if endian == "little-endian" else ">"
+        running = wal_checksum(header[:24], word_order)
+        checksum_valid = header_checksum_valid = endian != "unknown" and running == (checksum1, checksum2)
         frames = []
         frame_index = 0
-        while frame_index < max_frames:
+        while valid_page_size and frame_index < max_frames:
             frame_header = handle.read(SQLITE_WAL_FRAME_HEADER_SIZE)
             if len(frame_header) < SQLITE_WAL_FRAME_HEADER_SIZE:
                 break
@@ -41,24 +67,38 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
                 frame_header,
             )
             frame_index += 1
+            salt_matches = (frame_salt1, frame_salt2) == (salt1, salt2)
+            if checksum_valid:
+                running = wal_checksum(page, word_order, wal_checksum(frame_header[:8], word_order, running))
+                checksum_valid = salt_matches and running == (frame_checksum1, frame_checksum2)
+            page_one_header = sqlite_header_fields(page[:SQLITE_DATABASE_HEADER_SIZE]) if page_number == 1 else {}
+            if page_one_header.get("status") == "parsed":
+                database_header = page_one_header
             frames.append(
                 {
                     "frame_index": frame_index,
                     "page_number": page_number,
                     "commit_db_size_pages": commit_db_size,
                     "is_commit_frame": commit_db_size > 0,
-                    "salt_matches_header": frame_salt1 == salt1 and frame_salt2 == salt2,
+                    "salt_matches_header": salt_matches,
+                    "checksum_valid": checksum_valid,
                     "checksum1": frame_checksum1,
                     "checksum2": frame_checksum2,
                     "page_sha256": hashlib.sha256(page).hexdigest(),
-                    "page_profile": sqlite_page_profile(page_number=page_number, page=page, page_size=page_size),
+                    "page_profile": sqlite_page_profile(
+                        page_number=page_number,
+                        page=page,
+                        page_size=page_size,
+                        reserved_bytes=int(database_header.get("reserved_space_bytes") or 0),
+                        text_encoding=sqlite_header_text_encoding(database_header),
+                    ),
                 }
             )
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
-    estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size)
+    estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size) if valid_page_size else 0
     return {
         **file_row(wal_path),
-        "status": "parsed" if endian != "unknown" else "unknown-magic",
+        "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
         "header": {
             "magic": f"0x{magic:08x}",
             "endianness": endian,
@@ -69,6 +109,7 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
             "salt2": salt2,
             "checksum1": checksum1,
             "checksum2": checksum2,
+            "checksum_valid": header_checksum_valid,
         },
         "estimated_frame_count": estimated_frame_count,
         "preview_frame_count": len(frames),

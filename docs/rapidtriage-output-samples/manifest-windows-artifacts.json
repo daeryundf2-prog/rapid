@@ -5755,6 +5755,7 @@
             },
             "property_store_blocks": [],
             "string_data_offset": 210,
+            "string_data_truncated_fields": [],
             "validation_checks": {
               "has_valid_header": true,
               "has_target_path": true,
@@ -6549,6 +6550,70 @@
       "artifacts": [
         {
           "provider": "windows-os-account",
+          "artifact_type": "windows-mounted-device",
+          "path": "<ROOT>/Windows/System32/config/software.reg",
+          "supported": true,
+          "details": {
+            "parser": "windows-mounted-device-reg-export",
+            "parser_version": "windows-os-account-v11",
+            "coverage_status": "mapped-reg-export",
+            "reportability": "review",
+            "source_path": "<ROOT>/Windows/System32/config/software.reg",
+            "source_format": "reg",
+            "source_hashes": {
+              "sha256": "bdd4195a9ef353c5742507127c1d80ed88b28e24a7038f5797582bb5258ba764"
+            },
+            "source_index": 0,
+            "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890",
+            "device_id": "USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890",
+            "volume_guid": "",
+            "drive_letter": "",
+            "friendly_name": "Test USB Device",
+            "parser_confidence": 0.78,
+            "evidence_strength": "mounted-device-registry-key",
+            "validation_required": false,
+            "risk_flags": [
+              "mounted-device-history"
+            ],
+            "risk_score": 20,
+            "raw_preview": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890"
+          }
+        },
+        {
+          "provider": "windows-os-account",
+          "artifact_type": "windows-os-account-summary",
+          "path": "<ROOT>/Windows/System32/config/software.reg",
+          "supported": true,
+          "details": {
+            "parser": "windows-os-account-reg-export",
+            "parser_version": "windows-os-account-v11",
+            "coverage_status": "mapped",
+            "reportability": "triage",
+            "source_path": "<ROOT>/Windows/System32/config/software.reg",
+            "source_format": "reg",
+            "source_hashes": {
+              "sha256": "bdd4195a9ef353c5742507127c1d80ed88b28e24a7038f5797582bb5258ba764"
+            },
+            "computer_names": [],
+            "time_zones": [],
+            "profile_sids": [],
+            "unresolved_profile_keys": [],
+            "admin_group_hints": [],
+            "last_boot_times": [],
+            "shutdown_times": [],
+            "current_control_sets": [],
+            "service_count": 0,
+            "mounted_device_count": 1,
+            "lsa_secret_count": 0,
+            "privilege_assignment_count": 0,
+            "group_membership_hint_count": 0,
+            "group_membership_hints": [],
+            "account_lifecycle_hints": [],
+            "raw_preview": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"SecurityUpdater\"=\"C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe\"\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890]\n\"FriendlyName\"=\"Test USB Device\"\n"
+          }
+        },
+        {
+          "provider": "windows-os-account",
           "artifact_type": "windows-user-profile",
           "path": "<ROOT>/Users/alice",
           "supported": true,
@@ -6622,7 +6687,7 @@
               "ese_table_count": 0,
               "ese_total_rows": 0,
               "ese_decode_limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "ese_decode_complete": false,
               "ese_pages_read": 0,
@@ -6695,10 +6760,10 @@
               }
             ],
             "native_srum_table_candidate_count": 3,
-            "native_srum_row_candidate_count": 1,
+            "native_srum_row_candidate_count": 2,
             "native_srum_row_candidates": [
               {
-                "table_family": "network-usage",
+                "table_family": "unknown",
                 "candidate_basis": "bounded-native-string-row-cluster",
                 "source_offset": 8192,
                 "source_encoding": "utf-16le",
@@ -6714,8 +6779,52 @@
                   "NetworkUsage",
                   "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
                 ],
+                "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "executable_path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "user": "",
+                "user_sid": "",
+                "timestamp": "",
+                "url": "",
+                "counter_candidates": {},
+                "bytes_sent": "",
+                "bytes_received": "",
+                "energy_usage": "",
+                "cpu_time": "",
+                "interface_luid": "",
+                "network_profile": "",
+                "field_presence_profile": {
+                  "app_id": true,
+                  "executable_path": true,
+                  "user": false,
+                  "user_sid": false,
+                  "timestamp": false,
+                  "url": false,
+                  "network_counters": false,
+                  "resource_counters": false,
+                  "network_context": false
+                },
+                "candidate_confidence": 0.42,
+                "raw_candidate": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+              },
+              {
+                "table_family": "network-usage",
+                "candidate_basis": "bounded-native-string-row-cluster",
+                "source_offset": 8334,
+                "source_encoding": "utf-16le",
+                "cluster_window_bytes": 4096,
+                "nearby_string_count": 3,
+                "nearby_offsets": [
+                  8192,
+                  8308,
+                  8334
+                ],
+                "row_cluster_strings": [
+                  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                  "NetworkUsage",
+                  "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
+                ],
                 "app_id": "powershell.exe",
-                "executable_path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe NetworkUsage",
+                "executable_path": "",
                 "user": "",
                 "user_sid": "S-1-5-21-1000",
                 "timestamp": "2024-04-01T05:06:07+00:00",
@@ -6726,13 +6835,13 @@
                 },
                 "bytes_sent": 512,
                 "bytes_received": 2048,
-                "energy_usage": 0,
-                "cpu_time": 0,
+                "energy_usage": "",
+                "cpu_time": "",
                 "interface_luid": "12",
                 "network_profile": "CorpWiFi",
                 "field_presence_profile": {
                   "app_id": true,
-                  "executable_path": true,
+                  "executable_path": false,
                   "user": false,
                   "user_sid": true,
                   "timestamp": true,
@@ -6742,7 +6851,7 @@
                   "network_context": true
                 },
                 "candidate_confidence": 0.62,
-                "raw_candidate": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe NetworkUsage SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
+                "raw_candidate": "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
               }
             ],
             "native_ese_catalog": {
@@ -6763,18 +6872,22 @@
               "table_count": 0,
               "total_rows": 0,
               "limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "errors": [
                 "unsupported-format-major=0"
               ]
             },
+            "schema_row_total": 0,
+            "schema_row_limit": 1000000,
+            "schema_rows_truncated": false,
+            "schema_row_tables_cut": [],
             "srum_database_evidence": {
               "ese_signature_valid": true,
               "page_size": 8192,
               "validation_status": "header-size-page-aligned",
               "table_candidate_count": 3,
-              "row_candidate_count": 1,
+              "row_candidate_count": 2,
               "path_pivot_count": 1,
               "url_pivot_count": 1,
               "schema_decode_status": "not-implemented-header-and-string-pivot-only",
@@ -6831,7 +6944,7 @@
               "evidence_fields": {
                 "ese_signature_valid": true,
                 "table_candidate_count": 3,
-                "row_candidate_count": 1,
+                "row_candidate_count": 2,
                 "page_size": 8192
               },
               "execution_artifact_validation_profile": {
@@ -6850,7 +6963,7 @@
                 "evidence_fields": {
                   "ese_signature_valid": true,
                   "table_candidate_count": 3,
-                  "row_candidate_count": 1,
+                  "row_candidate_count": 2,
                   "page_size": 8192
                 },
                 "validation_summary": {
@@ -6979,11 +7092,11 @@
                 ],
                 "counter_values": {
                   "table_candidate_count": 3,
-                  "row_candidate_count": 1,
+                  "row_candidate_count": 2,
                   "page_size": 8192
                 }
               },
-              "row_identity_hash": "a8861e48c8d5c68979ea388a1ed0e98147604740be20b748477591cbf8b2f9bb",
+              "row_identity_hash": "99a070710adedbac3d886b5eaa9fbb41de858ed06eb9b40766f9c407ea21a964",
               "citation_refs": [
                 {
                   "kind": "srum-source",
@@ -7014,7 +7127,7 @@
                   ],
                   "counters": {
                     "table_candidate_count": 3,
-                    "row_candidate_count": 1,
+                    "row_candidate_count": 2,
                     "page_size": 8192
                   },
                   "counter_decode_status": "native-row-not-decoded"
@@ -7398,7 +7511,7 @@
               ],
               "source_field_values": {
                 "native_srum_table_candidate_count": 3,
-                "native_srum_row_candidate_count": 1,
+                "native_srum_row_candidate_count": 2,
                 "path_candidates": [
                   "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
                 ],
@@ -7609,7 +7722,7 @@
               "validation_required": true,
               "primary_evidence": [
                 "tables=3",
-                "row_candidates=1",
+                "row_candidates=2",
                 "page_size=8192"
               ],
               "blockers": [
@@ -10663,9 +10776,880 @@
               "NetworkUsage",
               "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
             ],
+            "table_family": "unknown",
+            "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "executable_path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "user": "",
+            "user_sid": "",
+            "timestamp": "",
+            "timestamp_source": "",
+            "url": "",
+            "bytes_sent": "",
+            "bytes_received": "",
+            "energy_usage": "",
+            "cpu_time": "",
+            "counter_candidates": {},
+            "field_presence_profile": {
+              "app_id": true,
+              "executable_path": true,
+              "user": false,
+              "user_sid": false,
+              "timestamp": false,
+              "url": false,
+              "network_counters": false,
+              "resource_counters": false,
+              "network_context": false
+            },
+            "interface_luid": "",
+            "network_profile": "",
+            "srum_row_evidence": {
+              "candidate_basis": "bounded-native-string-row-cluster",
+              "source_offset": 8192,
+              "source_encoding": "utf-16le",
+              "cluster_window_bytes": 4096,
+              "nearby_string_count": 3,
+              "nearby_offsets": [
+                8192,
+                8308,
+                8334
+              ],
+              "table_family": "unknown",
+              "has_app_id": true,
+              "has_timestamp_candidate": false,
+              "field_presence_profile": {
+                "app_id": true,
+                "executable_path": true,
+                "user": false,
+                "user_sid": false,
+                "timestamp": false,
+                "url": false,
+                "network_counters": false,
+                "resource_counters": false,
+                "network_context": false
+              },
+              "counter_candidate_names": [],
+              "counter_candidate_count": 0,
+              "row_cluster_quality": "multi-string-context",
+              "row_level_decode_status": "not-implemented-string-cluster-only",
+              "validation_required": true,
+              "report_grade_ready": false
+            },
+            "srum_ese_validation_profile": {
+              "profile_version": "srum-ese-validation-v1",
+              "commercial_batch_id": "commercial-uplift-011-015",
+              "readiness_item_number": 15,
+              "qc_prep_item_number": 25,
+              "qc_prep_item_goal": "Deepen SRUM native ESE table/page decoding and counter semantics.",
+              "commercial_gap_id": "#10",
+              "artifact_family": "srum-srudb-ese",
+              "artifact_scope": "row-candidate",
+              "current_decode_level": "source-export-or-native-header-string-candidate",
+              "qc_prep_contract": {
+                "implemented": [
+                  "SrumECmd-style source export mapping",
+                  "native SRUDB.dat ESE header probe",
+                  "bounded table marker, string pivot, and row-candidate clustering",
+                  "counter/timestamp semantics labeling and citation manifest"
+                ],
+                "usable_outputs": [
+                  "srum-network-usage",
+                  "srum-app-resource-usage",
+                  "srum-database-file",
+                  "srum-database-pivot",
+                  "srum-table-candidate",
+                  "srum-row-candidate"
+                ],
+                "validated_by_current_tests": [
+                  "source export counter normalization",
+                  "native row candidate field presence profile",
+                  "trusted SrumECmd-style counter diff helper",
+                  "counter mismatch blocking"
+                ],
+                "not_report_grade_until": [
+                  "native ESE catalog/page/tagged-column decoder is implemented",
+                  "SRUM table GUID schemas are mapped by Windows build",
+                  "row-level counters/timestamps/SIDs/app IDs are trusted-diff validated",
+                  "large SRUDB cursor pagination is stress tested"
+                ]
+              },
+              "decoded_components": {
+                "ese_header": true,
+                "ese_signature": true,
+                "table_family_candidates": false,
+                "row_string_candidates": true,
+                "row_level_decoding": false,
+                "native_catalog_decoding": false
+              },
+              "evidence_fields": {
+                "table_family": "unknown",
+                "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "timestamp": "",
+                "counter_candidate_count": 0
+              },
+              "execution_artifact_validation_profile": {
+                "profile_version": "execution-artifact-validation-v1",
+                "commercial_batch_id": "commercial-uplift-011-015",
+                "item_number": 15,
+                "artifact_family": "srum-srudb-ese",
+                "normalized_row_contract": {
+                  "source_path_required": true,
+                  "parser_version_required": true,
+                  "timestamp_semantics_required": true,
+                  "execution_caveat_required": true,
+                  "correlation_targets_required": true,
+                  "validation_matrix_required": true
+                },
+                "evidence_fields": {
+                  "table_family": "unknown",
+                  "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                  "timestamp": "",
+                  "counter_candidate_count": 0
+                },
+                "validation_summary": {
+                  "passed_check_count": 6,
+                  "failed_check_names": [
+                    "has_counter_candidates",
+                    "has_timestamp_candidate",
+                    "has_user_or_sid",
+                    "row_level_decoding_available"
+                  ],
+                  "report_grade_status": "validation-required"
+                },
+                "analyst_caveat": "resource/network/application usage pivot requiring ESE row-level validation",
+                "required_before_report": [
+                  "cross-correlate with at least one independent execution artifact family",
+                  "preserve timestamp semantics and source artifact limitation wording in report citations",
+                  "diff critical rows against trusted parser output or known-answer fixtures",
+                  "validate Windows build/version-specific binary layouts where native decoding is used"
+                ],
+                "large_data_controls": {
+                  "normalized_row_is_small": true,
+                  "raw_binary_payloads_are_not_expanded": true,
+                  "safe_for_case_db_indexing": true
+                },
+                "report_grade_ready": false,
+                "commercial_grade_ready": false,
+                "commercial_grade_blockers": [
+                  "execution-artifact-trusted-diff-required",
+                  "execution-artifact-validation-required",
+                  "known-answer-execution-artifact-validation-required",
+                  "known-answer-row-validation-required",
+                  "native-amcache-schema-decoding-required",
+                  "native-appcompatcache-layout-decoding-required",
+                  "native-ese-catalog-decoding-required",
+                  "native-ese-page-row-decoding-required",
+                  "native-srum-row-decoding-required",
+                  "native-system-hive-bam-decoding-required",
+                  "validation-check-failed:has-counter-candidates",
+                  "validation-check-failed:has-timestamp-candidate",
+                  "validation-check-failed:has-user-or-sid",
+                  "validation-check-failed:requires-srum-parser",
+                  "validation-check-failed:row-level-decoding-available"
+                ]
+              },
+              "reportability_decision": {
+                "profile_version": "windows-execution-reportability-decision-v1",
+                "commercial_gap_id": "#10",
+                "artifact_type": "srum-row-candidate",
+                "artifact_scope": "row-candidate",
+                "decision": "do-not-report-native-row-as-decoded-fact",
+                "allowed_use": "srum-usage-triage-pivot",
+                "standalone_execution_proof": false,
+                "blockers": [
+                  "execution-artifact-trusted-diff-required",
+                  "execution-artifact-validation-required",
+                  "known-answer-execution-artifact-validation-required",
+                  "known-answer-row-validation-required",
+                  "native-amcache-schema-decoding-required",
+                  "native-appcompatcache-layout-decoding-required",
+                  "native-ese-catalog-decoding-required",
+                  "native-ese-page-row-decoding-required",
+                  "native-srum-row-decoding-required",
+                  "native-system-hive-bam-decoding-required",
+                  "srum-native-row-decoder-validation-required",
+                  "trusted-tool-diff-required",
+                  "validation-check-failed:has-counter-candidates",
+                  "validation-check-failed:has-timestamp-candidate",
+                  "validation-check-failed:has-user-or-sid",
+                  "validation-check-failed:requires-srum-parser",
+                  "validation-check-failed:row-level-decoding-available"
+                ],
+                "required_before_report": [
+                  "source hash and parser version captured",
+                  "artifact-specific timestamp semantics validated",
+                  "trusted-tool or known-answer diff attached",
+                  "correlated with at least one independent execution artifact where semantics require it"
+                ]
+              },
+              "required_independent_checks": [
+                "decode ESE catalog pages and tagged columns",
+                "map SRUM table GUIDs to Windows build-specific schemas",
+                "decode row-level timestamps, SIDs, app IDs, counters, and network profiles",
+                "validate 100k+ row cursor behavior against SrumECmd/libesedb known-answer outputs",
+                "document counter units and timezone normalization before report export"
+              ],
+              "report_grade_ready": false,
+              "commercial_grade_ready": false,
+              "commercial_grade_blockers": [
+                "execution-artifact-trusted-diff-required",
+                "execution-artifact-validation-required",
+                "known-answer-execution-artifact-validation-required",
+                "known-answer-row-validation-required",
+                "native-amcache-schema-decoding-required",
+                "native-appcompatcache-layout-decoding-required",
+                "native-ese-catalog-decoding-required",
+                "native-ese-page-row-decoding-required",
+                "native-srum-row-decoding-required",
+                "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-counter-candidates",
+                "validation-check-failed:has-timestamp-candidate",
+                "validation-check-failed:has-user-or-sid",
+                "validation-check-failed:requires-srum-parser",
+                "validation-check-failed:row-level-decoding-available"
+              ]
+            },
+            "srum_report_citation_manifest": {
+              "manifest_version": "srum-report-citation-manifest-v1",
+              "parser_version": "windows-execution-v15",
+              "artifact_type": "srum-row-candidate",
+              "source": {
+                "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                "sha256": "fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734",
+                "format": "ese-srum"
+              },
+              "row_identity": {
+                "artifact_scope": "row-candidate",
+                "source_format": "ese-srum",
+                "source_key": "",
+                "source_index": 0,
+                "source_offset": 8192,
+                "table_family": "unknown",
+                "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "normalized_app": "powershell.exe",
+                "user": "",
+                "timestamp": "",
+                "timestamp_semantics": "native-string-candidate-not-row-decoded",
+                "url": "",
+                "interface_luid": "",
+                "network_profile": "",
+                "counter_names": [],
+                "counter_values": {}
+              },
+              "row_identity_hash": "069e7763e8098f67a9bcd0da3ce54b31f650a6378cd385a466f4897ec46e29c0",
+              "citation_refs": [
+                {
+                  "kind": "srum-source",
+                  "ref_id": "srum-source",
+                  "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                  "source_sha256": "fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734",
+                  "source_format": "ese-srum",
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_index": 0,
+                    "source_offset": 8192
+                  }
+                },
+                {
+                  "kind": "srum-table-or-app",
+                  "ref_id": "srum-table-or-app",
+                  "table_family": "unknown",
+                  "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                  "normalized_app_hash": "7237e0de5323addc130ed5e08f14e800c4dc4ee79633517ce660c9e5869a7f62"
+                },
+                {
+                  "kind": "srum-counter-semantics",
+                  "ref_id": "srum-counter-semantics",
+                  "counter_names": [],
+                  "counters": {},
+                  "counter_decode_status": "native-row-not-decoded"
+                },
+                {
+                  "kind": "srum-row-cluster",
+                  "ref_id": "srum-row-cluster",
+                  "cluster_status": "not-implemented-string-cluster-only",
+                  "source_offset": 8192,
+                  "nearby_string_count": 3,
+                  "nearby_offsets": [
+                    8192,
+                    8308,
+                    8334
+                  ],
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_offset": 8192,
+                    "length": 4096
+                  }
+                }
+              ],
+              "citation_ref_count": 4,
+              "validation_summary": {
+                "report_grade_status": "validation-required",
+                "commercial_gap_ids": [
+                  "#10"
+                ],
+                "native_ese_catalog_decode_available": true,
+                "native_srum_page_row_decode_available": true,
+                "trusted_srum_parser_diff_required": true
+              },
+              "trusted_diff_contract": {
+                "artifact_family": "srum",
+                "required_fields": [
+                  "executable_path",
+                  "timestamp",
+                  "table_family",
+                  "source_format",
+                  "semantics_warning"
+                ],
+                "compare_fields": [
+                  "executable_path",
+                  "timestamp",
+                  "timestamp_source",
+                  "user_sid",
+                  "user",
+                  "table_family",
+                  "url",
+                  "network_profile",
+                  "interface_luid",
+                  "bytes_sent",
+                  "bytes_received",
+                  "energy_usage",
+                  "cpu_time",
+                  "source_format",
+                  "source_offset",
+                  "counter_sha256",
+                  "semantics_warning"
+                ],
+                "reference_tools": [
+                  "SrumECmd",
+                  "libesedb/esedbexport",
+                  "ESEDatabaseView"
+                ],
+                "counter_semantics_must_be_verified": true
+              },
+              "reportability": {
+                "allowed_use": "srum-usage-triage-pivot",
+                "standalone_execution_proof": false,
+                "ready_for_court_report": false,
+                "validation_required": true,
+                "semantics_warning": "SRUM native row candidates are clustered from nearby strings, not decoded ESE row columns; validate table, counters, and timestamps with a dedicated SRUM parser.",
+                "blockers": [
+                  "execution-artifact-trusted-diff-required",
+                  "execution-artifact-validation-required",
+                  "known-answer-execution-artifact-validation-required",
+                  "known-answer-row-validation-required",
+                  "native-amcache-schema-decoding-required",
+                  "native-appcompatcache-layout-decoding-required",
+                  "native-ese-catalog-decoding-required",
+                  "native-ese-page-row-decoding-required",
+                  "native-srum-row-decoding-required",
+                  "native-system-hive-bam-decoding-required",
+                  "trusted-srum-parser-diff-required",
+                  "validation-check-failed:has-counter-candidates",
+                  "validation-check-failed:has-timestamp-candidate",
+                  "validation-check-failed:has-user-or-sid",
+                  "validation-check-failed:requires-srum-parser",
+                  "validation-check-failed:row-level-decoding-available"
+                ]
+              },
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "srum_report_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "execution_caveat": "SRUM native row candidates are clustered from nearby strings, not decoded ESE row columns; validate table, counters, and timestamps with a dedicated SRUM parser.",
+            "parser_confidence": 0.42,
+            "evidence_strength": "srum-native-row-string-candidate",
+            "validation_required": true,
+            "validation_guidance": "This bounded native SRUDB row candidate is extracted from nearby strings only; validate ESE catalog/page/row decoding, counters, and timestamps with a dedicated SRUM parser before reporting conclusions.",
+            "validation_checks": {
+              "has_app_id": true,
+              "has_executable_path": true,
+              "has_user_or_sid": false,
+              "has_timestamp_candidate": false,
+              "has_counter_candidates": false,
+              "has_source_offset": true,
+              "has_srum_row_cluster_context": true,
+              "has_srum_field_presence_profile": true,
+              "row_level_decoding_available": false,
+              "requires_srum_parser": true
+            },
+            "execution_validation_matrix": [
+              {
+                "id": "has-app-id",
+                "label": "Application ID",
+                "passed": true,
+                "severity": "high",
+                "detail": true
+              },
+              {
+                "id": "has-executable-path",
+                "label": "Executable path",
+                "passed": true,
+                "severity": "high",
+                "detail": true
+              },
+              {
+                "id": "has-user-or-sid",
+                "label": "User or SID",
+                "passed": false,
+                "severity": "medium",
+                "detail": false
+              },
+              {
+                "id": "has-timestamp-candidate",
+                "label": "Timestamp candidate",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "has-counter-candidates",
+                "label": "Counter candidates",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "has-source-offset",
+                "label": "Source offset",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-srum-row-cluster-context",
+                "label": "SRUM row cluster context",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-srum-field-presence-profile",
+                "label": "SRUM field presence profile",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "row-level-decoding-available",
+                "label": "Row-level decoding",
+                "passed": false,
+                "severity": "critical",
+                "detail": false
+              },
+              {
+                "id": "requires-srum-parser",
+                "label": "SRUM parser validation",
+                "passed": false,
+                "severity": "critical",
+                "detail": true
+              }
+            ],
+            "execution_report_grade_assessment": {
+              "report_grade_ready": false,
+              "status": "validation-required",
+              "blockers": [
+                "execution-artifact-trusted-diff-required",
+                "execution-artifact-validation-required",
+                "known-answer-execution-artifact-validation-required",
+                "known-answer-row-validation-required",
+                "native-amcache-schema-decoding-required",
+                "native-appcompatcache-layout-decoding-required",
+                "native-ese-catalog-decoding-required",
+                "native-ese-page-row-decoding-required",
+                "native-srum-row-decoding-required",
+                "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-counter-candidates",
+                "validation-check-failed:has-timestamp-candidate",
+                "validation-check-failed:has-user-or-sid",
+                "validation-check-failed:requires-srum-parser",
+                "validation-check-failed:row-level-decoding-available"
+              ],
+              "validated_strengths": [
+                "has-app-id",
+                "has-executable-path",
+                "has-source-offset",
+                "has-srum-row-cluster-context",
+                "has-srum-field-presence-profile"
+              ],
+              "commercial_gap_ids": [
+                "#10"
+              ],
+              "next_validation_step": "Correlate execution signals with Prefetch, SRUM, BAM/DAM, Amcache, ShimCache, Event Logs, and known-answer parser output before making report-grade execution conclusions."
+            },
+            "core_accuracy_gates": [
+              {
+                "profile_version": "core-forensics-accuracy-v1",
+                "gap_id": "#10",
+                "title": "SRUM full ESE table parser",
+                "status": "validation-required",
+                "required_checks": [
+                  "ESE page checksum validation",
+                  "catalog/table mapping",
+                  "tagged column decoding",
+                  "counter/timestamp semantics",
+                  "trusted SRUM parser row diff pass",
+                  "native-row confidence scoring"
+                ],
+                "satisfied_checks": [
+                  "catalog/table mapping",
+                  "native-row confidence scoring",
+                  "bounded SRUM row-cluster context",
+                  "SRUM field presence profile",
+                  "stable SRUM citation manifest",
+                  "SRUM semantics warning"
+                ],
+                "missing_required_checks": [
+                  "ESE page checksum validation",
+                  "tagged column decoding",
+                  "counter/timestamp semantics",
+                  "trusted SRUM parser row diff pass"
+                ],
+                "minimum_evidence": [
+                  "source file or export hash",
+                  "tool/parser version and command",
+                  "expected-answer manifest",
+                  "observed RapidTriage output",
+                  "record-level or row-level diff",
+                  "reviewer sign-off and limitation note"
+                ],
+                "accuracy_controls": {
+                  "source_provenance_required": true,
+                  "offset_or_record_id_required": true,
+                  "hash_required": true,
+                  "timezone_or_timestamp_semantics_required": true,
+                  "secret_redaction_required": false,
+                  "legal_or_authority_gate_required": false,
+                  "cross_tool_diff_required": true,
+                  "known_answer_required": true
+                },
+                "evidence_refs": [
+                  "source_path:<ROOT>/Windows/System32/sru/SRUDB.dat",
+                  "source_index:0",
+                  "source_sha256:fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734",
+                  "srum_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
+                ],
+                "default_reportability": "validation-required",
+                "commercial_grade_ready": false,
+                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
+              }
+            ],
+            "execution_native_capabilities": {
+              "amcache_export_mapping": true,
+              "amcache_native_string_pivots": true,
+              "shimcache_export_mapping": true,
+              "shimcache_native_string_pivots": true,
+              "bam_export_mapping": true,
+              "bam_native_string_pivots": true,
+              "srum_export_mapping": true,
+              "srum_ese_header_probe": true,
+              "srum_native_string_pivots": true,
+              "srum_table_marker_candidates": true,
+              "srum_row_string_candidates": true,
+              "native_amcache_schema_decode": true,
+              "native_shimcache_binary_decode": true,
+              "native_bam_system_hive_decode": true,
+              "native_userassist_value_decode": true,
+              "native_ese_catalog_decode": true,
+              "native_srum_page_row_decode": true
+            },
+            "execution_analyst_review_profile": {
+              "profile_version": "execution-analyst-review-profile-v1",
+              "artifact_type": "srum-row-candidate",
+              "source_format": "ese-srum",
+              "severity": "medium",
+              "summary": "SRUM row candidate clustered from nearby strings; validate ESE row decoding before reporting facts.",
+              "evidence_interpretation": "bounded native string cluster that resembles a SRUM usage row",
+              "not_proof_of": [
+                "decoded row fact",
+                "final counter/timestamp semantics"
+              ],
+              "analyst_questions": [
+                "Can a trusted SRUM parser confirm table, row, counters, and timestamp?",
+                "Do process/network artifacts corroborate the app and usage window?",
+                "Is this cluster a false positive from nearby strings?"
+              ],
+              "primary_pivots": [
+                "app_id",
+                "timestamp",
+                "table_family",
+                "bytes_received",
+                "bytes_sent",
+                "source_offset"
+              ],
+              "source_field_values": {
+                "app_id": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "table_family": "unknown",
+                "source_offset": 8192
+              },
+              "correlation_targets": [
+                "SrumECmd",
+                "libesedb",
+                "Process execution",
+                "Network artifacts",
+                "MFT/USN"
+              ],
+              "risk_tags": [
+                "row-candidate",
+                "validation-required"
+              ],
+              "validation_required": true,
+              "failed_validation_checks": [
+                "has_counter_candidates",
+                "has_timestamp_candidate",
+                "has_user_or_sid",
+                "row_level_decoding_available"
+              ],
+              "report_grade_ready": false,
+              "commercial_blockers": [
+                "execution-artifact-trusted-diff-required",
+                "execution-artifact-validation-required",
+                "known-answer-execution-artifact-validation-required",
+                "known-answer-row-validation-required",
+                "native-amcache-schema-decoding-required",
+                "native-appcompatcache-layout-decoding-required",
+                "native-ese-catalog-decoding-required",
+                "native-ese-page-row-decoding-required",
+                "native-srum-row-decoding-required",
+                "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-counter-candidates",
+                "validation-check-failed:has-timestamp-candidate",
+                "validation-check-failed:has-user-or-sid",
+                "validation-check-failed:requires-srum-parser",
+                "validation-check-failed:row-level-decoding-available"
+              ],
+              "native_depth_profile": {
+                "profile_version": "windows-execution-native-depth-profile-v1",
+                "commercial_batch_id": "commercial-uplift-006-010",
+                "artifact_type": "srum-row-candidate",
+                "artifact_family": "srum",
+                "source_format": "ese-srum",
+                "current_decode_level": "source-tool-export-normalization",
+                "commercial_gap_ids": [
+                  "#10"
+                ],
+                "qc_prep_item_number": 25,
+                "source_locator": {
+                  "source_path": "",
+                  "source_key": "",
+                  "source_index": "",
+                  "source_offset": 8192,
+                  "source_sha256": ""
+                },
+                "implemented_native_depth": {
+                  "registry_export_mapping": false,
+                  "bounded_native_string_pivots": true,
+                  "stable_row_or_citation_manifest": false,
+                  "timestamp_semantics_labeled": false,
+                  "source_offset_preserved": true,
+                  "native_schema_or_layout_decode": false
+                },
+                "os_version_native_requirements": [
+                  "decode ESE catalog, table pages, and tagged columns",
+                  "map SRUM table GUIDs by Windows build",
+                  "validate app/user/timestamp/counter semantics against SrumECmd or libesedb fixtures"
+                ],
+                "trusted_diff_contract": {
+                  "trusted_tools": [
+                    "amcacheparser",
+                    "appcompatcacheparser",
+                    "shimcacheparser",
+                    "srumecmd",
+                    "recmd",
+                    "velociraptor"
+                  ],
+                  "required_fields": [
+                    "executable_path",
+                    "timestamp",
+                    "table_family",
+                    "source_format",
+                    "semantics_warning"
+                  ],
+                  "compare_fields": [
+                    "executable_path",
+                    "device_path",
+                    "timestamp",
+                    "timestamp_source",
+                    "sha1",
+                    "user_sid",
+                    "user",
+                    "table_family",
+                    "url",
+                    "network_profile",
+                    "interface_luid",
+                    "bytes_sent",
+                    "bytes_received",
+                    "energy_usage",
+                    "cpu_time",
+                    "program_name",
+                    "publisher",
+                    "file_description",
+                    "product_name",
+                    "source_format",
+                    "source_key",
+                    "source_offset",
+                    "cache_order",
+                    "os_build",
+                    "counter_sha256",
+                    "semantics_warning"
+                  ],
+                  "row_level_diff_required": true
+                },
+                "validation_summary": {
+                  "passed_validation_matrix_ids": [
+                    "has-app-id",
+                    "has-executable-path",
+                    "has-source-offset",
+                    "has-srum-row-cluster-context",
+                    "has-srum-field-presence-profile"
+                  ],
+                  "failed_validation_matrix_ids": [
+                    "has-user-or-sid",
+                    "has-timestamp-candidate",
+                    "has-counter-candidates",
+                    "row-level-decoding-available",
+                    "requires-srum-parser"
+                  ],
+                  "report_grade_status": "validation-required"
+                },
+                "blocked_native_decode_gates": [
+                  "execution-artifact-trusted-diff-required",
+                  "known-answer-execution-artifact-validation-required",
+                  "native-ese-page-row-decoding-required",
+                  "trusted-tool-row-diff-required"
+                ],
+                "reportability_decision": {
+                  "profile_version": "windows-execution-reportability-decision-v1",
+                  "commercial_gap_id": "#10",
+                  "artifact_type": "srum-row-candidate",
+                  "artifact_scope": "ese-srum",
+                  "decision": "do-not-report-native-row-as-decoded-fact",
+                  "allowed_use": "srum-usage-triage-pivot",
+                  "standalone_execution_proof": false,
+                  "blockers": [
+                    "execution-artifact-trusted-diff-required",
+                    "execution-artifact-validation-required",
+                    "known-answer-execution-artifact-validation-required",
+                    "known-answer-row-validation-required",
+                    "native-amcache-schema-decoding-required",
+                    "native-appcompatcache-layout-decoding-required",
+                    "native-ese-catalog-decoding-required",
+                    "native-ese-page-row-decoding-required",
+                    "native-srum-row-decoding-required",
+                    "native-system-hive-bam-decoding-required",
+                    "srum-native-row-decoder-validation-required",
+                    "trusted-tool-diff-required",
+                    "validation-check-failed:has-counter-candidates",
+                    "validation-check-failed:has-timestamp-candidate",
+                    "validation-check-failed:has-user-or-sid",
+                    "validation-check-failed:requires-srum-parser",
+                    "validation-check-failed:row-level-decoding-available"
+                  ],
+                  "required_before_report": [
+                    "source hash and parser version captured",
+                    "artifact-specific timestamp semantics validated",
+                    "trusted-tool or known-answer diff attached",
+                    "correlated with at least one independent execution artifact where semantics require it"
+                  ]
+                },
+                "commercial_grade_ready": false,
+                "next_validation_steps": [
+                  "attach trusted parser or known-answer row diff output",
+                  "retain parser version, source hash, source locator, and timestamp semantics in every report citation",
+                  "promote to commercial-grade only after OS-version native decode and broad fixture validation pass"
+                ],
+                "profile_sha256": "45188eb46cb260ed946965924173a498bab95c2158c23d25364c96d1b46fedbf"
+              },
+              "native_depth_profile_hash": "45188eb46cb260ed946965924173a498bab95c2158c23d25364c96d1b46fedbf",
+              "report_guidance": "Use this row as an execution/resource-usage review pivot. Final reporting requires source hash, timestamp semantics, parser limitation wording, and trusted parser or known-answer validation."
+            },
+            "forensic_review": {
+              "gap_id": "#10",
+              "artifact_goal": "SRUM native row candidate",
+              "review_status": "triage-review",
+              "report_grade_ready": false,
+              "validation_required": true,
+              "primary_evidence": [
+                "app=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "table=unknown"
+              ],
+              "blockers": [
+                "execution-artifact-trusted-diff-required",
+                "execution-artifact-validation-required",
+                "known-answer-execution-artifact-validation-required",
+                "known-answer-row-validation-required",
+                "native-amcache-schema-decoding-required",
+                "native-appcompatcache-layout-decoding-required",
+                "native-ese-catalog-decoding-required",
+                "native-ese-page-row-decoding-required",
+                "native-srum-row-decoding-required",
+                "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-counter-candidates",
+                "validation-check-failed:has-timestamp-candidate",
+                "validation-check-failed:has-user-or-sid",
+                "validation-check-failed:requires-srum-parser",
+                "validation-check-failed:row-level-decoding-available"
+              ],
+              "caveats": [
+                "Candidate is clustered from nearby native strings, not decoded from ESE row columns."
+              ],
+              "next_validation_step": "Correlate execution signals with Prefetch, SRUM, BAM/DAM, Amcache, ShimCache, Event Logs, and known-answer parser output before making report-grade execution conclusions."
+            },
+            "commercial_grade_ready": false,
+            "commercial_grade_blockers": [
+              "execution-artifact-trusted-diff-required",
+              "execution-artifact-validation-required",
+              "known-answer-execution-artifact-validation-required",
+              "known-answer-row-validation-required",
+              "native-amcache-schema-decoding-required",
+              "native-appcompatcache-layout-decoding-required",
+              "native-ese-catalog-decoding-required",
+              "native-ese-page-row-decoding-required",
+              "native-srum-row-decoding-required",
+              "native-system-hive-bam-decoding-required",
+              "validation-check-failed:has-counter-candidates",
+              "validation-check-failed:has-timestamp-candidate",
+              "validation-check-failed:has-user-or-sid",
+              "validation-check-failed:requires-srum-parser",
+              "validation-check-failed:row-level-decoding-available"
+            ],
+            "risk_flags": [],
+            "risk_score": 0,
+            "raw_preview": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+          }
+        },
+        {
+          "provider": "windows-execution",
+          "artifact_type": "srum-row-candidate",
+          "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+          "supported": true,
+          "details": {
+            "parser": "windows-srum-ese-row-candidate",
+            "parser_version": "windows-execution-v15",
+            "coverage_status": "native-ese-string-row-candidate",
+            "reportability": "review",
+            "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+            "source_format": "ese-srum",
+            "source_hashes": {
+              "sha256": "fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734"
+            },
+            "source_index": 1,
+            "candidate_basis": "bounded-native-string-row-cluster",
+            "source_offset": 8334,
+            "source_encoding": "utf-16le",
+            "cluster_window_bytes": 4096,
+            "nearby_string_count": 3,
+            "nearby_offsets": [
+              8192,
+              8308,
+              8334
+            ],
+            "row_cluster_strings": [
+              "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+              "NetworkUsage",
+              "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
+            ],
             "table_family": "network-usage",
             "app_id": "powershell.exe",
-            "executable_path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe NetworkUsage",
+            "executable_path": "",
             "user": "",
             "user_sid": "S-1-5-21-1000",
             "timestamp": "2024-04-01T05:06:07+00:00",
@@ -10673,15 +11657,15 @@
             "url": "https://download.example/tools/installer.exe",
             "bytes_sent": 512,
             "bytes_received": 2048,
-            "energy_usage": 0,
-            "cpu_time": 0,
+            "energy_usage": "",
+            "cpu_time": "",
             "counter_candidates": {
               "bytes_sent": 512,
               "bytes_received": 2048
             },
             "field_presence_profile": {
               "app_id": true,
-              "executable_path": true,
+              "executable_path": false,
               "user": false,
               "user_sid": true,
               "timestamp": true,
@@ -10694,7 +11678,7 @@
             "network_profile": "CorpWiFi",
             "srum_row_evidence": {
               "candidate_basis": "bounded-native-string-row-cluster",
-              "source_offset": 8192,
+              "source_offset": 8334,
               "source_encoding": "utf-16le",
               "cluster_window_bytes": 4096,
               "nearby_string_count": 3,
@@ -10708,7 +11692,7 @@
               "has_timestamp_candidate": true,
               "field_presence_profile": {
                 "app_id": true,
-                "executable_path": true,
+                "executable_path": false,
                 "user": false,
                 "user_sid": true,
                 "timestamp": true,
@@ -10799,8 +11783,9 @@
                   "counter_candidate_count": 2
                 },
                 "validation_summary": {
-                  "passed_check_count": 9,
+                  "passed_check_count": 8,
                   "failed_check_names": [
+                    "has_executable_path",
                     "row_level_decoding_available"
                   ],
                   "report_grade_status": "validation-required"
@@ -10830,6 +11815,7 @@
                   "native-ese-page-row-decoding-required",
                   "native-srum-row-decoding-required",
                   "native-system-hive-bam-decoding-required",
+                  "validation-check-failed:has-executable-path",
                   "validation-check-failed:requires-srum-parser",
                   "validation-check-failed:row-level-decoding-available"
                 ]
@@ -10855,6 +11841,7 @@
                   "native-system-hive-bam-decoding-required",
                   "srum-native-row-decoder-validation-required",
                   "trusted-tool-diff-required",
+                  "validation-check-failed:has-executable-path",
                   "validation-check-failed:requires-srum-parser",
                   "validation-check-failed:row-level-decoding-available"
                 ],
@@ -10885,6 +11872,7 @@
                 "native-ese-page-row-decoding-required",
                 "native-srum-row-decoding-required",
                 "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-executable-path",
                 "validation-check-failed:requires-srum-parser",
                 "validation-check-failed:row-level-decoding-available"
               ]
@@ -10902,8 +11890,8 @@
                 "artifact_scope": "row-candidate",
                 "source_format": "ese-srum",
                 "source_key": "",
-                "source_index": 0,
-                "source_offset": 8192,
+                "source_index": 1,
+                "source_offset": 8334,
                 "table_family": "network-usage",
                 "app_id": "powershell.exe",
                 "normalized_app": "powershell.exe",
@@ -10922,7 +11910,7 @@
                   "bytes_received": 2048
                 }
               },
-              "row_identity_hash": "06c2705436dea897d62adcbe8481a45944218023a814681d097644c1dcd1b1e4",
+              "row_identity_hash": "381752b296f5a9a20ca009502c0232d16b69e139e675a7df5cbe9d713ecfed1d",
               "citation_refs": [
                 {
                   "kind": "srum-source",
@@ -10932,8 +11920,8 @@
                   "source_format": "ese-srum",
                   "source_viewer_locator": {
                     "viewer": "source-hex",
-                    "source_index": 0,
-                    "source_offset": 8192
+                    "source_index": 1,
+                    "source_offset": 8334
                   }
                 },
                 {
@@ -10966,7 +11954,7 @@
                   "kind": "srum-row-cluster",
                   "ref_id": "srum-row-cluster",
                   "cluster_status": "not-implemented-string-cluster-only",
-                  "source_offset": 8192,
+                  "source_offset": 8334,
                   "nearby_string_count": 3,
                   "nearby_offsets": [
                     8192,
@@ -10975,7 +11963,7 @@
                   ],
                   "source_viewer_locator": {
                     "viewer": "source-hex",
-                    "source_offset": 8192,
+                    "source_offset": 8334,
                     "length": 4096
                   }
                 }
@@ -11043,6 +12031,7 @@
                   "native-srum-row-decoding-required",
                   "native-system-hive-bam-decoding-required",
                   "trusted-srum-parser-diff-required",
+                  "validation-check-failed:has-executable-path",
                   "validation-check-failed:requires-srum-parser",
                   "validation-check-failed:row-level-decoding-available"
                 ]
@@ -11057,7 +12046,7 @@
             "validation_guidance": "This bounded native SRUDB row candidate is extracted from nearby strings only; validate ESE catalog/page/row decoding, counters, and timestamps with a dedicated SRUM parser before reporting conclusions.",
             "validation_checks": {
               "has_app_id": true,
-              "has_executable_path": true,
+              "has_executable_path": false,
               "has_user_or_sid": true,
               "has_timestamp_candidate": true,
               "has_counter_candidates": true,
@@ -11078,9 +12067,9 @@
               {
                 "id": "has-executable-path",
                 "label": "Executable path",
-                "passed": true,
+                "passed": false,
                 "severity": "high",
-                "detail": true
+                "detail": false
               },
               {
                 "id": "has-user-or-sid",
@@ -11153,12 +12142,12 @@
                 "native-ese-page-row-decoding-required",
                 "native-srum-row-decoding-required",
                 "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-executable-path",
                 "validation-check-failed:requires-srum-parser",
                 "validation-check-failed:row-level-decoding-available"
               ],
               "validated_strengths": [
                 "has-app-id",
-                "has-executable-path",
                 "has-user-or-sid",
                 "has-timestamp-candidate",
                 "has-counter-candidates",
@@ -11219,7 +12208,7 @@
                 },
                 "evidence_refs": [
                   "source_path:<ROOT>/Windows/System32/sru/SRUDB.dat",
-                  "source_index:0",
+                  "source_index:1",
                   "source_sha256:fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734",
                   "srum_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
                 ],
@@ -11277,7 +12266,7 @@
                 "table_family": "network-usage",
                 "bytes_received": 2048,
                 "bytes_sent": 512,
-                "source_offset": 8192
+                "source_offset": 8334
               },
               "correlation_targets": [
                 "SrumECmd",
@@ -11293,6 +12282,7 @@
               ],
               "validation_required": true,
               "failed_validation_checks": [
+                "has_executable_path",
                 "row_level_decoding_available"
               ],
               "report_grade_ready": false,
@@ -11307,6 +12297,7 @@
                 "native-ese-page-row-decoding-required",
                 "native-srum-row-decoding-required",
                 "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-executable-path",
                 "validation-check-failed:requires-srum-parser",
                 "validation-check-failed:row-level-decoding-available"
               ],
@@ -11325,7 +12316,7 @@
                   "source_path": "",
                   "source_key": "",
                   "source_index": "",
-                  "source_offset": 8192,
+                  "source_offset": 8334,
                   "source_sha256": ""
                 },
                 "implemented_native_depth": {
@@ -11390,7 +12381,6 @@
                 "validation_summary": {
                   "passed_validation_matrix_ids": [
                     "has-app-id",
-                    "has-executable-path",
                     "has-user-or-sid",
                     "has-timestamp-candidate",
                     "has-counter-candidates",
@@ -11399,6 +12389,7 @@
                     "has-srum-field-presence-profile"
                   ],
                   "failed_validation_matrix_ids": [
+                    "has-executable-path",
                     "row-level-decoding-available",
                     "requires-srum-parser"
                   ],
@@ -11431,6 +12422,7 @@
                     "native-system-hive-bam-decoding-required",
                     "srum-native-row-decoder-validation-required",
                     "trusted-tool-diff-required",
+                    "validation-check-failed:has-executable-path",
                     "validation-check-failed:requires-srum-parser",
                     "validation-check-failed:row-level-decoding-available"
                   ],
@@ -11447,9 +12439,9 @@
                   "retain parser version, source hash, source locator, and timestamp semantics in every report citation",
                   "promote to commercial-grade only after OS-version native decode and broad fixture validation pass"
                 ],
-                "profile_sha256": "c1e9c7ab3f9e1a50b7b5b5917ec8ab16a0fb5357f315a5506f0b5df35b256e6e"
+                "profile_sha256": "855be244bd27dca6a492e68484a949d86ffe3952c474622d2ccbd9e0b2b43ce2"
               },
-              "native_depth_profile_hash": "c1e9c7ab3f9e1a50b7b5b5917ec8ab16a0fb5357f315a5506f0b5df35b256e6e",
+              "native_depth_profile_hash": "855be244bd27dca6a492e68484a949d86ffe3952c474622d2ccbd9e0b2b43ce2",
               "report_guidance": "Use this row as an execution/resource-usage review pivot. Final reporting requires source hash, timestamp semantics, parser limitation wording, and trusted parser or known-answer validation."
             },
             "forensic_review": {
@@ -11474,6 +12466,7 @@
                 "native-ese-page-row-decoding-required",
                 "native-srum-row-decoding-required",
                 "native-system-hive-bam-decoding-required",
+                "validation-check-failed:has-executable-path",
                 "validation-check-failed:requires-srum-parser",
                 "validation-check-failed:row-level-decoding-available"
               ],
@@ -11494,6 +12487,7 @@
               "native-ese-page-row-decoding-required",
               "native-srum-row-decoding-required",
               "native-system-hive-bam-decoding-required",
+              "validation-check-failed:has-executable-path",
               "validation-check-failed:requires-srum-parser",
               "validation-check-failed:row-level-decoding-available"
             ],
@@ -11501,7 +12495,7 @@
               "srum-network-url-pivot"
             ],
             "risk_score": 20,
-            "raw_preview": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe NetworkUsage SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
+            "raw_preview": "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
           }
         },
         {
@@ -13636,6 +14630,68 @@
             "group_count": 5,
             "groups": [
               {
+                "executable_key": "powershell.exe",
+                "display_name": "powershell.exe",
+                "signal_count": 3,
+                "signal_types": [
+                  "srum-database-pivot",
+                  "srum-row-candidate"
+                ],
+                "evidence_strengths": [
+                  "application-resource-usage-string-pivot",
+                  "srum-native-row-string-candidate"
+                ],
+                "users": [],
+                "timestamps": [],
+                "risk_flags": [],
+                "source_paths": [
+                  "<ROOT>/Windows/System32/sru/SRUDB.dat"
+                ],
+                "source_formats": [
+                  "ese-srum"
+                ],
+                "source_artifact_refs": [
+                  {
+                    "artifact_type": "srum-database-pivot",
+                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                    "source_format": "ese-srum",
+                    "timestamp": "",
+                    "evidence_strength": "application-resource-usage-string-pivot",
+                    "validation_required": true
+                  },
+                  {
+                    "artifact_type": "srum-database-pivot",
+                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                    "source_format": "ese-srum",
+                    "timestamp": "",
+                    "evidence_strength": "application-resource-usage-string-pivot",
+                    "validation_required": true
+                  },
+                  {
+                    "artifact_type": "srum-row-candidate",
+                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                    "source_format": "ese-srum",
+                    "timestamp": "",
+                    "evidence_strength": "srum-native-row-string-candidate",
+                    "validation_required": true
+                  }
+                ],
+                "command_line_samples": [],
+                "validation_required_count": 3,
+                "correlation_targets": [],
+                "correlation_profile": {
+                  "profile_version": "execution-group-correlation-v1",
+                  "status": "multi-signal-review-required",
+                  "independent_signal_type_count": 2,
+                  "source_format_count": 1,
+                  "standalone_execution_claim_allowed": false,
+                  "needs_review": true,
+                  "blockers": [
+                    "source-artifact-validation-required"
+                  ]
+                }
+              },
+              {
                 "executable_key": "srum-table-candidate",
                 "display_name": "srum-table-candidate",
                 "signal_count": 3,
@@ -13686,59 +14742,6 @@
                 ],
                 "command_line_samples": [],
                 "validation_required_count": 3,
-                "correlation_targets": [],
-                "correlation_profile": {
-                  "profile_version": "execution-group-correlation-v1",
-                  "status": "single-signal-correlation-required",
-                  "independent_signal_type_count": 1,
-                  "source_format_count": 1,
-                  "standalone_execution_claim_allowed": false,
-                  "needs_review": true,
-                  "blockers": [
-                    "execution-cross-artifact-correlation-required",
-                    "source-artifact-validation-required"
-                  ]
-                }
-              },
-              {
-                "executable_key": "powershell.exe",
-                "display_name": "powershell.exe",
-                "signal_count": 2,
-                "signal_types": [
-                  "srum-database-pivot"
-                ],
-                "evidence_strengths": [
-                  "application-resource-usage-string-pivot"
-                ],
-                "users": [],
-                "timestamps": [],
-                "risk_flags": [],
-                "source_paths": [
-                  "<ROOT>/Windows/System32/sru/SRUDB.dat"
-                ],
-                "source_formats": [
-                  "ese-srum"
-                ],
-                "source_artifact_refs": [
-                  {
-                    "artifact_type": "srum-database-pivot",
-                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
-                    "source_format": "ese-srum",
-                    "timestamp": "",
-                    "evidence_strength": "application-resource-usage-string-pivot",
-                    "validation_required": true
-                  },
-                  {
-                    "artifact_type": "srum-database-pivot",
-                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
-                    "source_format": "ese-srum",
-                    "timestamp": "",
-                    "evidence_strength": "application-resource-usage-string-pivot",
-                    "validation_required": true
-                  }
-                ],
-                "command_line_samples": [],
-                "validation_required_count": 2,
                 "correlation_targets": [],
                 "correlation_profile": {
                   "profile_version": "execution-group-correlation-v1",
@@ -13809,55 +14812,6 @@
                 }
               },
               {
-                "executable_key": "powershell.exe networkusage",
-                "display_name": "powershell.exe networkusage",
-                "signal_count": 1,
-                "signal_types": [
-                  "srum-row-candidate"
-                ],
-                "evidence_strengths": [
-                  "srum-native-row-string-candidate"
-                ],
-                "users": [],
-                "timestamps": [
-                  "2024-04-01T05:06:07+00:00"
-                ],
-                "risk_flags": [
-                  "srum-network-url-pivot"
-                ],
-                "source_paths": [
-                  "<ROOT>/Windows/System32/sru/SRUDB.dat"
-                ],
-                "source_formats": [
-                  "ese-srum"
-                ],
-                "source_artifact_refs": [
-                  {
-                    "artifact_type": "srum-row-candidate",
-                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
-                    "source_format": "ese-srum",
-                    "timestamp": "2024-04-01T05:06:07+00:00",
-                    "evidence_strength": "srum-native-row-string-candidate",
-                    "validation_required": true
-                  }
-                ],
-                "command_line_samples": [],
-                "validation_required_count": 1,
-                "correlation_targets": [],
-                "correlation_profile": {
-                  "profile_version": "execution-group-correlation-v1",
-                  "status": "single-signal-correlation-required",
-                  "independent_signal_type_count": 1,
-                  "source_format_count": 1,
-                  "standalone_execution_claim_allowed": false,
-                  "needs_review": true,
-                  "blockers": [
-                    "execution-cross-artifact-correlation-required",
-                    "source-artifact-validation-required"
-                  ]
-                }
-              },
-              {
                 "executable_key": "srum-database-file",
                 "display_name": "srum-database-file",
                 "signal_count": 1,
@@ -13904,6 +14858,55 @@
                     "source-artifact-validation-required"
                   ]
                 }
+              },
+              {
+                "executable_key": "srum-row-candidate",
+                "display_name": "srum-row-candidate",
+                "signal_count": 1,
+                "signal_types": [
+                  "srum-row-candidate"
+                ],
+                "evidence_strengths": [
+                  "srum-native-row-string-candidate"
+                ],
+                "users": [],
+                "timestamps": [
+                  "2024-04-01T05:06:07+00:00"
+                ],
+                "risk_flags": [
+                  "srum-network-url-pivot"
+                ],
+                "source_paths": [
+                  "<ROOT>/Windows/System32/sru/SRUDB.dat"
+                ],
+                "source_formats": [
+                  "ese-srum"
+                ],
+                "source_artifact_refs": [
+                  {
+                    "artifact_type": "srum-row-candidate",
+                    "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
+                    "source_format": "ese-srum",
+                    "timestamp": "2024-04-01T05:06:07+00:00",
+                    "evidence_strength": "srum-native-row-string-candidate",
+                    "validation_required": true
+                  }
+                ],
+                "command_line_samples": [],
+                "validation_required_count": 1,
+                "correlation_targets": [],
+                "correlation_profile": {
+                  "profile_version": "execution-group-correlation-v1",
+                  "status": "single-signal-correlation-required",
+                  "independent_signal_type_count": 1,
+                  "source_format_count": 1,
+                  "standalone_execution_claim_allowed": false,
+                  "needs_review": true,
+                  "blockers": [
+                    "execution-cross-artifact-correlation-required",
+                    "source-artifact-validation-required"
+                  ]
+                }
               }
             ],
             "execution_correlation_profile": {
@@ -13912,18 +14915,22 @@
               "status_counts": [
                 {
                   "value": "single-signal-correlation-required",
-                  "count": 5
+                  "count": 4
+                },
+                {
+                  "value": "multi-signal-review-required",
+                  "count": 1
                 }
               ],
               "reportable_candidate_count": 0,
               "review_required_count": 5,
               "reportable_candidates": [],
               "review_required": [
-                "srum-table-candidate",
                 "powershell.exe",
+                "srum-table-candidate",
                 "srum-database-pivot",
-                "powershell.exe networkusage",
-                "srum-database-file"
+                "srum-database-file",
+                "srum-row-candidate"
               ],
               "commercial_grade_ready": false,
               "blockers": [
@@ -13955,7 +14962,7 @@
             "report_grade_status_counts": [
               {
                 "value": "validation-required",
-                "count": 9
+                "count": 10
               }
             ],
             "report_grade_blockers": [
@@ -14851,6 +15858,7 @@
               }
             ],
             "record_sequence_gaps": [],
+            "record_sequence_gap_count": 0,
             "summary_notes": [
               "Review record_sequence_gaps as triage hints only; filtered exports may naturally contain non-contiguous EventRecordID values.",
               "Binary EVTX rows include partial native record scans when recoverable; native_binxml_status_counts shows whether BinXML field decoding is complete.",
@@ -15065,8 +16073,8 @@
             "persistence_values": [
               {
                 "value_name": "SecurityUpdater",
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "risk_flags": [
                   "suspicious-value:appdata"
                 ]
@@ -15105,6 +16113,8 @@
             "key_tree_node_counts_by_hive": {},
             "deleted_cell_candidate_count": 0,
             "key_recovery_candidate_count": 0,
+            "deleted_cell_found_count": 0,
+            "deleted_cell_row_limits": [],
             "value_recovery_candidate_count": 0,
             "user_activity_count": 2,
             "source_files": [
@@ -15226,8 +16236,8 @@
               {
                 "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "value_name": "SecurityUpdater",
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "risk_flags": [
                   "suspicious-value:appdata"
                 ]
@@ -15296,7 +16306,7 @@
             ],
             "summary_notes": [
               "Registry hives are walked natively from the root cell (nk/vk/lf/lh/li/ri/db, no read or cell cap); key paths use the logical mount (HKLM\\SYSTEM, HKU\\<SID>, HKU\\<SID>_Classes) and never repeat the root key name.",
-              "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; transaction logs are detected and disclosed, never replayed.",
+              "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; a COMPONENTS hive lists at most 10,000 cells and deleted_cell_row_limits has the number found; transaction logs are detected and disclosed, never replayed.",
               "Run-key command hints are triage pivots, not proof that a program executed."
             ]
           }
@@ -15400,7 +16410,7 @@
               "0": {
                 "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "value_name": "0",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload": {
                   "byte_count": 18,
                   "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -15429,7 +16439,7 @@
                 "value_name": "0",
                 "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "source_format": "reg",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
                 "binary_payload_byte_count": 18,
                 "confidence": 0.86,
@@ -15577,7 +16587,7 @@
                   "0": {
                     "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                     "value_name": "0",
-                    "mru_position": 0,
+                    "mru_position": null,
                     "binary_payload": {
                       "byte_count": 18,
                       "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -15656,12 +16666,12 @@
             ],
             "decoded_values": {
               "SecurityUpdater": {
-                "raw": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "raw": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "value_name": "SecurityUpdater",
                 "mru_position": null,
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "activity_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe"
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "activity_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe"
               }
             },
             "normalized_activity_rows": [
@@ -15670,7 +16680,7 @@
                 "activity_label": "CurrentVersion Run persistence",
                 "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "value_name": "SecurityUpdater",
-                "display_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "display_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "source_format": "reg",
                 "mru_position": null,
                 "binary_payload_sha256": "",
@@ -15800,12 +16810,12 @@
                 "key_path": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "decoded_values": {
                   "SecurityUpdater": {
-                    "raw": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                    "raw": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                     "value_name": "SecurityUpdater",
                     "mru_position": null,
-                    "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                    "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                    "activity_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe"
+                    "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                    "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                    "activity_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe"
                   }
                 }
               },
@@ -15989,14 +16999,19 @@
               "catalog_decoded": false,
               "tables": [],
               "limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "errors": [
                 "unsupported-format-major=0"
               ],
+              "file_size": 16384,
+              "read_bytes": 16384,
+              "read_truncated": false,
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
-              "catalog_incomplete_tables": []
+              "catalog_incomplete_tables": [],
+              "catalog_unreadable_pages": [],
+              "table_count": 0
             },
             "parser_confidence": 0.65,
             "evidence_strength": "search-index-database-presence",
@@ -16153,7 +17168,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -16322,7 +17337,7 @@
                       "content-index",
                       "deleted-state"
                     ],
-                    "row_candidate_count": 1
+                    "row_candidate_count": 3
                   }
                 }
               ],
@@ -16652,7 +17667,7 @@
                 "path_candidate_count": 1,
                 "url_candidate_count": 1,
                 "content_candidate_count": 1,
-                "row_candidate_count": 1,
+                "row_candidate_count": 3,
                 "page_count_scanned": 1
               },
               "correlation_targets": [
@@ -16831,7 +17846,7 @@
               "primary_evidence": [
                 "paths=1",
                 "urls=1",
-                "rows=1",
+                "rows=3",
                 "tables=5",
                 "pages=1"
               ],
@@ -20128,24 +21143,24 @@
           "details": {
             "parser": "windows-search-edb-row-candidate",
             "parser_version": "windows-search-index-import-v8",
-            "coverage_status": "native-ese-correlated-string-row-candidate",
+            "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
             "source_format": "ese-edb",
             "source_hashes": {
               "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
             },
-            "source_index": 0,
+            "source_index": 1,
             "page_index": 1,
             "page_offset": 8192,
             "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
-            "page_local_correlation": true,
-            "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
-            "file_name": "Case Notes.docx",
-            "extension": ".docx",
+            "string_kind": "url",
+            "item_path": "",
+            "file_name": "",
+            "extension": "",
             "url": "https://example.com/search-hit",
             "title": "",
-            "content_snippet": "rapid forensic case notes",
+            "content_snippet": "",
             "table_family_candidates": [
               "gather-path",
               "gather-record",
@@ -20182,24 +21197,21 @@
               ]
             },
             "field_presence_profile": {
-              "item_path": true,
-              "file_name": true,
+              "item_path": false,
+              "file_name": false,
               "url": true,
-              "content_snippet": true,
+              "content_snippet": false,
               "page_offset": true,
               "page_hash": true,
               "property_store_marker": true,
               "content_index_marker": true,
               "deleted_state_marker": true
             },
-            "deleted_state": "candidate-marker-present",
+            "deleted_state": "not-decoded",
             "timestamp": "",
             "timestamp_source": "not-decoded-native-edb",
             "candidate_basis": {
-              "path_source": "page-local-native-path-string",
-              "url_source": "page-local-native-url-string",
-              "content_source": "page-local-native-content-string",
-              "correlation_method": "page-local-path-url-content-correlation"
+              "correlation_method": "single-string-on-page"
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
@@ -20244,27 +21256,27 @@
               "row_identity": {
                 "artifact_scope": "row-candidate",
                 "source_format": "ese-edb",
-                "source_index": 0,
+                "source_index": 1,
                 "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
-                "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
-                "normalized_path": "c:\\users\\alice\\documents\\case notes.docx",
-                "file_name": "Case Notes.docx",
+                "item_path": "",
+                "normalized_path": "",
+                "file_name": "",
                 "url": "https://example.com/search-hit",
-                "content_hash": "80e374eabf047953d7584aedb07aa38f61e3339019ef3ced3ccb403466b3e711",
+                "content_hash": "",
                 "timestamp": "",
                 "timestamp_semantics": "not-decoded-native-edb",
-                "deleted_state": "candidate-marker-present",
-                "deleted_state_semantics": "candidate-marker-not-row-decoded",
+                "deleted_state": "not-decoded",
+                "deleted_state_semantics": "not-decoded-or-not-provided",
                 "page_locator": {
                   "page_index": 1,
                   "page_offset": 8192,
                   "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e"
                 },
                 "field_presence_profile": {
-                  "item_path": true,
-                  "file_name": true,
+                  "item_path": false,
+                  "file_name": false,
                   "url": true,
-                  "content_snippet": true,
+                  "content_snippet": false,
                   "page_offset": true,
                   "page_hash": true,
                   "property_store_marker": true,
@@ -20299,9 +21311,9 @@
                     "status"
                   ]
                 },
-                "edb_semantics_warning": "Row candidate correlates path/URL/content strings on a page; native ESE row ownership, timestamp, and deleted state are not decoded."
+                "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded."
               },
-              "row_identity_hash": "d4663cdb5bb54fd48db72030a59fd926576e02cf2e9cfda828f9166d7a94f912",
+              "row_identity_hash": "ce4e66cd866041f01041dc702134cd5aba55ea932525220375c05b3638261214",
               "citation_refs": [
                 {
                   "kind": "windows-edb-source",
@@ -20311,28 +21323,28 @@
                   "source_format": "ese-edb",
                   "source_viewer_locator": {
                     "viewer": "source-hex",
-                    "source_index": 0,
+                    "source_index": 1,
                     "page_offset": 8192
                   }
                 },
                 {
                   "kind": "windows-edb-path-url-content",
                   "ref_id": "windows-edb-path-url-content",
-                  "normalized_path_sha256": "b590cdb467edc85a55dde478b09659d13bdbac1c88e3c16eb3377ba0bd096982",
+                  "normalized_path_sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
                   "url": "https://example.com/search-hit",
-                  "content_hash": "80e374eabf047953d7584aedb07aa38f61e3339019ef3ced3ccb403466b3e711",
+                  "content_hash": "",
                   "field_status": {
-                    "path_present": true,
+                    "path_present": false,
                     "url_present": true,
-                    "content_present": true
+                    "content_present": false
                   }
                 },
                 {
                   "kind": "windows-edb-table-state",
                   "ref_id": "windows-edb-table-state",
                   "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
-                  "deleted_state": "candidate-marker-present",
-                  "deleted_state_semantics": "candidate-marker-not-row-decoded",
+                  "deleted_state": "not-decoded",
+                  "deleted_state_semantics": "not-decoded-or-not-provided",
                   "native_row_decoded": false
                 },
                 {
@@ -20352,10 +21364,10 @@
                   "kind": "windows-edb-row-cluster",
                   "ref_id": "windows-edb-row-cluster",
                   "field_presence_profile": {
-                    "item_path": true,
-                    "file_name": true,
+                    "item_path": false,
+                    "file_name": false,
                     "url": true,
-                    "content_snippet": true,
+                    "content_snippet": false,
                     "page_offset": true,
                     "page_hash": true,
                     "property_store_marker": true,
@@ -20390,9 +21402,9 @@
                       "status"
                     ]
                   },
-                  "candidate_basis": "page-local-path-url-content-correlation",
+                  "candidate_basis": "single-string-on-page",
                   "summary": {
-                    "candidate_basis": "page-local-path-url-content-correlation"
+                    "candidate_basis": "single-string-on-page"
                   }
                 }
               ],
@@ -20453,12 +21465,14 @@
                 "standalone_decoded_row_fact": false,
                 "ready_for_court_report": false,
                 "validation_required": true,
-                "semantics_warning": "Row candidate correlates path/URL/content strings on a page; native ESE row ownership, timestamp, and deleted state are not decoded.",
+                "semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
                 "blockers": [
                   "native-ese-catalog-decoding-required",
                   "row-level-path-url-content-decoding-required",
                   "row-level-timestamp-and-deleted-state-validation-required",
                   "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-content-snippet",
+                  "validation-check-failed:has-file-name",
                   "validation-check-failed:requires-windows-search-parser",
                   "validation-check-failed:row-level-decoding-available",
                   "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20471,14 +21485,862 @@
               },
               "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
             },
-            "parser_confidence": 0.74,
-            "evidence_strength": "windows-search-correlated-native-string-candidate",
+            "parser_confidence": 0.5,
+            "evidence_strength": "windows-search-single-string-candidate",
             "validation_required": true,
-            "validation_guidance": "This row correlates native Windows.edb path, URL, and content strings for triage search/review. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
+            "validation_guidance": "This is one string (path, URL or text) found in Windows.edb; other strings of the page are not known to belong to the same item. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
+            "validation_checks": {
+              "has_source_path_or_url": true,
+              "has_file_name": false,
+              "has_content_snippet": false,
+              "has_table_family_candidates": true,
+              "has_page_source_citation": true,
+              "has_field_presence_profile": true,
+              "has_page_local_table_markers": true,
+              "row_level_decoding_available": false,
+              "timestamps_decoded_from_native_rows": false,
+              "deleted_state_decoded_from_native_rows": false,
+              "requires_windows_search_parser": true
+            },
+            "core_accuracy_gates": [
+              {
+                "profile_version": "core-forensics-accuracy-v1",
+                "gap_id": "#11",
+                "title": "Windows.edb full ESE parser",
+                "status": "validation-required",
+                "required_checks": [
+                  "catalog/table/page mapping",
+                  "property ID/name mapping",
+                  "path/URL/content correlation",
+                  "deleted/index-state validation",
+                  "page-level source citation",
+                  "trusted Windows.edb parser diff pass"
+                ],
+                "satisfied_checks": [
+                  "catalog/table/page mapping",
+                  "field presence profile",
+                  "page-local table marker correlation",
+                  "path/URL/content correlation",
+                  "deleted/index-state validation",
+                  "page-level source citation",
+                  "stable Windows.edb citation manifest",
+                  "Windows.edb semantics warning"
+                ],
+                "missing_required_checks": [
+                  "property ID/name mapping",
+                  "trusted Windows.edb parser diff pass"
+                ],
+                "minimum_evidence": [
+                  "source file or export hash",
+                  "tool/parser version and command",
+                  "expected-answer manifest",
+                  "observed RapidTriage output",
+                  "record-level or row-level diff",
+                  "reviewer sign-off and limitation note"
+                ],
+                "accuracy_controls": {
+                  "source_provenance_required": true,
+                  "offset_or_record_id_required": true,
+                  "hash_required": true,
+                  "timezone_or_timestamp_semantics_required": true,
+                  "secret_redaction_required": false,
+                  "legal_or_authority_gate_required": false,
+                  "cross_tool_diff_required": true,
+                  "known_answer_required": true
+                },
+                "evidence_refs": [
+                  "source_path:<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                  "source_index:1",
+                  "page_offset:8192",
+                  "page_sha256:87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+                  "source_sha256:c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                  "windows_edb_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
+                ],
+                "default_reportability": "validation-required",
+                "commercial_grade_ready": false,
+                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
+              }
+            ],
+            "search_index_validation_matrix": [
+              {
+                "id": "has-source-path-or-url",
+                "label": "Source path or URL",
+                "passed": true,
+                "severity": "high",
+                "detail": true
+              },
+              {
+                "id": "has-file-name",
+                "label": "File name",
+                "passed": false,
+                "severity": "medium",
+                "detail": false
+              },
+              {
+                "id": "has-content-snippet",
+                "label": "Content snippet",
+                "passed": false,
+                "severity": "medium",
+                "detail": false
+              },
+              {
+                "id": "has-table-family-candidates",
+                "label": "Table family candidates",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-page-source-citation",
+                "label": "Page source citation",
+                "passed": true,
+                "severity": "high",
+                "detail": true
+              },
+              {
+                "id": "has-field-presence-profile",
+                "label": "Field presence profile",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-page-local-table-markers",
+                "label": "Page-local table markers",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "row-level-decoding-available",
+                "label": "Row-level decoding",
+                "passed": false,
+                "severity": "critical",
+                "detail": false
+              },
+              {
+                "id": "timestamps-decoded-from-native-rows",
+                "label": "Native row timestamps",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "deleted-state-decoded-from-native-rows",
+                "label": "Native deleted state",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "requires-windows-search-parser",
+                "label": "Windows Search parser validation",
+                "passed": false,
+                "severity": "critical",
+                "detail": true
+              }
+            ],
+            "search_index_report_grade_assessment": {
+              "report_grade_ready": false,
+              "status": "validation-required",
+              "blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "validated_strengths": [
+                "has-source-path-or-url",
+                "has-table-family-candidates",
+                "has-page-source-citation",
+                "has-field-presence-profile",
+                "has-page-local-table-markers"
+              ],
+              "commercial_gap_ids": [
+                "#11"
+              ],
+              "next_validation_step": "Validate Windows.edb paths, content, timestamps, and deleted/index state with a full ESE/Search parser before report-grade use."
+            },
+            "search_index_native_capabilities": {
+              "csv_json_export_import": true,
+              "ese_header_probe": true,
+              "native_string_pivots": true,
+              "native_page_map_triage": true,
+              "page_level_marker_correlation": true,
+              "table_family_marker_detection": true,
+              "content_candidate_string_scan": true,
+              "native_ese_catalog_decode": true,
+              "native_table_schema_decode": true,
+              "native_row_level_decode": true,
+              "native_deleted_state_decode": false,
+              "native_timestamp_decode": false,
+              "native_space_tree_decode": false,
+              "native_long_value_tree_decode": false,
+              "windows_db_sqlite_inventory": true,
+              "windows_db_row_samples": true
+            },
+            "windows_search_analyst_review_profile": {
+              "profile_version": "windows-search-analyst-review-profile-v1",
+              "artifact_type": "windows-search-edb-row-candidate",
+              "source_format": "ese-edb",
+              "severity": "high",
+              "summary": "Page-local Windows.edb row candidate; strong search lead but still requires native ESE row validation.",
+              "evidence_interpretation": "correlated page-local path, URL, content, and table marker strings",
+              "not_proof_of": [
+                "decoded row ownership",
+                "final deleted state",
+                "native row timestamp"
+              ],
+              "analyst_questions": [
+                "Does a trusted Windows.edb parser decode this exact item?",
+                "Does the page offset/hash remain stable in the source image?",
+                "What original file/web artifact should be opened to verify the hit?"
+              ],
+              "primary_pivots": [
+                "item_path",
+                "file_name",
+                "url",
+                "content_snippet",
+                "page_offset",
+                "deleted_state"
+              ],
+              "source_field_values": {
+                "url": "https://example.com/search-hit",
+                "page_offset": 8192,
+                "deleted_state": "not-decoded"
+              },
+              "correlation_targets": [
+                "libesedb/esedbexport",
+                "WinSearchDBAnalyzer",
+                "MFT",
+                "USN",
+                "Browser history",
+                "Document viewer"
+              ],
+              "risk_tags": [
+                "page-local-candidate",
+                "search-index-url-row",
+                "search-result-review",
+                "windows-search-row-candidate"
+              ],
+              "validation_required": true,
+              "failed_validation_checks": [
+                "deleted_state_decoded_from_native_rows",
+                "has_content_snippet",
+                "has_file_name",
+                "row_level_decoding_available",
+                "timestamps_decoded_from_native_rows"
+              ],
+              "report_grade_ready": false,
+              "commercial_blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "report_guidance": "Treat native Windows.edb rows as search/review pivots until row-level ESE decoding, deleted-state semantics, and trusted parser diffs are attached."
+            },
+            "commercial_uplift_evidence": {
+              "batch_id": "commercial-uplift-011-015",
+              "item_numbers": [
+                11
+              ],
+              "qc_prep_item_numbers": [
+                26
+              ],
+              "implementation_track": "native-parser-depth",
+              "objective": "Expose Windows.edb ESE/Search validation evidence, row limits, and commercial blockers on #11 / QC-prep #26 native candidates.",
+              "source_refs": [
+                "source_path:<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                "source_index:1",
+                "source_sha256:c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                "artifact_type:windows-search-edb-row-candidate",
+                "windows_edb_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
+              ],
+              "passed_validation_matrix_ids": [
+                "has-source-path-or-url",
+                "has-table-family-candidates",
+                "has-page-source-citation",
+                "has-field-presence-profile",
+                "has-page-local-table-markers"
+              ],
+              "failed_validation_matrix_ids": [
+                "has-file-name",
+                "has-content-snippet",
+                "row-level-decoding-available",
+                "timestamps-decoded-from-native-rows",
+                "deleted-state-decoded-from-native-rows",
+                "requires-windows-search-parser"
+              ],
+              "report_grade_status": "validation-required",
+              "reportability_decision": {
+                "profile_version": "windows-search-reportability-decision-v1",
+                "commercial_gap_id": "#11",
+                "qc_prep_item_number": 26,
+                "decision": "do-not-report-native-row-as-decoded-fact",
+                "allowed_use": "search-index-triage-pivot",
+                "blockers": [
+                  "native-ese-catalog-decoding-required",
+                  "row-level-path-url-content-decoding-required",
+                  "row-level-timestamp-and-deleted-state-validation-required",
+                  "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-content-snippet",
+                  "validation-check-failed:has-file-name",
+                  "validation-check-failed:requires-windows-search-parser",
+                  "validation-check-failed:row-level-decoding-available",
+                  "validation-check-failed:timestamps-decoded-from-native-rows",
+                  "windows-edb-deleted-state-trusted-tool-diff-required",
+                  "windows-edb-native-row-decoder-validation-required",
+                  "windows-edb-trusted-parser-diff-required",
+                  "windows-search-table-schema-decoding-required",
+                  "windows-search-validation-required"
+                ],
+                "source_location_available": true,
+                "required_before_report": [
+                  "ESE catalog/table/row decoding validated",
+                  "row timestamps and property IDs decoded from native tables",
+                  "deleted/index state compared against trusted Windows Search parser output",
+                  "source hash, page offset, and parser version retained in report citation"
+                ]
+              },
+              "commercial_blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "windows_edb_trusted_diff": {
+                "status": "not-attached"
+              },
+              "windows_edb_trusted_diff_contract": {
+                "contract_version": "windows-edb-trusted-diff-contract-v1",
+                "artifact_family": "windows-edb",
+                "artifact_scope": "row-candidate",
+                "required_fields": [
+                  "source_format",
+                  "path_or_url_or_content",
+                  "deleted_state_semantics",
+                  "timestamp_semantics",
+                  "edb_semantics_warning"
+                ],
+                "compare_fields": [
+                  "artifact_type",
+                  "path",
+                  "url",
+                  "content",
+                  "deleted_state",
+                  "deleted_state_semantics",
+                  "table",
+                  "table_family_candidates",
+                  "timestamp",
+                  "timestamp_semantics",
+                  "page_index",
+                  "page_offset",
+                  "page_sha256",
+                  "source_format",
+                  "edb_semantics_warning"
+                ],
+                "recognized_reference_tools": [
+                  "esedbexport",
+                  "esentutl",
+                  "libesedb",
+                  "velociraptor",
+                  "windows-search",
+                  "windowssearch",
+                  "winsearchdbanalyzer"
+                ],
+                "native_row_semantics_must_be_verified": true,
+                "report_grade_requires_status": "pass",
+                "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+              },
+              "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+              "large_data_controls": {
+                "bounded_page_map": true,
+                "page_count_scanned": 0,
+                "string_scan_bytes": 0,
+                "row_level_native_decode_required_for_commercial_claims": true,
+                "deleted_state_decode_required_for_commercial_claims": true
+              },
+              "next_internal_step": "Finish native ESE catalog/table/row decoding with Windows Search schema fixtures and cross-tool diffs.",
+              "external_evidence_required": true
+            },
+            "forensic_review": {
+              "gap_id": "#11",
+              "artifact_goal": "Windows.edb single string candidate",
+              "review_status": "triage-review",
+              "report_grade_ready": false,
+              "validation_required": true,
+              "primary_evidence": [
+                "url=https://example.com/search-hit",
+                "page_offset=8192"
+              ],
+              "blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "caveats": [
+                "Row candidate is correlated from strings, not a decoded ESE table row."
+              ],
+              "next_validation_step": "Validate Windows.edb paths, content, timestamps, and deleted/index state with a full ESE/Search parser before report-grade use."
+            },
+            "commercial_grade_ready": false,
+            "commercial_grade_blockers": [
+              "native-ese-catalog-decoding-required",
+              "row-level-path-url-content-decoding-required",
+              "row-level-timestamp-and-deleted-state-validation-required",
+              "validation-check-failed:deleted-state-decoded-from-native-rows",
+              "validation-check-failed:has-content-snippet",
+              "validation-check-failed:has-file-name",
+              "validation-check-failed:requires-windows-search-parser",
+              "validation-check-failed:row-level-decoding-available",
+              "validation-check-failed:timestamps-decoded-from-native-rows",
+              "windows-edb-trusted-parser-diff-required",
+              "windows-search-table-schema-decoding-required",
+              "windows-search-validation-required"
+            ],
+            "risk_flags": [
+              "search-index-url-row",
+              "windows-search-row-candidate"
+            ],
+            "risk_score": 40,
+            "raw_preview": "{\"content_snippet\": \"\", \"correlation_method\": \"single-string-on-page\", \"field_presence_profile\": {\"content_index_marker\": true, \"content_snippet\": false, \"deleted_state_marker\": true, \"file_name\": false, \"item_path\": false, \"page_hash\": true, \"page_offset\": true, \"property_store_marker\": true, \"url\": true}, \"file_name\": \"\", \"item_path\": \"\", \"page_index\": 1, \"page_offset\": 8192, \"page_sha256\": \"87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e\", \"page_table_marker_hits\": {\"content-index\": [\"contents\", \"system.search.contents\"], \"deleted-state\": [\"crawlstatus\", \"deleted\", \"isdeleted\", \"status\"], \"gather-path\": [\"crawl\", \"gthrpth\", \"systemindex_gthrpth\"], \"gather-record\": [\"itemurl\", \"systemindex_gthr\", \"workid\"], \"property-store\": [\"system.datemodified\", \"system.filename\", \"system.itempathdisplay\", \"systemindex_propertystore\"]}, \"parser_confidence\": 0.5, \"string_kind\": \"url\", \"url\": \"https://example.com/search-hit\"}",
+            "artifact_type": "windows-search-edb-row-candidate",
+            "windows_edb_report_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+            "windows_edb_trusted_diff_contract": {
+              "contract_version": "windows-edb-trusted-diff-contract-v1",
+              "artifact_family": "windows-edb",
+              "artifact_scope": "row-candidate",
+              "required_fields": [
+                "source_format",
+                "path_or_url_or_content",
+                "deleted_state_semantics",
+                "timestamp_semantics",
+                "edb_semantics_warning"
+              ],
+              "compare_fields": [
+                "artifact_type",
+                "path",
+                "url",
+                "content",
+                "deleted_state",
+                "deleted_state_semantics",
+                "table",
+                "table_family_candidates",
+                "timestamp",
+                "timestamp_semantics",
+                "page_index",
+                "page_offset",
+                "page_sha256",
+                "source_format",
+                "edb_semantics_warning"
+              ],
+              "recognized_reference_tools": [
+                "esedbexport",
+                "esentutl",
+                "libesedb",
+                "velociraptor",
+                "windows-search",
+                "windowssearch",
+                "winsearchdbanalyzer"
+              ],
+              "native_row_semantics_must_be_verified": true,
+              "report_grade_requires_status": "pass",
+              "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+            }
+          }
+        },
+        {
+          "provider": "windows-search-index",
+          "artifact_type": "windows-search-edb-row-candidate",
+          "path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+          "supported": true,
+          "details": {
+            "parser": "windows-search-edb-row-candidate",
+            "parser_version": "windows-search-index-import-v8",
+            "coverage_status": "native-ese-single-string-candidate",
+            "reportability": "triage",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+            "source_format": "ese-edb",
+            "source_hashes": {
+              "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
+            },
+            "source_index": 0,
+            "page_index": 1,
+            "page_offset": 8192,
+            "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+            "string_kind": "path",
+            "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
+            "file_name": "Case Notes.docx",
+            "extension": ".docx",
+            "url": "",
+            "title": "",
+            "content_snippet": "",
+            "table_family_candidates": [
+              "gather-path",
+              "gather-record",
+              "property-store",
+              "content-index",
+              "deleted-state"
+            ],
+            "page_table_marker_hits": {
+              "gather-path": [
+                "crawl",
+                "gthrpth",
+                "systemindex_gthrpth"
+              ],
+              "gather-record": [
+                "itemurl",
+                "systemindex_gthr",
+                "workid"
+              ],
+              "property-store": [
+                "system.datemodified",
+                "system.filename",
+                "system.itempathdisplay",
+                "systemindex_propertystore"
+              ],
+              "content-index": [
+                "contents",
+                "system.search.contents"
+              ],
+              "deleted-state": [
+                "crawlstatus",
+                "deleted",
+                "isdeleted",
+                "status"
+              ]
+            },
+            "field_presence_profile": {
+              "item_path": true,
+              "file_name": true,
+              "url": false,
+              "content_snippet": false,
+              "page_offset": true,
+              "page_hash": true,
+              "property_store_marker": true,
+              "content_index_marker": true,
+              "deleted_state_marker": true
+            },
+            "deleted_state": "not-decoded",
+            "timestamp": "",
+            "timestamp_source": "not-decoded-native-edb",
+            "candidate_basis": {
+              "correlation_method": "single-string-on-page"
+            },
+            "windows_edb_report_citation_manifest": {
+              "manifest_version": "windows-edb-report-citation-manifest-v1",
+              "parser_version": "windows-search-index-import-v8",
+              "qc_prep_item_number": 26,
+              "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
+              "artifact_type": "windows-search-edb-row-candidate",
+              "qc_prep_contract": {
+                "implemented": [
+                  "source-tool Windows Search export import",
+                  "native Windows.edb ESE header and page-map triage",
+                  "page-local path, URL, content, and table-marker candidates",
+                  "deleted/index-state candidate marker disclosure",
+                  "trusted Windows.edb parser diff helper"
+                ],
+                "usable_outputs": [
+                  "windows-search-index-entry",
+                  "windows-search-edb-file",
+                  "windows-search-edb-pivot",
+                  "windows-search-edb-page-candidate",
+                  "windows-search-edb-table-candidate",
+                  "windows-search-edb-row-candidate"
+                ],
+                "validated_by_current_tests": [
+                  "ESE signature/page-map fixture",
+                  "path/URL/content candidate correlation",
+                  "trusted WinSearchDBAnalyzer/libesedb-style diff pass",
+                  "deleted-state mismatch blocking"
+                ],
+                "not_report_grade_until": [
+                  "native ESE catalog/table/property decoder is implemented",
+                  "native row-level timestamp/content/deleted-state semantics are decoded",
+                  "long-value/space-tree deleted content handling is validated",
+                  "trusted parser diffs are attached for the case evidence"
+                ]
+              },
+              "source": {
+                "path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                "format": "ese-edb"
+              },
+              "row_identity": {
+                "artifact_scope": "row-candidate",
+                "source_format": "ese-edb",
+                "source_index": 0,
+                "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
+                "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
+                "normalized_path": "c:\\users\\alice\\documents\\case notes.docx",
+                "file_name": "Case Notes.docx",
+                "url": "",
+                "content_hash": "",
+                "timestamp": "",
+                "timestamp_semantics": "not-decoded-native-edb",
+                "deleted_state": "not-decoded",
+                "deleted_state_semantics": "not-decoded-or-not-provided",
+                "page_locator": {
+                  "page_index": 1,
+                  "page_offset": 8192,
+                  "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e"
+                },
+                "field_presence_profile": {
+                  "item_path": true,
+                  "file_name": true,
+                  "url": false,
+                  "content_snippet": false,
+                  "page_offset": true,
+                  "page_hash": true,
+                  "property_store_marker": true,
+                  "content_index_marker": true,
+                  "deleted_state_marker": true
+                },
+                "page_table_marker_hits": {
+                  "gather-path": [
+                    "crawl",
+                    "gthrpth",
+                    "systemindex_gthrpth"
+                  ],
+                  "gather-record": [
+                    "itemurl",
+                    "systemindex_gthr",
+                    "workid"
+                  ],
+                  "property-store": [
+                    "system.datemodified",
+                    "system.filename",
+                    "system.itempathdisplay",
+                    "systemindex_propertystore"
+                  ],
+                  "content-index": [
+                    "contents",
+                    "system.search.contents"
+                  ],
+                  "deleted-state": [
+                    "crawlstatus",
+                    "deleted",
+                    "isdeleted",
+                    "status"
+                  ]
+                },
+                "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded."
+              },
+              "row_identity_hash": "607f93d232b46b998fee86a4c057981b75b20be4698aae90c40dfb8da0e2e33a",
+              "citation_refs": [
+                {
+                  "kind": "windows-edb-source",
+                  "ref_id": "windows-edb-source",
+                  "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                  "source_sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                  "source_format": "ese-edb",
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_index": 0,
+                    "page_offset": 8192
+                  }
+                },
+                {
+                  "kind": "windows-edb-path-url-content",
+                  "ref_id": "windows-edb-path-url-content",
+                  "normalized_path_sha256": "b590cdb467edc85a55dde478b09659d13bdbac1c88e3c16eb3377ba0bd096982",
+                  "url": "",
+                  "content_hash": "",
+                  "field_status": {
+                    "path_present": true,
+                    "url_present": false,
+                    "content_present": false
+                  }
+                },
+                {
+                  "kind": "windows-edb-table-state",
+                  "ref_id": "windows-edb-table-state",
+                  "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
+                  "deleted_state": "not-decoded",
+                  "deleted_state_semantics": "not-decoded-or-not-provided",
+                  "native_row_decoded": false
+                },
+                {
+                  "kind": "windows-edb-page-locator",
+                  "ref_id": "windows-edb-page-locator",
+                  "page_index": 1,
+                  "page_offset": 8192,
+                  "page_size": "",
+                  "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_offset": 8192,
+                    "length": 0
+                  }
+                },
+                {
+                  "kind": "windows-edb-row-cluster",
+                  "ref_id": "windows-edb-row-cluster",
+                  "field_presence_profile": {
+                    "item_path": true,
+                    "file_name": true,
+                    "url": false,
+                    "content_snippet": false,
+                    "page_offset": true,
+                    "page_hash": true,
+                    "property_store_marker": true,
+                    "content_index_marker": true,
+                    "deleted_state_marker": true
+                  },
+                  "page_table_marker_hits": {
+                    "gather-path": [
+                      "crawl",
+                      "gthrpth",
+                      "systemindex_gthrpth"
+                    ],
+                    "gather-record": [
+                      "itemurl",
+                      "systemindex_gthr",
+                      "workid"
+                    ],
+                    "property-store": [
+                      "system.datemodified",
+                      "system.filename",
+                      "system.itempathdisplay",
+                      "systemindex_propertystore"
+                    ],
+                    "content-index": [
+                      "contents",
+                      "system.search.contents"
+                    ],
+                    "deleted-state": [
+                      "crawlstatus",
+                      "deleted",
+                      "isdeleted",
+                      "status"
+                    ]
+                  },
+                  "candidate_basis": "single-string-on-page",
+                  "summary": {
+                    "candidate_basis": "single-string-on-page"
+                  }
+                }
+              ],
+              "citation_ref_count": 5,
+              "trusted_diff_contract": {
+                "contract_version": "windows-edb-trusted-diff-contract-v1",
+                "artifact_family": "windows-edb",
+                "artifact_scope": "row-candidate",
+                "required_fields": [
+                  "source_format",
+                  "path_or_url_or_content",
+                  "deleted_state_semantics",
+                  "timestamp_semantics",
+                  "edb_semantics_warning"
+                ],
+                "compare_fields": [
+                  "artifact_type",
+                  "path",
+                  "url",
+                  "content",
+                  "deleted_state",
+                  "deleted_state_semantics",
+                  "table",
+                  "table_family_candidates",
+                  "timestamp",
+                  "timestamp_semantics",
+                  "page_index",
+                  "page_offset",
+                  "page_sha256",
+                  "source_format",
+                  "edb_semantics_warning"
+                ],
+                "recognized_reference_tools": [
+                  "esedbexport",
+                  "esentutl",
+                  "libesedb",
+                  "velociraptor",
+                  "windows-search",
+                  "windowssearch",
+                  "winsearchdbanalyzer"
+                ],
+                "native_row_semantics_must_be_verified": true,
+                "report_grade_requires_status": "pass",
+                "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+              },
+              "validation_summary": {
+                "report_grade_status": "validation-required",
+                "commercial_gap_ids": [
+                  "#11"
+                ],
+                "native_ese_catalog_decode_available": true,
+                "native_row_level_decode_available": true,
+                "native_deleted_state_decode_available": false,
+                "trusted_windows_search_parser_diff_required": true
+              },
+              "reportability": {
+                "allowed_use": "search-index-triage-pivot",
+                "standalone_decoded_row_fact": false,
+                "ready_for_court_report": false,
+                "validation_required": true,
+                "semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+                "blockers": [
+                  "native-ese-catalog-decoding-required",
+                  "row-level-path-url-content-decoding-required",
+                  "row-level-timestamp-and-deleted-state-validation-required",
+                  "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-content-snippet",
+                  "validation-check-failed:requires-windows-search-parser",
+                  "validation-check-failed:row-level-decoding-available",
+                  "validation-check-failed:timestamps-decoded-from-native-rows",
+                  "windows-edb-deleted-state-trusted-tool-diff-required",
+                  "windows-edb-native-row-decoder-validation-required",
+                  "windows-edb-trusted-parser-diff-required",
+                  "windows-search-table-schema-decoding-required",
+                  "windows-search-validation-required"
+                ]
+              },
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "parser_confidence": 0.5,
+            "evidence_strength": "windows-search-single-string-candidate",
+            "validation_required": true,
+            "validation_guidance": "This is one string (path, URL or text) found in Windows.edb; other strings of the page are not known to belong to the same item. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
             "validation_checks": {
               "has_source_path_or_url": true,
               "has_file_name": true,
-              "has_content_snippet": true,
+              "has_content_snippet": false,
               "has_table_family_candidates": true,
               "has_page_source_citation": true,
               "has_field_presence_profile": true,
@@ -20565,6 +22427,849 @@
               {
                 "id": "has-content-snippet",
                 "label": "Content snippet",
+                "passed": false,
+                "severity": "medium",
+                "detail": false
+              },
+              {
+                "id": "has-table-family-candidates",
+                "label": "Table family candidates",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-page-source-citation",
+                "label": "Page source citation",
+                "passed": true,
+                "severity": "high",
+                "detail": true
+              },
+              {
+                "id": "has-field-presence-profile",
+                "label": "Field presence profile",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "has-page-local-table-markers",
+                "label": "Page-local table markers",
+                "passed": true,
+                "severity": "medium",
+                "detail": true
+              },
+              {
+                "id": "row-level-decoding-available",
+                "label": "Row-level decoding",
+                "passed": false,
+                "severity": "critical",
+                "detail": false
+              },
+              {
+                "id": "timestamps-decoded-from-native-rows",
+                "label": "Native row timestamps",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "deleted-state-decoded-from-native-rows",
+                "label": "Native deleted state",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "requires-windows-search-parser",
+                "label": "Windows Search parser validation",
+                "passed": false,
+                "severity": "critical",
+                "detail": true
+              }
+            ],
+            "search_index_report_grade_assessment": {
+              "report_grade_ready": false,
+              "status": "validation-required",
+              "blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "validated_strengths": [
+                "has-source-path-or-url",
+                "has-file-name",
+                "has-table-family-candidates",
+                "has-page-source-citation",
+                "has-field-presence-profile",
+                "has-page-local-table-markers"
+              ],
+              "commercial_gap_ids": [
+                "#11"
+              ],
+              "next_validation_step": "Validate Windows.edb paths, content, timestamps, and deleted/index state with a full ESE/Search parser before report-grade use."
+            },
+            "search_index_native_capabilities": {
+              "csv_json_export_import": true,
+              "ese_header_probe": true,
+              "native_string_pivots": true,
+              "native_page_map_triage": true,
+              "page_level_marker_correlation": true,
+              "table_family_marker_detection": true,
+              "content_candidate_string_scan": true,
+              "native_ese_catalog_decode": true,
+              "native_table_schema_decode": true,
+              "native_row_level_decode": true,
+              "native_deleted_state_decode": false,
+              "native_timestamp_decode": false,
+              "native_space_tree_decode": false,
+              "native_long_value_tree_decode": false,
+              "windows_db_sqlite_inventory": true,
+              "windows_db_row_samples": true
+            },
+            "windows_search_analyst_review_profile": {
+              "profile_version": "windows-search-analyst-review-profile-v1",
+              "artifact_type": "windows-search-edb-row-candidate",
+              "source_format": "ese-edb",
+              "severity": "high",
+              "summary": "Page-local Windows.edb row candidate; strong search lead but still requires native ESE row validation.",
+              "evidence_interpretation": "correlated page-local path, URL, content, and table marker strings",
+              "not_proof_of": [
+                "decoded row ownership",
+                "final deleted state",
+                "native row timestamp"
+              ],
+              "analyst_questions": [
+                "Does a trusted Windows.edb parser decode this exact item?",
+                "Does the page offset/hash remain stable in the source image?",
+                "What original file/web artifact should be opened to verify the hit?"
+              ],
+              "primary_pivots": [
+                "item_path",
+                "file_name",
+                "url",
+                "content_snippet",
+                "page_offset",
+                "deleted_state"
+              ],
+              "source_field_values": {
+                "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
+                "file_name": "Case Notes.docx",
+                "page_offset": 8192,
+                "deleted_state": "not-decoded"
+              },
+              "correlation_targets": [
+                "libesedb/esedbexport",
+                "WinSearchDBAnalyzer",
+                "MFT",
+                "USN",
+                "Browser history",
+                "Document viewer"
+              ],
+              "risk_tags": [
+                "page-local-candidate",
+                "search-result-review",
+                "windows-search-row-candidate"
+              ],
+              "validation_required": true,
+              "failed_validation_checks": [
+                "deleted_state_decoded_from_native_rows",
+                "has_content_snippet",
+                "row_level_decoding_available",
+                "timestamps_decoded_from_native_rows"
+              ],
+              "report_grade_ready": false,
+              "commercial_blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "report_guidance": "Treat native Windows.edb rows as search/review pivots until row-level ESE decoding, deleted-state semantics, and trusted parser diffs are attached."
+            },
+            "commercial_uplift_evidence": {
+              "batch_id": "commercial-uplift-011-015",
+              "item_numbers": [
+                11
+              ],
+              "qc_prep_item_numbers": [
+                26
+              ],
+              "implementation_track": "native-parser-depth",
+              "objective": "Expose Windows.edb ESE/Search validation evidence, row limits, and commercial blockers on #11 / QC-prep #26 native candidates.",
+              "source_refs": [
+                "source_path:<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                "source_index:0",
+                "source_sha256:c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                "artifact_type:windows-search-edb-row-candidate",
+                "windows_edb_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
+              ],
+              "passed_validation_matrix_ids": [
+                "has-source-path-or-url",
+                "has-file-name",
+                "has-table-family-candidates",
+                "has-page-source-citation",
+                "has-field-presence-profile",
+                "has-page-local-table-markers"
+              ],
+              "failed_validation_matrix_ids": [
+                "has-content-snippet",
+                "row-level-decoding-available",
+                "timestamps-decoded-from-native-rows",
+                "deleted-state-decoded-from-native-rows",
+                "requires-windows-search-parser"
+              ],
+              "report_grade_status": "validation-required",
+              "reportability_decision": {
+                "profile_version": "windows-search-reportability-decision-v1",
+                "commercial_gap_id": "#11",
+                "qc_prep_item_number": 26,
+                "decision": "do-not-report-native-row-as-decoded-fact",
+                "allowed_use": "search-index-triage-pivot",
+                "blockers": [
+                  "native-ese-catalog-decoding-required",
+                  "row-level-path-url-content-decoding-required",
+                  "row-level-timestamp-and-deleted-state-validation-required",
+                  "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-content-snippet",
+                  "validation-check-failed:requires-windows-search-parser",
+                  "validation-check-failed:row-level-decoding-available",
+                  "validation-check-failed:timestamps-decoded-from-native-rows",
+                  "windows-edb-deleted-state-trusted-tool-diff-required",
+                  "windows-edb-native-row-decoder-validation-required",
+                  "windows-edb-trusted-parser-diff-required",
+                  "windows-search-table-schema-decoding-required",
+                  "windows-search-validation-required"
+                ],
+                "source_location_available": true,
+                "required_before_report": [
+                  "ESE catalog/table/row decoding validated",
+                  "row timestamps and property IDs decoded from native tables",
+                  "deleted/index state compared against trusted Windows Search parser output",
+                  "source hash, page offset, and parser version retained in report citation"
+                ]
+              },
+              "commercial_blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "windows_edb_trusted_diff": {
+                "status": "not-attached"
+              },
+              "windows_edb_trusted_diff_contract": {
+                "contract_version": "windows-edb-trusted-diff-contract-v1",
+                "artifact_family": "windows-edb",
+                "artifact_scope": "row-candidate",
+                "required_fields": [
+                  "source_format",
+                  "path_or_url_or_content",
+                  "deleted_state_semantics",
+                  "timestamp_semantics",
+                  "edb_semantics_warning"
+                ],
+                "compare_fields": [
+                  "artifact_type",
+                  "path",
+                  "url",
+                  "content",
+                  "deleted_state",
+                  "deleted_state_semantics",
+                  "table",
+                  "table_family_candidates",
+                  "timestamp",
+                  "timestamp_semantics",
+                  "page_index",
+                  "page_offset",
+                  "page_sha256",
+                  "source_format",
+                  "edb_semantics_warning"
+                ],
+                "recognized_reference_tools": [
+                  "esedbexport",
+                  "esentutl",
+                  "libesedb",
+                  "velociraptor",
+                  "windows-search",
+                  "windowssearch",
+                  "winsearchdbanalyzer"
+                ],
+                "native_row_semantics_must_be_verified": true,
+                "report_grade_requires_status": "pass",
+                "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+              },
+              "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+              "large_data_controls": {
+                "bounded_page_map": true,
+                "page_count_scanned": 0,
+                "string_scan_bytes": 0,
+                "row_level_native_decode_required_for_commercial_claims": true,
+                "deleted_state_decode_required_for_commercial_claims": true
+              },
+              "next_internal_step": "Finish native ESE catalog/table/row decoding with Windows Search schema fixtures and cross-tool diffs.",
+              "external_evidence_required": true
+            },
+            "forensic_review": {
+              "gap_id": "#11",
+              "artifact_goal": "Windows.edb single string candidate",
+              "review_status": "triage-review",
+              "report_grade_ready": false,
+              "validation_required": true,
+              "primary_evidence": [
+                "path=C:\\Users\\alice\\Documents\\Case Notes.docx",
+                "file=Case Notes.docx",
+                "page_offset=8192"
+              ],
+              "blockers": [
+                "native-ese-catalog-decoding-required",
+                "row-level-path-url-content-decoding-required",
+                "row-level-timestamp-and-deleted-state-validation-required",
+                "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-content-snippet",
+                "validation-check-failed:requires-windows-search-parser",
+                "validation-check-failed:row-level-decoding-available",
+                "validation-check-failed:timestamps-decoded-from-native-rows",
+                "windows-edb-trusted-parser-diff-required",
+                "windows-search-table-schema-decoding-required",
+                "windows-search-validation-required"
+              ],
+              "caveats": [
+                "Row candidate is correlated from strings, not a decoded ESE table row."
+              ],
+              "next_validation_step": "Validate Windows.edb paths, content, timestamps, and deleted/index state with a full ESE/Search parser before report-grade use."
+            },
+            "commercial_grade_ready": false,
+            "commercial_grade_blockers": [
+              "native-ese-catalog-decoding-required",
+              "row-level-path-url-content-decoding-required",
+              "row-level-timestamp-and-deleted-state-validation-required",
+              "validation-check-failed:deleted-state-decoded-from-native-rows",
+              "validation-check-failed:has-content-snippet",
+              "validation-check-failed:requires-windows-search-parser",
+              "validation-check-failed:row-level-decoding-available",
+              "validation-check-failed:timestamps-decoded-from-native-rows",
+              "windows-edb-trusted-parser-diff-required",
+              "windows-search-table-schema-decoding-required",
+              "windows-search-validation-required"
+            ],
+            "risk_flags": [
+              "windows-search-row-candidate"
+            ],
+            "risk_score": 20,
+            "raw_preview": "{\"content_snippet\": \"\", \"correlation_method\": \"single-string-on-page\", \"field_presence_profile\": {\"content_index_marker\": true, \"content_snippet\": false, \"deleted_state_marker\": true, \"file_name\": true, \"item_path\": true, \"page_hash\": true, \"page_offset\": true, \"property_store_marker\": true, \"url\": false}, \"file_name\": \"Case Notes.docx\", \"item_path\": \"C:\\\\Users\\\\alice\\\\Documents\\\\Case Notes.docx\", \"page_index\": 1, \"page_offset\": 8192, \"page_sha256\": \"87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e\", \"page_table_marker_hits\": {\"content-index\": [\"contents\", \"system.search.contents\"], \"deleted-state\": [\"crawlstatus\", \"deleted\", \"isdeleted\", \"status\"], \"gather-path\": [\"crawl\", \"gthrpth\", \"systemindex_gthrpth\"], \"gather-record\": [\"itemurl\", \"systemindex_gthr\", \"workid\"], \"property-store\": [\"system.datemodified\", \"system.filename\", \"system.itempathdisplay\", \"systemindex_propertystore\"]}, \"parser_confidence\": 0.5, \"string_kind\": \"path\", \"url\": \"\"}",
+            "artifact_type": "windows-search-edb-row-candidate",
+            "windows_edb_report_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+            "windows_edb_trusted_diff_contract": {
+              "contract_version": "windows-edb-trusted-diff-contract-v1",
+              "artifact_family": "windows-edb",
+              "artifact_scope": "row-candidate",
+              "required_fields": [
+                "source_format",
+                "path_or_url_or_content",
+                "deleted_state_semantics",
+                "timestamp_semantics",
+                "edb_semantics_warning"
+              ],
+              "compare_fields": [
+                "artifact_type",
+                "path",
+                "url",
+                "content",
+                "deleted_state",
+                "deleted_state_semantics",
+                "table",
+                "table_family_candidates",
+                "timestamp",
+                "timestamp_semantics",
+                "page_index",
+                "page_offset",
+                "page_sha256",
+                "source_format",
+                "edb_semantics_warning"
+              ],
+              "recognized_reference_tools": [
+                "esedbexport",
+                "esentutl",
+                "libesedb",
+                "velociraptor",
+                "windows-search",
+                "windowssearch",
+                "winsearchdbanalyzer"
+              ],
+              "native_row_semantics_must_be_verified": true,
+              "report_grade_requires_status": "pass",
+              "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+            }
+          }
+        },
+        {
+          "provider": "windows-search-index",
+          "artifact_type": "windows-search-edb-row-candidate",
+          "path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+          "supported": true,
+          "details": {
+            "parser": "windows-search-edb-row-candidate",
+            "parser_version": "windows-search-index-import-v8",
+            "coverage_status": "native-ese-single-string-candidate",
+            "reportability": "triage",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+            "source_format": "ese-edb",
+            "source_hashes": {
+              "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
+            },
+            "source_index": 2,
+            "page_index": 1,
+            "page_offset": 8192,
+            "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+            "string_kind": "content",
+            "item_path": "",
+            "file_name": "",
+            "extension": "",
+            "url": "",
+            "title": "",
+            "content_snippet": "rapid forensic case notes",
+            "table_family_candidates": [
+              "gather-path",
+              "gather-record",
+              "property-store",
+              "content-index",
+              "deleted-state"
+            ],
+            "page_table_marker_hits": {
+              "gather-path": [
+                "crawl",
+                "gthrpth",
+                "systemindex_gthrpth"
+              ],
+              "gather-record": [
+                "itemurl",
+                "systemindex_gthr",
+                "workid"
+              ],
+              "property-store": [
+                "system.datemodified",
+                "system.filename",
+                "system.itempathdisplay",
+                "systemindex_propertystore"
+              ],
+              "content-index": [
+                "contents",
+                "system.search.contents"
+              ],
+              "deleted-state": [
+                "crawlstatus",
+                "deleted",
+                "isdeleted",
+                "status"
+              ]
+            },
+            "field_presence_profile": {
+              "item_path": false,
+              "file_name": false,
+              "url": false,
+              "content_snippet": true,
+              "page_offset": true,
+              "page_hash": true,
+              "property_store_marker": true,
+              "content_index_marker": true,
+              "deleted_state_marker": true
+            },
+            "deleted_state": "not-decoded",
+            "timestamp": "",
+            "timestamp_source": "not-decoded-native-edb",
+            "candidate_basis": {
+              "correlation_method": "single-string-on-page"
+            },
+            "windows_edb_report_citation_manifest": {
+              "manifest_version": "windows-edb-report-citation-manifest-v1",
+              "parser_version": "windows-search-index-import-v8",
+              "qc_prep_item_number": 26,
+              "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
+              "artifact_type": "windows-search-edb-row-candidate",
+              "qc_prep_contract": {
+                "implemented": [
+                  "source-tool Windows Search export import",
+                  "native Windows.edb ESE header and page-map triage",
+                  "page-local path, URL, content, and table-marker candidates",
+                  "deleted/index-state candidate marker disclosure",
+                  "trusted Windows.edb parser diff helper"
+                ],
+                "usable_outputs": [
+                  "windows-search-index-entry",
+                  "windows-search-edb-file",
+                  "windows-search-edb-pivot",
+                  "windows-search-edb-page-candidate",
+                  "windows-search-edb-table-candidate",
+                  "windows-search-edb-row-candidate"
+                ],
+                "validated_by_current_tests": [
+                  "ESE signature/page-map fixture",
+                  "path/URL/content candidate correlation",
+                  "trusted WinSearchDBAnalyzer/libesedb-style diff pass",
+                  "deleted-state mismatch blocking"
+                ],
+                "not_report_grade_until": [
+                  "native ESE catalog/table/property decoder is implemented",
+                  "native row-level timestamp/content/deleted-state semantics are decoded",
+                  "long-value/space-tree deleted content handling is validated",
+                  "trusted parser diffs are attached for the case evidence"
+                ]
+              },
+              "source": {
+                "path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                "format": "ese-edb"
+              },
+              "row_identity": {
+                "artifact_scope": "row-candidate",
+                "source_format": "ese-edb",
+                "source_index": 2,
+                "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
+                "item_path": "",
+                "normalized_path": "",
+                "file_name": "",
+                "url": "",
+                "content_hash": "80e374eabf047953d7584aedb07aa38f61e3339019ef3ced3ccb403466b3e711",
+                "timestamp": "",
+                "timestamp_semantics": "not-decoded-native-edb",
+                "deleted_state": "not-decoded",
+                "deleted_state_semantics": "not-decoded-or-not-provided",
+                "page_locator": {
+                  "page_index": 1,
+                  "page_offset": 8192,
+                  "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e"
+                },
+                "field_presence_profile": {
+                  "item_path": false,
+                  "file_name": false,
+                  "url": false,
+                  "content_snippet": true,
+                  "page_offset": true,
+                  "page_hash": true,
+                  "property_store_marker": true,
+                  "content_index_marker": true,
+                  "deleted_state_marker": true
+                },
+                "page_table_marker_hits": {
+                  "gather-path": [
+                    "crawl",
+                    "gthrpth",
+                    "systemindex_gthrpth"
+                  ],
+                  "gather-record": [
+                    "itemurl",
+                    "systemindex_gthr",
+                    "workid"
+                  ],
+                  "property-store": [
+                    "system.datemodified",
+                    "system.filename",
+                    "system.itempathdisplay",
+                    "systemindex_propertystore"
+                  ],
+                  "content-index": [
+                    "contents",
+                    "system.search.contents"
+                  ],
+                  "deleted-state": [
+                    "crawlstatus",
+                    "deleted",
+                    "isdeleted",
+                    "status"
+                  ]
+                },
+                "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded."
+              },
+              "row_identity_hash": "bb379dd57a52939c3c0d77f82d20267a2c5e66042d25d09f5c711f95ce00b416",
+              "citation_refs": [
+                {
+                  "kind": "windows-edb-source",
+                  "ref_id": "windows-edb-source",
+                  "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                  "source_sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                  "source_format": "ese-edb",
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_index": 2,
+                    "page_offset": 8192
+                  }
+                },
+                {
+                  "kind": "windows-edb-path-url-content",
+                  "ref_id": "windows-edb-path-url-content",
+                  "normalized_path_sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+                  "url": "",
+                  "content_hash": "80e374eabf047953d7584aedb07aa38f61e3339019ef3ced3ccb403466b3e711",
+                  "field_status": {
+                    "path_present": false,
+                    "url_present": false,
+                    "content_present": true
+                  }
+                },
+                {
+                  "kind": "windows-edb-table-state",
+                  "ref_id": "windows-edb-table-state",
+                  "table_family": "gather-path,gather-record,property-store,content-index,deleted-state",
+                  "deleted_state": "not-decoded",
+                  "deleted_state_semantics": "not-decoded-or-not-provided",
+                  "native_row_decoded": false
+                },
+                {
+                  "kind": "windows-edb-page-locator",
+                  "ref_id": "windows-edb-page-locator",
+                  "page_index": 1,
+                  "page_offset": 8192,
+                  "page_size": "",
+                  "page_sha256": "87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+                  "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_offset": 8192,
+                    "length": 0
+                  }
+                },
+                {
+                  "kind": "windows-edb-row-cluster",
+                  "ref_id": "windows-edb-row-cluster",
+                  "field_presence_profile": {
+                    "item_path": false,
+                    "file_name": false,
+                    "url": false,
+                    "content_snippet": true,
+                    "page_offset": true,
+                    "page_hash": true,
+                    "property_store_marker": true,
+                    "content_index_marker": true,
+                    "deleted_state_marker": true
+                  },
+                  "page_table_marker_hits": {
+                    "gather-path": [
+                      "crawl",
+                      "gthrpth",
+                      "systemindex_gthrpth"
+                    ],
+                    "gather-record": [
+                      "itemurl",
+                      "systemindex_gthr",
+                      "workid"
+                    ],
+                    "property-store": [
+                      "system.datemodified",
+                      "system.filename",
+                      "system.itempathdisplay",
+                      "systemindex_propertystore"
+                    ],
+                    "content-index": [
+                      "contents",
+                      "system.search.contents"
+                    ],
+                    "deleted-state": [
+                      "crawlstatus",
+                      "deleted",
+                      "isdeleted",
+                      "status"
+                    ]
+                  },
+                  "candidate_basis": "single-string-on-page",
+                  "summary": {
+                    "candidate_basis": "single-string-on-page"
+                  }
+                }
+              ],
+              "citation_ref_count": 5,
+              "trusted_diff_contract": {
+                "contract_version": "windows-edb-trusted-diff-contract-v1",
+                "artifact_family": "windows-edb",
+                "artifact_scope": "row-candidate",
+                "required_fields": [
+                  "source_format",
+                  "path_or_url_or_content",
+                  "deleted_state_semantics",
+                  "timestamp_semantics",
+                  "edb_semantics_warning"
+                ],
+                "compare_fields": [
+                  "artifact_type",
+                  "path",
+                  "url",
+                  "content",
+                  "deleted_state",
+                  "deleted_state_semantics",
+                  "table",
+                  "table_family_candidates",
+                  "timestamp",
+                  "timestamp_semantics",
+                  "page_index",
+                  "page_offset",
+                  "page_sha256",
+                  "source_format",
+                  "edb_semantics_warning"
+                ],
+                "recognized_reference_tools": [
+                  "esedbexport",
+                  "esentutl",
+                  "libesedb",
+                  "velociraptor",
+                  "windows-search",
+                  "windowssearch",
+                  "winsearchdbanalyzer"
+                ],
+                "native_row_semantics_must_be_verified": true,
+                "report_grade_requires_status": "pass",
+                "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+              },
+              "validation_summary": {
+                "report_grade_status": "validation-required",
+                "commercial_gap_ids": [
+                  "#11"
+                ],
+                "native_ese_catalog_decode_available": true,
+                "native_row_level_decode_available": true,
+                "native_deleted_state_decode_available": false,
+                "trusted_windows_search_parser_diff_required": true
+              },
+              "reportability": {
+                "allowed_use": "search-index-triage-pivot",
+                "standalone_decoded_row_fact": false,
+                "ready_for_court_report": false,
+                "validation_required": true,
+                "semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
+                "blockers": [
+                  "native-ese-catalog-decoding-required",
+                  "row-level-path-url-content-decoding-required",
+                  "row-level-timestamp-and-deleted-state-validation-required",
+                  "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-file-name",
+                  "validation-check-failed:has-source-path-or-url",
+                  "validation-check-failed:requires-windows-search-parser",
+                  "validation-check-failed:row-level-decoding-available",
+                  "validation-check-failed:timestamps-decoded-from-native-rows",
+                  "windows-edb-deleted-state-trusted-tool-diff-required",
+                  "windows-edb-native-row-decoder-validation-required",
+                  "windows-edb-trusted-parser-diff-required",
+                  "windows-search-table-schema-decoding-required",
+                  "windows-search-validation-required"
+                ]
+              },
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "parser_confidence": 0.5,
+            "evidence_strength": "windows-search-single-string-candidate",
+            "validation_required": true,
+            "validation_guidance": "This is one string (path, URL or text) found in Windows.edb; other strings of the page are not known to belong to the same item. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
+            "validation_checks": {
+              "has_source_path_or_url": false,
+              "has_file_name": false,
+              "has_content_snippet": true,
+              "has_table_family_candidates": true,
+              "has_page_source_citation": true,
+              "has_field_presence_profile": true,
+              "has_page_local_table_markers": true,
+              "row_level_decoding_available": false,
+              "timestamps_decoded_from_native_rows": false,
+              "deleted_state_decoded_from_native_rows": false,
+              "requires_windows_search_parser": true
+            },
+            "core_accuracy_gates": [
+              {
+                "profile_version": "core-forensics-accuracy-v1",
+                "gap_id": "#11",
+                "title": "Windows.edb full ESE parser",
+                "status": "validation-required",
+                "required_checks": [
+                  "catalog/table/page mapping",
+                  "property ID/name mapping",
+                  "path/URL/content correlation",
+                  "deleted/index-state validation",
+                  "page-level source citation",
+                  "trusted Windows.edb parser diff pass"
+                ],
+                "satisfied_checks": [
+                  "catalog/table/page mapping",
+                  "field presence profile",
+                  "page-local table marker correlation",
+                  "path/URL/content correlation",
+                  "deleted/index-state validation",
+                  "page-level source citation",
+                  "stable Windows.edb citation manifest",
+                  "Windows.edb semantics warning"
+                ],
+                "missing_required_checks": [
+                  "property ID/name mapping",
+                  "trusted Windows.edb parser diff pass"
+                ],
+                "minimum_evidence": [
+                  "source file or export hash",
+                  "tool/parser version and command",
+                  "expected-answer manifest",
+                  "observed RapidTriage output",
+                  "record-level or row-level diff",
+                  "reviewer sign-off and limitation note"
+                ],
+                "accuracy_controls": {
+                  "source_provenance_required": true,
+                  "offset_or_record_id_required": true,
+                  "hash_required": true,
+                  "timezone_or_timestamp_semantics_required": true,
+                  "secret_redaction_required": false,
+                  "legal_or_authority_gate_required": false,
+                  "cross_tool_diff_required": true,
+                  "known_answer_required": true
+                },
+                "evidence_refs": [
+                  "source_path:<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                  "source_index:2",
+                  "page_offset:8192",
+                  "page_sha256:87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e",
+                  "source_sha256:c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
+                  "windows_edb_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
+                ],
+                "default_reportability": "validation-required",
+                "commercial_grade_ready": false,
+                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
+              }
+            ],
+            "search_index_validation_matrix": [
+              {
+                "id": "has-source-path-or-url",
+                "label": "Source path or URL",
+                "passed": false,
+                "severity": "high",
+                "detail": false
+              },
+              {
+                "id": "has-file-name",
+                "label": "File name",
+                "passed": false,
+                "severity": "medium",
+                "detail": false
+              },
+              {
+                "id": "has-content-snippet",
+                "label": "Content snippet",
                 "passed": true,
                 "severity": "medium",
                 "detail": true
@@ -20634,6 +23339,8 @@
                 "row-level-path-url-content-decoding-required",
                 "row-level-timestamp-and-deleted-state-validation-required",
                 "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:has-source-path-or-url",
                 "validation-check-failed:requires-windows-search-parser",
                 "validation-check-failed:row-level-decoding-available",
                 "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20642,8 +23349,6 @@
                 "windows-search-validation-required"
               ],
               "validated_strengths": [
-                "has-source-path-or-url",
-                "has-file-name",
                 "has-content-snippet",
                 "has-table-family-candidates",
                 "has-page-source-citation",
@@ -20699,12 +23404,9 @@
                 "deleted_state"
               ],
               "source_field_values": {
-                "item_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
-                "file_name": "Case Notes.docx",
-                "url": "https://example.com/search-hit",
                 "content_snippet": "rapid forensic case notes",
                 "page_offset": 8192,
-                "deleted_state": "candidate-marker-present"
+                "deleted_state": "not-decoded"
               },
               "correlation_targets": [
                 "libesedb/esedbexport",
@@ -20716,13 +23418,14 @@
               ],
               "risk_tags": [
                 "page-local-candidate",
-                "search-index-url-row",
                 "search-result-review",
                 "windows-search-row-candidate"
               ],
               "validation_required": true,
               "failed_validation_checks": [
                 "deleted_state_decoded_from_native_rows",
+                "has_file_name",
+                "has_source_path_or_url",
                 "row_level_decoding_available",
                 "timestamps_decoded_from_native_rows"
               ],
@@ -20732,6 +23435,8 @@
                 "row-level-path-url-content-decoding-required",
                 "row-level-timestamp-and-deleted-state-validation-required",
                 "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:has-source-path-or-url",
                 "validation-check-failed:requires-windows-search-parser",
                 "validation-check-failed:row-level-decoding-available",
                 "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20753,14 +23458,12 @@
               "objective": "Expose Windows.edb ESE/Search validation evidence, row limits, and commercial blockers on #11 / QC-prep #26 native candidates.",
               "source_refs": [
                 "source_path:<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
-                "source_index:0",
+                "source_index:2",
                 "source_sha256:c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b",
                 "artifact_type:windows-search-edb-row-candidate",
                 "windows_edb_report_citation_manifest_sha256:<DYNAMIC_MANIFEST_HASH>"
               ],
               "passed_validation_matrix_ids": [
-                "has-source-path-or-url",
-                "has-file-name",
                 "has-content-snippet",
                 "has-table-family-candidates",
                 "has-page-source-citation",
@@ -20768,6 +23471,8 @@
                 "has-page-local-table-markers"
               ],
               "failed_validation_matrix_ids": [
+                "has-source-path-or-url",
+                "has-file-name",
                 "row-level-decoding-available",
                 "timestamps-decoded-from-native-rows",
                 "deleted-state-decoded-from-native-rows",
@@ -20785,6 +23490,8 @@
                   "row-level-path-url-content-decoding-required",
                   "row-level-timestamp-and-deleted-state-validation-required",
                   "validation-check-failed:deleted-state-decoded-from-native-rows",
+                  "validation-check-failed:has-file-name",
+                  "validation-check-failed:has-source-path-or-url",
                   "validation-check-failed:requires-windows-search-parser",
                   "validation-check-failed:row-level-decoding-available",
                   "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20807,6 +23514,8 @@
                 "row-level-path-url-content-decoding-required",
                 "row-level-timestamp-and-deleted-state-validation-required",
                 "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:has-source-path-or-url",
                 "validation-check-failed:requires-windows-search-parser",
                 "validation-check-failed:row-level-decoding-available",
                 "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20858,7 +23567,7 @@
                 "report_grade_requires_status": "pass",
                 "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
               },
-              "edb_semantics_warning": "Row candidate correlates path/URL/content strings on a page; native ESE row ownership, timestamp, and deleted state are not decoded.",
+              "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
               "large_data_controls": {
                 "bounded_page_map": true,
                 "page_count_scanned": 0,
@@ -20871,14 +23580,11 @@
             },
             "forensic_review": {
               "gap_id": "#11",
-              "artifact_goal": "Windows.edb correlated row candidate",
+              "artifact_goal": "Windows.edb single string candidate",
               "review_status": "triage-review",
               "report_grade_ready": false,
               "validation_required": true,
               "primary_evidence": [
-                "path=C:\\Users\\alice\\Documents\\Case Notes.docx",
-                "url=https://example.com/search-hit",
-                "file=Case Notes.docx",
                 "page_offset=8192"
               ],
               "blockers": [
@@ -20886,6 +23592,8 @@
                 "row-level-path-url-content-decoding-required",
                 "row-level-timestamp-and-deleted-state-validation-required",
                 "validation-check-failed:deleted-state-decoded-from-native-rows",
+                "validation-check-failed:has-file-name",
+                "validation-check-failed:has-source-path-or-url",
                 "validation-check-failed:requires-windows-search-parser",
                 "validation-check-failed:row-level-decoding-available",
                 "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20904,6 +23612,8 @@
               "row-level-path-url-content-decoding-required",
               "row-level-timestamp-and-deleted-state-validation-required",
               "validation-check-failed:deleted-state-decoded-from-native-rows",
+              "validation-check-failed:has-file-name",
+              "validation-check-failed:has-source-path-or-url",
               "validation-check-failed:requires-windows-search-parser",
               "validation-check-failed:row-level-decoding-available",
               "validation-check-failed:timestamps-decoded-from-native-rows",
@@ -20912,14 +23622,13 @@
               "windows-search-validation-required"
             ],
             "risk_flags": [
-              "search-index-url-row",
               "windows-search-row-candidate"
             ],
-            "risk_score": 40,
-            "raw_preview": "{\"content_snippet\": \"rapid forensic case notes\", \"content_source\": \"page-local-native-content-string\", \"correlation_method\": \"page-local-path-url-content-correlation\", \"field_presence_profile\": {\"content_index_marker\": true, \"content_snippet\": true, \"deleted_state_marker\": true, \"file_name\": true, \"item_path\": true, \"page_hash\": true, \"page_offset\": true, \"property_store_marker\": true, \"url\": true}, \"file_name\": \"Case Notes.docx\", \"item_path\": \"C:\\\\Users\\\\alice\\\\Documents\\\\Case Notes.docx\", \"page_index\": 1, \"page_local_correlation\": true, \"page_offset\": 8192, \"page_sha256\": \"87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e\", \"page_table_marker_hits\": {\"content-index\": [\"contents\", \"system.search.contents\"], \"deleted-state\": [\"crawlstatus\", \"deleted\", \"isdeleted\", \"status\"], \"gather-path\": [\"crawl\", \"gthrpth\", \"systemindex_gthrpth\"], \"gather-record\": [\"itemurl\", \"systemindex_gthr\", \"workid\"], \"property-store\": [\"system.datemodified\", \"system.filename\", \"system.itempathdisplay\", \"systemindex_propertystore\"]}, \"parser_confidence\": 0.74, \"path_source\": \"page-local-native-path-string\", \"url\": \"https://example.com/search-hit\", \"url_source\": \"page-local-native-url-string\"}",
+            "risk_score": 20,
+            "raw_preview": "{\"content_snippet\": \"rapid forensic case notes\", \"correlation_method\": \"single-string-on-page\", \"field_presence_profile\": {\"content_index_marker\": true, \"content_snippet\": true, \"deleted_state_marker\": true, \"file_name\": false, \"item_path\": false, \"page_hash\": true, \"page_offset\": true, \"property_store_marker\": true, \"url\": false}, \"file_name\": \"\", \"item_path\": \"\", \"page_index\": 1, \"page_offset\": 8192, \"page_sha256\": \"87d724ce0e1453e554ea129d8fce472161876c086df7463db8dac0e058b1786e\", \"page_table_marker_hits\": {\"content-index\": [\"contents\", \"system.search.contents\"], \"deleted-state\": [\"crawlstatus\", \"deleted\", \"isdeleted\", \"status\"], \"gather-path\": [\"crawl\", \"gthrpth\", \"systemindex_gthrpth\"], \"gather-record\": [\"itemurl\", \"systemindex_gthr\", \"workid\"], \"property-store\": [\"system.datemodified\", \"system.filename\", \"system.itempathdisplay\", \"systemindex_propertystore\"]}, \"parser_confidence\": 0.5, \"string_kind\": \"content\", \"url\": \"\"}",
             "artifact_type": "windows-search-edb-row-candidate",
             "windows_edb_report_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-            "edb_semantics_warning": "Row candidate correlates path/URL/content strings on a page; native ESE row ownership, timestamp, and deleted state are not decoded.",
+            "edb_semantics_warning": "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded.",
             "windows_edb_trusted_diff_contract": {
               "contract_version": "windows-edb-trusted-diff-contract-v1",
               "artifact_family": "windows-edb",
@@ -20998,7 +23707,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -21143,7 +23852,7 @@
                         "deleted-state"
                       ],
                       "table_candidate_count": 5,
-                      "row_candidate_count": 1,
+                      "row_candidate_count": 3,
                       "page_count_total": 2,
                       "page_count_scanned": 1,
                       "page_candidate_count": 1,
@@ -21712,7 +24421,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -21857,7 +24566,7 @@
                         "deleted-state"
                       ],
                       "table_candidate_count": 5,
-                      "row_candidate_count": 1,
+                      "row_candidate_count": 3,
                       "page_count_total": 2,
                       "page_count_scanned": 1,
                       "page_candidate_count": 1,
@@ -22427,7 +25136,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -22573,7 +25282,7 @@
                         "deleted-state"
                       ],
                       "table_candidate_count": 5,
-                      "row_candidate_count": 1,
+                      "row_candidate_count": 3,
                       "page_count_total": 2,
                       "page_count_scanned": 1,
                       "page_candidate_count": 1,
@@ -23141,7 +25850,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -23285,7 +25994,7 @@
                         "deleted-state"
                       ],
                       "table_candidate_count": 5,
-                      "row_candidate_count": 1,
+                      "row_candidate_count": 3,
                       "page_count_total": 2,
                       "page_count_scanned": 1,
                       "page_candidate_count": 1,
@@ -23855,7 +26564,7 @@
                 "deleted-state"
               ],
               "table_candidate_count": 5,
-              "row_candidate_count": 1,
+              "row_candidate_count": 3,
               "page_count_total": 2,
               "page_count_scanned": 1,
               "page_candidate_count": 1,
@@ -24001,7 +26710,7 @@
                         "deleted-state"
                       ],
                       "table_candidate_count": 5,
-                      "row_candidate_count": 1,
+                      "row_candidate_count": 3,
                       "page_count_total": 2,
                       "page_count_scanned": 1,
                       "page_candidate_count": 1,
@@ -24547,6 +27256,7 @@
             "reportability": "triage",
             "source_path": "<ROOT>/analysis/windows-search-index.csv",
             "source_format": "csv",
+            "source_encoding": "utf-8",
             "source_hashes": {
               "sha256": "13a3a3181d5d8859b9d506e6ed73ad23220683c060edab43ec41df69f03bccdb"
             },
@@ -25032,7 +27742,7 @@
             "edb_pivot_count": 4,
             "edb_page_candidate_count": 1,
             "edb_table_candidate_count": 5,
-            "edb_row_candidate_count": 1,
+            "edb_row_candidate_count": 3,
             "index_mail_count": 0,
             "index_file_count": 0,
             "index_file_absent_count": 0,
@@ -25088,7 +27798,7 @@
                     "deleted-state"
                   ],
                   "table_candidate_count": 5,
-                  "row_candidate_count": 1,
+                  "row_candidate_count": 3,
                   "page_count_total": 2,
                   "page_count_scanned": 1,
                   "page_candidate_count": 1,
@@ -25169,7 +27879,7 @@
               "0": {
                 "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "value_name": "0",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload": {
                   "byte_count": 18,
                   "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -25198,7 +27908,7 @@
                 "value_name": "0",
                 "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "source_format": "reg",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
                 "binary_payload_byte_count": 18,
                 "confidence": 0.86,
@@ -25346,7 +28056,7 @@
                   "0": {
                     "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                     "value_name": "0",
-                    "mru_position": 0,
+                    "mru_position": null,
                     "binary_payload": {
                       "byte_count": 18,
                       "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -27867,7 +30577,8 @@
                 "working_directory": "",
                 "command_line": "powershell.exe -ExecutionPolicy Bypass -File C:\\Users\\alice\\AppData\\Roaming\\updater.ps1",
                 "executable_name": "powershell.exe",
-                "path_category": "user-writable"
+                "path_category": "user-writable",
+                "class_id": ""
               }
             ],
             "action_count": 1,
@@ -27885,7 +30596,8 @@
               }
             ],
             "principal_count": 1,
-            "hidden": null,
+            "enabled": true,
+            "hidden": false,
             "trigger_types": [
               "LogonTrigger"
             ],
@@ -27896,7 +30608,8 @@
                 "start_boundary": "",
                 "end_boundary": "",
                 "subscription": "",
-                "delay": ""
+                "delay": "",
+                "repetition_interval": ""
               }
             ],
             "trigger_count": 1,
@@ -28534,6 +31247,7 @@
                 "size"
               ],
               "parsed_row_count": 2,
+              "unparsed_line_count": 0,
               "status_counts": {},
               "method_counts": {},
               "uri_samples": [],
@@ -28610,7 +31324,7 @@
             "reportability": "triage",
             "parser_confidence": "medium",
             "validation_required": true,
-            "validation_guidance": "Server log is sampled for webshell and intrusion pivots. Full IIS/Apache/Nginx field parsing, timezone handling, and request-to-file correlation are required before report-grade conclusions.",
+            "validation_guidance": "All rows of the server log are counted; requests, lines and times are samples of the first ones. Timezone handling and request-to-file correlation are required before report-grade conclusions.",
             "commercial_grade_ready": false,
             "commercial_grade_blockers": [
               "iis-apache-nginx-field-parser-required",

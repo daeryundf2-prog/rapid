@@ -24,6 +24,7 @@ from .srum_evidence import (
     srum_execution_caveat,
     srum_report_citation_manifest,
 )
+from .srum_schema_rows import srum_schema_row_coverage
 from .validation import execution_report_grade_assessment, execution_validation_matrix
 
 
@@ -148,6 +149,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "native_srum_row_candidate_count": len(row_candidates),
             "native_srum_row_candidates": row_candidates[:20],
             "native_ese_catalog": native_srudb["native_ese_catalog"],
+            **srum_schema_row_coverage(native_srudb["native_ese_catalog"]),
             "srum_database_evidence": srum_database_evidence(
                 ese_header,
                 native_validation,

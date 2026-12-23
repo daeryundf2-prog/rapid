@@ -162,7 +162,7 @@ export const SAM_ACCOUNT_CORE: FieldDef[] = [
   { key: ["logon_count"], label: "로그온 수", format: "number" },
   { key: ["failed_logon_count"], label: "로그온 실패 수", format: "number" },
   {
-    key: ["acb_flags_labels_ko", "acb_flags_names", "acb_flags_hex", "acb_flags", "uac_flags"],
+    key: ["acb_flag_labels_ko", "acb_flag_names", "acb_flags_hex", "acb_flags", "uac_flags"],
     label: "계정 플래그(UAC)",
   },
   { key: ["account_disabled"], label: "사용 안 함" },
@@ -188,7 +188,8 @@ export const SAM_GROUP_CORE: FieldDef[] = [
   { key: ["group_name", "group_name_candidate", "name"], label: "그룹" },
   { key: ["rid", "alias_rid_decimal", "rid_decimal"], label: "RID", format: "number" },
   { key: ["group_sid", "sid"], label: "SID", format: "sid" },
-  { key: ["member_names", "member_sids", "member_rids", "members"], label: "구성원" },
+  { key: ["member_names"], label: "구성원 이름(이 하이브의 계정)" },
+  { key: ["member_sids", "member_rids", "members"], label: "구성원 SID", format: "mono" },
   { key: ["member_count"], label: "구성원 수", format: "number" },
   { key: ["privileged_group"], label: "특권 그룹" },
   { key: ["group_scope_ko", "group_scope"], label: "범위" },

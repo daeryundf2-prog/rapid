@@ -151,8 +151,10 @@ class NativeDeletedFileTests(unittest.TestCase):
 
     def test_bytes_past_the_written_part_are_not_the_files(self) -> None:
         recovery = self.row("part-written")["recovery"]
-        self.assertEqual((recovery["candidate_kind"], recovery["confidence"]), ("partial-corrupt", "low"))
+        self.assertEqual((recovery["candidate_kind"], recovery["confidence"]), ("deleted-entry", "medium"))
         self.assertIn("앞 100바이트뿐", " ".join(recovery["limitations"]))
+        copy = Path(self.row("part-written")["path"]).read_bytes()
+        self.assertEqual(copy, b"Z" * 100 + bytes(2 * CLUSTER - 100))
 
     def test_the_timeline_says_which_events_are_of_deleted_files(self) -> None:
         events = [event for event in iter_file_events(self.payload, self.root) if "계약서" in event["path"]]

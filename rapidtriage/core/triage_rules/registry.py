@@ -38,13 +38,16 @@ def normalize_serial(value: object) -> str:
 
 
 def removable_or_network(path: str, removable_letters: set[str]) -> str:
-    """Why ``path`` points off the system volume: ``"UNC"``, ``"이동식 드라이브 X:"`` or ``""``."""
+    """Why ``path`` points off the system volume: ``"UNC"``, a removable drive, a drive of unknown kind, or ``""``."""
     drive, _rest = split_windows_path(path)
     if drive == "unc":
         return "UNC"
-    if len(drive) == 1 and drive != "c" and (not removable_letters or drive in removable_letters):
-        return f"이동식/외부 드라이브 {drive.upper()}:"
-    return ""
+    if len(drive) != 1 or drive == "c":
+        return ""
+    if drive in removable_letters:
+        return f"이동식 드라이브 {drive.upper()}:"
+    # WHY: without a removable letter in MountedDevices there is no evidence that the drive is not a fixed data disk.
+    return "" if removable_letters else f"시스템 볼륨이 아닌 드라이브 {drive.upper()}:(종류 미상)"
 
 
 # Squirrel (Electron) per-user install: ``<LocalAppData>\<app>\<app>.exe`` directly under the app folder.

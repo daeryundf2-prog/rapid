@@ -265,7 +265,7 @@ class RustWorkerClient:
 def parse_jsonl_records(text: str) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     records: list[dict[str, object]] = []
     errors: list[dict[str, object]] = []
-    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+    for line_number, raw_line in enumerate(text.split("\n"), start=1):
         record, error = parse_jsonl_record_line(raw_line, line_number)
         if error is not None:
             errors.append(error)
