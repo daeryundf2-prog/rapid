@@ -318,12 +318,29 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
             _add_step_warning(
                 row, f"ZIP 안의 압축 파일 {nested:,}개는 열지 않음 — 압축을 푼 폴더를 다시 분석해야 함", cap="docs:zip-nested"
             )
+    _add_mailbox_warnings(row, summary.get("mailboxes"))
     attachments = summary.get("attachments")
     counts = attachments.get("not_indexed_status_counts") if isinstance(attachments, Mapping) else None
     unread = {name: int(counts.get(name) or 0) for name in UNREAD_ATTACHMENT_STATUSES} if isinstance(counts, Mapping) else {}
     if any(unread.values()):
         reasons = ", ".join(f"{UNREAD_ATTACHMENT_STATUSES[name]} {count:,}" for name, count in unread.items() if count)
         _add_step_warning(row, f"메일 첨부 {sum(unread.values()):,}개의 본문을 색인하지 못함 ({reasons})", cap="docs:attachments")
+
+
+def _add_mailbox_warnings(row: dict[str, object], mailboxes: object) -> None:
+    if not isinstance(mailboxes, Mapping):
+        return
+    messages = (
+        ("unreadable_count", "Outlook 메일함 {:,}개를 열지 못해 안의 메일을 색인하지 못함", "docs:mailbox-unreadable"),
+        ("unread_item_count", "Outlook 메일함의 항목 {:,}개를 읽지 못함(메일 컨테이너 행에 위치가 있음)", "docs:mailbox-items"),
+        ("damaged", "손상이 있는 Outlook 메일함 {:,}개: 빠진 메일이 있을 수 있음(메일 컨테이너 행에 내용이 있음)", "docs:mailbox-damaged"),
+        ("truncated", "Outlook 메일함 {:,}개는 항목 상한까지만 색인함", "docs:mailbox-limit"),
+    )
+    for key, message, cap in messages:
+        value = mailboxes.get(key)
+        count = len(value) if isinstance(value, list) else int(value or 0)
+        if count:
+            _add_step_warning(row, message.format(count), cap=cap)
 
 
 NTFS_METADATA_SCAN_FLAGS = {"mft-file.scan_truncated": "$MFT", "usn-journal-file.scan_truncated": "$UsnJrnl"}

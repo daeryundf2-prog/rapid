@@ -189,6 +189,9 @@ th { background: var(--soft); }
 <li><strong>원본 받기</strong>를 누르면 원본 파일을 내려받습니다. 내려받은 파일은 증거 사본이므로 보관 위치에 주의하고, 악성 파일일 수 있으니 분석 PC에서 실행하지 마세요.</li>
 <li>더보기 메뉴의 <strong>인용 복사</strong>는 출처 경로와 위치를 복사합니다. 보고서에 근거를 적을 때 쓰세요.</li>
 <li><code>Ctrl+Shift+V</code>를 누르면 뷰어를 새 창으로 옮깁니다. 모니터가 두 대일 때 편합니다.</li>
+<li>Outlook 메일함(PST/OST)은 따로 설치할 것 없이 읽습니다. 메일, 첨부, 일정, 연락처가 한 줄씩 나오고, 첨부 문서의 내용도 검색됩니다. 줄의 경로 <code>메일함.pst::폴더/0x200024</code>에서 끝의 번호는 메일함 안의 노드 번호이며 다른 도구에서 같은 메일을 찾을 때 씁니다.</li>
+<li>Outlook 메일을 열면 메일함에 저장된 속성으로 다시 만든 메일이 보입니다. 전송된 원본 파일이 아니므로 인용할 때는 메일함 파일의 해시, 폴더, 노드 번호를 적으세요.</li>
+<li>Outlook 메일함에서 완전히 지워진 메일은 복구하지 않습니다. 폴더 목록에서 빠졌지만 메일함 안에 남아 있는 메일은 <code>orphan</code>으로 표시됩니다.</li>
 <li>뷰어는 큰 파일의 앞부분만 보여 줄 때가 있습니다. 그때는 안내가 나오며, 전체는 원본을 받아 확인해야 합니다.</li>
 </ul>
 <h2 id="7-판정-북마크-메모">7. 판정, 북마크, 메모</h2>
@@ -289,7 +292,7 @@ rapidtriage.bat telemetry disable</code></pre>
 <tr><td>처리 작업이 실패함</td><td>표시된 원인과 조치를 따릅니다. 디스크 공간, 쓰기 권한, 외장 드라이브 연결을 먼저 봅니다</td></tr>
 <tr><td>결과가 예상보다 적음</td><td><strong>처리 문제</strong>, 고른 모드와 처리 그룹, E01 파티션, 적용된 조건을 차례로 확인합니다</td></tr>
 <tr><td>이미지 속 글자가 검색되지 않음</td><td>Tesseract를 설치하고 <strong>OCR 일괄</strong>을 실행합니다</td></tr>
-<tr><td>Outlook PST/OST의 메일이 나오지 않음</td><td><code>pffexport</code> 또는 <code>readpst</code>를 설치하고 환경 변수 <code>RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1</code>을 설정한 뒤 처리 작업을 새로 실행합니다</td></tr>
+<tr><td>Outlook PST/OST의 메일이 나오지 않거나 적음</td><td><strong>메일 컨테이너(PST/OST)</strong> 행의 사유를 봅니다. 손상된 부분, 읽지 못한 항목, 항목 상한이 적혀 있습니다. 파일을 열지 못했다면 원본이 손상됐는지 확인하고, 사본을 Outlook 받은 편지함 복구 도구(scanpst.exe)로 고쳐 다시 처리합니다</td></tr>
 <tr><td>판정이 사라져 보임</td><td>조건이 걸려 있는지, 결과 폴더의 이름을 바꾸지 않았는지 확인합니다</td></tr>
 </tbody>
 </table></div>

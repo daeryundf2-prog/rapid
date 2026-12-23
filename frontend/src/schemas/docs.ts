@@ -42,6 +42,9 @@ attachments?: {
 archives?: {
 [k: string]: unknown | undefined
 }
+mailboxes?: {
+[k: string]: unknown | undefined
+}
 }
 index?: {
 command: "docs-index"

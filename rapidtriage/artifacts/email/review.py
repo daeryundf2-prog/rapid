@@ -80,7 +80,7 @@ def email_mailbox_strategy_profile(
     if native_container:
         blockers.extend(
             [
-                "native-mapi-container-object-decode-not-implemented",
+                "native-mapi-container-object-decode-not-complete",
                 "folder-tree-message-flags-deleted-items-not-validated",
             ]
         )

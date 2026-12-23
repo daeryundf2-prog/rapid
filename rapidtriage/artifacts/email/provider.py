@@ -18,7 +18,7 @@ from ..email_clients import (
     client_mail_path_filter,
     is_extensionless_mbox,
 )
-from ..email_pst import collect_ics_file
+from ..email_pst import collect_ics_file, damage_text
 from .archives import collect_zip_mail
 from .constants import CONTAINER_SCAN_LIMIT, EMAIL_SUFFIXES, PROVIDER_NAME
 from .sources import (
@@ -35,7 +35,7 @@ from .sources import (
 class EmailArtifactsProvider:
     collector_kind = "email"
     name = PROVIDER_NAME
-    description = "Email EML/MBOX parsing (also inside ZIP files) and PST/OST/MSG bounded mailbox inventory"
+    description = "Email EML/MBOX parsing (also inside ZIP files) and PST/OST messages, attachments, calendar and contacts, and a bounded MSG inventory"
     target_platform = "any"
 
     def __init__(self) -> None:
@@ -51,6 +51,7 @@ class EmailArtifactsProvider:
         client_owner = client_mail_path_filter(root)
         consumed: set[str] | None = None
         undecoded: list[str] = []
+        damaged: list[str] = []
         for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
             if path.suffix.lower() == ".eml" and client_owner(path) in (WINDOWS_MAIL, WINDOWS_LIVE_MAIL):
                 if consumed is None:
@@ -60,10 +61,13 @@ class EmailArtifactsProvider:
             for record in isolated_rows(
                 self.name, path, lambda path=path: self._file_rows(root, path, client_owner), subject_ko="메일 파일을"
             ):
-                if record.artifact_type == "email-container-inventory" and record.details["status"] != "normalized":
-                    undecoded.append(f"{path.name}: {record.details['reason']}")
+                if record.artifact_type == "email-container-inventory":
+                    if record.details["status"] != "normalized":
+                        undecoded.append(f"{path.name}: {record.details['reason']}")
+                    elif record.details.get("damage_counts"):
+                        damaged.append(f"{path.name}: {damage_text(record.details['damage_counts'])}")
                 yield record
-        self.collection_notes = _undecoded_container_notes(undecoded)
+        self.collection_notes = _container_notes(undecoded, damaged)
 
     def _file_rows(
         self, root: Path, path: Path, client_owner: Callable[[Path], str]
@@ -74,8 +78,12 @@ class EmailArtifactsProvider:
             if isinstance(source, ArtifactRecord):
                 yield source
                 return
-            yield collect_mail_container(path, source_hashes=source.hashes, blob=source.read())
-            yield from collect_outlook_rows(path, source_hashes=source.hashes)
+            read = False
+            for record in collect_outlook_rows(path, source_hashes=source.hashes):
+                read = read or record.details.get("status") == "normalized"
+                yield record
+            if not read:
+                yield collect_mail_container(path, source_hashes=source.hashes, blob=source.read())
         elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
             yield from collect_email_path(path)
         elif path.is_file() and path.suffix.lower() == ".zip":
@@ -97,10 +105,14 @@ class EmailArtifactsProvider:
             yield from collect_mbox(path)
 
 
-def _undecoded_container_notes(undecoded: list[str]) -> list[str]:
-    """Say in the run summary that Outlook containers were found but their messages were not read."""
-    if not undecoded:
-        return []
-    listed = "; ".join(undecoded[:5])
-    more = f" 외 {len(undecoded) - 5}개" if len(undecoded) > 5 else ""
-    return [f"PST/OST {len(undecoded)}개의 메일을 풀지 못해 목록 행만 남겼습니다 — {listed}{more}"]
+def _container_notes(undecoded: list[str], damaged: list[str]) -> list[str]:
+    """Say in the run summary which Outlook containers were not read, or were read with damaged parts."""
+    notes = []
+    for found, text in (
+        (undecoded, "PST/OST {:,}개의 메일을 읽지 못해 목록 행만 남겼습니다"),
+        (damaged, "PST/OST {:,}개에 손상된 부분이 있어 일부 메일이 빠졌을 수 있습니다"),
+    ):
+        if found:
+            more = f" 외 {len(found) - 5}개" if len(found) > 5 else ""
+            notes.append(f"{text.format(len(found))}: {'; '.join(found[:5])}{more}")
+    return notes

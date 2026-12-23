@@ -33,7 +33,6 @@ class RapidTriageEmailArtifactsTests(unittest.TestCase):
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(payload["kind"], "email")
             artifact_types = {artifact["artifact_type"] for artifact in payload["artifacts"]}
-            # r2 M2: every PST/OST also gets an email-container-inventory row (tool status / reason).
             self.assertEqual(artifact_types, {"email-message", "email-mailbox", "email-container-inventory"})
             containers = [artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "email-container-inventory"]
             self.assertEqual(sorted(Path(item["path"]).name for item in containers), ["archive.pst", "offline.ost"])
@@ -56,7 +55,8 @@ class RapidTriageEmailArtifactsTests(unittest.TestCase):
             self.assertIn("libpff/readpst/Outlook/native mailbox diff", eml_review["correlation_targets"])
             self.assertIn("complete mailbox object decoding", eml_review["not_proof_of"])
             self.assertFalse(eml_review["report_grade_ready"])
-            self.assertFalse(eml["details"]["email_native_capabilities"]["native_pst_ost_msg_object_decode"])
+            self.assertTrue(eml["details"]["email_native_capabilities"]["native_pst_ost_object_decode"])
+            self.assertFalse(eml["details"]["email_native_capabilities"]["native_msg_object_decode"])
             self.assertEqual(eml["details"]["email_format_profile"]["family"], "internet-message")
             self.assertIn("auth-signature-crypto", {item["id"] for item in eml["details"]["email_issue_matrix"]})
             eml_gate = eml["details"]["core_accuracy_gates"][0]

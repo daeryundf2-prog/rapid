@@ -7,6 +7,7 @@ import subprocess
 from collections.abc import Callable
 
 PARSER_VERSION = "email-pst-normalizer-v1"
+NATIVE_PARSER_VERSION = "email-pst-native-v1"
 ICS_PARSER_VERSION = "ics-vevent-v1"
 PROVIDER_NAME = "email-artifacts"
 ICS_MAX_BYTES = 32 * 1024 * 1024
@@ -86,7 +87,6 @@ DST_TZ_RULES = {
     "Europe/Prague": (60, "eu"),
     "Europe/Zurich": (60, "eu"),
 }
-TOOL_REASON_MISSING = "외부 도구 없음 — pffexport(libpff)·readpst(libpst)가 PATH에 없어 메시지·약속·연락처를 풀지 않음(/doctor의 tools:email-pst 참고)"
 ToolResolver = Callable[[str], str | None]
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 

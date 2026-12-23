@@ -379,3 +379,38 @@ All three active walks completed. The empty Security log used different oldest-r
 ### Release evidence after round two
 
 The Windows 10 results cover allocated streams selected on macOS, six event channels and seven registry projections. Positive USBSTOR values, the remaining channels, deleted or slack content, full-volume behavior, a native Windows run, Ex01, scale and independent review remain open. The XP result covers the three active log walks. Release status remains `commercial_claim_allowed=false`.
+
+## Outlook mailboxes (PST and OST)
+
+On 2026-12-23 the built-in PST/OST reader (`rapidtriage/core/pst`) was compared with libpff 20261030 (`libpff-python`, reference only, not a dependency) on public files. Every item was paired by node id, and these values were compared: subject, sender name, conversation topic, the four stored times as FILETIME integers, transport headers, plain, HTML and RTF body (SHA-256), every recipient (type, name, address), and size and SHA-256 of every attached file.
+
+Sources: the OST inside the NIST CFReDS Data Leakage PC image (`iaman.informant@nist.gov.ost`, extracted with Sleuth Kit `icat`), and test files of the repositories microsoft/outlook-pst-rs, apache/tika, rjohnsondev/java-libpst, epfromer/pst-extractor, mooijtech/go-pst (`32-bit.pst`, `enron.pst`), log2timeline/plaso and aspose-email/Aspose.Email-for-Java. The files are not in this repository.
+
+| File | Format | Items, Rapid | Items, libpff | Attached files equal | Recipients equal |
+| --- | --- | ---: | ---: | ---: | ---: |
+| CFReDS data leakage OST | OST 4K, wVer 36 | 14 | 14 | 0 of 0 | 14 of 14 |
+| java-libpst `example-2013.ost` | OST 4K, wVer 36 | 3 | 3 | 0 of 0 | 3 of 3 |
+| pst-extractor `pstextractortest` | OST 4K, wVer 36 | 183 | 183 | 34 of 34 | 26 of 26 |
+| pst-extractor `pstextractortestpdf` | OST 4K, wVer 36 | 162 | 162 | 12 of 12 | 2 of 2 |
+| pst-extractor `mtnman1965` | OST 4K, wVer 36 | 214 | 214 | 11 of 11 | 9 of 9 |
+| go-pst `32-bit.pst` | ANSI, wVer 14 | 1 | 1 | 0 of 0 | 7 of 7 |
+| go-pst `enron.pst` | Unicode, wVer 23 | 2,178 | 2,178 | 168 of 168 | 4,029 of 4,029 |
+| plaso `nromanoff` | Unicode, wVer 23 | 544 | 544 | 6 of 6 | 556 of 556 |
+| tika `testPST.pst`, `testPST_variousBodyTypes.pst` | Unicode, wVer 23 | 11 | 11 | 0 of 0 | 12 of 12 |
+| java-libpst `dist-list.pst`, `passworded.pst` | Unicode, wVer 23 | 7 | 7 | 0 of 0 | 0 of 0 |
+| Aspose examples (11 files) and Microsoft `Empty.pst` | Unicode, wVer 23 | 445 | 445 | 428 of 428 | 393 of 393 |
+
+All 3,743 items that libpff opens as messages have the same subject, sender, topic, times, headers, plain body and HTML body. The differences are:
+
+- RTF body: 551 of 559 are equal. libpff refuses the other eight (all in one Aspose file) because they are stored uncompressed with checksum 0, which [MS-OXRTFCP] prescribes for that form; Rapid reads them. libpff also appends one NUL byte to every RTF body, which was removed before the comparison.
+- One plain body starts with a byte order mark in the file. Both readers drop it.
+- 19 items (free/busy data and Outlook.com people cards) have no message type in libpff, so only their presence was compared.
+- libpff reports an error for the message list of 17 folders in two Aspose files; their items were still paired through other folders.
+- libpff names one "orphan" item in the `mtnman1965` OST that it cannot open itself.
+- 96 embedded messages were compared by the stored bytes of their message object (96 equal). Their decoded fields were not, because the Python binding does not expose them.
+
+The CFReDS answer sheet lists 12 e-mails for this OST. Rapid shows 11 of them in the listed folder, with the listed times and subjects, and three "Synchronization Log" items the sheet leaves out. The twelfth, `It's me`, exists only in unallocated space of the OST, which Rapid does not search.
+
+Cyclic encoding, damaged files and Korean code page 949 strings are covered by synthetic mailboxes only (`tests/pst_builder.py`): no public sample with them was found.
+
+A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.

@@ -1,0 +1,512 @@
+"""The built-in PST/OST reader on synthetic mailboxes: rows, damage, text index, preview and run output."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import struct
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from rapidtriage.artifacts.email import EmailArtifactsProvider
+from rapidtriage.artifacts.email_pst import (
+    collect_outlook_container,
+    containers,
+    inventory,
+    native,
+)
+from rapidtriage.cli import main
+from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.pst.encoding import crc32, decode, encode
+from rapidtriage.core.pst.errors import ProblemLog
+from rapidtriage.core.pst.ndb import NodeDatabase
+from rapidtriage.core.pst.rtf import decompress, rtf_content
+from tests.pst_builder import (
+    ADDRESS,
+    ANSI,
+    APPOINTMENT,
+    BINARY,
+    BOOL,
+    CYCLIC,
+    INT32,
+    MV_BINARY,
+    OST_4K,
+    PERMUTE,
+    PLAIN,
+    STRING,
+    STRING8,
+    TIME,
+    UNICODE,
+    Item,
+    PstBuilder,
+    attached,
+    attached_mail,
+    compress_rtf,
+    filetime,
+    mail,
+)
+
+TOP, INBOX = "Outlook 데이터 파일", "받은 편지함"
+LEE = {0x0C15: 1, 0x3001: "이영희", 0x3003: "lee@example.test", 0x39FE: "lee@example.test"}
+
+
+def docx(text: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+            f"<w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return buffer.getvalue()
+
+
+class PstCase(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / "evidence"
+        self.root.mkdir()
+
+    def write(self, data: bytes, name: str = "a.pst") -> Path:
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def rows(self, data: bytes, name: str = "a.pst") -> list:
+        return list(collect_outlook_container(self.write(data, name), environ={}))
+
+    @staticmethod
+    def of(rows: list, artifact_type: str) -> list[dict]:
+        return [row.details for row in rows if row.artifact_type == artifact_type]
+
+
+class FormatTests(PstCase):
+    def test_every_format_and_encoding_gives_the_same_rows(self) -> None:
+        big = bytes(range(256)) * 300
+        expected = None
+        for layout, name in ((UNICODE, "Unicode"), (ANSI, "ANSI"), (OST_4K, "Unicode 4K")):
+            for crypt in (PLAIN, PERMUTE, CYCLIC):
+                builder = PstBuilder(layout, crypt)
+                inbox = builder.folder(INBOX, builder.folder(TOP))
+                builder.message(
+                    inbox,
+                    mail(
+                        "\x01\x05RE: 견적서",
+                        "본문 가나다 " * 900,
+                        recipients=[LEE, {0x0C15: 2, 0x3001: "박참조", 0x3003: "park@example.test"}],
+                        attachments=[attached("계약.bin", big), attached("빈.txt", b"")],
+                    ),
+                )
+                for number in range(300):
+                    builder.message(inbox, mail(f"메일 {number}"))
+                rows = self.rows(builder.build())
+                message, state = rows[0].details, rows[-1].details
+                with self.subTest(layout=name, crypt=crypt):
+                    self.assertEqual(state["damage_counts"], {})
+                    self.assertIn(f" {name} (wVer {layout.version}", state["format_version"])
+                    self.assertEqual((state["status"], state["message_count"], state["folder_count"]), ("normalized", 301, 3))
+                    self.assertEqual(message["subject"], "RE: 견적서")
+                    self.assertEqual(message["from"], "김철수 <kim@example.test>")
+                    self.assertEqual(message["to"], "이영희 <lee@example.test>")
+                    self.assertEqual(message["cc"], "박참조 <park@example.test>")
+                    self.assertEqual(message["folder"], f"{TOP}/{INBOX}")
+                    self.assertEqual(message["submit_time"], "2026-01-05T00:30:00Z")
+                    first, empty = message["attachments"]
+                    self.assertEqual((first["size"], first["sha256"]), (len(big), hashlib.sha256(big).hexdigest()))
+                    self.assertEqual(empty["size"], 0)
+                    subjects = [row["subject"] for row in self.of(rows, "email-message")]
+                    expected = expected or subjects
+                    self.assertEqual(subjects, expected)
+
+    def test_a_long_attachment_uses_two_levels_of_block_lists(self) -> None:
+        data = b"0123456789abcdef" * (1100 * 8176 // 16)
+        builder = PstBuilder()
+        builder.message(builder.folder(INBOX), mail("큰 첨부", attachments=[attached("큰.bin", data)]))
+        attachment = self.of(self.rows(builder.build()), "email-attachment")[0]
+        self.assertEqual((attachment["size"], attachment["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
+
+    def test_a_mailbox_password_is_named_only_where_one_is_set(self) -> None:
+        for layout, crc, expected in ((UNICODE, 0, False), (UNICODE, 0x11A89DA7, True), (OST_4K, 0xFFFFFFFF, False)):
+            builder = PstBuilder(layout)
+            builder.password_crc = crc
+            builder.message(builder.folder(INBOX), mail("열림"))
+            rows = self.rows(builder.build())
+            self.assertEqual((len(rows), rows[-1].details["password_set"]), (2, expected))
+            self.assertEqual("암호가 걸려" in rows[-1].details["reason"], expected)
+
+    def test_encodings_are_reversible_and_the_crc_has_no_inversion(self) -> None:
+        data = bytes(range(256)) * 9 + b"tail"
+        for method in (PLAIN, PERMUTE, CYCLIC):
+            self.assertEqual(decode(encode(data, method, 0x1234_5678), method, 0x1234_5678), data)
+        self.assertEqual(crc32(b"\0" * 8), 0)
+
+    def test_korean_ansi_strings_use_the_declared_code_page_or_say_it_was_guessed(self) -> None:
+        def ansi_mail(**props: object) -> Item:
+            texts = {(0x001A, STRING8): "IPM.Note", (0x0037, STRING8): "똠방각하 견적", (0x1000, STRING8): "펩시 콜라"}
+            return Item({**texts, **props.get("props", {})})
+
+        builder = PstBuilder(ANSI)
+        inbox = builder.folder(INBOX)
+        builder.message(inbox, ansi_mail(props={(0x3FFD, INT32): 949}))
+        builder.message(inbox, ansi_mail())
+        declared, guessed = self.of(self.rows(builder.build()), "email-message")
+        for row in (declared, guessed):
+            self.assertEqual((row["subject"], row["body_preview"]), ("똠방각하 견적", "펩시 콜라"))
+        self.assertEqual((declared["text_codecs"], declared["code_page_source"]), (["cp949"], "message"))
+        self.assertEqual((guessed["text_codecs"], guessed["code_page_source"]), (["cp949-guessed"], "none"))
+
+
+class ItemTests(PstCase):
+    def one(self, item: Item, artifact_type: str = "email-message") -> dict:
+        builder = PstBuilder()
+        builder.message(builder.folder(INBOX), item)
+        return self.of(self.rows(builder.build()), artifact_type)[0]
+
+    def test_an_item_is_cited_by_container_folder_and_node(self) -> None:
+        builder = PstBuilder()
+        inbox = builder.folder("A/B", builder.folder(TOP))
+        nid = builder.message(inbox, mail("인용", props={(0x0E07, INT32): 0x8}))
+        record = self.rows(builder.build())[0]
+        details = record.details
+        self.assertEqual(record.path, f"{self.root / 'a.pst'}::{TOP}/A\uff0fB/0x{nid:X}")
+        self.assertEqual(details["source_path"], str(self.root / "a.pst"))
+        self.assertEqual((details["node_id"], details["folder_node_id"]), (f"0x{nid:X}", f"0x{inbox:X}"))
+        self.assertEqual((details["read_state"], details["unsent_draft"]), ("읽지 않음", True))
+        self.assertEqual(details["recovery_method"], "native-pst-reader")
+
+    def test_transport_headers_and_delegates(self) -> None:
+        headers = (
+            "From: =?euc-kr?B?sejDtrz2?= <real@example.test>\r\nTo: <team@example.test>\r\nReply-To: reply@example.test\r\n"
+            "Received: from a by b\r\nReceived: from c by d\r\n\r\n"
+        )
+        row = self.one(mail("헤더", props={(0x007D, STRING): headers}))
+        self.assertEqual((row["from"], row["to"]), ("김철수 <real@example.test>", "team@example.test"))
+        self.assertEqual((row["reply_to"], row["received"].count("from")), ("reply@example.test", 2))
+        self.assertEqual(row["transport_headers_length"], len(headers))
+        boss = {(0x0042, STRING): "대표", (0x0065, STRING): "/O=ORG/CN=BOSS", (0x5D01, STRING): "kim@example.test"}
+        row = self.one(mail("대리", props=boss))
+        self.assertEqual((row["from"], row["sent_by"]), ("대표 </O=ORG/CN=BOSS>", "김철수 <kim@example.test>"))
+        self.assertEqual((row["sender_smtp_address"], row["address_type"]), ("", "EX"))
+
+    def test_bodies_fall_back_from_text_to_html_to_rtf(self) -> None:
+        page = "<html><style>p{}</style><body><p>첫 줄&nbsp;&amp;</p><p>둘째</p></body></html>"
+        row = self.one(mail("html", props={(0x1013, BINARY): page.encode("cp949"), (0x3FDE, INT32): 949}))
+        self.assertEqual((row["body_preview"], row["body_source"]), ("첫 줄 & 둘째", "html"))
+        rtf = (
+            rb"{\rtf1\ansi\ansicpg949\deff0{\fonttbl{\f0\fcharset129 \'b1\'bc;}}\f0 " + "한글 본문".encode("cp949").replace(b"\\", b"\\\\")
+            + rb"\par \u44032?\u45208? {\*\generator x}end}"
+        )
+        row = self.one(mail("rtf", props={(0x1009, BINARY): compress_rtf(rtf)}))
+        self.assertEqual((row["body_preview"], row["body_source"]), ("한글 본문 가나 end", "rtf"))
+        html_rtf = (
+            rb"{\rtf1\ansi\ansicpg1252\fromhtml1 {\*\htmltag64 <p>}\htmlrtf {\b hidden\htmlrtf0 Shown{\*\htmltag72 </p>}"
+            rb"{\*\htmltag84 <br>}\htmlrtf }\htmlrtf0 again}"
+        )
+        self.assertEqual(rtf_content(html_rtf), ("<p>Shown</p><br>again", True))
+
+    def test_compressed_rtf_of_the_specification(self) -> None:
+        # WHY: the bytes of the two examples in [MS-OXRTFCP] 4.1 and 4.2: a plain run and an overlapping reference.
+        simple = bytes.fromhex("2d0000002b0000004c5a4675f1c5c7a703000a00726370673132354232 0af32068656c090020627705b06c647d0a800fa0".replace(" ", ""))
+        crossing = bytes.fromhex("1a0000001c0000004c5a4675e2d44b5141000420 5758595a0d6e7d010eb0".replace(" ", ""))
+        self.assertEqual(decompress(simple), (b"{\\rtf1\\ansi\\ansicpg1252\\pard hello world}\r\n", True))
+        self.assertEqual(decompress(crossing), (b"{\\rtf1 WXYZWXYZWXYZWXYZWXYZ}", True))
+
+    def test_an_embedded_mail_brings_its_own_attachments(self) -> None:
+        inner = mail("안쪽", "안쪽 본문", attachments=[attached("안.txt", b"abc")])
+        rows_of = mail("바깥", attachments=[attached_mail("전달", inner), attached("logo.png", b"\x89PNG", content_type="image/png")])
+        builder = PstBuilder()
+        builder.message(builder.folder(INBOX), rows_of)
+        rows = self.rows(builder.build())
+        message = self.of(rows, "email-message")[0]
+        enclosed = message["attachments"][0]["enclosed_message"]
+        self.assertEqual((enclosed["subject"], enclosed["body_preview"], enclosed["attachment_count"]), ("안쪽", "안쪽 본문", 1))
+        attachments = {row["filename"]: row for row in self.of(rows, "email-attachment")}
+        self.assertEqual(set(attachments), {"전달", "logo.png", "안.txt"})
+        self.assertEqual((attachments["안.txt"]["enclosed_in"], attachments["안.txt"]["sha256"]), ("전달", hashlib.sha256(b"abc").hexdigest()))
+        self.assertEqual(message["attachment_count"], 2)
+
+    def test_a_reference_attachment_is_not_shown_as_a_file(self) -> None:
+        item = Item({(0x3705, INT32): 7, (0x3707, STRING): "공유.xlsx", (0x370D, STRING): "https://files.example.test/x"})
+        attachment = self.one(mail("링크", attachments=[item]), "email-attachment")
+        self.assertEqual((attachment["attach_method"], attachment["not_stored"]), ("web-reference", True))
+        self.assertEqual((attachment["reference_path"], attachment["sha256"]), ("https://files.example.test/x", ""))
+
+    def test_appointments_contacts_and_lists(self) -> None:
+        zone = "Korea Standard Time"
+        definition = b"\x02\x01" + struct.pack("<HHH", 0, 2, len(zone)) + zone.encode("utf-16-le")
+        start = filetime("2026-01-05T15:00:00")
+        midnight = (dt_minutes("2026-01-06"), dt_minutes("2026-01-20"))
+        weekly = struct.pack("<5HIII", 0x3004, 0x3004, 0x200B, 1, 0, 0, 2, 0) + struct.pack(
+            "<I4I2II2I", 0b0100100, 0x2021, 3, 0, 2, *midnight, 0, midnight[0], dt_minutes("2026-03-31")
+        )
+        event = Item(
+            {
+                (0x001A, STRING): "IPM.Appointment",
+                (0x0037, STRING): "워크숍",
+                ((APPOINTMENT, 0x820D), TIME): start,
+                ((APPOINTMENT, 0x820E), TIME): filetime("2026-01-06T15:00:00"),
+                ((APPOINTMENT, 0x8215), BOOL): True,
+                ((APPOINTMENT, 0x8208), STRING): "대회의실",
+                ((APPOINTMENT, 0x825E), BINARY): definition,
+                ((APPOINTMENT, 0x8216), BINARY): weekly,
+            },
+            recipients=[LEE],
+        )
+        row = self.one(event, "calendar-event")
+        self.assertEqual((row["title"], row["start"], row["end"]), ("워크숍", "2026-01-06", "2026-01-07"))
+        self.assertEqual((row["location"], row["timezone"], row["all_day"]), ("대회의실", zone, True))
+        self.assertEqual(row["recurrence_rule"], "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,FR;UNTIL=20260331")
+        self.assertEqual([item["time"] for item in row["recurrence_exception_dates"]], ["2026-01-06", "2026-01-20"])
+        self.assertEqual(row["attendees"], ["이영희 <lee@example.test>"])
+        contact = Item(
+            {
+                (0x001A, STRING): "IPM.Contact",
+                (0x3001, STRING): "이영희",
+                (0x3A16, STRING): "예시상사",
+                (0x3A1C, STRING): "010-0000-0000",
+                ((ADDRESS, 0x8083), STRING): "lee@example.test",
+            }
+        )
+        row = self.one(contact, "contact")
+        self.assertEqual((row["display_name"], row["email"], row["phone"]), ("이영희", "lee@example.test", "010-0000-0000"))
+        member = b"\0" * 22 + b"\x01\x80" + "박참조\0SMTP\0park@example.test\0".encode("utf-16-le")
+        listed = Item({(0x001A, STRING): "IPM.DistList", (0x3001, STRING): "전체", ((ADDRESS, 0x8054), MV_BINARY): [member]})
+        self.assertEqual(self.one(listed, "contact")["emails"], ["박참조 <park@example.test>"])
+
+
+def dt_minutes(day: str) -> int:
+    return filetime(f"{day}T00:00:00") // 600_000_000
+
+
+class DamageTests(PstCase):
+    """A damaged part loses only itself, is counted and is named."""
+
+    def mailbox(self, layout=UNICODE) -> tuple[PstBuilder, int, list[int]]:
+        builder = PstBuilder(layout)
+        inbox = builder.folder(INBOX, builder.folder(TOP))
+        nids = [builder.message(inbox, mail(f"메일 {n}", f"본문 {n}", recipients=[LEE])) for n in range(40)]
+        return builder, inbox, nids
+
+    @staticmethod
+    def block_of(data: bytes, nid: int) -> tuple[int, int]:
+        """``(offset, size with trailer and padding)`` of the data block of node ``nid``."""
+        ndb = NodeDatabase(io.BytesIO(data), len(data), ProblemLog())
+        entry = ndb._lookup(ndb._bbt, 0x80, ndb.node(nid).data_bid)
+        return entry[1], -(-(entry[2] + 16) // 64) * 64
+
+    def test_an_overwritten_block_loses_one_item(self) -> None:
+        builder, _inbox, nids = self.mailbox()
+        data = bytearray(builder.build())
+        offset, size = self.block_of(bytes(data), nids[7])
+        data[offset : offset + size] = b"\xaa" * size
+        rows = self.rows(bytes(data))
+        state = rows[-1].details
+        self.assertEqual(len(self.of(rows, "email-message")), 39)
+        self.assertEqual((state["status"], state["item_error_count"]), ("normalized", 1))
+        self.assertEqual(state["damage_counts"], {"item-unreadable": 1})
+        self.assertIn(f"{TOP}/{INBOX}/0x{nids[7]:X}", state["damage_samples"][0]["where"])
+        self.assertIn("읽지 못한 항목 1", state["reason"])
+
+    def test_a_changed_byte_is_reported_and_the_item_kept(self) -> None:
+        builder, _inbox, nids = self.mailbox()
+        data = bytearray(builder.build())
+        offset, _size = self.block_of(bytes(data), nids[7])
+        position = data.find(encode("메일 7".encode("utf-16-le"), PERMUTE, 0), offset)
+        data[position] ^= 1
+        rows = self.rows(bytes(data))
+        self.assertEqual(len(self.of(rows, "email-message")), 40)
+        changed = [row for row in self.of(rows, "email-message") if "read_problems" in row]
+        self.assertEqual([row["node_id"] for row in changed], [f"0x{nids[7]:X}"])
+        self.assertIn("체크섬 불일치", changed[0]["read_problems"][0])
+        self.assertEqual(rows[-1].details["damage_counts"], {"block-crc": 1})
+
+    def test_items_of_a_damaged_folder_table_are_kept_and_not_called_orphans(self) -> None:
+        builder, inbox, _nids = self.mailbox()
+        builder.message(builder.folder("다른 폴더"), mail("숨은 메일"), listed=False)
+        data = bytearray(builder.build())
+        offset, size = self.block_of(bytes(data), inbox & ~0x1F | 0x0E)
+        data[offset : offset + size] = b"\0" * size
+        rows = self.rows(bytes(data))
+        messages = self.of(rows, "email-message")
+        self.assertEqual(len(messages), 41)
+        self.assertEqual([row["subject"] for row in messages if row["deleted_state"] == "orphan"], ["숨은 메일"])
+        self.assertEqual(sum(bool(row.get("folder_table_damaged")) for row in messages), 40)
+        self.assertEqual(messages[0]["folder"], f"{TOP}/{INBOX}")
+        state = rows[-1].details
+        self.assertEqual((state["orphan_item_count"], state["damage_counts"]), (1, {"folder-unreadable": 1}))
+
+    def test_a_damaged_index_page_loses_its_nodes_only(self) -> None:
+        for layout in (UNICODE, OST_4K):
+            builder, _inbox, _nids = self.mailbox(layout)
+            data = bytearray(builder.build())
+            ndb = NodeDatabase(io.BytesIO(bytes(data)), len(data), ProblemLog())
+            level, _keys, entries = ndb._page(*ndb._nbt, 0x81)
+            offset = entries[-1][2] if level else ndb._nbt[1]
+            data[offset : offset + layout.page] = b"\0" * layout.page
+            rows = self.rows(bytes(data))
+            state = rows[-1].details
+            with self.subTest(layout=layout.version):
+                if level:
+                    self.assertGreater(len(self.of(rows, "email-message")), 20)
+                    self.assertGreater(state["item_error_count"], 0)
+                self.assertGreaterEqual(state["damage_counts"]["page-unreadable"], 1)
+
+    def test_loops_end(self) -> None:
+        builder = PstBuilder(crypt=PLAIN)
+        top = builder.folder(TOP)
+        builder.folder("아래", top)
+        builder._children[top].append(top)
+        looped = builder.message(top, mail("고리", attachments=[attached("a.bin", b"x" * 20000)]))
+        builder.message(top, mail("정상"))
+        data = bytearray(builder.build())
+        ndb = NodeDatabase(io.BytesIO(bytes(data)), len(data), ProblemLog())
+        attachment = next(node for node in ndb.subnodes(ndb.node(looped).subnode_bid) if node.nid & 0x1F == 5)
+        array = next(node.data_bid for node in ndb.subnodes(attachment.subnode_bid))
+        offset = builder.block_offsets[array]
+        struct.pack_into("<Q", data, offset + 8, array)
+        rows = self.rows(bytes(data))
+        self.assertEqual([row["subject"] for row in self.of(rows, "email-message")], ["고리", "정상"])
+        broken = self.of(rows, "email-attachment")[0]
+        self.assertTrue(broken["read_error"])
+        self.assertEqual(broken["sha256"], "")
+        counts = rows[-1].details["damage_counts"]
+        self.assertEqual((counts["folder-unreadable"], counts["attachment-unreadable"]), (1, 1))
+
+    def test_a_file_that_is_no_pst_keeps_its_string_inventory(self) -> None:
+        self.write(b"!BDN" + b"\0" * 600 + b"Subject: remains\n")
+        provider = EmailArtifactsProvider()
+        rows = list(provider.collect(self.root))
+        self.assertEqual([row.artifact_type for row in rows], ["email-container-inventory", "email-mailbox"])
+        self.assertEqual(rows[0].details["status"], "blocked")
+        self.assertIn("PST/OST 서명이 없음", provider.collection_notes[0])
+
+    def test_a_cut_file_says_so(self) -> None:
+        builder, _inbox, _nids = self.mailbox()
+        data = builder.build()
+        rows = self.rows(data[: len(data) // 2])
+        state = rows[-1].details
+        self.assertEqual(state["message_count"], 0)
+        self.assertGreater(sum(state["damage_counts"].values()), 0)
+
+    def test_the_item_limit_is_disclosed(self) -> None:
+        builder, _inbox, _nids = self.mailbox()
+        limits = [mock.patch.object(module, "EXPORT_ITEM_LIMIT", 10) for module in (native, containers, inventory)]
+        with limits[0], limits[1], limits[2]:
+            rows = self.rows(builder.build())
+        self.assertEqual(len(self.of(rows, "email-message")), 10)
+        self.assertEqual(self.of(rows, "collection-error")[0]["rows_read"], 10)
+        self.assertTrue(rows[-1].details["export_truncated"])
+
+
+class IntegrationTests(PstCase):
+    def build(self) -> bytes:
+        builder = PstBuilder()
+        top = builder.folder(TOP)
+        inner = mail("안쪽 메일", "겨울바다", attachments=[attached("안쪽.docx", docx("가을하늘"))])
+        builder.message(
+            builder.folder("보낸 편지함", top),
+            mail(
+                "견적 송부",
+                "본문입니다",
+                recipients=[LEE],
+                attachments=[attached("계약.docx", docx("비밀유지 조항")), attached_mail("전달", inner), attached("a.png", b"\x89PNG")],
+            ),
+        )
+        self.contact = builder.message(
+            builder.folder("연락처", top), Item({(0x001A, STRING): "IPM.Contact", (0x3001, STRING): "이영희", (0x3A1C, STRING): "010-9999-0000"})
+        )
+        return builder.build()
+
+    def test_text_of_items_and_attachments_is_searchable(self) -> None:
+        self.write(self.build())
+        payload = run_docs_search(self.root, ["비밀유지", "가을하늘", "010-9999", "겨울바다"])
+        names = {row["path"].split("::")[1].rsplit("/", 1)[0]: row["matched_keywords"] for row in payload["results"]}
+        self.assertEqual(names, {f"{TOP}/보낸 편지함": ["비밀유지", "가을하늘", "겨울바다"], f"{TOP}/연락처": ["010-9999"]})
+        summary = payload["summary"]
+        self.assertEqual((summary["mailboxes"]["mailbox_count"], summary["mailboxes"]["item_count"]), (1, 2))
+        self.assertEqual((summary["attachments"]["count"], summary["attachments"]["indexed_count"]), (4, 3))
+        self.assertEqual(payload["candidates"][0]["modified_at"], "2026-01-05T00:30:00+00:00")
+
+    def test_an_unreadable_mailbox_is_still_a_document_and_a_warning(self) -> None:
+        self.write(b"!BDN" + b"\0" * 600 + b"leftover words")
+        payload = run_docs_search(self.root, ["leftover"])
+        self.assertEqual([Path(row["path"]).name for row in payload["results"]], ["a.pst"])
+        self.assertEqual(payload["summary"]["mailboxes"]["unreadable_count"], 1)
+
+    def test_run_shows_the_mail_everywhere_without_an_external_tool(self) -> None:
+        path = self.write(self.build())
+        output = self.root.parent / "out"
+        self.assertEqual(main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(output)]), 0)
+        rows = [json.loads(line) for line in (output / "artifacts" / "rapidtriage-artifacts-email.jsonl").read_text("utf-8").splitlines()]
+        self.assertEqual([row["artifact_type"] for row in rows].count("email-attachment"), 4)
+        timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
+        sent = [event for event in timeline["events"] if event["event_type"] == "artifact-email-message-sent"]
+        self.assertEqual([event["timestamp"] for event in sent], ["2026-01-05T00:30:00+00:00"])
+        self.assertTrue(sent[0]["path"].startswith(f"{path}::"))
+        report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        self.assertIn("Outlook 메일함(PST·OST, 내장 판독기로 색인): 1 (안의 메일·일정·연락처 2개를 문서 후보에 포함", report)
+
+    def test_file_routes_serve_a_mailbox_item(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from rapidtriage.api.app import create_app
+        from rapidtriage.core.jobs import RunJobStore
+
+        self.write(self.build())
+        run_dir = self.root.parent / "run"
+        run_dir.mkdir()
+        summary = run_dir / "rapidtriage-run-summary.json"
+        source = {"type": "folder", "source_path": str(self.root), "analysis_root": str(self.root)}
+        fields = {"profile_version": "rapidtriage-run-summary-v1", "mode": "fraud", "root": str(self.root), "output_dir": str(run_dir)}
+        summary.write_text(json.dumps({**fields, "source": source, "outputs": {"summary": str(summary)}}), encoding="utf-8")
+        store = RunJobStore()
+        run = store.import_completed_run(run_dir).run_id
+        client = TestClient(create_app(store, auth_token="t"), headers={"X-RapidTriage-Token": "t"})
+        rows = self.of(list(collect_outlook_container(self.root / "a.pst", environ={})), "email-message")
+        path = f"a.pst::{rows[0]['export_item']}"
+
+        def get(route: str, item: str = path, **params: object):
+            return client.get(f"/api/runs/{run}/{route}", params={"path": item, **params})
+
+        preview = get("source-preview").json()
+        self.assertEqual((preview["preview_type"], preview["email"]["messages"][0]["subject"]), ("email", "견적 송부"))
+        served = get("source-file")
+        self.assertEqual((served.status_code, served.headers["content-type"]), (200, "message/rfc822"))
+        package = get("source-email-attachment", message_index=1, attachment_index=1).json()
+        self.assertEqual(package["hashes"]["sha256"], rows[0]["attachments"][0]["sha256"])
+        self.assertTrue(get("source-search", keyword="본문입니다").json()["matches"])
+        self.assertEqual(get("source-preview", "a.pst::x/0x99").status_code, 422)
+
+    def test_the_console_opens_one_item_as_a_mail(self) -> None:
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app import mailbox_items
+        from rapidtriage.api.app.runops import build_source_preview
+
+        path = self.write(self.build())
+        message = self.of(list(collect_outlook_container(path, environ={})), "email-message")[0]
+        with mock.patch.object(mailbox_items, "SHOWN_ATTACHMENT_BYTES", 100):
+            held = mailbox_items.mailbox_item_file(path, message["export_item"])
+        payload = mailbox_items.describe_mailbox_item(build_source_preview("run-1", held), held)
+        self.assertEqual((payload["preview_type"], payload["container_path"]), ("email", str(path)))
+        shown = payload["email"]["messages"][0]
+        self.assertEqual((shown["subject"], shown["to"]), ("견적 송부", "이영희 <lee@example.test>"))
+        contract = message["attachments"][0]
+        self.assertEqual((shown["attachments"][0]["size"], shown["attachments"][0]["sha256"]), (contract["size"], contract["sha256"]))
+        self.assertFalse(shown["attachments"][0]["exportable"])
+        with self.assertRaises(HTTPException):
+            mailbox_items.refuse_omitted_attachment(held, 1)
+        mailbox_items.refuse_omitted_attachment(held, 3)
+        card = build_source_preview("run-1", mailbox_items.mailbox_item_file(path, f"x/0x{self.contact:X}"))
+        self.assertIn("010-9999-0000", card["email"]["messages"][0]["body_preview"])
+        with self.assertRaises(HTTPException):
+            mailbox_items.mailbox_item_file(path, "x/0x99")
+
+
+if __name__ == "__main__":
+    unittest.main()

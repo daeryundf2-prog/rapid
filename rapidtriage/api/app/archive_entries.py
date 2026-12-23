@@ -23,8 +23,11 @@ from ...core.archive_entry import (
 )
 from ...core.jobs import RunJobStore
 from ...core.memory_file import MemoryFile
+from ...core.pst.mailbox import split_item_path
+from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
+from .mailbox_items import mailbox_item_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
 _RANGE_PATTERN = re.compile(r"bytes=(\d*)-(\d*)")
@@ -38,11 +41,16 @@ def resolve_allowed_source_target(
     analysis_id: str | None = None,
     locator: str | None = None,
 ) -> SourceFile:
-    """A run source file, or one member of a ZIP that is itself a run source file.
+    """A run source file, one member of a ZIP or one item of an Outlook mailbox that is itself a run source file.
 
     The container goes through the same allowlist as every file route; the member is then
     looked up by its exact name inside it and refused (Korean reason) when a guard trips.
     """
+    if split_item_path(raw_path) is not None:
+        container, _separator, name = raw_path.partition(ARCHIVED_SOURCE_SEPARATOR)
+        return mailbox_item_file(
+            resolve_allowed_source_file(store, run_id, container, analysis_id=analysis_id, locator=locator), name
+        )
     archive_request = parse_source_preview_archive_request(raw_path)
     if archive_request is None:
         return resolve_allowed_source_file(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
