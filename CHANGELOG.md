@@ -4,6 +4,11 @@
 
 ### Added
 
+- `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
+  and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
+  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
+  found, 78 missing, 0 wrong. The mismatches and gaps are listed in
+  `docs/public-image-validation.md`, round three.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the

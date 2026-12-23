@@ -228,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     for item in per_file:
         for name, count in item["field_diff_counts"].items():
             field_totals[name] = field_totals.get(name, 0) + count
+    status_totals: dict[str, int] = {}
+    for item in per_file:
+        for name, count in item["missing_in_trusted_recovery_status"].items():
+            status_totals[name] = status_totals.get(name, 0) + count
     capped_files = [item["file"] for item in per_file if item["rapid_records"] >= 10000]
     report = {
         "schema_version": "evtx-reference-diff-v1",
@@ -262,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                 "are counted here, not hidden."
             ),
         },
+        "missing_in_trusted_status_counts": status_totals,
         "field_diff_sample_counts": field_totals,
         "field_diff_counts_note": (
             "Counts are aggregated over each file's first 100 mismatched "

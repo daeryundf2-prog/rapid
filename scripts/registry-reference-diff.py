@@ -156,10 +156,12 @@ def compare_hive(path: Path) -> dict[str, object]:
     value_name_consistent = 0  # rapid names ⊆ trusted (bounded scan may decode fewer)
     value_name_conflict = 0
     timestamp_match = 0
+    exact_match = 0
     diffs: list[dict[str, object]] = []
     for canon in common:
         rk = rapid_keys[canon]
         tk = trusted_keys[canon]
+        exact_match += rk["value_names"] == tk["value_names"] and rk["last_written_at"] == tk["last_written_at"]
         rapid_names = set(rk["value_names"])
         trusted_names = set(tk["value_names"])
         if rk["value_names"] == tk["value_names"]:
@@ -216,6 +218,7 @@ def compare_hive(path: Path) -> dict[str, object]:
         "rapid_only_keys_stale_or_orphaned": rapid_only_stale[:50],
         "rapid_only_stale_count": len(rapid_only_stale),
         "trusted_only_keys_count": len(set(trusted_keys) - set(rapid_keys)),
+        "common_key_exact_match": exact_match,
         "common_key_value_name_exact_match": value_name_match,
         "common_key_value_name_consistent": value_name_consistent,
         "common_key_value_name_conflicts": value_name_conflict,

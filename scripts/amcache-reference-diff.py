@@ -154,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         "trusted_schema_rows": trusted["schema_rows"],
         "trusted_unique_paths": len(trusted_paths),
         "rapid_path_candidates": len(rapid_paths),
+        "common_paths": len(common_paths),
         "rapid_entry_records": rapid["entry_records"],
         "rapid_schema_rows": rapid["schema_rows"],
         "path_recall": round(len(common_paths) / len(trusted_paths), 6) if trusted_paths else None,
