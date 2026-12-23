@@ -4,6 +4,12 @@
 
 ### Added
 
+- `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
+  and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
+  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
+  found, 78 missing, 0 wrong, measured before the mailbox, `Windows.edb` mail, Google Drive log
+  and ShimCache readers of this release. The mismatches and gaps are listed in
+  `docs/public-image-validation.md`, round three.
 - Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
   of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
   occurrences), contacts and distribution lists appear as rows, every item and its attached

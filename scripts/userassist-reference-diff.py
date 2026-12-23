@@ -113,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     common = set(rapid_rows) & set(trusted_rows)
 
     field_mismatches: list[dict[str, object]] = []
+    field_mismatch_counts: dict[str, int] = {}
+    mismatched = 0
     for key in sorted(common):
         rapid_row = rapid_rows[key]
         trusted_row = trusted_rows[key]
@@ -121,11 +123,14 @@ def main(argv: list[str] | None = None) -> int:
             for field in ("ts", "run_counter", "focus_count", "focus_ms", "session_id")
             if rapid_row.get(field) != trusted_row.get(field)
         }
-        if diffs and len(field_mismatches) < 25:
+        if not diffs:
+            continue
+        mismatched += 1
+        for field in diffs:
+            field_mismatch_counts[field] = field_mismatch_counts.get(field, 0) + 1
+        if len(field_mismatches) < 25:
             field_mismatches.append({"name": key, "fields": diffs})
-    matched = len(common) - len(field_mismatches) - sum(
-        1 for m in field_mismatches if not m["fields"]
-    )
+    matched = len(common) - mismatched
 
     report = {
         "schema_version": "userassist-reference-diff-v1",
@@ -147,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         "field_matched_rows": matched,
         "names_only_in_rapid_sample": sorted(set(rapid_rows) - set(trusted_rows))[:25],
         "names_only_in_trusted_sample": sorted(set(trusted_rows) - set(rapid_rows))[:25],
-        "field_mismatch_sample": field_mismatches[:25],
+        "field_mismatch_counts": field_mismatch_counts,
+        "field_mismatch_sample": field_mismatches,
         "timestamp_normalization": "utc millisecond truncation",
         "errors": errors,
     }
