@@ -37,7 +37,7 @@ ARTIFACT_RECORD_FIELDS_SOURCE = "details"
 # hashed the row position), and without decoder-engine provenance keys (v3;
 # v2 hashed them). See docs/rapidtriage-output-schemas.md.
 ARTIFACT_ID_SCHEME = "content-sha256-v4"
-"""v4 leaves out the times of :data:`COPY_HOST_TIME_KEYS` too; v3 hashed them."""
+"""v4 leaves out what only identifies the extracted copy (:func:`without_copy_host_times`); v3 hashed it."""
 ARTIFACT_ID_SCHEME_V3 = "content-sha256-v3"
 ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
 ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME)
@@ -70,21 +70,46 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
 )
 
 
-# WHY: an extracted evidence file keeps its modification time only. The run that extracts it creates the copy, and
-# reading it moves its access time, so two runs of one image never agree on these.
+# WHY: an extracted evidence file keeps its modification time only. The run that extracts it creates the copy (a new
+# file number, creation time and folder time), and reading it moves its access time, so two runs of one image never
+# agree on these.
 COPY_HOST_TIME_KEYS: Mapping[str, frozenset[str]] = {
     "webshell_timeline_correlation": frozenset({"source_accessed_at", "source_metadata_changed_at"}),
 }
 """Per block of a row's ``details``: the members that hold the access or creation time of the file that was read."""
+COPY_HOST_DETAIL_KEYS = frozenset({"profile_modified_at"})
+"""Members of ``details`` itself: the time of a user profile folder, which no extraction sets."""
+COPY_HOST_FILE_KEYS = frozenset({"st_dev", "st_ino", "st_ctime_ns"})
+BROWSER_ROW_BLOCKS = ("history", "downloads")
+"""Lists in a browser summary's ``details`` whose rows name the database files they were read from (``sqlite_snapshot``)."""
 
 
 def without_copy_host_times(details: dict[str, object]) -> dict[str, object]:
-    """``details`` without the times of :data:`COPY_HOST_TIME_KEYS`; the same object when it has none."""
+    """``details`` without what only identifies the copy that was read; the same object when it has none."""
+    if not COPY_HOST_DETAIL_KEYS.isdisjoint(details):
+        details = {key: value for key, value in details.items() if key not in COPY_HOST_DETAIL_KEYS}
     for block_name, names in COPY_HOST_TIME_KEYS.items():
         block = details.get(block_name)
         if isinstance(block, Mapping):
-            details = {**details, block_name: {key: value for key, value in block.items() if key not in names}}
+            details = {**details, block_name: _without(block, names)}
+    for block_name in BROWSER_ROW_BLOCKS:
+        rows = details.get(block_name)
+        if isinstance(rows, list) and any(isinstance(row, Mapping) and "sqlite_snapshot" in row for row in rows):
+            details = {**details, block_name: [_without_copied_files(row) for row in rows]}
     return details
+
+
+def _without(members: Mapping[str, object], names: frozenset[str]) -> dict[str, object]:
+    return {key: value for key, value in members.items() if key not in names}
+
+
+def _without_copied_files(row: object) -> object:
+    snapshot = row.get("sqlite_snapshot") if isinstance(row, Mapping) else None
+    files = snapshot.get("files") if isinstance(snapshot, Mapping) else None
+    if not isinstance(files, list):
+        return row
+    kept = [_without(item, COPY_HOST_FILE_KEYS) if isinstance(item, Mapping) else item for item in files]
+    return {**row, "sqlite_snapshot": {**snapshot, "files": kept}}
 
 
 def evidence_details(row: Mapping[str, object]) -> object:

@@ -154,6 +154,39 @@ class CopyTimeTests(unittest.TestCase):
                 earlier.comparison_digest(earlier.normalized(old)), replay.comparison_digest(replay.normalized(new))
             )
 
+    def browser_row(self, copy: int) -> dict[str, object]:
+        files = [{"path": "C:/e/History", "exists": True, "sha256": "ab" * 32, "st_size": 9, "st_mtime_ns": 5,
+                  "st_dev": copy, "st_ino": copy, "st_ctime_ns": copy}]
+        rows = [{"url": "https://example.com/", "sqlite_snapshot": {"profile_version": "v1", "files": files}}]
+        return {"artifact_type": "browser-history-downloads", "path": "C:/e/History", "details": {"history": rows, "downloads": rows}}
+
+    def account_row(self, stamp: str) -> dict[str, object]:
+        return {
+            "artifact_type": "windows-user-profile", "path": "C:/e/Users/kim",
+            "details": {"user_name": "kim", "profile_modified_at": stamp},
+        }
+
+    def test_browser_and_account_rows_are_the_same_in_the_next_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run = _Rows(Path(temp), temp, "C:/e")
+            for old, new in ((self.browser_row(1), self.browser_row(2)), (self.account_row("2026-12-01"), self.account_row("2026-12-02"))):
+                with self.subTest(artifact_type=old["artifact_type"]):
+                    self.assertEqual(self.artifact_id(old), self.artifact_id(new))
+                    self.assertEqual(run.identity(old), run.identity(new, like=old))
+        changed = self.browser_row(1)
+        changed["details"]["history"][0]["sqlite_snapshot"]["files"][0]["sha256"] = "cd" * 32  # type: ignore[index]
+        self.assertNotEqual(self.artifact_id(changed), self.artifact_id(self.browser_row(1)))
+
+    def test_a_profile_folder_time_is_shown_only_when_the_evidence_has_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "Users" / "kim").mkdir(parents=True)
+            for input_kind, shown in (("e01-derived", False), ("folder", True), ("mounted-image", True)):
+                with self.subTest(input_kind=input_kind):
+                    payload = run_artifact_collection(InputRoot(str(root), root, input_kind), kind="windows-os-account", use_cache=False)
+                    (details,) = [row["details"] for row in payload["artifacts"] if row["artifact_type"] == "windows-user-profile"]
+                    self.assertEqual("profile_modified_at" in details, shown)
+
     def test_only_files_extracted_from_an_image_lose_the_times_of_the_copy(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "evidence"
