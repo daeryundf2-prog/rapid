@@ -25,3 +25,4 @@ rapidtriage/web/static/v2/** linguist-generated=true
 frontend/src/features/flags/families.fallback.json linguist-generated=true
 tests/fixtures/api_openapi_snapshot.json linguist-generated=true
 rapidtriage/web/static/manual-ko.html linguist-generated=true
+rapidtriage/core/report_fonts/*.ttf linguist-generated=true

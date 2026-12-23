@@ -1,0 +1,66 @@
+"""How a report writes a time: Korean standard time first, UTC beside it, a wall clock as it was recorded."""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+from .filetime import LOCAL_TIMEZONE_LABELS, parse_iso_utc
+from .report_markdown import LINE_BREAK, markdown_text
+
+KST = dt.timezone(dt.timedelta(hours=9))
+UNKNOWN_TIME = "시각 기록 없음"
+_WALL_CLOCK_NOTE = "증거에 적힌 현지 시각, 시간대 미확정"
+_OFFSET = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2}(?::?\d{2})?)$")
+_CLOCK = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+
+
+def instant(value: object, zone: object = None) -> dt.datetime | None:
+    """``value`` as an instant; ``None`` when its offset is unknown or it is no time."""
+    text = str(value or "").strip()
+    if zone in LOCAL_TIMEZONE_LABELS or not _CLOCK.match(text):
+        return None
+    if not _OFFSET.search(text) and str(zone or "").upper() != "UTC":
+        return None
+    return parse_iso_utc(text)
+
+
+def time_lines(value: object, zone: object = None) -> list[str]:
+    """``2020-11-16 20:33:50 (KST, UTC+09:00)`` and its UTC line, or one line of a time without a known offset."""
+    text = str(value or "").strip()
+    if not text:
+        return []
+    moment = instant(text, zone)
+    if moment is None:
+        return [f"{text.replace('T', ' ')} ({_WALL_CLOCK_NOTE})" if _CLOCK.match(text) else text]
+    try:
+        local = moment.astimezone(KST)
+    except OverflowError:
+        return [text]
+    return [f"{local:%Y-%m-%d %H:%M:%S} (KST, UTC+09:00)", f"{moment:%Y-%m-%d %H:%M:%S} (UTC)"]
+
+
+def time_cell(value: object, zone: object = None) -> str:
+    """:func:`time_lines` as one encoded table cell."""
+    return LINE_BREAK.join(markdown_text(line) for line in time_lines(value, zone))
+
+
+def short_time(value: object, zone: object = None) -> str:
+    """One line for a list: Korean standard time without the zone, which the column header names."""
+    moment = instant(value, zone)
+    if moment is None:
+        lines = time_lines(value, zone)
+        return f"{str(value).strip().replace('T', ' ')} (시간대 미확정)" if lines and _CLOCK.match(str(value)) else (lines or ["-"])[0]
+    try:
+        return f"{moment.astimezone(KST):%Y-%m-%d %H:%M:%S}"
+    except OverflowError:
+        return str(value)
+
+
+def korean_date(value: object) -> str:
+    """``2026년 12월 23일`` in Korean standard time; empty when ``value`` is no instant."""
+    moment = instant(value)
+    if moment is None:
+        return ""
+    local = moment.astimezone(KST)
+    return f"{local.year}년 {local.month}월 {local.day}일"

@@ -10,6 +10,7 @@ differently in every format. Values are therefore encoded, never pasted:
   value starts or ends with a backtick or a space), so its content is literal.
 * :func:`markdown_text` backslash-escapes the inline markup characters of
   plain text (CommonMark backslash escapes).
+* :func:`markdown_lines` keeps the line breaks of a note inside one table cell (``<br>``).
 
 :func:`inline_segments` is the matching reader the exporters use. Tables are written with
 :func:`markdown_table` and read back by :func:`markdown_blocks`, so every export lays out the
@@ -46,7 +47,7 @@ def markdown_text(value: object) -> str:
     text = str(value)
     out: list[str] = []
     for index, char in enumerate(text):
-        if char in "`*":
+        if char in "`*" or (char == "<" and text[index : index + 3].lower() == "<br"):
             out.append("\\" + char)
         elif char == "\\" and (index + 1 == len(text) or text[index + 1] in ASCII_PUNCTUATION):
             out.append("\\\\")
@@ -55,8 +56,16 @@ def markdown_text(value: object) -> str:
     return "".join(out)
 
 
+LINE_BREAK = "<br>"
+
+
+def markdown_lines(value: object) -> str:
+    """The lines of ``value`` as one inline text; an empty line at either end is dropped."""
+    return LINE_BREAK.join(markdown_text(line) for line in str(value).strip().splitlines())
+
+
 def inline_segments(value: str) -> list[tuple[str, str]]:
-    """``(kind, text)`` runs of one markdown line: ``text``, ``code`` or ``strong``.
+    """``(kind, text)`` runs of one markdown line: ``text``, ``code``, ``strong`` or ``break``.
 
     Code spans follow CommonMark (a fence closes only on a run of the same
     length; one surrounding space is stripped when both are present), backslash
@@ -93,6 +102,11 @@ def inline_segments(value: str) -> list[tuple[str, str]]:
             flush()
             segments.append(("code", content))
             index = close + (run_end - index)
+            continue
+        if value.startswith(LINE_BREAK, index):
+            flush()
+            segments.append(("break", "\n"))
+            index += len(LINE_BREAK)
             continue
         if value.startswith("**", index):
             close = find_strong_close(value, index + 2)
