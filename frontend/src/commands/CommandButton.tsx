@@ -53,7 +53,7 @@ const SELF_REPORTED_COMMANDS = new Set([
   "case.sample",
   "derived.copy-citation",
   "derived.rebuild",
-  "export.case-report",
+  "export.artifact-export",
   "export.reviewer-bundle",
   "export.submission-manifest",
   "export.validation-package",

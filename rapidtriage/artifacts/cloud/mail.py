@@ -5,39 +5,28 @@ from __future__ import annotations
 import email
 import re
 from collections.abc import Mapping
-from email import policy
 
+from ...core.mail_decoding import MAIL_POLICY, part_content
 from .._shared import mapping_field, optional_text, sha256_text
 from .classification import service_from_path
-from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import first_value, normalize_timestamp
 
 
-def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
-    rows: list[Mapping[str, object]] = []
-    chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
-    for chunk in chunks[:CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT]:
-        if chunk.startswith(b"From "):
-            chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
-        if not chunk.strip():
-            continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
-        rows.append(
-            {
-                "subject": optional_text(message.get("subject", "")),
-                "from": optional_text(message.get("from", "")),
-                "to": optional_text(message.get("to", "")),
-                "date": optional_text(message.get("date", "")),
-                "messageId": optional_text(message.get("message-id", "")),
-                "inReplyTo": optional_text(message.get("in-reply-to", "")),
-                "references": optional_text(message.get("references", "")),
-                "gmailThreadProfile": gmail_thread_profile(message),
-                "body": extract_email_text_body(message),
-                "attachmentCount": count_email_attachments(message),
-            }
-        )
-    return rows
+def mbox_message_row(raw: bytes) -> dict[str, object]:
+    message = email.message_from_bytes(raw, policy=MAIL_POLICY)
+    return {
+        "subject": optional_text(message.get("subject", "")),
+        "from": optional_text(message.get("from", "")),
+        "to": optional_text(message.get("to", "")),
+        "date": optional_text(message.get("date", "")),
+        "messageId": optional_text(message.get("message-id", "")),
+        "inReplyTo": optional_text(message.get("in-reply-to", "")),
+        "references": optional_text(message.get("references", "")),
+        "gmailThreadProfile": gmail_thread_profile(message),
+        "body": extract_email_text_body(message),
+        "attachmentCount": count_email_attachments(message),
+    }
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
@@ -49,13 +38,13 @@ def extract_email_text_body(message: email.message.Message) -> str:
             if part.get_content_type() != "text/plain":
                 continue
             try:
-                return optional_text(part.get_content())
+                return optional_text(part_content(part))
             except (LookupError, UnicodeDecodeError, AttributeError):
                 payload = part.get_payload(decode=True)
                 return decode_email_payload(payload)
         return ""
     try:
-        return optional_text(message.get_content())
+        return optional_text(part_content(message))
     except (LookupError, UnicodeDecodeError, AttributeError):
         payload = message.get_payload(decode=True)
         return decode_email_payload(payload)

@@ -23,14 +23,6 @@ class CloudSyncParseError(ValueError):
 # --- small readers -----------------------------------------------------------------
 
 
-def read_head(path: Path, size: int = 16) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(size)
-    except OSError:
-        return b""
-
-
 def file_size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -39,7 +31,13 @@ def file_size(path: Path) -> int:
 
 
 def is_sqlite(path: Path) -> bool:
-    return read_head(path) == SQLITE_MAGIC
+    """Whether ``path`` starts like SQLite. A file that cannot be read counts as one: opening it then reports why,
+    where "not SQLite" would list it as an encrypted or old binary store."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC
+    except OSError:
+        return True
 
 
 def decode_text(data: bytes) -> str:

@@ -133,7 +133,7 @@ class CarvingRecoveryTests(unittest.TestCase):
             recovery = entry["recovery"]
             self.assertEqual(recovery["candidate_kind"], "carved")
             self.assertEqual(recovery["confidence"], "high")
-            self.assertEqual(recovery["validation_status"], "validated")
+            self.assertEqual(recovery["validation_status"], "partial")
             self.assertEqual(recovery["boundary_method"], "signature-footer")
             self.assertEqual(recovery["signature_type"], "pdf")
             self.assertEqual(recovery["source_offset"], entry["offset"])

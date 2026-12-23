@@ -47,6 +47,7 @@ from .search import (
     normalize_document_extraction_error,
 )
 from .search_budget import SearchBudget, SourceScan
+from .sqlite_files import sqlite_file_uri
 from .textnorm import normalize_nfc, normalize_search_text
 
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
@@ -486,7 +487,7 @@ def fts_unified_matches(
     document_errors: list[dict[str, object]] = []
     ocr_errors: list[dict[str, str]] = []
     try:
-        connection = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(db_path), uri=True)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB unavailable: {exc}") from exc
     connection.row_factory = sqlite3.Row

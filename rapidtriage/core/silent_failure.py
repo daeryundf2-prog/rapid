@@ -19,42 +19,42 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ArtifactTargetRule(
         "eventlog",
         ("*.evtx", "*.evt", "*winevt/logs/*"),
-        "Windows event logs were present but no eventlog artifacts were emitted.",
+        "이벤트 로그 파일이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-prefetch",
         ("*.pf", "*windows/prefetch/*"),
-        "Prefetch files were present but no prefetch artifacts were emitted.",
+        "Prefetch 파일이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-filesystem",
         ("$mft", "$usnjrnl", "$j", "*.mft", "*$extend/$usnjrnl*"),
-        "NTFS filesystem artifacts were present but no filesystem artifacts were emitted.",
+        "NTFS 파일시스템 기록이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-execution",
         ("amcache.hve", "ntuser.dat", "usrclass.dat", "system", "software", "sam", "*.reg"),
-        "Execution/registry source files were present but no execution artifacts were emitted.",
+        "실행 흔적이 남는 레지스트리 파일이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-os-account",
         ("sam", "security", "system", "software", "*.reg"),
-        "Account/OS hive sources were present but no account artifacts were emitted.",
+        "계정 정보가 있는 레지스트리 하이브가 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-search-index",
         ("windows.edb", "srudb.dat", "*.edb"),
-        "Windows Search/SRUM database files were present but no search-index artifacts were emitted.",
+        "Windows 검색 색인이나 SRUM DB가 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "browser",
         ("history", "places.sqlite", "cookies", "web data", "login data", "session storage", "local storage"),
-        "Browser profile stores were present but no browser artifacts were emitted.",
+        "브라우저 저장소가 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "recent-files",
         ("*.lnk", "*.automaticdestinations-ms", "*.customdestinations-ms"),
-        "Recent-file sources were present but no recent-file artifacts were emitted.",
+        "최근 파일 흔적이 있는데 읽은 기록이 없습니다.",
     ),
 )
 
@@ -163,19 +163,19 @@ def build_core_stage_checks(
             "files-scanned",
             "failed" if scanned_count == 0 else "pass",
             f"scanned_file_count={scanned_count}",
-            "No files were scanned; the evidence root, mount, or input adapter may be wrong.",
+            "스캔한 파일이 없습니다. 증거 경로나 마운트가 잘못됐을 수 있습니다.",
         ),
         make_check(
             "documents-indexed",
             "notice" if scanned_count and doc_candidate_count == 0 else "pass",
             f"document_candidate_count={doc_candidate_count}, scanned_file_count={scanned_count}",
-            "No supported documents were indexed; confirm document extensions and extraction dependencies.",
+            "색인한 문서가 없습니다. 문서 형식과 필요한 도구를 확인하세요.",
         ),
         make_check(
             "keyword-search-yield",
             "notice" if doc_candidate_count and doc_match_count == 0 else "pass",
             f"document_match_count={doc_match_count}, document_candidate_count={doc_candidate_count}",
-            "Documents were indexed but configured keywords produced no hits.",
+            "문서를 색인했지만 설정한 키워드가 나오지 않았습니다.",
         ),
     ]
     if file_candidate_count or doc_match_count:
@@ -184,7 +184,7 @@ def build_core_stage_checks(
                 "timeline-yield",
                 "warning" if timeline_count == 0 else "pass",
                 f"timeline_event_count={timeline_count}, file_candidate_count={file_candidate_count}, document_match_count={doc_match_count}",
-                "Candidate evidence exists but no timeline events were produced.",
+                "후보 파일이나 문서가 있는데 타임라인 이벤트가 없습니다.",
             )
         )
     return checks
@@ -225,7 +225,7 @@ def build_parser_error_checks(
                     f"parser-errors-{kind}",
                     "failed",
                     f"parser_error_count={error_count}",
-                    f"{kind} parser reported isolated errors; review parser_errors before reporting.",
+                    f"{kind}: 파서 오류가 있습니다. 보고하기 전에 오류 내용을 확인하세요.",
                 )
             )
     return checks
@@ -250,7 +250,7 @@ def build_extract_gap_checks(
                     f"{name}-yield",
                     "warning",
                     f"selected_count={selected}, extracted_count={extracted}, skipped_count={skipped}",
-                    f"{name} selected evidence but extracted nothing; review skip reasons before reporting.",
+                    f"{name}: 선택한 항목을 하나도 추출하지 못했습니다. 보고하기 전에 건너뛴 사유를 확인하세요.",
                 )
             )
     return checks
@@ -268,11 +268,11 @@ def make_check(check_id: str, level: str, detail: str, message: str) -> dict[str
 
 def build_operator_guidance(risk_checks: Sequence[Mapping[str, object]]) -> list[str]:
     if not risk_checks:
-        return ["No high-risk silent-failure pattern was detected for this run."]
+        return ["누락이 의심되는 항목이 없습니다."]
     return [
-        "Do not treat this run as complete until warning/failed checks are reviewed.",
-        "Compare high-value parsers against trusted tools before report-grade conclusions.",
-        "If target files exist but artifact count is zero, inspect parser_errors, source paths, and mounted-image completeness.",
+        "경고와 실패 항목을 확인하기 전에는 처리가 끝났다고 보지 마세요.",
+        "중요한 결과는 다른 도구와 비교한 뒤 결론을 내세요.",
+        "원본 파일이 있는데 건수가 0이면 파서 오류, 원본 경로, 마운트 상태를 확인하세요.",
     ]
 
 

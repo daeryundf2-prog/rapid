@@ -191,9 +191,8 @@ class RapidTriageTimelineTests(unittest.TestCase):
                 ],
             }
         )
-        self.assertIn("Caveat: validation required", report)
-        self.assertIn("reportability=bounded-usn-timeline-review-candidate", report)
-        self.assertIn("usn-trusted-timeline-diff-required", report)
+        self.assertIn("주의: 보고 전에 원본이나 다른 도구와 대조해야 함", report)
+        self.assertNotIn("usn-trusted-timeline-diff-required", report)
 
     def test_usn_state_replay_transitions_become_validation_gated_timeline_events(self) -> None:
         payload = {
@@ -251,8 +250,7 @@ class RapidTriageTimelineTests(unittest.TestCase):
             }
         )
         self.assertIn("USN state delete", report)
-        self.assertIn("Caveat: validation required", report)
-        self.assertIn("bounded-usn-state-replay-transition", report)
+        self.assertIn("주의: 보고 전에 원본이나 다른 도구와 대조해야 함", report)
 
     def _event_timestamp(self, event: dict[str, Any]) -> datetime:
         raw = self._event_field(event, TIMESTAMP_KEYS, label="timestamp")

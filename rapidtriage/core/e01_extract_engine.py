@@ -62,7 +62,7 @@ E01_EXTRACT_READER_ENV = "RAPIDTRIAGE_E01_EXTRACT_READER"
 E01_EXTRACT_ENGINES = ENGINE_CHOICES
 E01_EXTRACT_NATIVE_MODULE = "rapid_extract_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-extract/src/lib.rs.
-E01_EXTRACT_NATIVE_ABI_VERSION = 6
+E01_EXTRACT_NATIVE_ABI_VERSION = 7
 # engines/rust/crates/rapid-extract version this package was checked against
 # (tests/test_e01_extract_rust_parity.py). A build reporting another version is stale and refused:
 # bump the crate version and this constant together.
@@ -306,7 +306,8 @@ def run_rust_extraction(
     """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
     (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
     ``collisions`` untouched) when the extension fails on this image. Without a
-    ``reference_engine`` to redo the image that failure is an ``E01ExtractEngineError``."""
+    ``reference_engine`` to redo the image that failure is an ``E01ExtractEngineError``, and a read refused
+    for its size (corrupt metadata) costs its record only (``stats["refused_reads"]``)."""
     module, _problem = load_extract_extension()
     if module is None:
         return False
@@ -340,6 +341,7 @@ def run_rust_extraction(
             min_free_bytes=int(min_free_bytes),
             free_space=free_space_probe,
             skip_extensions=sorted(skip_extensions),
+            count_refused_reads=not reference_engine,
         )
     except BaseException as exc:  # the Rust engine reports every failure as one exception
         if not is_engine_failure(exc):

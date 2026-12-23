@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import DatabaseCopy
 from ..common import isoformat_from_webkit_micros, open_sqlite_snapshot
 from .row_records import BrowserRowContext, browser_row_record
 from .urls import extract_query_hint, normalize_host, safe_parse_url
@@ -92,11 +93,11 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
 
 
 def extract_chromium_history_and_downloads(
-    history_db: Path, *, errors: list[dict[str, object]] | None = None
+    history_db: Path, *, errors: list[dict[str, object]] | None = None, database_copy: DatabaseCopy | None = None
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(history_db, provenance=provenance) as connection:
+        with open_sqlite_snapshot(history_db, provenance=provenance, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "urls"):
                 return [], []
 

@@ -34,7 +34,7 @@ _RUN = "/api/runs/{run_id}"
 _RUN_READ = frozenset(_RUN + suffix for suffix in (
     "", "/summary", "/capabilities", "/tree", "/dashboard", "/briefing",
     "/case", "/files", "/docs", "/timeline", "/timeline-histogram", "/artifacts",
-    "/artifact-family-counts", "/columnar-artifacts", "/indicators",
+    "/columnar-artifacts", "/indicators",
     "/source-preview", "/source-thumbnail", "/source-text", "/source-archive-entries",
     "/source-sqlite-table", "/source-sqlite-wal-preview", "/source-metadata",
     "/processing-snapshot", "/problems", "/report", "/export-context",

@@ -27,7 +27,9 @@ from ..core.cross_case import (
 from ..core.docs import write_result
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
 from ..core.report_number_check import check_report_numbers
+from ..core.report_run_record import load_run_records
 from ..core.run import RunModeError
+from ..core.run_summary_file import RUN_SUMMARY_NAME
 from ..core.sample_case import SampleCaseError, create_sample_case, run_sample_workflow
 from .helpers import (
     build_source_read_review_note,
@@ -531,19 +533,22 @@ def handle_sample(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         if args.json:
             print_json(payload)
         else:
-            print(f"Created sample evidence: {payload['evidence_root']}")
-            print(f"Saved expected output guide: {payload['expected']}")
+            print(f"예제 증거 폴더: {payload['evidence_root']}")
+            print(f"예상 결과 안내: {payload['expected']}")
             if payload.get("run"):
                 run_payload = payload["run"]
-                print(f"Saved sample run summary JSON: {run_payload['summary']}")
-                print(f"Saved sample run report: {run_payload['report']}")
-                print(f"Saved training lab manifest: {run_payload['training_lab_manifest']}")
+                print(f"예제 실행 요약(JSON): {run_payload['summary']}")
+                print(f"예제 실행 보고서: {run_payload['report']}")
+                print(f"실습 목록: {run_payload['training_lab_manifest']}")
         return 0
 
 
 
 def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        beside = resolved_path(args.case_json).with_name(RUN_SUMMARY_NAME)
+        summary_path = resolved_path(args.run_summary) if args.run_summary else beside if beside.is_file() else None
         try:
+            run_summary, run_audit = load_run_records(summary_path) if summary_path else (None, None)
             payload = build_submission_bundle(
                 case_json=resolved_path(args.case_json),
                 output_dir=resolved_path(args.output_dir),
@@ -551,16 +556,26 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 include_all=args.include_all,
                 max_items=args.max_items,
                 title=args.title,
+                run_summary=run_summary,
+                run_audit=run_audit,
             )
         except (BundleError, CaseBookmarkError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
             print_json(payload)
         else:
-            print(f"Saved bundle manifest: {payload['outputs']['manifest']}")
-            print(f"Saved bundle archive: {payload['outputs']['archive']}")
-            print(f"Archive SHA256: {payload['archive_hashes']['sha256']}")
+            print(f"제출 해시 목록: {payload['outputs']['manifest']}")
+            print(f"번들 ZIP: {payload['outputs']['archive']}")
+            print(f"번들 ZIP SHA-256: {payload['archive_hashes']['sha256']}")
+            if summary_path is None:
+                print(
+                    f"실행 요약({RUN_SUMMARY_NAME})을 찾지 못해 보고서의 도구 버전·원본 해시·처리 한계를 '알 수 없음'으로 적었습니다. "
+                    "--run-summary로 지정하고 다시 만드십시오."
+                )
         return 0
+
+
+REPORT_NUMBER_VERDICTS = {"passed": "기록과 일치", "failed": "기록과 다름", "incomplete": "일부 확인 못 함"}
 
 
 def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -579,13 +594,22 @@ def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentPar
             print_json(result)
         else:
             bound = result["bound"]
-            print(f"verdict: {result['verdict']} ({len(bound)} bound lines, records: {', '.join(result['records']) or 'none'})")
-            for line in [*result["mismatches"], *result["problems"]]:
-                print(f"  ! {line}")
+            print(
+                f"결과: {REPORT_NUMBER_VERDICTS[result['verdict']]} (기록과 대조한 줄 {len(bound)}개, "
+                f"사용한 기록: {', '.join(result['records']) or '없음'})"
+            )
+            for item in bound:
+                if item["status"] == "mismatch":
+                    print(
+                        f"  ! {item['line']}행 {item['label']}: 보고서 {item['reported']}, "
+                        f"기록 {item['expected']} ({item['record']})"
+                    )
+                elif item["status"] == "no-record":
+                    print(f"  ! {item['line']}행 {item['label']}: 대조할 기록({item['record']})을 지정하지 않음")
             typed = [item for item in result["free"] if item["status"] == "typed"]
-            print(f"typed numbers no record carries: {len(typed)} (check each by hand)")
+            print(f"어느 기록에도 없는 숫자: {len(typed)}개 (하나씩 직접 확인해야 함)")
             for item in typed:
-                print(f"  line {item['line']}: {item['number']}  | {item['text']}")
+                print(f"  {item['line']}행: {item['number']}  | {item['text']}")
         return 1 if result["verdict"] == "failed" else 0
 
 

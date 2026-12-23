@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
-import lzma
-import struct
-import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..doc_text import DocumentText
@@ -26,7 +21,8 @@ from ..provider_progress import (
 )
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .extraction import extract_document_text
+from .archive_members import ArchiveScan, ZipDocuments
+from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
     MAX_PDF_STREAM_DECOMPRESSED_BYTES,
@@ -48,7 +44,25 @@ CANCELLED_TEXT_REASON = "실행 중 취소: 본문을 추출하지 않음"
 
 
 def scan_document_candidates(
-    root: InputRoot | Path, limit: int = 0, *, on_progress: DocsProgress | None = None
+    root: InputRoot | Path,
+    limit: int = 0,
+    *,
+    on_progress: DocsProgress | None = None,
+    archives: ZipDocuments | None = None,
+    archive_scan: ArchiveScan | None = None,
+) -> list[DocumentCandidate]:
+    """Every document below ``root``, and every document inside its ZIP files (``archive.zip::member``)."""
+    archives = archives if archives is not None else ZipDocuments()
+    with archives:
+        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan())
+
+
+def _scan_candidates(
+    root: InputRoot | Path,
+    limit: int,
+    on_progress: DocsProgress | None,
+    archives: ZipDocuments,
+    archive_scan: ArchiveScan,
 ) -> list[DocumentCandidate]:
     input_root = resolve_input_root(root)
     origin = file_time_origin_for_input_kind(input_root.kind)
@@ -66,7 +80,7 @@ def scan_document_candidates(
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
             suffix = path.suffix.lower()
-            if suffix not in SUPPORTED_DOC_EXTS:
+            if suffix not in SUPPORTED_DOC_EXTS and suffix != ".zip":
                 continue
             change_reason = ""
             try:
@@ -88,6 +102,12 @@ def scan_document_candidates(
                 stat = record.info
                 change_reason = str(exc)
             except OSError:
+                continue
+            if suffix == ".zip":
+                for candidate in archive_scan.candidates(path, archives):
+                    candidates.append(candidate)
+                    if limit and len(candidates) >= limit:
+                        return candidates
                 continue
             candidates.append(
                 DocumentCandidate(
@@ -126,25 +146,22 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
     return ""
 
 
-def _extract_candidate_text(candidate: DocumentCandidate) -> tuple[DocumentText, str, dict[str, object] | None]:
+def _extract_candidate_text(
+    candidate: DocumentCandidate, archives: ZipDocuments
+) -> tuple[DocumentText, str, dict[str, object] | None]:
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
         path = Path(candidate.path)
         if candidate.text_status == "error":
             raise collection_index.ChangedDuringCollectionError(path)
-        return extract_document_text(path, candidate.kind), "", None
+        return extract_document_text(path, candidate.kind, archives=archives), "", None
     except TextExtractionTooLarge as exc:
         return (
             DocumentText("", status="too-large", reason=f"{exc}"),
             f"{type(exc).__name__}: {exc}",
             document_extraction_error(candidate, "input-too-large", exc, recoverable=True),
         )
-    except (
-        OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
-        # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
-        # compression and encrypted members raise RuntimeError or a subclass instead.
-        zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
-    ) as exc:
+    except DOCUMENT_READ_ERRORS as exc:
         reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
                   else "text-extraction-failed")
         return (
@@ -181,7 +198,10 @@ def run_docs_search(
     ``cancelled`` and no index is written."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
-    candidates = scan_document_candidates(input_root, limit=limit, on_progress=on_progress)
+    archives, archive_scan = ZipDocuments(), ArchiveScan()
+    candidates = scan_document_candidates(
+        input_root, limit=limit, on_progress=on_progress, archives=archives, archive_scan=archive_scan
+    )
     listing_cancelled = stage_cancelled()
     matches: list[DocumentMatch] = []
     text_by_path: dict[str, str] = {}
@@ -200,7 +220,7 @@ def run_docs_search(
             continue
         if on_progress is not None:
             on_progress(done, CountMessage("문서 텍스트 추출 중 ·", done, len(candidates)))
-        result, extraction_error, error_record = _extract_candidate_text(candidate)
+        result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
         if error_record is not None:
             extraction_errors.append(error_record)
         text = result.text
@@ -209,12 +229,13 @@ def run_docs_search(
         candidate.text_length = len(text)
         candidate.encrypted = result.encrypted
         candidate.text_reason = result.reason
+        candidate.attachments = result.attachments
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
-        if result.status in {"encrypted", "binary-rejected", "unsupported"} and not extraction_error:
+        if result.not_indexed and not extraction_error:
             # Not an exception, but the document was not (fully) indexed: say so.
-            extraction_error = f"{result.status}: {result.reason}"
+            extraction_error = result.not_indexed
         if index_output is not None:
             text_by_path[candidate.path] = text
         if text_sink is not None:
@@ -237,6 +258,7 @@ def run_docs_search(
                 noise_hint=keyword_noise_hint(haystack, matched),
             )
         )
+    archives.close()
     if on_progress is not None and not unread_count:
         on_progress(len(candidates), f"문서 텍스트 추출 중 · {len(candidates):,}/{len(candidates):,}개")
     payload = {
@@ -258,6 +280,8 @@ def run_docs_search(
             "ocr_available": False,
             "listing_contract": "candidates lists every document; matched=true rows are the keyword hits (results)",
             "size_caps": build_docs_size_cap_disclosure(candidates),
+            "attachments": build_attachment_summary(candidates),
+            **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
         },
         "manifest": build_manifest_summary(
             manifest if manifest is not None else build_manifest(input_root, normalized)
@@ -283,6 +307,17 @@ def run_docs_search(
         except StageCancelled:
             index_output.unlink(missing_ok=True)
     return payload
+
+
+def build_attachment_summary(candidates: Sequence[DocumentCandidate]) -> dict[str, object]:
+    """How many mail attachments were found, had text to index, and why the others had none."""
+    statuses = Counter(str(entry["status"]) for item in candidates for entry in item.attachments)
+    indexed = statuses.pop("ok", 0)
+    return {
+        "count": indexed + statuses.total(),
+        "indexed_count": indexed,
+        "not_indexed_status_counts": dict(sorted(statuses.items())),
+    }
 
 
 def _write_docs_index(

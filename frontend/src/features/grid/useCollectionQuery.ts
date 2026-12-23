@@ -82,6 +82,7 @@ export interface CollectionQueryResult {
   loadedCount: number;
   /** Row at an index of the unfiltered collection; undefined while its page is not loaded. */
   getRow: (index: number) => GridRow | undefined;
+  artifactKindStarts: ReadonlyMap<string, number> | undefined;
   /** Every loaded row in collection order (client filter/sort run over this). */
   loadedRows: GridRow[];
   // WHY: rows before client column filters, so a default-hidden group of evidence rows can still be counted.
@@ -534,6 +535,7 @@ export function useCollectionQuery(
     category,
     sortState: serverSortOf(query) ? (firstData?.sort ?? null) : null,
     pageMeta: firstData?.meta,
+    artifactKindStarts: firstData?.artifactKindStarts,
     clientColumnFilters: plan.clientColumns.length > 0,
     serverColumnFilters: plan.serverColumns.length > 0,
     serverMatched,

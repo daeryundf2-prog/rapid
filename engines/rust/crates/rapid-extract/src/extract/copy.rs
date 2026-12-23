@@ -183,9 +183,9 @@ fn check_reserve(space: Option<&SpaceReserve>, still_to_write: i128) -> Result<(
     Ok(())
 }
 
-/// What the parallel copies did: each job's outcome, or why they cannot stand in for the
+/// What the parallel copies did: each job's outcome and the refused reads counted, or why they cannot stand in for the
 /// sequential walk (an output path collision).
-type Executed = Result<Vec<JobOutcome>, String>;
+type Executed = Result<(Vec<JobOutcome>, i128), String>;
 
 /// Run the planned side effects on `threads` workers. Directories (`dirs`, the plan's
 /// [`OutputNames::dirs`]) are created first, in walk order, so each keeps the spelling the
@@ -206,6 +206,7 @@ pub(super) fn execute<M: Media>(
     progress: &mut ProgressFn<'_>,
     space: Option<&SpaceReserve>,
     existing: &HashSet<PathBuf>,
+    count_refused: bool,
 ) -> Result<Executed, String> {
     if let Err(collision) = create_folders(dirs) {
         return Ok(Err(collision));
@@ -216,6 +217,7 @@ pub(super) fn execute<M: Media>(
     let next = AtomicUsize::new(0);
     let copied_files = AtomicUsize::new(0);
     let bytes = AtomicI64::new(0);
+    let refused_copies = AtomicI64::new(0);
     let abort = AtomicBool::new(false);
     let planned_bytes: i128 = jobs.iter().map(|job| job.size.max(0)).sum();
     let results: Mutex<Vec<(usize, JobOutcome)>> = Mutex::new(Vec::new());
@@ -255,8 +257,11 @@ pub(super) fn execute<M: Media>(
                             let job = &jobs[index];
                             let outcome = copy_job(job, &mut owned, &claims, existing, &mut reader);
                             if let Some(message) = reader.refused.take() {
-                                stop(None, Some(message));
-                                break 'units;
+                                if !count_refused {
+                                    stop(None, Some(message));
+                                    break 'units;
+                                }
+                                refused_copies.fetch_add(1, Ordering::Relaxed);
                             }
                             match outcome {
                                 Ok(outcome) => {
@@ -330,6 +335,6 @@ pub(super) fn execute<M: Media>(
     outcomes
         .into_iter()
         .collect::<Option<Vec<JobOutcome>>>()
-        .map(Ok)
+        .map(|outcomes| Ok((outcomes, refused_copies.into_inner().into())))
         .ok_or_else(|| "a planned copy never ran".to_string())
 }

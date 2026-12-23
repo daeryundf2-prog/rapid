@@ -32,6 +32,7 @@ from .projfs import (
     new_instance_id,
     projfs_available,
 )
+from .sqlite_files import sqlite_file_uri
 
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
 STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
@@ -168,7 +169,7 @@ def write_plan(path: Path, rows: Sequence[_ROW], meta: Mapping[str, object]) -> 
 
 
 def read_plan_meta(path: Path) -> dict[str, Any]:
-    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    con = sqlite3.connect(sqlite_file_uri(path), uri=True)
     try:
         return {key: json.loads(value) for key, value in con.execute("SELECT key, value FROM meta")}
     finally:
@@ -212,7 +213,7 @@ class PlanTree:
         self._relpaths: dict[int, str] = {0: ""}
         self._by_name: dict[tuple[int, str], TreeEntry] = {}
         self._children: dict[int, list[TreeEntry]] = {}
-        con = sqlite3.connect(f"file:{plan_path.as_posix()}?mode=ro", uri=True)
+        con = sqlite3.connect(sqlite_file_uri(plan_path), uri=True)
         try:
             rows = con.execute(
                 "SELECT id, parent, name, upper, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent IS NOT NULL"
@@ -273,7 +274,7 @@ def _launch(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -
     # holding the interpreter lock (os.listdir's FindClose) waits for a ProjFS callback that needs that lock.
     package_root = os.fspath(Path(__file__).resolve().parents[2])
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (package_root, os.environ.get("PYTHONPATH"))))}
-    command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.fspath(extract_dir)]
+    command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.path.abspath(extract_dir)]
     if early_meta is not None:
         command += [_EARLY_FLAG, json.dumps(dict(early_meta))]
     with (extract_dir.parent / SERVER_LOG_NAME).open("ab") as log:
@@ -283,6 +284,7 @@ def _launch(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -
             stdout=subprocess.PIPE,
             stderr=log,
             env=env,
+            cwd=package_root,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 

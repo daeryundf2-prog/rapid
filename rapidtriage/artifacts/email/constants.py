@@ -8,7 +8,7 @@ PROVIDER_NAME = "email-artifacts"
 PARSER_VERSION = "email-artifacts-v2"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".pst", ".ost"}
-MAX_MBOX_MESSAGES = 200
+MAX_MBOX_MESSAGES = 200_000
 # Maildir 판정: 부모 폴더 이름(cur/new)만 보면 소스 트리의 new/ 디렉터리가 걸린다.
 # 앞부분만 읽어 RFC 5322 머리글을 확인한다.
 MAILDIR_HEADER_PROBE_BYTES = 8 * 1024
@@ -22,9 +22,6 @@ MAILDIR_REQUIRED_HEADERS = (
     b"Return-Path",
     b"MIME-Version",
 )
-# R5 L1: an extensionless mbox (Thunderbird folder copied outside a profile) is parsed up to this size;
-# a larger one gets the bounded container string inventory instead of a whole-file read.
-MAX_EXTENSIONLESS_MBOX_BYTES = 256 * 1024 * 1024
 CONTAINER_SCAN_LIMIT = 16 * 1024 * 1024
 MAX_CONTAINER_CANDIDATES = 200
 EMAIL_ATTACHMENT_PREVIEW_BYTES = 64
@@ -48,6 +45,7 @@ ATTACHMENT_HASH_BASIS = {
 # Apple Mail .emlx trailer (XML property list of Mail flags/dates/ids); larger trailers are hashed only.
 EMLX_TRAILER_PARSE_LIMIT = 1024 * 1024
 EMLX_METADATA_ITEM_LIMIT = 200
+EMLX_METADATA_TOTAL_ITEM_LIMIT = 10_000
 EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 SUBJECT_RE = re.compile(rb"(?:Subject|SUBJECT)\s*:\s*([^\r\n]{1,240})")
 EMAIL_NATIVE_CAPABILITIES = {

@@ -636,7 +636,6 @@ def build_hex_viewer_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage web -> source-preview for a binary file",
             "GET /api/runs/<run_id>/source-hex-range?path=<path>&offset=<n>&length=<n>&include_hashes=true",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 53 --json",
         ],
         "report_guidance": {
             "allowed_use": "bounded-hex-preview-triage-pivot",

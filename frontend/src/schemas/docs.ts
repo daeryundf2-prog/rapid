@@ -36,6 +36,12 @@ listing_contract?: (string | null)
 size_caps?: ({
 [k: string]: unknown | undefined
 } | null)
+attachments?: {
+[k: string]: unknown | undefined
+}
+archives?: {
+[k: string]: unknown | undefined
+}
 }
 index?: {
 command: "docs-index"

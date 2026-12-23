@@ -7,6 +7,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ..independent_reference import references_gaps
 from .comparison import FIELD_COMPARISONS, comparison_has_input_quality_blockers
 from .limits import FUNCTIONAL_VALIDATION_BATCH_ID
 
@@ -38,6 +39,7 @@ def build_validation_datasets(
     source_evidence: Iterable[Path],
     independent_reports: Iterable[Path],
     corpus_scope: str,
+    tool_metadata: Mapping[str, object],
 ) -> list[dict[str, object]]:
     evidence_paths = [str(output.expanduser().resolve())] if output is not None else [
         str(rapid_output.expanduser().resolve()),
@@ -46,6 +48,7 @@ def build_validation_datasets(
         *[str(path.expanduser().resolve()) for path in independent_reports],
     ]
     reference_names = [str(item.get("reference_name") or "") for item in comparisons]
+    rapid_sha256, references = independent_reference_records(tool_metadata)
     return [
         {
             "id": f"cross-tool-items-{'-'.join(str(item) for item in backlog_items)}",
@@ -56,6 +59,8 @@ def build_validation_datasets(
             "backlog_items": backlog_items,
             "evidence_paths": evidence_paths,
             "evidence_paths_present": True,
+            "rapid_output_sha256": rapid_sha256,
+            "independent_references": references,
             "expected": {
                 "backlog_items": backlog_items,
                 "required_assertions": [
@@ -71,8 +76,23 @@ def build_validation_datasets(
                     [float(item.get("overlap_ratio") or 0.0) for item in comparisons] or [0.0]
                 ),
             },
-            "notes": "Cross-tool validation evidence. Passing overlap can satisfy the validated gate, but commercial-grade still requires corpus scope review and independent sign-off.",
+            "notes": "Cross-tool validation evidence. Passing overlap satisfies the validated gate only with a named independent tool, its version and the reference file SHA-256; commercial-grade still requires corpus scope review and independent sign-off.",
         }
+    ]
+
+
+def independent_reference_records(tool_metadata: Mapping[str, object]) -> tuple[str, list[dict[str, object]]]:
+    """SHA-256 of the Rapid output and the tool, version, path and SHA-256 of every reference output."""
+    rows = [item for item in tool_metadata.get("tools") or [] if isinstance(item, Mapping)]
+    rapid, *references = rows or [{}]
+    return str(rapid.get("output_sha256") or ""), [
+        {
+            "tool": str(item.get("name") or ""),
+            "version": str(item.get("version") or ""),
+            "path": str(item.get("output_path") or ""),
+            "sha256": str(item.get("output_sha256") or ""),
+        }
+        for item in references
     ]
 
 
@@ -101,6 +121,10 @@ def cross_tool_validation_assessment(
     versions_attached = bool(external_tool_rows) and tools_with_version == len(external_tool_rows)
     commands_attached = bool(external_tool_rows) and tools_with_command == len(external_tool_rows)
     blockers: list[str] = []
+    rapid_sha256, references = independent_reference_records(tool_metadata)
+    reference_gaps = references_gaps(references, rapid_sha256=rapid_sha256)
+    if reference_gaps:
+        blockers.append("independent-reference-required")
     if not source_hashes_attached or not corpus_scope_attached:
         blockers.append("corpus-scope-and-source-hash-review-required")
     if not versions_attached or not commands_attached:
@@ -120,6 +144,7 @@ def cross_tool_validation_assessment(
         and versions_attached
         and commands_attached
         and independent_review_attached
+        and not reference_gaps
     )
     manifest = build_trusted_tool_diff_manifest(
         status=status,
@@ -139,7 +164,8 @@ def cross_tool_validation_assessment(
         "backlog_items": backlog_items,
         "comparison_count": len(comparisons),
         "output": str(output.expanduser().resolve()) if output is not None else "",
-        "ready_for_validated_gate": bool(backlog_items) and status == "pass" and output is not None,
+        "ready_for_validated_gate": bool(backlog_items) and status == "pass" and output is not None and not reference_gaps,
+        "validated_missing": reference_gaps,
         "ready_for_commercial_grade": ready_for_commercial_grade,
         "source_evidence_count": len(source_evidence_integrity),
         "independent_review_count": len(independent_review_integrity),

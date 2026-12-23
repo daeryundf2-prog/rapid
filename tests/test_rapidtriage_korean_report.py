@@ -6,7 +6,6 @@ import unittest
 
 from rapidtriage.core.case_report import (
     build_case_report_markdown,
-    template_noise_policy,
 )
 from rapidtriage.core.korean_report import build_korean_expert_report
 
@@ -110,8 +109,8 @@ class KoreanExpertReportTests(unittest.TestCase):
             metadata={},
         )
         self.assertIn("초안", markdown)
-        self.assertIn("commercial_grade_ready=False", markdown)
-        self.assertIn("validation_required=True", markdown)
+        self.assertIn("실행 기록이 파서 결과의 대조를 요구함", markdown)
+        self.assertNotIn("commercial_grade_ready", markdown)
 
     def test_only_report_included_bookmarks_listed(self) -> None:
         markdown = build_korean_expert_report(
@@ -133,9 +132,6 @@ class KoreanExpertReportTests(unittest.TestCase):
         )
         self.assertIn("`evidence/image.e01`", markdown)
         self.assertIn("`" + "ab" * 32 + "`", markdown)
-
-    def test_noise_policy_describes_template(self) -> None:
-        self.assertIn("감정서", template_noise_policy("korean-expert"))
 
     def test_other_templates_unchanged(self) -> None:
         markdown = build_case_report_markdown(

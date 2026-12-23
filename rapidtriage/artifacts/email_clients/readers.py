@@ -39,18 +39,24 @@ def is_extensionless_mbox(path: Path) -> bool:
 
 
 def _child_dirs(directory: Path) -> list[Path]:
-    try:
-        return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
-    except OSError:
+    """Sub-folders of ``directory`` (none when it does not exist); an unreadable folder raises."""
+    if not directory.is_dir():
         return []
+    return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
+
+
+def _existing_dir(directory: Path) -> list[Path]:
+    return [directory] if directory.is_dir() else []
 
 
 def _walk(root: Path, limit: int = MAX_WALK_FILES) -> Iterator[Path]:
     count = 0
     for directory, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort(key=str.lower)
+        # WHY: paths made from ``root`` keep the link rule of the evidence walks, which os.walk does not have.
+        base = root / os.path.relpath(directory, root)
+        dirnames[:] = sorted((name for name in dirnames if (base / name).is_dir()), key=str.lower)
         for name in sorted(filenames, key=str.lower):
-            yield Path(directory) / name
+            yield base / name
             count += 1
             if count >= limit:
                 return

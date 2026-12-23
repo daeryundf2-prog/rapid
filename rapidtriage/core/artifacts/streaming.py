@@ -20,6 +20,7 @@ from ..artifact_store import (
 from ..collection_scope import current_scope, record_decoder_execution
 from ..collector_errors import collector_error_entry, parser_error_reason_summary
 from ..eventlog_channels import EVENTLOG_KIND, ChannelCounter
+from ..files import guarded_evidence_root
 from ..input_root import InputRoot
 from ..mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from ..models import ArtifactRecord
@@ -29,6 +30,7 @@ from .payload import ARTIFACT_PREVIEW_LIMIT
 from .provider_pump import _ProviderPump
 from .row_checks import (
     UNREADABLE_PARTIAL_STATUS,
+    CoverageNotes,
     _provider_header,
     checked_artifact_row,
     collector_disclosure,
@@ -79,6 +81,7 @@ class _StreamTally:
         self.annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
         self.type_counts: Counter[str] = Counter()
         self.skip_reasons: Counter[str] = Counter()
+        self.coverage = CoverageNotes()
         self.channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
         self.contract_errors: list[dict[str, object]] = []
         self.valid_count = 0
@@ -108,6 +111,7 @@ class _StreamTally:
             if artifact_type:
                 self.type_counts[str(artifact_type)] += 1
             observe_skipped_row(adapted, self.skip_reasons)
+            self.coverage.observe(adapted)
             unreadable = observe_parser_error_row(adapted, parser_errors, kind=self.kind)
             self.builder.observe(adapted)
         if self.channels is not None:
@@ -212,6 +216,7 @@ def stream_artifact_collection(
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
     pump: _ProviderPump | None = None
+    evidence_root = guarded_evidence_root(input_root.root_path)
     try:
         with (
             raw_path.open("w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES) as raw,
@@ -220,13 +225,13 @@ def stream_artifact_collection(
         ):
             source: Iterator[object] | tuple[()]
             if check_cancel is None:
-                generator = iter(collector.collect(input_root.root_path))  # type: ignore[attr-defined]
+                generator = iter(collector.collect(evidence_root))  # type: ignore[attr-defined]
                 source = generator
             elif check_cancel():
                 cancelled = True
                 source = ()
             else:
-                pump = _ProviderPump(collector, input_root.root_path, kind=collector_kind, on_message=on_message)
+                pump = _ProviderPump(collector, evidence_root, kind=collector_kind, on_message=on_message)
                 pump.start()
                 source = pump.iterate(check_cancel)
             for index, item in enumerate(source, start=1):
@@ -326,7 +331,7 @@ def stream_artifact_collection(
             **({"rows_before_cancel": tally.record_count} if cancelled else {}),
             **provider_stop,
             **({"row_kernel_fallback_reason": native.fallback_reason} if native and native.fallback_reason else {}),
-            **collector_disclosure(collector),
+            **collector_disclosure(collector, tally.coverage),
             **skipped_row_summary(tally.skip_reasons),
             "artifact_record_contract_valid_count": tally.valid_count,
             "artifact_record_contract_invalid_count": tally.invalid_count,

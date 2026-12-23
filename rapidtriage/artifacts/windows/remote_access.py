@@ -7,9 +7,10 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from .._coverage import isolated_rows, without_repeated_refusals
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
-from .common import isoformat_from_timestamp, iter_windows_user_homes
+from .common import collect_user_homes, isoformat_from_timestamp
 from .prefetch import prefetch_header_hints
 from .recent_files import parse_lnk_metadata_from_bytes
 from .system import (
@@ -46,74 +47,86 @@ class WindowsRemoteAccessProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from collect_rdp_config_files(root)
-        yield from collect_rdp_cache_files(root)
-        yield from collect_rdp_registry_exports(root)
-        yield from collect_third_party_remote_control_artifacts(root)
+        yield from without_repeated_refusals(
+            record
+            for collector in (
+                collect_rdp_config_files,
+                collect_rdp_cache_files,
+                collect_rdp_registry_exports,
+                collect_third_party_remote_control_artifacts,
+            )
+            for record in isolated_rows(self.name, root, lambda collector=collector: collector(root))
+        )
 
 
 def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
-    for user_root in iter_windows_user_homes(root):
-        documents = user_root / "Documents"
-        candidates = list(documents.glob("*.rdp")) if documents.is_dir() else []
-        default_rdp = user_root / "Documents" / "Default.rdp"
-        if default_rdp.is_file() and default_rdp not in candidates:
-            candidates.append(default_rdp)
-        for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
-            source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
-            if isinstance(source, ArtifactRecord):
-                yield source
-                continue
-            data, source_hashes = source.read(), source.hashes
-            fields = parse_rdp_text(decode_rdp_text(data))
-            stat_result = path.stat()
-            yield ArtifactRecord(
-                provider=WindowsRemoteAccessProvider.name,
-                artifact_type="rdp-config",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    **source_details(path, "rdp", source_hashes=source_hashes),
-                    "user": user_root.name,
-                    "destination": fields.get("full address", ""),
-                    "username_hint": fields.get("username", ""),
-                    "screen_mode": fields.get("screen mode id", ""),
-                    "gateway_hostname": fields.get("gatewayhostname", ""),
-                    "fields": fields,
-                    "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": "",
-                    "timestamp_source": "none-rdp-file-modified-at-is-acquisition-copy-time",
-                },
-            )
+    return collect_user_homes(WindowsRemoteAccessProvider.name, root, _user_rdp_config_files)
+
+
+def _user_rdp_config_files(user_root: Path) -> Iterable[ArtifactRecord]:
+    documents = user_root / "Documents"
+    candidates = list(documents.glob("*.rdp")) if documents.is_dir() else []
+    default_rdp = user_root / "Documents" / "Default.rdp"
+    if default_rdp.is_file() and default_rdp not in candidates:
+        candidates.append(default_rdp)
+    for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
+        source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        data, source_hashes = source.read(), source.hashes
+        fields = parse_rdp_text(decode_rdp_text(data))
+        stat_result = path.stat()
+        yield ArtifactRecord(
+            provider=WindowsRemoteAccessProvider.name,
+            artifact_type="rdp-config",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source_details(path, "rdp", source_hashes=source_hashes),
+                "user": user_root.name,
+                "destination": fields.get("full address", ""),
+                "username_hint": fields.get("username", ""),
+                "screen_mode": fields.get("screen mode id", ""),
+                "gateway_hostname": fields.get("gatewayhostname", ""),
+                "fields": fields,
+                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                "timestamp": "",
+                "timestamp_source": "none-rdp-file-modified-at-is-acquisition-copy-time",
+            },
+        )
 
 
 def collect_rdp_cache_files(root: Path) -> Iterable[ArtifactRecord]:
-    for user_root in iter_windows_user_homes(root):
-        cache_root = user_root.joinpath(*RDP_CACHE_ROOT)
-        if not cache_root.is_dir():
-            continue
-        for path in sorted_evidence_files(cache_root):
-            stat_result = path.stat()
-            thumbnail_candidates = scan_thumbnail_candidates(path)
-            yield ArtifactRecord(
-                provider=WindowsRemoteAccessProvider.name,
-                artifact_type="rdp-cache-file",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    **source_details(path, "rdp-cache"),
-                    "user": user_root.name,
-                    "entry_name": path.name,
-                    "size": stat_result.st_size,
-                    "cache_parse_status": "image-signature-pivots",
-                    "thumbnail_candidate_count": len(thumbnail_candidates),
-                    "thumbnail_candidates": thumbnail_candidates,
-                    "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": "",
-                    "timestamp_source": "none-rdp-cache-modified-at-is-acquisition-copy-time",
-                    "note": "RDP cache file inventoried with bounded image signature pivots for remote-access thumbnail review; validate important screenshots with a dedicated RDP cache decoder.",
-                },
-            )
+    return collect_user_homes(WindowsRemoteAccessProvider.name, root, _user_rdp_cache_files)
+
+
+def _user_rdp_cache_files(user_root: Path) -> Iterable[ArtifactRecord]:
+    cache_root = user_root.joinpath(*RDP_CACHE_ROOT)
+    if not cache_root.is_dir():
+        return
+    for path in sorted_evidence_files(cache_root):
+        stat_result = path.stat()
+        thumbnail_candidates = scan_thumbnail_candidates(path)
+        yield ArtifactRecord(
+            provider=WindowsRemoteAccessProvider.name,
+            artifact_type="rdp-cache-file",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source_details(path, "rdp-cache"),
+                "user": user_root.name,
+                "entry_name": path.name,
+                "size": stat_result.st_size,
+                "cache_parse_status": "image-signature-pivots",
+                "thumbnail_candidate_count": len(thumbnail_candidates),
+                "thumbnail_candidates": thumbnail_candidates,
+                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                "timestamp": "",
+                "timestamp_source": "none-rdp-cache-modified-at-is-acquisition-copy-time",
+                "note": "RDP cache file inventoried with bounded image signature pivots for remote-access thumbnail review; validate important screenshots with a dedicated RDP cache decoder.",
+            },
+        )
 
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:

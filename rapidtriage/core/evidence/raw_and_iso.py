@@ -16,6 +16,7 @@ from ..disk_image import (
     build_split_set_profile,
     discover_split_image_parts,
     missing_raw_image_tools,
+    native_raw_filesystems,
 )
 from ..e01 import (
     collect_tool_preflight,
@@ -41,8 +42,9 @@ class RawImageAdapter:
     def identify(self, source: Path) -> EvidenceAdapterResult:
         supported = source.suffix.lower() in self.supported_suffixes
         missing = missing_raw_image_tools()
-        ready = supported and not missing
         split_parts = discover_raw_parts_for_guidance(source) if supported and source.is_file() else []
+        native_filesystems = native_raw_filesystems(split_parts) if missing and split_parts else []
+        ready = supported and (not missing or bool(native_filesystems))
         split_set_profile = build_split_set_profile(split_parts, selected_path=source) if split_parts else None
         report_grade = image_report_grade_assessment("#23", _RAW_BLOCKERS)
         part_integrity = [describe_source_integrity(path) for path in split_parts]
@@ -60,10 +62,21 @@ class RawImageAdapter:
         ) if supported and source.is_file() else None
         support_level = "direct-extract" if ready else "tooling-required"
         scan_strategy = "auto-extract-then-scan" if ready else "mount-or-recover-first"
-        warnings = [] if ready else ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."]
+        if native_filesystems:
+            message = (
+                f"Sleuth Kit 없이 내장 판독기로 파일을 추출합니다(읽을 수 있는 파티션: {', '.join(native_filesystems)})."
+            )
+            warnings = ["내장 판독기로 추출한 결과는 보고에 쓰기 전에 신뢰할 수 있는 다른 도구의 결과와 비교하십시오."]
+        elif ready:
+            message = "Raw/split disk image can be recovered with Sleuth Kit tools and scanned automatically."
+            warnings = []
+        else:
+            message = "Raw/split image detected, but Sleuth Kit tools are missing. Mount/recover it first, then scan the folder."
+            warnings = ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."]
         native_capabilities = {
             "split_segment_discovery": True,
             "auto_extract_then_scan": ready,
+            "builtin_extraction_filesystems": native_filesystems,
             "native_partition_filesystem_parser": False,
             "encrypted_volume_unlock_workflow": False,
         }
@@ -94,11 +107,7 @@ class RawImageAdapter:
             can_extract=ready,
             required_tools=list(RAW_IMAGE_REQUIRED_TOOLS),
             missing_tools=missing,
-            message=(
-                "Raw/split disk image can be recovered with Sleuth Kit tools and scanned automatically."
-                if ready
-                else "Raw/split image detected, but Sleuth Kit tools are missing. Mount/recover it first, then scan the folder."
-            ),
+            message=message,
             support_level=support_level,
             scan_strategy=scan_strategy,
             next_actions=(

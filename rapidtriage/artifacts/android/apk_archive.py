@@ -6,11 +6,13 @@ import hashlib
 import xml.etree.ElementTree as ET
 import zipfile
 
+from ...core.doc_text.inflate import TextTooLarge, read_zip_member
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .._shared import local_name
 from .constants import (
     ANDROID_NAMESPACE,
     ANDROID_NATIVE_CAPABILITIES,
+    APK_ENTRY_HASH_LIMIT,
     APK_STRING_SCAN_LIMIT,
     APK_SUSPICIOUS_STRING_TERMS,
     DANGEROUS_PERMISSION_KEYWORDS,
@@ -76,11 +78,26 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
     }
 
 
+def hash_apk_entry(archive: zipfile.ZipFile, entry: str) -> tuple[int, str]:
+    """``(size, SHA-256)`` of one entry, read in pieces because native libraries are large."""
+    if archive.getinfo(entry).file_size > APK_ENTRY_HASH_LIMIT:
+        raise TextTooLarge(entry)
+    digest = hashlib.sha256()
+    size = 0
+    with archive.open(entry) as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest()
+
+
 def parse_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
     try:
-        raw = archive.read("AndroidManifest.xml")
+        raw = read_zip_member(archive, "AndroidManifest.xml")
     except KeyError:
         return {"manifest_format": "missing", "package": "", "permissions": []}
+    except TextTooLarge:
+        return {"manifest_format": "unreadable", "package": "", "permissions": []}
     text = decode_text_manifest(raw)
     if not text:
         return {
@@ -254,16 +271,10 @@ def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str]) -> list[dict[
     hashes: list[dict[str, object]] = []
     for entry in entries[:75]:
         try:
-            blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+            size, sha256 = hash_apk_entry(archive, entry)
+        except (KeyError, OSError, zipfile.BadZipFile, TextTooLarge):
             continue
-        hashes.append(
-            {
-                "entry": entry,
-                "size": len(blob),
-                "sha256": hashlib.sha256(blob).hexdigest(),
-            }
-        )
+        hashes.append({"entry": entry, "size": size, "sha256": sha256})
     return hashes
 
 
@@ -277,8 +288,8 @@ def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str]) -> d
     entry_profiles: list[dict[str, object]] = []
     for entry in signing_entries[:25]:
         try:
-            blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+            blob = read_zip_member(archive, entry)
+        except (KeyError, OSError, zipfile.BadZipFile, TextTooLarge):
             continue
         upper = entry.upper()
         if upper.endswith((".RSA", ".DSA", ".EC")):
@@ -361,7 +372,8 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str]) -> list
     seen: set[tuple[str, str, str]] = set()
     for entry in entries[:50]:
         try:
-            blob = archive.read(entry)[:APK_STRING_SCAN_LIMIT]
+            with archive.open(entry) as handle:
+                blob = handle.read(APK_STRING_SCAN_LIMIT)
         except (KeyError, OSError, zipfile.BadZipFile):
             continue
         lowered_text = blob.decode("latin-1", errors="ignore").lower()

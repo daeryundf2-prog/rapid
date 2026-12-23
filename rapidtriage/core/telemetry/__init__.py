@@ -10,6 +10,7 @@ from .recorder import (
     iter_events,
     link_run_case,
     record,
+    recording_state,
     telemetry_dir,
     write_settings,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "latency_bucket",
     "link_run_case",
     "record",
+    "recording_state",
     "size_bucket",
     "telemetry_dir",
     "write_settings",

@@ -605,7 +605,10 @@
       "ready_for_commercial_claim": false,
       "status": "implemented-hash-identical-grouping-validation-required",
       "usable": true,
-      "validated": true,
+      "validated": false,
+      "validated_missing": [
+        "독립 도구 비교 결과가 없음: Rapid가 아닌 도구의 이름, 버전, 참조 파일 SHA-256이 필요함"
+      ],
       "validation_evidence": [
         "files-output-emits-functional-duplicate-suppression-profile",
         "unit-test-asserts-duplicate-profile-contract"

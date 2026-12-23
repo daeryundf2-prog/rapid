@@ -126,6 +126,7 @@ def build_cross_tool_validation_report(
             source_evidence=source_evidence or [],
             independent_reports=independent_reports or [],
             corpus_scope=corpus_scope,
+            tool_metadata=tool_metadata,
         )
     if output is not None:
         write_result(payload, output.expanduser().resolve())

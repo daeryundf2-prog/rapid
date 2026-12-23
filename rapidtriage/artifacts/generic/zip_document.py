@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from ...core.doc_text.inflate import TextTooLarge, read_zip_member
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
 from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
@@ -101,8 +102,8 @@ def zip_manifest_encryption(archive: zipfile.ZipFile, names: set[str]) -> dict[s
     if not manifest_name:
         return {}
     try:
-        manifest = archive.read(manifest_name)
-    except (KeyError, OSError, zipfile.BadZipFile):
+        manifest = read_zip_member(archive, manifest_name)
+    except (KeyError, OSError, zipfile.BadZipFile, TextTooLarge):
         return {}
     if b"encryption-data" in manifest:
         return {"encrypted": True, "encryption_reason": "zip-manifest-encryption-data"}
@@ -115,8 +116,8 @@ def extract_hwpx_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[s
         if name.lower() not in {"contents/content.hpf", "docprops/core.xml", "meta-inf/container.rdf"}:
             continue
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+            xml_data = read_zip_member(archive, name)
+        except (KeyError, OSError, TextTooLarge):
             continue
         try:
             root = safe_xml_fromstring(xml_data)
@@ -214,8 +215,8 @@ def extract_ooxml_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[
     props: dict[str, str] = {}
     for name in sorted(OOXML_PROPS_PATHS.intersection(names)):
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+            xml_data = read_zip_member(archive, name)
+        except (KeyError, OSError, TextTooLarge):
             continue
         props.update(extract_xml_leaf_text(xml_data))
     return props
@@ -225,8 +226,8 @@ def extract_odf_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[st
     props: dict[str, str] = {}
     for name in sorted(ODF_META_PATHS.intersection(names)):
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+            xml_data = read_zip_member(archive, name)
+        except (KeyError, OSError, TextTooLarge):
             continue
         props.update(extract_xml_leaf_text(xml_data))
     return props
@@ -250,8 +251,8 @@ def extract_ooxml_external_references(archive: zipfile.ZipFile, names: set[str])
     refs: list[dict[str, str]] = []
     for name in sorted(item for item in names if item.endswith(".rels")):
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+            xml_data = read_zip_member(archive, name)
+        except (KeyError, OSError, TextTooLarge):
             continue
         try:
             root = safe_xml_fromstring(xml_data)

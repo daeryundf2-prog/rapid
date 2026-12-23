@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { announce } from "../../a11y";
 import type { ServerSort, ServerSortState } from "../../contracts/collection";
-import { formatCount, resultSentence } from "./gridUtils";
+import { formatCount } from "./gridUtils";
 
 export interface GridCount {
   count: number | null;
@@ -29,8 +29,6 @@ interface GridFacts {
   identity: string | null;
   result: GridCount;
   error: Error | null;
-  backend: string;
-  elapsedMs: number;
   fetchingFirstPage: boolean;
   sort?: ServerSort;
   sortState: ServerSortState | null;
@@ -68,7 +66,7 @@ export function useGridAnnouncement(facts: GridFacts) {
       status = "전체 정렬 준비 중 …";
     }
   } else if (!facts.fetchingFirstPage && exactTotal !== null) {
-    message = resultSentence(exactTotal, facts.backend, facts.elapsedMs);
+    message = `${formatCount(exactTotal)}건`;
   }
 
   const last = useRef<{

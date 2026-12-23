@@ -1,12 +1,14 @@
-"""MBR/GPT partition tables and NTFS partition selection."""
+"""MBR/GPT partition tables, the filesystem each partition holds, and partition selection."""
 
 from __future__ import annotations
 
 import struct
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .fat_extraction import FAT_FILESYSTEMS, fat_family_filesystem
 from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_image_media
 
 GPT_HEADER_SIGNATURE = b"EFI PART"
@@ -55,6 +57,30 @@ MBR_TYPE_DESCRIPTIONS = {
 
 SWAP_DESCRIPTIONS = ("swap",)
 NTFS_OEM_ID = b"NTFS    "
+
+
+def _boot_sector_filesystem(boot: bytes) -> str:
+    """``ntfs``, ``fat12``, ``fat16``, ``fat32`` or ``exfat`` by the boot sector; empty for anything else."""
+    return "ntfs" if boot[3:11] == NTFS_OEM_ID else fat_family_filesystem(boot)
+
+
+def _partition_filesystem(reader: EwfSectorReader, row: Mapping[str, Any]) -> str:
+    try:
+        reader.seek(int(row["byte_offset"]))
+        return _boot_sector_filesystem(reader.read(512))
+    except OSError:
+        return ""
+
+
+def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:
+    """Record in each row the filesystem its boot sector shows, which the partition type often misstates."""
+    reader = EwfSectorReader(handle)
+    for row in partitions:
+        filesystem = _partition_filesystem(reader, row)
+        if filesystem:
+            row.update(filesystem_guess=filesystem, filesystem_verified=True)
+        if filesystem in FAT_FILESYSTEMS:
+            row["supported_filesystem_hint"] = True
 
 
 def locate_ntfs_partition(handle: Any, partition_start_sector: int | None = None) -> dict[str, object]:
@@ -214,14 +240,26 @@ def _gpt_partitions(reader: EwfSectorReader, sector_size: int) -> list[dict[str,
 
 
 def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
-    """Parse MBR or GPT from a pyewf handle → mmls-shaped partition rows."""
+    """Parse MBR or GPT from a pyewf handle → mmls-shaped partition rows.
+
+    Media without a table (a volume image, or a USB stick formatted as one volume) is one row flagged
+    ``whole_media``. A volume's boot sector ends in the MBR signature too, with boot code where the
+    table would be; it is the volume unless an entry of that table leads to another boot sector."""
     sector_size = ewf_sector_size(handle)
     reader = EwfSectorReader(handle)
     reader.seek(0)
     sector0 = reader.read(sector_size)
-    if len(sector0) < sector_size or struct.unpack_from("<H", sector0, 510)[0] != MBR_BOOT_SIGNATURE:
-        # No partition table — treat the whole media as one filesystem extent
-        # (some images are volume images rather than full disks).
+    parts: list[dict[str, object]] = []
+    filesystem = ""
+    if len(sector0) == sector_size and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE:
+        parts = _gpt_partitions(reader, sector_size) or _mbr_partitions(sector0, sector_size)
+        filesystem = _boot_sector_filesystem(sector0)
+        if filesystem and any(int(row["byte_offset"]) and _partition_filesystem(reader, row) for row in parts):
+            filesystem = ""
+        whole_media = bool(filesystem)
+    else:
+        whole_media = True
+    if whole_media:
         media_sectors = int(handle.get_media_size()) // sector_size
         return [
             {
@@ -232,18 +270,17 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
                 "sector_size_bytes": sector_size,
                 "byte_offset": 0,
                 "size_bytes": media_sectors * sector_size,
-                "description": "Basic data partition",
+                "description": f"{filesystem.upper()} volume image" if filesystem else "Basic data partition",
                 "boot_flag": False,
                 "whole_media": True,
             }
         ], sector_size
-    parts = _gpt_partitions(reader, sector_size)
-    if not parts:
-        parts = _mbr_partitions(sector0, sector_size)
     return parts, sector_size
 
 
-def _is_supported_partition(row: dict[str, object]) -> bool:
+def _is_supported_partition(row: Mapping[str, Any]) -> bool:
+    if row.get("filesystem_verified") and row.get("filesystem_guess") in FAT_FILESYSTEMS:
+        return True
     description = str(row.get("description") or "").lower()
     if any(token in description for token in SWAP_DESCRIPTIONS):
         return False
@@ -255,6 +292,27 @@ def _is_supported_partition(row: dict[str, object]) -> bool:
     )
 
 
+def partition_at(partitions: Iterable[Mapping[str, Any]], start_sector: int) -> Mapping[str, Any] | None:
+    """The row that starts at ``start_sector`` (0 is a real start: media without a partition table)."""
+    return next((row for row in partitions if row.get("start_sector") == start_sector), None)
+
+
+def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | None:
+    """Start sector extracted when the examiner names none: the largest supported partition, but an
+    NTFS one before any FAT or exFAT one (``identify_partition_filesystems``)."""
+    supported = [row for row in partitions if _is_supported_partition(row)]
+    if not supported:
+        return None
+
+    def size(row: Mapping[str, Any]) -> int:
+        return int(row.get("sector_count") or 0)
+
+    largest = max(supported, key=size)
+    if largest.get("filesystem_guess") in FAT_FILESYSTEMS:
+        largest = max((row for row in supported if row.get("filesystem_guess") == "ntfs"), key=size, default=largest)
+    return int(largest.get("start_sector") or 0)
+
+
 def select_native_partition(
     partitions: list[dict[str, object]],
     *,
@@ -262,21 +320,12 @@ def select_native_partition(
 ) -> int | None:
     """Pick a filesystem partition, honoring an explicit start sector."""
     if preferred_start_sector is not None:
-        for row in partitions:
-            if int(row.get("start_sector") or -1) == preferred_start_sector:
-                if not _is_supported_partition(row):
-                    raise ValueError(
-                        f"requested partition start sector {preferred_start_sector} does not look like a supported filesystem"
-                    )
-                return preferred_start_sector
-        raise ValueError(f"requested partition start sector {preferred_start_sector} was not found in the partition table")
-    best_start = None
-    best_size = -1
-    for row in partitions:
+        row = partition_at(partitions, preferred_start_sector)
+        if row is None:
+            raise ValueError(f"requested partition start sector {preferred_start_sector} was not found in the partition table")
         if not _is_supported_partition(row):
-            continue
-        count = int(row.get("sector_count") or 0)
-        if count > best_size:
-            best_size = count
-            best_start = int(row.get("start_sector") or 0)
-    return best_start
+            raise ValueError(
+                f"requested partition start sector {preferred_start_sector} does not look like a supported filesystem"
+            )
+        return preferred_start_sector
+    return default_native_partition(partitions)

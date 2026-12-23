@@ -1,16 +1,10 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CommandButton } from "../commands/CommandButton";
 import { Popover } from "../components/Popover";
 import { Icon } from "../icons";
 import { useRoute, useRuns } from "../state/hooks";
 import { type CaseOption, casePickerOptions, caseStatusLabel, moveActiveIndex } from "./casePicker";
 
-/**
- * Top-bar case picker (review #5): a button that opens a 420px popover with a search field on
- * top (role=combobox) and the cases as a listbox — two lines per case (name; mode · date ·
- * run id) with a status dot on the right, most recent first. ↓/↑ move, Enter opens, Esc
- * closes and returns to the trigger; typing a character on the closed trigger opens the
- * picker with that character as the search (typeahead).
- */
 export function CasePickerCombobox() {
   const { runs } = useRuns();
   const { route, navigate } = useRoute();
@@ -168,6 +162,18 @@ export function CasePickerCombobox() {
               </div>
             ))
           )}
+        </div>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the buttons inside own the action; this only closes the popover behind them */}
+        <div
+          className="case-picker-actions"
+          onClickCapture={() => {
+            close();
+            triggerRef.current?.focus();
+          }}
+        >
+          <CommandButton command="case.create" label="케이스 만들기…" variant="ghost" />
+          <CommandButton command="case.import" label="불러오기…" variant="ghost" />
+          <CommandButton command="case.switch" label="전환/삭제…" variant="ghost" />
         </div>
       </Popover>
     </div>

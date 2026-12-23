@@ -6,7 +6,7 @@ This guide is for running the local Rapid web UI from a source checkout on macOS
 
 - Python 3.10 or newer.
 - Git, if cloning from GitHub.
-- Internet access for first-time Python package installation.
+- Internet access for the first start, and again after an update changes the version or its dependencies.
 
 Optional tools:
 
@@ -24,7 +24,7 @@ sh scripts/start-rapidtriage.sh
 The launcher will:
 
 1. Create `.venv` if it does not exist.
-2. Install Rapid with web dependencies.
+2. Install Rapid with web dependencies, only when this checkout, its version or a dependency is not installed yet.
 3. Run `rapidtriage doctor`.
 4. Open `http://127.0.0.1:8765` when possible.
 5. Start the local FastAPI web server.
@@ -70,8 +70,8 @@ Point either collector at the root of a mounted evidence volume or a directory
 export that preserves its paths. Write the results outside the evidence root.
 
 ```bash
-python -m rapidtriage artifacts ./mac-export --kind macos-knowledgec --output ./knowledgec.json
-python -m rapidtriage artifacts ./linux-export --kind linux-journald --output ./journald.json
+rapidtriage artifacts ./mac-export --kind macos-knowledgec --output ./knowledgec.json
+rapidtriage artifacts ./linux-export --kind linux-journald --output ./journald.json
 ```
 
 **macOS activity.** The collector looks for

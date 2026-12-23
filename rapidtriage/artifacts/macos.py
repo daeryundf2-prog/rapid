@@ -9,7 +9,9 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal, regex_candidates
+from ..core.sqlite_snapshot import DatabaseCopy
+from ._coverage import collect_homes, without_repeated_refusals
+from ._shared import file_hashes, hashed_source_or_refusal, plist_text, regex_candidates
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -86,25 +88,14 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        refused: set[str] = set()
-        for record in self.collect_records(root):
-            # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-            # one unreadable plist gets one refusal row, not one per walk.
-            if record.artifact_type == "collection-error":
-                if record.path in refused:
-                    continue
-                refused.add(record.path)
-            yield record
+        # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
+        # one unreadable plist gets one refusal row, not one per walk.
+        return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
-        for user_root in iter_macos_user_homes(root):
-            yield user_profile_record(user_root)
-            yield from collect_macos_browsers(user_root)
-            yield from collect_quarantine_events(user_root)
-            yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
-            yield from collect_launch_agents(user_root)
+        yield from collect_homes(self.name, root / "Users", lambda: macos_home_candidates(root), collect_macos_home)
         yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")
         yield from collect_system_launch_agents(root)
         yield from collect_macos_native_inventory(root)
@@ -118,18 +109,32 @@ class MacOsSystemArtifactsProvider:
 def looks_like_macos_evidence(root: Path) -> bool:
     if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
         return True
-    return any((candidate / "Library").is_dir() for candidate in iter_macos_user_homes(root))
+    return any(_has_library(candidate) for candidate in macos_home_candidates(root))
 
 
-def iter_macos_user_homes(root: Path) -> Iterable[Path]:
+def _has_library(home: Path) -> bool:
+    try:
+        return (home / "Library").is_dir()
+    except OSError:
+        return False
+
+
+def macos_home_candidates(root: Path) -> list[Path]:
+    """Entries of ``Users`` (or ``root`` itself when it is one home), not checked to be folders."""
     users_dir = root / "Users"
     if users_dir.is_dir():
-        for candidate in sorted(users_dir.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
-                yield candidate
-        return
-    if (root / "Library").is_dir():
-        yield root
+        return sorted(
+            (item for item in users_dir.iterdir() if item.name.lower() not in SKIP_USERS), key=lambda item: item.name.lower()
+        )
+    return [root] if (root / "Library").is_dir() else []
+
+
+def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
+    yield user_profile_record(user_root)
+    yield from collect_macos_browsers(user_root)
+    yield from collect_quarantine_events(user_root)
+    yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
+    yield from collect_launch_agents(user_root)
 
 
 def user_profile_record(user_root: Path) -> ArtifactRecord:
@@ -173,9 +178,14 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                     storage_inventory_artifact_type="macos-browser-storage-inventory",
                 )
                 continue
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            database_copy = DatabaseCopy()
+            history_rows, download_rows = extract_chromium_history_and_downloads(
+                history_path, database_copy=database_copy
+            )
             if history_rows or download_rows:
-                yield from browser_records(user_root, browser_name, profile_dir.name, history_path, history_rows, download_rows)
+                yield from browser_records(
+                    user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
+                )
 
     firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
     if firefox_root.is_dir():
@@ -183,16 +193,22 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             places_path = profile_dir / "places.sqlite"
             if not places_path.is_file():
                 continue
-            history_rows = extract_firefox_history(places_path)
+            database_copy = DatabaseCopy()
+            history_rows = extract_firefox_history(places_path, database_copy=database_copy)
             if history_rows:
-                yield from browser_records(user_root, "firefox", profile_dir.name, places_path, history_rows, [])
+                yield from browser_records(
+                    user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, []
+                )
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
     if safari_path.is_file():
-        history_rows = extract_safari_history(safari_path)
+        database_copy = DatabaseCopy()
+        history_rows = extract_safari_history(safari_path, database_copy)
         download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
         if history_rows or download_rows:
-            yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
+            yield from browser_records(
+                user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
+            )
 
 
 def browser_records(
@@ -200,6 +216,7 @@ def browser_records(
     browser: str,
     profile: str,
     path: Path,
+    database_copy: DatabaseCopy,
     history_rows: list[dict[str, object]],
     download_rows: list[dict[str, object]],
 ) -> list[ArtifactRecord]:
@@ -210,6 +227,7 @@ def browser_records(
         browser=browser,
         profile=profile,
         source_path=path,
+        database_copy=database_copy,
         history_rows=history_rows,
         download_rows=download_rows,
         parser="macos-browser-history",
@@ -220,9 +238,10 @@ def browser_records(
     )
 
 
-def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
+def extract_safari_history(history_db: Path, database_copy: DatabaseCopy) -> list[dict[str, object]]:
+    """Rows of one private copy, which ``database_copy`` then describes."""
     try:
-        with open_sqlite_snapshot(history_db) as connection:
+        with open_sqlite_snapshot(history_db, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
                 return []
             title = "NULL"
@@ -263,9 +282,11 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
 def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
-    source_hashes = file_hashes(path)
+    database_copy = DatabaseCopy()
+    quarantine_rows = extract_quarantine_rows(path, database_copy)
+    source_hashes = copied_sha256(database_copy)
     rows: list[dict[str, object]] = []
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    for index, row in enumerate(quarantine_rows):
         agent_name = str(row.get("agent_name") or "")
         data_url = str(row.get("data_url") or "")
         origin_url = str(row.get("origin_url") or "")
@@ -311,8 +332,10 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
     path = user_root.joinpath(*QUARANTINE_DB)
     if not path.is_file():
         return
-    source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    database_copy = DatabaseCopy()
+    rows = extract_quarantine_rows(path, database_copy)
+    source_hashes = copied_sha256(database_copy)
+    for index, row in enumerate(rows):
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-quarantine-event",
@@ -325,6 +348,7 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
                 "reportability": "triage",
                 "source_path": str(path.resolve()),
                 "source_hashes": source_hashes,
+                **database_copy.citation(),
                 "source_index": index,
                 "user": user_root.name,
                 **row,
@@ -332,9 +356,10 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
+def extract_quarantine_rows(path: Path, database_copy: DatabaseCopy) -> list[dict[str, object]]:
+    """Rows of one private copy, which ``database_copy`` then describes."""
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "LSQuarantineEvent"):
                 return []
             rows = []
@@ -369,8 +394,10 @@ def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
 def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
-    source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_tcc_rows(path)):
+    database_copy = DatabaseCopy()
+    rows = extract_tcc_rows(path, database_copy)
+    source_hashes = copied_sha256(database_copy)
+    for index, row in enumerate(rows):
         flags = tcc_risk_flags(row)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -384,6 +411,7 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
                 "reportability": "triage",
                 "source_path": str(path.resolve()),
                 "source_hashes": source_hashes,
+                **database_copy.citation(),
                 "source_index": index,
                 "owner": owner,
                 "scope": scope,
@@ -394,9 +422,10 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
         )
 
 
-def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
+def extract_tcc_rows(path: Path, database_copy: DatabaseCopy) -> list[dict[str, object]]:
+    """Rows of one private copy, which ``database_copy`` then describes."""
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "access"):
                 return []
             columns = table_columns(connection, "access")
@@ -443,6 +472,11 @@ def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
             return rows
     except (sqlite3.DatabaseError, OSError):
         return []
+
+
+def copied_sha256(database_copy: DatabaseCopy) -> dict[str, str]:
+    """The SHA-256 of the copied database, as this provider's rows cite a file."""
+    return {"sha256": database_copy.hashes["sha256"]} if database_copy.hashes else {}
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
@@ -537,8 +571,8 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "source_path": str(plist_path.resolve()),
                 "source_hashes": source_hashes,
                 "owner": owner,
-                "label": str(details.get("Label") or plist_path.stem),
-                "program": str(details.get("Program") or ""),
+                "label": plist_text(details.get("Label")) or plist_path.stem,
+                "program": plist_text(details.get("Program")),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
                 "run_at_load": bool(details.get("RunAtLoad", False)),
                 "modified_at": path_modified_at(plist_path),
@@ -675,10 +709,8 @@ def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [str(item) for item in value if item]
-    if value:
-        return [str(value)]
-    return []
+        return [text for item in value if item and (text := plist_text(item))]
+    return [text] if (text := plist_text(value)) else []
 
 
 def isoformat_from_macos_absolute(value: object) -> str:

@@ -31,6 +31,7 @@ from rapidtriage.core import artifacts, collection_index, files, sqlite_snapshot
 from rapidtriage.core.native_engines import ENGINES
 from tests.collection_patch import patch_lookup
 from tests.test_parser_quality_prefetch_lnk import build_scca
+from tests.test_parser_quality_registry import REG_SZ, HiveWriter, Key, sz
 from tests.windows_artifact_fixtures import build_minimal_lnk
 
 MARKERS = ("fixturealpha", "fixturebravo")
@@ -60,13 +61,14 @@ def shortcut(marker):
     return build_minimal_lnk("C:\\samples\\" + marker, datetime(2020, 1, 1, tzinfo=timezone.utc))
 
 
-def database(schema, insert, value=lambda marker: marker):
+def databases(schemas, insert, value=lambda marker: marker):
     def encode(marker):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "input.db"
             connection = sqlite3.connect(path)
             try:
-                connection.execute(schema)
+                for schema in schemas:
+                    connection.execute(schema)
                 connection.execute(insert, (value(marker),))
                 connection.commit()
             finally:
@@ -74,6 +76,16 @@ def database(schema, insert, value=lambda marker: marker):
             return path.read_bytes()
 
     return encode
+
+
+def database(schema, insert, value=lambda marker: marker):
+    return databases((schema,), insert, value)
+
+
+def user_hive(marker):
+    root = Key("ROOT")
+    root.path(r"Software\Microsoft\Windows\CurrentVersion\Run").value("sample", REG_SZ, sz(f"C:\\samples\\{marker}.exe"))
+    return HiveWriter().build(root)
 
 
 def media_image(marker):
@@ -151,6 +163,46 @@ CASES = {
     "windows-shellbags": ("sample.reg", REG),
     "windows-system": ("Windows/System32/drivers/etc/hosts", text_bytes("192.0.2.1 MARKER.example\n")),
 }
+CHROME = USER / "AppData/Local/Google/Chrome/User Data/Default"
+SQLITE_CASES = {
+    "browser:chromium-history": (CHROME / "History", database(
+        "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER)",
+        "INSERT INTO urls VALUES (1, ?, 'page', 1, 13350000000000000)", lambda m: f"https://chatgpt.com/c/{m}")),
+    "browser:firefox-history": (USER / "AppData/Roaming/Mozilla/Firefox/Profiles/sample/places.sqlite", databases(
+        ("CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER)",
+         "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER)"),
+        "INSERT INTO moz_places VALUES (1, ?, 'page', 1)", lambda m: f"https://example.test/{m}")),
+    "browser:sync-database": (USER / "AppData/Local/Google/DriveFS/sync_config.db", database(
+        "CREATE TABLE files (local_path TEXT, status TEXT)", "INSERT INTO files VALUES (?, 'synced')")),
+    "cloud-sync:dropbox": (USER / "AppData/Local/Dropbox/instance1/sync_history.db", database(
+        "CREATE TABLE sync_history (file_event_type TEXT, direction TEXT, local_path TEXT, timestamp INTEGER)",
+        "INSERT INTO sync_history VALUES ('add', 'upload', ?, 1700000000)")),
+    "generic-documents:sticky-notes": (USER / "Packages/Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe/plum.sqlite", database(
+        "CREATE TABLE Note (Text TEXT)", "INSERT INTO Note VALUES (?)", lambda m: f"note for {m}@example.test")),
+    "generic-documents:desktop-ai": (USER / "AppData/Roaming/Claude/conversations.db", database(
+        "CREATE TABLE messages (role TEXT, content TEXT)", "INSERT INTO messages VALUES ('user', ?)")),
+    "generic-documents:local-llm": (USER / ".ollama/history.db", database(
+        "CREATE TABLE prompts (prompt TEXT)", "INSERT INTO prompts VALUES (?)")),
+    "windows-system:bits-queue": ("ProgramData/Microsoft/Network/Downloader/qmgr.db", database(
+        "CREATE TABLE jobs (url TEXT, state INTEGER)", "INSERT INTO jobs VALUES (?, 1)",
+        lambda m: f"https://example.test/{m}")),
+    "macos-system:quarantine": ("Users/sample/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2", database(
+        "CREATE TABLE LSQuarantineEvent (LSQuarantineTimeStamp REAL, LSQuarantineAgentName TEXT, "
+        "LSQuarantineDataURLString TEXT, LSQuarantineOriginURLString TEXT, LSQuarantineSenderName TEXT)",
+        "INSERT INTO LSQuarantineEvent VALUES (700000000, 'Mail', ?, '', '')")),
+    "macos-system:tcc": ("Users/sample/Library/Application Support/com.apple.TCC/TCC.db", database(
+        "CREATE TABLE access (service TEXT, client TEXT, auth_value INTEGER)",
+        "INSERT INTO access VALUES ('kTCCServiceCamera', ?, 2)")),
+    "macos-system:safari": ("Users/sample/Library/Safari/History.db", databases(
+        ("CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL)",
+         "CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT)"),
+        "INSERT INTO history_items VALUES (1, ?)", lambda m: f"https://example.test/{m}")),
+    "mobile-export:ios-manifest": ("backup/Manifest.db", database(
+        "CREATE TABLE Files (fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)",
+        "INSERT INTO Files VALUES ('0', 'HomeDomain', ?, 1)")),
+}
+CASES.update(SQLITE_CASES)
+CASES["windows-registry:native-hive"] = (USER / "NTUSER.DAT", user_hive)
 # WHY: the "unreadable" phase denies the CASES file and needs a second evidence file of the same
 # provider, which must still be collected with its own digest.
 UNREADABLE_COMPANIONS = {
@@ -177,7 +229,9 @@ def source_digest(details):
     snapshot = details.get("source_snapshot", {}).get("files", [])
     if snapshot:
         return snapshot[0]["sha256"]
-    return details.get("source_sha256") or details.get("sha256") or details.get("text_sha256") or details.get("snapshot_id")
+    direct = details.get("source_sha256") or details.get("sha256") or details.get("text_sha256") or details.get("snapshot_id")
+    members = details.get("source_snapshot_files")
+    return direct or (members[0]["sha256"] if members else None)
 
 
 def row_markers(kind, details):
@@ -190,14 +244,19 @@ def row_markers(kind, details):
 
 
 class SnapshotRun:
+    """One ``CASES`` fixture; its provider kind is the part of the case name before ":"."""
+
     def __init__(self, root, kind):
-        self.kind = kind
+        self.kind = kind.partition(":")[0]
         relative, encode = CASES[kind]
+        self.sqlite = kind in SQLITE_CASES or kind in {"omp-pi", "editor-chat", "cataly-hub"}
         self.root = root / "evidence"
         self.path = self.root / relative
         self.path.parent.mkdir(parents=True)
         if kind == "mobile-export":
             (self.root / "sample.ufd").touch()
+        if kind == "mobile-export:ios-manifest":
+            self.path.with_name("Info.plist").write_bytes(plistlib.dumps({"Device Name": "sample"}))
         if kind == "windows-messenger":
             (self.root / USER).joinpath(*ATTACHMENT_APP.roots[0]).mkdir(parents=True)
         self.payloads = {marker: encode(marker) for marker in MARKERS}
@@ -253,6 +312,22 @@ class SnapshotRun:
 
                 stack.enter_context(patch.object(io, "open", swap_on_open))
                 stack.enter_context(patch.object(builtins, "open", swap_on_open))
+            elif phase == "between_reads":
+                # WHY: a live file can hold other bytes only while its private copy is made; a separate read sees A.
+                scratch, connect = sqlite_snapshot._scratch, sqlite3.connect
+
+                def swap_in(path):
+                    if path == self.path:
+                        self.path.write_bytes(self.payloads[MARKERS[1]])
+                        self.swapped = True
+                    return scratch(path)
+
+                def swap_out(*args, **kwargs):
+                    self.path.write_bytes(self.payloads[MARKERS[0]])
+                    return connect(*args, **kwargs)
+
+                stack.enter_context(patch.object(sqlite_snapshot, "_scratch", swap_in))
+                stack.enter_context(patch.object(sqlite3, "connect", swap_out))
             elif phase == "unreadable":
                 companion = UNREADABLE_COMPANIONS[self.kind]
                 relative, encode = companion if isinstance(companion, tuple) else (companion, CASES[self.kind][1])
@@ -271,7 +346,7 @@ class SnapshotRun:
 
                 stack.enter_context(patch_lookup("open_content", deny))
 
-            if self.kind in {"omp-pi", "editor-chat", "cataly-hub"}:
+            if self.sqlite:
                 fingerprint = sqlite_snapshot._fingerprint
 
                 def observe_fingerprint(source):
@@ -444,7 +519,7 @@ class SnapshotInventoryTests(unittest.TestCase):
     def test_registry_coverage(self):
         # Job scope excludes this vendor family. Discover its keys from the registry.
         registered = {p.collector_kind for p in _builtin_providers()}
-        accounted = CASES.keys() | NO_FILE_DIGEST
+        accounted = {kind.partition(":")[0] for kind in CASES} | NO_FILE_DIGEST
         self.assertFalse(accounted - registered)
         # The excluded application ships exactly three providers under one family.
         untested = [kind.rsplit("-", 1) for kind in registered - accounted]
@@ -516,7 +591,7 @@ def provider_case(kind, phase):
             def test_reports_the_replaced_file(self):
                 self.assertTrue(self.reported_file, f"{kind} emitted neither a file-bound row nor a refusal for its input")
 
-    name = "Test_" + kind.replace("-", "_") + "_" + phase
+    name = "Test_" + re.sub(r"\W", "_", kind) + "_" + phase
     ProviderSnapshot.__name__ = ProviderSnapshot.__qualname__ = name
     return ProviderSnapshot
 
@@ -526,6 +601,18 @@ for _kind in CASES:
         _case = provider_case(_kind, _phase)
         globals()[_case.__name__] = _case
 del _case
+
+
+class CitedCopyTests(unittest.TestCase):
+    def test_rows_cite_the_bytes_of_the_copy_they_were_read_from(self):
+        for kind in SQLITE_CASES:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                run = SnapshotRun(Path(tmp).resolve(), kind)
+                payload = run.collect("between_reads", MARKERS[0])
+                self.assertTrue(run.swapped, "the database was never copied")
+                observed = run.observations(self, payload)
+                self.assertIn(MARKERS[1], {marker for _, marker, _ in observed}, "no row came from the copy")
+                self.assertEqual([item for item in observed if run.sha256[item[1]] != item[2]], [])
 
 
 def unreadable_case(kind):

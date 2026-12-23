@@ -8,7 +8,6 @@ import { caseCommands } from "../commands/builtin";
 import { collapseViewerPane, expandViewerPane } from "../commands/paneFocus";
 import { registerCommands, resetCommandRegistry, runCommand } from "../commands/registry";
 import type { RowRef } from "../contracts/rowRef";
-import { useViewPrefs } from "../features/review/viewPrefs";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { VIEWER_COLLAPSED_KEY, viewerPaneCollapsed } from "../state/slices/overlays";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -147,7 +146,7 @@ it("matches only the current layout's mapped tree separator", () => {
     },
     locator: (selector: string) => Array.from(document.querySelectorAll(selector)),
   };
-  const layouts = ["WidePanes", "ClassicPanes", "InlineTreeAndGrid"] as const;
+  const layouts = ["WidePanes", "InlineTreeAndGrid"] as const;
   function expectLayout(active: (typeof layouts)[number]) {
     for (const layout of layouts) {
       const feature = map.features[`${layout}.separator.트리 너비 조절`];
@@ -156,13 +155,7 @@ it("matches only the current layout's mapped tree separator", () => {
   }
 
   render(<Layout />);
-  try {
-    expectLayout("WidePanes");
-    act(() => useViewPrefs.getState().setClassicSplit(true));
-    expectLayout("ClassicPanes");
-    act(() => useAppStore.getState().navigate({ runId: "r1", collection: "process" }));
-    expectLayout("InlineTreeAndGrid");
-  } finally {
-    act(() => useViewPrefs.getState().setClassicSplit(false));
-  }
+  expectLayout("WidePanes");
+  act(() => useAppStore.getState().navigate({ runId: "r1", collection: "process" }));
+  expectLayout("InlineTreeAndGrid");
 });

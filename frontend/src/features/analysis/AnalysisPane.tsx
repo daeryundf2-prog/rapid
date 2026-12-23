@@ -19,15 +19,12 @@ import { formatTimestamp } from "../../utils/time";
 import { DataGrid } from "../grid/DataGrid";
 import { formatCount } from "../grid/gridUtils";
 import {
-  ANALYSIS_NODES,
   type AnalysisNodeDef,
   analysisNode,
   formatDuration,
   isAllFailed,
   kindLabel,
-  latestForNode,
   nodeStateIcon,
-  nodeStateLabel,
   ocrOutcome,
   progressText,
   STATUS_LABEL,
@@ -142,39 +139,6 @@ function SnapshotActions({ job }: { job: AnalysisState }) {
   );
 }
 
-function Overview({ runId }: { runId: string }) {
-  const { analyses } = useAnalyses(runId);
-  return (
-    <section className="analysis-pane" aria-labelledby="analysis-overview-title">
-      <div className="analysis-head">
-        <h2 id="analysis-overview-title">분석 결과</h2>
-        <p className="analysis-desc">
-          처리 단계에서 실행한 추가 분석의 결과입니다. 탐색 트리의 도메인 노드로도 열 수 있습니다.
-        </p>
-      </div>
-      <ul className="analysis-overview">
-        {ANALYSIS_NODES.map((node) => {
-          const last = latestForNode(analyses, node);
-          return (
-            <li key={node.id}>
-              <a
-                className="stage-link"
-                href={serializeRoute({ runId, collection: "analysis", kind: node.id })}
-              >
-                <Icon name={nodeStateIcon(last?.status ?? null)} />
-                {node.label}
-              </a>
-              <span className="analysis-desc">
-                {nodeStateLabel(last?.status ?? null)} · {node.description}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNodeDef; routedId?: string }) {
   const { analyses, unavailable, error } = useAnalyses(runId);
   const { timezone } = useTimezone();
@@ -255,12 +219,11 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
   );
 }
 
-/** Grid slot content for `#/case/{run}/explore/analysis[/{node}]`. */
 export function AnalysisPane() {
   const { route } = useRoute();
   const runId = route.runId;
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
-  if (!route.kind) return <Overview runId={runId} />;
+  if (!route.kind) return <p className="pane-empty">왼쪽 목록에서 분석을 고르세요.</p>;
   const node = analysisNode(route.kind);
   if (!node) return <p className="pane-empty">알 수 없는 분석 작업입니다: {route.kind}</p>;
   return <NodePane runId={runId} node={node} routedId={route.analysisId} />;

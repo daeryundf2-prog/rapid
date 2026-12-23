@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from pydantic import Field, field_validator, model_validator
 
 from ....core.jobs import is_relative_to
+from ....core.local_paths import names_remote_or_device
 from ..analyses import (
     ANALYSIS_RUNNER,
     ROWS_FILE_NAME,
@@ -37,7 +38,7 @@ def _row_path_keys(value: object) -> list[str]:
     """
     keys = [ntfs_path_key(value)]
     text = str(value or "")
-    if text and os.path.isabs(text):
+    if text and os.path.isabs(text) and not names_remote_or_device(text):
         try:
             resolved = ntfs_path_key(Path(text).resolve())
         except (OSError, RuntimeError, ValueError):
@@ -371,7 +372,7 @@ def _exact_path_keys(value: object) -> list[str]:
     """NFC spelling of ``value`` as given and, for an absolute path, of its resolved form (case and separators kept)."""
     text = str(value or "")
     keys = [unicodedata.normalize("NFC", text)]
-    if text and os.path.isabs(text):
+    if text and os.path.isabs(text) and not names_remote_or_device(text):
         try:
             resolved = unicodedata.normalize("NFC", str(Path(text).resolve()))
         except (OSError, RuntimeError, ValueError):

@@ -13,57 +13,22 @@ import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
 import { serializeRoute } from "../../router";
-import { useRoute, useTimezone } from "../../state/hooks";
-import { formatTimestamp } from "../../utils/time";
+import { useRoute } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
-import { EXPORT_ACTIONS, reportCapNotice, useExportHistory } from "../case/exports";
+import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
 import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
+import { ExportHistory } from "./ExportHistory";
 import { ReportPreview } from "./ReportPreview";
+import { STAGE_HEADING_ID } from "./stages";
 import { useReportChecklist } from "./useReportChecklist";
 import { useReviewCounts } from "./useReviewCounts";
 import "./stages.css";
 
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
-
-/** In-page sections of the 보고 page (the left panel jumps to them). */
-const REPORT_SECTIONS = [
-  { id: "report-check", label: "보고 전 점검" },
-  { id: "report-preview", label: "보고서에 들어갈 항목" },
-  { id: "report-export", label: "내보내기" },
-  { id: "report-outputs", label: "처리 결과 파일" },
-] as const;
-
-/** Left panel of the 보고 stage: the page's sections (the export actions live in the page body). */
-export function ReportPanel() {
-  const { route } = useRoute();
-  if (!route.runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
-  return (
-    <nav className="stage-panel" aria-labelledby="report-sections-title" data-testid="report-panel">
-      <h2 id="report-sections-title">보고 화면</h2>
-      <ul>
-        {REPORT_SECTIONS.map((section) => (
-          <li key={section.id}>
-            <button
-              type="button"
-              className="stage-link"
-              onClick={() => {
-                const target = document.getElementById(section.id);
-                target?.scrollIntoView({ block: "start" });
-                target?.focus({ preventScroll: true });
-              }}
-            >
-              <span>{section.label}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
@@ -107,12 +72,9 @@ function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   );
 }
 
-/** Centre of the 보고 stage. */
 export function ReportPage() {
   const { route } = useRoute();
-  const { timezone } = useTimezone();
   const runId = route.runId;
-  const records = useExportHistory((s) => s.records);
   const counts = useReviewCounts(runId);
   const { board, check, reloadingBoard, checklistRef, retryBoard, including, includeRelevant, message } =
     useReportChecklist(runId);
@@ -123,18 +85,18 @@ export function ReportPage() {
     retry: false,
     staleTime: 30_000,
   });
-  const report = useCommandState("export.case-report");
-  const openDialog = useCommandState("export.open");
+  const report = useCommandState(REPORT_ACTION.commandId);
   const [outputsOpen, setOutputsOpen] = useState(route.collection === "outputs" && Boolean(route.row));
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
-  const mine = records.filter((record) => record.runId === runId);
   const bookmarkIncluded = counts.data?.case_json.include_in_report ?? 0;
   const capNotice = reportCapNotice(counts.data?.report_candidates ?? check?.included.length);
   const outputCount = outputs.data?.rows.length;
 
   return (
-    <section className="stage-page is-report" aria-labelledby="report-title" data-testid="report-page">
-      <h2 id="report-title">보고</h2>
+    <section className="stage-page is-report" aria-labelledby={STAGE_HEADING_ID} data-testid="report-page">
+      <h1 id={STAGE_HEADING_ID} tabIndex={-1} className="stage-page-title">
+        보고
+      </h1>
 
       <section
         key={runId}
@@ -144,7 +106,7 @@ export function ReportPage() {
         aria-labelledby="report-check-title"
         ref={checklistRef}
       >
-        <h3 id="report-check-title">보고 전 점검</h3>
+        <h2 id="report-check-title">보고 전 점검</h2>
         <ReportEvidenceHashCheck runId={runId} />
         {reloadingBoard ? (
           <p className="analysis-desc">판정 목록을 불러오는 중…</p>
@@ -235,9 +197,9 @@ export function ReportPage() {
         tabIndex={-1}
         aria-labelledby="report-preview-title"
       >
-        <h3 id="report-preview-title">
+        <h2 id="report-preview-title">
           보고서에 들어갈 항목 {check ? `${formatCount(check.included.length)}건` : ""}
-        </h3>
+        </h2>
         {!check ? (
           <p className="analysis-desc">
             {reloadingBoard ? "판정 목록을 불러오는 중…" : "판정 목록을 다시 불러오면 미리보기를 표시합니다."}
@@ -255,50 +217,29 @@ export function ReportPage() {
         tabIndex={-1}
         aria-labelledby="report-export-title"
       >
-        <h3 id="report-export-title">내보내기</h3>
+        <h2 id="report-export-title">내보내기</h2>
         <div className="report-export-primary">
           <ReasonButton
             className="button primary roomy"
             reason={report.disabledReason}
             data-testid="report-export-primary"
-            onClick={() => void openDialog.run()}
+            onClick={() => void report.run()}
           >
             보고서 내보내기…
           </ReasonButton>
-          <p className="report-export-audience">{EXPORT_ACTIONS[0]?.audience}</p>
+          <p className="report-export-audience">{REPORT_ACTION.audience}</p>
         </div>
-        <h4 className="report-export-more">다른 형식</h4>
+        <h3 className="report-export-more">다른 형식</h3>
         <ul className="report-export-list">
-          {EXPORT_ACTIONS.filter((action) => action.kind !== "case-report").map((action) => (
+          {OTHER_EXPORT_ACTIONS.map((action) => (
             <li key={action.commandId}>
-              <CommandButton command={action.commandId} label={`${action.label} 내보내기`} showReason />
+              <CommandButton command={action.commandId} label={`${action.label} 내보내기`} />
               <p className="report-export-audience">{action.audience}</p>
             </li>
           ))}
         </ul>
-        <h4 className="report-export-more">이 세션에서 내보낸 파일</h4>
-        {mine.length === 0 ? (
-          <p className="analysis-desc">아직 없습니다.</p>
-        ) : (
-          <table className="analysis-history" aria-label="내보내기 이력">
-            <thead>
-              <tr>
-                <th scope="col">종류</th>
-                <th scope="col">파일</th>
-                <th scope="col">시각</th>
-              </tr>
-            </thead>
-            <tbody>
-              {mine.map((record) => (
-                <tr key={`${record.at}:${record.fileName}`}>
-                  <td>{record.label}</td>
-                  <td className="mono">{record.fileName}</td>
-                  <td>{formatTimestamp(record.at, timezone)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <h3 className="report-export-more">내보내기 이력</h3>
+        <ExportHistory runId={runId} />
       </section>
 
       <details

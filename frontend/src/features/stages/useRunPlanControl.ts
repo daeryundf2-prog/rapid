@@ -4,13 +4,11 @@ import { announce } from "../../a11y";
 import {
   controlRunPlan,
   FINISHED_TASK_STATUSES,
-  type PlanControlAction,
   type PlanTarget,
   type RunPlan,
   runPlanQueryKey,
 } from "../../api/runPlan";
 import { RUNS_QUERY_KEY } from "../../api/runsProgress";
-import { CANCEL_ALL_CONFIRM, confirmAction } from "../../commands/reasons";
 import { statusLabel } from "../../components/Badge";
 import { useAppStore } from "../../state/store";
 import { formatCount } from "../grid/gridUtils";
@@ -58,8 +56,7 @@ function errorText(error: unknown): string {
 export function useRunPlanControl(runId: string) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const send = async (action: PlanControlAction, targets: PlanTarget[] | undefined, what: string) => {
-    if (action === "cancel_all" && !confirmAction(CANCEL_ALL_CONFIRM)) return;
+  const send = async (action: "cancel" | "skip", targets: PlanTarget[], what: string) => {
     setBusy(true);
     try {
       // An in-flight plan poll that resolves after the reply would put the old plan back.

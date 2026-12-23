@@ -237,13 +237,17 @@ def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors:
     return records
 
 
+LOCALE_NAME = re.compile(r"[A-Za-z0-9_-]{2,32}")
+
+
 def resolve_extension_message(value: object, extension_dir: Path, default_locale: str) -> str:
     text = str(value or "")
     match = re.fullmatch(r"__MSG_(\w+)__", text)
     if not match:
         return text
     key = match.group(1).lower()
-    locales = [default_locale, "ko", "en", "en_US"] if default_locale else ["ko", "en", "en_US"]
+    # WHY: ``default_locale`` is evidence text and must be a locale name of the format.
+    locales = [default_locale, "ko", "en", "en_US"] if LOCALE_NAME.fullmatch(default_locale) else ["ko", "en", "en_US"]
     for locale in locales:
         messages = extension_dir / "_locales" / locale / "messages.json"
         try:

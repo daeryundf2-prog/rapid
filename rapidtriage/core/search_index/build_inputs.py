@@ -206,11 +206,13 @@ def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[s
     return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
 
 
+OUTSIDE_ROOTS_DOC_SKIP = "doc-outside-allowed-roots"
+OUTSIDE_ROOTS_OUTPUT_SKIP = "output-outside-allowed-roots"
 LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
 LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP = "doc-body-legacy-office-text-unextracted"
 
 
-def _legacy_office_bodies(meta: Mapping[str, object], key: str) -> int:
+def _skipped_count(meta: Mapping[str, object], key: str) -> int:
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     skipped = summary.get("skipped") if isinstance(summary.get("skipped"), Mapping) else {}
     count = skipped.get(key)
@@ -228,11 +230,12 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
     """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
     try:
         source = Path(path)
-        if not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES:
-            return None
         from ..docs import extract_text
+        from ..docs.archive_members import split_member_path
 
-        text = extract_text(source, kind)
+        if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
+            return None
+        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
         return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None

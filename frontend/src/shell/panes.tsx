@@ -10,7 +10,6 @@ import { useEscape } from "../a11y";
 import { CommandButton } from "../commands/CommandButton";
 import { focusMain, MAIN_ID, VIEWER_ID } from "../commands/paneFocus";
 import { runCommand, useCommandState } from "../commands/registry";
-import { readClassicLayout, writeClassicLayout } from "../features/review/viewPrefs";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { Icon } from "../icons";
 import { usePanelLayout } from "../state/hooks";
@@ -25,7 +24,7 @@ export const VIEWER_DEFAULT = "440px";
 /** Width of the collapsed viewer rail (no row selected, or 뷰어 접기). */
 export const VIEWER_RAIL = "36px";
 
-function GridPane() {
+export function GridPane() {
   return (
     <main id={MAIN_ID} tabIndex={-1} className="pane-frame" aria-label="목록" data-testid="grid-region">
       <Slot name="grid" fallback={<p className="pane-empty">목록을 불러오는 중…</p>} />
@@ -66,7 +65,6 @@ function InlineTreeAndGrid({ id, treeSize }: { id: string; treeSize: string }) {
   );
 }
 
-/** 접수·처리·보고: left panel + page, no viewer column. */
 export function TwoPanes({ narrow, treeDrawer }: { narrow: boolean; treeDrawer: boolean }) {
   return (
     <TreeAndGrid id="rapidtriage-console-2col" treeSize={narrow ? "28%" : TREE_DEFAULT} drawer={treeDrawer} />
@@ -270,68 +268,5 @@ export function NarrowPanes({ treeDrawer }: { treeDrawer: boolean }) {
         <ViewerSlot drawer />
       </aside>
     </div>
-  );
-}
-
-/**
- * 클래식 분할 (AXIOM E3, research §7.2): tree | grid above · viewer (details) below, both
- * resizable. Toggled by ` (view.classicSplit) and kept across reloads. The viewer is always
- * shown here (no rail); while it lives in its own window the bottom pane says so.
- */
-export function ClassicPanes() {
-  const poppedOut = usePopoutHost((s) => s.status === "open");
-  const rowsRef = useRef<GroupImperativeHandle>(null);
-  // Like WidePanes: a dragged grid/viewer split is saved and applied once after mount.
-  useEffect(() => {
-    const saved = readClassicLayout();
-    if (saved?.[PANEL.grid] && saved[PANEL.viewer]) rowsRef.current?.setLayout(saved);
-  }, []);
-  const fold = useTreeFold(TREE_DEFAULT);
-  return (
-    <Group
-      id="rapidtriage-console-classic"
-      orientation="horizontal"
-      onLayoutChanged={(_layout, meta) => {
-        if (meta?.isUserInteraction) fold.onUserLayout();
-      }}
-      style={{ height: "100%" }}
-    >
-      <TreeColumn fold={fold} size={TREE_DEFAULT} />
-      <Separator id="classic-tree-resize" aria-label="트리 너비 조절" className="resize-handle" />
-      <Panel id="pane-classic" minSize="420px">
-        <Group
-          id="rapidtriage-console-classic-rows"
-          orientation="vertical"
-          groupRef={rowsRef}
-          onLayoutChanged={(layout, meta) => {
-            if (meta?.isUserInteraction) writeClassicLayout({ ...layout });
-          }}
-          style={{ height: "100%" }}
-        >
-          <Panel id={PANEL.grid} defaultSize="55%" minSize="160px">
-            <GridPane />
-          </Panel>
-          <Separator aria-label="뷰어 높이 조절" className="resize-handle resize-handle-rows" />
-          <Panel id={PANEL.viewer} defaultSize="45%" minSize="160px">
-            <aside
-              id={VIEWER_ID}
-              tabIndex={-1}
-              className="pane-frame"
-              aria-label="뷰어 패널 (아래)"
-              data-testid="viewer-region"
-              data-split="classic"
-            >
-              {poppedOut ? (
-                <PopoutRail />
-              ) : (
-                <div className="viewer-slot">
-                  <ViewerSlot drawer={false} />
-                </div>
-              )}
-            </aside>
-          </Panel>
-        </Group>
-      </Panel>
-    </Group>
   );
 }

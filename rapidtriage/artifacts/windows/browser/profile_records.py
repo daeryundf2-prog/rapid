@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import DatabaseCopy
 from ..common import build_forensic_review
 from .ai_storage import extract_ai_conversation_candidates
 from .ai_transcript import (
@@ -100,6 +101,7 @@ def build_browser_artifacts(
     browser: str,
     profile: str,
     source_path: Path,
+    database_copy: DatabaseCopy,
     history_rows: list[dict[str, object]],
     download_rows: list[dict[str, object]],
     parser: str | None = None,
@@ -108,10 +110,11 @@ def build_browser_artifacts(
     ai_conversation_artifact_type: str = "browser-ai-conversation",
     storage_inventory_artifact_type: str = "browser-storage-inventory",
 ) -> list[ArtifactRecord]:
+    """Records of one profile; ``database_copy`` is the copy of ``source_path`` the history rows were read from."""
     usage_rows = summarize_internet_usage(history_rows)
     ai_rows = extract_ai_usage(history_rows)
     profile_dir = source_path.parent
-    source_hashes = file_hashes(source_path)
+    source_hashes = database_copy.hashes or file_hashes(source_path)
     conversation_rows = extract_ai_conversation_candidates(profile_dir)
     storage_inventory = inventory_browser_storage_artifacts(profile_dir)
     location = {"user": user, "browser": browser, "profile": profile, "profile_dir": profile_dir}
@@ -134,26 +137,27 @@ def build_browser_artifacts(
         parser=parser or "browser-history",
         parser_version=parser_version,
     )
+    history_record.details.update(database_copy.citation())
     records = [history_record]
     evidence = ai_transcript_evidence(**location, conversation_rows=conversation_rows)
     if ai_rows:
-        records.append(
-            build_browser_ai_usage_record(
-                provider=provider,
-                artifact_type=ai_artifact_type,
-                user=user,
-                browser=browser,
-                profile=profile,
-                source_path=source_path,
-                source_hashes=source_hashes,
-                ai_rows=ai_rows,
-                conversation_rows=conversation_rows,
-                evidence=evidence,
-                storage_inventory_count=len(storage_inventory),
-                report_grade=history_record.details["browser_report_grade_assessment"],
-                parser_version=parser_version,
-            )
+        usage_record = build_browser_ai_usage_record(
+            provider=provider,
+            artifact_type=ai_artifact_type,
+            user=user,
+            browser=browser,
+            profile=profile,
+            source_path=source_path,
+            source_hashes=source_hashes,
+            ai_rows=ai_rows,
+            conversation_rows=conversation_rows,
+            evidence=evidence,
+            storage_inventory_count=len(storage_inventory),
+            report_grade=history_record.details["browser_report_grade_assessment"],
+            parser_version=parser_version,
         )
+        usage_record.details.update(database_copy.citation())
+        records.append(usage_record)
     if conversation_rows:
         records.append(
             build_ai_conversation_record(

@@ -1,11 +1,5 @@
 // biome-ignore-all lint/a11y: tests drive ARIA widgets through their DOM roles
-/**
- * r4 V3 adversarial review fixes: time ranges in order / whole last minute (F1), hour pickers
- * (F2), modifier keys (F3), card list focus by row key (F4), URL / saved-set validation (F5, F8),
- * half-open geo boxes (F6), Korean error text (F7), map empty / scanning states (F9), 부분 결과 /
- * 콘텐츠 유형 rules mirrored from the server, server-filtered counts.
- */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchFilesPage, fetchTimelinePage } from "../../api/collections";
 import { resetCommandRegistry } from "../../commands/registry";
@@ -29,15 +23,7 @@ import {
   timeWindow,
 } from "../filters/rowConditions";
 import { useGridLocalStore } from "../grid/adapter";
-import {
-  filesHandler,
-  installFetch,
-  jsonResponse,
-  mockLayout,
-  queryWrapper,
-  resetGridStore,
-} from "../grid/testSupport";
-import { CARD_HEIGHT, CardView, isPlainKey, resolveActiveIndex } from "./CardView";
+import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
 import { clusterRows } from "./geo";
 import { MapView } from "./MapView";
 
@@ -265,39 +251,6 @@ describe("server-filtered counts", () => {
     const timeline = await fetchTimelinePage("r", 0, 1, undefined, { offhours: "1" });
     expect(timeline.total).toBeNull();
     expect(timeline.truncated).toBe(true);
-  });
-});
-
-describe("F3 / F4 card list", () => {
-  it("leaves modifier keys alone and resolves the active card by row key", () => {
-    expect(isPlainKey({ ctrlKey: false, metaKey: false, altKey: false })).toBe(true);
-    expect(isPlainKey({ ctrlKey: true, metaKey: false, altKey: false })).toBe(false);
-    expect(isPlainKey({ ctrlKey: false, metaKey: false, altKey: true })).toBe(false);
-    const rows = [row({ rowKey: "a" }), row({ rowKey: "b" }), row({ rowKey: "c" })];
-    expect(resolveActiveIndex(rows, "c", 0)).toBe(2);
-    expect(resolveActiveIndex([rows[2] as GridRow, rows[0] as GridRow], "c", 2)).toBe(0);
-    expect(resolveActiveIndex(rows.slice(0, 1), "c", 2)).toBe(0);
-    expect(resolveActiveIndex([], "c", 5)).toBe(0);
-  });
-
-  it("ignores Ctrl/Alt+J; the list forwards focus to an active card scrolled out of view", async () => {
-    installFetch({ "/files": filesHandler(300) });
-    render(<CardView />, { wrapper: queryWrapper().wrapper });
-    const list = await screen.findByRole("list", { name: /행 카드 목록, 250건/ });
-    const items = () => within(list).getAllByRole("listitem");
-    act(() => items()[0]?.focus());
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "j", ctrlKey: true });
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "j", altKey: true });
-    expect(document.activeElement?.getAttribute("data-card-index")).toBe("0");
-    expect(list.getAttribute("tabindex")).toBeNull();
-    // Scroll the active card out of the virtual window: the list becomes the tab stop.
-    list.scrollTop = 200 * CARD_HEIGHT;
-    fireEvent.scroll(list);
-    await waitFor(() => expect(list.getAttribute("tabindex")).toBe("0"));
-    act(() => list.focus());
-    list.scrollTop = 0;
-    fireEvent.scroll(list);
-    await waitFor(() => expect(document.activeElement?.getAttribute("data-card-index")).toBe("0"));
   });
 });
 

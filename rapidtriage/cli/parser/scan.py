@@ -81,7 +81,7 @@ def register_document_commands(sub: argparse._SubParsersAction) -> None:
 
 
 def register_artifact_commands(sub: argparse._SubParsersAction) -> None:
-    """artifacts, email-external-parse and taxonomy-audit."""
+    """artifacts and email-external-parse."""
     artifacts = sub.add_parser(
         "artifacts",
         help="Run a dedicated artifact collector and save JSON output",
@@ -118,27 +118,6 @@ def register_artifact_commands(sub: argparse._SubParsersAction) -> None:
     email_external.add_argument("--timeout-seconds", type=int, default=300, help="External parser timeout")
     email_external.add_argument("--overwrite", action="store_true", help="Allow writing into a non-empty parser output directory")
     email_external.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    taxonomy_audit = sub.add_parser(
-        "taxonomy-audit",
-        help="Audit target forensic artifact coverage against collectors, artifact types, viewers, tests, and docs",
-        description=(
-            "Audit target forensic artifact coverage so Maestro-style missing artifact families are visible "
-            "instead of being hidden behind broad collector counts"
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage taxonomy-audit --json
-              rapidtriage taxonomy-audit --output rapidtriage-taxonomy-audit.json --strict
-            """
-        ),
-    )
-    taxonomy_audit.add_argument("--repo-root", default=".", help="Repository root to audit (default: current directory)")
-    taxonomy_audit.add_argument("--output", default="rapidtriage-taxonomy-audit.json", help="JSON output path")
-    taxonomy_audit.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-    taxonomy_audit.add_argument("--strict", action="store_true", help="Return exit code 1 when any taxonomy target is incomplete")
 
 
 def register_file_commands(sub: argparse._SubParsersAction) -> None:

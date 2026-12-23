@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
+from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import normalize_key, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -24,12 +24,12 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    database_citation,
     first_matching_column,
     first_regex_match,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
-    safe_source_hashes,
     safe_stat,
     sqlite_count_rows,
     sqlite_rows_query,
@@ -45,9 +45,9 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if not product:
             continue
         stat_result = safe_stat(path)
-        sqlite_profile = desktop_ai_sqlite_profile(path)
+        database_copy = DatabaseCopy()
+        sqlite_profile = desktop_ai_sqlite_profile(path, database_copy)
         message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
-        source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="desktop-ai-app-artifact",
@@ -57,7 +57,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "desktop-ai-app-inventory",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": source_hashes,
+                **database_citation(path, database_copy),
                 "product_hint": product,
                 "artifact_role": desktop_ai_app_role(path),
                 "source_size": stat_result.get("size", 0),
@@ -79,7 +79,6 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             path=path,
             product=product,
             sqlite_profile=sqlite_profile,
-            source_hashes=source_hashes,
         )
 
 
@@ -88,22 +87,23 @@ def collect_desktop_ai_conversation_candidates(
     path: Path,
     product: str,
     sqlite_profile: Mapping[str, object],
-    source_hashes: Mapping[str, str],
 ) -> Iterable[ArtifactRecord]:
     if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
         return
     message_tables = sqlite_profile.get("message_table_candidates")
     if not isinstance(message_tables, list) or not message_tables:
         return
+    database_copy = DatabaseCopy()
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), database_copy=database_copy))
         connection.row_factory = sqlite3.Row
     except sqlite3.Error:
         snapshot_stack.close()
         return
+    citation = database_citation(path, database_copy)
     emitted = 0
     with snapshot_stack:
         for table_profile in message_tables[:DESKTOP_AI_MESSAGE_TABLE_LIMIT]:
@@ -151,7 +151,7 @@ def collect_desktop_ai_conversation_candidates(
                         "parser": "desktop-ai-app-inventory",
                         "parser_version": PARSER_VERSION,
                         "source_path": str(path.resolve()),
-                        "source_hashes": dict(source_hashes),
+                        **citation,
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,
@@ -211,14 +211,14 @@ def desktop_ai_app_role(path: Path) -> str:
     return "application-cache-or-metadata"
 
 
-def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
+def desktop_ai_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> dict[str, object]:
     if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
         return {"database_open_status": "not-sqlite-extension"}
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), database_copy=database_copy))
         connection.row_factory = sqlite3.Row
     except sqlite3.Error as exc:
         snapshot_stack.close()

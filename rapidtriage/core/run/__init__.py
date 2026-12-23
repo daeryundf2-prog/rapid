@@ -164,11 +164,6 @@ from .incremental_indexing import (
 )
 from .input_preparation import image_extract_reporter, prepare_run_input_root
 from .markdown import (
-    append_artifact_summary_rows,
-    append_extract_rows,
-    append_related_document_rows,
-    append_timeline_rows,
-    build_key_hit_rows,
     build_markdown_report,
 )
 from .memory import (
@@ -343,10 +338,6 @@ __all__ = [
     "active_run_progress",
     "all_providers",
     "annotate_step",
-    "append_artifact_summary_rows",
-    "append_extract_rows",
-    "append_related_document_rows",
-    "append_timeline_rows",
     "archive_known_good_feeds",
     "artifact_payload_count",
     "artifact_payload_progress_status",
@@ -371,7 +362,6 @@ __all__ = [
     "build_incremental_reuse_decision_manifest",
     "build_incremental_reuse_plan",
     "build_indicator_summary",
-    "build_key_hit_rows",
     "build_manifest",
     "build_manifest_summary",
     "build_markdown_report",

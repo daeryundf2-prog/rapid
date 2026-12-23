@@ -58,7 +58,7 @@ fn collisions_list<'py>(py: Python<'py>, collisions: &[Collision]) -> PyResult<B
 /// negative `free_at_start` or no `free_space` leaves the run unguarded. Raises a `RuntimeError`
 /// starting with `free-space-reserve` when the reserve would be reached.
 #[pyfunction]
-#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None, skip_extensions=Vec::new()))]
+#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None, skip_extensions=Vec::new(), count_refused_reads=false))]
 #[allow(clippy::too_many_arguments)]
 fn extract_tree(
     py: Python<'_>,
@@ -79,6 +79,7 @@ fn extract_tree(
     min_free_bytes: i64,
     free_space: Option<Py<PyAny>>,
     skip_extensions: Vec<String>,
+    count_refused_reads: bool,
 ) -> PyResult<Py<PyDict>> {
     let reader = reader.to_string();
     let space = free_space.map(|probe| SpaceReserve {
@@ -131,6 +132,7 @@ fn extract_tree(
                         .into_iter()
                         .map(|ext| ext.trim_start_matches('.').to_lowercase())
                         .collect::<HashSet<_>>(),
+                    count_refused_reads,
                 },
             )?;
             let vol = ntfs.vol.borrow();

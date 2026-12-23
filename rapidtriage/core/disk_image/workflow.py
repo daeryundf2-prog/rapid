@@ -78,7 +78,9 @@ def build_raw_split_integrated_workflow_manifest(
         status="ready-after-extraction" if vsc_ready else "blocked",
     )
     source_hash_statuses = [str(row.get("hash_status") or "not-recorded") for row in source_rows]
-    dependency_complete = bool(tool_rows) and all(row.get("available") for row in tool_rows)
+    dependency_complete = bool(tool_rows) and all(row.get("available") for row in tool_rows) or any(
+        row.get("stage") == "native-filesystem-recovery" for row in command_rows
+    )
     blockers = [
         "native-partition-filesystem-parser-not-implemented",
         "raw-split-trusted-recovery-diff-required",

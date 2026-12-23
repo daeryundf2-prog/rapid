@@ -492,7 +492,7 @@ class RunAuditReceiptTests(unittest.TestCase):
     def test_replay_writes_only_into_an_empty_or_new_folder(self) -> None:
         # A folder holding files may be the audited run, whose case DB (the review marks) and
         # audit the run would rebuild before the decisions are carried: the replay stops first.
-        audited = default_run_output_dir(self.source, "seizure", read_only=True)
+        audited = default_run_output_dir(self.source, "seizure")
         run_cli(self.source, audited, *self.args)
         audit_path = audited / "rapidtriage-run-audit.json"
         # Only the audit handed over: the default output is still the recorded run folder.

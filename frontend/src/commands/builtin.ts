@@ -16,10 +16,10 @@ import { type Command, type CommandContext, KEY_MAP } from "../contracts/command
 import { conditionsCommand } from "../features/filters/conditionPanel";
 import { treeEmptyCommand } from "../features/tree/treePrefs";
 import { focusPopout } from "../features/viewer/popout/host";
-import { NO_VIEWER_REASON, stageHasViewer, stageOf } from "../router";
+import { NO_VIEWER_REASON, stageHasPanel, stageHasViewer, stageOf } from "../router";
 import { topOverlay } from "../state/slices/overlays";
-import { DENSITIES, DENSITY_LABEL, THEME_LABEL, THEMES, themeAnnouncement } from "../state/slices/prefs";
-import { anyRunActive, currentRun } from "../state/slices/runs";
+import { themeAnnouncement } from "../state/slices/prefs";
+import { currentRun } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
 import {
   closeTreeDrawer,
@@ -37,17 +37,11 @@ import { registerCommands } from "./registry";
 import { reviewCommands } from "./review";
 import { focusInViewer } from "./verdict";
 
-export { CLASSIC_COLLAPSE_REASON, collapseViewerPane, focusGridWhenReady } from "./paneFocus";
+export { collapseViewerPane, focusGridWhenReady } from "./paneFocus";
 
 export { NO_RUN_REASON };
 
 const needsRun = (ctx: CommandContext) => (ctx.runId ? undefined : NO_RUN_REASON);
-
-/** Say the mode now on screen (after a palette / top-bar colour-mode change). */
-function announceTheme(): void {
-  const s = useAppStore.getState();
-  announce(themeAnnouncement(s.theme, s.systemTheme));
-}
 
 /** Collections "같은 출처" filters in place; any other route falls back to files. */
 const ROWS_FOR_SOURCE_KEEP: ReadonlySet<string> = new Set(["files", "docs", "artifacts", "timeline"]);
@@ -104,69 +98,17 @@ export function appCommands(): Command[] {
       icon: "sun",
       run: () => {
         store().toggleTheme();
-        announceTheme();
+        announce(themeAnnouncement(store().theme, store().systemTheme));
       },
     },
-    {
-      id: "app.theme.system",
-      label: "색상 모드: 시스템 설정 따르기",
-      group: "app",
-      icon: "monitor",
-      disabledReason: () => (store().theme === null ? "이미 시스템 설정을 따릅니다" : undefined),
-      run: () => {
-        store().setTheme(null);
-        announceTheme();
-      },
-    },
-    ...THEMES.map(
-      (theme): Command => ({
-        id: `app.theme.${theme}`,
-        label: `색상 모드: ${THEME_LABEL[theme]}`,
-        group: "app",
-        icon: "contrast",
-        disabledReason: () => (store().theme === theme ? "현재 색상 모드입니다" : undefined),
-        run: () => {
-          store().setTheme(theme);
-          announceTheme();
-        },
-      }),
-    ),
-    {
-      id: "app.settings",
-      label: "화면 설정 (색상 모드)",
-      group: "app",
-      icon: "settings",
-      run: () => {
-        store().setOverlay("palette", false);
-        store().setOverlay("settings", true);
-      },
-    },
-    {
-      id: "app.density.cycle",
-      label: "행 밀도 전환",
-      group: "app",
-      icon: "density",
-      run: () => {
-        store().cycleDensity();
-        announce(`행 밀도: ${DENSITY_LABEL[store().density]}`);
-      },
-    },
-    ...DENSITIES.map(
-      (density): Command => ({
-        id: `app.density.${density}`,
-        label: `행 밀도: ${DENSITY_LABEL[density]}`,
-        group: "app",
-        icon: "density",
-        disabledReason: () => (store().density === density ? "현재 밀도입니다" : undefined),
-        run: () => store().setDensity(density),
-      }),
-    ),
   ];
 }
 
+const STAGE_PAGES: ReadonlySet<string> = new Set(["intake", "process", "review", "outputs"]);
+
 export function navigateCommands(): Command[] {
   const store = useAppStore.getState;
-  return COLLECTION_NODES.map(
+  return COLLECTION_NODES.filter((node) => !STAGE_PAGES.has(node.id)).map(
     (node): Command => ({
       id: `navigate.${node.id}`,
       label: `이동: ${node.label}`,
@@ -245,14 +187,6 @@ export function caseCommands(queryClient: QueryClient): Command[] {
     queryClient.setQueryData(runPlanQueryKey(runId), result.plan);
   };
   return [
-    {
-      id: "case.run-dialog",
-      label: "실행/불러오기",
-      group: "case",
-      icon: "play",
-      disabledReason: () => (anyRunActive(store()) ? "실행 중 처리 작업이 있습니다" : undefined),
-      run: () => store().setOverlay("runDialog", true),
-    },
     {
       id: "case.cancel",
       pendingTarget: (ctx) => ctx.runId,
@@ -362,7 +296,9 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       group: "navigate",
       shortcut: KEY_MAP.treePanel,
       icon: "sidebar",
-      disabledReason: (ctx) => needsRun(ctx),
+      disabledReason: (ctx) =>
+        needsRun(ctx) ??
+        (stageHasPanel(stageOf(store().route)) ? undefined : "이 단계에는 왼쪽 패널이 없습니다"),
       run: () => {
         if (!store().treeIsDrawer) toggleTreePanel();
         else if (store().treeDrawerOpen) closeTreeDrawer();
@@ -399,17 +335,6 @@ export function caseCommands(queryClient: QueryClient): Command[] {
           kind: current === "artifacts" ? route.kind : undefined,
           q: viewerTarget.sourcePath,
         });
-        focusGridWhenReady();
-      },
-    },
-    {
-      id: "export.report",
-      label: "보고서",
-      group: "export",
-      icon: "report",
-      disabledReason: needsRun,
-      run: () => {
-        store().openCollection("outputs");
         focusGridWhenReady();
       },
     },

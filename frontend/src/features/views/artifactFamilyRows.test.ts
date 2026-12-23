@@ -9,13 +9,14 @@ import {
 } from "../filters/filterModel";
 import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { artifactsCollection } from "../grid/columns/artifacts";
-import { artifactFamilyRowsRoute, UNCLASSIFIED_FAMILY } from "./artifactFamilyRows";
+import { FAMILY_FILTER_COLUMN, UNCLASSIFIED_FAMILY } from "./artifactFamilyRows";
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("round-trips a family group to the grid, with one removable scope chip", async () => {
   const ids = ["eventlog", UNCLASSIFIED_FAMILY];
-  const route = parseHash(serializeRoute(artifactFamilyRowsRoute("sample", ids)));
+  const cf = [{ col: FAMILY_FILTER_COLUMN, op: ":" as const, value: ids.join("|") }];
+  const route = parseHash(serializeRoute({ runId: "sample", collection: "artifacts", cf }));
   const filters = filtersFromRoute(route);
   const ref = { id: "artifacts" } as const;
   const base = { ref, offset: 0, limit: 50 };

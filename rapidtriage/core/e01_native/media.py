@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import importlib.metadata
 import io
@@ -187,32 +188,57 @@ def open_ewf_segments(segments: list[Path]) -> Any:
 
 
 class RawMediaHandle:
-    """pyewf-handle-shaped view of a raw/dd image file (stdlib), for ``native_partition_table``.
+    """pyewf-handle-shaped view of a raw/dd image (stdlib), its split parts read as one stream.
 
     ``bytes_per_sector`` is 512 unless the image is a 4Kn GPT disk (``EFI PART`` at byte 4096
     and not at byte 512), where it is 4096."""
 
     bytes_per_sector = 512
 
-    def __init__(self, path: Path):
-        self._file = Path(path).open("rb")
-        self._size = os.fstat(self._file.fileno()).st_size
-        head = self._file.read(4096 + 8)
-        self._file.seek(0)
+    def __init__(self, *parts: Path):
+        self._files: list[Any] = []
+        self._ends: list[int] = []
+        self._position = 0
+        try:
+            for part in parts:
+                self._files.append(Path(part).open("rb"))
+                self._ends.append(self.get_media_size() + os.fstat(self._files[-1].fileno()).st_size)
+            head = self.read(4096 + 8)
+        except BaseException:
+            self.close()
+            raise
+        self._position = 0
         if head[512:520] != GPT_SIGNATURE and head[4096:4104] == GPT_SIGNATURE:
             self.bytes_per_sector = 4096
 
     def get_media_size(self) -> int:
-        return self._size
+        return self._ends[-1] if self._ends else 0
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        return self._file.seek(offset, whence)
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self.get_media_size()}[whence]
+        self._position = base + offset
+        return self._position
 
     def read(self, size: int = -1) -> bytes:
-        return self._file.read(size)
+        left = self.get_media_size() - self._position
+        if size >= 0:
+            left = min(left, size)
+        pieces = []
+        while left > 0:
+            index = bisect.bisect_right(self._ends, self._position)
+            file, start = self._files[index], self._ends[index - 1] if index else 0
+            file.seek(self._position - start)
+            piece = file.read(min(left, self._ends[index] - self._position))
+            if not piece:
+                break
+            pieces.append(piece)
+            self._position += len(piece)
+            left -= len(piece)
+        return pieces[0] if len(pieces) == 1 else b"".join(pieces)
 
     def close(self) -> None:
-        self._file.close()
+        for file in self._files:
+            file.close()
 
 
 class NativeImageError(RuntimeError):

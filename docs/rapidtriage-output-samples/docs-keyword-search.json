@@ -66,6 +66,11 @@
       "binary_rejected_count": 0,
       "truncated": false,
       "note": "크기 상한 초과 문서 0건은 본문을 추출·색인하지 않았습니다(파일 50 MB, 압축 멤버 10 MB 상한). 비인쇄 문자 비율 초과 0건도 색인하지 않았습니다."
+    },
+    "attachments": {
+      "count": 0,
+      "indexed_count": 0,
+      "not_indexed_status_counts": {}
     }
   },
   "manifest": {
@@ -107,7 +112,7 @@
       },
       {
         "name": "email-artifacts",
-        "description": "Email EML/MBOX parsing and PST/OST/MSG bounded mailbox inventory",
+        "description": "Email EML/MBOX parsing (also inside ZIP files) and PST/OST/MSG bounded mailbox inventory",
         "target_platform": "any",
         "supported": true,
         "artifact_count": 0

@@ -88,13 +88,13 @@ it("withdraws the displayed count while another folder loads and announces its r
   try {
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
-    expect(polite.textContent).toMatch(/^12건 · 파일 ·/);
+    expect(polite.textContent?.trim()).toBe("12건");
     rerender(view("folder"));
     expect(polite.textContent).toBe("");
     await act(async () => release());
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
-    expect(polite.textContent).toMatch(/^3건 · 파일 ·/);
+    expect(polite.textContent?.trim()).toBe("3건");
   } finally {
     release();
   }
@@ -211,8 +211,8 @@ it("shows the first index page immediately and announces the confirmed total onc
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
     expect(count.textContent).toBe("900건");
-    expect(screen.getByTestId("live-polite").textContent?.trim()).toBe("900건 · 색인 · 7ms");
-    expect(messages).toEqual(["900건 · 색인 · 7ms"]);
+    expect(screen.getByTestId("live-polite").textContent?.trim()).toBe("900건");
+    expect(messages).toEqual(["900건"]);
   } finally {
     release();
     stop();
@@ -297,7 +297,7 @@ it("waits for an exact count after the index query runs out of time", async () =
     expect(messages).toEqual([]);
     await act(async () => release());
     await settleAnnouncement();
-    expect(messages).toEqual(["900건 · 색인 · 7ms"]);
+    expect(messages).toEqual(["900건"]);
   } finally {
     release();
     stop();
@@ -393,7 +393,7 @@ it("replaces a queued count when refreshed metadata changes the result before pu
     await settleAnnouncement();
     expect(calls.filter((call) => call.url.includes("/artifacts?"))).toHaveLength(2);
     expect(screen.getByTestId("filter-result-count").textContent).toBe("3건");
-    expect(messages).toEqual([expect.stringMatching(/^3건 · 파일 ·/)]);
+    expect(messages).toEqual(["3건"]);
   } finally {
     stop();
     grid.unmount();

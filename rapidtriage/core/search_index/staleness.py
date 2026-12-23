@@ -12,8 +12,10 @@ from pathlib import Path
 from .build_inputs import (
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
-    _legacy_office_bodies,
+    OUTSIDE_ROOTS_DOC_SKIP,
+    OUTSIDE_ROOTS_OUTPUT_SKIP,
     _requires_office_text_rebuild,
+    _skipped_count,
     indexable_analyses,
     source_signature,
     summary_sha256,
@@ -125,15 +127,25 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
         reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
-    missing_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_SKIP)
+    missing_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_SKIP)
     if missing_bodies:
         reasons.append(
             f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
         )
-    unextracted_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
+    unextracted_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
     if unextracted_bodies:
         reasons.append(
             f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
+        )
+    outside_documents = _skipped_count(meta, OUTSIDE_ROOTS_DOC_SKIP)
+    if outside_documents:
+        reasons.append(
+            f"허용된 증거 루트 밖에 있는 문서 {outside_documents:,}개는 원본을 열지 않아 본문을 새로 추출하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
+        )
+    outside_outputs = _skipped_count(meta, OUTSIDE_ROOTS_OUTPUT_SKIP)
+    if outside_outputs:
+        reasons.append(
+            f"허용된 출력 루트 밖에 있는 처리 작업 출력 {outside_outputs:,}개는 색인하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
         )
     if meta.get("source_summary_sha256") != summary_sha256(summary):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")

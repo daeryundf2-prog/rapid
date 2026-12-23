@@ -451,7 +451,7 @@ def native_evtx_report_grade_assessment(details: Mapping[str, object]) -> dict[s
     if report_grade_ready:
         status = "report-grade-ready"
     elif checks.get("passes_basic_record_integrity") and binxml_status in EVTX_FIELD_DECODED_STATUSES:
-        status = "triage-validated-report-grade-blocked"
+        status = "triage-checks-passed-report-grade-blocked"
     else:
         status = "validation-required"
 

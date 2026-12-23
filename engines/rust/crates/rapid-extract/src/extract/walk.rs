@@ -81,6 +81,8 @@ pub struct Walker<'a, M: Media> {
     /// which never writes the paths it computes.
     pub(super) check_paths: bool,
     skip_extensions: HashSet<String>,
+    /// [`Options::count_refused_reads`].
+    count_refused: bool,
 }
 
 impl<'a, M: Media> Walker<'a, M> {
@@ -265,6 +267,13 @@ impl<'a, M: Media> Walker<'a, M> {
         Ok(())
     }
 
+    fn check_refused(&self) -> Result<(), String> {
+        if self.count_refused {
+            return Ok(());
+        }
+        self.ntfs.check_refused()
+    }
+
     /// `_walk_ntfs_dir`. `done` holds the segments the priority pass recovered; only that pass
     /// records into it (`record_done`), so the full walk recovers every path of a hard-linked file.
     fn walk_dir(
@@ -291,7 +300,7 @@ impl<'a, M: Media> Walker<'a, M> {
         };
         let mut seen_segments: HashSet<u64> = HashSet::new();
         for listed in preferred.iter().chain(dos.iter()) {
-            self.ntfs.check_refused()?;
+            self.check_refused()?;
             let name = &listed.name;
             if name == "." || name == ".." {
                 continue;
@@ -384,7 +393,7 @@ impl<'a, M: Media> Walker<'a, M> {
         for pattern in patterns {
             let root = root_record(self.ntfs)?;
             for (chain, record) in self.priority_targets(root, pattern) {
-                self.ntfs.check_refused()?;
+                self.check_refused()?;
                 let mut target = ROOT;
                 for (name, segment, sequence) in &chain {
                     target =
@@ -419,7 +428,7 @@ impl<'a, M: Media> Walker<'a, M> {
         let deleted_dir = extract_dir.join(crate::names::DELETED_SWEEP_DIR);
         let mut consecutive_missing: u64 = 0;
         for index in 0..total {
-            self.ntfs.check_refused()?;
+            self.check_refused()?;
             let record = match self.ntfs.mft_record(index) {
                 Ok(record) => record,
                 Err(_) => {
@@ -507,6 +516,7 @@ pub(super) fn new_walker<'a, M: Media>(
     space: Option<&SpaceReserve>,
     names: OutputNames,
     skip_extensions: HashSet<String>,
+    count_refused: bool,
 ) -> Walker<'a, M> {
     Walker {
         ntfs,
@@ -531,6 +541,7 @@ pub(super) fn new_walker<'a, M: Media>(
         names,
         check_paths: true,
         skip_extensions,
+        count_refused,
     }
 }
 
@@ -544,6 +555,7 @@ pub(super) fn walk_all<M: Media>(
     ntfs: &Ntfs<M>,
     options: &Options<'_>,
 ) -> Result<(), String> {
+    let refused_before = ntfs.refused_count();
     let root = root_record(ntfs)?;
     walker.recover_priority(&options.priority_paths)?;
     let limit = walker.stats.file_limit;
@@ -552,5 +564,6 @@ pub(super) fn walk_all<M: Media>(
         walker.sweep_deleted(&options.extract_dir)?;
     }
     // A read refused late in the walk (the last directory's listing, say) still fails the run.
-    ntfs.check_refused()
+    walker.stats.refused_reads += i128::from(ntfs.refused_count() - refused_before);
+    walker.check_refused()
 }

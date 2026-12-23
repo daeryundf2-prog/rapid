@@ -217,35 +217,39 @@ class StageOptionCacheKeyTests(unittest.TestCase):
 
 
 class ReadOnlyOutputPlacementTests(unittest.TestCase):
-    def test_read_only_run_leaves_source_tree_untouched(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "seized"
-            (source / "docs").mkdir(parents=True)
-            (source / "docs" / "note.txt").write_text("synthetic note", encoding="utf-8")
-            before = tree_snapshot(source)
+    def test_run_without_output_dir_leaves_source_tree_untouched(self) -> None:
+        for flags in (("--read-only",), ()):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "seized"
+                (source / "docs").mkdir(parents=True)
+                (source / "docs" / "note.txt").write_text("synthetic note", encoding="utf-8")
+                before = tree_snapshot(source)
 
-            run_cli(source, None, "--read-only")
+                run_cli(source, None, *flags)
 
-            self.assertEqual(tree_snapshot(source), before)
-            output = Path(tmp) / "seized-rapidtriage-run-seizure"
-            self.assertTrue((output / "rapidtriage-run-summary.json").is_file())
-            self.assertTrue(read_json(output / "rapidtriage-run-summary.json")["safety"]["read_only"])
+                self.assertEqual(tree_snapshot(source), before)
+                output = Path(tmp) / "seized-rapidtriage-run-seizure"
+                self.assertTrue((output / "rapidtriage-run-summary.json").is_file())
+                self.assertEqual(
+                    read_json(output / "rapidtriage-run-summary.json")["safety"]["read_only"], bool(flags)
+                )
 
-    def test_read_only_run_rejects_output_inside_source(self) -> None:
+    def test_run_rejects_output_inside_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "seized"
             source.mkdir()
             (source / "note.txt").write_text("synthetic note", encoding="utf-8")
             before = tree_snapshot(source)
-            with self.assertRaises(SystemExit):
-                run_cli(source, source / "out", "--read-only")
-            self.assertEqual(tree_snapshot(source), before)
+            for flags in ((), ("--read-only",), ("--read-only", "--allow-output-in-evidence")):
+                with self.assertRaises(SystemExit):
+                    run_cli(source, source / "out", *flags)
+                self.assertEqual(tree_snapshot(source), before)
 
-    def test_default_output_dir_is_a_sibling_for_read_only_folders(self) -> None:
+    def test_default_output_dir_is_a_sibling_of_a_source_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "evidence-root"
             root.mkdir()
-            output = default_run_output_dir(root, "seizure", run_id="abc123", read_only=True)
+            output = default_run_output_dir(root, "seizure", run_id="abc123")
             self.assertEqual(output.parent, root.parent)
             self.assertEqual(output.name, "evidence-root-rapidtriage-run-seizure-abc123")
 

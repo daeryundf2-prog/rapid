@@ -62,7 +62,7 @@ def warn_wsl_drive_paths(
     if source is None and destination is None:
         return None
 
-    args = ["python", "-m", "rapidtriage"]
+    args = ["rapidtriage"]
     args.extend(["run"] if mode else ["doctor", "--input-path"])
     args.append(_powershell_path(source, "$InputPath"))
     if mode:

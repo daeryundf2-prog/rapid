@@ -464,54 +464,6 @@ class EvidenceStatMemoTests(unittest.TestCase):
             self.assertFalse(path.is_file())  # cache off: live filesystem again
 
 
-class CapabilitySignalTests(unittest.TestCase):
-    def test_rows_are_flattened_once_and_counts_match_the_naive_scan(self) -> None:
-        from rapidtriage.core import visible_capabilities as caps
-
-        artifacts = {
-            "windows-prefetch": {
-                "summary": {"artifact_count": 3},
-                "artifacts": [
-                    {"artifact_type": "prefetch-file", "details": {"executable_hint": "POWERSHELL.EXE"}},
-                    {"artifact_type": "prefetch-reference", "details": {"referenced_path": "C:/Windows/amcache.hve"}},
-                    {"artifact_type": "other", "details": {"note": "nothing to see"}},
-                ],
-            },
-            "eventlog": {"artifacts": [{"artifact_type": "eventlog-event", "details": {"event_id": "4624"}}]},
-        }
-        calls: list[int] = []
-        original = caps.compact_text
-
-        def counting(value, *, depth=0):
-            if depth == 0:
-                calls.append(id(value))
-            return original(value, depth=depth)
-
-        with mock.patch.object(caps.signals, "compact_text", side_effect=counting):
-            response = caps.build_visible_capability_response(run_summary={"summary": {}}, artifacts=artifacts)
-        rows = [row for payload in artifacts.values() for row in payload["artifacts"]]
-        self.assertEqual(sorted(calls), sorted(id(row) for row in rows))  # once per row
-
-        def naive(terms):
-            lower = [str(term).lower() for term in terms]
-            count = 0
-            for name, payload in artifacts.items():
-                if any(term in name for term in lower):
-                    count += caps.artifact_payload_size(payload)
-                    continue
-                count += sum(1 for row in payload["artifacts"] if any(t in original(row).lower() for t in lower))
-            return count
-
-        rendered = {item["id"]: item for group in response["groups"] for item in group["capabilities"]}
-        for group in caps.CAPABILITY_GROUPS:
-            for capability in group["capabilities"]:
-                self.assertEqual(rendered[capability["id"]]["signal_count"], naive(capability["terms"]), capability["id"])
-        index = caps.ArtifactSignalIndex(artifacts)
-        self.assertEqual(index.signal_count(("powershell",)), 1)
-        self.assertEqual(index.signal_count(("",)), 4)
-        self.assertEqual(index.signal_count(("ws/am",)), naive(["ws/am"]))  # crosses a "/" boundary
-
-
 class UnicodeImagePathTests(unittest.TestCase):
     def test_media_provider_decodes_korean_named_images(self) -> None:
         try:

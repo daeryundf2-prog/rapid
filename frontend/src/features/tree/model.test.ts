@@ -7,7 +7,6 @@ import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
 import { NO_DATA_REASON } from "./model/domainCounts";
 import { findTreeNode, TREE_QUESTIONS } from "./model/questions";
-import { artifactKindNodes } from "./model/serverTree";
 
 const summary = (over: Record<string, number> = {}): RunSummary => ({
   summary: {
@@ -431,10 +430,6 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       "기타 채널",
       "채널 없음",
     ]);
-  });
-
-  it("artifactKindNodes skips zero-count and artifact_type nodes", () => {
-    expect(artifactKindNodes(tree).map((n) => n.kind)).toEqual(["eventlog", "browser"]);
   });
 
   it("review counts for the 검토 panel", () => {

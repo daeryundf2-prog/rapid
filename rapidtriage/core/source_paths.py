@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path, PureWindowsPath
 
+from .local_paths import lexically_within, names_remote_or_device
+
 
 def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list[Path]:
     """Return safe source-path candidates for absolute, relative, and Windows-style paths."""
@@ -10,9 +12,12 @@ def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list
     if not text:
         return []
 
-    roots = [Path(root).expanduser().resolve() for root in allowed_roots]
+    given_roots = [Path(root).expanduser() for root in allowed_roots]
+    roots = [root.resolve() for root in given_roots]
     candidates: list[Path] = []
     requested = Path(text).expanduser()
+    # WHY: a path in an evidence row belongs to the source computer; only roots the run itself reads from are looked up.
+    foreign = names_remote_or_device(text) and not any(lexically_within(text, str(root)) for root in (*given_roots, *roots))
 
     def add(path: Path) -> None:
         try:
@@ -22,7 +27,11 @@ def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list
         if resolved not in candidates:
             candidates.append(resolved)
 
-    if requested.is_absolute():
+    if foreign:
+        windows_tail = windows_path_tail(text)
+        for root in roots if windows_tail else ():
+            add(root.joinpath(*windows_tail))
+    elif requested.is_absolute():
         add(requested)
         # A drive-letter Windows path is only absolute on Windows hosts; the
         # recorded path still needs mapping into extracted/mounted evidence
@@ -49,7 +58,7 @@ def resolve_source_path_in_roots(raw_path: str, allowed_roots: Iterable[Path]) -
         if any(is_relative_to(candidate, root) for root in roots):
             return candidate
     text = str(raw_path or "").strip()
-    return Path(text).expanduser().resolve()
+    return Path(text) if names_remote_or_device(text) else Path(text).expanduser().resolve()
 
 
 def source_path_resolution_diagnostics(

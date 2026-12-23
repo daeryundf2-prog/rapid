@@ -11,13 +11,18 @@ differently in every format. Values are therefore encoded, never pasted:
 * :func:`markdown_text` backslash-escapes the inline markup characters of
   plain text (CommonMark backslash escapes).
 
-:func:`inline_segments` is the matching reader the exporters use.
+:func:`inline_segments` is the matching reader the exporters use. Tables are written with
+:func:`markdown_table` and read back by :func:`markdown_blocks`, so every export lays out the
+same rows.
 """
 
 from __future__ import annotations
 
+import io
 import re
 import string
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # Code spans are one line; control characters are shown as Unicode control
@@ -134,3 +139,72 @@ def find_strong_close(value: str, start: int) -> int | None:
 
 def unescape(value: str) -> str:
     return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", value)
+
+
+@dataclass(frozen=True, slots=True)
+class MarkdownTable:
+    """A pipe table: inline-markdown cells, every row as wide as the widest one."""
+
+    header: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+def markdown_table(header: Iterable[str], rows: Iterable[Iterable[str]]) -> list[str]:
+    """Pipe-table lines of already encoded cells (:func:`markdown_code`, :func:`markdown_text`)."""
+    titles = list(header)
+    return [_table_row(titles), "|" + "---|" * len(titles), *(_table_row(row) for row in rows)]
+
+
+def table_cell(encoded: str) -> str:
+    """One cell: a pipe is escaped (GFM) and a line break shown as a pilcrow, so the row stays whole."""
+    return re.sub(r"\r\n|\r|\n", " ¶ ", encoded).replace("|", "\\|")
+
+
+def _table_row(cells: Iterable[str]) -> str:
+    return "| " + " | ".join(table_cell(cell) for cell in cells) + " |"
+
+
+_TABLE_RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|)+")
+_CELL_BREAK = re.compile(r"(?<!\\)\|")
+
+
+def markdown_blocks(markdown: str) -> Iterator[str | MarkdownTable]:
+    """The lines of a report, each pipe table joined into one :class:`MarkdownTable`.
+
+    Only CR, LF and CRLF delimit lines: a Unicode separator in an evidence filename stays inside
+    its field. Lines inside a code fence are never read as a table."""
+    lines = [line.rstrip("\n") for line in io.StringIO(markdown, newline=None)]
+    index = 0
+    fenced = False
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+        if (
+            not fenced
+            and _is_table_line(stripped)
+            and index + 1 < len(lines)
+            and _TABLE_RULE.fullmatch(lines[index + 1].strip())
+        ):
+            end = index + 2
+            while end < len(lines) and _is_table_line(lines[end].strip()):
+                end += 1
+            yield _parse_table([lines[index], *lines[index + 2 : end]])
+            index = end
+            continue
+        yield lines[index]
+        index += 1
+
+
+def _is_table_line(stripped: str) -> bool:
+    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|")
+
+
+def _parse_table(lines: list[str]) -> MarkdownTable:
+    rows = [
+        [cell.strip().replace("\\|", "|") for cell in _CELL_BREAK.split(line.strip()[1:-1])]
+        for line in lines
+    ]
+    width = max(len(row) for row in rows)
+    header, *body = (tuple(row + [""] * (width - len(row))) for row in rows)
+    return MarkdownTable(header, tuple(body))

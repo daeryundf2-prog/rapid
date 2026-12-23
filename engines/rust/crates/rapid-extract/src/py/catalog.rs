@@ -40,6 +40,7 @@ fn catalog_options(include_deleted: bool) -> Options<'static> {
         // extraction's skip set, so collection_index can serve a catalog-only file's
         // listing/content for a path the extraction walk never writes.
         skip_extensions: HashSet::new(),
+        count_refused_reads: false,
     }
 }
 

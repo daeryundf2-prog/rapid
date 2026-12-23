@@ -67,7 +67,7 @@ def execute_run_request(
     output_dir = (
         Path(request.output_dir).expanduser().resolve()
         if request.output_dir
-        else default_run_output_dir(root, request.mode, run_id=run_id, read_only=request.read_only)
+        else default_run_output_dir(root, request.mode, run_id=run_id)
     )
     rule_set = None
     if request.rules:
@@ -80,6 +80,7 @@ def execute_run_request(
         input_kind=request.input_kind,
         dry_run=request.dry_run,
         read_only=request.read_only,
+        allow_output_in_evidence=request.allow_output_in_evidence,
         max_extract_size_bytes=request.max_extract_size_bytes,
         max_file_count=request.max_file_count,
         memory_cap_bytes=request.memory_cap_bytes,

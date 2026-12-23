@@ -8,8 +8,15 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from ..doc_text.inflate import (
+    MAX_DECOMPRESSED_STREAM_BYTES,
+    TextTooLarge,
+    _inflate,
+    read_zip_member,
+)
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 
+PDF_INFLATED_TOTAL_BYTES = 4 * MAX_DECOMPRESSED_STREAM_BYTES
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".csv", ".tsv", ".xml"}
 
 
@@ -30,9 +37,8 @@ def extract_text_for_rule_matching(path: Path) -> list[str]:
 def _extract_docx_text(path: Path) -> str:
     try:
         with zipfile.ZipFile(path) as archive:
-            with archive.open("word/document.xml") as handle:
-                xml_data = handle.read()
-    except (FileNotFoundError, PermissionError, OSError, zipfile.BadZipFile, KeyError):
+            xml_data = read_zip_member(archive, "word/document.xml")
+    except (FileNotFoundError, PermissionError, OSError, zipfile.BadZipFile, KeyError, TextTooLarge):
         return ""
     try:
         root = safe_xml_fromstring(xml_data)
@@ -51,10 +57,14 @@ def _extract_pdf_text(path: Path) -> str:
     except (FileNotFoundError, PermissionError, OSError):
         return ""
     snippets: list[str] = []
+    # WHY: one budget for all streams of an evidence file.
+    left = PDF_INFLATED_TOTAL_BYTES
     for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", data, re.DOTALL):
         candidates = [stream]
         try:
-            candidates.append(zlib.decompress(stream))
+            if left:
+                candidates.append(_inflate(stream, raw=False, limit=min(left, MAX_DECOMPRESSED_STREAM_BYTES)))
+                left -= len(candidates[-1])
         except zlib.error:
             pass
         for item in candidates:

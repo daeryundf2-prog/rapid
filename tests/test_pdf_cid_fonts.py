@@ -15,8 +15,8 @@ import zlib
 from pathlib import Path
 
 from rapidtriage.core import doc_text, pdf_cid
-from rapidtriage.core.case_report import build_pdf_document, paginate_pdf_lines
 from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.report_pdf import render_report_pdf
 
 
 def build_sfnt(tables: dict[bytes, bytes]) -> bytes:
@@ -405,8 +405,8 @@ class PredefinedCMapTests(unittest.TestCase):
         self.assertIn("glyph-only", result.reason)
 
     def test_rapidtriage_case_report_pdf_is_searchable(self) -> None:
-        # WHY: core/case_report writes HYGoThic-Medium with /UniKS-UCS2-H and no ToUnicode in its PDF.
-        pdf = build_pdf_document(paginate_pdf_lines([("사건 보고서 증거 목록", 14), ("해시 검증 완료", 10)]))
+        # WHY: core/report_pdf writes HYGoThic-Medium with /UniKS-UTF16-H and no ToUnicode in its PDF.
+        pdf = render_report_pdf("## 사건 보고서 증거 목록\n\n해시 검증 완료\n")
         result = extract(pdf)
         self.assertEqual(result.status, "ok")
         self.assertIn("사건 보고서 증거 목록", result.text)

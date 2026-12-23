@@ -37,6 +37,7 @@ GENERATED_PREFIXES = (
     "rapidtriage/web/static/v2/",
     "frontend/src/features/flags/families.fallback.json",
     "tests/fixtures/api_openapi_snapshot.json",
+    "rapidtriage/web/static/manual-ko.html",
 )
 
 
@@ -110,6 +111,7 @@ def main() -> int:
     frontend = REPO_ROOT / "frontend"
     run("콘솔 폴백 다시 만들기", ["npm", "run", "gen:families"], frontend)
     run("콘솔 다시 빌드", ["npm", "run", "build"], frontend)
+    run("설명서 다시 만들기", [sys.executable, "scripts/build-user-manual.py"], REPO_ROOT)
     for prefix in GENERATED_PREFIXES:
         git("add", "-A", "--", prefix.rstrip("/"))
 

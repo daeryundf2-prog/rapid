@@ -60,17 +60,11 @@ def _existing_roots(user_home: Path, spec: AppSpec) -> list[Path]:
     for parts in spec.roots:
         if any("*" in part for part in parts):
             # Store package folders carry a publisher hash (``FacebookInc.Messenger_<hash>``): glob them.
-            try:
-                roots.extend(sorted((item for item in user_home.glob("/".join(parts)) if item.is_dir()), key=lambda item: str(item).lower()))
-            except OSError:
-                pass
+            roots.extend(sorted((item for item in user_home.glob("/".join(parts)) if item.is_dir()), key=lambda item: str(item).lower()))
             continue
         candidate = user_home.joinpath(*parts)
-        try:
-            if candidate.is_dir():
-                roots.append(candidate)
-        except OSError:
-            continue
+        if candidate.is_dir():
+            roots.append(candidate)
     return roots
 
 
@@ -112,9 +106,11 @@ def _glob_files(root: Path, pattern: str, limit: int) -> list[Path]:
 def _walk_files(root: Path, limit: int) -> Iterator[Path]:
     count = 0
     for directory, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort(key=str.lower)
+        # WHY: paths made from ``root`` keep the link rule of the evidence walks, which os.walk does not have.
+        base = root / os.path.relpath(directory, root)
+        dirnames[:] = sorted((name for name in dirnames if (base / name).is_dir()), key=str.lower)
         for name in sorted(filenames, key=str.lower):
-            yield Path(directory) / name
+            yield base / name
             count += 1
             if count >= limit:
                 return

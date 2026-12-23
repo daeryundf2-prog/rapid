@@ -1,7 +1,3 @@
-// AXIOM adoption E3 (plan §4 Q-X8, Q-X10, Q-X12): case tags with keys, tree tag counts =
-// grid rows, soft delete; classic split / media blur kept across reloads; histogram baseline
-// save + compare; 관련 미디어 n = same-hash files. Runs against a synthetic folder with three
-// copies of one picture (no evidence data).
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,40 +213,7 @@ test("web-only install ([web] extra, as in CI): the server makes thumbnails and 
   expect(await preview.json()).toMatchObject({ image: { decoded: true, width: 1, height: 1 } });
 });
 
-test("Q-X10: classic split and media blur survive a reload; baseline compare; 관련 미디어 n", async ({
-  page,
-  request,
-}) => {
-  // Classic split: ` toggles, a reload keeps it.
-  await open(page, `#/case/${runId}/explore/files`);
-  await expect(page.getByRole("grid").first()).toBeVisible();
-  await page.locator("body").focus();
-  await page.keyboard.press("Backquote");
-  await expect(page.getByTestId("workbench-shell")).toHaveAttribute("data-split", "classic");
-  await expect(page.getByRole("complementary", { name: "뷰어 패널 (아래)" })).toBeVisible();
-  expect(await audit(page)).toEqual([]);
-  await page.reload();
-  await expect(page.getByTestId("workbench-shell")).toHaveAttribute("data-split", "classic");
-  await page.locator("body").focus();
-  await page.keyboard.press("Backquote");
-  await expect(page.getByTestId("workbench-shell")).not.toHaveAttribute("data-split", "classic");
-
-  // Histogram baseline: save the run's counts, compare: one row per category, deltas 0.
-  await open(page, `#/case/${runId}/explore/artifacts?view=histogram`);
-  await page.getByRole("button", { name: "현재 건수를 기준선으로 저장…" }).click();
-  await page.getByLabel("기준선 이름").fill("처리 직후");
-  await page.getByTestId("baseline-save").click();
-  const compare = page.getByTestId("hist-compare");
-  await expect(compare).toBeVisible();
-  const server = await request.get(`/api/runs/${runId}/histogram`, { headers: HEADERS });
-  const bars = ((await server.json()) as { bars: unknown[] }).bars;
-  await expect(compare.getByTestId("hist-compare-row")).toHaveCount(bars.length);
-  await expect(compare.getByTestId("hist-compare-row").first()).toHaveAttribute(
-    "aria-label",
-    /증감 0, 노드 열기$/,
-  );
-  expect(await audit(page)).toEqual([]);
-
+test("Q-X10: media blur survives a reload; 관련 미디어 n", async ({ page, request }) => {
   // Media blur in the gallery: Shift+B, kept after a reload; the duplicate picture's badge.
   await open(page, `#/case/${runId}/explore/files?view=thumbnails`);
   const toggle = page.getByTestId("media-blur-toggle");

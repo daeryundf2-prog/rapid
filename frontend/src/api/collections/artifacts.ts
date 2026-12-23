@@ -136,8 +136,8 @@ export async function fetchArtifactsPage(
     return { ...page, elapsedMs: Math.round(now() - started) };
   }
   const counts = await artifactKindCounts(runId, signal);
-  const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
-  return { rows, total, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
+  const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
+  return { ...page, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
 }
 
 async function firstFilteredWindow(
@@ -176,13 +176,16 @@ async function pageAcrossKinds(
   offset: number,
   limit: number,
   signal?: AbortSignal,
-): Promise<{ rows: RawRow[]; total: number }> {
-  const total = counts.reduce((sum, [, n]) => sum + n, 0);
+): Promise<Required<Pick<RawPage, "artifactKindStarts">> & { rows: RawRow[]; total: number }> {
+  const artifactKindStarts = new Map<string, number>();
   const rows: RawRow[] = [];
-  let base = 0;
+  let total = 0;
   for (const [k, n] of counts) {
+    const base = total;
+    artifactKindStarts.set(k, base);
+    total += n;
     const start = Math.max(offset, base);
-    const end = Math.min(offset + limit, base + n);
+    const end = Math.min(offset + limit, total);
     if (end > start) {
       const local = start - base;
       const window = await artifactWindow(runId, { kind: [k], offset: local, limit: end - start }, signal);
@@ -190,10 +193,8 @@ async function pageAcrossKinds(
         rows.push(withLocator(row, k, local + i));
       }
     }
-    base += n;
-    if (base >= offset + limit) break;
   }
-  return { rows, total };
+  return { rows, total, artifactKindStarts };
 }
 
 /** Category window: page across the kinds `restrict` keeps (one `kind=` per kind, or repeated `kind=` with a path filter). */
@@ -237,10 +238,9 @@ async function fetchArtifactKindsPage(
     const page = await firstFilteredWindow(runId, kinds, filter, offset, limit, signal);
     return { ...page, elapsedMs: Math.round(now() - started), kinds };
   }
-  const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
+  const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return {
-    rows,
-    total,
+    ...page,
     offset,
     backend: "file",
     truncated: false,

@@ -23,8 +23,14 @@ from ...core.case import (
     load_case_payload,
 )
 from ...core.case_catalog import default_case_catalog_path
+from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
-from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
+from ...core.disk_image import (
+    discover_split_image_parts,
+    is_raw_image_path,
+    missing_raw_image_tools,
+    native_raw_filesystems,
+)
 from ...core.e01 import (
     is_e01_path,
     missing_e01_tools,
@@ -186,6 +192,18 @@ def run_output_dir_or_none(job: RunJob) -> Path | None:
         return None
 
 
+@contextmanager
+def viewer_scratch(store: RunJobStore, run_id: str) -> Iterator[None]:
+    """Keep the private SQLite copies of one viewer request off the run's evidence root."""
+    job = get_job(store, run_id)
+    root = job.summary.get("root") if job.summary is not None else None
+    if not isinstance(root, str) or not root:
+        yield
+        return
+    with scratch_outside(Path(root), run_output_dir_or_none(job)):
+        yield
+
+
 LAZY_TREE_STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
 LAZY_TREE_STATS_FIELDS = ("placeholders", "files_read", "bytes_read", "read_errors", "short_reads")
 _MAX_STATS_FILE_BYTES = 65_536
@@ -277,6 +295,10 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
                     return ""
     elif is_raw_image_path(path):
         missing = missing_raw_image_tools()
+        if missing:
+            with approved_image(path, identities) as image_path:
+                if native_raw_filesystems(discover_split_image_parts(image_path)):
+                    return ""
     elif is_archive_image_path(path):
         missing = missing_archive_image_tools(path.suffix)
     elif is_virtual_disk_path(path):
@@ -388,29 +410,6 @@ def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-def read_run_artifacts_for_capabilities(
-    store: RunJobStore,
-    run_id: str,
-    summary: Mapping[str, object],
-) -> dict[str, object]:
-    outputs = summary.get("outputs")
-    if not isinstance(outputs, Mapping):
-        return {}
-    artifacts: dict[str, object] = {}
-    for output_name in outputs:
-        name = str(output_name)
-        if not name.startswith("artifacts_"):
-            continue
-        try:
-            artifacts[name.removeprefix("artifacts_")] = store.read_output(run_id, name)
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
-            artifacts[name.removeprefix("artifacts_")] = {
-                "artifacts": [],
-                "capability_load_error": True,
-            }
-    return artifacts
-
-
 def get_output_path(store: RunJobStore, run_id: str, output_name: str) -> Path:
     try:
         return store.output_path(run_id, output_name)
@@ -471,7 +470,7 @@ def resolve_allowed_source_file(
                 "source_path_resolution": diagnostics,
             },
         )
-    candidate = candidates[0] if candidates else Path(raw_path).expanduser().resolve()
+    candidate = candidates[0] if candidates else raw_path
     raise HTTPException(
         status_code=403,
         detail={

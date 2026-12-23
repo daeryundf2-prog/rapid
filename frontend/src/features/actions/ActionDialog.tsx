@@ -1,10 +1,3 @@
-/**
- * 선택 항목 분석 / 관련 항목 표시 (fe-audit A6, D2). One dialog over the action API v1:
- * it profiles the selection (POST …/actions/select) and marks every row of it in one call
- * (POST …/actions/mark, actor human). The request it sends is shown under "AI에게 맡기기", so
- * an examiner can hand the same instruction to an agent word for word.
- */
-
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { announce } from "../../a11y";
@@ -62,9 +55,6 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
   const data: SelectionProfile | null | undefined = profile.data;
   const request: MarkRequest | null = selection
     ? { selection, mark: { status }, dry_run: false, actor: { kind: "human", name: currentReviewer() } }
-    : null;
-  const agentRequest = request
-    ? { ...request, dry_run: true, actor: { kind: "agent", name: "<에이전트 이름>" } }
     : null;
   const count = data?.total ?? 0;
   const applyReason = !selection
@@ -209,17 +199,6 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
           <p className="action-error" role="alert">
             {error}
           </p>
-        ) : null}
-
-        {agentRequest ? (
-          <details className="action-agent">
-            <summary>AI에게 맡기기: 같은 요청</summary>
-            <p className="action-note">
-              에이전트는 이 본문을 <code>POST /api/runs/{target.runId}/actions/mark</code>로 보냅니다. 먼저
-              미리보기(dry_run)로 건수를 확인한 뒤 적용합니다. 자세한 내용은 docs/ai-action-api.md.
-            </p>
-            <pre>{JSON.stringify(agentRequest, null, 2)}</pre>
-          </details>
         ) : null}
       </div>
     </Modal>

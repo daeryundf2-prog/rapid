@@ -164,7 +164,6 @@ def build_sqlite_viewer_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage web -> source-preview for a SQLite database",
             "GET /api/runs/<run_id>/source-sqlite-table?path=<path>&table=<table>&offset=0&limit=<n>",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 54 --json",
         ],
         "report_guidance": {
             "allowed_use": "read-only-sqlite-preview-triage-pivot",

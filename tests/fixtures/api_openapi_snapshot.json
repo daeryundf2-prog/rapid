@@ -52,10 +52,6 @@
     "/api/cases/{case_id}/evidence/{citation_id}/hash": {
       "post": "rehash_evidence_api_cases__case_id__evidence__citation_id__hash_post"
     },
-    "/api/cases/{case_id}/histogram-baselines": {
-      "get": "list_baselines_api_cases__case_id__histogram_baselines_get",
-      "post": "create_baseline_api_cases__case_id__histogram_baselines_post"
-    },
     "/api/cases/{case_id}/memory": {
       "get": "case_memory_api_cases__case_id__memory_get"
     },
@@ -81,15 +77,6 @@
       "delete": "delete_tag_api_cases__case_id__tags__tag_id__delete",
       "patch": "update_tag_api_cases__case_id__tags__tag_id__patch"
     },
-    "/api/collect/plan": {
-      "post": "collect_plan_api_collect_plan_post"
-    },
-    "/api/collect/profiles": {
-      "get": "collect_profiles_api_collect_profiles_get"
-    },
-    "/api/commercial-readiness": {
-      "get": "commercial_readiness_api_commercial_readiness_get"
-    },
     "/api/crash-reports": {
       "get": "crash_reports_api_crash_reports_get"
     },
@@ -102,17 +89,11 @@
     "/api/doctor": {
       "get": "doctor_api_doctor_get"
     },
-    "/api/enterprise/policy": {
-      "get": "enterprise_policy_api_enterprise_policy_get"
-    },
     "/api/evidence/formats": {
       "get": "evidence_formats_api_evidence_formats_get"
     },
     "/api/evidence/identify": {
       "post": "identify_evidence_path_api_evidence_identify_post"
-    },
-    "/api/forensic-capabilities": {
-      "get": "get_forensic_capabilities_api_forensic_capabilities_get"
     },
     "/api/hash-sets": {
       "get": "get_hash_sets_api_hash_sets_get",
@@ -136,6 +117,9 @@
     },
     "/api/question-packs": {
       "get": "question_packs_api_question_packs_get"
+    },
+    "/api/run-output-check": {
+      "post": "check_run_output_folder_api_run_output_check_post"
     },
     "/api/run-plan/preview": {
       "get": "preview_run_plan_api_run_plan_preview_get"
@@ -182,9 +166,6 @@
     "/api/runs/{run_id}/artifact-export/status": {
       "get": "get_artifact_export_status_api_runs__run_id__artifact_export_status_get"
     },
-    "/api/runs/{run_id}/artifact-family-counts": {
-      "get": "get_artifact_family_counts_api_runs__run_id__artifact_family_counts_get"
-    },
     "/api/runs/{run_id}/artifacts": {
       "get": "get_run_artifacts_api_runs__run_id__artifacts_get"
     },
@@ -196,9 +177,6 @@
     },
     "/api/runs/{run_id}/cancel": {
       "post": "cancel_run_api_runs__run_id__cancel_post"
-    },
-    "/api/runs/{run_id}/capabilities": {
-      "get": "get_run_capabilities_api_runs__run_id__capabilities_get"
     },
     "/api/runs/{run_id}/case": {
       "get": "get_run_case_api_runs__run_id__case_get"
@@ -267,9 +245,6 @@
     "/api/runs/{run_id}/fs-tree": {
       "get": "get_fs_tree_api_runs__run_id__fs_tree_get"
     },
-    "/api/runs/{run_id}/histogram": {
-      "get": "run_histogram_api_runs__run_id__histogram_get"
-    },
     "/api/runs/{run_id}/indicators": {
       "get": "get_run_indicators_api_runs__run_id__indicators_get"
     },
@@ -281,9 +256,6 @@
     },
     "/api/runs/{run_id}/installed-programs/rows": {
       "get": "get_installed_programs_rows_api_runs__run_id__installed_programs_rows_get"
-    },
-    "/api/runs/{run_id}/issues": {
-      "get": "get_run_issues_api_runs__run_id__issues_get"
     },
     "/api/runs/{run_id}/media/groups": {
       "get": "get_media_groups_api_runs__run_id__media_groups_get"
@@ -469,9 +441,6 @@
     "/api/runs/{run_id}/validation-package/file": {
       "get": "download_run_validation_package_api_runs__run_id__validation_package_file_get"
     },
-    "/api/runs/{run_id}/viewer-workflow-validation": {
-      "get": "get_run_viewer_workflow_validation_api_runs__run_id__viewer_workflow_validation_get"
-    },
     "/api/sample-case/run": {
       "post": "run_sample_case_api_sample_case_run_post"
     },
@@ -484,14 +453,12 @@
     "/api/telemetry/metrics": {
       "get": "get_metrics_api_telemetry_metrics_get"
     },
+    "/api/telemetry/settings": {
+      "get": "get_settings_api_telemetry_settings_get",
+      "put": "put_settings_api_telemetry_settings_put"
+    },
     "/api/whoami": {
       "get": "whoami_api_whoami_get"
-    },
-    "/api/workbench/large-result-evidence": {
-      "get": "workbench_large_result_evidence_api_workbench_large_result_evidence_get"
-    },
-    "/api/workbench/smoke-contract": {
-      "get": "workbench_smoke_contract_api_workbench_smoke_contract_get"
     }
   }
 }

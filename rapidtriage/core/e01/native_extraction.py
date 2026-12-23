@@ -1,8 +1,8 @@
-"""In-process extraction with pyewf and an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference)."""
+"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT reader."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .. import e01_native
@@ -16,12 +16,15 @@ from ..e01_extract_engine import (
     run_e01_catalog,
 )
 from ..e01_native import (
+    FAT_READER_TOOL,
     MAX_NATIVE_EXTRACT_FILES,
     NATIVE_EXTRACT_FILES_CEILING,
     NATIVE_MAX_EXTRACT_FILES_ENV,
     NATIVE_MIN_FREE_GB_ENV,
     NATIVE_MOUNT_STRATEGY,
     ExtractProgress,
+    default_native_partition,
+    fat_extraction_notes,
     ntfs_engine_choice,
     ntfs_engine_label,
 )
@@ -37,7 +40,7 @@ from .partitions import (
     _enrich_native_partitions,
     build_partition_selection_metadata,
     mark_selected_partition,
-    select_native_recommended_sector,
+    unextracted_partitions_note,
 )
 from .recovered_root import (
     build_recovered_root_manifest,
@@ -53,7 +56,7 @@ def _extract_e01_native_fallback(
     engine_note: str,
     on_progress: ExtractProgress | None = None,
 ) -> E01ExtractionResult:
-    """Recover files with pyewf and the selected NTFS engine (in-process, no external tools).
+    """Recover the files of one partition with pyewf and the built-in readers (in-process, no external tools).
 
     ``engine_note``: ``preferred`` (auto mode) or ``requested`` (native engine forced).
     """
@@ -79,7 +82,7 @@ def _extract_e01_native_fallback(
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
-    recommended_sector = select_native_recommended_sector(partition_table)
+    recommended_sector = default_native_partition(partition_table)
     partition_selection = build_partition_selection_metadata(
         partition_table,
         selected_start_sector=selected_start_sector,
@@ -92,12 +95,15 @@ def _extract_e01_native_fallback(
         recommended_start_sector=recommended_sector,
     )
     stats = dict(result.get("stats") or {})
-    # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = (
-        E01_RUST_EXTRACT_ENGINE_LABEL if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
+        f"pyewf+{FAT_READER_TOOL}"
+        if result.get("fat_extraction")
+        else E01_RUST_EXTRACT_ENGINE_LABEL
+        if extract_engine.get("active") == "rust"
+        else E01_PYTHON_EXTRACT_ENGINE_LABEL
     )
-    recovery_scope = _native_recovery_scope(engine_label)
+    recovery_scope = native_recovery_scope(engine_label)
     checkpoint_payload.update(
         recovery_scope=recovery_scope,
         tool_inputs=_native_tool_inputs(context, engine_note, engine_label, recovery_scope),
@@ -105,12 +111,16 @@ def _extract_e01_native_fallback(
     selected_partition = dict(result.get("selected_partition") or {})
     partition_offset = int(selected_partition.get("byte_offset") or 0)
     partition_size = int(selected_partition.get("size_bytes") or 0)
-    catalog_status = _catalog_status(
-        dict(result.get("materialization") or {}),
-        segments,
-        extract_dir,
-        partition_offset=partition_offset,
-        partition_size=partition_size,
+    catalog_status = (
+        {"written": False, "reason": "FAT/exFAT partition"}
+        if result.get("fat_extraction")
+        else _catalog_status(
+            dict(result.get("materialization") or {}),
+            segments,
+            extract_dir,
+            partition_offset=partition_offset,
+            partition_size=partition_size,
+        )
     )
     # WHY: the on-demand tree lists every evidence file, so no file is catalog-only there.
     on_demand = dict(result.get("materialization") or {}).get("mode") == "lazy"
@@ -124,32 +134,15 @@ def _extract_e01_native_fallback(
             extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
         )
     recovered_manifest = {
-        **build_recovered_root_manifest(extract_dir),
-        "native_extraction_stats": stats,
+        **native_recovered_manifest(extract_dir, result, marked),
         "engine": engine_label,
-        **({"extract_engine": extract_engine} if extract_engine else {}),
-        # native_e01_extract_engine* (engine used, requested, version, fallback reason, notice).
-        **extract_engine_metadata(extract_engine),
-        "system_artifacts": dict(result.get("system_artifacts") or {}),
-        # Records whose output name another record already took: tagged name (or none), source
-        # path and MFT segment/sequence of each (first 1,000; stats count all).
-        "native_output_name_collisions": list(result.get("output_name_collisions") or []),
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
         "e01_catalog": catalog_status,
         "e01_selective": selective_status,
     }
     command_history.append(
-        {
-            "stage": "native-filesystem-recovery",
-            "engine": engine_label,
-            "files": stats.get("files"),
-            "deleted_files": stats.get("deleted_files"),
-            "errors": stats.get("errors"),
-            "truncated": stats.get("truncated"),
-            "name_collision_renames": stats.get("name_collision_renames"),
-            "name_collisions_unresolved": stats.get("name_collisions_unresolved"),
-        }
+        {"stage": "native-filesystem-recovery", "engine": engine_label, **native_recovery_counts(stats)}
     )
     set_checkpoint_stage(checkpoint_payload, "partition-enumeration", {"status": "completed", "engine": "native-mbr-gpt"})
     set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "completed"})
@@ -166,15 +159,7 @@ def _extract_e01_native_fallback(
         }
     )
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-    warnings = [
-        _native_lead_warning(engine_note, engine_label),
-        "Native recovery walks the allocated NTFS tree and performs a "
-        "best-effort deleted-record sweep; ADS streams, reparse targets, and "
-        "encrypted volumes are not expanded.",
-    ]
-    if extract_engine.get("notice_ko"):
-        warnings.append(str(extract_engine["notice_ko"]))
-    warnings.extend(_native_coverage_warnings(stats))
+    warnings = native_extraction_warnings(result, engine_label, recovered_manifest, engine_note=engine_note)
     return E01ExtractionResult(
         source_path=source_path,
         stage_dir=context.stage,
@@ -194,6 +179,63 @@ def _extract_e01_native_fallback(
         recovery_scope=recovery_scope,
         mount_strategy=NATIVE_MOUNT_STRATEGY,
     )
+
+
+def native_recovered_manifest(
+    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]]
+) -> dict[str, object]:
+    """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``."""
+    stats = dict(result.get("stats") or {})
+    # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
+    extract_engine = dict(result.get("extract_engine") or {})
+    fat_extraction = result.get("fat_extraction")
+    notes = [note] if (note := unextracted_partitions_note(partitions)) else []
+    if isinstance(fat_extraction, Mapping):
+        notes.extend(fat_extraction_notes(fat_extraction, stats))
+    return {
+        **build_recovered_root_manifest(extract_dir),
+        "native_extraction_stats": stats,
+        **({"extract_engine": extract_engine} if extract_engine else {}),
+        # native_e01_extract_engine* (engine used, requested, version, fallback reason, notice).
+        **extract_engine_metadata(extract_engine),
+        "system_artifacts": dict(result.get("system_artifacts") or {}),
+        # Records whose output name another record already took: tagged name (or none), source
+        # path and MFT segment/sequence of each (first 1,000; stats count all).
+        "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
+        "extraction_notes_ko": notes,
+    }
+
+
+def native_recovery_counts(stats: Mapping[str, object]) -> dict[str, object]:
+    """The counts a command-history row carries."""
+    keys = ("files", "deleted_files", "errors", "truncated", "name_collision_renames", "name_collisions_unresolved")
+    return {key: stats.get(key) for key in keys}
+
+
+def native_extraction_warnings(
+    result: Mapping[str, object], engine_label: str, manifest: Mapping[str, object], *, engine_note: str
+) -> list[str]:
+    notes = [str(note) for note in manifest.get("extraction_notes_ko") or ()]
+    fat_extraction = result.get("fat_extraction")
+    if isinstance(fat_extraction, Mapping):
+        return [
+            f"외부 도구 없이 내장 판독기({engine_label})로 {fat_extraction.get('filesystem')} 파티션의 파일을 추출했습니다. "
+            "보고에 쓰기 전에 신뢰할 수 있는 다른 도구의 결과와 비교하십시오.",
+            *notes,
+        ]
+    warnings = [
+        _native_lead_warning(engine_note, engine_label),
+        "Native recovery walks the allocated NTFS tree and performs a "
+        "best-effort deleted-record sweep; reparse targets, encrypted volumes and "
+        "the alternate streams of deleted files are not expanded.",
+    ]
+    extract_engine = dict(result.get("extract_engine") or {})
+    if extract_engine.get("notice_ko"):
+        warnings.append(str(extract_engine["notice_ko"]))
+    named_streams = dict(result.get("named_streams") or {})
+    notes.extend(str(item) for item in named_streams.get("warnings") or ())
+    return [*warnings, *notes, *_native_coverage_warnings(dict(result.get("stats") or {}))]
 
 
 def _catalog_status(
@@ -229,20 +271,30 @@ def _selective_status(*, rust_engine: bool) -> dict[str, object]:
     }
 
 
-def _native_ntfs_tool(engine_label: str) -> str:
-    return "rapid-extract" if engine_label == E01_RUST_EXTRACT_ENGINE_LABEL else "dissect.ntfs"
+def _native_recovery_tool(engine_label: str) -> str:
+    if engine_label.endswith(FAT_READER_TOOL):
+        return FAT_READER_TOOL
+    return "rapid-extract" if "rapid-extract" in engine_label else "dissect.ntfs"
 
 
-def _native_recovery_scope(engine_label: str) -> dict[str, object]:
+def _native_opener(engine_label: str) -> str:
+    return "The raw image is read as a file" if engine_label.startswith("raw+") else "The EWF segment set is opened with pyewf"
+
+
+def native_recovery_scope(engine_label: str) -> dict[str, object]:
+    walked = (
+        "FAT or exFAT partition (allocated tree walk plus deleted directory entries, recovered under _deleted_mft/ "
+        "on the assumption that their content is contiguous)"
+        if engine_label.endswith(FAT_READER_TOOL)
+        else "NTFS partition (allocated tree walk plus a best-effort deleted-record MFT sweep under _deleted_mft/)"
+    )
     return {
         **build_tsk_recover_recovery_scope(),
         "tool": engine_label,
         "note": (
-            "Native in-process decode path: the EWF segment set is opened with pyewf and "
-            f"{_native_ntfs_tool(engine_label)} walks the selected NTFS partition (allocated tree "
-            "walk plus a best-effort deleted-record MFT sweep under "
-            "_deleted_mft/). Engineering-grade path; not a trusted-tool "
-            "substitute."
+            f"Native in-process decode path. {_native_opener(engine_label)} and "
+            f"{_native_recovery_tool(engine_label)} walks the selected {walked}. "
+            "Engineering-grade path; not a trusted-tool substitute."
         ),
     }
 
@@ -253,7 +305,7 @@ def _native_tool_inputs(
     return {
         "mount_tool": "pyewf",
         "partition_tool": "native-mbr-gpt",
-        "recovery_tool": _native_ntfs_tool(engine_label),
+        "recovery_tool": _native_recovery_tool(engine_label),
         "recovery_scope": recovery_scope,
         "requested_start_sector": context.requested_start_sector,
         "engine_note": engine_note,
@@ -261,7 +313,7 @@ def _native_tool_inputs(
 
 
 def _native_checkpoint_payload(context: ExtractionContext, engine_note: str, engine_label: str) -> dict[str, object]:
-    recovery_scope = _native_recovery_scope(engine_label)
+    recovery_scope = native_recovery_scope(engine_label)
     return context.checkpoint_payload(
         recovery_scope=recovery_scope,
         mount_strategy=NATIVE_MOUNT_STRATEGY,
@@ -287,8 +339,10 @@ def _native_lead_warning(engine_note: str, engine_label: str) -> str:
         if engine_note == "requested"
         else "(native engine preferred in auto mode)"
     )
+    tool = _native_recovery_tool(engine_label)
+    opened = f"{tool} read the raw image" if engine_label.startswith("raw+") else f"pyewf + {tool} decoded the E01/Ex01 segment set"
     return (
-        f"pyewf + {_native_ntfs_tool(engine_label)} decoded the E01/Ex01 segment set in-process {why}. "
+        f"{opened} in-process {why}. "
         "Validate recovered content against case requirements; this is an engineering-grade path, "
         "not a trusted-tool substitute."
     )
@@ -323,6 +377,11 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             f"Native extraction stopped writing when the output drive reached its {min_free_gib:.0f} GB "
             f"free-space reserve ({stats.get('disk_space_skips'):,} entries not recovered). Free space "
             f"or choose another output drive, or lower {NATIVE_MIN_FREE_GB_ENV}, and re-run."
+        )
+    if stats.get("refused_reads"):
+        warnings.append(
+            f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {stats.get('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "
+            "나머지 파일은 계속 추출했습니다. 빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하십시오."
         )
     if stats.get("name_collision_renames"):
         warnings.append(

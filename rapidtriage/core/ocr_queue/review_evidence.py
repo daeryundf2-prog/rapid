@@ -253,7 +253,6 @@ def build_ocr_queue_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage ocr-queue <image-folder> --json",
             "GET /api/runs/<run_id>/source-ocr-queue?path=<image-path>&max_items=<n>",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 58 --json",
         ],
         "report_guidance": {
             "allowed_use": "ocr-sidecar-and-queue-triage-pivot",

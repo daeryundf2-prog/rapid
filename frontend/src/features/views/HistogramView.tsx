@@ -23,7 +23,6 @@ import { timeRangeText } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { timeWindow } from "../filters/rowConditions";
 import { useRoute } from "../grid/adapter";
-import { BaselineHistogram } from "../review/BaselineHistogram";
 import { errorText } from "../viewer/useAsync";
 import { emitTimeRangeFilter, toggleExtFilter, toggleTypeFilter } from "./filterEvent";
 import {
@@ -40,7 +39,6 @@ import {
 } from "./histogram";
 import {
   familyFallback,
-  fetchTimelineHistogram as fetchScopedTimelineHistogram,
   histogramCounts,
   histogramQuery,
   useTimelineHistogramScope,
@@ -48,26 +46,6 @@ import {
 import { clipToPlot } from "./timelineRange";
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
-
-/**
- * WHY: Histogram bounds are inclusive evidence timestamps; `instantsOnly` excludes unconfirmed
- * wall clocks as the grid does. `group: "kind"` groups the same events by family rather than source.
- */
-export function fetchTimelineHistogram(
-  runId: string,
-  signal?: AbortSignal,
-  window?: { from: string; to: string },
-  group?: "kind",
-  instantsOnly = false,
-) {
-  return fetchScopedTimelineHistogram(
-    runId,
-    signal,
-    window || group || instantsOnly
-      ? { ...window, ...(group ? { group } : {}), ...(instantsOnly ? { instants: "1" } : {}) }
-      : undefined,
-  );
-}
 
 const CHART_HEIGHT = 160;
 
@@ -418,17 +396,7 @@ function ArtifactHistogram({ runId, kind }: { runId: string; kind?: string }) {
       />
     );
   }
-  const categoryBars = (
-    <CategoryBars bars={bars} basis={kind ? "아티팩트 유형별 건수" : "아티팩트 종류별 건수"} />
-  );
-  // The whole-run kind bars can be saved as a baseline and compared (AXIOM E3).
-  return kind ? (
-    categoryBars
-  ) : (
-    <BaselineHistogram key={runId} runId={runId}>
-      {categoryBars}
-    </BaselineHistogram>
-  );
+  return <CategoryBars bars={bars} basis={kind ? "아티팩트 유형별 건수" : "아티팩트 종류별 건수"} />;
 }
 
 const ALL_ROWS = (_row: GridRow) => true;

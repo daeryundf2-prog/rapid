@@ -70,7 +70,6 @@ export const STAGE_DEFS: Record<Stage, StageDef> = {
   },
 };
 
-/** Heading of the stage's left panel (Layout); stage switches move focus to it. */
 export const STAGE_HEADING_ID = "stage-heading";
 
 /** Last route per `${runId}|${stage}`. */

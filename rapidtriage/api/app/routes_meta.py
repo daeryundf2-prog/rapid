@@ -9,23 +9,14 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
+from ... import __version__
 from ...core.browse import BrowseError, browse_directory, foreign_path_message
-from ...core.collect_plan import (
-    CollectPlanError,
-    build_collect_plan,
-    supported_collect_profiles,
-)
-from ...core.commercial_readiness import (
-    CommercialReadinessError,
-    build_commercial_readiness_report,
-)
 from ...core.crash import (
     export_crash_report_bundle,
     list_crash_reports,
     read_crash_report,
 )
 from ...core.doctor import WARN, DoctorCheck, run_doctor
-from ...core.enterprise import build_enterprise_policy
 from ...core.evidence import identify_evidence, supported_evidence_formats
 from ...core.jobs import RunJobStore, job_progress_view
 from ...core.keyword_packs import (
@@ -39,63 +30,12 @@ from ...core.support_bundle import (
     case_private_names,
     write_support_bundle,
 )
-from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import browse_server_roots
 from .case_workspace import CaseWorkspace, checked_local_path
 from .helpers import get_job
 from .models import (
-    CollectPlanRequest,
     EvidenceIdentifyRequest,
 )
-from .runops import (
-    build_commercial_readiness_api_payload,
-)
-from .viewer_core import (
-    INTERNAL_VALIDATION_PACKAGE_NAMES,
-    build_workbench_large_result_evidence,
-    build_workbench_smoke_contract,
-    resolve_commercial_readiness_validation_package,
-)
-
-
-def commercial_readiness_payload(
-    *,
-    next_gate: str,
-    limit: int,
-    validation_package: str | None,
-    mac_first_evidence: str | None,
-    include_internal_validation: bool,
-) -> dict[str, object]:
-    """Readiness report built from the named validation evidence."""
-    try:
-        if validation_package and validation_package.strip() not in INTERNAL_VALIDATION_PACKAGE_NAMES:
-            validation_package = checked_local_path(
-                validation_package, label="검증 패키지", confine_to_analysis_roots=True
-            )
-        validation_package_path = resolve_commercial_readiness_validation_package(
-            validation_package,
-            include_internal_validation=include_internal_validation,
-        )
-        mac_first_evidence_paths = (
-            [Path(checked_local_path(mac_first_evidence, label="Mac 우선 증거", confine_to_analysis_roots=True)).resolve()]
-            if mac_first_evidence
-            else []
-        )
-        report = build_commercial_readiness_report(
-            validation_package_path=validation_package_path,
-            mac_first_evidence_paths=mac_first_evidence_paths,
-            uplift_targets=limit,
-            uplift_batch_size=5,
-        )
-    except CommercialReadinessError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return build_commercial_readiness_api_payload(
-        report,
-        next_gate=next_gate,
-        limit=limit,
-        validation_package_path=validation_package_path,
-        include_internal_validation=include_internal_validation,
-    )
 
 
 def _run_list_checks(store: RunJobStore | None) -> list[DoctorCheck]:
@@ -134,34 +74,7 @@ def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> Non
 
     @router.get("/api/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-
-    @router.get("/api/workbench/smoke-contract")
-    def workbench_smoke_contract() -> dict[str, object]:
-        return build_workbench_smoke_contract()
-
-
-    @router.get("/api/workbench/large-result-evidence")
-    def workbench_large_result_evidence(record_count: int = Query(100_000, ge=1, le=10_000_000)) -> dict[str, object]:
-        return build_workbench_large_result_evidence(record_count=record_count)
-
-
-    @router.get("/api/commercial-readiness")
-    def commercial_readiness(
-        next_gate: str = Query("commercial_grade", min_length=1, max_length=64),
-        limit: int = Query(8, ge=1, le=50),
-        validation_package: str | None = Query(default=None, max_length=4096),
-        mac_first_evidence: str | None = Query(default=None, max_length=4096),
-        include_internal_validation: bool = Query(False),
-    ) -> dict[str, object]:
-        return commercial_readiness_payload(
-            next_gate=next_gate,
-            limit=limit,
-            validation_package=validation_package,
-            mac_first_evidence=mac_first_evidence,
-            include_internal_validation=include_internal_validation,
-        )
+        return {"status": "ok", "version": __version__}
 
 
     @router.get("/api/doctor")
@@ -191,12 +104,7 @@ def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> Non
 
 
 def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> None:
-    """Policy, evidence formats, folder browsing and evidence identification."""
-
-    @router.get("/api/enterprise/policy")
-    def enterprise_policy() -> dict[str, object]:
-        return build_enterprise_policy()
-
+    """Evidence formats, folder browsing and evidence identification."""
 
     @router.get("/api/evidence/formats")
     def evidence_formats() -> dict[str, object]:
@@ -247,12 +155,7 @@ def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> N
 
 
 def _register_catalog_routes(router: APIRouter) -> None:
-    """Collection profiles and plans, keyword and question packs, capabilities."""
-
-    @router.get("/api/collect/profiles")
-    def collect_profiles() -> dict[str, object]:
-        return {"profiles": list(supported_collect_profiles())}
-
+    """Keyword and question packs, capabilities."""
 
     @router.get("/api/keyword-packs")
     def keyword_packs() -> dict[str, object]:
@@ -272,21 +175,6 @@ def _register_catalog_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=400, detail=str(exc))
 
 
-    @router.post("/api/collect/plan")
-    def collect_plan(request: CollectPlanRequest) -> dict[str, object]:
-        try:
-            return build_collect_plan(
-                Path(checked_local_path(request.root, label="수집 계획 루트", confine_to_analysis_roots=True)).resolve(),
-                profile=request.profile,
-                input_kind=request.input_kind,
-            )
-        except (CollectPlanError, OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
-
-    @router.get("/api/forensic-capabilities")
-    def get_forensic_capabilities() -> dict[str, object]:
-        return build_visible_capability_response()
 
 
 def build_meta_router(store: RunJobStore | None = None, case_workspace: CaseWorkspace | None = None) -> APIRouter:

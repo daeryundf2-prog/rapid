@@ -148,7 +148,7 @@ it("requires explicit test hooks for controls that share an inferred ID", () => 
   );
 });
 
-it("discovers the column resize handle and all five operable panel separators", () => {
+it("discovers the column resize handle and every operable panel separator", () => {
   const { features } = generateMap(join(frontend, "src"));
   expect(features["grid-resize-{id}"]).toMatchObject({
     kind: "action",
@@ -158,7 +158,7 @@ it("discovers the column resize handle and all five operable panel separators", 
     ({ context, selector }) =>
       context?.startsWith("shell/panes.tsx#") && "role" in selector && selector.role === "separator",
   );
-  expect(separators).toHaveLength(5);
+  expect(separators).toHaveLength(3);
   for (const feature of separators)
     expect(feature).toMatchObject({ kind: "action", selector: { name: expect.any(String) } });
 });

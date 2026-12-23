@@ -210,7 +210,6 @@ def build_compare_report_grade_validation_plan(
         "commercial_grade_blockers": list(COMPARE_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage compare <baseline> <item-a> <item-b> --selection-rationale <why> --review-note <note> --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 52 --json",
         ],
         "report_guidance": {
             "allowed_use": "bounded-file-compare-triage-pivot",

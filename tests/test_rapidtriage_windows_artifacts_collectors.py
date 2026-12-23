@@ -5572,7 +5572,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             }
             # Key-tree rows no longer carry per-row report-grade profiles; only
             # recovery candidates do.
-            self.assertNotIn("triage-validated-report-grade-blocked", status_counts)
+            self.assertNotIn("triage-checks-passed-report-grade-blocked", status_counts)
             self.assertIn(
                 {"value": "recovery-candidate-validation-required", "count": 4},
                 summary["details"]["native_report_grade_status_counts"],

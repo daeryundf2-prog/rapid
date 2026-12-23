@@ -381,6 +381,47 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
         self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "full")
 
+    def test_documents_and_outputs_outside_the_allowed_roots_are_not_read_and_are_disclosed(self) -> None:
+        base = Path(self.temp.name)
+        outside = base / "server"
+        outside.mkdir()
+        secret = outside / "secret.txt"
+        secret.write_text("OUTSIDE7731", encoding="utf-8")
+        note = self.fixture["evidence"] / "allowed-note.txt"
+        note.write_text("INSIDE7731", encoding="utf-8")
+        docs = json.loads(Path(self.summary["outputs"]["docs"]).read_text(encoding="utf-8"))
+        docs["candidates"] = [{"path": str(path), "kind": "txt", "text_status": "ok"} for path in (secret, note)]
+        docs_path = self.run_dir / "planted-docs.json"
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        stream = outside / "records.jsonl"
+        stream.write_text('{"artifact_type": "planted", "path": "OUTSIDE7731", "details": {}}\n', encoding="utf-8")
+        head = self.run_dir / "planted-artifacts.json"
+        head.write_text(json.dumps({"command": "artifacts", "kind": "planted", "records_path": str(stream), "artifacts": []}), encoding="utf-8")
+        whole = outside / "files.json"
+        whole.write_text(json.dumps({"command": "files", "candidates": [{"path": "OUTSIDE7731"}]}), encoding="utf-8")
+        summary = {**self.summary, "outputs": {"docs": str(docs_path), "artifacts_planted": str(head), "files": str(whole)}}
+        index = base / "confined.db"
+        allowed_roots = (self.run_dir.resolve(), self.fixture["evidence"].resolve())
+
+        def allowed(raw: str) -> bool:
+            return any(Path(raw).resolve().is_relative_to(root) for root in allowed_roots)
+
+        result = build_search_index(
+            self.run_dir, summary, index_path=index, case_db=base / "absent.db", source_allowed=allowed
+        )
+        with closing(sqlite3.connect(index)) as db:
+            def hits(text: str) -> int:
+                return db.execute("SELECT COUNT(*) FROM search_doc WHERE text LIKE ?", (f"%{text}%",)).fetchone()[0]
+            self.assertEqual((hits("OUTSIDE7731"), hits("INSIDE7731")), (0, 1))
+        self.assertEqual(result["skipped"].get("doc-outside-allowed-roots"), 1)
+        self.assertEqual(result["skipped"].get("output-outside-allowed-roots"), 2)
+        reasons = stale_reasons(index_meta(index), summary, self.run_dir)
+        self.assertTrue(any("증거 루트 밖에 있는 문서 1개" in reason for reason in reasons), reasons)
+        self.assertTrue(any("출력 루트 밖에 있는 처리 작업 출력 2개" in reason for reason in reasons), reasons)
+        build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
+        with closing(sqlite3.connect(index)) as db:
+            self.assertGreater(db.execute("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%OUTSIDE7731%'").fetchone()[0], 1)
+
     def add_legacy_docx(self, name: str, text: str, legacy_body: str, *, padding: int = 0) -> Path:
         """A DOCX row whose case-DB body was stored before the current Office text revision."""
         source = self.fixture["evidence"] / name

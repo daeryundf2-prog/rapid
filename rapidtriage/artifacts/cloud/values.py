@@ -7,55 +7,84 @@ import datetime as dt
 import io
 import json
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
+from functools import lru_cache
 from pathlib import Path
+from typing import BinaryIO
 
 from .._shared import mapping_field, normalize_key, optional_text
+from .._text_encoding import (
+    codec_and_errors,
+    decode_export_text,
+    detect_text_encoding,
+)
+
+CSV_HEAD_BYTES = 64 * 1024
+CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
+_normalized_key = lru_cache(maxsize=4096)(normalize_key)
+
+
+def parse_json_export(data: bytes) -> tuple[object | None, str, str]:
+    """``(payload, encoding, error)`` of an exported JSON document; the payload is ``None`` on an error."""
+    text, encoding = decode_export_text(data)
+    try:
+        return json.loads(text), encoding, ""
+    except (ValueError, RecursionError) as exc:
+        return None, encoding, str(exc)
 
 
 def load_json(path: Path) -> object | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return parse_json_export(path.read_bytes())[0]
+    except OSError:
         return None
 
 
-def load_json_bytes(data: bytes) -> object | None:
+class CsvExportRows:
+    """Rows of an exported CSV, one at a time, in the encoding the whole file decodes in.
+
+    The first ``limit`` rows are handed out and the rest only counted: after the iteration ``read`` and
+    ``total`` are the two counts and ``error`` says why the reading stopped early, if it did.
+    """
+
+    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int) -> None:
+        self._open_stream = open_stream
+        self._limit = limit
+        self.encoding = detect_text_encoding(open_stream)
+        self.read = 0
+        self.total = 0
+        self.error = ""
+
+    def __iter__(self) -> Iterator[Mapping[str, object]]:
+        with self._open_stream() as handle:
+            try:
+                for row in _csv_rows(handle, self.encoding):
+                    self.total += 1
+                    if self.read < self._limit:
+                        self.read += 1
+                        yield row
+            except (csv.Error, UnicodeError) as exc:
+                self.error = str(exc)
+
+
+def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
+    codec, errors = codec_and_errors(encoding)
+    text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
+    for row in csv.DictReader(iter(lambda: text.readline(CSV_LINE_MAX_CHARS), "")):
+        yield {str(key): value for key, value in row.items() if key is not None}
+
+
+def first_csv_row(path: Path) -> Mapping[str, object] | None:
+    """The first record of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
     try:
-        return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=CSV_HEAD_BYTES)
+        with path.open("rb") as handle:
+            head = handle.read(CSV_HEAD_BYTES)
+        codec, _errors = codec_and_errors(encoding)
+        return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
+    except (OSError, UnicodeError, csv.Error):
         return None
-
-
-def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
-    rows: list[Mapping[str, object]] = []
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for index, row in enumerate(reader):
-                if index >= limit:
-                    break
-                rows.append({str(key): value for key, value in row.items() if key is not None})
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return []
-    return rows
-
-
-def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]]:
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
-    rows: list[Mapping[str, object]] = []
-    try:
-        reader = csv.DictReader(io.StringIO(text))
-        for index, row in enumerate(reader):
-            if index >= limit:
-                break
-            rows.append({str(key): value for key, value in row.items() if key is not None})
-    except csv.Error:
-        return []
-    return rows
 
 
 def normalize_cloud_actor(value: object) -> str:
@@ -120,9 +149,9 @@ def preview_json(value: object, *, limit: int = 1000) -> str:
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
+    normalized = {_normalized_key(key): value for key, value in row.items()}
     for key in keys:
-        for candidate in (key, normalize_key(key)):
+        for candidate in (key, _normalized_key(key)):
             if candidate in row and row[candidate] not in (None, ""):
                 return row[candidate]
             if candidate in normalized and normalized[candidate] not in (None, ""):

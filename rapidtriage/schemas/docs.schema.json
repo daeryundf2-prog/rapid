@@ -111,6 +111,12 @@
             "object",
             "null"
           ]
+        },
+        "attachments": {
+          "type": "object"
+        },
+        "archives": {
+          "type": "object"
         }
       }
     },

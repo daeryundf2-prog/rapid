@@ -2,7 +2,7 @@
 
 Status: engineering-reviewed for implementation
 Date: 2026-05-31
-Authority: `docs/plans/rapidforensic-recovery-review-plan-2026-05-30.md`
+Authority: rapidforensic-recovery-review-plan-2026-05-30(삭제된 계획, git 이력)
 
 ## Architecture Summary
 
