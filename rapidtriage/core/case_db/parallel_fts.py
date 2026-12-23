@@ -1,8 +1,8 @@
-"""FTS5 indexes of many long documents, tokenized by several SQLite connections at once.
+"""FTS5 indexes of much text, tokenized by several SQLite connections at once.
 
 FTS5 needs about one second per MB of text, nearly all of it for the trigram
 index, and one connection uses one CPU core. Every worker therefore indexes its
-documents (under their final rowids) in a database of its own; the finished
+rows (under their final rowids) in a database of its own; the finished
 index segments are then copied into the empty tables of the case database.
 A segment does not depend on the others, so the copy only renumbers it and
 writes the list of segments and the row and token totals
@@ -34,7 +34,7 @@ SEGMENT_SHIFT = 37
 
 
 def parallel_index_workers(text_bytes: int) -> int:
-    """Connections worth using for ``text_bytes`` of document text; below 2, index in place."""
+    """Connections worth using for ``text_bytes`` of text; below 2, index in place."""
     return min(MAX_WORKERS, (os.cpu_count() or 1) - 1) if text_bytes >= MIN_TEXT_BYTES else 1
 
 
@@ -48,8 +48,8 @@ class _Segment(NamedTuple):
     last_page: int
 
 
-class ParallelDocumentIndex:
-    """Fills the empty external-content ``tables`` of ``connection`` with ``(rowid, title, body)`` rows.
+class ParallelTextIndex:
+    """Fills the empty external-content ``tables`` of ``connection`` with the same rows: the rowid, then every column.
 
     Use as a context manager: :meth:`finish` copies the indexes, leaving early drops them.
     """
@@ -61,15 +61,16 @@ class ParallelDocumentIndex:
             table: connection.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
             for table in tables
         }
+        self._inserts = [_insert_sql(connection, table) for table in tables]
         self._paths = [scratch.with_name(f"{scratch.name}.{number}.tmp") for number in range(workers)]
-        self._rows: queue.Queue[tuple[int, str, str] | None] = queue.Queue(maxsize=workers)
+        self._rows: queue.Queue[Sequence[tuple[object, ...]] | None] = queue.Queue(maxsize=workers)
         self._errors: list[Exception] = []
         self._threads = [
             threading.Thread(target=self._index, args=(path,), name=f"rapidtriage-fts-{path.name}", daemon=True)
             for path in self._paths
         ]
 
-    def __enter__(self) -> ParallelDocumentIndex:
+    def __enter__(self) -> ParallelTextIndex:
         self._remove_files()
         for thread in self._threads:
             thread.start()
@@ -79,8 +80,9 @@ class ParallelDocumentIndex:
         self._stop_workers()
         self._remove_files()
 
-    def add(self, rowid: int, title: str, body: str) -> None:
-        self._rows.put((rowid, title, body))
+    def add(self, rows: Sequence[tuple[object, ...]]) -> None:
+        """Queue ``rows`` for one worker; they must not change afterwards."""
+        self._rows.put(rows)
 
     def finish(self) -> None:
         self._stop_workers()
@@ -90,7 +92,7 @@ class ParallelDocumentIndex:
             try:
                 self._copy_index(table)
             except FtsFormatError:
-                # WHY: the documents are already in the content table, and FTS5 documents 'rebuild' for that format.
+                # WHY: the rows are already in the content table, and FTS5 documents 'rebuild' for that format.
                 self._connection.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
 
     def _stop_workers(self) -> None:
@@ -123,9 +125,9 @@ class ParallelDocumentIndex:
             for table, schema in self._schemas.items():
                 connection.execute(schema)
                 connection.execute(f"INSERT INTO {table}({table}, rank) VALUES('automerge', 0)")
-            while (row := self._rows.get()) is not None:
-                for table in self._schemas:
-                    connection.execute(f"INSERT INTO {table}(rowid, title, body) VALUES (?, ?, ?)", row)
+            while (rows := self._rows.get()) is not None:
+                for insert in self._inserts:
+                    connection.executemany(insert, rows)
             for table in self._schemas:
                 connection.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
             connection.execute("COMMIT")
@@ -181,6 +183,11 @@ class ParallelDocumentIndex:
     def _copy(self, rows: sqlite3.Cursor, insert: str) -> None:
         while batch := rows.fetchmany(COPY_ROWS):
             self._connection.executemany(insert, batch)
+
+
+def _insert_sql(connection: sqlite3.Connection, table: str) -> str:
+    columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")]
+    return f"INSERT INTO {table}(rowid, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})"
 
 
 def _only_segment(connection: sqlite3.Connection, table: str) -> _Segment | None:

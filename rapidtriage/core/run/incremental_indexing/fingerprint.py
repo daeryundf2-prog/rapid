@@ -18,6 +18,7 @@ from ...provider_progress import (
     stage_tick,
 )
 from ...read_ahead import read_ahead
+from ...stream_digest import update_digests
 from ..constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
     INCREMENTAL_INDEXING_GAP_ID,
@@ -328,9 +329,7 @@ def hash_incremental_file_content(
             if cached is not None:
                 return cached["sha256"], "hashed"
         with collection_index.open_content(path) as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                raise_if_stage_cancelled()
-                digest.update(chunk)
+            update_digests(handle, digest, before_update=raise_if_stage_cancelled)
     except OSError:
         return None, "error"
     return digest.hexdigest(), "hashed"

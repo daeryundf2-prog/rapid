@@ -22,6 +22,7 @@ path; only the artifact storage layout differs.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import queue
@@ -42,6 +43,7 @@ from .helpers import (
     artifact_title,
     indexed_artifact_data,
 )
+from .parallel_fts import ParallelTextIndex
 from .schema import encode_artifact_data
 
 BULK_IMPORT_BATCH_ROWS = 2000
@@ -72,6 +74,16 @@ def next_autoincrement_id(connection: sqlite3.Connection, table: str) -> int:
     max_row = connection.execute(f"SELECT MAX(id) FROM {table}").fetchone()
     seq_row = connection.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()
     return max(int(max_row[0] or 0) if max_row else 0, int(seq_row[0] or 0) if seq_row else 0) + 1
+
+
+def artifact_output_bytes(outputs: Mapping[str, object]) -> int:
+    """Stored size of the artifact rows ``outputs`` name."""
+    total = 0
+    for name, path in outputs.items():
+        if str(name).startswith("artifacts_"):
+            with contextlib.suppress(OSError):
+                total += Path(str(path)).with_suffix(".jsonl").stat().st_size
+    return total
 
 
 def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[object]]:
@@ -169,6 +181,7 @@ def bulk_import_run_artifacts(
     outputs: Mapping[str, object],
     file_id_for: Callable[[str], int | None],
     artifact_ids: dict[tuple[str, int], int],
+    parallel_index: ParallelTextIndex | None = None,
     batch_rows: int = BULK_IMPORT_BATCH_ROWS,
     on_rows: Callable[[int], None] | None = None,
 ) -> int:
@@ -176,7 +189,7 @@ def bulk_import_run_artifacts(
 
     ``citations`` is the caller's ``CitationAllocator`` (``next()``);
     ``artifact_ids`` receives ``(output_name, row_index) -> id`` for the
-    timeline import. ``on_rows`` gets the running row count after each batch.
+    timeline import; ``parallel_index`` fills an empty ``artifact_fts``. ``on_rows`` gets the running row count after each batch.
     """
     next_id = next_autoincrement_id(connection, "artifact")
     count = 0
@@ -225,10 +238,15 @@ def bulk_import_run_artifacts(
             fts_rows.append((row_id, fts_title, fts_summary, fts_metadata))
             artifact_ids[(name, row_index)] = row_id
         connection.executemany(_ARTIFACT_INSERT_SQL, rows)
-        connection.executemany(_ARTIFACT_FTS_INSERT_SQL, fts_rows)
+        if parallel_index is not None:
+            parallel_index.add(fts_rows)
+        else:
+            connection.executemany(_ARTIFACT_FTS_INSERT_SQL, fts_rows)
         count += len(rows)
         if on_rows is not None:
             on_rows(count)
+    if parallel_index is not None:
+        parallel_index.finish()
     connection.execute(ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL)
     return count
 

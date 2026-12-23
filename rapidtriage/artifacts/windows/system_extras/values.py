@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.stream_digest import update_digests
 from ..._shared import read_prefix
 from ..common import isoformat_from_timestamp
 
@@ -50,8 +51,7 @@ def sha256_of(path: Path) -> dict[str, str]:
     digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
+            update_digests(handle, digest)
     except OSError:
         return {}
     return {"sha256": digest.hexdigest()}

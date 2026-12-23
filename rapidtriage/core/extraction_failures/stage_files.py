@@ -9,6 +9,8 @@ import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..stream_digest import update_digests
+
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
 E01_STAGE_STATUS_NAME = "rapidtriage-e01-stage-status.json"
@@ -74,11 +76,8 @@ def normalize_relative_key(path: str) -> str:
 
 def _hash_file(path: Path) -> tuple[int, str]:
     digest = hashlib.sha256()
-    size = 0
     with open(extended_length_path(path), "rb") as handle:
-        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-            size += len(chunk)
+        size = update_digests(handle, digest)
     return size, digest.hexdigest()
 
 

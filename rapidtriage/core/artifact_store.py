@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from .json_safe import json_default
+from .stream_digest import update_digests
 
 ARTIFACT_RECORD_SCHEMA = "ArtifactRecordV1"
 REQUIRED_ARTIFACT_RECORD_FIELDS = {
@@ -736,9 +737,8 @@ def read_jsonl_artifacts(path: Path) -> Iterable[dict[str, object]]:
             yield payload
 
 
-def sha256_file(path: Path, *, chunk_size: int = 1024 * 1024) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(chunk_size), b""):
-            digest.update(chunk)
+        update_digests(handle, digest)
     return digest.hexdigest()

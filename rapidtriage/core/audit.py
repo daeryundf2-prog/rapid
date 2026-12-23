@@ -16,6 +16,7 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .stream_digest import update_digests
 
 LOGGER = logging.getLogger(__name__)
 
@@ -30,8 +31,7 @@ AUDIT_HASH_WORKERS = 8
 def compute_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+        update_digests(handle, digest)
     return digest.hexdigest()
 
 
@@ -114,28 +114,45 @@ def describe_file(path: Path, *, label: str | None = None, expected: FileIdentit
     if expected is not None:
         digest = hashlib.sha256()
         with open_approved(path, expected) as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
+            update_digests(stream, digest)
         return input_record(path, label or path.name, expected, digest.hexdigest())
     resolved = path.expanduser().resolve()
-    stat_result = resolved.stat()
+    return _describe_resolved(resolved, label or resolved.name)
+
+
+def _describe_resolved(resolved: Path, label: str) -> dict[str, object]:
+    digest = hashlib.sha256()
+    with resolved.open("rb") as handle:
+        stat_result = os.fstat(handle.fileno())
+        update_digests(handle, digest)
     return {
-        "label": label or resolved.name,
+        "label": label,
         "path": str(resolved),
-        "sha256": compute_sha256(resolved),
+        "sha256": digest.hexdigest(),
         "size": stat_result.st_size,
         "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc).isoformat(),
     }
 
 
+def _describe_present(record: tuple[str, Path]) -> dict[str, object] | None:
+    label, resolved = record
+    try:
+        return _describe_resolved(resolved, label)
+    except OSError:
+        if not resolved.is_file():
+            return None
+        raise
+
+
 def describe_files(records: Sequence[tuple[str, Path]]) -> list[dict[str, object]]:
-    present = [(label, path) for label, path in dedupe_records(records) if path.exists() and path.is_file()]
-    if len(present) < 2:
-        return [describe_file(path, label=label) for label, path in present]
+    """The input records of the files among ``records``, in order; paths that name no file are left out."""
+    if not records:
+        return []
     with ThreadPoolExecutor(
-        max_workers=min(AUDIT_HASH_WORKERS, len(present)), thread_name_prefix="rapidtriage-audit-hash"
+        max_workers=min(AUDIT_HASH_WORKERS, len(records)), thread_name_prefix="rapidtriage-audit-hash"
     ) as pool:
-        return list(pool.map(lambda record: describe_file(record[1], label=record[0]), present))
+        resolved = pool.map(lambda record: (record[0], record[1].expanduser().resolve()), records)
+        return [row for row in pool.map(_describe_present, dict.fromkeys(resolved)) if row is not None]
 
 
 REPLACE_ATTEMPTS = 20
@@ -250,19 +267,6 @@ def write_audit_record(
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(audit_path, json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n")
     return payload
-
-
-def dedupe_records(records: Sequence[tuple[str, Path]]) -> list[tuple[str, Path]]:
-    seen: set[tuple[str, str]] = set()
-    normalized: list[tuple[str, Path]] = []
-    for label, path in records:
-        resolved = path.expanduser().resolve()
-        key = (label, str(resolved))
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized.append((label, resolved))
-    return normalized
 
 
 def keep_previous_version(paths: Sequence[Path], history_dir: Path, *, move: bool = False) -> Path | None:

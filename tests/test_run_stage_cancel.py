@@ -190,10 +190,11 @@ class StageControlTests(unittest.TestCase):
         reads = 0
 
         class Endless(io.RawIOBase):
-            def read(self, _size: int = -1) -> bytes:
+            def readinto(self, buffer) -> int:
                 nonlocal reads
                 reads += 1
-                return b"x" * 1024
+                buffer[:1024] = b"x" * 1024
+                return 1024
 
         with stage_control(lambda: reads >= 3, lambda _message: None) as control, self.assertRaises(StageCancelled):
             hash_cache.hash_stream(Endless())
@@ -245,9 +246,10 @@ class StageControlTests(unittest.TestCase):
         cancelled = threading.Event()
 
         class Slow(io.RawIOBase):
-            def read(self, _size: int = -1) -> bytes:
+            def readinto(self, buffer) -> int:
                 time.sleep(0.01)
-                return b"x"
+                buffer[:1] = b"x"
+                return 1
 
         threading.Timer(0.1, cancelled.set).start()
         started = time.monotonic()

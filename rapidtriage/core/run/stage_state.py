@@ -112,7 +112,7 @@ class StageState:
     """Progress of a run's stages and the record of what each one reused and wrote."""
 
     progress: RunProgress
-    record_memory_cap: Callable[[str], None]
+    record_memory_cap: Callable[..., None]
     paths: RunPaths
     reused_outputs: set[str] = field(default_factory=set)
     reused_decoder_history: dict[str, object] = field(default_factory=dict)

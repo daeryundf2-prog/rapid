@@ -68,6 +68,15 @@ class CountMessage(str):
         message.label, message.done, message.total = label, done, total
         return message
 
+    def __reduce__(self) -> tuple[object, ...]:
+        return _restore_count_message, (str(self), self.label, self.done, self.total)
+
+
+def _restore_count_message(text: str, label: str, done: int, total: int | None) -> CountMessage:
+    message = str.__new__(CountMessage, text)
+    message.label, message.done, message.total = label, done, total
+    return message
+
 
 class StageCancelled(Exception):
     """The examiner cancelled the running stage; raised between two chunks of one read."""

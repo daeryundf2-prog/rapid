@@ -28,7 +28,11 @@ from ..base import (
     normalize_identifier,
     now_iso,
 )
-from ..bulk_import import bulk_import_run_artifacts, bulk_import_run_events
+from ..bulk_import import (
+    artifact_output_bytes,
+    bulk_import_run_artifacts,
+    bulk_import_run_events,
+)
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..fts import (
     sync_fts_row_nfc,
@@ -52,7 +56,7 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
-from ..parallel_fts import ParallelDocumentIndex
+from ..parallel_fts import ParallelTextIndex, parallel_index_workers
 from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from ..schema import (
     apply_schema,
@@ -477,10 +481,10 @@ class RunImports:
 
     def _parallel_document_index(
         self, connection: sqlite3.Connection, workers: int
-    ) -> ParallelDocumentIndex | nullcontext[None]:
+    ) -> ParallelTextIndex | nullcontext[None]:
         if workers < 2 or connection.execute("SELECT 1 FROM indexed_document LIMIT 1").fetchone() is not None:
             return nullcontext()
-        return ParallelDocumentIndex(
+        return ParallelTextIndex(
             connection,
             document_index_tables(connection),
             scratch=self.path.with_name(f"{self.path.name}.documents"),
@@ -552,7 +556,7 @@ class RunImports:
                     ),
                 )
                 if parallel_index is not None:
-                    parallel_index.add(int(cursor.lastrowid), title, body)
+                    parallel_index.add([(int(cursor.lastrowid), title, body)])
                 else:
                     connection.execute(
                         "INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, ?, ?)",
@@ -617,22 +621,34 @@ class RunImports:
         sync_fts_row_nfc(connection, "file_record_fts", file_id, {"path": source, "extension": f".{row.get('kind') or ''}"})
         return file_id
 
+    def _parallel_artifact_index(
+        self, connection: sqlite3.Connection, outputs: Mapping[str, object]
+    ) -> ParallelTextIndex | nullcontext[None]:
+        workers = parallel_index_workers(artifact_output_bytes(outputs))
+        if workers < 2 or connection.execute("SELECT 1 FROM artifact LIMIT 1").fetchone() is not None:
+            return nullcontext()
+        return ParallelTextIndex(
+            connection, ("artifact_fts",), scratch=self.path.with_name(f"{self.path.name}.artifacts"), workers=workers
+        )
+
     def _import_artifacts(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         count = 0
         self._report_import("artifacts", 0, force=True)
         with self.connect() as connection, CitationAllocator(connection, case_id, "artifact") as citations:
             if artifact_fts_is_external(connection):
                 # Compressed layout (fresh run-persist DB): batched load.
-                return bulk_import_run_artifacts(
-                    connection,
-                    citations,
-                    case_id=case_id,
-                    evidence_source_id=evidence_source_id,
-                    outputs=outputs,
-                    file_id_for=self._file_id_for,
-                    artifact_ids=self._artifact_ids,
-                    on_rows=lambda rows: self._report_import("artifacts", rows, force=True),
-                )
+                with self._parallel_artifact_index(connection, outputs) as parallel_index:
+                    return bulk_import_run_artifacts(
+                        connection,
+                        citations,
+                        case_id=case_id,
+                        evidence_source_id=evidence_source_id,
+                        outputs=outputs,
+                        file_id_for=self._file_id_for,
+                        artifact_ids=self._artifact_ids,
+                        parallel_index=parallel_index,
+                        on_rows=lambda rows: self._report_import("artifacts", rows, force=True),
+                    )
             for output_name, raw_path in sorted(outputs.items()):
                 name = str(output_name)
                 if not name.startswith("artifacts_"):

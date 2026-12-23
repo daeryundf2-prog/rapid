@@ -18,6 +18,7 @@ from typing import BinaryIO
 
 from . import collection_index
 from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
+from .stream_digest import update_digests
 from .zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
@@ -222,12 +223,10 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
             yield handle
 
 
-def hash_source(source: SourceFile, *, chunk_size: int = 1024 * 1024) -> dict[str, str]:
+def hash_source(source: SourceFile) -> dict[str, str]:
     hashers = {name: hashlib.new(name) for name in ("md5", "sha1", "sha256")}
     with open_source(source) as handle:
-        for chunk in iter(lambda: handle.read(chunk_size), b""):
-            for hasher in hashers.values():
-                hasher.update(chunk)
+        update_digests(handle, *hashers.values())
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 

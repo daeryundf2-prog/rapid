@@ -303,14 +303,14 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     }
 
 
-def compute_hashes(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+def compute_hashes(path: Path) -> dict[str, str]:
     """Metadata-cache-backed hashing for performance paths only.
 
     Callers that claim fresh integrity or submission verification must use
     ``compute_hashes_fresh`` instead so metadata-preserving modifications are
     never masked by a cached digest.
     """
-    return compute_hashes_cached(path, chunk_size=chunk_size)
+    return compute_hashes_cached(path)
 
 
 def build_skip(bookmark: Mapping[str, object], *, reason: str, path: Path | None = None) -> dict[str, object]:

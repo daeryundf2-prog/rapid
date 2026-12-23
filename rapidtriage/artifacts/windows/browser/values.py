@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.sqlite_snapshot import DatabaseCopy
+from ....core.stream_digest import update_digests
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -151,9 +152,7 @@ def count_field(rows: Sequence[Mapping[str, object]], key: str, *, limit: int = 
 def file_hashes(path: Path) -> dict[str, str]:
     digests = {"md5": hashlib.md5(), "sha1": hashlib.sha1(), "sha256": hashlib.sha256()}
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            for digest in digests.values():
-                digest.update(chunk)
+        update_digests(handle, *digests.values())
     return {name: digest.hexdigest() for name, digest in digests.items()}
 
 

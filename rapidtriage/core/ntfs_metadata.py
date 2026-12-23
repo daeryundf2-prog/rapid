@@ -28,6 +28,7 @@ from .e01 import (
     parse_mmls_partitions,
     select_mmls_filesystem,
 )
+from .stream_digest import update_digests
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
 
@@ -215,8 +216,7 @@ def probe_partition_filesystem(
 def hash_file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
+        update_digests(handle, digest)
     return digest.hexdigest()
 
 
