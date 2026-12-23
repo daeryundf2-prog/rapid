@@ -69,6 +69,11 @@ _VARIABLE = (STRING8, UNICODE_STRING, BINARY)
 _OLE_CONTENT = ("package", "contents", "\x01ole10native")
 
 
+def _shown(name: str) -> str:
+    # WHY: stream names in this format can start with a control character, as in "\x01Ole10Native".
+    return "".join(char if char.isprintable() else f"\\x{ord(char):02x}" for char in name)
+
+
 @contextmanager
 def _item_errors() -> Iterator[None]:
     try:
@@ -240,8 +245,11 @@ class MsgAttachment(Attachment):
         entries = self._values.ole.entries
         content = next((name for name in _OLE_CONTENT if name in streams), "")
         return {
-            **({"hash_basis": f"ole-stream:{entries[streams[content]].name}"} if content else {}),
-            "ole_streams": [{"name": entries[index].name, "size": entries[index].size} for index in list(streams.values())[:LISTED_OLE_STREAMS]],
+            **({"hash_basis": f"ole-stream:{_shown(entries[streams[content]].name)}"} if content else {}),
+            "ole_streams": [
+                {"name": _shown(entries[index].name), "size": entries[index].size}
+                for index in list(streams.values())[:LISTED_OLE_STREAMS]
+            ],
             "ole_stream_count": len(streams),
         }
 

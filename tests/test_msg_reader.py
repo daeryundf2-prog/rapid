@@ -170,6 +170,7 @@ class ItemTests(MsgCase):
         item = mail("OLE", attachments=[ole({"\x01Ole": b"o", "CONTENTS": b"%PDF"}), ole({"WordDocument": b"w", "1Table": b"t"})])
         content, parts = self.rows(msg_file(item))[0].details["attachments"]
         self.assertEqual((content["sha256"], content["hash_basis"]), (sha256(b"%PDF"), "ole-stream:CONTENTS"))
+        self.assertEqual(content["ole_streams"][0], {"name": "\\x01Ole", "size": 1})
         self.assertEqual((parts["sha256"], parts["ole_stream_count"]), ("", 2))
         self.assertIn("한 파일로 꺼낼 내용이 없음", parts["read_error"])
 
