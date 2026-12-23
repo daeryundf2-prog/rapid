@@ -65,6 +65,7 @@ from .recovery import (
 from .sidecars import (
     SidecarFile,
     extraction_stage_for_root,
+    is_extracted_copy,
     iso_to_epoch,
     iter_extraction_sidecar_files,
     iter_recovered_ads_rows,
@@ -120,6 +121,7 @@ __all__ = [
     "gap_recovery_enabled",
     "gap_recovery_workers",
     "has_wall_clock",
+    "is_extracted_copy",
     "iso_to_epoch",
     "iter_extracted_files",
     "iter_extraction_sidecar_files",

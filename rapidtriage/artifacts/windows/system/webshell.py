@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
+from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
@@ -115,7 +116,7 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
+    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=is_extracted_copy(path))
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -582,10 +583,13 @@ def correlate_webshell_to_web_logs(
     }
 
 
-def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str, object]) -> dict[str, object]:
+def webshell_timeline_correlation(
+    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool = False
+) -> dict[str, object]:
+    """Times of the page against its log hits; a ``copied`` page keeps only the restored modification time."""
     modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-    accessed_at = isoformat_from_timestamp(stat_result.st_atime)
-    created_at = isoformat_from_timestamp(stat_result.st_ctime)
+    accessed_at = "" if copied else isoformat_from_timestamp(stat_result.st_atime)
+    created_at = "" if copied else isoformat_from_timestamp(stat_result.st_ctime)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None

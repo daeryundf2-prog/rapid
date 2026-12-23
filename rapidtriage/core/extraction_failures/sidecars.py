@@ -42,6 +42,11 @@ def extraction_stage_for_root(root: Path) -> Path | None:
     return parent
 
 
+def is_extracted_copy(path: Path) -> bool:
+    """Whether ``path`` was written by our image extraction, so times it did not restore are those of the copy."""
+    return any(extraction_stage_for_root(parent) is not None for parent in path.parents)
+
+
 def iso_to_epoch(value: object) -> float:
     if not value:
         return 0.0

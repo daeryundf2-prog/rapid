@@ -845,6 +845,10 @@
 
 ### Fixed
 
+- Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
+  the copy as `profile_modified_at`, and web shell candidates showed access and change times of the copy.
+  These fields are empty for image input now.
+
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.

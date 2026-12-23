@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
+from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
 from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
@@ -60,7 +61,6 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_user_profile(path: Path) -> Iterable[ArtifactRecord]:
-    stat_result = path.stat()
     ntuser = path / "NTUSER.DAT"
     usrclass = path / "AppData" / "Local" / "Microsoft" / "Windows" / "UsrClass.dat"
     details = {
@@ -71,7 +71,10 @@ def collect_user_profile(path: Path) -> Iterable[ArtifactRecord]:
         "source_path": str(path.resolve()),
         "user_name": path.name,
         "profile_path": str(path.resolve()),
-        "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+        # WHY: the extraction restores the times of files only; a copied folder has the day of the analysis, not an evidence time.
+        "profile_modified_at": ""
+        if is_extracted_copy(path)
+        else dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat(),
     }
     refusals: list[ArtifactRecord] = []
     for name, hive in (("ntuser_dat", ntuser), ("usrclass_dat", usrclass)):

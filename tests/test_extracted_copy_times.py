@@ -1,0 +1,44 @@
+"""An image extraction restores the times of files only; folder, access and change times are those of the copy."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.os_account.provider import collect_user_profiles
+from rapidtriage.artifacts.windows.system.webshell import (
+    collect_webshell_and_server_log_artifacts,
+)
+from rapidtriage.core.extraction_failures import E01_STAGE_STATUS_NAME
+
+PAGE = '<?php eval(base64_decode($_REQUEST["c"])); ?>'
+
+
+class ExtractedCopyTimeTests(unittest.TestCase):
+    def collect(self, root: Path) -> tuple[dict, dict]:
+        (root / "Users" / "kim").mkdir(parents=True)
+        (root / "Users" / "kim" / "NTUSER.DAT").write_bytes(b"")
+        page = root / "inetpub" / "wwwroot" / "up.php"
+        page.parent.mkdir(parents=True)
+        page.write_text(PAGE, encoding="utf-8")
+        profile = next(iter(collect_user_profiles(root))).details
+        shell = next(r for r in collect_webshell_and_server_log_artifacts(root) if r.path.endswith("up.php")).details
+        return profile, shell["webshell_timeline_correlation"]
+
+    def test_only_a_mounted_source_shows_folder_access_and_change_times(self) -> None:
+        for stage in (False, True):
+            with self.subTest(extracted=stage), tempfile.TemporaryDirectory() as name:
+                root = Path(name).resolve() / "fs"
+                if stage:
+                    (root.parent / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
+                profile, times = self.collect(root)
+                shown = [bool(value) for value in (
+                    profile["profile_modified_at"], times["source_accessed_at"], times["source_metadata_changed_at"]
+                )]
+                self.assertEqual(shown, [not stage] * 3)
+                self.assertTrue(times["source_modified_at"])
+
+
+if __name__ == "__main__":
+    unittest.main()
