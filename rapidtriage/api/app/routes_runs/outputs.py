@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
+from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJobStore
 from ..dashboard import (
     build_run_briefing,
@@ -83,6 +86,20 @@ def register_overview_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/tree")
     def get_run_tree(run_id: str) -> dict[str, object]:
         return build_run_tree(store, run_id)
+
+
+    @router.get("/api/runs/{run_id}/evidence-paths")
+    def get_run_evidence_paths(run_id: str) -> dict[str, object]:
+        """How the console shows the run's stored paths: ``{evidence, roots, recovered}`` (``core/evidence_display.py``).
+
+        ``final`` is false while the run may still be extracting its evidence."""
+        job = get_job(store, run_id)
+        display = (
+            EvidenceDisplay.for_run(job.summary)
+            if job.summary is not None
+            else EvidenceDisplay.for_unfinished_run(str(job.request.root), Path(job.output_dir() or job.request.root))
+        )
+        return {"run_id": run_id, "final": job.summary is not None, **display.console_view()}
 
 
     @router.get("/api/runs/{run_id}/dashboard")

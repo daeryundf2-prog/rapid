@@ -88,6 +88,7 @@ def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> Non
     assert view == {
         "evidence": "kim.dd",
         "roots": [str(root)],
+        "extracted": True,
         "recovered": {
             "Users/kim/Documents/": ["30-퇴사 전 정리.docx"],
             "Users/kim/": [["31-a_b.txt", "a?b.txt"]],

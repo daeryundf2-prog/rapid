@@ -1,8 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { getReviewCounts } from "../../api/caseDb";
+import { getCaseNotes } from "../../api/dashboard";
 import { getReportTemplates } from "../../api/reports";
+import { fetchWhoami } from "../../api/support";
 import { pushToast } from "../../components/toastStore";
+import { useReviewerName } from "../review/author";
 import { caseLinkOf } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import {
@@ -50,16 +53,29 @@ export function ReportDialog({
   onNotice?: (message: string) => void;
 }) {
   const [format, setFormat] = useState<ReportFormat>("pdf");
-  const [meta, setMeta] = useState<ReportMeta>(() => {
-    const link = caseLinkOf(runId);
-    return {
-      title: "",
-      caseNumber: link?.caseNumber ?? "",
-      investigator: link?.examiner ?? "",
-      organization: link?.organization ?? "",
-      requester: link?.requester ?? "",
-    };
+  const [typed, setTyped] = useState<Partial<ReportMeta>>({});
+  const reviewer = useReviewerName((s) => s.name);
+  const names = useQuery({
+    queryKey: ["report-investigator", runId],
+    queryFn: async () => {
+      const [notes, who] = await Promise.all([
+        getCaseNotes(runId as string).catch(() => null),
+        fetchWhoami().catch(() => null),
+      ]);
+      return notes?.examiner || who?.actor || "";
+    },
+    enabled: Boolean(runId),
+    retry: false,
   });
+  const link = caseLinkOf(runId);
+  const meta: ReportMeta = {
+    title: "",
+    caseNumber: link?.caseNumber ?? "",
+    investigator: link?.examiner || names.data || reviewer,
+    organization: link?.organization ?? "",
+    requester: link?.requester ?? "",
+    ...typed,
+  };
   const [template, setTemplate] = useState(DEFAULT_REPORT_TEMPLATE);
   const templates = useQuery({
     queryKey: ["report-templates"],
@@ -77,7 +93,10 @@ export function ReportDialog({
   });
   const exportMutation = useMutation({
     mutationFn: () => performExport("case-report", runId as string, { format, template, meta }),
-    onSuccess: (name) => onNotice?.(`${name} 내려받기를 요청했습니다.`),
+    onSuccess: (name) => {
+      onNotice?.(`${name} 내려받기를 요청했습니다.`);
+      onClose();
+    },
     onError: (error) => {
       pushToast(`내보내기 실패: ${error instanceof Error ? error.message : "알 수 없는 오류"}`, "error");
     },
@@ -160,7 +179,7 @@ export function ReportDialog({
             id={`report-${key}`}
             type="text"
             value={meta[key]}
-            onChange={(e) => setMeta({ ...meta, [key]: e.target.value })}
+            onChange={(e) => setTyped({ ...typed, [key]: e.target.value })}
           />
         </div>
       ))}

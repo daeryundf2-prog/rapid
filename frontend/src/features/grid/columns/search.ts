@@ -1,5 +1,6 @@
 import type { RawRow } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { shownName } from "../../../state/evidenceView";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { domainLabel } from "../../search/domainLabel";
 import { fetchSearchPage } from "../../search/rows";
@@ -93,7 +94,7 @@ function searchTitle(
     return plain(summarizeArtifact(str(metadata.artifact_type), details, path).title);
   }
   if ((source === "artifacts" || source === "web") && path) return plain(baseName(path));
-  return plain(strOrNull(raw.title) ?? (baseName(path) || `결과 ${index + 1}`));
+  return plain(shownName(str(raw.title), path) || baseName(path) || `결과 ${index + 1}`);
 }
 
 function isMailRow(type: unknown): boolean {
@@ -162,7 +163,8 @@ function indexRow(raw: RawRow): GridRow {
     namedMail: Boolean(isRecord(raw.fields) && raw.fields.item_kind) || isMailRow(raw.artifact_type),
     typeLabel: indexTypeLabel(raw),
   };
-  const title = strOrNull(raw.matched_attachment) ?? strOrNull(raw.title) ?? (baseName(path) || locator);
+  const title =
+    strOrNull(raw.matched_attachment) ?? (shownName(str(raw.title), path) || baseName(path) || locator);
   const timestamp = strOrNull(raw.ts);
   const provider = domainLabel(str(raw.domain) || collection);
   const recordIndex = /^\/artifacts\/(\d+)$/.exec(locator)?.[1];

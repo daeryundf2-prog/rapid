@@ -4,6 +4,7 @@ import { announce } from "../../a11y";
 import { MiddlePath } from "../../components/MiddlePath";
 import { pushToast } from "../../components/toastStore";
 import type { GridRow } from "../../contracts/collection";
+import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { Modal } from "../case/Modal";
@@ -222,7 +223,7 @@ function ProfileView({ profile }: { profile: SelectionProfile }) {
             <dd className="action-paths">
               {line.paths.map((entry) => (
                 <span key={entry.path} className="action-path">
-                  <MiddlePath path={entry.path} whole />
+                  <MiddlePath path={shownPath(entry.path)} whole />
                   <span className="action-path-count">({entry.count.toLocaleString("ko-KR")})</span>
                 </span>
               ))}

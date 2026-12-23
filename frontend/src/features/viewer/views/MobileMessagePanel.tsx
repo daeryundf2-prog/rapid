@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { shownValue } from "../../../state/evidenceView";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -28,7 +29,7 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
     ["원본 시각 값", rawTime && rawTime !== time ? rawTime : null],
     ["메시지 ID", text(fields.message_id)],
     ["첨부 참조(파일 내용 아님)", text(fields.attachment_name) ?? text(fields.media_reference)],
-    ["원본 내보내기 파일", text(fields.source_path)],
+    ["원본 내보내기 파일", text(shownValue(fields.source_path))],
     ["내보내기 레코드 인덱스 (0부터)", text(fields.source_index)],
   ];
   return (

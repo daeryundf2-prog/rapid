@@ -225,6 +225,9 @@
     "/api/runs/{run_id}/docs-index-search": {
       "get": "search_run_docs_index_api_runs__run_id__docs_index_search_get"
     },
+    "/api/runs/{run_id}/evidence-paths": {
+      "get": "get_run_evidence_paths_api_runs__run_id__evidence_paths_get"
+    },
     "/api/runs/{run_id}/export-context": {
       "get": "export_context_api_runs__run_id__export_context_get"
     },

@@ -199,8 +199,11 @@ export interface QuestionCard {
   gap?: "unprocessed" | "partial";
 }
 
-// WHY: Each card counts the same evidence list its tree question node opens (first candidate found), so the card and the list never disagree.
-const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: string, label: string]> }> = [
+// WHY: Each card shows the evidence count and list of its tree node (first one found), so the card and the list never disagree.
+const QUESTION_CARDS: ReadonlyArray<{
+  id: string;
+  nodes: ReadonlyArray<[id: string, label: string, caption?: string]>;
+}> = [
   { id: "exec", nodes: [["question:exec", "실행 흔적"]] },
   { id: "usb", nodes: [["question:usb", "USB·장치"]] },
   { id: "logon", nodes: [["question:logon", "로그인·계정"]] },
@@ -208,13 +211,13 @@ const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: stri
   {
     id: "photo",
     nodes: [
-      ["flags:rule:media.gps_present", "GPS 사진"],
+      ["flags:rule:media.gps_present", "GPS 사진", "찍은 위치가 남은 사진"],
       ["question:photo", "사진"],
     ],
   },
   { id: "docs", nodes: [["question:docs", "문서"]] },
   { id: "mail", nodes: [["question:mail", "메일"]] },
-  { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
+  { id: "download", nodes: [["question:download", "다운로드"]] },
 ];
 
 const CARD_TASKS: Readonly<Record<string, readonly string[]>> = {
@@ -225,7 +228,7 @@ const CARD_TASKS: Readonly<Record<string, readonly string[]>> = {
   photo: ["media-image"],
   docs: ["docs"],
   mail: ["email", "email-clients", "cloud-export"],
-  download: ["browser"],
+  download: ["browser", "windows-filesystem"],
 };
 const NOT_RUN: ReadonlySet<string> = new Set(["skipped", "failed", "cancelled"]);
 
@@ -250,7 +253,7 @@ export function questionCards(
   tasks: ReadonlyMap<string, string> = new Map(),
 ): QuestionCard[] {
   return QUESTION_CARDS.flatMap((card) => {
-    for (const [id, label] of card.nodes) {
+    for (const [id, label, caption] of card.nodes) {
       const node = findTreeNode(model, id);
       if (node)
         return [
@@ -258,7 +261,7 @@ export function questionCards(
             id: card.id,
             label,
             count: node.count,
-            population: `‘${node.opens ?? node.label}’ 목록`,
+            population: caption ?? node.caption ?? node.label,
             node,
             gap: cardGap(card.id, node, tasks),
           },

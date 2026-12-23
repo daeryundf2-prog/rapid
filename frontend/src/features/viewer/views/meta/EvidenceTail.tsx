@@ -5,6 +5,7 @@ import { runDisplayName } from "../../../../app/collections";
 import type { GridRow } from "../../../../contracts/collection";
 import type { ViewerTarget } from "../../../../contracts/viewer";
 import { serializeRoute } from "../../../../router";
+import { shownPath } from "../../../../state/evidenceView";
 import { useRuns } from "../../../../state/hooks";
 import { dispatchCommand, useCommandContext } from "../../adapter";
 import { ROWS_FOR_SOURCE_COMMAND } from "../../commands";
@@ -159,7 +160,7 @@ export function EvidenceTail({
               title="이 원본에서 나온 행을 그리드에 표시합니다."
               onClick={() => void dispatchCommand(ROWS_FOR_SOURCE_COMMAND, ctx)}
             >
-              {target.sourcePath}
+              {shownPath(target.sourcePath, target.runId)}
             </button>
           ) : (
             <span className="meta-tail-sub">{TAIL_REASONS.source}</span>
