@@ -239,7 +239,7 @@ families:
     semantic: path
     label: 이전 경로
     format: path
-  - key: modified_at
+  - key: file_modified_at
     label: 파일 수정 시각
     format: time
     width: 170

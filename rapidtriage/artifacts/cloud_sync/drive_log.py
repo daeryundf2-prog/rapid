@@ -190,7 +190,7 @@ def _change_fields(body: str, *, renamed: bool) -> dict[str, object]:
         "inode": int(inode.group(1)) if inode else None,
         "item_id": document.group(1) if document else "",
         "size": int(size) if size.isdigit() else None,
-        "modified_at": epoch_to_iso(plain.get("modified") or plain.get("mtime")),
+        "file_modified_at": epoch_to_iso(plain.get("modified") or plain.get("mtime")),
         "local_event_at": epoch_to_iso(plain.get("time")),
         "is_folder": _flag(plain.get("is_folder") or plain.get("is_dir")),
         "shared": _flag(plain.get("shared")),

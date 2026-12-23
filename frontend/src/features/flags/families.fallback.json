@@ -1,5 +1,5 @@
 {
- "version": "18c6f94887675ecb",
+ "version": "2ed70b244612dc29",
  "families": [
   {
    "id": "sam-account",
@@ -3842,7 +3842,7 @@
      "format": "path"
     },
     {
-     "key": "modified_at",
+     "key": "file_modified_at",
      "label": "파일 수정 시각",
      "format": "time",
      "width": 170
