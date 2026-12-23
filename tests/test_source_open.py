@@ -17,6 +17,7 @@ from rapidtriage.core.source_paths import (
     AmbiguousEvidencePathError,
     expand_evidence_path,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 
 class EvidencePathTests(unittest.TestCase):
