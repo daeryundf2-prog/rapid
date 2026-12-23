@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .fat_extraction import WALKED_FILESYSTEMS, fat_family_filesystem
+from .iso_volume import is_iso
 from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_image_media
 from .udf_volume import UDF_RECOGNITION_BYTES, UDF_RECOGNITION_OFFSET, is_udf
 
@@ -74,7 +75,8 @@ def _partition_filesystem(reader: EwfSectorReader, row: Mapping[str, Any]) -> st
         filesystem = _boot_sector_filesystem(reader.read(512))
         if not filesystem:
             reader.seek(start + UDF_RECOGNITION_OFFSET)
-            filesystem = "udf" if is_udf(reader.read(UDF_RECOGNITION_BYTES)) else ""
+            head = reader.read(UDF_RECOGNITION_BYTES)
+            filesystem = "udf" if is_udf(head) else "iso9660" if is_iso(head) else ""
         return filesystem
     except OSError:
         return ""

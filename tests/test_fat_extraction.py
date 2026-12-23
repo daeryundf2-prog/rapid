@@ -526,7 +526,7 @@ class ImageRouteTests(ExtractionCase):
 
     def test_the_run_lists_deleted_files_as_deleted_with_their_times(self) -> None:
         volume = FatBuilder(16, 5000)
-        folder = volume.mkdir(volume.root, "DCIM".encode().ljust(11))
+        folder = volume.mkdir(volume.root, b"DCIM".ljust(11))
         volume.add(folder, "지금.jpg", b"now")
         volume.add(folder, "지운 사진.jpg", content(900, 2), deleted=True)
         lost = volume.add(folder, "덮인 문서.docx", content(900, 3), deleted=True)

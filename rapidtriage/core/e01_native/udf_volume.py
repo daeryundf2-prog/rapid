@@ -1,8 +1,9 @@
-"""Read-only UDF 1.02-2.01 discs, with the earlier states a write-once disc keeps.
+"""Read-only UDF 1.02-2.50 discs, with the earlier states a write-once disc keeps.
 
 Written from the published specifications only: ECMA-167 (3rd edition) for the structures and OSTA
 *Universal Disk Format Specification* revision 2.01 (sections 2.1.5 domain, 2.1.1 character sets, 2.2.8
-virtual partition map, 2.2.10 virtual allocation table, 3.1.1 time stamps).
+virtual partition map, 2.2.10 virtual allocation table, 3.1.1 time stamps) and, for the metadata partition,
+revision 2.50 (section 2.2.10).
 
 Windows writes a CD-R "like a USB flash drive" by appending: every change leaves a new virtual allocation
 table (VAT) that points to the one before it. The newest table gives the disc as it is shown; each older
@@ -15,21 +16,18 @@ import binascii
 import datetime as dt
 import struct
 from array import array
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator
 from typing import Any
 
+from .disc_volume import MAX_STATES, DiscNode, DiscVolume, Extent
 from .fat_volume import (
     ATTR_DIRECTORY,
     BROKEN_CHAIN,
     CHAIN_LOOP,
-    COPY_BYTES,
     INVALID_ENTRY,
     OUT_OF_VOLUME,
     ClusterMap,
-    EarlierEntry,
     FatEntryError,
-    FatFamilyVolume,
     FatNode,
     FatTime,
 )
@@ -45,6 +43,7 @@ _FILE_SET, _FILE_IDENTIFIER, _ALLOCATION_EXTENT = 256, 257, 258
 _FILE_ENTRY, _EXTENDED_FILE_ENTRY = 261, 266
 _DIRECTORY_TYPE, _STREAM_TYPE, _VAT_TYPE = 4, 13, 248
 _UNUSED = 0xFFFF_FFFF
+_REAL, _VIRTUAL, _METADATA = "", "*UDF Virtual Partition", "*UDF Metadata Partition"
 _FID_HIDDEN, _FID_DIRECTORY, _FID_DELETED, _FID_PARENT = 1, 2, 4, 8
 _ATTR_HIDDEN = 0x02
 _NO_ZONE = -2047
@@ -52,22 +51,6 @@ _MAX_DESCRIPTORS = 256
 _MAX_EXTENTS = 1 << 20
 _MAX_DIRECTORY_BYTES = 64 << 20
 _MAX_VAT_BYTES = 64 << 20
-_MAX_STATES = 4096
-_VAT_TAIL_BLOCKS = 512
-
-Extent = tuple[int | None, int]
-"""``(first block on the disc, bytes)``; no block for a part that was never recorded and reads as zeros."""
-
-
-@dataclass(slots=True)
-class UdfNode(FatNode):
-    """A file or directory with its content located: extents, or bytes kept in the file entry itself."""
-
-    extents: tuple[Extent, ...] = ()
-    inline: bytes | None = None
-    inline_offset: int = 0
-    content_error: str = ""
-
 
 def is_udf(head: bytes) -> bool:
     """Whether the volume recognition sequence ``head`` (from byte 32768) names UDF (ECMA-167 2/8.1, 3/9.1)."""
@@ -106,7 +89,7 @@ def _time(data: bytes) -> FatTime | None:
     return FatTime(moment, None if offset == _NO_ZONE or abs(offset) > 1440 else offset)
 
 
-class UdfVolume(FatFamilyVolume):
+class UdfVolume(DiscVolume):
     """The UDF volume at ``base`` of an opened image, as ``_FatWalk`` reads a volume."""
 
     filesystem = "UDF"
@@ -117,7 +100,9 @@ class UdfVolume(FatFamilyVolume):
         self.revision = 0
         self.serial = 0
         self._partitions: dict[int, tuple[int, int]] = {}
-        self._maps: list[tuple[int, bool]] = []
+        self._maps: list[tuple[int, str]] = []
+        self._metadata_files: dict[int, int] = {}
+        self._metadata: dict[int, tuple[Extent, ...]] = {}
         self._vat: array[int] | None = None
         self._vat_block = _UNUSED
         self._file_set = b""
@@ -126,8 +111,8 @@ class UdfVolume(FatFamilyVolume):
         except FatEntryError:
             raise NativeImageError("UDF 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)") from None
 
-    def _block(self, number: int, count: int = 1) -> bytes:
-        return self.read(number * self.cluster_size, count * self.cluster_size)
+    def _block(self, number: int) -> bytes:
+        return self.read(number * self.cluster_size, self.cluster_size)
 
     def _read_volume(self) -> None:
         anchor = self._anchor()
@@ -135,7 +120,11 @@ class UdfVolume(FatFamilyVolume):
         self._read_descriptors(start, min(length // self.cluster_size, _MAX_DESCRIPTORS))
         if not self._file_set or not self._maps:
             raise FatEntryError(INVALID_ENTRY)
-        if any(virtual for _number, virtual in self._maps):
+        for reference, (number, kind) in enumerate(self._maps):
+            if kind == _METADATA:
+                place = self._partitions[number][0] + self._metadata_files[reference]
+                self._metadata[reference] = self._node(self._block(place), place, self._real(number), "", 0).extents
+        if any(kind == _VIRTUAL for _number, kind in self._maps):
             self._vat_block, self._vat = self._newest_vat()
 
     def _anchor(self) -> bytes:
@@ -146,9 +135,7 @@ class UdfVolume(FatFamilyVolume):
                     continue
                 data = self.read(number * block_size, 512)
                 if _checked(data) == _ANCHOR and int.from_bytes(data[12:16], "little") == number:
-                    self._set_heap(2 * block_size, block_size, blocks)
-                    self.last_cluster = blocks
-                    self._heap_offset = 2 * block_size
+                    self._set_blocks(block_size)
                     return data
         raise FatEntryError(INVALID_ENTRY)
 
@@ -175,23 +162,22 @@ class UdfVolume(FatFamilyVolume):
             kind, length = data[offset], data[offset + 1]
             identifier = data[offset + 5 : offset + 28].rstrip(b"\0")
             if kind == 1 and length == 6:
-                self._maps.append((int.from_bytes(data[offset + 4 : offset + 6], "little"), False))
-            elif kind == 2 and identifier == b"*UDF Virtual Partition":
-                self._maps.append((int.from_bytes(data[offset + 38 : offset + 40], "little"), True))
+                self._maps.append((int.from_bytes(data[offset + 4 : offset + 6], "little"), _REAL))
+            elif kind == 2 and identifier in (_VIRTUAL.encode(), _METADATA.encode()):
+                self._metadata_files[len(self._maps)] = int.from_bytes(data[offset + 40 : offset + 44], "little")
+                self._maps.append((int.from_bytes(data[offset + 38 : offset + 40], "little"), identifier.decode()))
             else:
                 name = identifier.decode("ascii", "replace").strip("*") or f"종류 {kind}"
                 raise NativeImageError(
                     f"UDF {self.revision >> 8}.{self.revision & 0xFF:02x} 디스크이지만 이 판독기가 읽지 못하는 구조({name})를 씁니다. "
-                    "Windows에서 이미지를 읽기 전용으로 연결해 파일을 복사한 뒤 그 폴더를 분석하십시오."
+                    "이미지를 ISO 파일로 내보내 Windows에서 연결한 뒤 파일을 폴더로 복사해 그 폴더를 분석하십시오."
                 )
             offset += length
 
     def _newest_vat(self) -> tuple[int, array[int]]:
-        """The last VAT on the disc is the one in force (UDF 2.2.10); it is normally the last block written."""
-        last = self._size // self.cluster_size - 1
-        for number in range(last, -1, -1):
-            if last - number == _VAT_TAIL_BLOCKS and self._partitions:
-                last = -1  # WHY: an unfinished disc can end in unwritten blocks; the rest is searched as well
+        """The last VAT on the disc is the one in force (UDF 2.2.10); it is normally the last block written,
+        but an unfinished disc can end in unwritten ones."""
+        for number in range(self._size // self.cluster_size - 1, -1, -1):
             vat = self._vat_at(number)
             if vat is not None:
                 return number, vat[0]
@@ -223,17 +209,21 @@ class UdfVolume(FatFamilyVolume):
         start = self._partitions[self._maps[self._virtual_owner()][0]][0]
         return array("I", table[: len(table) // 4 * 4]), _UNUSED if previous == _UNUSED else start + previous
 
+    def _real(self, number: int) -> int:
+        """Reference of the partition ``number`` itself, where the structures of its other maps lie."""
+        return next((index for index, entry in enumerate(self._maps) if entry == (number, _REAL)), 0)
+
     def _virtual_owner(self) -> int:
-        """Reference of the real partition that the virtual one lies in."""
-        number = next(number for number, virtual in self._maps if virtual)
-        return next((index for index, entry in enumerate(self._maps) if entry == (number, False)), 0)
+        return self._real(next(number for number, kind in self._maps if kind == _VIRTUAL))
 
     def _place(self, block: int, reference: int) -> int:
         """Block on the disc of logical ``block`` of the partition ``reference``."""
         if reference >= len(self._maps):
             raise FatEntryError(OUT_OF_VOLUME)
-        number, virtual = self._maps[reference]
-        if virtual:
+        number, kind = self._maps[reference]
+        if kind == _METADATA:
+            return self._metadata_place(block, reference)
+        if kind == _VIRTUAL:
             if self._vat is None or block >= len(self._vat) or self._vat[block] == _UNUSED:
                 raise FatEntryError(OUT_OF_VOLUME)
             block = self._vat[block]
@@ -243,6 +233,15 @@ class UdfVolume(FatFamilyVolume):
         if block >= length:
             raise FatEntryError(OUT_OF_VOLUME)
         return start + block
+
+    def _metadata_place(self, block: int, reference: int) -> int:
+        """UDF 2.50 section 2.2.10: the blocks of the metadata file, one after another, are the partition."""
+        for start, length in self._metadata.get(reference, ()):
+            blocks = length // self.cluster_size
+            if block < blocks and start is not None:
+                return start + block
+            block -= blocks
+        raise FatEntryError(OUT_OF_VOLUME)
 
     def _extents(self, data: bytes, kind: int, reference: int) -> Iterator[Extent]:
         """Allocation descriptors (ECMA-167 4/14.14.1): short ones or long ones, continued elsewhere if need be."""
@@ -266,13 +265,13 @@ class UdfVolume(FatFamilyVolume):
                 position = 0
             elif state:
                 yield None, length
-            elif self._maps[target][1] if target < len(self._maps) else False:
+            elif target < len(self._maps) and self._maps[target][1] != _REAL:
                 for index in range(self.clusters_for(length)):
                     yield self._place(block + index, target), min(self.cluster_size, length - index * self.cluster_size)
             else:
                 yield self._place(block, target), length
 
-    def _node(self, data: bytes, place: int, reference: int, name: str, entry_offset: int) -> UdfNode:
+    def _node(self, data: bytes, place: int, reference: int, name: str, entry_offset: int) -> DiscNode:
         """The file whose (extended) file entry is ``data`` (ECMA-167 4/14.9, 4/14.17)."""
         extended = _checked(data) == _EXTENDED_FILE_ENTRY
         if not extended and _checked(data) != _FILE_ENTRY:
@@ -284,7 +283,7 @@ class UdfVolume(FatFamilyVolume):
         descriptors = data[start : start + descriptors_length]
         kind = data[34] & 7
         created = _time(data[times[2] : times[2] + 12]) if times[2] else self._attribute_time(data[176:start])
-        node = UdfNode(
+        node = DiscNode(
             name=name,
             is_dir=data[27] in (_DIRECTORY_TYPE, _STREAM_TYPE),
             size=size,
@@ -324,46 +323,19 @@ class UdfVolume(FatFamilyVolume):
             position += length
         return None
 
-    def _content(self, node: UdfNode) -> Iterator[bytes]:
-        if node.content_error:
-            raise FatEntryError(node.content_error)
-        left = node.size
-        if node.inline is not None:
-            yield node.inline[:left]
-            return
-        for block, length in node.extents:
-            offset, length = (block or 0) * self.cluster_size, min(length, left)
-            left -= length
-            while length:
-                piece = min(length, COPY_BYTES)
-                yield bytes(piece) if block is None else self.read(offset, piece)
-                offset += piece
-                length -= piece
-        if left:
-            raise FatEntryError(BROKEN_CHAIN)
-
-    def read_file(self, node: FatNode, claims: ClusterMap) -> Iterator[bytes]:
-        """WHY: ``claims`` is left alone, since two names of one file (hard links) are allowed on UDF."""
-        assert isinstance(node, UdfNode)
-        return self._content(node)
-
-    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str]:
-        assert isinstance(node, UdfNode)
-        return self._content(node), node.size, "earlier-state-recorded"
-
-    def _root(self) -> UdfNode:
+    def _root(self) -> DiscNode:
         block, reference = struct.unpack_from("<IH", self._file_set, 4)
         data = self._block(self._place(block, reference))
         if _checked(data) != _FILE_SET:
             raise FatEntryError(INVALID_ENTRY)
         return self._entry(data[400:416], "", 0)
 
-    def _entry(self, icb: bytes, name: str, entry_offset: int) -> UdfNode:
+    def _entry(self, icb: bytes, name: str, entry_offset: int) -> DiscNode:
         block, reference = struct.unpack_from("<IH", icb, 4)
         place = self._place(block, reference)
         return self._node(self._block(place), place, reference, name, entry_offset)
 
-    def _identifiers(self, directory: UdfNode) -> Iterator[tuple[str, int, bytes, int] | FatEntryError]:
+    def _identifiers(self, directory: DiscNode) -> Iterator[tuple[str, int, bytes, int] | FatEntryError]:
         """``(name, characteristics, ICB, position on the disc)`` of a directory's entries (ECMA-167 4/14.4)."""
         if directory.size > _MAX_DIRECTORY_BYTES:
             raise FatEntryError(INVALID_ENTRY)
@@ -387,7 +359,7 @@ class UdfVolume(FatFamilyVolume):
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root() if directory is None else directory
-        assert isinstance(folder, UdfNode)
+        assert isinstance(folder, DiscNode)
         if not claims.claim(folder.first_cluster, 1):
             raise FatEntryError(CHAIN_LOOP)
         for found in self._identifiers(folder):
@@ -406,19 +378,14 @@ class UdfVolume(FatFamilyVolume):
                 node.attributes |= _ATTR_HIDDEN
             yield node
 
-    def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
-        return iter(())
-
-    def earlier_entries(self) -> Iterator[EarlierEntry]:
-        """What the older VATs show and the newest does not, from the most recent one back."""
-        if self._vat is None:
-            return
+    def _earlier_states(self) -> Iterator[None]:
+        """Each older VAT in force in turn, from the most recent one back."""
         newest, number = self._vat, self._vat_block
-        named = {self._content_key(node): path for path, node in self._tree()}
-        seen = {(key, path) for key, path in named.items()}
+        if newest is None:
+            return
         states = {number}
         try:
-            while len(states) < _MAX_STATES:
+            while len(states) < MAX_STATES:
                 state = self._vat_at(number)
                 number = _UNUSED if state is None else state[1]
                 earlier = None if number in states or number == _UNUSED else self._vat_at(number)
@@ -426,37 +393,6 @@ class UdfVolume(FatFamilyVolume):
                     return
                 states.add(number)
                 self._vat = earlier[0]
-                for path, node in self._tree():
-                    key = self._content_key(node)
-                    if (key, path) not in seen:
-                        seen.add((key, path))
-                        node.deleted = True
-                        yield EarlierEntry(node, path, named.get(key, ""))
-                        named.setdefault(key, path)
+                yield
         finally:
             self._vat = newest
-
-    @staticmethod
-    def _content_key(node: UdfNode) -> object:
-        """What a rename, a move or changed attributes leave as it was; an empty file has only its name."""
-        return (node.size, node.created, node.extents or node.inline) if node.size else node.name
-
-    def _tree(self) -> Iterator[tuple[str, UdfNode]]:
-        """Every file below the root under the VAT in force, with its path."""
-        claims = ClusterMap(self.last_cluster)
-        try:
-            pending = [("", self._root())]
-        except FatEntryError:
-            return
-        while pending:
-            parent, folder = pending.pop()
-            try:
-                for entry in self.entries(folder, claims):
-                    if isinstance(entry, UdfNode):
-                        path = f"{parent}/{entry.name}" if parent else entry.name
-                        if entry.is_dir:
-                            pending.append((path, entry))
-                        else:
-                            yield path, entry
-            except FatEntryError:
-                continue

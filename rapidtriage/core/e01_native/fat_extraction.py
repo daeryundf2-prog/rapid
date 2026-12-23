@@ -1,4 +1,4 @@
-"""Recovers the files of one FAT12/16/32, exFAT or UDF volume.
+"""Recovers the files of one FAT12/16/32, exFAT, UDF or ISO 9660 volume.
 
 The output tree, stats and collision report are those of native NTFS extraction: allocated files under
 their own paths, deleted ones as ``_deleted_mft/<entry>-<name>``. ``fat_entries.jsonl`` lists every
@@ -27,6 +27,7 @@ from ..extraction_failures.fat_listing import (
     STATUS_OVERWRITTEN,
     STATUS_RECOVERED,
 )
+from .disc_volume import DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -44,6 +45,7 @@ from .fat_volume import (
     FatVolume,
     parse_fat_boot_sector,
 )
+from .iso_volume import IsoVolume
 from .limits import (
     NATIVE_MAX_EXTRACT_FILES_ENV,
     NATIVE_MIN_FREE_GB_ENV,
@@ -60,7 +62,7 @@ from .output_names import (
 from .udf_volume import UdfVolume
 
 FAT_FILESYSTEMS = frozenset({"fat12", "fat16", "fat32", "exfat"})
-DISC_FILESYSTEMS = frozenset({"udf"})
+DISC_FILESYSTEMS = frozenset({"udf", "iso9660"})
 WALKED_FILESYSTEMS = FAT_FILESYSTEMS | DISC_FILESYSTEMS
 """Read by ``extract_fat_partition``; NTFS has engines of its own."""
 FAT_REPORT_LIMIT = 1000
@@ -104,7 +106,7 @@ def fat_family_filesystem(boot: bytes) -> str:
 
 
 def open_fat_volume(handle: Any, base: int, size: int, filesystem: str) -> FatFamilyVolume:
-    readers: dict[str, type[FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": UdfVolume}
+    readers: dict[str, type[FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": UdfVolume, "iso9660": IsoVolume}
     return readers.get(filesystem, FatVolume)(handle, base, size)
 
 
@@ -445,6 +447,8 @@ def extract_fat_partition(
         **(
             {"udf_revision": f"{volume.revision >> 8}.{volume.revision & 0xFF:02x}"}
             if isinstance(volume, UdfVolume)
+            else {}
+            if isinstance(volume, DiscVolume)
             else {
                 "volume_serial": f"{volume.serial:08X}",
                 "short_name_code_page": "cp949 (assumed; the volume does not record one)",
@@ -455,8 +459,8 @@ def extract_fat_partition(
         "time_basis": {
             "stored_as": "local wall clock",
             "zone": (
-                "UTC offset recorded per file where OffsetValid is set"
-                if volume.filesystem in ("exFAT", "UDF")
+                "UTC offset recorded per file"
+                if volume.filesystem == "exFAT" or isinstance(volume, DiscVolume)
                 else "not recorded by the filesystem"
             ),
             "utc_verified": False,
@@ -466,7 +470,7 @@ def extract_fat_partition(
         "deleted_recovery": {
             **(
                 {"certainty": "recorded"}
-                if volume.filesystem == "UDF"
+                if isinstance(volume, DiscVolume)
                 else {"certainty": "assumed", "assumption_ko": _ASSUMPTION_KO}
             ),
             "files": walk.recovered,
@@ -525,9 +529,9 @@ def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> 
         )
     if stats["deleted_moved"]:
         notes.append(
-            f"삭제 표시된 항목 {stats['deleted_moved']:,}개는 시작 위치, 크기, 만든 시각, 수정 시각이 지금 있는 파일이나 폴더와 같습니다. "
+            f"이전 이름으로 남은 항목 {stats['deleted_moved']:,}개는 저장 위치, 크기, 시각이 다른 이름의 항목과 같습니다. "
             "이름을 바꾸거나 옮기기 전의 기록으로 보이므로 삭제 파일로 세지 않았습니다. "
-            f"지금 경로(current_path)는 {FAT_ENTRY_LOG_NAME}에 있습니다."
+            f"이전 경로(source_path)와 나중 경로(current_path)는 {FAT_ENTRY_LOG_NAME}에 있습니다."
         )
     if stats["fat_orphan_folders"]:
         notes.append(

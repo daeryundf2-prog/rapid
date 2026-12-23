@@ -21,6 +21,7 @@ from ..e01_extract_engine import (
     E01_RUST_EXTRACT_ENGINE_LABEL,
 )
 from ..e01_native import (
+    DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
     ExtractProgress,
     default_native_partition,
@@ -54,6 +55,16 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
         return []
     found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
     return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+
+
+def is_readable_disc(image_paths: Sequence[Path]) -> bool:
+    """Whether the image is a UDF or ISO 9660 disc. Only the built-in reader sees its older states."""
+    return not DISC_FILESYSTEMS.isdisjoint(native_raw_filesystems(image_paths))
+
+
+def is_disc_image_path(path: Path) -> bool:
+    """An ``.iso`` file the built-in disc reader takes, so no archive tool is needed for it."""
+    return path.suffix.lower() == ".iso" and path.is_file() and is_readable_disc([path])
 
 
 def _reader_label(result: Mapping[str, Any]) -> str:

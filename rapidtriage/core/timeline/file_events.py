@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
-from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .stats import TimelineStats
 from .times import _has_explicit_offset, normalize_event_time
 

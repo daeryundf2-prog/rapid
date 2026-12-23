@@ -212,7 +212,7 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     ]
     return NativeImageError(
         f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
-        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF)이 아닙니다. "
+        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF, ISO 9660)이 아닙니다. "
         + (
             f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
             if readable
@@ -261,7 +261,7 @@ def extract_e01_native(
             return {
                 **image_facts,
                 "stats": stats,
-                "materialization": {"mode": "full", "reason": "FAT, exFAT and UDF volumes are always copied"},
+                "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extract_fat_partition(
                     open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
