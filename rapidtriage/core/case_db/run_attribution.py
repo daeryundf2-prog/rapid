@@ -5,7 +5,8 @@ imported again into its own index). Index readers must answer for the run the
 caller asked about, so every ``run.imported`` audit event records the
 ``evidence_source`` id it created and the run output files it read. A summary
 is attributed to a source only when the output files they share are the same
-paths; DBs written before this record can only be attributed when they hold a
+paths, compared as the run recorded them (its folder may have been moved
+since); DBs written before this record can only be attributed when they hold a
 single source of the same evidence root.
 """
 
@@ -14,6 +15,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
+
+from ..run_summary_file import recorded_outputs
 
 RUN_IMPORTED_ACTION = "run.imported"
 
@@ -43,8 +46,7 @@ def _source_roots(summary: Mapping[str, object]) -> tuple[str, str]:
 
 def attributed_evidence_source_id(connection: sqlite3.Connection, summary: Mapping[str, object]) -> int | None:
     """The ``evidence_source`` id holding ``summary``'s rows, or ``None`` when unprovable."""
-    outputs = summary.get("outputs")
-    wanted = run_output_identity(outputs) if isinstance(outputs, Mapping) else {}
+    wanted = run_output_identity(recorded_outputs(summary))
     recorded: dict[int, dict[str, str]] = {}
     for (params_json,) in connection.execute(
         "SELECT params_json FROM audit_event WHERE action = ?", (RUN_IMPORTED_ACTION,)

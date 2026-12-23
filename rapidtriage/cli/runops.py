@@ -25,7 +25,12 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
-from ..core.failures import UNKNOWN, explain_failure, failure_text
+from ..core.failures import (
+    UNKNOWN,
+    explain_failure,
+    failure_text,
+    partial_result_failure,
+)
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
@@ -51,6 +56,8 @@ from ..core.run.plan import (
     build_run_plan,
     evaluate_control,
     plan_counts_brief,
+    recorded_plan_outcome,
+    unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
 from ..core.worker import RustWorkerClient, WorkerError
@@ -63,6 +70,13 @@ from .helpers import (
 from .web import run_web_server
 
 EXIT_CANCELLED = 130
+RUN_STATUS_LABELS = {
+    "running": "실행 중",
+    "completed": "끝남",
+    "cancelled": "취소됨",
+    "failed": "실패",
+    "interrupted": "중단됨",
+}
 PLAN_STATUS_LABELS = {
     "queued": "대기",
     "running": "실행 중",
@@ -105,7 +119,7 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
         f"그룹 {brief.get('groups', 0)} / 태스크 {brief.get('tasks', 0)}"
         f" · 완료 {brief.get('completed', 0)} · 부분 {brief.get('partial', 0)} · 건너뜀 {brief.get('skipped', 0)}"
         f" · 취소 {brief.get('cancelled', 0)} · 실패 {brief.get('failed', 0)}"
-        + (f" · 결과 {plan.get('outcome')}" if plan.get("outcome") else "")
+        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if (outcome := recorded_plan_outcome(plan)) else "")
     ]
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
@@ -642,8 +656,11 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
                 print(f"  {reason}")
         message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
         print(message)
-    if plan.get("outcome") and plan.get("outcome") != "complete":
-        print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(str(plan['outcome']), plan['outcome'])} (처리 계획: {payload['outputs'].get('plan')})")
+    outcome = recorded_plan_outcome(plan) or "complete"
+    if outcome != "complete":
+        print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
+    if outcome not in {"complete", "cancelled"}:
+        print(failure_text(partial_result_failure(unfinished_tasks(plan))))
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
@@ -760,7 +777,7 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             print(json.dumps({**plan, "run_status": (progress or {}).get("status")}, ensure_ascii=False, indent=2))
             return 0
         status = (progress or {}).get("status")
-        print(f"처리 작업 상태: {status}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
+        print(f"처리 작업 상태: {RUN_STATUS_LABELS.get(str(status), status)}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
         if (progress or {}).get("heartbeat_at"):
             print(f"마지막 신호: {progress['heartbeat_at']}")
         print(format_plan_table(plan))

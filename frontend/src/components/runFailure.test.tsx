@@ -61,5 +61,8 @@ describe("a run's failure", () => {
     expect(shownRunStatus({ status: "completed", plan_outcome: "partial" })).toBe("partial");
     expect(shownRunStatus({ status: "completed", plan_outcome: "complete" })).toBe("completed");
     expect(shownRunStatus({ status: "running", plan_outcome: "partial" })).toBe("running");
+    expect(shownRunStatus({ status: "completed", plan_outcome: "interrupted" })).toBe("partial");
+    expect(shownRunStatus({ status: "completed", plan_outcome: "cancelled" })).toBe("cancelled");
+    expect(shownRunStatus({ status: "completed" })).toBe("completed");
   });
 });

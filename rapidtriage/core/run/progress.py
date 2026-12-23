@@ -216,14 +216,17 @@ class RunProgress:
                 entry.update({key: value for key, value in details.items() if key not in entry})
             self._completed_stages.append(entry)
             status = str((details or {}).get("status") or "completed")
+            # WHY: an analysis stage that raised is written to its step row as "failed_isolated" (run-summary format).
+            task_status = "failed" if status == "failed_isolated" else status
             artifact_count = entry.get("artifact_count")
             output = entry.get("output")
             for task_id in STAGE_TASKS.get(stage, ()):
                 self._task_finished_locked(
                     task_id, artifact_count=artifact_count if isinstance(artifact_count, int) else None,
-                    status=status if status in {"partial", "failed", "cancelled"} else "completed",
+                    status=task_status if task_status in {"partial", "failed", "cancelled"} else "completed",
                     output=output if isinstance(output, Mapping) else None,
                     reason=str(entry["reason"]) if entry.get("reason") else None,
+                    message=str(entry.get("error") or "") if task_status == "failed" else "",
                 )
             self._write_locked()
             rows = next(

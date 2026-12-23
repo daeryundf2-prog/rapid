@@ -1,4 +1,6 @@
+import { shownRunStatus } from "../../api/runs";
 import { runDisplayName } from "../../app/collections";
+import { RunFailureNote } from "../../components/RunFailure";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import { useRoute } from "../../state/hooks";
 import { emit, intakeCardOpened } from "../../telemetry/telemetry";
@@ -6,6 +8,7 @@ import { useCardLayout } from "./Card";
 import { DEFAULT_COLLAPSED_CARDS } from "./cardCatalog";
 import { DashboardSkeleton } from "./DashboardSkeleton";
 import { IntakeCards } from "./IntakeCards";
+import { OtherVerdictsNote } from "./OtherVerdictsNote";
 import { Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
 import { evidenceBriefing, isEmptyRun, problemCount, type TodoItem } from "./overviewModel";
 import { useIntakeOverview } from "./useIntakeOverview";
@@ -82,6 +85,9 @@ export function CaseDashboard({ runId }: { runId: string }) {
           </p>
         ) : null}
       </div>
+
+      {shownRunStatus(run) === "partial" ? <RunFailureNote run={run} /> : null}
+      <OtherVerdictsNote cases={review.data?.other_cases} />
 
       <TodoList
         items={todo}

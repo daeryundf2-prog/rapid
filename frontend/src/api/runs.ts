@@ -20,9 +20,12 @@ export interface RunFailure {
   action: string;
 }
 
+// WHY: a run that ended without one of its stages lacks that stage's artifacts, so it never reads as 완료.
 export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
   const status = normalizeRunStatus(run.status);
-  return status === "completed" && run.plan_outcome === "partial" ? "partial" : status;
+  const outcome = normalizeRunStatus(run.plan_outcome);
+  if (status !== "completed" || outcome === "" || outcome === "complete") return status;
+  return outcome === "cancelled" ? "cancelled" : "partial";
 }
 
 export interface RunRequest {

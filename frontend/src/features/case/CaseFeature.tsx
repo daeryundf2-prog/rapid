@@ -18,6 +18,7 @@ const LinkCaseDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.L
 const ProblemsDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.ProblemsDialog));
 const CasePicker = lazyFeature(() => import("./CasePicker").then((m) => m.CasePicker));
 const DeleteCaseDialog = lazyFeature(() => import("./CasePicker").then((m) => m.DeleteCaseDialog));
+const RemoveCaseDialog = lazyFeature(() => import("./RemoveCaseDialog").then((m) => m.RemoveCaseDialog));
 const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWizard));
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
@@ -77,6 +78,9 @@ export function CaseFeature({ runId }: { runId: string | null }) {
       )}
       {open === "case-edit" && target.caseId && (
         <CaseEditDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
+      )}
+      {open === "case-remove" && target.caseId && (
+        <RemoveCaseDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
       )}
       {open === "evidence-add" && target.caseId && (
         <AddEvidenceDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />

@@ -513,6 +513,13 @@ textarea.dash-input {
 
 /* --- case intake cards (AXIOM adoption E1) ---------------------------------------------- */
 
+.dash-other-verdicts {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
 .dash-crumb {
   margin: 0;
   color: var(--text-muted);

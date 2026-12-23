@@ -6,12 +6,14 @@ import json
 import re
 from collections.abc import Mapping
 
+from ..failures import partial_result_failure
 from ..report_markdown import markdown_code, table_cell
 from ..report_text import (
     CATEGORY_LABELS,
     SKIP_REASON_LABELS,
     TEXT_STATUS_LABELS,
     counts_text,
+    message_text,
     step_text,
     yes_no,
 )
@@ -19,6 +21,7 @@ from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
 )
+from .plan import recorded_plan_outcome, settled_run_plan, unfinished_tasks
 
 __all__ = [
     "apply_report_disclosures",
@@ -26,6 +29,7 @@ __all__ = [
     "build_markdown_report",
     "build_plan_section",
     "document_index_counts",
+    "run_outcome_line",
 ]
 
 
@@ -157,7 +161,7 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
 
     markdown = _DOC_MATCH_LINE_RE.sub(doc_line, markdown, count=1)
     section = build_disclosure_section(disclosures)
-    plan_section = build_plan_section(summary_payload.get("plan"))
+    plan_section = build_plan_section(settled_run_plan(summary_payload))
     if plan_section:
         section = section.rstrip("\n") + "\n\n" + plan_section
     carving = summary_payload.get("carving")
@@ -165,19 +169,33 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
         paths = [json.dumps(row["path"], ensure_ascii=False) for row in carving["skipped"]]
         section += "\n\n### 카빙에서 건너뛴 경로\n\n"
         section += "\n".join(f"    {path}" for path in paths) + "\n"
+    if outcome := run_outcome_line(summary_payload):
+        markdown = markdown.replace("\n## 사건 개요\n\n", f"\n## 사건 개요\n\n{outcome}\n", 1)
     anchor = "\n## 처리 설정"
     if anchor in markdown:
         return markdown.replace(anchor, "\n" + section + anchor, 1)
     return markdown.rstrip("\n") + "\n\n" + section
 
 
-PLAN_STATUS_TEXT = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료"}
-PLAN_OUTCOME_TEXT = {"complete": "전부 완료", "partial": "부분 완료", "cancelled": "모두 취소", "failed": "실패"}
+PLAN_STATUS_TEXT = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료", "failed": "실패", "queued": "시작 안 함", "running": "중단됨"}
+PLAN_OUTCOME_TEXT = {
+    "complete": "전부 완료", "partial": "일부 완료", "cancelled": "모두 취소", "interrupted": "일부 완료(중단됨)", "failed": "실패",
+}
 PLAN_OPTION_REASONS = frozenset({"옵션 꺼짐", "케이스 DB 꺼짐", "폴더 입력"})
 
 
+def run_outcome_line(summary: Mapping[str, object]) -> str:
+    """``- 처리 결과: ...`` of a run with an unfinished stage: which one, and what the results lack; ``""`` for a complete one."""
+    plan = settled_run_plan(summary)
+    outcome = str(plan.get("outcome") or "") if plan else ""
+    if outcome in {"", "complete"}:
+        return ""
+    line = f"- 처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)}."
+    return line if outcome == "cancelled" else f"{line} {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
+
+
 def build_plan_section(plan: object) -> str:
-    """"건너뛴·취소된 처리" section (plan P2 U-P2-6): every task the examiner skipped or cancelled."""
+    """"끝까지 처리하지 못한 단계" section: every task that failed, was cut short, or was left out by the examiner."""
     if not isinstance(plan, Mapping):
         return ""
     rows: list[str] = []
@@ -195,15 +213,15 @@ def build_plan_section(plan: object) -> str:
             rows_text = f"{int(task.get('artifact_count') or 0):,}" if status == "partial" else "-"
             rows.append(
                 f"| {group.get('label')} | {task.get('label')} | {PLAN_STATUS_TEXT[status]} | {rows_text} |"
-                f" {table_cell(str(task.get('reason') or ''))} | {table_cell(who)} |"
+                f" {table_cell(message_text(task.get('reason') or task.get('message')))} | {table_cell(who)} |"
             )
     counts = plan.get("counts") if isinstance(plan.get("counts"), Mapping) else {}
     tasks = counts.get("tasks") if isinstance(counts.get("tasks"), Mapping) else {}
-    outcome = str(plan.get("outcome") or "")
+    outcome = recorded_plan_outcome(plan) or ""
     if not rows and outcome in {"", "complete"}:
         return ""
     lines = [
-        "## 건너뛴·취소된 처리",
+        "## 끝까지 처리하지 못한 단계",
         "",
         f"- 처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome or '-')}"
         f" (태스크 {tasks.get('total', 0)} · 완료 {tasks.get('completed', 0)} · 일부 {tasks.get('partial', 0)}"

@@ -851,5 +851,8 @@ def _run_analysis_stage(
                 files_path=state.paths.files,
                 files_payload=files_payload,
             )
-    state.finish(stage, {key: step[key] for key in details if key in step})
+    record = {key: step[key] for key in details if key in step}
+    if step.get("status") == "failed_isolated":
+        record["error"] = " ".join(str(message) for message in step.get("warning_messages") or [])
+    state.finish(stage, record)
     return step

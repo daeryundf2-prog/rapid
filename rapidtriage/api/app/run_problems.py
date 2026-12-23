@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
+from ...core.report_text import message_text, parser_error_text
 from .helpers import get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
@@ -105,6 +106,8 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
                           "step": "silent-failure-detector", "level": "error" if level == "error" else "warning",
                           "message": message})
     steps = summary.get("steps")
+    case_db = summary.get("case_db")
+    case_db_error = {"persist": case_db.get("error")} if isinstance(case_db, Mapping) else {}
     if isinstance(steps, list):
         for step in steps:
             if not isinstance(step, Mapping):
@@ -115,7 +118,7 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
                 message = str(step.get("disabled_reason") or step.get("message") or "건너뜀")
             elif "fail" in status:
                 reason, level = "step-failed", "error"
-                message = str(step.get("error") or step.get("message") or status)
+                message = str(step.get("error") or step.get("message") or case_db_error.get(str(step.get("name"))) or status)
             else:
                 continue
             items.append({"reason_id": reason, "source": "step", "step": str(step.get("name") or ""),
@@ -170,7 +173,7 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
                 continue
             kind = str(name).removeprefix("artifacts_")
             for error in errors:
-                message = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
+                message = error if isinstance(error, str) else parser_error_text(error) or json.dumps(error, ensure_ascii=False)
                 reason = error.get("reason") if isinstance(error, Mapping) else None
                 reason_id = PARSER_ERROR_REASON_IDS.get(str(reason), "parser-error")
                 omitted = error.get("truncated_row_errors") if isinstance(error, Mapping) else None
@@ -194,7 +197,8 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
         if item["step"] and item["step"] not in group["steps"]:
             group["steps"].append(item["step"])
         if len(group["items"]) < limit:
-            group["items"].append({key: item[key] for key in ("source", "step", "level", "message")})
+            shown = {key: item[key] for key in ("source", "step", "level")}
+            group["items"].append({**shown, "message": message_text(item["message"], step=item["step"])})
     return sorted(
         groups.values(),
         key=lambda g: (LEVEL_RANK.get(str(g["level"]), 3), -int(g["count"]), str(g["reason_id"])),
