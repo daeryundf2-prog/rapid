@@ -144,7 +144,7 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 - `deleted_state` of carved rows is `deleted` only when a newer LevelDB deletion tombstone for the same key was seen; otherwise `unknown` (a carved value may be live or a superseded copy). Slack/Teams/Discord rows rarely carry an owner flag, so `direction` is mostly `unknown`; the late-night and external-transfer rules only read rows whose direction is known.
 - Message times: epoch and ISO values with an offset are converted to UTC; a time without an offset is never turned into an instant. Zoom `meeting_saved_chat.txt` lines keep `local_timestamp` (folder date + wall-clock time) and an empty `timestamp`.
 - Caps per app folder: 400 files per store directory, 64 MiB read per file, 768 MiB read in total, 50,000 data rows, 20,000 rows per SQLite table, 2,000 saved files listed, files above 64 MiB listed without a hash, 300 JSON decode attempts per value. A cap hit is listed in `caps_hit` and in the kind summary's `collection_notes`.
-- The Skype `main.db` mapping follows the legacy schema (Accounts/Contacts/Conversations/Messages/Transfers); other plaintext SQLite DBs (Zoom `zoomus.db`, LINE when unencrypted) are mapped by column names only. LevelDB `.log` CRC32C checksums are verified for the first 1 MiB of each file (pure Python); later records report `leveldb_checksum_ok=null`.
+- The Skype `main.db` mapping follows the legacy schema (Accounts/Contacts/Conversations/Messages/Transfers); its calls (`Calls`, `CallMembers`), messages without text (for example an accepted contact request) and the `skype.db` of the 2018 store app are not read; other plaintext SQLite DBs (Zoom `zoomus.db`, LINE when unencrypted) are mapped by column names only. LevelDB `.log` CRC32C checksums are verified for the first 1 MiB of each file (pure Python); later records report `leveldb_checksum_ok=null`.
 <!-- r2-communication M1 (windows-messenger): end -->
 <!-- r2 M4 (cloud sync clients): begin -->
 ## Desktop cloud sync clients (R2 M4)
@@ -176,7 +176,7 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 <!-- r2-communication M3 (browser depth): begin -->
 ## 브라우저 심화: 캐시 항목·레거시 Edge/IE·업로드 후보 (r2 M3)
 
-- Chromium 캐시(`browser-cache-entry`)는 Simple Cache(`<hash>_0`), 블록파일(`index`·`data_0..3`·`f_*`), Service Worker CacheStorage를 디코드한다. 블록파일은 `index` 해시 표에서 닿는 할당 항목만 읽는다(`recovery_method=parsed`); `index`가 손상되면 `data_1`을 훑어 그럴듯한 항목만 복구한다(`carved`). 해시 표에서 빠진 삭제·축출 항목 잔여물, Simple Cache `_1`(스트림 2)·`_s`(희소) 파일, 미디어 희소 항목(`sparse-entry-not-hashed`), `Code Cache`·`GPUCache`는 읽지 않는다.
+- Chromium 캐시(`browser-cache-entry`)는 Simple Cache(`<hash>_0`), 블록파일(`index`·`data_0..3`·`f_*`), Service Worker CacheStorage를 디코드한다(예전 Chrome의 `Media Cache` 폴더 포함). 블록파일은 `index` 해시 표에서 닿는 할당 항목만 읽는다(`recovery_method=parsed`); `index`가 손상되면 `data_1`을 훑어 그럴듯한 항목만 복구한다(`carved`). 해시 표에서 빠진 삭제·축출 항목 잔여물, Simple Cache `_1`(스트림 2)·`_s`(희소) 파일, 미디어 희소 항목(`sparse-entry-not-hashed`), `Code Cache`·`GPUCache`는 읽지 않는다.
 - 본문은 저장하지 않는다: 크기, SHA-256(4 MiB까지 전체; 넘으면 `body_sha256` 없이 앞 4 MiB 다이제스트 `body_prefix_sha256`), 앞 256바이트의 SHA-256과 매직 바이트 형식만 남긴다. 해시는 저장된 바이트 기준이라 `Content-Encoding`(gzip·br …)이 걸린 본문은 서버 원본 파일 해시와 다르다. 헤더·본문이 들어 있는 블록 파일(`data_3` 등)이나 `f_` 파일이 취득에서 빠지면 행은 남고 `headers_status`/`body_status`가 `missing-file:<이름>`이다(BSH 서브셋은 `data_3`이 없음).
 - 요청 방식은 캐시 키의 업로드 id로 추정한다(0이 아니면 POST/PUT 계열 → `POST`, `method_basis=cache-key-upload-id`); 실제 메서드가 PUT인지는 구분하지 않는다. CacheStorage 항목만 저장된 요청 메서드를 쓴다. 상한: 실행당 캐시 항목 200,000개(공유), 항목별 본문 읽기 4 MiB, 메타데이터 512 KiB, 키 16 KiB, 해시 사슬 64. 손상 항목은 격리되고 디렉터리마다 `browser-parse-error`(`cache-entries-corrupt`, 개수·표본 20개) 한 행으로 남는다.
 - 레거시 Edge/IE `WebCacheV01.dat`는 내장 ESE 리더로 `Containers` 표와 `Container_N` 표를 읽어 History·MSHist*→`browser-history`, Content→`browser-cache-entry`, Cookies→`browser-cookie`, iedownload→`browser-download`로 낸다(브라우저 `ie-edge-legacy`). 트랜잭션 로그(`WebCacheV01.jfm`·`V01*.log`)는 재생하지 않아 더티 DB는 최신 행이 빠질 수 있고(요약 `limitations`에 표시), 512 MiB를 넘는 파일은 행 디코드를 건너뛴다(인벤토리 행만). 쿠키 이름·값, DOMStore·feedplat 등 다른 컨테이너 내용은 행으로 내지 않고 요약에 개수만 남긴다. iedownload의 원본 URL·대상 경로는 `ResponseHeaders` 블롭의 UTF-16 문자열에서 고르는 휴리스틱이다. Content 행의 캐시 파일은 `INetCache\IE\<보안 디렉터리>\<파일 이름>`에 있을 때만 해시한다.
@@ -384,7 +384,7 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 |---|---|---|
 | Limewire / Frostwire | LimeWire `downloads.dat`·설정 | 2010 법원 명령으로 서비스 중단, 자바 직렬화 형식이라 표준 라이브러리 파서 비용이 큼. FrostWire는 `p2p-torrent`·`p2p-transfer`로 읽음(실샘플 미검증) |
 | Safari | Windows용 Safari | 2012 개발 중단. macOS Safari는 `macos-browser-history-downloads` |
-| iMessage | macOS `chat.db` | macOS 범위(해당 없음). PC에 있는 iOS 백업 `sms.db`는 `mobile-message` |
+| iMessage | macOS `chat.db` | macOS 범위(해당 없음). PC에 있는 iOS 백업 `sms.db`는 내용을 읽지 않고 파일 목록(`ios-backup-file`, `message-store-candidate`)에만 나온다. `mobile-message`는 벤더 내보내기(CSV·JSON)의 메시지 행이다 |
 
 R5에서 연기했거나 확인하지 못한 항목(AXIOM 행 판정은 위 매트릭스가 기준이며, 아래는 그 행 안의 빈 부분이거나 AXIOM 밖 국내 확장이다):
 

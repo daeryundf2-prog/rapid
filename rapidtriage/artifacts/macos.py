@@ -310,12 +310,19 @@ def extract_safari_history(
                 title = "i.title"
             elif "title" in table_columns(connection, "history_visits"):
                 title = "v.title"
+            # WHY: format: Safari keeps the number of visits here and drops old rows of history_visits.
+            visit_count = "COUNT(v.id) OVER (PARTITION BY i.id)"
+            if "visit_count" in table_columns(connection, "history_items"):
+                visit_count = f"COALESCE(i.visit_count, {visit_count})"
             rows = []
             for row in connection.execute(
                 f"""
                 SELECT url, title, visit_count, last_visit_time FROM (
-                    SELECT i.url, {title} AS title, v.visit_time AS last_visit_time,
-                           COUNT(v.id) OVER (PARTITION BY i.id) AS visit_count,
+                    SELECT i.url, v.visit_time AS last_visit_time,
+                           FIRST_VALUE({title}) OVER (
+                               PARTITION BY i.id ORDER BY COALESCE({title}, '') = '', v.visit_time DESC, v.id DESC
+                           ) AS title,
+                           {visit_count} AS visit_count,
                            ROW_NUMBER() OVER (
                                PARTITION BY i.id ORDER BY v.visit_time DESC, v.id DESC
                            ) AS visit_rank

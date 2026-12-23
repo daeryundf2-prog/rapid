@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import datetime as dt
 import plistlib
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.android.app_data_profile import (
+    build_android_sqlite_schema_inventory,
+)
 from rapidtriage.artifacts.android.provider import AndroidApkProvider
 from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
@@ -37,6 +42,19 @@ class MobileRowAttributionTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+
+    def test_null_fields_are_no_evidence_of_a_message_or_page(self) -> None:
+        """RFC 8259 null is no value. Files of the public ALEAPP cases knownDataLogger and copilot: every line of the action log
+        has the message fields, null for a system event, and every chat session has ``"url": null``."""
+        event = {"kind": "system_event", "action": "profile_snapshot", "content": None, "direction": None, "conversation_id": None}
+        self.assertEqual(detect_artifact_type(normalize_keys(event), Path("actions-live.jsonl")), "")
+        session = {"id": "FdFAMafCb3dBngeDDl2HC", "title": "Sample title 1", "type": "chat", "url": None}
+        self.assertEqual(detect_artifact_type(normalize_keys(session), Path("offline_sessions.json")), "")
+        for row in ({**event, "content": "Lunch", "direction": "in"}, {**event, "direction": "in"}, {"body": None, "sender": "+15550102030"}):
+            with self.subTest(row=row):
+                self.assertEqual(detect_artifact_type(normalize_keys(row), Path("actions-live.jsonl")), "mobile-message")
+        # WHY: format: a short CSV line lacks its last cells; it stays the message row that the header makes it.
+        self.assertEqual(detect_artifact_type(normalize_keys({"body": "hi", "sender": None}), Path("export.csv")), "mobile-message")
 
     def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
         """Android Telephony.TextBasedSmsColumns: ``address`` and ``body`` are free text; services send their login codes
@@ -119,6 +137,18 @@ class MobileRowAttributionTests(unittest.TestCase):
         profile = build_mobile_timeline_correlation_profile(
             message_rows=messages[:2], media_rows=[], contact_rows=[], call_rows=calls[:1], message_media_links=[])
         self.assertEqual([event["message_id"] for event in profile["events"]], ["1", "2", ""])
+
+    def test_a_database_with_many_tables_says_that_the_list_is_cut(self) -> None:
+        """An inventory names its real number of tables; messenger databases have more than the 80 listed (106 in WeChat's
+        fts_message.db of the public iLEAPP cases)."""
+        path = self.root / "msgstore.db"
+        with closing(sqlite3.connect(path)) as connection:
+            for number in range(106):
+                connection.execute(f"CREATE TABLE t{number:03}(id INTEGER)")
+        inventory = build_android_sqlite_schema_inventory(path)
+        self.assertEqual((inventory["table_count"], len(inventory["tables"]), inventory["tables_truncated"]), (106, 80, True))
+        with mock.patch("rapidtriage.artifacts.android.app_data_profile.MAX_ANDROID_SQLITE_TABLES", 106):
+            self.assertFalse(build_android_sqlite_schema_inventory(path)["tables_truncated"])
 
     def test_every_user_and_the_device_protected_storage_are_collected(self) -> None:
         """AOSP "File-Based Encryption": credential-protected data lies in /data/user/<user>, device-protected data in

@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.browser import (
     chromium_autofill,
+    chromium_history,
     chromium_profile,
     cloud_sync,
     cookies,
@@ -26,6 +27,7 @@ from rapidtriage.artifacts.windows.browser import (
 )
 from rapidtriage.artifacts.windows.browser.chromium_history import (
     extract_chromium_downloads,
+    extract_chromium_history_and_downloads,
 )
 from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
 
@@ -312,6 +314,22 @@ class BookmarkAndExtensionTests(_Temp):
         self.assertEqual((rows[1].details["on_disk"], rows[1].details["settings_residual_only"]), (False, True))
         self.assertEqual([Path(e.path).parent.parent.name for e in errors], [bad])
 
+    def test_opera_extensions_are_read_and_its_block_list_is_not(self) -> None:
+        """Opera Stable profile of the dissect.target test data: ``extensions.opsettings`` holds 426 entries, 393 of them only
+        ``blacklist_state``; test_opera.py expects the other 33."""
+        self.write("Secure Preferences", json.dumps({"extensions": {"opsettings": {
+            "aaaheibinlhdehphhplbjalhlcilbama": {"blacklist_state": 1},
+            "pookachmhghnpgjhebhilcidgdphdlhi": {
+                "blacklist_state": 1, "first_install_time": str(WEBKIT_US), "location": 1,
+                "manifest": {"name": "NewTab. Search", "version": "2.0.0.0"},
+            },
+        }}}))
+        row, = chromium_profile.chromium_extension_rows(CONTEXT, self.root, [])
+        self.assertEqual(
+            (row.details["extension_id"], row.details["name"], row.details["version"], row.details["timestamp"], row.details["source_table"]),
+            ("pookachmhghnpgjhebhilcidgdphdlhi", "NewTab. Search", "2.0.0.0", INSTANT, "extensions.opsettings"),
+        )
+
     def test_newest_installed_extension_version_wins(self) -> None:
         """Extensions/<id>/<version>_<n>: Chrome manifest ``version`` is one to four dot-separated integers compared
         number by number, so 10.0 is newer than 9.0 and 1.2.1 than 1.2, whatever the text order says."""
@@ -560,7 +578,41 @@ class CloudSyncDatabaseTests(_Temp):
         self.assertEqual([r.details["local_path_candidate"] for r in rows], ["file_a-0", "file_a-1", "file_a-2", "file_b-0"])
 
 
-class LegacyChromiumDownloadTests(unittest.TestCase):
+class LegacyChromiumDownloadTests(_Temp):
+    def test_top_sites_before_schema_version_4(self) -> None:
+        """top_sites_database.cc of 65.0.3325.181 (kVersionNumber 3): the table is ``thumbnails``, last_updated and last_forced are
+        base::Time, a forced thumbnail has rank -1. The public LoneWolf image holds 16 such rows."""
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.executescript(
+                "CREATE TABLE thumbnails(url TEXT PRIMARY KEY, url_rank INTEGER, title TEXT, thumbnail BLOB, last_updated INTEGER, last_forced INTEGER);"
+                f"INSERT INTO thumbnails VALUES('https://forced.example/', -1, '', NULL, 0, {WEBKIT_US}), ('https://a.example/', 0, 'A', NULL, {WEBKIT_US}, 0);"
+            )
+            rows = chromium_history.chromium_top_sites_reader(CONTEXT)(connection, self.root / "Top Sites")
+        self.assertEqual(
+            [(r.artifact_type, r.details["url"], r.details["url_rank"], r.details["timestamp"], r.details["timestamp_kind"]) for r in rows],
+            [("browser-top-site", "https://forced.example/", -1, INSTANT, "thumbnail-forced"),
+             ("browser-top-site", "https://a.example/", 0, INSTANT, "thumbnail-updated")],
+        )
+
+    def test_history_before_chrome_20_has_no_visit_duration(self) -> None:
+        """visit_database.cc of 19.0.1084.0 creates ``visits`` without visit_duration; 20.0.1132.0 adds the column."""
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as connection:
+            connection.executescript(
+                "CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER);"
+                "CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, transition INTEGER);"
+                f"INSERT INTO urls VALUES(1, 'https://old.example/', 'Old', 2, 1, {WEBKIT_US});"
+                f"INSERT INTO visits VALUES(1, 1, {WEBKIT_US - 1}, 0, 0), (2, 1, {WEBKIT_US}, 0, 1);"
+            )
+            connection.commit()
+        errors: list[dict[str, object]] = []
+        (row,), downloads = extract_chromium_history_and_downloads(path, errors=errors)
+        self.assertEqual((downloads, errors), ([], []))
+        self.assertEqual(
+            (row["url"], row["last_visited_at"], row["transition_core"], row["visit_duration_micros"]), ("https://old.example/", INSTANT, "TYPED", 0)
+        )
+
     def test_a_download_of_an_old_chrome_has_its_file_address_and_time(self) -> None:
         """plaso ``chrome_8_history``: until Chrome 25 ``downloads`` has ``full_path``, ``url`` and ``start_time`` in Unix
         seconds. Its public sample chrome/History gave 1601-01-01T00:21:46 without file and address."""

@@ -258,10 +258,10 @@ def resolve_extension_message(value: object, extension_dir: Path, default_locale
 
 def chromium_extension_settings(
     context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]
-) -> tuple[dict[str, Mapping[str, object]], dict[str, str]]:
-    """``extensions.settings`` entries by extension id, and the preferences file each came from."""
+) -> tuple[dict[str, Mapping[str, object]], dict[str, tuple[str, str]]]:
+    """``extensions.settings`` entries by extension id, and the preferences file and key each came from."""
     settings: dict[str, Mapping[str, object]] = {}
-    settings_source: dict[str, str] = {}
+    settings_source: dict[str, tuple[str, str]] = {}
     for name in ("Secure Preferences", "Preferences"):
         path = profile_dir / name
         if not path.is_file():
@@ -270,17 +270,23 @@ def chromium_extension_settings(
         # chromium_preferences_rows, so they go to a throwaway sink here.
         payload = read_profile_json(context, path, errors if name == "Secure Preferences" else [])
         extensions = payload.get("extensions") if isinstance(payload, Mapping) else None
-        entries = extensions.get("settings") if isinstance(extensions, Mapping) else None
-        if isinstance(entries, Mapping):
+        # WHY: format: Opera keeps its extensions under ``opsettings``.
+        for table in ("settings", "opsettings"):
+            entries = extensions.get(table) if isinstance(extensions, Mapping) else None
+            if not isinstance(entries, Mapping):
+                continue
             for extension_id, entry in entries.items():
                 if not isinstance(entry, Mapping):
+                    continue
+                # WHY: format: Opera lists its whole block list there; such an entry is no installed extension.
+                if table == "opsettings" and set(entry) == {"blacklist_state"}:
                     continue
                 known = settings.get(str(extension_id))
                 # A Secure Preferences stub (state/permissions only) must not hide a fuller
                 # Preferences entry that still carries the manifest.
                 if known is None or (not isinstance(known.get("manifest"), Mapping) and isinstance(entry.get("manifest"), Mapping)):
                     settings[str(extension_id)] = entry
-                    settings_source[str(extension_id)] = str(path.resolve())
+                    settings_source[str(extension_id)] = (str(path.resolve()), f"extensions.{table}")
     return settings, settings_source
 
 
@@ -328,7 +334,8 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
         active_api = mapping_field(entry, "active_permissions").get("api")
         install_raw = entry.get("first_install_time") or entry.get("install_time")
         location = browser_int(entry.get("location"))
-        source = manifest_path.resolve() if manifest_path else Path(settings_source.get(extension_id) or profile_dir)
+        settings_path, settings_table = settings_source.get(extension_id, ("", ""))
+        source = manifest_path.resolve() if manifest_path else Path(settings_path or profile_dir)
         records.append(
             browser_row_record(
                 context,
@@ -336,7 +343,7 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
                 source,
                 timestamp=webkit_micros_to_iso(install_raw),
                 timestamp_kind="installed",
-                source_table="extensions.settings" if entry else "manifest.json",
+                source_table=settings_table if entry else "manifest.json",
                 source_row_id=extension_id,
                 fields={
                     "extension_id": extension_id,
@@ -356,7 +363,7 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
                     "was_installed_by_default": bool(entry.get("was_installed_by_default")),
                     "on_disk": manifest_path is not None,
                     "manifest_path": str(manifest_path.resolve()) if manifest_path else "",
-                    "settings_source": settings_source.get(extension_id, ""),
+                    "settings_source": settings_path,
                     "settings_keys": sorted(str(key) for key in entry),
                     "settings_residual_only": bool(entry) and not manifest and install_raw is None,
                     "name_source": (
