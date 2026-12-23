@@ -291,6 +291,27 @@ class SleuthKitDeletedFileTests(unittest.TestCase):
         self.assertIsNone(rows["docs/report.txt"]["is_deleted"])
         self.assertTrue(any("나누지 못한" in text for text in summary["warnings"]))
 
+    def test_a_run_that_lists_one_folder_has_its_times_empty_and_deleted_files(self) -> None:
+        self.listing = b"".join(
+            [
+                listed("r/r 20-128-1", "Users/kim/plain.txt", 5),
+                listed("r/r 21-128-1", "Users/kim/empty.txt", 0),
+                listed("r/r 22-128-1", "Windows/empty.log", 0),
+                listed("r/r 10-128-1", "Users/kim/report.txt", 8),
+                listed("-/r * 11-128-1", "Users/kim/report.txt", 14),
+            ]
+        )
+        self.write("Users/kim/plain.txt", b"plain")
+        self.write("Users/kim/report.txt", b"existing" + b"longer")
+        self.recover()
+        payload = run_files_scan(self.root / "Users", inventory_all_files=True)
+        rows = {row["relative_path"]: row for row in (*payload["candidates"], *payload["inventory"])}
+        self.assertEqual(
+            {name: row["is_deleted"] for name, row in rows.items()},
+            {"kim/plain.txt": False, "kim/empty.txt": False, "kim/report.txt": False, "_deleted_mft/11-report.txt": True},
+        )
+        self.assertEqual({row["fs_modified_at"] for row in rows.values()}, {"2024-10-07T22:23:30+00:00"})
+
     def test_a_deleted_file_is_never_matched_to_an_existing_one_by_size(self) -> None:
         self.listing += listed("r/r 30-128-1", "docs/unwritten.txt", 4)
         self.content["30"] = b"none"
