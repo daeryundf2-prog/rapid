@@ -50,6 +50,11 @@ def summarize_document_hits(results: object, *, limit: int) -> list[dict[str, ob
     return items
 
 
+def _wall_clock_label(candidate: Mapping[str, object]) -> dict[str, object]:
+    """``fs_timezone`` of a row whose filesystem times have no UTC offset (FAT)."""
+    return {"fs_timezone": candidate["fs_timezone"]} if candidate.get("fs_timezone") else {}
+
+
 def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
     if not isinstance(candidates, list):
         return []
@@ -66,6 +71,7 @@ def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[st
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_wall_clock_label(candidate),
             }
         )
     return items
@@ -88,6 +94,7 @@ def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[d
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_wall_clock_label(candidate),
             }
         )
     return items
@@ -112,6 +119,7 @@ def collect_preferred_candidates(candidates: object, *, preferred_locations: Seq
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_wall_clock_label(candidate),
             }
         )
     return selected

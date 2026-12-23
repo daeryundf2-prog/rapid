@@ -186,7 +186,7 @@ class CaseReportModifiedTimeTests(unittest.TestCase):
             }
         )
         self.assertIn("- 수집 사본 파일 수정 시각(원본 아님): `2026-10-01T00:00:00+00:00`", markdown)
-        self.assertIn("- 원본 수정 시각(런 기록): `2020-01-01T00:00:00+00:00` (이미지 목록(fls/MFT))", markdown)
+        self.assertIn("- 원본 수정 시각(런 기록): `2020-01-01T00:00:00+00:00` (이미지 목록(fls/MFT/FAT))", markdown)
         self.assertIn("- 파일 수정 시각: `2026-10-01T00:00:00+00:00`", self._markdown())
 
 

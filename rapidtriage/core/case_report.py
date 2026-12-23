@@ -10,6 +10,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from .audit import compute_sha256
+from .filetime import LOCAL_TIMEZONE_LABELS
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import (
@@ -328,7 +329,7 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
 
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
-MODIFIED_AT_ORIGIN_LABELS = {"filesystem": "원본 파일시스템", "listing": "이미지 목록(fls/MFT)"}
+MODIFIED_AT_ORIGIN_LABELS = {"filesystem": "원본 파일시스템", "listing": "이미지 목록(fls/MFT/FAT)"}
 
 
 def modified_time_lines(evidence: Mapping[str, object]) -> list[str]:
@@ -339,6 +340,8 @@ def modified_time_lines(evidence: Mapping[str, object]) -> list[str]:
     if original:
         origin = MODIFIED_AT_ORIGIN_LABELS.get(str(evidence.get("original_modified_at_origin") or ""))
         suffix = f" ({origin})" if origin else ""
+        if evidence.get("original_modified_at_timezone") in LOCAL_TIMEZONE_LABELS:
+            suffix += " (시간대 미확정: 오프셋 없는 현지 시각 원문)"
         lines.append(f"- 원본 수정 시각(런 기록): {markdown_code(original)}{suffix}")
     return lines
 

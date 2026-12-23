@@ -1,4 +1,5 @@
 import { fetchFilesPage } from "../../../api/collections";
+import type { GridRow } from "../../../contracts/collection";
 import { formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
@@ -13,6 +14,7 @@ import {
   makeRef,
   makeRow,
   recoveryFields,
+  rowTimeZone,
   sha256Of,
   str,
   strOrNull,
@@ -82,6 +84,20 @@ function ntfsOf(row: { fields: Record<string, unknown> }): Record<string, unknow
   return isRecord(row.fields.ntfs) ? row.fields.ntfs : {};
 }
 
+/** A filesystem time of the row; a FAT access time is a day, which no display zone may shift. */
+function fsTime(id: string, header: string, key: string): ColumnSpec {
+  return col.field(id, header, 170, ["source"], (r) => strOrNull(r.fields[key]), {
+    format: (r) => {
+      const value = strOrNull(r.fields[key]);
+      if (!value) return "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value} (날짜만 기록됨)`;
+      return formatGridTime(value, currentTimezone(), rowTimeZone(r));
+    },
+    filterKind: "time",
+    zoneInHeader: true,
+  });
+}
+
 function ntfsTime(id: string, header: string, key: string): ColumnSpec {
   return col.field(id, header, 170, ["source"], (r) => strOrNull(ntfsOf(r)[key]), {
     format: (r) => {
@@ -128,7 +144,7 @@ export function fileCategoryLabel(category: string): string {
 /** Where the 수정 time of a files row comes from (`modified_at_origin`, core/files.py). */
 export const MODIFIED_ORIGIN_LABELS: Readonly<Record<string, string>> = {
   filesystem: "파일시스템 시각",
-  listing: "이미지 목록(fls/MFT) 시각",
+  listing: "이미지 목록(fls/MFT/FAT) 시각",
   "acquisition-copy": "취득 사본 시각",
   "ntfs-si": "NTFS $SI 수정 시각(조인)",
 };
@@ -158,11 +174,11 @@ export function modifiedTimeOf(raw: Record<string, unknown>): ModifiedTime {
 }
 
 /** 수정 / 시각 출처 tooltip: the time plus where it comes from. */
-export function modifiedTooltip(row: { fields: Record<string, unknown> }): string {
+export function modifiedTooltip(row: GridRow): string {
   const value = strOrNull(row.fields.modifiedAt);
   const origin = strOrNull(row.fields.modifiedOrigin);
   if (origin === "acquisition-copy") return COPY_TIME_TITLE;
-  const text = value ? formatGridTime(value, currentTimezone()) : "";
+  const text = value ? formatGridTime(value, currentTimezone(), rowTimeZone(row)) : "";
   const hint = origin ? (MODIFIED_ORIGIN_LABELS[origin] ?? origin) : "";
   return [text, hint].filter(Boolean).join(" · ");
 }
@@ -289,6 +305,12 @@ export const FILES_PRIORITY = [
   "ntfsCreated",
 ] as const;
 
+/** The NTFS join's attributes, else those an image listing recorded; a copy's own are not evidence. */
+function attributesOf(raw: Record<string, unknown>, ntfs: Record<string, unknown> | null): string {
+  if (ntfs) return Array.isArray(ntfs.attributes) ? joinList(ntfs.attributes) : str(ntfs.attributes);
+  return raw.attributes_origin === "listing" ? joinList(raw.attributes) : "";
+}
+
 export const filesCollection: CollectionDef = {
   id: "files",
   label: "파일",
@@ -341,6 +363,11 @@ export const filesCollection: CollectionDef = {
           : joinList(raw.categories) || (inventoryOnly ? fileCategoryLabel("other") : ""),
         modifiedAt: modified.value,
         modifiedOrigin: modified.origin,
+        // Label of times without a UTC offset (FAT): shown as written, never shifted into the display zone.
+        tsZone: strOrNull(raw.fs_timezone),
+        fsCreated: strOrNull(raw.fs_created_at),
+        fsAccessed: strOrNull(raw.fs_accessed_at),
+        originalPath: strOrNull(recovery.original_relative_path),
         isDeleted: deleted,
         deletion,
         inventoryOnly,
@@ -348,7 +375,7 @@ export const filesCollection: CollectionDef = {
         matchMethod: matchMethodOf(raw),
         signature,
         siModified: strOrNull(ntfs?.si_modified_at),
-        attributes: Array.isArray(ntfs?.attributes) ? joinList(ntfs?.attributes) : str(ntfs?.attributes),
+        attributes: attributesOf(raw, ntfs),
         recovery: str(recovery.candidate_kind),
         knownGood: str(raw.known_good_status),
         // NTFS provenance (plan analysis-workbench-p1 §3.3): null until an NTFS-meta analysis is joined.
@@ -385,12 +412,12 @@ export const filesCollection: CollectionDef = {
       value: (r) => strOrNull(r.fields.modifiedAt),
       format: (r) => {
         const value = strOrNull(r.fields.modifiedAt);
-        return value ? formatGridTime(value, currentTimezone()) : "";
+        return value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "";
       },
       tooltip: (r) => modifiedTooltip(r),
       render: (r) => {
         const value = strOrNull(r.fields.modifiedAt);
-        return modifiedCell(r, value ? formatGridTime(value, currentTimezone()) : "");
+        return modifiedCell(r, value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "");
       },
       headerNote: copyTimeHeaderNote,
     },
@@ -419,6 +446,9 @@ export const filesCollection: CollectionDef = {
       tooltip: (r) => modifiedTooltip(r),
     }),
     ntfsTime("ntfsSiModified", "NTFS $SI 수정", "si_modified_at"),
+    fsTime("fsCreated", "생성(파일 시스템)", "fsCreated"),
+    fsTime("fsAccessed", "접근(파일 시스템)", "fsAccessed"),
+    col.field("originalPath", "삭제 전 경로", 280, ["source"], (r) => strOrNull(r.fields.originalPath)),
     col.field("deleted", "삭제", 96, ["source"], (r) => strOrNull(r.fields.deletion), {
       format: (r) => {
         const state = r.fields.deletion as DeletionState | null | undefined;

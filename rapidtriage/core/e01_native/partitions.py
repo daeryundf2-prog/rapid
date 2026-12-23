@@ -55,6 +55,8 @@ MBR_TYPE_DESCRIPTIONS = {
     0xA9: "NetBSD",
 }
 
+_MBR_EXTENDED_TYPES = frozenset({0x05, 0x0F, 0x85})
+_MAX_EXTENDED_TABLES = 128
 SWAP_DESCRIPTIONS = ("swap",)
 NTFS_OEM_ID = b"NTFS    "
 
@@ -170,32 +172,49 @@ def _guid_le(raw: bytes) -> str:
     return str(uuid.UUID(bytes_le=raw))
 
 
-def _mbr_partitions(sector0: bytes, sector_size: int) -> list[dict[str, object]]:
+def _mbr_partitions(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> list[dict[str, object]]:
+    """The partitions of an MBR, and the logical drives of its extended one.
+
+    Each table of the extended partition gives drives that start relative to itself and the next table,
+    relative to the start of the extended partition."""
     parts: list[dict[str, object]] = []
-    for index in range(4):
-        entry = sector0[0x1BE + index * 16 : 0x1BE + (index + 1) * 16]
-        ptype = entry[4]
-        start_lba, count = struct.unpack_from("<II", entry, 8)
-        if ptype == 0 or count == 0:
-            continue
-        if ptype == MBR_GPT_PROTECTIVE:
-            continue  # real layout lives in the GPT
-        description = MBR_TYPE_DESCRIPTIONS.get(ptype, f"0x{ptype:02x}")
-        if ptype in (0x05, 0x0F):
-            continue  # extended container; logical drives parsed separately
-        parts.append(
-            {
-                "slot": index,
-                "partition_number": index,
-                "start_sector": start_lba,
-                "sector_count": count,
-                "sector_size_bytes": sector_size,
-                "byte_offset": start_lba * sector_size,
-                "size_bytes": count * sector_size,
-                "description": description,
-                "boot_flag": entry[0] == 0x80,
-            }
-        )
+    tables = [(0, sector0)]
+    seen = {0}
+    extended_start = 0
+    for table_start, table in tables:
+        for index in range(4):
+            entry = table[0x1BE + index * 16 : 0x1BE + (index + 1) * 16]
+            ptype = entry[4]
+            start_lba, count = struct.unpack_from("<II", entry, 8)
+            if ptype == 0 or count == 0:
+                continue
+            if ptype == MBR_GPT_PROTECTIVE:
+                continue  # real layout lives in the GPT
+            if ptype in _MBR_EXTENDED_TYPES:
+                next_start = extended_start + start_lba
+                extended_start = extended_start or start_lba
+                if next_start not in seen and len(tables) < _MAX_EXTENDED_TABLES:
+                    seen.add(next_start)
+                    reader.seek(next_start * sector_size)
+                    following = reader.read(sector_size)
+                    if len(following) == sector_size and following[510:512] == b"\x55\xaa":
+                        tables.append((next_start, following))
+                continue
+            slot = index if not table_start else len(parts) + 4
+            start = table_start + start_lba
+            parts.append(
+                {
+                    "slot": slot,
+                    "partition_number": slot,
+                    "start_sector": start,
+                    "sector_count": count,
+                    "sector_size_bytes": sector_size,
+                    "byte_offset": start * sector_size,
+                    "size_bytes": count * sector_size,
+                    "description": MBR_TYPE_DESCRIPTIONS.get(ptype, f"0x{ptype:02x}"),
+                    "boot_flag": entry[0] == 0x80,
+                }
+            )
     return parts
 
 
@@ -252,7 +271,7 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     parts: list[dict[str, object]] = []
     filesystem = ""
     if len(sector0) == sector_size and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE:
-        parts = _gpt_partitions(reader, sector_size) or _mbr_partitions(sector0, sector_size)
+        parts = _gpt_partitions(reader, sector_size) or _mbr_partitions(reader, sector0, sector_size)
         filesystem = _boot_sector_filesystem(sector0)
         if filesystem and any(int(row["byte_offset"]) and _partition_filesystem(reader, row) for row in parts):
             filesystem = ""

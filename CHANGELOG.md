@@ -16,10 +16,10 @@
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
-  Korean long names, 8.3 names (read as code page 949), volume label and file times are kept.
-  Deleted files are recovered on the assumption that their content was stored contiguously and are
-  marked as such. FAT times carry no time zone: `_system/fat_entries.jsonl` lists them as stored, and
-  the report says which zone the copies' file times were read in. Damaged entries (looping or shared
+  Korean long names, 8.3 names (read as code page 949, in the case Windows recorded), volume label and
+  file times are kept. Deleted files are recovered on the assumption that their content was stored in
+  the next free clusters and are marked as such. Files of a quick-formatted stick, or of a folder whose
+  parent is gone, are found in the free space. Logical drives of an extended partition are listed. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
