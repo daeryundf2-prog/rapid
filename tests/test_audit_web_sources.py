@@ -50,9 +50,11 @@ class WebSourceTestCase(unittest.TestCase):
 class ExecutionPrimitiveTests(WebSourceTestCase):
     def test_an_ordinary_page_has_no_execution_primitive(self) -> None:
         """``using System;`` imports a namespace and ``Eval("Title")`` in a data-binding expression reads a field
-        (Microsoft Learn, "Data-Binding Expressions Overview"); PHP ``curl_exec`` sends an HTTP request."""
+        (Microsoft Learn, "Data-Binding Expressions Overview"), as does ``DataBinder.Eval`` in the
+        DefaultWsdlHelpGenerator.aspx of .NET; PHP ``curl_exec`` sends an HTTP request."""
         page = (
             '<%@ Import Namespace="System.Data" %>\nusing System;\n<%# Eval("Title") %><%# Eval("Day", "{0:d}") %>\n'
+            '<%#DataBinder.Eval(Container.DataItem, "Key")%>\n'
             'string id = Request.QueryString["id"]; // executable\ncommand.ExecuteReader();\n'
         )
         for name, text in (("a.aspx", page), ("b.php", "<?php $id = $_GET['id']; curl_exec($c); $db->exec('x'); ?>")):
