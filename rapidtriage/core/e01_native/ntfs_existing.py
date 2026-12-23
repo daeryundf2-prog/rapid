@@ -41,6 +41,7 @@ from .ntfs_streams import (
     ROOT_RECORD,
     USN_JOURNAL_NAME,
     NtfsMetadataStreams,
+    _attribute_name,
 )
 from .ntfs_volume_facts import (
     _ATTR_DATA,
@@ -60,8 +61,8 @@ class _Place(NamedTuple):
     output: str
 
 
-def _stream_size(attributes: list[_Attribute]) -> int:
-    parts = [a for a in attributes if a.type_code == _ATTR_DATA and not a.named]
+def _stream_size(attributes: list[_Attribute], name: str = "") -> int:
+    parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.named == bool(name) and (not name or _attribute_name(a) == name)]
     if not parts:
         return 0
     first = min(parts, key=lambda part: 0 if part.resident else int.from_bytes(part.raw[0x10:0x18], "little"))
@@ -127,7 +128,8 @@ class _ExistingFiles:
             self.counts["folders" if folder else "files"] += 1
             self._write(row)
             if journal:
-                self._write({**row, "output_path": USN_OUTPUT_PATH, "source_path": f"{place.source}:{USN_STREAM_NAME}"})
+                size = _stream_size(attributes, USN_STREAM_NAME)
+                self._write({**row, "output_path": USN_OUTPUT_PATH, "source_path": f"{place.source}:{USN_STREAM_NAME}", "size": size})
 
     def _place(self, reference: tuple[int, int]) -> _Place | None:
         """The folder ``(record, sequence)`` in the volume and in the extracted tree; ``None`` when a folder above is gone."""

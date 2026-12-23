@@ -150,6 +150,7 @@ class ExistingFileTests(unittest.TestCase):
         self.assertEqual((moved["sequence"], moved["created"], moved["size"]), (1, iso(entry.times[0]), len(entry.data)))
         names = ("created", "modified", "changed", "accessed")
         self.assertEqual(moved["name_times"], {name: iso(ticks + 11) for name, ticks in zip(names, entry.times)})
+        self.assertEqual(rows["$Extend/$UsnJrnl:$J"]["size"], JOURNAL_HOLE_CLUSTERS * gen.CLUSTER + len(self.builder.journal))
         self.assertNotIn("Users/alice/Documents/broken-fixup.bin", rows)
         self.assertEqual(self.result.recovered_root_manifest["existing_files"]["counts"]["unreadable"], 1)
 
