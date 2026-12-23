@@ -78,6 +78,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
       "docs",
     ],
   },
+  { id: "mail", label: "메일", icon: "mail", open: ["mail"], members: [] },
   { id: "browser", label: "브라우저", icon: "globe", open: ["domain:web:web-all"], members: ["domain:web"] },
   { id: "time", label: "시간대", icon: "clock", open: ["timeline"], members: [] },
 ];
@@ -101,7 +102,7 @@ function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefi
   };
 }
 
-// WHY: Examiners ask the same eight questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
+// WHY: Examiners ask the same questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
 export function questionNodes(pool: readonly TreeModelNode[]): TreeModelNode[] {
   return TREE_QUESTIONS.map((question) => {
     const candidates = question.open.flatMap((id) => findTreeNode(pool, id) ?? []);

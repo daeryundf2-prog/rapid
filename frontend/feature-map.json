@@ -4683,7 +4683,7 @@
     },
     "command.navigate.docs": {
       "kind": "action",
-      "label": "이동: 문서/메일",
+      "label": "이동: 문서(메일 포함)",
       "selector": {
         "testId": "palette-navigate.docs"
       },

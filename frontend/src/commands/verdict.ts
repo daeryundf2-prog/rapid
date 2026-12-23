@@ -21,6 +21,7 @@ import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
 import { baseName, currentTimezone } from "../features/grid/columns/common";
+import { isMailMessage } from "../features/grid/columns/mail";
 import {
   type ApplyResult,
   applyReviewAction,
@@ -83,12 +84,13 @@ export function hiddenSelectionText(hidden: number): string {
 
 /** "08:02:48 행" from the row time in the display zone, else the row's short name. */
 export function rowScopeLabel(row: GridRow, tz: string = currentTimezone()): string {
-  if (row.timestamp) {
+  const mail = isMailMessage(row.artifactType) || row.fields.namedMail === true;
+  if (row.timestamp && !mail) {
     const text = formatTimestamp(row.timestamp, tz);
     const clock = /\d{2}:\d{2}:\d{2}/.exec(text)?.[0];
     if (clock) return `${clock} 행`;
   }
-  const name = baseName(row.sourcePath ?? row.title ?? row.ref.locator).trim();
+  const name = mail ? row.title : baseName(row.sourcePath ?? row.title ?? row.ref.locator).trim();
   const short = name.length > 24 ? `${name.slice(0, 23)}…` : name;
   return `'${short}' 행`;
 }

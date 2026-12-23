@@ -1,6 +1,7 @@
 // What each typed view shows when it cannot show the file the usual way.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../state/store";
 import { installFetch, jsonResponse, preview } from "../testSupport";
 import { DocumentView } from "./DocumentView";
 import { EmailView } from "./EmailView";
@@ -348,13 +349,34 @@ describe("server-masked previews say so in every text view", () => {
         onCopy={() => undefined}
       />,
     );
-    expect(screen.getByRole("heading", { name: selected.subject })).toBeTruthy();
+    expect(screen.getByRole("article", { name: selected.subject })).toBeTruthy();
     expect(screen.queryByText("Other conversation")).toBeNull();
     expect(screen.queryByText("reader")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "메일함 전체 보기" }));
     expect(screen.getByRole("heading", { name: "Other message" })).toBeTruthy();
     expect(screen.getByText("Other conversation")).toBeTruthy();
     expect(screen.getByText("reader")).toBeTruthy();
+  });
+
+  it("one mail: its time in the display zone with the raw header beside it, nothing said twice", () => {
+    useAppStore.getState().setTimezone("Asia/Seoul");
+    const raw = "Mon, 05 Jan 2026 00:30:00 +0000";
+    const only = { index: 1, subject: "견적 송부", date: raw, date_iso: "2026-01-05T00:30:00+00:00" };
+    const threads = [{ subject: "견적 송부", message_count: 1, first_date: raw }];
+    const { container } = render(
+      <EmailView
+        runId="run-1"
+        preview={preview({ email: { messages: [only], conversation_view: { threads } } })}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    const date = screen.getByText(raw);
+    expect(date.tagName).toBe("SMALL");
+    expect(date.parentElement?.textContent).toBe(`2026-01-05 09:30:00 KST ${raw}`);
+    expect(container.textContent).not.toContain("견적 송부");
+    expect(screen.queryByTestId("email-threads")).toBeNull();
+    useAppStore.getState().setTimezone(null);
   });
 
   it("메일: 대화 목록 · 숨은 참조 · 공유 링크가 화면에 나온다", () => {

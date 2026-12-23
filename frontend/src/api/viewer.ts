@@ -133,6 +133,7 @@ export interface EmailMessage {
   cc?: string;
   bcc?: string;
   date?: string;
+  date_iso?: string;
   message_id?: string;
   in_reply_to?: string;
   references?: string;

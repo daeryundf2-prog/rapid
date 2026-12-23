@@ -1,6 +1,7 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
 import type { CollectionDef } from "../types";
 import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import { mailItemLabel, mailItemTitle } from "./mail";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
 export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -76,12 +77,14 @@ export const docsCollection: CollectionDef = {
     return makeRow(
       makeRef("docs", `/${list}/${index}`),
       {
-        title: baseName(path) || `문서 ${index + 1}`,
+        title: mailItemTitle(raw) ?? (baseName(path) || `문서 ${index + 1}`),
         sourcePath: path,
         artifactType: strOrNull(raw.kind),
       },
       {
         kind: str(raw.kind),
+        namedMail: mailItemTitle(raw) !== null,
+        kindLabel: mailItemLabel(raw.item_kind) ?? str(raw.kind),
         keywords: joinList(raw.matched_keywords),
         keywordCount: keywords.length,
         preview: str(raw.preview),
@@ -101,7 +104,9 @@ export const docsCollection: CollectionDef = {
   columns: [
     col.title("이름", 260),
     col.review(),
-    col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kind")),
+    col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
+      tooltip: (r) => fieldStr(r, "kind"),
+    }),
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
       format: (r) => (r.fields.matched === true ? "일치" : "—"),
       tooltip: (r) =>

@@ -396,6 +396,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       "삭제·은닉 흔적",
       "사진",
       "문서",
+      "메일",
       "다운로드",
     ]);
     // WHY: Parser artifact row totals and the indicator count (already in 먼저 할 일) answer no question.

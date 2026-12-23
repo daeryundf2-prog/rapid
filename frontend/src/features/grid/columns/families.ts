@@ -36,6 +36,7 @@ import {
   formatBytes,
   isRecord,
 } from "./common";
+import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */
 export const TS_KIND_LABELS: Record<string, string> = {
@@ -284,7 +285,7 @@ function displayValue(def: CatalogColumn, value: unknown): string {
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
   if (def.format === "time" && (typeof value === "string" || typeof value === "number")) {
-    return formatGridTime(value, currentTimezone());
+    return formatGridTime(value, currentTimezone(), def.key === "sent_at" ? mailTimeZone(value) : null);
   }
   // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC.
   if (def.format === "time" && Array.isArray(value)) {
@@ -381,7 +382,12 @@ function catalogTimeParts(
     const ticks = own ? (details.timestamp_utc_ticks ?? details.timestamp_filetime) : null;
     return {
       value: preciseTimeOf(details, hit.from, hit.value),
-      sourceZone: own && typeof details.timestamp_timezone === "string" ? details.timestamp_timezone : null,
+      sourceZone:
+        own && typeof details.timestamp_timezone === "string"
+          ? details.timestamp_timezone
+          : def.key === "sent_at"
+            ? mailTimeZone(hit.value)
+            : null,
       sourceTicks: typeof ticks === "string" || typeof ticks === "number" ? ticks : null,
     };
   };
@@ -399,6 +405,38 @@ function catalogTimeParts(
       return hit ? displayValue(def, hit.value) : "";
     },
     exportExtras: parts.exportExtras,
+  };
+}
+
+const SHORT_VALUES: Readonly<Record<string, (value: string) => string>> = {
+  to: peopleText,
+  folder: folderName,
+};
+const MAIL_FALLBACK_LABELS: Readonly<Record<string, string>> = { cc: "참조(CC)", bcc: "숨은 참조(BCC)" };
+
+function mailColumn(def: CatalogColumn): ColumnSpec {
+  const column = catalogColumn(def);
+  const read = (row: GridRow) => readColumn(detailsOf(row), def);
+  const hint = def.key === "sent_at" ? MAIL_TIME_HINT : def.label;
+  const base: ColumnSpec = { ...column, sortHint: hint };
+  if (def.key === "sent_at") {
+    return {
+      ...base,
+      tooltip: (row) => {
+        const hit = read(row);
+        return hit ? `${displayValue(def, hit.value)} · ${mailTimeMeaning(detailsOf(row), hit.from)}` : "";
+      },
+    };
+  }
+  const short = SHORT_VALUES[def.key];
+  const whole = (row: GridRow) => flatValue(read(row)?.value ?? "");
+  return {
+    ...base,
+    ...(short ? { format: (row: GridRow) => short(whole(row)), exportFormat: whole } : {}),
+    tooltip: (row) => {
+      const from = MAIL_FALLBACK_LABELS[read(row)?.from ?? ""];
+      return from ? `${from}: ${whole(row)}` : whole(row);
+    },
   };
 }
 
@@ -511,6 +549,7 @@ export interface FamilyLayoutParts {
  * catalogue order · 선별 · 유형 chip, then the auxiliary columns (hidden) and the rest.
  */
 export function familyLayout(family: CatalogFamily, parts: FamilyLayoutParts): ColumnSpec[] {
+  if (family.id === "email") return mailLayout(family, parts);
   const core = family.core_columns.map((def) => catalogColumn(def));
   const lead: ColumnSpec[] = [];
   while (core.length && family.core_columns[lead.length]?.format === "time" && lead.length < 1) {
@@ -529,6 +568,29 @@ export function familyLayout(family: CatalogFamily, parts: FamilyLayoutParts): C
     ...aux,
     ...parts.rest.filter((c) => !taken.has(c.id) && c.id !== "flags"),
   ];
+}
+
+const MAIL_MIN_WIDTHS: Readonly<Record<string, number>> = {
+  sent_at: 150,
+  from: 84,
+  to: 104,
+  attachment_count: 52,
+};
+
+/** WHY: 항목 already reads the subject of a mail artifact, so it stands in the place of the subject column. */
+function mailLayout(family: CatalogFamily, parts: FamilyLayoutParts): ColumnSpec[] {
+  const core = family.core_columns.flatMap((def): ColumnSpec[] => {
+    const column = mailColumn(def);
+    if (def.key === "subject") {
+      const { sortKey, fieldKeys } = column;
+      return [{ ...parts.title, minWidth: 130, sortKey, fieldKeys }, flagsColumn()];
+    }
+    return [{ ...column, minWidth: MAIL_MIN_WIDTHS[def.key] ?? column.minWidth }];
+  });
+  const taken = new Set(core.map((c) => c.id));
+  const aux = family.aux_columns.map((def) => catalogColumn(def, true)).filter((c) => !taken.has(c.id));
+  for (const column of aux) taken.add(column.id);
+  return [...core, parts.review, parts.type, ...aux, ...parts.rest.filter((c) => !taken.has(c.id))];
 }
 
 /** 사람을 가리키는 semantic 태그(누가): 계정 · 사람 · 자격 증명 (MONO_FORMATS 와 같은 꼴). */

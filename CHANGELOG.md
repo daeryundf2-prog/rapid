@@ -44,6 +44,16 @@
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
+- 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every
+  message once (EML, MBOX, mails in a ZIP, PST/OST, mail programs, cloud exports) and opens exactly
+  those rows. The list shows 시각, 보낸 사람, 받는 사람, 제목, 첨부 and 폴더; several recipients read
+  `이영희 외 3명` with the whole list in the tooltip. The viewer is titled by the subject and shows the
+  date in the display time zone, with the header as written below it. A search hit in a mail is named
+  by its subject and typed 메일; a hit in an attachment is named by the file, with the mail's subject
+  as its source. The repeated subject column, the 문서/메일 색인 entry under 메신저·메일 and the
+  conversation block of a single mail are gone.
+- The search index now holds the text of PST/OST items and their attachments. Rebuild the index of
+  an existing case (색인 만들기); older indexes are reported as stale.
 - Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
   50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
   for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
@@ -863,6 +873,8 @@
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- A mailbox in a cloud export ZIP inside its extracted folder, and a Thunderbird folder named
+  `x.mbox`, are read by one collector only; their messages were listed twice.
 - One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
   whole E01 image. The record is skipped, counted (`refused_reads`) and named in the run's warnings.
 - EVTX records decoded without the Rust engine's object model no longer take a template from the

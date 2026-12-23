@@ -278,6 +278,7 @@ describe("질문 카드", () => {
       ["hidden", "삭제·은닉 흔적"],
       ["photo", "GPS 사진"],
       ["docs", "문서"],
+      ["mail", "메일"],
       ["download", "다운로드"],
     ]);
     const card = (id: string) => all.find((c) => c.id === id);
