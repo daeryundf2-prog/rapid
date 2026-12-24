@@ -133,8 +133,9 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     source_table=table,
                     source_row_id=row_id,
                 )
-        if decoded.errors and not decoded.rows:
-            record = browser_parse_error_record(context, path, reason="webcache-ese-rows-not-decoded")
+        if decoded.errors or decoded.truncated or decoded.unreadable_pages:
+            reason = "webcache-ese-rows-incomplete" if decoded.rows else "webcache-ese-rows-not-decoded"
+            record = browser_parse_error_record(context, path, reason=reason)
             record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})
             yield record
 

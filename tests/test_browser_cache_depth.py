@@ -408,6 +408,23 @@ class WebCacheTests(unittest.TestCase):
             self.assertEqual(len(by_type(records, "webcachev01-ese-file")), 1)
             self.assertEqual(len(by_type(records, "browser-parse-error")), 1)
 
+    def test_rows_lost_beside_readable_ones_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root)
+            self.assertFalse(by_type(list(collect_webcachev01_artifacts(root)), "browser-parse-error"))
+            with mock.patch("rapidtriage.artifacts.windows.browser.webcache.decode_webcache", lambda path: decode_webcache(path, max_rows=3)):
+                records = list(collect_webcachev01_artifacts(root))
+            (notice,) = by_type(records, "browser-parse-error")
+            self.assertEqual(notice.details["reason"], "webcache-ese-rows-incomplete")
+            self.assertEqual((notice.details["webcache_decode"]["row_count"], notice.details["webcache_decode"]["truncated"]), (3, True))
+
+    def test_host_entry_of_a_period_history_names_its_site(self) -> None:
+        """MSHist containers list each visited site beside its pages: ``:<period>: <user>@:Host: <name>``."""
+        row = {"Url": ":2024010120240102: alice@:Host: www.example.com", "AccessCount": 1}
+        *_time, fields = map_container_row(Path("WebCacheV01.dat"), "browser-history", "MSHist012024010120240102", row, secure_dirs="")
+        self.assertEqual((fields["webcache_user"], fields["domain"]), ("alice", "www.example.com"))
+
     def test_webcache_upload_url_becomes_a_candidate(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -122,7 +122,9 @@ def split_user_url(url: str) -> tuple[str, str]:
 def host_of(url: str) -> str:
     """Lower-case host of ``url`` (``www.`` kept, like the Chromium cache and upload rows)."""
     try:
-        return (urlsplit(url if "://" in url else f"http://{url}").hostname or "").lower()
+        # WHY: format: a daily and weekly history also lists each visited site as ":Host: <name>".
+        site = url.removeprefix(":Host: ")
+        return (urlsplit(site if "://" in site else f"http://{site}").hostname or "").lower()
     except ValueError:
         return ""
 
@@ -230,7 +232,7 @@ def hash_content_file(path: Path) -> dict[str, object]:
 
 
 class WebCacheDecode:
-    __slots__ = ("containers", "errors", "limitations", "rows", "truncated")
+    __slots__ = ("containers", "errors", "limitations", "rows", "truncated", "unreadable_pages")
 
     def __init__(self) -> None:
         # (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
@@ -239,6 +241,7 @@ class WebCacheDecode:
         self.errors: list[str] = []
         self.limitations: list[str] = []
         self.truncated = False
+        self.unreadable_pages = 0
 
     def summary(self) -> dict[str, object]:
         counts: dict[str, int] = {}
@@ -340,8 +343,9 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
             result.rows.append((artifact_type, timestamp, timestamp_kind, fields, f"Container_{container_id}", row.get("EntryId")))
         entry["row_count"] = row_count
         entry["error_count"] = int(entry.get("error_count") or 0) + error_count
-    if pages := len({number for number, _reason in database.page_failures}):
-        result.limitations.append(f"{pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
+    result.unreadable_pages = len({number for number, _reason in database.page_failures})
+    if result.unreadable_pages:
+        result.limitations.append(f"{result.unreadable_pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
     return result
 
 
