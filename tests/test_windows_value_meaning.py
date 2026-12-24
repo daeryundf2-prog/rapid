@@ -36,6 +36,7 @@ from rapidtriage.artifacts.windows.registry_depth.network import channel_hints_s
 from rapidtriage.artifacts.windows.system.tasks import task_temporal_profile
 from rapidtriage.core.run.markdown import build_disclosure_section
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.windows_versions import windows_os_name
 from tests.test_parser_quality_registry import (
     REG_SZ,
@@ -101,6 +102,11 @@ class RegistryValueTests(unittest.TestCase):
             ("Windows Server 2022 Standard", "20348", "Windows Server 2022 Standard"), ("Windows 10 Pro", "", "Windows 10 Pro"),
         ):
             self.assertEqual(windows_os_name(name, build), expected)
+
+    def test_product_column_shows_the_corrected_name_first(self) -> None:
+        family = next(family for family in load_catalog().families if family["id"] == "system-info")
+        column = next(column for column in family["core_columns"] if column["label"] == "제품")
+        self.assertEqual((column["key"], column["aliases"][0]), ("os_name", "product_name"))
 
     def test_report_of_an_older_run_names_windows_11(self) -> None:
         stored = {"product_name": "Windows 10 Pro", "display_version": "23H2", "current_build": "22631"}

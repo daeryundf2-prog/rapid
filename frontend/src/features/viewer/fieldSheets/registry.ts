@@ -126,7 +126,8 @@ export const TIMEZONE_CORE: FieldDef[] = [
 export const SYSTEM_INFO_CORE: FieldDef[] = [
   { key: ["computer_name", "active_computer_name", "tcpip_hostname"], label: "컴퓨터 이름" },
   { key: ["tcpip_domain", "domain"], label: "도메인" },
-  { key: ["product_name", "display_version", "edition_id"], label: "제품" },
+  { key: ["os_name"], label: "제품" },
+  { key: ["product_name", "display_version", "edition_id"], label: "제품 이름(레지스트리 기록)" },
   { key: ["current_build", "ubr"], label: "빌드" },
   { key: ["registered_owner"], label: "등록 사용자" },
   { key: ["registered_organization"], label: "등록 조직" },

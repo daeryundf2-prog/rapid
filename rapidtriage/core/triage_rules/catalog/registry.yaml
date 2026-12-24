@@ -314,9 +314,10 @@ families:
     label: 도메인
     aliases:
     - domain
-  - key: product_name
+  - key: os_name
     label: 제품
     aliases:
+    - product_name
     - display_version
     - edition_id
   - key: current_build
