@@ -87,10 +87,6 @@
     1,
     "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
   ],
-  "split-open|rapidtriage/artifacts/windows/eventlog/provider.py|WindowsEventLogProvider.collect|90e35e59c5dafa71de10": [
-    1,
-    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
-  ],
   "split-open|rapidtriage/artifacts/windows/execution/amcache.py|build_native_amcache_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
