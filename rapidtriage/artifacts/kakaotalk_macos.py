@@ -162,11 +162,9 @@ def is_probably_kakao_container_root(path: Path) -> bool:
 
 
 def is_kakao_mac_store_root(root: Path) -> bool:
-    """The evidence root is or lies inside a KakaoTalk folder, by exact names only: a root named ``Kakao``/``KakaoTalk``,
-    or one below a KakaoTalk container or ``Application Support/KakaoTalk``/``Kakao``. A case folder (``kakao_cases``,
-    ``kakaotalk_2024``) holding the evidence does not count."""
-    if root.name.lower() in {"kakao", "kakaotalk"}:
-        return True
+    """The evidence root lies inside a KakaoTalk folder, by exact names only: below a KakaoTalk container or
+    ``Application Support/KakaoTalk``/``Kakao``. A case folder holding the evidence (``kakao_cases``, ``kakaotalk_2024``,
+    or one named just ``Kakao``/``KakaoTalk``) does not count."""
     parts = [part.lower() for part in root.parts]
     containers = {name.lower() for name in KAKAO_MAC_CONTAINER_NAMES}
     return not containers.isdisjoint(parts) or any(
