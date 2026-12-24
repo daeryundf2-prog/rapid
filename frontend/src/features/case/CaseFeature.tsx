@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
 import { useRunWithoutResults } from "../../state/hooks";
 import { useRunLive } from "../tree/adapter";
@@ -26,14 +25,13 @@ const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.Re
 
 /**
  * Mount ONCE inside the shell (S1 Layout): registers every case.* / search.* /
- * export.* / tree.* command and hosts the dialogs and the notice toast.
+ * export.* / tree.* command and hosts the dialogs.
  * `runId` is the run of the current route (null when no case is open).
  */
 export function CaseFeature({ runId }: { runId: string | null }) {
   const live = useRunLive(runId);
   const open = useCaseDialogs((s) => s.open);
   const deleteRunId = useCaseDialogs((s) => s.deleteRunId);
-  const notice = useCaseDialogs((s) => s.notice);
   const close = useCaseDialogs((s) => s.close);
   const setNotice = useCaseDialogs((s) => s.setNotice);
 
@@ -54,13 +52,6 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   useEffect(() => registerCaseCommands({ reportCandidates }), [reportCandidates, link]);
   useTreeCommands(runId);
   const target = useCaseDialogs((s) => s.target);
-
-  useEffect(() => {
-    if (!notice) return;
-    announce(notice, { politeness: useCaseDialogs.getState().noticeAssertive ? "assertive" : "polite" });
-    const timer = window.setTimeout(() => setNotice(""), 6000);
-    return () => window.clearTimeout(timer);
-  }, [notice, setNotice]);
 
   return (
     <>

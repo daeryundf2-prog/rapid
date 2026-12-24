@@ -1,6 +1,9 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { getAnnouncerSnapshot, subscribeAnnouncer } from "../../a11y/announcer";
+import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
 import { setReviewer } from "../review/author";
+import { CaseFeature } from "./CaseFeature";
 import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
@@ -49,7 +52,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  useCaseDialogs.setState({ open: null, deleteRunId: null, notice: "" });
+  useCaseDialogs.setState({ open: null, deleteRunId: null });
 });
 
 describe("run form", () => {
@@ -205,6 +208,17 @@ describe("ImportDialog", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/case/imp1/intake"));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ output_dir: "D:/out/run1" });
   });
+});
+
+it("speaks the same case notice again when it is raised again", async () => {
+  mockFetch({ "GET /api/runs": { runs: [] } });
+  renderWithQuery(<CaseFeature runId={null} />);
+  const spoken: string[] = [];
+  onTestFinished(subscribeAnnouncer(() => spoken.push(getAnnouncerSnapshot().polite.trim())));
+  for (const times of [1, 2]) {
+    act(() => useCaseDialogs.getState().setNotice("저장했습니다."));
+    await waitFor(() => expect(spoken).toEqual(Array(times).fill("저장했습니다.")));
+  }
 });
 
 describe("DeleteCaseDialog", () => {
