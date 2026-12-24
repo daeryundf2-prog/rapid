@@ -199,7 +199,7 @@ class MediaScanParityTests(unittest.TestCase):
         engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
         return next(entry for entry in engines if entry["engine"] == "mediascan")
 
-    def test_resume_keeps_fallback_and_counts_only_surviving_image_builds(self):
+    def test_resume_keeps_fallback_and_changed_evidence_names_only_the_build_that_read_it(self):
         source = self.root / "source"
         source.mkdir()
         original = source / "first.jpg"
@@ -217,23 +217,23 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertIsNone(reused["executed_this_run"])
 
         (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9gimp")
-        mixed = self.run_image_stage("rust")
-        self.assertEqual((mixed["executed"], mixed["executed_this_run"]), ("mixed", "rust"))
-        self.assertEqual(mixed["executed_fallback_reason"], "read-error: OSError")
-        self.assertCountEqual([(b["engine"], b["row_count"]) for b in mixed["row_builds"]], [("python", 1), ("rust", 1)])
-        rust_build = next(b for b in mixed["row_builds"] if b["engine"] == "rust")
+        changed = self.run_image_stage("rust")
+        self.assertEqual((changed["executed"], changed["executed_this_run"]), ("rust", "rust"))
+        self.assertEqual(changed["executed_fallback_reason"], "")
+        self.assertEqual([(b["engine"], b["row_count"]) for b in changed["row_builds"]], [("rust", 2)])
+        rust_build = changed["row_builds"][0]
         self.assertEqual(rust_build["sha256"], hashlib.sha256(Path(self.module.__file__).read_bytes()).hexdigest())
+        # WHY: Replay compares the producing binary digest even if the resume host loaded a different build.
+        resumed = dict(changed, sha256="a" * 64)
+        current = {"engine": "mediascan", "selected": "rust", "sha256": rust_build["sha256"]}
+        self.assertEqual(replay_engine_differences([resumed], [current]), [])
+        self.assertIn("SHA-256", replay_engine_differences([resumed], [dict(current, sha256="a" * 64)])[0])
 
         original.unlink()
         surviving = self.run_image_stage("python")
         self.assertEqual((surviving["selected"], surviving["executed"], surviving["executed_fallback_reason"]),
-                         ("python", "rust", ""))
-        self.assertEqual(surviving["row_builds"], [rust_build])
-        # WHY: Replay compares the producing binary digest even if the resume host loaded a different build.
-        resumed = dict(surviving, sha256="a" * 64)
-        current = {"engine": "mediascan", "selected": "rust", "sha256": rust_build["sha256"]}
-        self.assertEqual(replay_engine_differences([resumed], [current]), [])
-        self.assertIn("SHA-256", replay_engine_differences([resumed], [dict(current, sha256="a" * 64)])[0])
+                         ("python", "python", ""))
+        self.assertEqual([(b["engine"], b["row_count"]) for b in surviving["row_builds"]], [("python", 1)])
 
         (source / "second.jpg").unlink()
         (source / "audio.wav").write_bytes(b"RIFF" + bytes(40))
@@ -242,11 +242,10 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual(empty["row_builds"], [])
         self.assertEqual(replay_engine_differences([empty], [current]), [])
 
-    def test_delta_preserves_distinct_native_builds_across_replacement(self):
+    def test_changed_evidence_is_read_again_by_the_current_native_build(self):
         source = self.root / "source"
         source.mkdir()
-        path = source / "first.jpg"
-        path.write_bytes(b"\xff\xd8\xff\xd9")
+        (source / "first.jpg").write_bytes(b"\xff\xd8\xff\xd9")
         # WHY: The real scanner runs with synthetic import receipts for two binary revisions.
         with patch.object(mediascan_engine, "loaded_build_sha256", return_value="a" * 64):
             self.run_image_stage("rust")
@@ -254,10 +253,7 @@ class MediaScanParityTests(unittest.TestCase):
             (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9")
             both = self.run_image_stage("rust")
             self.assertEqual(both["executed"], "rust")
-            self.assertCountEqual([b["sha256"] for b in both["row_builds"]], ["a" * 64, "b" * 64])
-            path.write_bytes(b"\xff\xd8\xff\xd9changed")
-            replaced = self.run_image_stage("rust")
-            self.assertEqual([(b["sha256"], b["row_count"]) for b in replaced["row_builds"]], [("b" * 64, 2)])
+            self.assertEqual([(b["sha256"], b["row_count"]) for b in both["row_builds"]], [("b" * 64, 2)])
 
     def test_legacy_media_checkpoint_is_recollected_before_attributing_its_rows(self):
         source = self.root / "source"

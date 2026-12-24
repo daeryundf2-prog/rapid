@@ -254,7 +254,7 @@ class RunPipelineTests(unittest.TestCase):
             self.assertEqual(snapshot["completed_count"], 2)
             self.assertEqual(snapshot["running"], [])
             for kind in kinds:
-                payload, path, reused, delta_merged = results[kind]
+                payload, path, reused = results[kind]
                 self.assertFalse(reused)
                 self.assertEqual(load_json(path), json.loads(json.dumps(payload, default=json_default)))
                 self.assertEqual(snapshot["providers"][kind]["status"], "completed")

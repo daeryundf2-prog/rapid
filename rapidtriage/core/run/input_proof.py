@@ -196,7 +196,7 @@ def _plan_evidence_delta(
     options: RunOptions,
     output_dir: Path,
 ) -> tuple[dict[str, object], EvidenceDeltaContext | None]:
-    """The changed paths since the previous run and, when usable, the scope to recollect."""
+    """The changed paths since the previous run and, when the file listing can reuse rows, the scope to rescan."""
     delta = build_evidence_delta(previous, current)
     # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
     # keep; the content fingerprint proved these paths changed, so any source-tree recollection
@@ -211,11 +211,6 @@ def _plan_evidence_delta(
     if not delta.get("usable"):
         return delta, None
     blockers = [str(item) for item in delta.get("blockers") or []]
-    scope_manifest = materialize_delta_scope(
-        fingerprint_root,
-        output_dir / EVIDENCE_DELTA_SCOPE_DIR_NAME,
-        delta.get("scope_paths") or [],
-    )
     files_delta_enabled = options.known_good_unset
     if not files_delta_enabled:
         blockers.append(
@@ -234,6 +229,14 @@ def _plan_evidence_delta(
         blockers.append(
             "scan scope narrower than the fingerprinted input root; files stage delta disabled"
         )
+    if not files_delta_enabled:
+        delta["blockers"] = blockers
+        return delta, None
+    scope_manifest = materialize_delta_scope(
+        fingerprint_root,
+        output_dir / EVIDENCE_DELTA_SCOPE_DIR_NAME,
+        delta.get("scope_paths") or [],
+    )
     scope_incomplete = bool(scope_manifest["skipped"] or scope_manifest["truncated"])
     if scope_incomplete:
         files_delta_enabled = False
@@ -247,8 +250,6 @@ def _plan_evidence_delta(
         changed=frozenset(str(path) for path in (delta.get("changed") or [])),
         unchanged=frozenset(str(path) for path in (delta.get("unchanged_paths") or [])),
         files_delta_enabled=files_delta_enabled,
-        # Fingerprint and providers share the input root.
-        artifacts_delta_enabled=not scope_incomplete,
         blockers=tuple(blockers),
         scope_manifest=scope_manifest,
     )

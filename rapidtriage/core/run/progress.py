@@ -28,6 +28,7 @@ from pathlib import Path
 from .. import telemetry
 from ..failures import explain_failure
 from ..json_safe import json_default
+from ..process_bounds import ChildProcessCancelled
 from .plan import (
     HEARTBEAT_INTERVAL_SECONDS,
     HEARTBEAT_STALE_SECONDS,
@@ -271,10 +272,12 @@ class RunProgress:
         telemetry.record("run_finished", props, run_id=self.run_id)
 
     def fail(self, exc: BaseException) -> None:
+        """End the run without a summary: ``cancelled`` when the examiner stopped it during the image extraction."""
+        ended = "cancelled" if isinstance(exc, ChildProcessCancelled) else "failed"
         self._stop_heartbeat()
         with self._lock:
             now = _utc_now()
-            self._payload["status"] = "failed"
+            self._payload["status"] = ended
             self._payload["completed_at"] = now
             error: dict[str, object] = {
                 "stage": self._payload.get("stage"),
@@ -292,12 +295,12 @@ class RunProgress:
                     if task.get("status") == "running":
                         rows = int(task.get("rows_so_far") or 0)
                         task.update(
-                            status="partial" if rows else "failed",
+                            status="partial" if rows else ended,
                             finished_at=now,
                             message=str(exc)[:300],
                         )
                 refresh_plan(self._plan)
-                self._plan["outcome"] = "failed"
+                self._plan["outcome"] = ended
             self._write_locked()
             self._write_plan_file_locked()
             props = {

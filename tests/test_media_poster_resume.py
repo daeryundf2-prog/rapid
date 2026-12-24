@@ -149,8 +149,6 @@ class PosterResumeTests(unittest.TestCase):
     def test_same_process_resumes_rehash_rewrites_that_keep_size_and_mtime(self) -> None:
         # WHY: A resumed run in the web console process keeps the metadata-keyed digest cache, so an
         # in-place rewrite with the same size, inode and mtime must not report earlier bytes' digests.
-        # The video and its sidecars are recollected from the evidence tree, photo.png from the
-        # rebuilt delta-scope hardlink, whose path, inode and mtime repeat on every resume.
         for changed in ("clip.mp4", "clip.png", "clip.srt", "photo.png"):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve() / "evidence"
@@ -167,10 +165,7 @@ class PosterResumeTests(unittest.TestCase):
                         videos, decisions = self.collect(root, "evidence", resume=True)
                         self.assertEqual(videos["clip"]["hashes"]["sha256"], hashlib.sha256((root / "clip.mp4").read_bytes()).hexdigest())
                         self.assert_current_digests(root, self.media_rows(root))
-                        if changed == "photo.png":
-                            self.assertEqual(decisions["photo.png"], "recollected-changed-evidence")
-                        else:
-                            self.assertEqual(decisions["clip.mp4"], "collected")
+                        self.assertEqual(set(decisions.values()), {"collected"})
 
     @unittest.skipIf(os.name == "nt", "a backslash is a path separator on Windows")
     def test_same_process_resume_rehashes_names_containing_a_backslash(self) -> None:

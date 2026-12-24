@@ -54,7 +54,6 @@ from ..incremental import (
     build_evidence_delta_manifest,
     fingerprint_file_index,
     materialize_delta_scope,
-    merge_delta_artifact_payload,
     merge_delta_files_payload,
 )
 from ..indicators import build_indicator_summary
@@ -455,7 +454,6 @@ __all__ = [
     "memory_cap_report_grade_validation_plan",
     "memory_cap_stage_check_row",
     "memory_cap_stage_telemetry_manifest",
-    "merge_delta_artifact_payload",
     "merge_delta_files_payload",
     "native_engine_executions",
     "package_source_identity",

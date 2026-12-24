@@ -337,7 +337,7 @@ class ProducingBuildTests(unittest.TestCase):
                     self.run_case()
                 (self.root / "note.txt").write_text("second note, revised", encoding="utf-8")
                 resumed = self.run_case(resume=True)
-                merged = [] if other_build else ["artifacts-eventlog", "files"]
+                merged = [] if other_build else ["files"]
                 self.assertEqual(resumed["safety"]["delta_applied_outputs"], merged)
                 self.assertEqual(resumed["disclosures"]["reused_from_other_builds"], {})
                 self.assertEqual(len(eventlog_events(self.out)), 1)

@@ -2,11 +2,12 @@
 
 The stage-level checkpoint contract reuses a whole JSON stage output only when
 the persisted input fingerprint proves the same evidence and source bytes. This
-module adds a bounded per-file delta layer on top of that contract: when the
-fingerprint changes and ``--resume`` is requested, files whose content hash is
-unchanged keep their prior artifact rows, and added/changed files (and files
-whose identity cannot be proven by a content hash) are recollected inside a
-materialized delta-scope directory. Removed files drop their prior rows.
+module adds a bounded per-file delta of the file listing on top of that contract:
+when the fingerprint changes and ``--resume`` is requested, files whose content
+hash is unchanged keep their listing rows, and added/changed files (and files
+whose identity cannot be proven by a content hash) are rescanned inside a
+materialized delta-scope directory. Removed files drop their prior rows. Artifact
+rows can depend on several files, so artifacts are always collected again in full.
 
 Run profiles are unchanged; the delta layer only engages when a previous
 fingerprint with per-file records exists for the same evidence identity and
@@ -25,16 +26,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .collector_errors import parser_error_reason_summary
 from .docs import write_result
-from .eventlog_channels import CHANNEL_COUNTS_KEY, EVENTLOG_KIND, ChannelCounter
 from .files import (
     DEDUPLICATE_CONTENT_GAP_ID,
     bind_fuzzy_comparison_coverage,
     duplicate_detection_assessment,
 )
 from .hash_cache import invalidate_hash_cache_paths
-from .mediascan_engine import image_row_id
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -42,13 +40,10 @@ __all__ = [
     "EVIDENCE_DELTA_SCOPE_DIR_NAME",
     "EVIDENCE_DELTA_SCOPE_MANIFEST_NAME",
     "EvidenceDeltaContext",
-    "artifact_record_relative_path",
     "build_evidence_delta",
     "build_evidence_delta_manifest",
     "fingerprint_file_index",
     "materialize_delta_scope",
-    "media_delta_needs_source_tree",
-    "merge_delta_artifact_payload",
     "merge_delta_files_payload",
     "qualify_legacy_delta_report",
     "rewrite_scoped_paths",
@@ -74,54 +69,8 @@ class EvidenceDeltaContext:
     changed: frozenset[str]
     unchanged: frozenset[str]
     files_delta_enabled: bool
-    artifacts_delta_enabled: bool
     blockers: tuple[str, ...]
     scope_manifest: Mapping[str, object]
-
-
-def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:
-    """Recollect media when the delta scope would separate a row from its sidecars."""
-    from ..artifacts.media import (
-        AV_EXTENSIONS,
-        IMAGE_EXTENSIONS,
-        MEDIA_EXTENSIONS,
-        media_sidecar_candidates,
-    )
-
-    modified = delta.added | delta.changed
-    if any(Path(name).suffix.lower() in AV_EXTENSIONS for name in modified):
-        return True
-
-    # WHY: A possible alias on a case- or normalization-insensitive volume only
-    # invalidates evidence reuse; the collector links the actual files in the source tree.
-    def lookup_key(path: Path) -> str:
-        return unicodedata.normalize("NFC", path.as_posix()).casefold()
-
-    changed_paths = [Path(name) for name in modified | delta.removed]
-    changed_keys = {lookup_key(path) for path in changed_paths}
-    changed_dirs = {lookup_key(path.parent) for path in changed_paths}
-    # WHY: A changed still image can still depend on unchanged OCR or translation artifacts.
-    required_sidecars = {
-        lookup_key(candidate)
-        for name in modified if (path := Path(name)).suffix.lower() in MEDIA_EXTENSIONS
-        for candidate in media_sidecar_candidates(path)
-    }
-    # WHY: A stem-only OCR artifact belongs to an image only if no other image shares
-    # the stem (media.load_ocr_sidecar); removing one image can reassign the artifact.
-    removed_image_stems = {
-        lookup_key(path.with_suffix(""))
-        for name in delta.removed if (path := Path(name)).suffix.lower() in IMAGE_EXTENSIONS
-    }
-    for name in delta.unchanged:
-        path = Path(name)
-        if lookup_key(path) in required_sidecars:
-            return True
-        if path.suffix.lower() in IMAGE_EXTENSIONS and lookup_key(path.with_suffix("")) in removed_image_stems:
-            return True
-        if path.suffix.lower() in MEDIA_EXTENSIONS and lookup_key(path.parent) in changed_dirs:
-            if any(lookup_key(candidate) in changed_keys for candidate in media_sidecar_candidates(path)):
-                return True
-    return False
 
 
 def fingerprint_file_index(payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
@@ -235,7 +184,10 @@ def build_evidence_delta(
         "unchanged_sample": unchanged[:50],
         "scope_paths": scope_paths,
         "unchanged_paths": unchanged,
-        "delta_model": "unchanged rows reused; added/changed files recollected inside a materialized scope directory",
+        "delta_model": (
+            "file listing: unchanged rows reused, added/changed files rescanned inside a materialized scope directory; "
+            "artifacts: collected in full, because a row can depend on several files"
+        ),
         "commercial_claim_allowed": False,
     }
 
@@ -338,25 +290,6 @@ def _relative_to_root(path_value: object, source_root: Path) -> str | None:
     return _normalize_relative(text)
 
 
-def artifact_record_relative_path(row: object, source_root: Path) -> str | None:
-    """Best-effort source path for an artifact record relative to its root."""
-    if not isinstance(row, Mapping):
-        return None
-    record = row.get("artifact_record")
-    record_source = record.get("source") if isinstance(record, Mapping) else None
-    details = row.get("details")
-    details_source = details.get("source_path") if isinstance(details, Mapping) else None
-    for value in (
-        row.get("path"),
-        details_source,
-        record_source.get("source_path") if isinstance(record_source, Mapping) else None,
-    ):
-        relative = _relative_to_root(value, source_root)
-        if relative:
-            return relative
-    return None
-
-
 def file_candidate_relative_path(row: object, source_root: Path) -> str | None:
     if not isinstance(row, Mapping):
         return None
@@ -398,171 +331,6 @@ def _reuse_decision(relative: str | None, delta: EvidenceDeltaContext) -> str:
     if relative in delta.added:
         return "recollected-added-evidence"
     return "recollected-in-delta-scope"
-
-
-def delta_needs_full_collection(
-    previous: Mapping[str, object],
-    delta_payload: Mapping[str, object] | None,
-    delta: EvidenceDeltaContext,
-) -> bool:
-    """Whether per-file merging would leave this kind's folder or whole-evidence rows wrong.
-
-    WHY: rows such as logon sessions, provider summaries and app folders are derived from many
-    evidence files, so once one of the kind's own files changed neither the stored row nor a row
-    of the changed files alone describes the evidence.
-    """
-    previous_rows = previous.get("artifacts") if isinstance(previous.get("artifacts"), list) else []
-    delta_rows = delta_payload.get("artifacts") if isinstance(delta_payload, Mapping) else None
-    touched = bool(delta_rows)
-    aggregate = False
-    for row in previous_rows:
-        bound = _bound_file(artifact_record_relative_path(row, delta.source_root), delta)
-        if bound is None:
-            aggregate = True
-        elif bound not in delta.unchanged:
-            touched = True
-        if aggregate and touched:
-            return True
-    return False
-
-
-def merge_delta_artifact_payload(
-    previous: Mapping[str, object],
-    delta_payload: Mapping[str, object] | None,
-    *,
-    delta: EvidenceDeltaContext,
-) -> dict[str, object]:
-    """Merge prior artifact rows for unchanged files with delta-scope rows."""
-    source_root = delta.source_root
-    scope_root = delta.scope_root
-    kept: list[object] = []
-    reused_count = 0
-    dropped_count = 0
-    unbound_previous: list[Mapping[str, object]] = []
-    previous_rows = previous.get("artifacts") if isinstance(previous.get("artifacts"), list) else []
-    for row in previous_rows:
-        relative = _bound_file(artifact_record_relative_path(row, source_root), delta)
-        if relative is None:
-            if isinstance(row, Mapping):
-                unbound_previous.append(row)
-            continue
-        if relative in delta.unchanged:
-            merged_row = dict(row)
-            merged_row["incremental_reuse"] = {"decision": "reused-unchanged-evidence"}
-            kept.append(merged_row)
-            reused_count += 1
-        else:
-            dropped_count += 1
-
-    recollected_count = 0
-    delta_unbound_types: set[str] = set()
-    delta_rows = (
-        delta_payload.get("artifacts")
-        if isinstance(delta_payload, Mapping) and isinstance(delta_payload.get("artifacts"), list)
-        else []
-    )
-    for row in delta_rows:
-        if not isinstance(row, Mapping):
-            kept.append(row)
-            continue
-        merged_row = dict(
-            rewrite_scoped_paths(dict(row), scope_root=scope_root, source_root=source_root)
-        )
-        relative = artifact_record_relative_path(merged_row, source_root)
-        if _bound_file(relative, delta) is None:
-            delta_unbound_types.add(str(merged_row.get("artifact_type") or ""))
-        merged_row["incremental_reuse"] = {"decision": _reuse_decision(relative, delta)}
-        kept.append(merged_row)
-        recollected_count += 1
-
-    reused_scope_independent = 0
-    replaced_scope_independent = 0
-    for row in unbound_previous:
-        artifact_type = str(row.get("artifact_type") or "")
-        if artifact_type and artifact_type in delta_unbound_types:
-            replaced_scope_independent += 1
-            continue
-        merged_row = dict(row)
-        merged_row["incremental_reuse"] = {"decision": "reused-scope-independent"}
-        kept.append(merged_row)
-        reused_scope_independent += 1
-
-    merged = dict(delta_payload) if isinstance(delta_payload, Mapping) else dict(previous)
-    if merged.get("kind") == "media-image":
-        # WHY: Artifact IDs survive delta-scope path translation; retain only producers of emitted rows.
-        references = {**previous.get("media_scan_builds", {}), **(delta_payload or {}).get("media_scan_builds", {})}
-        merged["media_scan_builds"] = {
-            row_id: references[row_id] for row in kept
-            if isinstance(row, Mapping) and (row_id := image_row_id(row)) in references
-        }
-    merged["artifacts"] = kept
-    merged["root"] = str(source_root)
-    merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
-
-    type_counts: Counter[str] = Counter()
-    for row in kept:
-        if isinstance(row, Mapping) and row.get("artifact_type"):
-            type_counts[str(row["artifact_type"])] += 1
-    previous_errors = [
-        error
-        for error in (previous.get("parser_errors") if isinstance(previous.get("parser_errors"), list) else [])
-        if (bound := _bound_file(artifact_record_relative_path(error, source_root), delta)) is None
-        or bound in delta.unchanged
-    ]
-    delta_errors = (
-        rewrite_scoped_paths(delta_payload["parser_errors"], scope_root=scope_root, source_root=source_root)
-        if isinstance(delta_payload, Mapping) and isinstance(delta_payload.get("parser_errors"), list)
-        else []
-    )
-    parser_errors = [*previous_errors, *delta_errors]
-    merged["parser_errors"] = parser_errors
-    summary = dict(merged.get("summary")) if isinstance(merged.get("summary"), Mapping) else {}
-    summary["artifact_count"] = len(kept)
-    summary["artifact_type_counts"] = dict(type_counts)
-    summary["parser_error_count"] = len(parser_errors)
-    # The copied delta summary carries the delta's reason counts; the merged
-    # list is what the run reports on.
-    summary.pop("parser_error_reasons", None)
-    summary.pop("parser_error_next_actions", None)
-    summary.update(parser_error_reason_summary(parser_errors))
-    summary["collection_status"] = "delta-merged"
-    if str(merged.get("kind") or "") == EVENTLOG_KIND or CHANNEL_COUNTS_KEY in summary:
-        channels = ChannelCounter()
-        for row in kept:
-            channels.observe(row if isinstance(row, Mapping) else {})
-        summary.update(channels.summary())
-    merged["summary"] = summary
-
-    contract = (
-        dict(merged["artifact_record_contract"])
-        if isinstance(merged.get("artifact_record_contract"), Mapping)
-        else {"profile_version": "artifact-output-contract-v1"}
-    )
-    valid_count = sum(
-        1 for row in kept if isinstance(row, Mapping) and isinstance(row.get("artifact_record"), Mapping)
-    )
-    contract["record_count"] = len(kept)
-    contract["valid_count"] = valid_count
-    contract["invalid_count"] = len(kept) - valid_count
-    contract["errors"] = list(contract.get("errors") or [])[:100]
-    contract["delta_merged"] = True
-    merged["artifact_record_contract"] = contract
-
-    merged["incremental_delta"] = {
-        "profile_version": EVIDENCE_DELTA_PROFILE_VERSION,
-        "mode": "delta-merged",
-        "source_root": str(source_root),
-        "scope_root": str(scope_root),
-        "scope_file_count": delta.scope_file_count,
-        "reused_record_count": reused_count,
-        "recollected_record_count": recollected_count,
-        "dropped_record_count": dropped_count,
-        "reused_scope_independent_count": reused_scope_independent,
-        "replaced_scope_independent_count": replaced_scope_independent,
-        "note": "rows bound to unchanged evidence paths were reused; the delta scope was recollected",
-        "commercial_claim_allowed": False,
-    }
-    return merged
 
 
 def _scope_duplicate_report(
@@ -745,16 +513,9 @@ def build_evidence_delta_manifest(
                 "stats": dict(files_delta) if isinstance(files_delta, Mapping) else {},
             }
         )
-    for kind in sorted(artifact_stages):
-        payload = artifact_stages[kind]
-        stage_delta = payload.get("incremental_delta") if isinstance(payload, Mapping) else None
-        stage_entries.append(
-            {
-                "stage": f"artifacts-{kind}",
-                "delta_merged": isinstance(stage_delta, Mapping),
-                "stats": dict(stage_delta) if isinstance(stage_delta, Mapping) else {},
-            }
-        )
+    stage_entries.extend(
+        {"stage": f"artifacts-{kind}", "delta_merged": False, "stats": {}} for kind in sorted(artifact_stages)
+    )
     manifest = {
         "command": "evidence-delta",
         "profile_version": EVIDENCE_DELTA_PROFILE_VERSION,
@@ -764,7 +525,11 @@ def build_evidence_delta_manifest(
         "delta": dict(delta) if isinstance(delta, Mapping) else {},
         "usable": bool(delta.get("usable")) if isinstance(delta, Mapping) else False,
         "files_delta_enabled": bool(context and context.files_delta_enabled),
-        "artifacts_delta_enabled": bool(context and context.artifacts_delta_enabled),
+        "artifacts_delta_enabled": False,
+        "artifact_collection": {
+            "mode": "full",
+            "reason": "an artifact row can depend on several evidence files, so changed evidence is collected again in full",
+        },
         "scope_manifest": dict(context.scope_manifest) if context else {},
         "stages": stage_entries,
         "commercial_claim_allowed": False,
@@ -774,17 +539,3 @@ def build_evidence_delta_manifest(
     ).hexdigest()
     write_result(manifest, output_dir / EVIDENCE_DELTA_MANIFEST_NAME)
     return manifest
-
-
-def _bound_file(relative: str | None, delta: EvidenceDeltaContext) -> str | None:
-    """The fingerprinted file a row was read from, or ``None`` for a folder, root or unbound row.
-
-    A row inside a container (``mail.zip!/a.eml``, ``disk.db/table``) belongs to the container file.
-    """
-    known = (delta.unchanged, delta.changed, delta.added, delta.removed)
-    candidate = relative or ""
-    while candidate:
-        if any(candidate in paths for paths in known):
-            return candidate
-        candidate = candidate[: max(candidate.rfind(mark) for mark in "/!#:|") + 1][:-1]
-    return None

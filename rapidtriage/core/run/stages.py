@@ -249,11 +249,6 @@ def _run_artifacts_stage(
         artifacts_dir=paths.artifacts_dir,
         resume=proof.resume,
         rule_set=options.rule_set,
-        delta=(
-            proof.delta_context
-            if proof.delta_context is not None and proof.delta_context.artifacts_delta_enabled
-            else None
-        ),
         progress=progress,
         memory_check=state.record_memory_cap,
         collector_options=options.collector_options,
@@ -274,19 +269,14 @@ def _run_artifacts_stage(
                 continue
             state.checkpoint(stage, path, reused=False, planned=planned)
             continue
-        payload, path, reused, delta_merged = results[kind]
+        payload, path, reused = results[kind]
         if reused:
             state.reused_outputs.add(stage)
             state.reused_decoder_history[stage] = output_decoder_history(payload)
-        if delta_merged:
-            state.delta_applied_outputs.add(stage)
-            if payload.get("reused_decoder_history"):
-                state.reused_decoder_history[stage] = payload["reused_decoder_history"]
         state.checkpoint(
             stage,
             path,
             reused=reused,
-            delta_merged=delta_merged,
             planned=(
                 "partial" if artifact_payload_count(payload) else "cancelled",
                 str((progress.task_record(kind) or {}).get("reason") or ""),

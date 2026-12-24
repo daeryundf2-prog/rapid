@@ -134,10 +134,9 @@ class RunLifecycleModel(RuleBasedStateMachine):
                 collector_options=options,
                 reuse_bindings=bindings,
             )
-        _, self.path, reused, delta_merged = outputs["eventlog"]
+        _, self.path, reused = outputs["eventlog"]
         key = (root, revision, request)
         assert reused == (resume and self.complete and key == self.key)
-        assert not delta_merged
         if reused:
             assert not calls
         else:

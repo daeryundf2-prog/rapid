@@ -23,8 +23,10 @@ from ..rules import RuleSet
 from .incremental_indexing import build_stage_reuse_binding, load_reusable_json
 from .plan import MEMORY_RESIDUE_TASK
 
+# WHY: "delta-merged" outputs of earlier builds hold rows of single re-read evidence files merged into older rows, which
+# could be stale or attributed to the wrong user.
 NON_REUSABLE_COLLECTION_STATUSES = frozenset(
-    {"cancelled-partial", "failed-isolated", UNREADABLE_PARTIAL_STATUS}
+    {"cancelled-partial", "delta-merged", "failed-isolated", UNREADABLE_PARTIAL_STATUS}
 )
 
 

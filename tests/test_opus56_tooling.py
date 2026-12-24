@@ -365,47 +365,6 @@ class ResumeDeltaTests(TempDirTestCase):
         self.assertEqual((after.st_nlink, after.st_ctime_ns), (before.st_nlink, before.st_ctime_ns))
         self.assertEqual([row["link_kind"] for row in manifest["entries"]], ["copy"])
 
-    def delta(self, **sets):
-        from rapidtriage.core.incremental import EvidenceDeltaContext
-
-        names = {key: frozenset(sets.get(key, ())) for key in ("added", "removed", "changed", "unchanged")}
-        return EvidenceDeltaContext(
-            scope_root=self.root / "scope", source_root=self.root, scope_file_count=1, files_delta_enabled=True,
-            artifacts_delta_enabled=True, blockers=(), scope_manifest={}, **names,
-        )
-
-    def test_errors_of_changed_files_are_replaced_and_scope_paths_restored(self) -> None:
-        from rapidtriage.core.incremental import merge_delta_artifact_payload
-
-        delta = self.delta(changed=["a.txt"], removed=["gone.txt"], unchanged=["b.txt"])
-        previous = [{"path": str(self.root / name), "message": name} for name in ("a.txt", "gone.txt", "b.txt")]
-        merged = merge_delta_artifact_payload(
-            {"artifacts": [], "parser_errors": previous},
-            {"artifacts": [], "parser_errors": [{"path": str(self.root / "scope" / "a.txt"), "message": "new"}]},
-            delta=delta,
-        )
-        self.assertEqual([row["message"] for row in merged["parser_errors"]], ["b.txt", "new"])
-        self.assertEqual(merged["parser_errors"][1]["path"], str(self.root / "a.txt"))
-
-    def test_rows_of_folders_survive_and_archive_members_follow_their_file(self) -> None:
-        from rapidtriage.core.incremental import (
-            delta_needs_full_collection,
-            merge_delta_artifact_payload,
-        )
-
-        delta = self.delta(changed=["b.zip"], unchanged=["a.zip"])
-        rows = [
-            {"artifact_type": "folder", "path": str(self.root / "Users" / "alice")},
-            {"artifact_type": "member", "path": f"{self.root / 'a.zip'}!/x"},
-            {"artifact_type": "member", "path": f"{self.root / 'b.zip'}!/x"},
-        ]
-        merged = merge_delta_artifact_payload({"artifacts": rows[:2]}, {"artifacts": []}, delta=delta)
-        self.assertEqual([row["artifact_type"] for row in merged["artifacts"]], ["member", "folder"])
-        self.assertFalse(delta_needs_full_collection({"artifacts": rows[:2]}, {"artifacts": []}, delta))
-        self.assertTrue(delta_needs_full_collection({"artifacts": rows}, None, delta))
-        self.assertTrue(delta_needs_full_collection({"artifacts": rows[:1]}, {"artifacts": rows[1:2]}, delta))
-        self.assertFalse(delta_needs_full_collection({"artifacts": rows[1:]}, None, delta))
-
     def test_resume_after_an_unrelated_change_keeps_every_row(self) -> None:
         import rapidtriage.core.run as run_module
 

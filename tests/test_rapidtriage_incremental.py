@@ -210,7 +210,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertTrue(reused)
             self.assertTrue(all(item["reused"] for item in reused.values()))
 
-    def test_run_resume_changed_file_delta_merges_artifact_stages(self) -> None:
+    def test_run_resume_changed_file_merges_the_listing_and_collects_artifacts_in_full(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
@@ -227,15 +227,11 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             )
             changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
 
-            collected_roots: list[str] = []
-            collected_whole: set[str] = set()
+            collected_roots: dict[str, Path] = {}
             original = run_module.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set, **kwargs):
-                if input_root.root_path.resolve() == root.resolve():
-                    collected_whole.add(kind)
-                else:
-                    collected_roots.append(str(input_root.root_path))
+                collected_roots[kind] = input_root.root_path.resolve()
                 return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
             with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
@@ -258,7 +254,8 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertTrue(delta_manifest_path.is_file())
             delta_manifest = json.loads(delta_manifest_path.read_text(encoding="utf-8"))
             self.assertTrue(delta_manifest["usable"])
-            self.assertTrue(delta_manifest["artifacts_delta_enabled"])
+            self.assertTrue(delta_manifest["files_delta_enabled"])
+            self.assertEqual((delta_manifest["artifacts_delta_enabled"], delta_manifest["artifact_collection"]["mode"]), (False, "full"))
             self.assertEqual(delta_manifest["delta"]["counts"]["changed"], 1)
             self.assertEqual(delta_manifest["delta"]["counts"]["unchanged"] >= 1, True)
 
@@ -276,12 +273,9 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             )
             self.assertEqual(scope_files, ["evidence-note.txt"])
 
-            # Every artifact collection ran against the one-file delta scope,
-            # so only the changed file was reprocessed.
+            # WHY: a row can depend on several evidence files and on the root's name, so every collector reads the whole evidence.
             self.assertTrue(collected_roots)
-            self.assertEqual(set(collected_roots), {str(scope_root)})
-            # WHY: its summary row counts every media file of the evidence, so one changed file changes that row.
-            self.assertEqual(collected_whole, {"synthetic-media"})
+            self.assertEqual(set(collected_roots.values()), {root.resolve()})
 
             checkpoints = json.loads(
                 (output_dir / "rapidtriage-run-checkpoints.json").read_text(encoding="utf-8")
@@ -292,12 +286,8 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 if item["stage"].startswith("artifacts-")
             }
             self.assertTrue(artifact_rows)
-            self.assertEqual(artifact_rows.pop("artifacts-synthetic-media")["status"], "completed")
-            self.assertTrue(all(item["delta_merged"] for item in artifact_rows.values()))
-            self.assertEqual(
-                {item["status"] for item in artifact_rows.values()},
-                {"delta-merged"},
-            )
+            self.assertEqual(set(artifact_rows), {f"artifacts-{kind}" for kind in collected_roots})
+            self.assertEqual({(item["status"], item["delta_merged"]) for item in artifact_rows.values()}, {("completed", False)})
             files_checkpoint = next(
                 item for item in checkpoints["checkpoints"] if item["stage"] == "files"
             )
@@ -307,13 +297,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 (output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8")
             )
             self.assertFalse(summary_payload["safety"]["resume_effective"])
-            self.assertIn("files", summary_payload["safety"]["delta_applied_outputs"])
-            self.assertTrue(
-                any(
-                    name.startswith("artifacts-")
-                    for name in summary_payload["safety"]["delta_applied_outputs"]
-                )
-            )
+            self.assertEqual(summary_payload["safety"]["delta_applied_outputs"], ["files"])
             self.assertEqual(
                 summary_payload["safety"]["evidence_delta"]["profile_version"],
                 "evidence-delta-ingest-v1",
@@ -339,27 +323,23 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             scheduler = json.loads(
                 (output_dir / "rapidtriage-parser-scheduler.json").read_text(encoding="utf-8")
             )
-            self.assertGreater(scheduler["delta_merged_count"], 0)
-            self.assertTrue(
-                any(
-                    event["status"] == "delta-merged" and event["delta_merged"]
-                    for event in scheduler["events"]
-                )
-            )
-
-            artifact_outputs = [
-                path
-                for path in (output_dir / "artifacts").glob("rapidtriage-artifacts-*.json")
-            ]
-            merged_with_delta = 0
-            for artifact_path in artifact_outputs:
+            self.assertEqual(scheduler["delta_merged_count"], 0)
+            self.assertEqual({event["status"] for event in scheduler["events"]}, {"completed"})
+            for artifact_path in (output_dir / "artifacts").glob("rapidtriage-artifacts-*.json"):
                 payload = json.loads(artifact_path.read_text(encoding="utf-8"))
-                if "incremental_delta" not in payload:
-                    continue
-                merged_with_delta += 1
-                for row in payload["artifacts"]:
-                    self.assertNotIn(str(scope_root), json.dumps(row))
-            self.assertGreater(merged_with_delta, 0)
+                self.assertNotIn("incremental_delta", payload)
+
+    def test_an_output_merged_by_an_earlier_build_is_collected_again(self) -> None:
+        from rapidtriage.core.run.stage_reuse import load_reusable_artifact_payload
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "rapidtriage-artifacts-linux.json"
+            payload = {"command": "artifacts", "artifacts": [], "summary": {"collection_status": "completed"}}
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertIsNotNone(load_reusable_artifact_payload(path))
+            payload["summary"]["collection_status"] = "delta-merged"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertIsNone(load_reusable_artifact_payload(path))
 
     def test_run_resume_removed_file_merges_removal_only_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
