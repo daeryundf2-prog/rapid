@@ -141,10 +141,14 @@ class _Volume:
         return self._incomplete.get(normalize_relative_key(path.relative_to(self.root).as_posix())) if self._incomplete else None
 
 
+# WHY: a removable NTFS source spells the folder "$RECYCLE.BIN"; a case-sensitive glob on macOS/Linux dropped that evidence.
+RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
+
+
 def _index_files(root: Path) -> Iterator[_Index]:
     """Every ``$I`` file once."""
     also_in_the_bin: set[tuple[Path, int]] = set()
-    for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
+    for folder in sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower()):
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
             record = deleted_record_of(path)
             if record is not None:

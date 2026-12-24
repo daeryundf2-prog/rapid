@@ -72,6 +72,17 @@ class Windows10EntryTests(unittest.TestCase):
                     [(0, "C:\\a.exe", MODIFIED_TEXT), (1, "C:\\no-time.exe", ""), (2, "C:\\c.exe", MODIFIED_TEXT)],
                 )
 
+    def test_header_size_selects_the_layout_when_the_second_entry_lands_at_0x80(self) -> None:
+        """A 54-byte path puts the second "10ts" at 0x80, where a Windows 8.1 cache starts; the 0x30 header still says Windows 10."""
+        first = win10_entry("C:\\Windows\\System32\\abc.exe")
+        self.assertEqual(0x30 + len(first), 0x80)
+        rows, profile = decode_shimcache_value_data(WIN10_HEADERS["win10"] + first + win10_entry("C:\\b.exe"))
+        self.assertEqual((profile["format"], profile["decode_status"]), ("win10", "decoded"))
+        self.assertEqual(
+            [(row["cache_order"], row["path"], row["last_mod_date"]) for row in rows],
+            [(0, "C:\\Windows\\System32\\abc.exe", MODIFIED_TEXT), (1, "C:\\b.exe", MODIFIED_TEXT)],
+        )
+
 
     def test_executed_flag_is_data_tag_0x100(self) -> None:
         """AppCompatCacheParser 2026.10 ``Windows10.cs`` DataTags: aligned (tag, size, value) records, 0x100 anywhere means executed."""

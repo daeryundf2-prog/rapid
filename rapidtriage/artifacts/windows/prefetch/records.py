@@ -60,6 +60,7 @@ def build_prefetch_invalid_content_record(
     content_kind = str(content["kind"])
     size_exceeded = bool(header.get("prefetch_size_exceeded"))
     incomplete = header.get("prefetch_incomplete_input") if isinstance(header.get("prefetch_incomplete_input"), Mapping) else None
+    budget_exhausted = decompression.get("status") == "run-budget-exhausted"
     if size_exceeded:
         content_kind = "size-exceeded"
         content_label = f"크기 상한 초과({MAX_PREFETCH_FILE_BYTES // (1024 * 1024)} MiB, 구조 해석 생략)"
@@ -69,6 +70,10 @@ def build_prefetch_invalid_content_record(
             f"불완전 Prefetch(v{incomplete['prefetch_version']} 필수 구조 {incomplete['required_bytes']}바이트 중 "
             f"{incomplete['available_bytes']}바이트만 존재)"
         )
+    elif budget_exhausted:
+        content_kind = "mam-not-decoded-run-budget"
+        budget_mib = int(decompression.get("run_output_budget_bytes") or 0) // (1024 * 1024)
+        content_label = f"MAM 압축 해제 생략(실행당 해제 상한 {budget_mib} MiB 소진, 손상 아님)"
     elif content_kind == "windows-prefetch-mam":
         content_kind = "mam-decompression-failed"
         content_label = "MAM 압축 해제 실패(손상)"
@@ -92,6 +97,17 @@ def build_prefetch_invalid_content_record(
             "note": (
                 f"SCCA 서명은 있으나 내용이 잘려 있습니다({content_label}). 실행 파일명·실행 횟수·실행 시각 영역이 없어 "
                 "실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. 원본 Prefetch를 다시 확보하거나 MFT/USN으로 확인하십시오."
+            ),
+        }
+    elif budget_exhausted:
+        status_fields = {
+            "coverage_status": "not-decoded-run-budget",
+            "prefetch_parse_status": "run-budget-exhausted",
+            "risk_flags": ["prefetch-run-budget-exhausted"],
+            "note": (
+                f"MAM 압축 Prefetch이지만 이번 실행의 압축 해제 상한을 넘어 해제하지 않았습니다({content_label}). "
+                "실행 파일명·실행 횟수·실행 시각을 읽지 않았으므로 실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. "
+                "Prefetch 폴더를 나누어 다시 수집하면 해석할 수 있습니다."
             ),
         }
     else:
