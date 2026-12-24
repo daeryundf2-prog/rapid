@@ -60,7 +60,7 @@ from .search import (
 )
 from .search_budget import SearchBudget, SourceScan
 from .sqlite_files import sqlite_file_uri
-from .textnorm import json_search_text, normalize_nfc, normalize_search_text
+from .textnorm import normalize_nfc, normalize_search_text, search_haystack
 
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -756,7 +756,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         candidate = candidates.get(ordinal)
         if candidate is None:
             continue
-        haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
+        haystack = search_haystack(candidate)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -809,7 +809,7 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
         path = str(stored.get("path", ""))
         if not collector.accepts_path(path):
             continue
-        haystack = json_search_text(json.dumps(stored, ensure_ascii=False))
+        haystack = search_haystack(stored)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -850,7 +850,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
         if not isinstance(details, Mapping) or not isinstance(details.get("raw"), Mapping):
             continue
         raw = dict(details["raw"])
-        haystack = json_search_text(json.dumps(raw, ensure_ascii=False))
+        haystack = search_haystack(raw)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -912,7 +912,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
                 "path": path,
                 "summary": row["description"],
             }
-        haystack = json_search_text(json.dumps(event, ensure_ascii=False))
+        haystack = search_haystack(event)
         matched = context.matched(haystack)
         if not matched:
             continue

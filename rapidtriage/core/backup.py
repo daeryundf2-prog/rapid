@@ -79,8 +79,9 @@ def _same_file(left: Path, right: Path) -> bool:
 def _replace_database(staged: Path, destination: Path, *, overwrite: bool) -> None:
     """Move ``staged`` to ``destination`` without a leftover ``-wal``/``-shm`` beside it, or refuse.
 
-    A leftover ``-wal`` would be replayed into the restored DB. It can also hold changes of
-    the DB it belongs to, so it is only removed on ``overwrite`` and when nothing uses that DB.
+    A leftover ``-wal`` would be replayed into the restored DB, so it is only removed on ``overwrite`` and
+    when nothing uses that DB. It can hold committed changes of the DB it belongs to: SQLite merges those
+    into a readable DB; beside a damaged one they are put back when the replacement fails.
     """
     leftovers = [path for suffix in SIDECAR_SUFFIXES if (path := sidecar(destination, suffix)).exists()]
     if destination.exists() and not overwrite:
@@ -91,11 +92,16 @@ def _replace_database(staged: Path, destination: Path, *, overwrite: bool) -> No
             f"({destination.parent}). 이 파일이 있으면 새로 쓴 DB에 이전 내용이 섞입니다. "
             "다른 경로를 지정하거나, 필요 없는 파일이면 --overwrite를 쓰세요."
         )
+    # WHY: SQLite deletes the -wal of a DB it cannot read as soon as it closes it, so the copies are made before it is opened.
+    kept = [(staged.with_name(f"previous-{path.name}"), path) for path in leftovers]
+    for copy, path in kept:
+        shutil.copy2(path, copy)
     if destination.exists():
         try:
             with contextlib.closing(sqlite3.connect(destination, timeout=2.0)) as connection:
                 connection.execute("PRAGMA journal_mode = DELETE").fetchone()
                 connection.execute("BEGIN EXCLUSIVE")
+            kept = []
         except sqlite3.OperationalError as exc:
             raise BackupError(
                 f"덮어쓸 DB를 다른 프로그램이 쓰고 있습니다: {destination} (원인: {exc}). "
@@ -108,6 +114,8 @@ def _replace_database(staged: Path, destination: Path, *, overwrite: bool) -> No
             path.unlink(missing_ok=True)
         os.replace(staged, destination)
     except OSError as exc:
+        for copy, path in kept:
+            os.replace(copy, path)
         raise BackupError(
             f"DB 파일을 {destination}에 쓰지 못했습니다: {exc}. "
             "그 DB를 쓰는 프로그램을 닫고 폴더의 쓰기 권한을 확인한 뒤 다시 시도하세요."

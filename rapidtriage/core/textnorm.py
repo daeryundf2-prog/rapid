@@ -17,9 +17,10 @@ Only matching and indexing normalize. Provider output values stay as parsed.
   ``\\d``). ``unicode61`` folds case and strips diacritics but does not compose
   Hangul jamo, so NFC on both the inserted text and the MATCH query is what
   makes NFD Korean searchable.
-* :func:`json_search_text` - the text of a JSON-encoded row with its string
-  escapes undone. A keyword is typed as the value reads (``C:\\Users\\kim``),
-  not as JSON writes it (``C:\\\\Users\\\\kim``).
+* :func:`search_haystack` - the values of a row as one text. A keyword is typed
+  as the value reads (``C:\\Users\\kim``), and key names are not evidence.
+* :func:`json_search_text` - the text of a JSON-encoded row, keys included, with
+  its string escapes undone: what the FTS indexes store (a superset of the above).
 * :func:`lowered_offset_map` - offsets found in ``text.lower()`` back to ``text``.
 * :func:`locate_normalized` - find a normalized needle in original text and
   return the matching span on the NFC form of that text, for previews.
@@ -33,7 +34,7 @@ import functools
 import re
 import unicodedata
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from .evidence_text import plain_text
 
@@ -44,6 +45,7 @@ __all__ = [
     "normalize_nfc",
     "normalize_search_term",
     "normalize_search_text",
+    "search_haystack",
 ]
 
 
@@ -80,6 +82,26 @@ def json_search_text(encoded: str) -> str:
     if "\\" not in text:
         return plain_text(text.replace("\0", "\\"))
     return plain_text("\\".join(_JSON_UNICODE_ESCAPE_RE.sub(lambda match: chr(int(match[1], 16)), part) for part in text.split("\0")))
+
+
+def search_haystack(row: object) -> str:
+    """The string and number values of ``row``, one per line; key names, booleans and nulls left out.
+
+    WHY: a key name (``path``, ``sha256``) in the searched text reported every evidence row as a hit.
+    """
+    values: list[str] = []
+    pending = [row]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            values.append(item)
+        elif isinstance(item, Mapping):
+            pending.extend(reversed(item.values()))
+        elif isinstance(item, (list, tuple)):
+            pending.extend(reversed(item))
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            values.append(str(item))
+    return plain_text("\n".join(values))
 
 
 @functools.lru_cache(maxsize=8192)

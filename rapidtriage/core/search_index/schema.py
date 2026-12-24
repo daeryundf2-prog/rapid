@@ -27,6 +27,7 @@ import sqlite3
 from pathlib import Path
 
 from ..evidence_text import EvidenceConnection, json_text
+from ..sqlite_files import sqlite_file_uri
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
@@ -183,7 +184,7 @@ def create_indexes(connection: sqlite3.Connection) -> None:
 def open_read_only(path: Path) -> sqlite3.Connection:
     """Read-only connection (``mode=ro``); ``uri=True`` so hash sets can be ATTACHed read-only too."""
     connection = sqlite3.connect(
-        f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False, timeout=READ_BUSY_MS / 1000, factory=EvidenceConnection
+        sqlite_file_uri(Path(path).resolve()), uri=True, check_same_thread=False, timeout=READ_BUSY_MS / 1000, factory=EvidenceConnection
     )
     connection.row_factory = sqlite3.Row
     try:

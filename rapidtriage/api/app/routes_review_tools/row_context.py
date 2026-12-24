@@ -12,6 +12,7 @@ from ....core.case_db.helpers import normalize_path_for_db
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.evidence_text import stored_path
 from ....core.jobs import RunJobStore
+from ....core.sqlite_files import sqlite_file_uri
 from ..evidence_response import EvidencePath
 from ..finished_runs import get_finished_job
 from ..helpers import get_output_path, run_output_dir_or_none
@@ -37,7 +38,7 @@ def review_history(
     if not database_path.is_file():
         return payload
     try:
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
     except sqlite3.Error as exc:
         raise HTTPException(status_code=400, detail=f"케이스 DB를 열 수 없습니다: {exc}") from exc
     connection.row_factory = sqlite3.Row
@@ -85,7 +86,7 @@ def read_export_context(store: RunJobStore, run_id: str) -> dict[str, object]:
     if not database_path.is_file():
         return payload
     try:
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
         connection.row_factory = sqlite3.Row
         try:
             case_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(case_record)")}
@@ -122,7 +123,7 @@ def files_with_same_content(store: RunJobStore, run_id: str, path: str) -> dict[
     normalized = normalize_path_for_db(path)
     if database_path.is_file():
         try:
-            connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+            connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
             try:
                 row = connection.execute(
                     "SELECT id, hash_sha256, hash_md5 FROM file_record WHERE case_id = ? AND normalized_path = ? "

@@ -12,6 +12,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from .sqlite_files import sqlite_file_uri
+
 LEGACY_PAGE_SIZE = 4096
 LEGACY_BLOCK_SIZE = 16
 POSTPATCH_V2_INFO_PREFIX = "v2:"
@@ -411,7 +413,7 @@ def validate_decrypted_sqlite_file(candidate: Path) -> dict[str, object]:
         return 1 if progress_calls > V2_SQLITE_GATE_MAX_PROGRESS_CALLS else 0
 
     try:
-        with closing(sqlite3.connect(f"{candidate.as_uri()}?mode=ro", uri=True)) as connection:
+        with closing(sqlite3.connect(sqlite_file_uri(candidate), uri=True)) as connection:
             connection.set_progress_handler(abort_when_unbounded, 1000)
             result["sqlite_master_count"] = int(connection.execute("SELECT count(*) FROM sqlite_master").fetchone()[0])
             tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

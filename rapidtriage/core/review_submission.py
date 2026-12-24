@@ -32,6 +32,7 @@ from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
+from .sqlite_files import sqlite_file_uri
 
 # Why a mark has no citable output row (``reference.case_db.unresolved_reason``).
 MARK_ROW_NOT_FOUND = "review-mark-row-not-found"
@@ -158,7 +159,7 @@ def _read_review_mark_bookmarks(
     output_dir: Path,
 ) -> list[dict[str, object]]:
     output_root = output_dir.expanduser().resolve()
-    connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(database.expanduser().resolve()), uri=True)
     connection.row_factory = sqlite3.Row
     try:
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark'").fetchone() is None:

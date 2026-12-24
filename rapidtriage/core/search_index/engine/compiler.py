@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...files import CATEGORY_RULES
+from ...sqlite_files import sqlite_file_uri
 from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
 from ..row_values import unindexed_value_note
@@ -501,7 +502,7 @@ class Compiler:
         if len(self.ctx.attached) >= MAX_HASHSETS:
             raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
         alias = f"hs{len(self.ctx.attached)}"
-        self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
+        self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (sqlite_file_uri(path.resolve()),))
         # WHY: SQLite primary-key prefix probes find digest algorithms without
         # scanning large sets or requiring newer set metadata.
         for algorithm in HASH_LENGTHS.values():

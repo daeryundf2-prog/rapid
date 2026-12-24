@@ -40,6 +40,7 @@ from ...core.case_db.run_locator import (
     canonical_run_case,
 )
 from ...core.jobs import RunJobStore
+from ...core.sqlite_files import sqlite_file_uri
 from ...core.user_tokens import ACTOR_NAME_MAX, AGENT_PREFIX
 from .actions import (
     API_VERSION,
@@ -246,7 +247,7 @@ def check_run_targets(store: RunJobStore, run_id: str, targets: list[dict[str, s
     live_tags: set[int] = set()
     if database_path.is_file():
         try:
-            connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+            connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
             try:
                 index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
                 imported = index.evidence_source_id is not None

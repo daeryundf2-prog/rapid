@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO, Protocol
 
 from .e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
+from .sqlite_files import sqlite_file_uri
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_MEMBERS = 10_000
@@ -206,7 +207,7 @@ class FolderFiles:
 def _on_demand_folder_name(plan: Path) -> str | None:
     """Name of the extraction folder beside ``plan`` (``immutable``: SQLite writes nothing there)."""
     try:
-        connection = sqlite3.connect(f"{plan.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(plan.absolute(), "mode=ro&immutable=1"), uri=True)
         try:
             row = connection.execute("SELECT value FROM meta WHERE key = 'extract_dir'").fetchone()
         finally:

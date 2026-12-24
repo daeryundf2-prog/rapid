@@ -42,6 +42,7 @@ from ...core.search_index.build import (
     stale_reasons,
 )
 from ...core.search_index.schema import INDEX_FILE_NAME
+from ...core.sqlite_files import sqlite_file_uri
 from .analyses import (
     ACTIVE_STATUSES,
     ANALYSIS_RUNNER,
@@ -332,7 +333,7 @@ def _case_exists(database: Path, case_id: str) -> bool:
     if not database.is_file():
         return False
     try:
-        connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database.resolve()), uri=True)
     except sqlite3.Error:
         return False
     try:
@@ -364,7 +365,7 @@ class ReviewMarks:
             return None
         outputs = self.job.summary.get("outputs")
         try:
-            connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+            connection = sqlite3.connect(sqlite_file_uri(database.resolve()), uri=True)
             connection.row_factory = sqlite3.Row
             try:
                 entries, truncated = review_map_entries(
@@ -509,7 +510,7 @@ class SearchHistory:
         if not path.is_file():
             return []
         try:
-            connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+            connection = sqlite3.connect(sqlite_file_uri(path.resolve()), uri=True, timeout=5)
         except sqlite3.Error:
             return []
         try:
@@ -593,7 +594,7 @@ def _case_connection(job: RunJob, run_id: str, *, write: bool) -> Iterator[tuple
         with CaseDatabase(database).connect() as connection:
             yield connection, case_id
         return
-    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(database.resolve()), uri=True)
     connection.row_factory = sqlite3.Row
     try:
         yield connection, case_id

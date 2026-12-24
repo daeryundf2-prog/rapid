@@ -47,6 +47,7 @@ from ...core.case_db.case_memory import (
 )
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
+from ...core.sqlite_files import sqlite_file_uri
 from .case_workspace import CaseWorkspace
 from .finished_runs import get_finished_job
 from .helpers import get_job, run_output_dir_or_none
@@ -113,7 +114,7 @@ def _read_only(database_path: Path) -> Iterator[sqlite3.Connection | None]:
         yield None
         return
     try:
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
     except sqlite3.Error as exc:
         raise HTTPException(status_code=400, detail=f"케이스 DB를 열 수 없습니다: {exc}") from exc
     connection.row_factory = sqlite3.Row

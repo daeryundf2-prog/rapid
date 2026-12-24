@@ -10,13 +10,14 @@
 The ``/api/cases/{case_id}`` routes find the case DB through ``run_id`` (the run's
 canonical case DB, see ``run_locator.canonical_run_case``) or an explicit
 ``database`` path (checked like every other case-DB route). An explicit ``database``
-must name an existing file (404 otherwise): these routes never create a case DB. Tag batches with
+must name an existing file (409 otherwise): these routes never create a case DB. Tag batches with
 hash propagation extend ``POST /api/case-db/review-batch`` (``tag_ids``,
 ``remove_tag_ids``, ``propagate_by_hash``; routes_case_db).
 """
 
 from __future__ import annotations
 
+from .case_database import missing_case_database
 from .router import build_review_tools_router
 from .tag_batch import apply_review_tag_batch, check_tag_batch_fields
 
@@ -24,4 +25,5 @@ __all__ = [
     "apply_review_tag_batch",
     "build_review_tools_router",
     "check_tag_batch_fields",
+    "missing_case_database",
 ]

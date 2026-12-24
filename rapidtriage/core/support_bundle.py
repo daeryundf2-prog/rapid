@@ -24,6 +24,7 @@ from .crash import list_crash_reports, read_crash_report, scrub_crash_report
 from .doctor import run_doctor
 from .redaction import Scrubber
 from .run_summary_file import read_run_summary_bytes
+from .sqlite_files import sqlite_file_uri
 
 LOG_TAIL_BYTES = 512 * 1024
 MAX_CRASH_REPORTS = 10
@@ -170,7 +171,7 @@ def case_private_names(database: Path) -> list[str]:
         return []
     names: list[str] = []
     try:
-        connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+        connection = sqlite3.connect(sqlite_file_uri(database.resolve()), uri=True, timeout=2)
         try:
             rows = connection.execute("SELECT * FROM case_record")
             wanted = [index for index, column in enumerate(rows.description) if column[0] in _CASE_NAME_COLUMNS]

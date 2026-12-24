@@ -17,6 +17,7 @@ from ....core.case_db import (
 )
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.jobs import RunJobStore
+from ....core.sqlite_files import sqlite_file_uri
 from ..finished_runs import get_finished_job
 from ..helpers import resolve_request_reviewer, run_output_dir_or_none
 from ..models import (
@@ -141,7 +142,7 @@ def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> 
         return payload
     outputs = job.summary.get("outputs")
     try:
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
         connection.row_factory = sqlite3.Row
         try:
             located_outputs = outputs if isinstance(outputs, dict) else {}

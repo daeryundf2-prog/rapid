@@ -569,14 +569,14 @@ class ReviewToolsApiTests(unittest.TestCase):
         self.assertIn("전파할 태그", no_tags.json()["detail"])
 
     def test_explicit_database_must_exist_and_is_never_created_by_a_read(self) -> None:
-        """Adversarial review of E3 item 2: ``?database=<new path>`` is a 404 and creates no file."""
+        """Adversarial review of E3 item 2: ``?database=<new path>`` is a 409 and creates no file."""
         missing = Path(self.temp.name) / "probe" / "new-case.db"
         case_id = self.handle["case_id"]
         response = self.client.get(f"/api/cases/{case_id}/tags", params={"database": str(missing)})
-        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.status_code, 409, response.text)
         self.assertIn("케이스 DB 파일을 찾을 수 없습니다", response.json()["detail"])
         created = self.client.post(f"/api/cases/{case_id}/tags", params={"database": str(missing)}, json={"name": "x"})
-        self.assertEqual(created.status_code, 404, created.text)
+        self.assertEqual(created.status_code, 409, created.text)
         self.assertFalse(missing.exists())
         self.assertFalse(missing.parent.exists())
         # The existing case DB still works through ``database=``.

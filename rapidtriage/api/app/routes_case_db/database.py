@@ -15,6 +15,7 @@ from ....core.jobs import RunJobStore
 from ....core.keyword_packs import KeywordPackError, resolve_keyword_packs
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV
 from ....core.search import SearchError, load_run_summary
+from ....core.sqlite_files import sqlite_file_uri
 from ....core.submission import bookmark_in_report
 from ..case_workspace import checked_run_summary_path
 from ..finished_runs import get_finished_job
@@ -63,7 +64,7 @@ def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int
     in_report = 0
     cleared = 0
     try:
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
         try:
             # Cleared marks (back to defaults) stay in the DB for the audit
             # trail but are not review items: counted apart, never in by_status.
@@ -198,7 +199,12 @@ def search_case_database(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def register_database_routes(router: APIRouter, store: RunJobStore, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
+def register_database_routes(
+    router: APIRouter,
+    store: RunJobStore,
+    open_request_case_database: Callable[[str | Path], CaseDatabase],
+    open_existing_case_database: Callable[[str | Path], CaseDatabase],
+) -> None:
     """Review counts, import and search of a case DB."""
 
     @router.get("/api/runs/{run_id}/review-counts")
@@ -232,7 +238,7 @@ def register_database_routes(router: APIRouter, store: RunJobStore, open_request
 
     @router.post("/api/case-db/search")
     def search_case_db(request: CaseDbSearchRequest) -> dict[str, object]:
-        return search_case_database(open_request_case_database, request)
+        return search_case_database(open_existing_case_database, request)
 
 
 def register_saved_search_routes(router: APIRouter, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:

@@ -25,6 +25,7 @@ from pathlib import Path
 from ..evidence_text import json_text
 from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
 from ..files.known_good import nsrl_malicious_hashes
+from ..sqlite_files import sqlite_file_uri
 from .textutil import normalize_hash
 
 DATA_DIR_ENV = "RAPIDTRIAGE_DATA_DIR"
@@ -179,7 +180,7 @@ def read_hash_set(hash_set_id: str) -> dict[str, object]:
     path = hash_set_path(hash_set_id)
     if path is None:
         raise HashSetError("해시 세트를 찾을 수 없습니다", status=404)
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(path.resolve()), uri=True)
     try:
         row = connection.execute("SELECT value FROM meta WHERE key = 'summary'").fetchone()
     except sqlite3.Error as exc:
@@ -215,7 +216,7 @@ def read_hash_values(hash_set_id: str) -> list[tuple[str, str]]:
     path = hash_set_path(hash_set_id)
     if path is None:
         raise HashSetError("해시 세트를 찾을 수 없습니다", status=404)
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(path.resolve()), uri=True)
     try:
         return [(str(row[0]), str(row[1])) for row in connection.execute("SELECT algorithm, value FROM hash_entry")]
     finally:

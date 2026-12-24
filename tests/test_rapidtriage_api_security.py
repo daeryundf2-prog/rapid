@@ -29,6 +29,7 @@ except ModuleNotFoundError as exc:
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
 from rapidtriage.cli import run_web_server
+from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser
 from tests.test_rapidtriage_run import build_run_fixture
@@ -249,6 +250,7 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             allowed_root = Path(tmp_dir) / "case-dbs"
             db_path = allowed_root / "case.db"
+            open_case_database(db_path)
             client = security_test_client(RunJobStore(), case_db_roots=[allowed_root])
 
             response = client.post(
@@ -263,6 +265,7 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             env_root = Path(tmp_dir) / "env-roots"
             db_path = env_root / "deep" / "case.db"
+            open_case_database(db_path)
             client = security_test_client(RunJobStore())
 
             with patch.dict(os.environ, {"RAPIDTRIAGE_CASE_DB_ROOTS": str(env_root)}):
@@ -277,6 +280,7 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
     def test_case_db_unrestricted_env_restores_legacy_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "anywhere" / "case.db"
+            open_case_database(db_path)
             client = security_test_client(RunJobStore())
 
             with patch.dict(os.environ, {"RAPIDTRIAGE_CASE_DB_UNRESTRICTED": "1"}):

@@ -21,6 +21,7 @@ from ....core.review_submission import (
     review_mark_bookmarks,
     with_review_marks,
 )
+from ....core.sqlite_files import sqlite_file_uri
 from ....core.submission import build_submission_manifest, missing_submission_message
 from ..dashboard import apply_case_notes_to_report_metadata
 from ..finished_runs import get_finished_job
@@ -160,7 +161,7 @@ def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[s
     report: dict[str, object] = {"entries": [], "closed_counts": {}, "warnings": [], "rows_rechecked": True}
     if database_path.is_file():
         rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
-        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
         try:
             report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source))
         except sqlite3.Error as exc:

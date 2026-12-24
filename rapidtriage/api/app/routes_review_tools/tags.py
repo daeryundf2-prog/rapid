@@ -62,7 +62,6 @@ def register_tag_routes(router: APIRouter, case_database: Callable[..., CaseData
             return payload
         with _connection(opened, case_id) as connection:
             payload["tags"] = list_case_tags(connection, case_id, include_deleted=include_deleted)
-        payload["database"] = str(opened.path)
         return payload
 
     @router.post("/api/cases/{case_id}/tags", status_code=201)

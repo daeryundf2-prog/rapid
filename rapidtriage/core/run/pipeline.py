@@ -26,6 +26,7 @@ from ..files import (
 )
 from ..input_root import InputRoot
 from ..native_engines import collection_index_enabled
+from ..process_bounds import cancellable_child_processes
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
 from ..wsl import warn_wsl_drive_paths
@@ -250,15 +251,16 @@ def run_triage_mode(
         )
         extract_reporter = image_extract_reporter(progress)
         try:
-            input_root, image_result = prepare_run_input_root(
-                root,
-                input_kind=input_kind,
-                run_id=progress.run_id,
-                output_dir=output_dir,
-                e01_partition_start_sector=e01_partition_start_sector,
-                on_extract_progress=extract_reporter,
-                approved_inputs=approved_inputs,
-            )
+            with cancellable_child_processes(progress.cancel_checker("image-extract")):
+                input_root, image_result = prepare_run_input_root(
+                    root,
+                    input_kind=input_kind,
+                    run_id=progress.run_id,
+                    output_dir=output_dir,
+                    e01_partition_start_sector=e01_partition_start_sector,
+                    on_extract_progress=extract_reporter,
+                    approved_inputs=approved_inputs,
+                )
         finally:
             # The last throttled-away update: the task ends on the recovered tree's real counts.
             extract_reporter.flush()

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
 from ...evidence_text import flagged, stored_path
-from ...textnorm import json_search_text
+from ...textnorm import normalize_search_term, search_haystack
+from ..database.run_rows import ARTIFACT_SOURCE_LOCATOR_KEY
 from ..helpers import (
     artifact_match_source,
     artifact_search_metadata,
@@ -52,9 +54,10 @@ def _search_records(
     limit: int,
     fts: Callable[[str], list[dict[str, object]]],
     scan: Callable[[list[str]], list[dict[str, object]]],
+    outside_index: Callable[[], list[dict[str, object]]] = list,
 ) -> list[dict[str, object]]:
-    """Matches of ``fts`` (every row the index says may hold a keyword) and of ``scan`` for the keywords
-    the index cannot narrow, or for all of them when the index has no match."""
+    """Matches of ``fts`` (every row the index says may hold a keyword), of ``outside_index`` (columns the index
+    does not hold) and of ``scan`` for the keywords the index cannot narrow, or for all of them when it has no match."""
     from ...search_fts import split_indexed_keywords
 
     if not fts_has_rows(connection, table, case_id):
@@ -62,9 +65,15 @@ def _search_records(
     indexed, unindexed = split_indexed_keywords(connection, f"{table}_fts", keywords)
     query = " OR ".join(dict.fromkeys(query for query in indexed.values() if query))
     matches = fts(query) if query else []
+    # WHY: whether a file row is reported must not depend on another evidence row holding the same keyword in an indexed column.
+    extra = outside_index()
     if unindexed or not matches:
-        found = {match["target_id"] for match in matches}
-        matches += [match for match in scan(unindexed or keywords) if match["target_id"] not in found]
+        extra += scan(unindexed or keywords)
+    found = {match["target_id"] for match in matches}
+    for match in extra:
+        if match["target_id"] not in found:
+            found.add(match["target_id"])
+            matches.append(match)
     return matches[:limit] if limit else matches
 
 
@@ -134,6 +143,15 @@ def _event_match(row: sqlite3.Row, hits: list[str], preview: str) -> dict[str, o
     return flagged(match, path)
 
 
+FILE_COLUMNS = ("path", "extension", "size_bytes", "modified_at", "hash_md5", "hash_sha1", "hash_sha256")
+# WHY: sizes are digits and file times ISO 8601 text, so other keywords cannot match these columns and need no table walk.
+_SIZE_OR_TIME_RE = re.compile(r"[0-9tz:.+-]+")
+
+
+def _file_keywords(row: sqlite3.Row, keywords: list[str]) -> list[str]:
+    return matched_keywords("\n".join(str(row[key] or "") for key in FILE_COLUMNS), keywords)
+
+
 def search_file_records(
     connection: sqlite3.Connection,
     case_id: str,
@@ -149,7 +167,29 @@ def search_file_records(
         limit,
         lambda query: search_file_records_fts(connection, case_id, keywords, limit, query),
         lambda wanted: search_file_records_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted),
+        lambda: search_file_size_and_time(connection, case_id, keywords, limit),
     )
+
+
+def search_file_size_and_time(
+    connection: sqlite3.Connection, case_id: str, keywords: list[str], limit: int
+) -> list[dict[str, object]]:
+    """The rows whose size or modified time holds a keyword: ``file_record_fts`` indexes neither column."""
+    needles = [needle for needle in map(normalize_search_term, keywords) if _SIZE_OR_TIME_RE.fullmatch(needle)]
+    if not needles:
+        return []
+    held = " OR ".join("instr(CAST(size_bytes AS TEXT), ?) OR instr(lower(modified_at), ?)" for _ in needles)
+    rows = connection.execute(
+        f"""
+        SELECT citation_id, id, normalized_path, {", ".join(FILE_COLUMNS)}
+        FROM file_record
+        WHERE case_id = ? AND ({held})
+        ORDER BY id ASC
+        LIMIT ?
+        """,
+        (case_id, *(needle for needle in needles for _ in range(2)), limit or -1),
+    )
+    return [_file_match(row, _file_keywords(row, keywords), str(row["path"]), from_fts=False) for row in rows]
 
 
 def search_file_records_scan(
@@ -173,13 +213,9 @@ def search_file_records_scan(
     ).fetchall()
     matches = []
     for row in rows:
-        haystack = " ".join(
-            str(row[key] or "")
-            for key in ("path", "extension", "size_bytes", "modified_at")
-        )
-        if not matched_keywords(haystack, wanted):
+        if not _file_keywords(row, wanted):
             continue
-        hits = matched_keywords(haystack, keywords)
+        hits = _file_keywords(row, keywords)
         matches.append(_file_match(row, hits, str(row["path"]), from_fts=False))
         if limit and len(matches) >= limit:
             break
@@ -220,8 +256,7 @@ def search_file_records_fts(
         return []
     matches: list[dict[str, object]] = []
     for row in rows:
-        haystack = " ".join(str(row[key] or "") for key in ("path", "extension", "hash_md5", "hash_sha1", "hash_sha256"))
-        hits = matched_keywords(haystack, keywords)
+        hits = _file_keywords(row, keywords)
         if not hits:
             continue
         matches.append(_file_match(row, hits, str(row["snippet"] or row["path"]), from_fts=True))
@@ -250,6 +285,11 @@ def search_artifacts(
     )
 
 
+def _artifact_keywords(row: sqlite3.Row, data_json: str, keywords: list[str]) -> list[str]:
+    values = {key: value for key, value in parse_json_object(data_json).items() if key != ARTIFACT_SOURCE_LOCATOR_KEY}
+    return matched_keywords(search_haystack([row["artifact_type"], row["title"], row["summary"], values]), keywords)
+
+
 def search_artifacts_scan(
     connection: sqlite3.Connection,
     case_id: str,
@@ -275,10 +315,9 @@ def search_artifacts_scan(
         if artifact_match_source(str(row["artifact_type"])) not in sources:
             continue
         data_json = artifact_row_data_json(row)
-        haystack = " ".join(str(value or "") for value in (row["artifact_type"], row["title"], row["summary"], json_search_text(data_json)))
-        if not matched_keywords(haystack, wanted):
+        if not _artifact_keywords(row, data_json, wanted):
             continue
-        hits = matched_keywords(haystack, keywords)
+        hits = _artifact_keywords(row, data_json, keywords)
         matches.append(_artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"])))
         if limit and len(matches) >= limit:
             break
@@ -319,7 +358,7 @@ def search_artifacts_fts(
         if artifact_match_source(str(row["artifact_type"])) not in sources:
             continue
         data_json = artifact_row_data_json(row)
-        hits = matched_keywords(f"{row['title']} {row['summary']} {json_search_text(data_json)}", keywords)
+        hits = _artifact_keywords(row, data_json, keywords)
         if not hits:
             continue
         matches.append(_artifact_match(row, data_json, hits, str(row["summary"] or row["snippet"] or row["artifact_type"])))

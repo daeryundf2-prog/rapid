@@ -42,6 +42,10 @@ def _connection(database: CaseDatabase, case_id: str, *, write: bool = False) ->
         raise review_tool_http_error(exc) from exc
 
 
+def missing_case_database() -> HTTPException:
+    return HTTPException(status_code=409, detail="케이스 DB 파일을 찾을 수 없습니다. 경로를 확인하세요.")
+
+
 def case_database_lookup(
     store: RunJobStore,
     open_request_case_database: Callable[[str | Path], CaseDatabase],
@@ -50,11 +54,11 @@ def case_database_lookup(
     """``lookup(case_id, run_id, database, must_exist=True)``: the case DB a request names, never created here."""
 
     def existing_database(raw_path: str) -> CaseDatabase:
-        """The case DB at an explicit ``database`` path; 404 (nothing created) when there is no file."""
+        """The case DB at an explicit ``database`` path; 409 (nothing created) when there is no file."""
         if resolve_request_case_db_path is not None:
             path = resolve_request_case_db_path(raw_path)
             if not path.is_file():
-                raise HTTPException(status_code=404, detail="케이스 DB 파일을 찾을 수 없습니다. 경로를 확인하세요.")
+                raise missing_case_database()
             return open_request_case_database(path)
         return open_request_case_database(raw_path)
 

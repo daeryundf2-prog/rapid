@@ -12,6 +12,7 @@ from ..case_db.review_conflict import ACTIVE_MARK_SQL
 from ..case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from ..case_db.run_locator import RunLocatorIndex, location_source
 from ..run.persist import CASE_DB_FILE_NAME, run_case_id
+from ..sqlite_files import sqlite_file_uri
 from .matching import _find_row, _matches_indexed_artifact
 from .original_run import _open_read_only
 from .rows import _Rows
@@ -50,7 +51,7 @@ def _carry_case_db_marks(
         replay_db = replay_output / CASE_DB_FILE_NAME
         replay_case = run_case_id(replay_output)
         target_db = CaseDatabase(replay_db) if replay_db.is_file() else None
-        replay_connection = sqlite3.connect(f"{replay_db.resolve().as_uri()}?mode=ro", uri=True) if target_db else None
+        replay_connection = sqlite3.connect(sqlite_file_uri(replay_db.resolve()), uri=True) if target_db else None
         if replay_connection is not None:
             replay_connection.row_factory = sqlite3.Row
         indexes: dict[str, RunLocatorIndex] = {}

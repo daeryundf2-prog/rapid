@@ -28,6 +28,7 @@ from ..docs import (
 )
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
+from ..sqlite_files import sqlite_file_uri
 from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS
 from .textutil import parse_ts_ms
 
@@ -163,7 +164,7 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, boo
     if case_db is None or not case_db.is_file():
         return bodies
     try:
-        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(case_db.resolve()), uri=True)
     except sqlite3.Error:
         return bodies
     try:

@@ -39,6 +39,7 @@ from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
+from ..sqlite_files import sqlite_file_uri
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
@@ -82,7 +83,7 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
     older = legacy_run_case_ids(output_dir)
     wanted = (legacy, persisted, *older)
     try:
-        connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(database), uri=True)
     except sqlite3.Error:
         return database, legacy
     try:

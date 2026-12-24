@@ -17,6 +17,7 @@ from pathlib import Path
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+from .sqlite_files import sqlite_file_uri
 
 # WHY: SQLite stores TEXT bytes unchecked and Python decodes them strictly; one damaged value would end the query and
 # hide every other evidence row. A bad byte reads as U+FFFD.
@@ -232,7 +233,7 @@ def open_sqlite_snapshot(
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.
             options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
-            connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+            connection = sqlite3.connect(sqlite_file_uri(working, options), uri=True)
             try:
                 connection.row_factory = sqlite3.Row
                 connection.text_factory = _decode_text

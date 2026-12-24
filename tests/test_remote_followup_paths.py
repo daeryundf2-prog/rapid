@@ -29,6 +29,7 @@ from rapidtriage.api.app.case_workspace import checked_output_path
 from rapidtriage.cli.web import require_server_roots
 from rapidtriage.core import local_paths
 from rapidtriage.core import search as search_module
+from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.sample_case import (
     SAMPLE_EXPECTED_NAME,
@@ -504,8 +505,10 @@ class CaseDbRootsAndNamesTests(_Sandbox):
         self.assertEqual(self._catalog(self.home / ".rapidtriage" / "case-catalog.json").status_code, 200)
         for name in ("a.db", "b.sqlite", "c.SQLITE3", "rapidtriage-case.db"):
             with self.subTest(name=name):
+                self.assertEqual(self._database(cases / name).status_code, 409)
+                open_case_database(cases / name)
                 self.assertEqual(self._database(cases / name).status_code, 200)
-        self.assertEqual(self._database(run_output / "mine.db").status_code, 200)
+        self.assertEqual(self._database(run_output / "mine.db").status_code, 409)
 
     def test_file_names_are_restricted(self) -> None:
         cases = self.home / ".rapidtriage" / "cases"

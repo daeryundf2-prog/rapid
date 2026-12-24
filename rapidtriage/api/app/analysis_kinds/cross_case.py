@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import Field
 
+from ....core.sqlite_files import sqlite_file_uri
 from ..analyses import (
     AnalysisContext,
     AnalysisFailure,
@@ -107,7 +108,7 @@ class _OccurrenceLocator:
             if scope is not None:
                 connection = self._connections.get(database)
                 if connection is None:
-                    connection = sqlite3.connect(f"{Path(database).as_uri()}?mode=ro", uri=True)
+                    connection = sqlite3.connect(sqlite_file_uri(Path(database)), uri=True)
                     self._connections[database] = connection
                 outputs = scope.summary.get("outputs")
                 index = RunLocatorIndex(

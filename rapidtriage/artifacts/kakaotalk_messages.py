@@ -63,6 +63,7 @@ from ..core.kakaotalk import (
     scan_pk_candidates_from_file,
 )
 from ..core.models import ArtifactRecord
+from ..core.sqlite_files import sqlite_file_uri
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths
 from .kakaotalk_windows import file_version, is_unchanged
@@ -502,7 +503,7 @@ def epoch_to_iso(value: object) -> str:
 
 
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
-    connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(sqlite_path.resolve(), "mode=ro&immutable=1"), uri=True)
     try:
         table, columns = pick_message_table(connection)
         if not table:
