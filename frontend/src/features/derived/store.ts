@@ -19,6 +19,8 @@ export interface DerivedSelection {
   runId: string;
   table: DerivedTableId;
   row: DerivedRow;
+  /** The derived set `row` was read from: a rebuilt set counts again. */
+  analysisId: string;
 }
 
 export interface DerivedOrigin {
@@ -40,8 +42,8 @@ interface DerivedState {
   loadMore: (() => Promise<void>) | null;
   /** Focus the original-rows panel (set by the mounted pane). */
   focusRows: (() => void) | null;
-  /** `analysis_id` of a rebuild this console started and has not seen finish. */
-  rebuilding: string | null;
+  /** Per run: `analysis_id` of a rebuild this console started and has not seen finish. */
+  rebuilding: Readonly<Record<string, string>>;
   /** The row opened from the pane while the viewer still shows it on the path it was opened by. */
   active: ActiveDerivedOrigin | null;
   /** The value panel shows the 연결 그래프 (r4 §2.3) instead of the original-row list. */
@@ -50,7 +52,7 @@ interface DerivedState {
   select: (selection: DerivedSelection | null) => void;
   setLoadMore: (loader: DerivedState["loadMore"]) => void;
   setFocusRows: (focus: (() => void) | null) => void;
-  setRebuilding: (analysisId: string | null) => void;
+  setRebuilding: (runId: string, analysisId: string | null) => void;
   /** Called right before the pane navigates to the sample's family grid. */
   rememberOrigin: (runId: string, ref: RowRef, origin: DerivedOrigin) => void;
   clearOrigin: () => void;
@@ -64,14 +66,17 @@ export const useDerivedStore = create<DerivedState>()((set) => ({
   selected: null,
   loadMore: null,
   focusRows: null,
-  rebuilding: null,
+  rebuilding: {},
   active: null,
   graphMode: false,
   setGraphMode: (graphMode) => set({ graphMode }),
   select: (selected) => set({ selected }),
   setLoadMore: (loadMore) => set({ loadMore }),
   setFocusRows: (focusRows) => set({ focusRows }),
-  setRebuilding: (rebuilding) => set({ rebuilding }),
+  setRebuilding: (runId, analysisId) =>
+    set(({ rebuilding: { [runId]: _done, ...others } }) => ({
+      rebuilding: analysisId ? { ...others, [runId]: analysisId } : others,
+    })),
   rememberOrigin: (runId, ref, origin) =>
     set({ active: { key: originKey(runId, ref), origin, context: null } }),
   clearOrigin: () => set({ active: null }),
