@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from . import carving_formats as formats
+from .atomic_files import atomic_write_bytes, atomic_write_text, fsync_folder
 from .docs import write_result
 from .input_root import InputRoot, resolve_input_root
 from .recovery import (
@@ -599,8 +600,7 @@ def run_bounded_carving(
         "skipped": report_skipped,
         "byte_capped_sources": byte_capped,
     }
-    with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
-        write_result(payload, tmp)
+    write_result(payload, output_dir / "rapidtriage-carve.json")
     # WHY: If cleanup is interrupted, the new generation prevents replaying JSONL records already in the checkpoint.
     generation = uuid.uuid4().hex
     save_progress(complete=not partial)
@@ -682,35 +682,10 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
     return digest.hexdigest()
 
 
-def _sync_directory(path: Path) -> None:
-    # WHY: Windows supports flushing the artifact file handle, but os.open cannot open its parent directory for fsync.
-    if os.name != "nt":
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-
-@contextmanager
-def _atomic_output(path: Path):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        yield tmp
-        with tmp.open("r+b") as handle:
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-        _sync_directory(path.parent)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def _verify_extract(path: Path, entry: dict[str, object], *, sync: bool = False) -> None:
+def _verify_extract(path: Path, entry: dict[str, object]) -> None:
     if path.is_symlink() or not path.is_file():
         raise OSError(f"missing or invalid carved extract: {path}")
-    with path.open("r+b" if sync else "rb") as handle:
-        if sync:
-            os.fsync(handle.fileno())
+    with path.open("rb") as handle:
         size = os.fstat(handle.fileno()).st_size
         if size != entry.get("size") or _hash_window(handle, size) != entry.get("sha256"):
             raise OSError(f"carved extract failed verification: {path}")
@@ -731,7 +706,7 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
                 staged = Path(str(entry["extracted_path"]))
                 target = output_dir / staged.name
                 if staged not in pending:
-                    _verify_extract(staged, entry, sync=True)
+                    _verify_extract(staged, entry)
                     pending[staged] = (target, entry)
                 entry["extracted_path"] = str(target)
 
@@ -742,10 +717,12 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
                     # Its size and digest must match before the extract can be reused.
                     _verify_extract(target, entry)
                     continue
+                # WHY: each staged extract was already fsynced by atomic_write_bytes and verified above; the batch moves
+                # into place with one rollback and one folder flush instead of a flush per carved file.
                 os.replace(staged, target)
                 rollback.callback(target.unlink)
             if pending:
-                _sync_directory(output_dir)
+                fsync_folder(output_dir)
             rollback.pop_all()
 
 
@@ -1022,8 +999,7 @@ def _build_candidate_entry(
         if len(encoded) > EXTRACT_STEM_MAX_BYTES:
             stem = encoded[:EXTRACT_STEM_MAX_BYTES].decode("utf-8", "ignore")
         output_path = output_dir / f"{stem}-{offset:012x}-{digest[:12]}{signature.extension}"
-        if output_path.write_bytes(carved) != len(carved):
-            raise OSError(f"short write in carved extract: {output_path}")
+        atomic_write_bytes(output_path, carved)
         entry["extracted_path"] = str(output_path)
     return entry
 
@@ -1610,7 +1586,7 @@ def _append_progress(
         handle.flush()
         os.fsync(handle.fileno())
     if first:
-        _sync_directory(journal.parent)
+        fsync_folder(journal.parent)
 
 
 def _replay_progress(journal: Path, state: dict, root: Path) -> bool:
@@ -1686,8 +1662,7 @@ def _write_checkpoint(
         "scanned_files": scanned_files,
         "scanned_bytes": scanned_bytes,
     }
-    with _atomic_output(checkpoint_path) as tmp:
-        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(checkpoint_path, json.dumps(state, ensure_ascii=False))
 
 
 def count_kinds(entries: Sequence[dict[str, object]]) -> dict[str, int]:

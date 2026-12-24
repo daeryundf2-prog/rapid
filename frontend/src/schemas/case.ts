@@ -53,6 +53,14 @@ changed_fields: string[]
  * Server actor who made this change (web writes)
  */
 actor?: string
+/**
+ * WHY: provenance of this change: id of the bulk '관련 있음 N건 보고서에 포함' write that made it
+ */
+bulk_action?: string
+/**
+ * WHY: provenance of this change: id of the bulk report-inclusion write it took back
+ */
+undo_of_bulk_action?: string
 }[]
 reference: {
 command: string

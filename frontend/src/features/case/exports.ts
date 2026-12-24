@@ -73,19 +73,31 @@ export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니
 
 const count = (value: number) => value.toLocaleString("ko-KR");
 
-export function reportCapNotice(included: number | undefined): string | undefined {
-  if (included === undefined || included <= REPORT_MAX_ITEMS) return undefined;
-  return `보고서 포함 ${count(included)}건은 한 번에 내보낼 수 없습니다. 한 번에 ${count(REPORT_MAX_ITEMS)}건까지 들어가니 ${count(included - REPORT_MAX_ITEMS)}건의 보고서 포함을 해제하세요`;
+/** WHY: included items above the server's cap do not fit one export; `maxItems` comes in the same response schema as `included`. */
+export function reportCapNotice(
+  included: number | undefined,
+  maxItems: number | undefined,
+): string | undefined {
+  if (included === undefined || maxItems === undefined || included <= maxItems) return undefined;
+  return `보고서 포함 ${count(included)}건은 한 번에 내보낼 수 없습니다. 한 번에 ${count(maxItems)}건까지 들어가니 ${count(included - maxItems)}건의 보고서 포함을 해제하세요`;
 }
 
 export function exportDisabledReason(
   action: ExportAction,
-  state: { runId: string | null; runIsActive: boolean; reportCandidates: number | undefined },
+  state: {
+    runId: string | null;
+    runIsActive: boolean;
+    reportCandidates: number | undefined;
+    reportMaxItems: number | undefined;
+    reportCountsError?: string;
+  },
 ): string | undefined {
   if (!state.runId) return "열린 케이스가 없습니다";
   if (state.runIsActive) return "실행이 끝난 뒤에 내보낼 수 있습니다";
+  if (action.needsCandidates && state.reportCountsError !== undefined)
+    return `보고서 포함 건수를 확인하지 못했습니다: ${state.reportCountsError}`;
   if (action.needsCandidates && state.reportCandidates === 0) return NO_CANDIDATES_REASON;
-  if (action.needsCandidates) return reportCapNotice(state.reportCandidates);
+  if (action.needsCandidates) return reportCapNotice(state.reportCandidates, state.reportMaxItems);
   return undefined;
 }
 

@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, type Locator, test } from "@playwright/test";
 
 const file = "invoice-wire-transfer.txt";
@@ -92,8 +94,8 @@ test("report checklist distinguishes an unavailable review board from zero candi
   expect(bookmark.ok(), await bookmark.text()).toBe(true);
 
   let offline = false;
-  const reviewMap = `**/api/runs/${runId}/review-map?*`;
-  await page.route(reviewMap, (route) =>
+  const summary = `**/api/runs/${runId}/report-summary*`;
+  await page.route(summary, (route) =>
     offline
       ? route.fulfill({ status: 503, json: { detail: "review list temporarily offline" } })
       : route.continue(),
@@ -105,7 +107,7 @@ test("report checklist distinguishes an unavailable review board from zero candi
   const started = performance.now();
   await Promise.all([
     page.waitForResponse(
-      (response) => response.url().includes(`/api/runs/${runId}/review-map?`) && response.status() === 503,
+      (response) => response.url().includes(`/api/runs/${runId}/report-summary`) && response.status() === 503,
     ),
     page.locator('[data-stage="report"]').click(),
   ]);
@@ -125,9 +127,115 @@ test("report checklist distinguishes an unavailable review board from zero candi
   await retry.focus();
   await retry.press("Enter");
   await expect(preview.getByRole("table")).toContainText(note);
+  const inclusion = checklist
+    .getByTestId("report-checklist")
+    .getByRole("listitem")
+    .filter({
+      has: page.getByText("보고서 포함", { exact: true }),
+    });
+  await expect(inclusion).toContainText("그중 case.json 북마크 1건");
+  await expect(preview.getByRole("heading")).toHaveText("보고서에 들어갈 항목 1건");
   await expect(failure).toHaveCount(0);
   await expect(checklist).toBeFocused();
   const retryMs = performance.now() - retryStarted;
   await page.screenshot({ path: info.outputPath("review-recovered.png") });
-  console.log(JSON.stringify({ flow: "report-review-recovery", failedMs, retryMs }));
+
+  // WHY: the formal report generated right after the recovery carries the verdict the recovered page showed.
+  await page.getByTestId("report-export-primary").click();
+  const dialog = page.getByRole("dialog", { name: "보고서 내보내기" });
+  await expect(dialog.getByText("보고서 포함 1건")).toBeVisible();
+  await dialog.getByLabel("보고서 형식").selectOption("md");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByTestId("export-submit").click(),
+  ]);
+  const report = readFileSync(await download.path()).toString("utf8");
+  expect(report).toContain("- 보고서 포함 후보 수: 1");
+  expect(report).toContain(note);
+  console.log(
+    JSON.stringify({ flow: "report-review-recovery", failedMs, retryMs, reportBytes: report.length }),
+  );
+});
+
+/* WHY: a 500 `bulk-write-committed` means the case DB committed the verdict include and only a finishing step failed.
+   The real server write goes through; only its answer is replaced, so the page must show it as saved, reload the
+   tallies from the server, and undo exactly that write. */
+test("bulk include answered 500 bulk-write-committed is shown as saved and undone in one click", async ({
+  page,
+  request,
+}, info) => {
+  const headers = { "X-RapidTriage-Token": "e2e-token" };
+  const seed = await request.post("/api/sample-case/run", {
+    headers,
+    data: { output_dir: info.outputPath("sample"), read_only: true },
+  });
+  expect(seed.status()).toBe(201);
+  const runId: string = (await seed.json()).run.run_id;
+  const ensured = await request.post(`/api/runs/${runId}/case-db/ensure`, { headers, data: {} });
+  expect(ensured.ok(), await ensured.text()).toBe(true);
+  const { database, case_id } = await ensured.json();
+  const seeded = spawnSync(
+    process.env.RAPIDTRIAGE_PYTHON || "python3",
+    [
+      fileURLToPath(new URL("./seed_review_marks.py", import.meta.url)),
+      database,
+      case_id,
+      "--count",
+      "3",
+      "--included",
+      "0",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(seeded.status, seeded.stderr).toBe(0);
+
+  let committedActionId = "";
+  await page.route(`**/api/runs/${runId}/report-include-relevant`, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const real = await route.fetch();
+    expect(real.status(), await real.text()).toBe(200);
+    committedActionId = (await real.json()).action_id;
+    await route.fulfill({
+      status: 500,
+      json: {
+        detail: {
+          code: "bulk-write-committed",
+          message:
+            "저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요. (오류 기록 crash-e2e-synthetic)",
+          action_id: committedActionId,
+        },
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/v2/#token=e2e-token");
+  await page.locator(`a.landing-case[href*="/case/${runId}/"]`).click();
+  await page.locator('[data-stage="report"]').click();
+  const checklist = page.getByTestId("report-checklist");
+  await expect(checklist).toContainText("관련 있음 중 보고서 미포함3건");
+  await page.getByTestId("report-include-relevant").click();
+  await page.getByTestId("report-include-relevant-confirm").click();
+
+  await expect(
+    page
+      .getByText(
+        "관련 있음 3건을 보고서에 포함했습니다. 마무리 중 오류가 나 집계와 되돌리기를 다시 읽었습니다. (오류 기록 crash-e2e-synthetic)",
+      )
+      .first(),
+  ).toBeVisible();
+  expect(committedActionId).toMatch(/^[0-9a-f]{32}$/);
+  await expect(page.getByText(/포함하지 못했습니다/)).toHaveCount(0);
+  await expect(checklist).toContainText("관련 있음 중 보고서 미포함0건");
+  const undo = page.getByTestId("report-include-relevant-undo");
+  await expect(undo).toContainText("방금 포함한 3건 되돌리기");
+  const [undone] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/runs/${runId}/report-include-relevant/undo`) && response.ok(),
+    ),
+    undo.click(),
+  ]);
+  expect(JSON.parse(undone.request().postData() ?? "{}").action_id).toBe(committedActionId);
+  await expect(checklist).toContainText("관련 있음 중 보고서 미포함3건");
+  await expect(page.getByText("방금 포함한 3건을 보고서에서 다시 뺐습니다.").first()).toBeVisible();
 });

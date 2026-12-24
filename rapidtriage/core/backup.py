@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+from .atomic_files import atomic_write_text, publish_file
 from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
 from .submission import compute_hashes
@@ -152,7 +153,7 @@ def build_case_backup(
         continuity_manifest=continuity_manifest,
         report_grade_validation_plan=report_grade_plan,
     )
-    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(destination_dir / BACKUP_MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     return manifest
 
 
@@ -171,7 +172,7 @@ def _restore_database_files(entries: list[dict[str, object]], manifest_file: Pat
         staged = Path(staging) / destination.name
         for entry in entries:
             target = staged if entry.get("label") == "case_database" else staged.with_name(staged.name + "-wal")
-            shutil.copy2(_backup_file_path(entry, manifest_file), target)
+            shutil.copyfile(_backup_file_path(entry, manifest_file), target)
             hashes = entry.get("hashes")
             expected = str(hashes.get("sha256") or "") if isinstance(hashes, Mapping) else ""
             if not expected or compute_hashes(target)["sha256"] != expected:
@@ -182,7 +183,7 @@ def _restore_database_files(entries: list[dict[str, object]], manifest_file: Pat
         for suffix in ("-wal", "-shm", "-journal"):
             # WHY: SQLite would replay a leftover log of the replaced database into the restored bytes.
             destination.with_name(destination.name + suffix).unlink(missing_ok=True)
-        staged.replace(destination)
+        publish_file(staged, destination)
 
 
 def restore_case_backup(

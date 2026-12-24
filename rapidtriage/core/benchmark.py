@@ -11,6 +11,7 @@ import tracemalloc
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .docs import write_result
 from .forensic_accuracy import build_accuracy_gate
 from .run import run_triage_mode
@@ -281,7 +282,7 @@ def run_benchmark(
         "stress_guidance": build_stress_guidance(file_count=file_count, peak_memory=peak_memory, ingest_seconds=ingest_seconds),
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_benchmark_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_benchmark_markdown(payload))
     return payload
 
 
@@ -417,7 +418,7 @@ def build_stress_test_plan(
         },
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_stress_plan_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_stress_plan_markdown(payload))
     return payload
 
 

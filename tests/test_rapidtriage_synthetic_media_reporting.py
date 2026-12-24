@@ -351,7 +351,7 @@ class SyntheticMediaReportingTests(unittest.TestCase):
             self.assertEqual(payload["summary"]["synthetic_media_scan_error_count"], 0)
             package = payload["report_generation_package"]
             self.assertEqual(package["synthetic_media_summary"]["summary_hash"], summary["summary_hash"])
-            self.assertIn("## Synthetic-Media Summary", package["markdown_document"])
+            self.assertIn("## 합성 미디어 요약", package["markdown_document"])
             self.assertIn(SYNTHETIC_MEDIA_SCORE_SEMANTICS, package["markdown_document"])
 
 

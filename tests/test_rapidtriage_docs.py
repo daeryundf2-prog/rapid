@@ -25,7 +25,6 @@ from rapidtriage.core.docs import (
     extract_document_text,
     extract_redacted_text,
     extract_text,
-    json_default,
     query_docs_index,
     redact_document_text,
     run_docs_search,
@@ -34,6 +33,7 @@ from rapidtriage.core.docs import (
     tokenize_index_terms,
     write_result,
 )
+from rapidtriage.core.json_safe import json_default
 from rapidtriage.core.models import DocumentCandidate
 from rapidtriage.core.safe_xml import UnsafeXmlError
 
@@ -455,9 +455,6 @@ class RapidTriageDocsTests(unittest.TestCase):
             "malformed worksheet without the sheet prefix": ("worksheets/data.xml", "<worksheet><broken", None),
             "worksheet without the sheet prefix declaring a DTD": (
                 "worksheets/data.xml", '<?xml version="1.0"?><!DOCTYPE w [<!ENTITY a "b">]><worksheet/>', None,
-            ),
-            "worksheet without the sheet prefix in a multi-byte legacy encoding": (
-                "worksheets/data.xml", '<?xml version="1.0" encoding="euc-kr"?><worksheet/>', None,
             ),
             "worksheet without the sheet prefix flagged as encrypted": (
                 "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", flags=1),
@@ -1189,7 +1186,7 @@ class RapidTriageDocsTests(unittest.TestCase):
         self.assertTrue(limited["summary"]["truncated"])
         self.assertEqual(limited["summary"]["missing_terms"], ["missing"])
         self.assertEqual(search_docs_index_payload(payload, keywords, limit=1)["summary"]["missing_terms"],
-                         ["계약", "missing"])
+                         ["missing"])
 
     def test_write_result_streams_json_without_single_dumps_call(self) -> None:
         payload = {

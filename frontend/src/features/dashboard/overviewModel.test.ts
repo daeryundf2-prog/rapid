@@ -247,6 +247,7 @@ describe("사건 숫자 (F6)", () => {
     include_in_report: 0,
     case_json: { bookmarks: 0, include_in_report: 0 },
     report_candidates: 0,
+    report_max_items: 5000,
   });
 
   it("counts verdict marks only; a case without verdicts counts 0 (no breakdown shown)", () => {

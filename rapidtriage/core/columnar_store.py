@@ -18,6 +18,7 @@ from .artifact_store import (
     read_jsonl_artifacts,
     validate_artifact_record,
 )
+from .atomic_files import atomic_output, atomic_write_text
 
 
 class ColumnarStoreUnavailable(RuntimeError):
@@ -209,8 +210,8 @@ def run_columnar_benchmark(
             "parquet": str(parquet_path) if parquet_path.exists() else "",
         },
     }
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    markdown_path.write_text(render_columnar_benchmark_markdown(payload), encoding="utf-8")
+    atomic_write_text(json_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    atomic_write_text(markdown_path, render_columnar_benchmark_markdown(payload))
     return payload
 
 
@@ -261,7 +262,7 @@ def convert_jsonl_to_parquet(
             ],
         },
     }
-    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(manifest_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return payload
 
 
@@ -461,8 +462,7 @@ def write_parquet_artifacts(
     record_count = 0
     rejected_count = 0
     row_group_count = 0
-    temporary = output_path.with_name(output_path.name + ".tmp")
-    try:
+    with atomic_output(output_path) as temporary:
         # WHY: the Parquet format fixes column types with the first row group; types inferred from its rows made an
         # all-empty offset column refuse the first later record that has a byte offset.
         with pq.ParquetWriter(temporary, schema) as writer:
@@ -481,10 +481,6 @@ def write_parquet_artifacts(
                 writer.write_table(pa.Table.from_pylist(rows, schema=schema))
                 record_count += len(rows)
                 row_group_count += 1
-        temporary.replace(output_path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
     manifest = {
         "command": "parquet-artifact-store",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),

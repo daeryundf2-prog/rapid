@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
+from rapidtriage.core.atomic_files import atomic_write_text
 from rapidtriage.validation.json_fields import int_field, list_field, object_field
 from rapidtriage.validation.known_answer_types import JsonObject, JsonValue
 
@@ -104,7 +105,7 @@ def write_summary(result: BundleResult, path: Path) -> None:
     for issue in list_field(result.document, "policy_issues"):
         if isinstance(issue, dict):
             lines.append(f"- {issue.get('severity')}: {issue.get('relative_path')} - {issue.get('message')}")
-    _ = path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(path, "\n".join(lines))
 
 
 def _artifact(path: Path, relative_path: str) -> JsonObject:

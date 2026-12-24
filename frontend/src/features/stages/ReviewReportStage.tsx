@@ -19,26 +19,24 @@ import { getCase, getProcessingSnapshot } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
-import { useCommandState } from "../../commands/registry";
+import { useCommandContext, useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, formatTimestamp } from "../../utils/time";
 import { linkFromSnapshot, snapshotQueryKey, useCaseLinks } from "../case/caseLink";
-import { EXPORT_ACTIONS, reportCapNotice, useExportHistory } from "../case/exports";
+import { EXPORT_ACTIONS, exportDisabledReason, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
-import { applyReviewAction } from "../grid/reviewActions";
 import { useReviewMap } from "../grid/reviewMap";
 import {
   hashCheck,
   NOT_IN_REPORT_FILTER,
-  reportChecklist,
   reviewerCounts,
   reviewerFilter,
-  useReviewBoardRows,
+  useReportSummary,
 } from "../review/boardModel";
 import { TAG_MANAGER_COMMAND } from "../review/commands";
 import { FILE_TIME_QUALIFIER } from "../review/ReviewBoardCells";
@@ -55,6 +53,7 @@ import {
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import "./stages.css";
+import { useIncludeRelevant } from "./useIncludeRelevant";
 
 const BOOKMARK_TAG = "북마크";
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
@@ -82,7 +81,6 @@ export function ReviewPanel() {
   const runId = route.runId;
   const counts = useReviewCounts(runId);
   const { map } = useReviewMap(runId);
-  const board = useReviewBoardRows(runId);
   // 특이사항 shortcuts (U-F4): the same `/tree` summary the 탐색 tree shows (shared query key).
   const tree = useQuery({
     queryKey: ["run-tree", runId],
@@ -107,9 +105,10 @@ export function ReviewPanel() {
       bookmarks: byTag.get(BOOKMARK_TAG) ?? 0,
     };
   }, [map]);
-  const rows = board.data;
-  const reviewers = useMemo(() => (rows ? reviewerCounts(rows) : []), [rows]);
-  const leftOut = useMemo(() => (rows ? reportChecklist(rows).relevantLeftOut.length : 0), [rows]);
+  // WHY: the 판정자 counts are the server's tally: the panel does not load every mark to count them.
+  const summary = useReportSummary(runId).data;
+  const reviewers = useMemo(() => reviewerCounts(summary?.reviewers ?? []), [summary]);
+  const leftOut = summary?.relevant_left_out ?? 0;
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const total = counts.data
     ? Object.values(counts.data.by_status ?? {}).reduce((sum, value) => sum + value, 0)
@@ -136,6 +135,12 @@ export function ReviewPanel() {
   return (
     <div className="stage-panel" data-testid="review-panel">
       <h2 id="review-status-title">판정</h2>
+      {counts.isError ? (
+        <ErrorState
+          message={`판정 건수를 확인하지 못했습니다. ${errorText(counts.error)}`}
+          onRetry={() => void counts.refetch()}
+        />
+      ) : null}
       <ul aria-labelledby="review-status-title">
         <li>
           {link(
@@ -333,8 +338,7 @@ function eventTimeText(row: GridRow, tz: string): string {
   return row.fields.timeKind === "file-mtime" ? `${text} (${FILE_TIME_QUALIFIER})` : text;
 }
 
-/** Preview rows shown at once; the export carries every included item. */
-const PREVIEW_LIMIT = 200;
+const CASE_REPORT = EXPORT_ACTIONS.find((action) => action.kind === "case-report");
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const linkedCase = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
@@ -395,8 +399,8 @@ export function ReportPage() {
   const { timezone } = useTimezone();
   const runId = route.runId;
   const records = useExportHistory((s) => s.records);
-  const counts = useReviewCounts(runId);
-  const board = useReviewBoardRows(runId);
+  // WHY: checklist, preview, cap notice and export readiness all read this one server SQLite answer.
+  const summary = useReportSummary(runId);
   const outputs = useQuery({
     queryKey: ["output-files", runId],
     queryFn: ({ signal }) => fetchOutputRows(runId as string, signal),
@@ -404,50 +408,37 @@ export function ReportPage() {
     retry: false,
     staleTime: 30_000,
   });
-  const report = useCommandState("export.case-report");
+  const { runIsActive } = useCommandContext();
   const openDialog = useCommandState("export.open");
   const [outputsOpen, setOutputsOpen] = useState(route.collection === "outputs" && Boolean(route.row));
-  const [including, setIncluding] = useState(false);
-  const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const checklistRef = useRef<HTMLElement>(null);
-  const check = useMemo(
-    () => (board.isSuccess ? reportChecklist(board.data) : null),
-    [board.isSuccess, board.data],
-  );
-  const reloadingBoard = board.isPending || (board.isError && board.isFetching);
+  const check = summary.data ?? null;
+  const reloading = summary.isPending || (summary.isError && summary.isFetching);
+  const include = useIncludeRelevant(runId, check?.relevant_left_out ?? 0, () => void summary.refetch());
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const mine = records.filter((record) => record.runId === runId);
-  const bookmarkIncluded = counts.data?.case_json.include_in_report ?? 0;
-  const capNotice = reportCapNotice(counts.data?.report_candidates ?? check?.included.length);
+  const capNotice = reportCapNotice(check?.included, check?.max_items);
+  const exportReason =
+    CASE_REPORT &&
+    exportDisabledReason(CASE_REPORT, {
+      runId,
+      runIsActive,
+      reportCandidates: check?.included,
+      reportMaxItems: check?.max_items,
+    });
   const outputCount = outputs.data?.rows.length;
 
-  const retryBoard = async () => {
+  const retrySummary = async () => {
     const section = checklistRef.current;
     section?.focus();
     announce("판정 목록을 다시 불러오는 중입니다.");
-    const result = await board.refetch();
+    const result = await summary.refetch();
     if (result.isSuccess && checklistRef.current === section) {
       announce("판정 목록을 다시 불러왔습니다.");
     }
   };
 
-  const includeRelevant = async () => {
-    if (including || !check?.relevantLeftOut.length) return;
-    setIncluding(true);
-    setMessage(null);
-    try {
-      const result = await applyReviewAction(runId, check.relevantLeftOut, "include-in-report");
-      const text = `관련 있음 ${n(result.applied)}건을 보고서에 포함했습니다.`;
-      setMessage({ text, tone: "info" });
-      announce(text);
-    } catch (error) {
-      const text = `보고서에 포함하지 못했습니다. ${error instanceof Error ? error.message : String(error)}`;
-      setMessage({ text, tone: "error" });
-      announce(text, { politeness: "assertive" });
-    } finally {
-      setIncluding(false);
-    }
-  };
+  const includeBusy = include.phase === "writing" || include.phase === "undoing";
 
   return (
     <section className="stage-page is-report" aria-labelledby="report-title" data-testid="report-page">
@@ -463,45 +454,44 @@ export function ReportPage() {
       >
         <h3 id="report-check-title">보고 전 점검</h3>
         <ReportEvidenceHashCheck runId={runId} />
-        {reloadingBoard ? (
+        {reloading ? (
           <p className="analysis-desc">판정 목록을 불러오는 중…</p>
         ) : !check ? (
           <ErrorState
-            message={`판정 목록을 불러오지 못했습니다. ${errorText(board.error)}`}
-            onRetry={() => void retryBoard()}
+            message={`판정 목록을 불러오지 못했습니다. ${errorText(summary.error)}`}
+            onRetry={() => void retrySummary()}
           />
         ) : (
           <ul className="report-checklist" data-testid="report-checklist">
-            <li data-state={check.included.length + bookmarkIncluded > 0 ? "ok" : "todo"}>
+            <li data-state={check.included > 0 ? "ok" : "todo"}>
               <span className="report-check-label">보고서 포함</span>
-              <strong className="report-check-count">{n(check.included.length)}건</strong>
-              {check.included.length === 0 ? (
+              <strong className="report-check-count">{n(check.included)}건</strong>
+              {check.included === 0 ? (
                 <span className="report-check-help">
                   아직 없습니다. 검토 보드에서 행의 ⋯ 메뉴(행 메뉴) › ‘보고서 포함 표시’로 넣습니다.
                 </span>
               ) : null}
-              {bookmarkIncluded > 0 ? (
+              {check.included_bookmarks > 0 ? (
                 <span className="report-check-help">
-                  case.json 북마크 {n(bookmarkIncluded)}건도 함께 나갑니다.
+                  그중 case.json 북마크 {n(check.included_bookmarks)}건
                 </span>
               ) : null}
             </li>
-            <li
-              data-state={check.relevantLeftOut.length > 0 ? "todo" : "ok"}
-              data-testid="report-check-left-out"
-            >
+            <li data-state={check.relevant_left_out > 0 ? "todo" : "ok"} data-testid="report-check-left-out">
               <span className="report-check-label">관련 있음 중 보고서 미포함</span>
-              <strong className="report-check-count">{n(check.relevantLeftOut.length)}건</strong>
-              {check.relevantLeftOut.length > 0 ? (
+              <strong className="report-check-count">{n(check.relevant_left_out)}건</strong>
+              {check.relevant_left_out > 0 ? (
                 <span className="report-check-actions">
                   <button
                     type="button"
                     className="button"
-                    disabled={including}
+                    disabled={include.phase !== "idle"}
+                    aria-expanded={include.phase === "confirm"}
+                    aria-controls="report-include-confirm"
                     data-testid="report-include-relevant"
-                    onClick={() => void includeRelevant()}
+                    onClick={include.ask}
                   >
-                    관련 있음 {n(check.relevantLeftOut.length)}건 보고서에 포함
+                    관련 있음 {n(check.relevant_left_out)}건 보고서에 포함
                   </button>
                   <a
                     className="report-check-link"
@@ -523,7 +513,7 @@ export function ReportPage() {
               {check.unnamed > 0 ? (
                 <>
                   <span className="report-check-help">
-                    {check.unnamedIncluded > 0 ? `보고서 포함 항목 중 ${n(check.unnamedIncluded)}건. ` : ""}
+                    {check.unnamed_included > 0 ? `보고서 포함 항목 중 ${n(check.unnamed_included)}건. ` : ""}
                     누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 판정자가 들어가지 않습니다).
                   </span>
                   <a
@@ -537,9 +527,66 @@ export function ReportPage() {
             </li>
           </ul>
         )}
-        {message ? (
-          <p className={`report-check-message${message.tone === "error" ? " is-error" : ""}`}>
-            {message.text}
+        {include.phase === "confirm" || include.phase === "writing" ? (
+          <fieldset
+            className="report-check-confirm"
+            id="report-include-confirm"
+            aria-busy={include.phase === "writing"}
+          >
+            <legend>일괄 포함 확인</legend>
+            <p>
+              관련 있음 <strong>{n(include.asked)}건</strong>을 보고서에 포함합니다. 판정·메모·태그는
+              그대로이고 보고서 포함만 바뀝니다. 끝난 뒤 이 자리에서 한 번에 되돌릴 수 있습니다.
+            </p>
+            {include.phase === "writing" ? (
+              <p className="report-check-progress">
+                <progress aria-label={`관련 있음 ${n(include.asked)}건 보고서에 포함하는 중`} />
+                포함하는 중… ({n(include.asked)}건)
+              </p>
+            ) : (
+              <span className="report-check-actions">
+                <button
+                  type="button"
+                  className="button primary"
+                  data-testid="report-include-relevant-confirm"
+                  onClick={() => void include.confirm()}
+                >
+                  {n(include.asked)}건 포함
+                </button>
+                <button type="button" className="button" onClick={include.cancel}>
+                  취소
+                </button>
+              </span>
+            )}
+          </fieldset>
+        ) : null}
+        {include.message || include.undo ? (
+          <p className={`report-check-message${include.message?.tone === "error" ? " is-error" : ""}`}>
+            {include.message?.text}
+            {include.undo ? (
+              <button
+                type="button"
+                className="button"
+                disabled={includeBusy}
+                data-testid="report-include-relevant-undo"
+                onClick={() => void include.undoLast()}
+              >
+                {include.undo.earlier ? "마지막으로" : "방금"} 포함한 {n(include.undo.count)}건 되돌리기
+              </button>
+            ) : null}
+          </p>
+        ) : null}
+        {include.lastUnknown ? (
+          <p className="report-check-message is-error" data-testid="report-include-relevant-last-error">
+            마지막 일괄 포함 기록을 확인하지 못해, 되돌릴 수 있는 일괄 포함이 있어도 여기에 보이지 않습니다.
+            <button
+              type="button"
+              className="button"
+              disabled={include.lastChecking}
+              onClick={include.recheckLast}
+            >
+              다시 확인
+            </button>
           </p>
         ) : null}
       </section>
@@ -550,12 +597,12 @@ export function ReportPage() {
         tabIndex={-1}
         aria-labelledby="report-preview-title"
       >
-        <h3 id="report-preview-title">보고서에 들어갈 항목 {check ? `${n(check.included.length)}건` : ""}</h3>
+        <h3 id="report-preview-title">보고서에 들어갈 항목 {check ? `${n(check.included)}건` : ""}</h3>
         {!check ? (
           <p className="analysis-desc">
-            {reloadingBoard ? "판정 목록을 불러오는 중…" : "판정 목록을 다시 불러오면 미리보기를 표시합니다."}
+            {reloading ? "판정 목록을 불러오는 중…" : "판정 목록을 다시 불러오면 미리보기를 표시합니다."}
           </p>
-        ) : check.included.length === 0 ? (
+        ) : check.included === 0 ? (
           <p className="analysis-desc">보고서에 포함한 항목이 없습니다.</p>
         ) : (
           <>
@@ -570,7 +617,7 @@ export function ReportPage() {
                 </tr>
               </thead>
               <tbody>
-                {check.included.slice(0, PREVIEW_LIMIT).map((row) => (
+                {check.preview.map((row) => (
                   <tr key={row.rowKey}>
                     <td data-label="판정">
                       {/* The stored verdict, as the report's 검토 상태 says it (every row here is 보고서 포함). */}
@@ -588,12 +635,10 @@ export function ReportPage() {
                 ))}
               </tbody>
             </table>
-            {check.included.length > PREVIEW_LIMIT ? (
+            {check.included > check.preview.length ? (
               <p className="analysis-desc">
-                처음 {n(PREVIEW_LIMIT)}건만 보입니다.{" "}
-                {capNotice
-                  ? `${capNotice}.`
-                  : `내보낸 파일에는 ${n(check.included.length)}건이 모두 들어갑니다.`}
+                처음 {n(check.preview.length)}건만 보입니다.{" "}
+                {capNotice ? `${capNotice}.` : `내보낸 파일에는 ${n(check.included)}건이 모두 들어갑니다.`}
               </p>
             ) : null}
           </>
@@ -610,13 +655,13 @@ export function ReportPage() {
         <div className="report-export-primary">
           <ReasonButton
             className="button primary roomy"
-            reason={report.disabledReason}
+            reason={exportReason}
             data-testid="report-export-primary"
             onClick={() => void openDialog.run()}
           >
             보고서 내보내기…
           </ReasonButton>
-          <p className="report-export-audience">{EXPORT_ACTIONS[0]?.audience}</p>
+          <p className="report-export-audience">{CASE_REPORT?.audience}</p>
         </div>
         <h4 className="report-export-more">다른 형식</h4>
         <ul className="report-export-list">

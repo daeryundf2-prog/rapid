@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_output, atomic_write_text
 from .audit import keep_previous_version
 from .case import load_case_payload
 from .case_report import (
@@ -131,7 +132,7 @@ def build_submission_bundle(
     )
     report_markdown = escape_lone_surrogates(report_markdown)[0]
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    atomic_write_text(reviewer_path, render_reviewer_html(manifest, selected, report_markdown))
     audit = {
         "command": "bundle",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -236,7 +237,10 @@ def build_submission_bundle(
         },
     }
     write_result(preliminary_manifest, bundle_manifest_path)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with (
+        atomic_output(zip_path) as temporary,
+        zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
         for path in (
             manifest_path,
             selected_path,

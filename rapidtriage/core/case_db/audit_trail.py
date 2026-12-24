@@ -29,6 +29,7 @@ from .constants import (
     VALIDATION_WARNING_UX_GAP_ID,
 )
 from .helpers import (
+    citation_source_reference_has_hash,
     optional_float,
     parse_json_object,
     stable_payload_sha256,
@@ -1281,7 +1282,7 @@ def build_report_item_validation_assessment(
     parser_confidence = source_reference.get("parser_confidence") or metadata.get("parser_confidence")
     reportability = str(source_reference.get("reportability") or metadata.get("reportability") or "")
     coverage_status = str(source_reference.get("coverage_status") or metadata.get("coverage_status") or "")
-    if not source_reference.get("source_hashes") and not source_reference.get("record_hashes"):
+    if not citation_source_reference_has_hash(source_reference):
         warnings.append("source-hash-not-present-in-record")
     if not parser_confidence:
         warnings.append("parser-confidence-not-present")

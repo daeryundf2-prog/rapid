@@ -313,6 +313,23 @@ describe("처리 stage (Q-IA-3)", () => {
 });
 
 describe("검토 / 보고 stages (Q-IA-5)", () => {
+  /** WHY: `GET /report-summary` schema: the server's tallies, cap and preview rows (zero unless overridden). */
+  const reportSummary = (over: Record<string, unknown> = {}) =>
+    jsonResponse({
+      run_id: RUN,
+      case_id: "c",
+      exists: true,
+      included: 0,
+      included_bookmarks: 0,
+      relevant_left_out: 0,
+      unnamed: 0,
+      unnamed_included: 0,
+      reviewers: [],
+      max_items: 5000,
+      preview: { marks: [], bookmarks: [] },
+      ...over,
+    });
+
   it("the review panel lists statuses with counts, bookmarks and tags as board filters", async () => {
     setRoute(`#/case/${RUN}/review/board/relevant`);
     installFetch({
@@ -327,6 +344,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           case_json: { bookmarks: 4, include_in_report: 0 },
           report_candidates: 1,
         }),
+      // WHY: the 판정자 counts are the server's tally of who set a verdict ("" = nobody named).
+      "/report-summary": () =>
+        reportSummary({ relevant_left_out: 1, reviewers: [{ reviewer: "", count: 1 }] }),
       "/case": () => jsonResponse({ exists: false, case: null }),
       "/review-map": () =>
         jsonResponse({
@@ -412,63 +432,76 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
         },
       ],
     });
-    installFetch({
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: { relevant: 2 },
-          include_in_report: 1,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: 1,
+    const calls = installFetch({
+      "/report-summary": () =>
+        reportSummary({
+          included: 1,
+          relevant_left_out: 1,
+          unnamed: 1,
+          preview: {
+            marks: [
+              {
+                target_type: "event",
+                target_id: "1",
+                status: "relevant",
+                tags: [],
+                note: "송금 직전",
+                include_in_report: true,
+                // 김검사 set the verdict; 박검사 wrote last (the note / report flag).
+                reviewer: "박검사",
+                status_by: "김검사",
+                status_at: "2026-11-27T03:20:00+00:00",
+                updated_at: "2026-11-27T03:28:46+00:00",
+                title: "Artifact event: browser-history https://bank.example.test/account",
+                path: "C:/Users/a/History",
+                timestamp: "2026-10-18T08:02:48Z",
+                collection: "timeline",
+                kind: "",
+                locator: "/events/1",
+              },
+            ],
+            bookmarks: [],
+          },
         }),
       "/case": () => jsonResponse({ exists: false, case: null }),
-      "/review-map": () =>
-        jsonResponse({
-          marks: [
-            {
-              target_type: "event",
-              target_id: "1",
-              status: "relevant",
-              tags: [],
-              note: "송금 직전",
-              include_in_report: true,
-              // 김검사 set the verdict; 박검사 wrote last (the note / report flag).
-              reviewer: "박검사",
-              status_by: "김검사",
-              status_at: "2026-11-27T03:20:00+00:00",
-              updated_at: "2026-11-27T03:28:46+00:00",
-              title: "Artifact event: browser-history https://bank.example.test/account",
-              path: "C:/Users/a/History",
-              timestamp: "2026-10-18T08:02:48Z",
-              collection: "timeline",
-              kind: "",
-              locator: "/events/1",
-            },
-            {
-              target_type: "event",
-              target_id: "2",
-              status: "relevant",
-              tags: [],
-              note: "",
-              include_in_report: false,
-              reviewer: "web-ui",
-              status_by: "web-ui",
-              status_at: "2026-11-27T03:28:47+00:00",
-              updated_at: "2026-11-27T03:28:47+00:00",
-              collection: "timeline",
-              kind: "",
-              locator: "/events/2",
-            },
-          ],
-        }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0, action_id: "a".repeat(32) }),
+      "/report-include-relevant": () =>
+        jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0, action_id: "a".repeat(32) }),
       "/output-files": () => jsonResponse({ files: [{ name: "a" }, { name: "b" }] }),
     });
     renderWithClient(<ReportPage />);
     const checklist = await screen.findByTestId("report-checklist");
     await waitFor(() => expect(checklist.textContent).toContain("보고서 포함1건"));
     expect(screen.getByTestId("report-check-left-out").textContent).toContain("1건");
-    // X4: inclusion only by an explicit action that names the count.
-    expect(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" })).toBeTruthy();
     expect(checklist.textContent).toContain("판정자 이름 없는 판정1건");
+    // WHY: the page reads the server's verdict tallies; it does not load the whole review list to show them.
+    expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
+    // WHY: X4: a verdict is included only by an explicit action that names the count; the server writes it.
+    fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
+    // WHY: a bulk write is confirmed with its count first; asking writes no verdict or report flag.
+    const confirm = within(screen.getByRole("group", { name: "일괄 포함 확인" }));
+    expect(confirm.getByText(/보고서 포함만 바뀝니다/)).toBeTruthy();
+    expect(
+      calls.some((call) => call.url.includes("/report-include-relevant") && call.method === "POST"),
+    ).toBe(false);
+    fireEvent.click(confirm.getByRole("button", { name: "1건 포함" }));
+    await screen.findByText("관련 있음 1건을 보고서에 포함했습니다.");
+    const include = calls.filter(
+      (call) => call.url.includes("/report-include-relevant") && call.method === "POST",
+    );
+    expect(include.map((call) => call.body)).toEqual([{ expected_count: 1, reviewer: "web-ui" }]);
+    // WHY: one request with the verdict count: no review list is read and no mark list is sent.
+    expect(calls.some((call) => call.url.includes("/review-map") || call.url.includes("/review-batch"))).toBe(
+      false,
+    );
+    // WHY: the write it just did is taken back in one click, by the id the server gave it; verdicts stay.
+    fireEvent.click(screen.getByRole("button", { name: "방금 포함한 1건 되돌리기" }));
+    await screen.findByText("방금 포함한 1건을 보고서에서 다시 뺐습니다.");
+    expect(
+      calls.filter((call) => call.url.endsWith("/report-include-relevant/undo")).map((c) => c.body),
+    ).toEqual([{ action_id: "a".repeat(32), reviewer: "web-ui" }]);
+    expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull();
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(preview.textContent).toContain("browser-history https://bank.example.test/account");
     expect(preview.textContent).not.toContain("Artifact event:");
@@ -507,18 +540,10 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     });
     installFetch({
       "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [{ hash_status: "mismatched" }] } }),
-      "/review-map": () => {
+      "/report-summary": () => {
         attempts += 1;
         return attempts < 3 ? jsonResponse({ detail: `판정 조회 오류 ${attempts}` }, 503) : recovery;
       },
-      "/case": () => jsonResponse({ exists: false }),
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: {},
-          include_in_report: 0,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: 0,
-        }),
       "/output-files": () => jsonResponse({ files: [] }),
     });
     renderWithClient(
@@ -541,37 +566,279 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
 
     fireEvent.click(check.getByRole("button", { name: "다시 불러오기" }));
     await screen.findByText("판정 목록을 다시 불러오는 중입니다.");
-    await act(async () => finishRecovery?.(jsonResponse({ marks: [] })));
+    await act(async () => finishRecovery?.(reportSummary()));
     await preview.findByText("보고서에 포함한 항목이 없습니다.");
     await screen.findByText("판정 목록을 다시 불러왔습니다.");
     expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
   });
 
-  it("the report page never says 'all' when the included items exceed the export cap", async () => {
+  it("shows the server's bookmark share of the total and previews only included bookmarks", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    installFetch({
+      "/report-summary": () =>
+        reportSummary({
+          included: 1,
+          included_bookmarks: 1,
+          preview: {
+            marks: [],
+            bookmarks: [
+              { bookmark_id: "included", summary: "보고용 합성 북마크", review: { include_in_report: true } },
+            ],
+          },
+        }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    const included = (await screen.findByText("보고서 포함", { exact: true })).closest("li");
+    expect(included?.textContent).toContain("보고서 포함1건");
+    expect(included?.textContent).toContain("그중 case.json 북마크 1건");
+    const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
+    expect(within(preview).getByText("보고용 합성 북마크")).toBeTruthy();
+    expect(within(preview).getAllByRole("row")).toHaveLength(2);
+  });
+
+  it("a left-out count that changed before the click writes nothing, says so and reloads the count", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let summaries = 0;
+    const calls = installFetch({
+      "/report-summary": () => {
+        summaries += 1;
+        return reportSummary({ included: 0, relevant_left_out: summaries === 1 ? 2 : 3 });
+      },
+      "/report-include-relevant": () =>
+        jsonResponse(
+          {
+            detail: {
+              code: "relevant-count-changed",
+              message: "관련 있음 중 보고서 미포함이 2건에서 3건으로 바뀌어 아무것도 바꾸지 않았습니다.",
+              expected: 2,
+              current: 3,
+            },
+          },
+          409,
+        ),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
+    expect(
+      (await screen.findAllByText(/2건에서 3건으로 바뀌어 아무것도 바꾸지 않았습니다/)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      calls
+        .filter((call) => call.url.includes("/report-include-relevant") && call.method === "POST")
+        .map((c) => c.body),
+    ).toEqual([{ expected_count: 2, reviewer: "web-ui" }]);
+    // WHY: the button then names the verdict count the server holds, so the next click is a fresh decision.
+    expect(await screen.findByRole("button", { name: "관련 있음 3건 보고서에 포함" })).toBeTruthy();
+  });
+
+  it("a 500 bulk-write-committed is a saved include: the tallies reload and its undo is offered", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let committed = false;
+    let summaries = 0;
+    const calls = installFetch({
+      "/report-summary": () => {
+        summaries += 1;
+        return reportSummary(
+          committed ? { included: 2, relevant_left_out: 0 } : { included: 0, relevant_left_out: 2 },
+        );
+      },
+      "/report-include-relevant/last": () =>
+        jsonResponse({
+          action: committed
+            ? {
+                action_id: "e".repeat(32),
+                count: 2,
+                marks: 2,
+                bookmarks: 0,
+                created_at: "2026-12-22T00:00:00Z",
+              }
+            : null,
+        }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse({ updated_count: 2, marks: 2, bookmarks: 0, action_id: "e".repeat(32) }),
+      "/report-include-relevant": () => {
+        committed = true;
+        return jsonResponse(
+          {
+            detail: {
+              code: "bulk-write-committed",
+              message:
+                "저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요. (오류 기록 crash-20261222T000000Z-0a1b2c3d)",
+              action_id: "e".repeat(32),
+            },
+          },
+          500,
+        );
+      },
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
+    // WHY: the case DB committed the verdict include; telling the examiner it failed (with no undo) invited a second write.
+    const saved = await screen.findAllByText(
+      "관련 있음 2건을 보고서에 포함했습니다. 마무리 중 오류가 나 집계와 되돌리기를 다시 읽었습니다. (오류 기록 crash-20261222T000000Z-0a1b2c3d)",
+    );
+    expect(saved.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/포함하지 못했습니다/)).toBeNull();
+    expect(document.querySelector(".report-check-message.is-error")).toBeNull();
+    await waitFor(() => expect(summaries).toBeGreaterThan(1));
+    fireEvent.click(await screen.findByRole("button", { name: "방금 포함한 2건 되돌리기" }));
+    await screen.findAllByText("방금 포함한 2건을 보고서에서 다시 뺐습니다.");
+    expect(
+      calls.filter((call) => call.url.endsWith("/report-include-relevant/undo")).map((c) => c.body),
+    ).toEqual([{ action_id: "e".repeat(32), reviewer: "web-ui" }]);
+  });
+
+  it("a cancelled confirmation writes nothing; a refused undo says why and offers no second try", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    const calls = installFetch({
+      "/report-summary": () => reportSummary({ included: 0, relevant_left_out: 2 }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse(
+          {
+            detail: {
+              code: "bulk-action-changed",
+              message: "일괄 포함한 항목 중 1건이 그 뒤 다시 바뀌어 아무것도 되돌리지 않았습니다.",
+              changed: 1,
+            },
+          },
+          409,
+        ),
+      "/report-include-relevant": () =>
+        jsonResponse({ updated_count: 2, marks: 2, bookmarks: 0, action_id: "b".repeat(32) }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("group", { name: "일괄 포함 확인" })).toBeNull();
+    expect(
+      calls.some((call) => call.url.includes("/report-include-relevant") && call.method === "POST"),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
+    fireEvent.click(await screen.findByRole("button", { name: "방금 포함한 2건 되돌리기" }));
+    expect(
+      (await screen.findAllByText(/1건이 그 뒤 다시 바뀌어 아무것도 되돌리지 않았습니다/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull();
+  });
+
+  it("after a reload the server's last bulk include is still offered for undo, by its id", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let undone = false;
+    const calls = installFetch({
+      "/report-summary": () => reportSummary({ included: 3, relevant_left_out: 0 }),
+      "/report-include-relevant/last": () =>
+        jsonResponse({
+          action: undone
+            ? null
+            : {
+                action_id: "c".repeat(32),
+                count: 3,
+                marks: 2,
+                bookmarks: 1,
+                created_at: "2026-12-20T00:00:00Z",
+              },
+        }),
+      "/report-include-relevant/undo": () => {
+        undone = true;
+        return jsonResponse({ updated_count: 3, marks: 2, bookmarks: 1, action_id: "c".repeat(32) });
+      },
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    // WHY: no write happened on this page; the undo comes from the server's record of the last verdict write.
+    fireEvent.click(await screen.findByRole("button", { name: "마지막으로 포함한 3건 되돌리기" }));
+    expect(
+      (await screen.findAllByText("마지막으로 포함한 3건을 보고서에서 다시 뺐습니다.")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      calls.filter((call) => call.url.endsWith("/report-include-relevant/undo")).map((c) => c.body),
+    ).toEqual([{ action_id: "c".repeat(32), reviewer: "web-ui" }]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull());
+  });
+
+  it("a failed read of the last bulk include is said on the page and can be asked again", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let available = false;
+    const calls = installFetch({
+      "/report-summary": () => reportSummary({ included: 3, relevant_left_out: 0 }),
+      "/report-include-relevant/last": () =>
+        available
+          ? jsonResponse({
+              action: {
+                action_id: "d".repeat(32),
+                count: 3,
+                marks: 3,
+                bookmarks: 0,
+                created_at: "2026-12-20T00:00:00Z",
+              },
+            })
+          : jsonResponse(
+              { detail: "판정 목록을 읽지 못했습니다. (오류 기록 crash-20261220T000000Z-0a1b2c3d)" },
+              503,
+            ),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    // WHY: without the notice the page silently showed no undo, as if no bulk verdict change were there to take back.
+    const notice = await screen.findByTestId("report-include-relevant-last-error");
+    expect(notice.textContent).toContain("마지막 일괄 포함 기록을 확인하지 못해");
+    available = true;
+    fireEvent.click(within(notice).getByRole("button", { name: "다시 확인" }));
+    expect(await screen.findByRole("button", { name: "마지막으로 포함한 3건 되돌리기" })).toBeTruthy();
+    expect(screen.queryByTestId("report-include-relevant-last-error")).toBeNull();
+    expect(calls.filter((call) => call.url.includes("/report-include-relevant/last")).length).toBe(2);
+  });
+
+  it("the report page never says 'all' when the included items exceed the server's export cap", async () => {
     setRoute(`#/case/${RUN}/report`);
     const included = 5003;
     installFetch({
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: { relevant: included },
-          include_in_report: included,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: included,
-        }),
-      "/case": () => jsonResponse({ exists: false, case: null }),
-      "/review-map": () =>
-        jsonResponse({
-          marks: Array.from({ length: included }, (_, index) => ({
-            target_type: "event",
-            target_id: String(index),
-            status: "relevant",
-            tags: [],
-            note: "",
-            include_in_report: true,
-            collection: "timeline",
-            kind: "",
-            locator: `/events/${index}`,
-          })),
+      "/report-summary": () =>
+        reportSummary({
+          included,
+          relevant_left_out: 0,
+          preview: {
+            marks: Array.from({ length: 200 }, (_, index) => ({
+              target_type: "event",
+              target_id: String(index),
+              status: "relevant",
+              tags: [],
+              note: "",
+              include_in_report: true,
+              collection: "timeline",
+              kind: "",
+              locator: `/events/${index}`,
+            })),
+            bookmarks: [],
+          },
         }),
       "/output-files": () => jsonResponse({ files: [] }),
     });
@@ -582,6 +849,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(section.textContent).not.toContain("모두");
     expect(section.textContent).toContain("한 번에 5,000건까지");
     expect(section.textContent).toContain("3건의 보고서 포함을 해제");
+    // WHY: the primary export refuses with the same response schema's count and cap, not a separate query's.
+    const exportSection = screen.getByRole("region", { name: "내보내기" });
+    expect(within(exportSection).getByTestId("disabled-reason").textContent).toContain("5,003건");
   });
 });
 

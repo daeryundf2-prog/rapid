@@ -4,6 +4,7 @@ import datetime as dt
 from collections.abc import Mapping
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .docs import write_result
 from .validation import (
     ValidationError,
@@ -61,7 +62,7 @@ def run_known_answer_qc(
         "outputs": {"json": str(json_path), "markdown": str(markdown_path)},
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_known_answer_qc_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_known_answer_qc_markdown(payload))
     return payload
 
 

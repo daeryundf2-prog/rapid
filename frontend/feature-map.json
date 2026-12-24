@@ -2168,6 +2168,18 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
+    "PageErrorNote.button.다시 불러오기": {
+      "label": "다시 불러오기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 불러오기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ViewState.tsx#PageErrorNote"
+    },
     "PaletteDialog.combobox.명령 또는 검색어": {
       "label": "명령 또는 검색어",
       "kind": "action",
@@ -2407,6 +2419,30 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportEvidenceHashCheck"
+    },
+    "ReportPage.button.다시 확인": {
+      "label": "다시 확인",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 확인"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "ReportPage.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
     },
     "ReportPage.link.검토 보드에서 보기": {
       "label": "검토 보드에서 보기",
@@ -7072,6 +7108,17 @@
       ],
       "context": "features/dashboard/cards.tsx#ExportsCard"
     },
+    "extensions-input.textbox.so-ext": {
+      "label": "so-ext",
+      "kind": "action",
+      "selector": {
+        "testId": "extensions-input.textbox.so-ext"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/SearchOptionsPopover.tsx#ExtensionsInput"
+    },
     "family-overview.button.dash-family-busiest": {
       "label": "dash-family-busiest",
       "kind": "action",
@@ -9217,6 +9264,17 @@
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#Overview"
     },
+    "paged-rows-note.button.button": {
+      "label": "button",
+      "kind": "action",
+      "selector": {
+        "testId": "paged-rows-note.button.button"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/pagedRows.tsx#PagedRowsNote"
+    },
     "palette-button": {
       "label": "명령 팔레트",
       "kind": "action",
@@ -10106,6 +10164,39 @@
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,
       "api": ["POST /api/case-db/review-batch"],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-confirm": {
+      "label": "report-include-relevant-confirm",
+      "kind": "action",
+      "selector": {
+        "testId": "report-include-relevant-confirm"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-last-error": {
+      "label": "report-include-relevant-last-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-include-relevant-last-error"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-undo": {
+      "label": "report-include-relevant-undo",
+      "kind": "action",
+      "selector": {
+        "testId": "report-include-relevant-undo"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
     },
     "report-page": {
@@ -11327,17 +11418,6 @@
       "kind": "action",
       "selector": {
         "testId": "search-options-popover.spinbutton.so-prox"
-      },
-      "route": "/v2/#/case/{runId}/explore/search",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
-    },
-    "search-options-popover.textbox.so-ext": {
-      "label": "so-ext",
-      "kind": "action",
-      "selector": {
-        "testId": "search-options-popover.textbox.so-ext"
       },
       "route": "/v2/#/case/{runId}/explore/search",
       "shortcut": null,

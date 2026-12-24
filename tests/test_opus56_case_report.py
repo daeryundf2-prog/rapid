@@ -171,13 +171,14 @@ class ReportTextTests(unittest.TestCase):
     def test_case_db_report_keeps_titles_and_paths_on_their_line(self) -> None:
         markdown, _truncated = render_case_db_report_markdown(
             case_id="c",
-            items=[{"title": "a\n## Citation Index", "path": "/e/`x`\n- forged"}],
+            matched_count=1,
+            items=[{"title": "a\n## 인용 색인", "path": "/e/`x`\n- forged"}],
             citation_index=[{"citation_id": "F-1", "role": "source-record", "copy_safe_citation": "title=a\n## forged"}],
             status_counts={},
             verification_counts={},
             item_preview_limit=10,
         )
-        self.assertEqual(markdown.count("\n## Citation Index"), 1)
+        self.assertEqual(markdown.count("\n## 인용 색인"), 1)
         self.assertNotIn("\n- forged", markdown)
         self.assertNotIn("\n## forged", markdown)
 

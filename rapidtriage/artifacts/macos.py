@@ -8,8 +8,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..core.collector_errors import classify_collector_error
+from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal
+from ._shared import file_hashes, hashed_source_or_refusal, unreadable_source_record
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -99,14 +101,19 @@ class MacOsSystemArtifactsProvider:
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
+        # WHY: these sources sit at fixed paths, not on the link-safe evidence walk, so each read is
+        # checked against the root the same way: a link out of it is the analyst's own machine.
+        guard = RootLinkGuard(root)
         for user_root in iter_macos_user_homes(root):
             yield user_profile_record(user_root)
-            yield from collect_macos_browsers(user_root)
-            yield from collect_quarantine_events(user_root)
-            yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
-            yield from collect_launch_agents(user_root)
-        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")
-        yield from collect_system_launch_agents(root)
+            yield from collect_macos_browsers(user_root, guard=guard)
+            yield from collect_quarantine_events(user_root, guard=guard)
+            yield from collect_tcc_permissions(
+                user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user", guard=guard
+            )
+            yield from collect_launch_agents(user_root, guard=guard)
+        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system", guard=guard)
+        yield from collect_system_launch_agents(root, guard=guard)
         yield from collect_macos_native_inventory(root)
         yield from collect_ai_service_export_artifacts(
             root,
@@ -122,10 +129,12 @@ def looks_like_macos_evidence(root: Path) -> bool:
 
 
 def iter_macos_user_homes(root: Path) -> Iterable[Path]:
+    """Home folders under ``root``; a home linked out of ``root`` is not part of the evidence."""
+    guard = RootLinkGuard(root)
     users_dir = root / "Users"
     if users_dir.is_dir():
         for candidate in sorted(users_dir.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
+            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS and guard.allows(candidate):
                 yield candidate
         return
     if (root / "Library").is_dir():
@@ -152,16 +161,16 @@ def user_profile_record(user_root: Path) -> ArtifactRecord:
     )
 
 
-def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_macos_browsers(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
         browser_root = user_root.joinpath(*relative_parts)
         if not browser_root.is_dir():
             continue
         for profile_dir in sorted(browser_root.iterdir(), key=lambda item: item.name.lower()):
-            if not profile_dir.is_dir():
+            if not profile_dir.is_dir() or not guard.allows(profile_dir):
                 continue
             history_path = profile_dir / "History"
-            if not history_path.is_file():
+            if not history_path.is_file() or not guard.allows(history_path):
                 yield from build_browser_storage_only_artifacts(
                     provider=MacOsSystemArtifactsProvider.name,
                     user=user_root.name,
@@ -181,18 +190,49 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
     if firefox_root.is_dir():
         for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
             places_path = profile_dir / "places.sqlite"
-            if not places_path.is_file():
+            if not places_path.is_file() or not guard.allows(places_path):
                 continue
             history_rows = extract_firefox_history(places_path)
             if history_rows:
                 yield from browser_records(user_root, "firefox", profile_dir.name, places_path, history_rows, [])
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
-    if safari_path.is_file():
-        history_rows = extract_safari_history(safari_path)
-        download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
+    if safari_path.is_file() and guard.allows(safari_path):
+        try:
+            history_rows = extract_safari_history(safari_path)
+        except (sqlite3.DatabaseError, OSError) as exc:
+            yield sqlite_parse_error_record(safari_path, exc, parser="macos-safari-history")
+            history_rows = []
+        quarantine_path = user_root.joinpath(*QUARANTINE_DB)
+        download_rows = (
+            extract_safari_download_rows_from_quarantine(quarantine_path) if guard.allows(quarantine_path) else []
+        )
         if history_rows or download_rows:
             yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
+
+
+def sqlite_parse_error_record(path: Path, exc: sqlite3.DatabaseError | OSError, *, parser: str) -> ArtifactRecord:
+    """Refusal row for a SQLite store that could not be opened or queried; a store with no rows yields none."""
+    if isinstance(exc, OSError):
+        record = unreadable_source_record(MacOsSystemArtifactsProvider.name, path, exc)
+    else:
+        name = str(path.absolute())
+        record = ArtifactRecord(
+            provider=MacOsSystemArtifactsProvider.name,
+            artifact_type="collection-error",
+            path=name,
+            supported=True,
+            details={
+                "source_path": name,
+                "parser_error": True,
+                "reason": classify_collector_error(exc),
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:500],
+                "collection_status": "unreadable-partial",
+            },
+        )
+    record.details.update({"parser": parser, "parser_version": PARSER_VERSION})
+    return record
 
 
 def browser_records(
@@ -221,51 +261,54 @@ def browser_records(
 
 
 def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(history_db) as connection:
-            if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
-                return []
-            title = "NULL"
-            if "title" in table_columns(connection, "history_items"):
-                title = "i.title"
-            elif "title" in table_columns(connection, "history_visits"):
-                title = "v.title"
-            rows = []
-            for row in connection.execute(
-                f"""
-                SELECT url, title, visit_count, last_visit_time FROM (
-                    SELECT i.url, {title} AS title, v.visit_time AS last_visit_time,
-                           COUNT(v.id) OVER (PARTITION BY i.id) AS visit_count,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY i.id ORDER BY v.visit_time DESC, v.id DESC
-                           ) AS visit_rank
-                    FROM history_items AS i
-                    LEFT JOIN history_visits AS v ON v.history_item = i.id
-                    WHERE i.url IS NOT NULL AND i.url != ''
-                )
-                WHERE visit_rank = 1
-                ORDER BY last_visit_time DESC, url ASC
-                """
-            ):
-                rows.append(
-                    {
-                        "url": row["url"],
-                        "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
-                        "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """Safari visits; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(history_db) as connection:
+        if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
+            return []
+        title = "NULL"
+        if "title" in table_columns(connection, "history_items"):
+            title = "i.title"
+        elif "title" in table_columns(connection, "history_visits"):
+            title = "v.title"
+        rows = []
+        for row in connection.execute(
+            f"""
+            SELECT url, title, visit_count, last_visit_time FROM (
+                SELECT i.url, {title} AS title, v.visit_time AS last_visit_time,
+                       COUNT(v.id) OVER (PARTITION BY i.id) AS visit_count,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY i.id ORDER BY v.visit_time DESC, v.id DESC
+                       ) AS visit_rank
+                FROM history_items AS i
+                LEFT JOIN history_visits AS v ON v.history_item = i.id
+                WHERE i.url IS NOT NULL AND i.url != ''
+            )
+            WHERE visit_rank = 1
+            ORDER BY last_visit_time DESC, url ASC
+            """
+        ):
+            rows.append(
+                {
+                    "url": row["url"],
+                    "title": row["title"] or "",
+                    "visit_count": int(row["visit_count"] or 0),
+                    "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
+                }
+            )
+        return rows
 
 
 def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
     source_hashes = file_hashes(path)
+    try:
+        quarantine_rows = extract_quarantine_rows(path)
+    except (sqlite3.DatabaseError, OSError):
+        # WHY: collect_quarantine_events reads this same SQLite file under the same guard and emits its parse-error row.
+        return []
     rows: list[dict[str, object]] = []
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    for index, row in enumerate(quarantine_rows):
         agent_name = str(row.get("agent_name") or "")
         data_url = str(row.get("data_url") or "")
         origin_url = str(row.get("origin_url") or "")
@@ -307,12 +350,17 @@ def is_safari_quarantine_download(*, agent_name: str, data_url: str, origin_url:
     return bool(data_url.startswith(("http://", "https://")) or origin_url.startswith(("http://", "https://")))
 
 
-def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     path = user_root.joinpath(*QUARANTINE_DB)
-    if not path.is_file():
+    if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    try:
+        quarantine_rows = extract_quarantine_rows(path)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        yield sqlite_parse_error_record(path, exc, parser="macos-quarantine-events")
+        return
+    for index, row in enumerate(quarantine_rows):
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-quarantine-event",
@@ -333,44 +381,47 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(path) as connection:
-            if not sqlite_table_exists(connection, "LSQuarantineEvent"):
-                return []
-            rows = []
-            for row in connection.execute(
-                """
-                SELECT
-                    rowid AS source_row_id,
-                    LSQuarantineTimeStamp AS timestamp,
-                    LSQuarantineAgentName AS agent_name,
-                    LSQuarantineDataURLString AS data_url,
-                    LSQuarantineOriginURLString AS origin_url,
-                    LSQuarantineSenderName AS sender_name
-                FROM LSQuarantineEvent
-                ORDER BY LSQuarantineTimeStamp DESC
-                """
-            ):
-                rows.append(
-                    {
-                        "source_row_id": row["source_row_id"],
-                        "timestamp": isoformat_from_macos_absolute(row["timestamp"]),
-                        "agent_name": row["agent_name"] or "",
-                        "data_url": row["data_url"] or "",
-                        "origin_url": row["origin_url"] or "",
-                        "sender_name": row["sender_name"] or "",
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """LaunchServices quarantine events; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(path) as connection:
+        if not sqlite_table_exists(connection, "LSQuarantineEvent"):
+            return []
+        rows = []
+        for row in connection.execute(
+            """
+            SELECT
+                rowid AS source_row_id,
+                LSQuarantineTimeStamp AS timestamp,
+                LSQuarantineAgentName AS agent_name,
+                LSQuarantineDataURLString AS data_url,
+                LSQuarantineOriginURLString AS origin_url,
+                LSQuarantineSenderName AS sender_name
+            FROM LSQuarantineEvent
+            ORDER BY LSQuarantineTimeStamp DESC
+            """
+        ):
+            rows.append(
+                {
+                    "source_row_id": row["source_row_id"],
+                    "timestamp": isoformat_from_macos_absolute(row["timestamp"]),
+                    "agent_name": row["agent_name"] or "",
+                    "data_url": row["data_url"] or "",
+                    "origin_url": row["origin_url"] or "",
+                    "sender_name": row["sender_name"] or "",
+                }
+            )
+        return rows
 
 
-def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[ArtifactRecord]:
-    if not path.is_file():
+def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
+    if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_tcc_rows(path)):
+    try:
+        tcc_rows = extract_tcc_rows(path)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        yield sqlite_parse_error_record(path, exc, parser="macos-tcc-db")
+        return
+    for index, row in enumerate(tcc_rows):
         flags = tcc_risk_flags(row)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -395,54 +446,52 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
 
 
 def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(path) as connection:
-            if not sqlite_table_exists(connection, "access"):
-                return []
-            columns = table_columns(connection, "access")
-            selected_columns = [
-                column
-                for column in (
-                    "service",
-                    "client",
-                    "client_type",
-                    "auth_value",
-                    "auth_reason",
-                    "auth_version",
-                    "allowed",
-                    "prompt_count",
-                    "indirect_object_identifier",
-                    "flags",
-                    "last_modified",
-                )
-                if column in columns
-            ]
-            if not selected_columns:
-                return []
-            rows = []
-            query = f"SELECT {', '.join(selected_columns)} FROM access ORDER BY service ASC, client ASC"
-            for row in connection.execute(query):
-                normalized = {column: normalize_sqlite_value(row[column]) for column in selected_columns}
-                auth_value = normalized.get("auth_value")
-                allowed = normalized.get("allowed")
-                rows.append(
-                    {
-                        "service": str(normalized.get("service") or ""),
-                        "client": str(normalized.get("client") or ""),
-                        "client_type": normalized.get("client_type", ""),
-                        "auth_value": auth_value,
-                        "allowed": allowed_from_tcc(auth_value=auth_value, allowed=allowed),
-                        "auth_reason": normalized.get("auth_reason", ""),
-                        "auth_version": normalized.get("auth_version", ""),
-                        "prompt_count": normalized.get("prompt_count", ""),
-                        "indirect_object_identifier": str(normalized.get("indirect_object_identifier") or ""),
-                        "flags": normalized.get("flags", ""),
-                        "last_modified_at": isoformat_from_unix_seconds(normalized.get("last_modified")),
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """TCC ``access`` grants; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(path) as connection:
+        if not sqlite_table_exists(connection, "access"):
+            return []
+        columns = table_columns(connection, "access")
+        selected_columns = [
+            column
+            for column in (
+                "service",
+                "client",
+                "client_type",
+                "auth_value",
+                "auth_reason",
+                "auth_version",
+                "allowed",
+                "prompt_count",
+                "indirect_object_identifier",
+                "flags",
+                "last_modified",
+            )
+            if column in columns
+        ]
+        if not selected_columns:
+            return []
+        rows = []
+        query = f"SELECT {', '.join(selected_columns)} FROM access ORDER BY service ASC, client ASC"
+        for row in connection.execute(query):
+            normalized = {column: normalize_sqlite_value(row[column]) for column in selected_columns}
+            auth_value = normalized.get("auth_value")
+            allowed = normalized.get("allowed")
+            rows.append(
+                {
+                    "service": str(normalized.get("service") or ""),
+                    "client": str(normalized.get("client") or ""),
+                    "client_type": normalized.get("client_type", ""),
+                    "auth_value": auth_value,
+                    "allowed": allowed_from_tcc(auth_value=auth_value, allowed=allowed),
+                    "auth_reason": normalized.get("auth_reason", ""),
+                    "auth_version": normalized.get("auth_version", ""),
+                    "prompt_count": normalized.get("prompt_count", ""),
+                    "indirect_object_identifier": str(normalized.get("indirect_object_identifier") or ""),
+                    "flags": normalized.get("flags", ""),
+                    "last_modified_at": isoformat_from_unix_seconds(normalized.get("last_modified")),
+                }
+            )
+        return rows
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
@@ -504,20 +553,22 @@ def tcc_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def collect_launch_agents(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_launch_agents(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for relative_parts in LAUNCH_AGENT_DIRS[:1]:
-        yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name)
+        yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name, guard=guard)
 
 
-def collect_system_launch_agents(root: Path) -> Iterable[ArtifactRecord]:
+def collect_system_launch_agents(root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for relative_parts in LAUNCH_AGENT_DIRS:
-        yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system")
+        yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system", guard=guard)
 
 
-def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactRecord]:
+def collect_launch_agent_dir(path: Path, *, owner: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     if not path.is_dir():
         return
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
+        if not guard.allows(plist_path):
+            continue
         source = hashed_source_or_refusal(MacOsSystemArtifactsProvider.name, plist_path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source

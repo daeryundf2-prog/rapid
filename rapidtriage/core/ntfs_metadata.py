@@ -20,6 +20,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_output, atomic_write_text
 from .e01 import (
     CommandRunner,
     E01ExtractionError,
@@ -70,7 +71,7 @@ def default_stream_runner(
     Returns a CompletedProcess with empty stdout (it lives in the file)
     and captured stderr for diagnostics.
     """
-    with output_path.open("wb") as handle:
+    with atomic_output(output_path) as temporary, temporary.open("wb") as handle:
         proc = subprocess.run(
             list(command),
             stdout=handle,
@@ -93,7 +94,11 @@ def bounded_stream_runner(
 
     written = 0
     capped = False
-    with tempfile.TemporaryFile() as stderr_file, output_path.open("wb") as handle:
+    with (
+        tempfile.TemporaryFile() as stderr_file,
+        atomic_output(output_path) as temporary,
+        temporary.open("wb") as handle,
+    ):
         proc = subprocess.Popen(list(command), stdout=subprocess.PIPE, stderr=stderr_file)
         try:
             assert proc.stdout is not None
@@ -428,7 +433,7 @@ def extract_ntfs_metadata(
         "complete" if len(required) == 2 else ("partial" if required else "blocked")
     )
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
     manifest["manifest_path"] = str(manifest_path)
     return manifest
 
@@ -492,6 +497,6 @@ def extract_ntfs_boot_native(
         ],
     }
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
     manifest["manifest_path"] = str(manifest_path)
     return manifest

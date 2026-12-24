@@ -9,8 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import iter_payload_records
-from .docs import write_result
+from .atomic_files import atomic_write_bytes
+from .case_json_store import (
+    case_json_path,
+    dump_case_json,
+    read_committed_case_json,
+    refuse_linked_case_json,
+)
 from .schema_validation import SchemaValidationError, load_schema, validate
+from .submission import bookmark_in_report, relevant_left_out
 
 
 class CaseBookmarkError(ValueError):
@@ -91,11 +98,14 @@ CASE_SOURCE_SCHEMAS = {
 
 
 def load_case_payload(path: Path) -> dict[str, object]:
-    resolved = path.expanduser().resolve()
-    if not resolved.is_file():
+    resolved = case_json_path(path)
+    # WHY: a bulk report write that died between saving this file and committing the case DB left a
+    # pending record; the read answers what the SQLite DB committed, without waiting for a writer's lock.
+    text = read_committed_case_json(resolved)
+    if text is None:
         raise FileNotFoundError(f"case JSON does not exist: {resolved}")
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
+        payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise CaseBookmarkError(f"case JSON is not valid JSON: {resolved}") from exc
     if not isinstance(payload, dict):
@@ -109,7 +119,13 @@ def load_case_payload(path: Path) -> dict[str, object]:
 
 
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
-    write_result(dict(payload), path.expanduser().resolve())
+    """Replace the case JSON atomically and durably; a crash mid-save leaves the previous file whole.
+
+    A case JSON that is a symbolic link is refused (``CaseJsonLinkError``), never written through.
+    """
+    target = case_json_path(path)
+    refuse_linked_case_json(target)
+    atomic_write_bytes(target, dump_case_json(payload).encode("utf-8"))
 
 
 def create_or_update_case_payload(
@@ -404,6 +420,116 @@ def upsert_bookmark(
     existing["review_history"] = review_history
     existing["tags"] = next_tags
     existing["note"] = next_note
+
+
+def relevant_bookmark_left_out(bookmark: Mapping[str, object]) -> bool:
+    """A bookmark whose verdict is 관련 있음 but that is not in the report (the 보고 checklist row)."""
+    review = bookmark.get("review")
+    status = review.get("status") if isinstance(review, Mapping) else None
+    return relevant_left_out(status, bookmark_in_report(bookmark))
+
+
+def _set_bookmark_in_report(
+    bookmark: dict[str, object], *, include: bool, at: str, actor: str | None, bulk_action: dict[str, str]
+) -> None:
+    """Only ``review.include_in_report`` changes (verdict, tags and note stay), with one history entry."""
+    prior = bookmark.get("review")
+    review = merge_review_state(
+        prior if isinstance(prior, Mapping) else {}, review_status=None, include_in_report=include, reviewed_at=at
+    )
+    history = bookmark.get("review_history")
+    entry = build_review_history_entry(
+        action="updated",
+        at=at,
+        status=str(review["status"]),
+        include_in_report=include,
+        tags=normalize_tags(bookmark.get("tags", [])),
+        note=str(bookmark.get("note") or ""),
+        changed_fields=["review.include_in_report"],
+        actor=actor,
+    )
+    entry.update(bulk_action)
+    bookmark["review_history"] = [
+        *(item for item in (history if isinstance(history, list) else []) if isinstance(item, dict)),
+        entry,
+    ]
+    bookmark["review"] = review
+    bookmark["updated_at"] = at
+    if actor:
+        bookmark["updated_by"] = actor
+
+
+def _bookmark_dicts(payload: Mapping[str, object]) -> list[dict[str, object]]:
+    bookmarks = payload.get("bookmarks")
+    return [item for item in bookmarks if isinstance(item, dict)] if isinstance(bookmarks, list) else []
+
+
+def include_relevant_bookmarks(payload: dict[str, object], *, actor: str | None, action_id: str) -> int:
+    """Put every :func:`relevant_bookmark_left_out` bookmark into the report, one history entry each.
+
+    Each entry names the bulk action (``bulk_action``) so :func:`bulk_included_bookmarks` finds
+    exactly these. Returns how many changed.
+    """
+    now = now_iso()
+    changed = 0
+    for bookmark in _bookmark_dicts(payload):
+        if relevant_bookmark_left_out(bookmark):
+            _set_bookmark_in_report(bookmark, include=True, at=now, actor=actor, bulk_action={"bulk_action": action_id})
+            changed += 1
+    if changed:
+        payload["summary"] = build_case_summary(payload.get("bookmarks"))
+        payload["updated_at"] = now
+    return changed
+
+
+def bulk_included_bookmarks(payload: Mapping[str, object], action_id: str) -> tuple[list[dict[str, object]], int]:
+    """The bookmarks bulk action ``action_id`` put into the report and still unchanged, and how many changed since.
+
+    Unchanged: the bookmark's newest history entry is that action's and it is still in the report.
+    """
+    unchanged: list[dict[str, object]] = []
+    changed_since = 0
+    for bookmark in _bookmark_dicts(payload):
+        history = bookmark.get("review_history")
+        entries = [item for item in history if isinstance(item, Mapping)] if isinstance(history, list) else []
+        if not any(entry.get("bulk_action") == action_id for entry in entries):
+            continue
+        if entries[-1].get("bulk_action") == action_id and bookmark_in_report(bookmark):
+            unchanged.append(bookmark)
+        else:
+            changed_since += 1
+    return unchanged, changed_since
+
+
+def last_bulk_report_action(payload: Mapping[str, object]) -> str | None:
+    """The newest bulk report write the bookmarks' history names, unless the newest such entry is its undo."""
+    newest: tuple[str, str, str] | None = None
+    for bookmark in _bookmark_dicts(payload):
+        history = bookmark.get("review_history")
+        for entry in history if isinstance(history, list) else []:
+            if not isinstance(entry, Mapping):
+                continue
+            for key in ("bulk_action", "undo_of_bulk_action"):
+                value = entry.get(key)
+                at = str(entry.get("at") or "")
+                if isinstance(value, str) and value and (newest is None or at >= newest[0]):
+                    newest = (at, key, value)
+    return newest[2] if newest is not None and newest[1] == "bulk_action" else None
+
+
+def undo_bulk_included_bookmarks(
+    payload: dict[str, object], bookmarks: list[dict[str, object]], *, actor: str | None, action_id: str
+) -> int:
+    """Take ``bookmarks`` (:func:`bulk_included_bookmarks`) back out of the report; returns how many."""
+    now = now_iso()
+    for bookmark in bookmarks:
+        _set_bookmark_in_report(
+            bookmark, include=False, at=now, actor=actor, bulk_action={"undo_of_bulk_action": action_id}
+        )
+    if bookmarks:
+        payload["summary"] = build_case_summary(payload.get("bookmarks"))
+        payload["updated_at"] = now
+    return len(bookmarks)
 
 
 def find_existing_bookmark(

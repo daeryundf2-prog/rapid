@@ -6,6 +6,8 @@ import { getRunSummary } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { useRoute } from "../../state/hooks";
 import { zoneShort } from "../../utils/time";
+import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { useActivity } from "./useActivity";
 import "./FirstLook.css";
 
@@ -110,6 +112,12 @@ export function FirstLook({ runId, compact = false }: { runId: string; compact?:
           )}
         </button>
       </div>
+      {review.isError ? (
+        <ErrorState
+          message={`검토 필요 건수를 확인하지 못했습니다. ${errorText(review.error)}`}
+          onRetry={() => void review.refetch()}
+        />
+      ) : null}
       {!compact && (
         <div className="first-look-head">
           <button
@@ -124,7 +132,7 @@ export function FirstLook({ runId, compact = false }: { runId: string; compact?:
           {c?.validation_issues ? (
             <strong>검증 문제 {n(c.validation_issues)} · 접수에서 먼저 확인</strong>
           ) : null}
-          {summary.isError || review.isError || priority.isError || histogram.isError ? (
+          {summary.isError || priority.isError || histogram.isError ? (
             <span>일부 집계 조회 실패 · 접수에서 재확인</span>
           ) : null}
         </div>

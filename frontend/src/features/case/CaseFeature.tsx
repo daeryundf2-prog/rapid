@@ -4,6 +4,7 @@ import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
+import { errorText } from "../viewer/useAsync";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
 import { registerCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
@@ -47,13 +48,18 @@ export function CaseFeature({ runId }: { runId: string | null }) {
     retry: false,
   });
   const reportCandidates = review.data?.report_candidates;
+  const reportMaxItems = review.data?.report_max_items;
+  const reportCountsError = review.isError ? errorText(review.error) : undefined;
 
   // Case / evidence of the open run (commands' disabled reasons, citation prefix).
   useRunCaseLink(runId);
   const link = useCaseLinks((s) => (runId ? s.byRun[runId] : null));
   // Re-registering publishes a new command snapshot, so case.link/edit/… re-read the link.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `link` only triggers the re-register
-  useEffect(() => registerCaseCommands({ reportCandidates }), [reportCandidates, link]);
+  useEffect(
+    () => registerCaseCommands({ reportCandidates, reportMaxItems, reportCountsError }),
+    [reportCandidates, reportMaxItems, reportCountsError, link],
+  );
   useTreeCommands(runId);
 
   useEffect(() => {

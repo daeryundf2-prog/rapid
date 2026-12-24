@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from ..report_markdown import markdown_code, markdown_line, markdown_text
 from ..textnorm import normalize_nfc
 from .base import CaseDatabaseError, now_iso
-from .review_conflict import HISTORY_VERSION_SQL, mark_version
+from .review_conflict import history_versions, mark_version
 from .review_verdict import verdict_select_sql
 from .schema import register_schema_extension, sqlite_supports_trigram
 
@@ -269,15 +269,22 @@ _SCHEMA_STATEMENTS = (
     # WHY: the base schema's audit_event triggers refuse UPDATE and DELETE only; a replacing insert
     # deletes the conflicting row without its delete trigger and could rewrite who wrote a note and
     # what it said. This extension runs on every writable open, so existing case DBs gain it too.
+    # Two lookups, not one ``id = … OR citation_id = …``: with statistics taken while the table was
+    # nearly empty SQLite planned the OR as a full scan per insert, and a 40,000-row bulk write took
+    # a minute. Each lookup is an indexed equality whatever the statistics say.
     """
-    CREATE TRIGGER IF NOT EXISTS audit_event_no_replace
+    CREATE TRIGGER IF NOT EXISTS audit_event_no_replace_indexed
     BEFORE INSERT ON audit_event
-    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id OR citation_id = NEW.citation_id)
+    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id)
+        OR EXISTS (SELECT 1 FROM audit_event WHERE citation_id = NEW.citation_id)
     BEGIN
         SELECT RAISE(ABORT, 'audit_event is append-only');
     END
     """,
 )
+# WHY: the same audit-evidence rule written as one OR (replaced by ``audit_event_no_replace_indexed``
+# in the same savepoint).
+_SCANNING_AUDIT_TRIGGER = "audit_event_no_replace"
 # WHY: the entry text is written NFC by write_entries (the one writer), so the index trigger copies
 # it without a second encoding normalization.
 _FTS_TRIGGER = f"""
@@ -342,6 +349,7 @@ def apply_case_memory_schema(connection: sqlite3.Connection) -> None:
             f"text, content='case_memory_entry', content_rowid='id', tokenize='{tokenizer}')"
         )
         connection.execute(_FTS_TRIGGER)
+        connection.execute(f"DROP TRIGGER IF EXISTS {_SCANNING_AUDIT_TRIGGER}")
     except BaseException:
         connection.execute("ROLLBACK TO case_memory_schema")
         connection.execute("RELEASE case_memory_schema")
@@ -1137,16 +1145,21 @@ def _brief_verdicts(connection: sqlite3.Connection, case_id: str) -> _Verdicts:
     """Read the current verdict of each distinct active citation once for the whole snapshot."""
     rows = connection.execute(
         "SELECT cited.target_type, cited.target_id, review_mark.status, "
-        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
+        f"{verdict_select_sql(connection)} "
         "FROM (SELECT DISTINCT s.target_type, s.target_id FROM case_memory_source s "
         "JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = ? AND e.state = 'active') cited "
         "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
         "AND review_mark.target_id = cited.target_id",
         (case_id, case_id),
+    ).fetchall()
+    # WHY: a cited target without a mark has version 0 (its verdict token), even if it has history.
+    versions = history_versions(
+        connection, case_id, ((row["target_type"], row["target_id"]) for row in rows if row["status"] is not None)
     )
     return {
         (row["target_type"], row["target_id"]): {
-            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
+            "status": str(row["status"] or "unreviewed"),
+            "version": versions.get((row["target_type"], row["target_id"]), 0) if row["status"] is not None else 0,
             "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
         } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
             "status": "", "version": 0, "by": "", "at": "",

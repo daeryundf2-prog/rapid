@@ -19,13 +19,13 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
-import os
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from .. import telemetry
+from ..atomic_files import PROGRESS_REPLACE_ATTEMPTS, atomic_write_json
 from ..json_safe import json_default
 from .plan import (
     HEARTBEAT_INTERVAL_SECONDS,
@@ -55,7 +55,6 @@ RUN_PROGRESS_FILE_NAME = "rapidtriage-run-progress.json"
 RUN_PROGRESS_VERSION = "run-progress-v2"
 PROVIDER_TERMINAL_STATUSES = frozenset({"completed", "error", "reused", "partial", "cancelled", "skipped"})
 MAX_PROGRESS_WRITE_ERRORS = 20
-REPLACE_ATTEMPTS = 3
 ROWS_WRITE_INTERVAL_SECONDS = 1.0
 CANCEL_REQUESTED_MESSAGE = "취소 요청됨 · 지금까지의 행을 남기고 멈춥니다"
 STUCK_PROVIDER_MESSAGE = (
@@ -758,20 +757,12 @@ class RunProgress:
             refresh_plan(self._plan)
         if not self._active:
             return
-        tmp_path = self.path.with_name(self.path.name + ".tmp")
         try:
-            text = json.dumps(self._payload, ensure_ascii=False, indent=2, default=json_default)
-            tmp_path.write_text(text + "\n", encoding="utf-8")
-            for attempt in range(REPLACE_ATTEMPTS):
-                try:
-                    os.replace(tmp_path, self.path)
-                    break
-                except PermissionError:
-                    # Windows refuses to replace a file another process (the
-                    # web API) has open for reading; retry briefly.
-                    if attempt == REPLACE_ATTEMPTS - 1:
-                        raise
-                    time.sleep(0.05)
+            # WHY: the run's output folder (its artifact outputs) is made by the run; progress never recreates one that was removed.
+            if not self.path.parent.is_dir():
+                raise FileNotFoundError(f"run output folder does not exist: {self.path.parent}")
+            # WHY: Windows refuses to replace a file another process (the web API) has open for reading; the helper retries and the file's bytes stay whole.
+            atomic_write_json(self.path, self._payload, attempts=PROGRESS_REPLACE_ATTEMPTS)
         except Exception as exc:  # progress must never fail the run
             if len(self._write_errors) < MAX_PROGRESS_WRITE_ERRORS:
                 self._write_errors.append({"at": self._payload["updated_at"], "error_type": type(exc).__name__, "message": str(exc)})
@@ -779,14 +770,10 @@ class RunProgress:
     def _write_plan_file_locked(self) -> None:
         if self._plan is None or not self._active:
             return
-        path = self.output_dir / PLAN_FILE_NAME
-        tmp_path = path.with_name(path.name + ".tmp")
         try:
-            tmp_path.write_text(
-                json.dumps(self._plan, ensure_ascii=False, indent=2, default=json_default) + "\n",
-                encoding="utf-8",
-            )
-            os.replace(tmp_path, path)
+            if not self.output_dir.is_dir():
+                raise FileNotFoundError(f"run output folder does not exist: {self.output_dir}")
+            atomic_write_json(self.output_dir / PLAN_FILE_NAME, self._plan, attempts=PROGRESS_REPLACE_ATTEMPTS)
         except Exception as exc:  # the plan file must never fail the run
             if len(self._write_errors) < MAX_PROGRESS_WRITE_ERRORS:
                 self._write_errors.append({"at": _utc_now(), "error_type": type(exc).__name__, "message": str(exc)})

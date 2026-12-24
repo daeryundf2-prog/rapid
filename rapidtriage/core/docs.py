@@ -30,6 +30,7 @@ from ..artifacts.windows.system_extras import (
 )
 from . import collection_index
 from .artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from .atomic_files import atomic_write
 from .collection_scope import capture_provider_decoders
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import collector_error_entry
@@ -950,7 +951,7 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
 
 
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
-    output.parent.mkdir(parents=True, exist_ok=True)
+    """Replace ``output`` with ``payload`` as JSON, atomically and durably (:func:`atomic_write`)."""
     try:
         _write_result(payload, output, indent=indent)
     except UnicodeEncodeError:
@@ -960,12 +961,14 @@ def write_result(payload: dict[str, object], output: Path, *, indent: int | None
 
 
 def _write_result(payload: dict[str, object], output: Path, *, indent: int | None) -> None:
-    with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
+    def fill(handle: TextIO) -> None:
         if indent is None and payload.get("command") == "docs-index":
             _write_compact_docs_index(payload, handle)
         else:
             json.dump(payload, handle, ensure_ascii=False, indent=indent, default=json_default)
         handle.write("\n")
+
+    atomic_write(output, fill)
 
 
 def extract_document_text(

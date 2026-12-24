@@ -3,7 +3,7 @@
 Cover sheet (표지) + one worksheet per artifact type present in the run, streamed with
 ``openpyxl``'s write-only mode so memory stays flat regardless of row count (the
 ``build_artifact_export_workbook`` docstring below has the measured throughput). A CSV
-manifest ("생성된 전자정보.csv") lists every produced file with its size and MD5/SHA-1/SHA-256,
+manifest ("생성된 전자정보.csv") lists the other produced files with their size and MD5/SHA-1/SHA-256,
 mirroring the hash-manifest shape ``core.submission.build_submission_manifest`` already uses
 for the case report / reviewer bundle exports.
 """
@@ -15,17 +15,17 @@ import hashlib
 import json
 import math
 import re
-import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
+from .atomic_files import atomic_output, atomic_write
 from .hash_cache import compute_hashes_fresh
 
 if TYPE_CHECKING:
@@ -299,13 +299,9 @@ def build_artifact_export_workbook(
     if cut:
         cover_sheet.append([CUT_CELLS_COVER_KEY, _cut_cells_note(cut)])
     cover_sheet.append([CONTROL_CHARS_COVER_KEY, _control_chars_note(altered)])
-    # WHY: saving over the previous workbook left a cut evidence file to download when the save failed or was read midway.
-    temporary = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
-    try:
+    # WHY: a crash while openpyxl zips the artifact export must not leave a truncated .xlsx where the previous export was.
+    with atomic_output(output_path) as temporary:
         workbook.save(temporary)
-        temporary.replace(output_path)
-    finally:
-        temporary.unlink(missing_ok=True)
     if progress is not None:
         progress(total_rows)
     return {
@@ -343,8 +339,14 @@ def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]
 
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:
-    """Write the "생성된 전자정보.csv" manifest: name, size, MD5, SHA-1, SHA-256 of each produced file."""
-    with manifest_path.open("w", encoding="utf-8-sig", newline="") as handle:
+    """Write the "생성된 전자정보.csv" manifest: name, size, MD5, SHA-1, SHA-256 of each produced file.
+
+    Replaced atomically: a failure while hashing or writing keeps the previous manifest whole.
+    """
+
+    def fill(handle: IO[Any]) -> None:
+        # WHY: the byte order mark tells spreadsheet programs the CSV is UTF-8 (Korean headers).
+        handle.write("\ufeff")
         writer = csv.writer(handle)
         writer.writerow(["파일명", "크기(byte)", "MD5", "SHA-1", "SHA-256"])
         for path in produced_files:
@@ -354,3 +356,5 @@ def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence
             writer.writerow(
                 [path.name, stat_result.st_size, hashes["md5"], hashes["sha1"], hashes["sha256"]]
             )
+
+    atomic_write(manifest_path, fill, newline="")

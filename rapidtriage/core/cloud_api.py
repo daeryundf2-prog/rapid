@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..artifacts.url_redaction import redact_url
+from .atomic_files import atomic_write_bytes, atomic_write_text
 from .audit import compute_sha256
 from .forensic_accuracy import build_accuracy_gate
 
@@ -436,11 +437,11 @@ def run_cloud_api_collection(
     }
     output_path = output_dir / "rapidtriage-cloud-collect.json"
     if not dry_run:
-        output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_text(output_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     else:
-        (output_dir / "rapidtriage-cloud-collect.dry-run.json").write_text(
+        atomic_write_text(
+            output_dir / "rapidtriage-cloud-collect.dry-run.json",
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
         )
     payload["output"] = str((output_dir / ("rapidtriage-cloud-collect.dry-run.json" if dry_run else "rapidtriage-cloud-collect.json")).resolve())
     return payload
@@ -747,7 +748,7 @@ def fetch_cloud_api_page(
                     response.headers.get("Content-Type", ""),
                     page_number=page_number,
                 )
-                output_path.write_bytes(content)
+                atomic_write_bytes(output_path, content)
                 attempts.append(
                     {
                         "page": page_number,

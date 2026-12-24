@@ -27,8 +27,16 @@ from rapidtriage.cli import build_parser
 from rapidtriage.core import doc_text
 from rapidtriage.core.artifact_taxonomy import KNOWN_DYNAMIC_ARTIFACT_TYPES
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.schema import apply_schema
-from rapidtriage.core.case_db.search import search_indexed_documents
+from rapidtriage.core.case_db.schema import (
+    apply_schema,
+    ensure_document_trigram_index,
+    insert_document_trigram_row,
+    sqlite_supports_trigram,
+)
+from rapidtriage.core.case_db.search import (
+    _document_substring_matches,
+    search_indexed_documents,
+)
 from rapidtriage.core.docs import (
     build_docs_size_cap_disclosure,
     extract_document_text,
@@ -482,6 +490,19 @@ def mixed_font_pdf() -> bytes:
     return build_pdf(objects, b"<< /Root 1 0 R >>")
 
 
+def predefined_unicode_cmap_pdf(encoding: bytes, text: str) -> bytes:
+    """A Type0 font drawn through a predefined Unicode CMap (no ToUnicode): the codes are UTF-16BE."""
+    content = zlib.compress(f"BT /F1 12 Tf 72 700 Td <{text.encode('utf-16-be').hex()}> Tj ET".encode("ascii"))
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: stream_object(b"<< /Filter /FlateDecode >>", content),
+        5: b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding " + encoding + b" >>",
+    }
+    return build_pdf(objects, b"<< /Root 1 0 R >>")
+
+
 class DocumentTextR2Tests(unittest.TestCase):
     def test_owner_password_only_pdf_is_decrypted_user_password_pdf_is_not(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -509,6 +530,23 @@ class DocumentTextR2Tests(unittest.TestCase):
         self.assertTrue(result.warnings)
         self.assertEqual(doc_text.printable_ratio("ab\ufffd\ufffdcd"), 1.0)  # replacement chars are not binary
         self.assertEqual(doc_text.finalize("\x01\x02\x03\x04ab", method="x").status, "binary-rejected")
+
+    def test_cid_text_through_a_predefined_unicode_cmap_is_searchable_without_tounicode(self) -> None:
+        samples = {
+            b"/UniKS-UCS2-H": "송금 계좌 변경 요청서",
+            b"/UniGB-UTF16-H": "合同 \U00020000 付款",
+            b"/Identity-H": "송금 계좌 변경 요청서",
+        }
+        results = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, (encoding, text) in enumerate(samples.items()):
+                path = Path(tmp) / f"cid-{index}.pdf"
+                path.write_bytes(predefined_unicode_cmap_pdf(encoding, text))
+                results[encoding] = extract_document_text(path, "pdf")
+        self.assertIn("송금 계좌 변경 요청서", results[b"/UniKS-UCS2-H"].text)
+        self.assertIn("合同 \U00020000 付款", results[b"/UniGB-UTF16-H"].text)
+        # WHY: Identity-H codes are glyph ids: without ToUnicode the PDF text is still never guessed.
+        self.assertNotIn("송금", results[b"/Identity-H"].text)
 
     def test_utf16_text_without_bom_is_decoded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -560,6 +598,62 @@ class KoreanSubstringSearchTests(unittest.TestCase):
         self.assertEqual({match["citation_id"] for match in matches}, {"C-0", "C-1"})
         self.assertTrue(all(match["match_method"] == "substring-scan" for match in matches))
         self.assertIn("계약", matches[0]["preview"])
+
+    def test_case_db_short_term_scan_folds_case_the_same_way_on_both_sides(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection)
+        connection.execute(
+            "INSERT INTO case_record (case_id, name, citation_prefix, created_at, updated_at) VALUES ('c', 'c', 'C', 'now', 'now')"
+        )
+        bodies = ("x" * 80 + "Été 보고서", "ÉTÉ 보고", "STRASSE 주소", "관계없는 문서", "class room", "Straße 7")
+        for number, body in enumerate(bodies):
+            cursor = connection.execute(
+                "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES (?, 'c', 'document', 't', ?, 'now')",
+                (f"C-{number}", body),
+            )
+            connection.execute("INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, 't', ?)", (cursor.lastrowid, body))
+        # WHY: SQLite lower() leaves "É" as is while Python folds the term to "é": the old scan found neither document.
+        matches = search_indexed_documents(connection, "c", ["ét"], 10)
+        self.assertEqual([match["citation_id"] for match in matches], ["C-0", "C-1"])
+        # WHY: the preview is cut around the match offset in the original text, not at the start of the body.
+        self.assertTrue(matches[0]["preview"].startswith("x" * 40 + "Été"))
+        # WHY: one code point folds to one (the trigram index's rule, SQLite FTS5): "ß" is not "ss", so it finds "Straße" and
+        # not "class" or "STRASSE" (Python's casefold made it find both).
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["ß"], 10)], ["C-5"])
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["SS"], 10)], ["C-2", "C-4"])
+        # WHY: the Kelvin sign lowercases to an ASCII "k", which SQLite's lower() alone would not see.
+        connection.execute(
+            "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES ('C-6', 'c', 'document', 't', ?, 'now')",
+            ("\u212a\u212a 등급",),
+        )
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["kk"], 10)], ["C-6"])
+
+    @unittest.skipUnless(sqlite_supports_trigram(), "SQLite without the FTS5 trigram tokenizer")
+    def test_short_term_scan_and_trigram_index_match_the_same_documents(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection)
+        self.assertTrue(ensure_document_trigram_index(connection))
+        connection.execute(
+            "INSERT INTO case_record (case_id, name, citation_prefix, created_at, updated_at) VALUES ('c', 'c', 'C', 'now', 'now')"
+        )
+        bodies = ("STRASSE 1", "straße 2", "Éclair", "éCLAIR", "class room", "\u212aab unit", "ΣΊΣΥΦΟΣ", "계약서를 보냄", "İstanbul")
+        for number, body in enumerate(bodies):
+            cursor = connection.execute(
+                "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES (?, 'c', 'document', 't', ?, 'now')",
+                (f"C-{number}", body),
+            )
+            insert_document_trigram_row(connection, int(cursor.lastrowid), "t", body)
+        for term in ("STRASSE", "straße", "ass", "ÉCL", "éclair", "KAB", "kab", "σίσ", "ΣΊΣ", "계약서", "ist", "İst"):
+            with self.subTest(term=term):
+                indexed = {match["citation_id"] for match in search_indexed_documents(connection, "c", [term], 50)}
+                scanned = {
+                    match["citation_id"]
+                    for match in _document_substring_matches(connection, "c", [term], [term], 50)
+                }
+                # WHY: a 3+ character term goes to the SQLite trigram index; the 1-2 character scan must apply the same rule.
+                self.assertEqual(scanned, indexed)
 
 
 # --- checkpoints / tree -----------------------------------------------------------------

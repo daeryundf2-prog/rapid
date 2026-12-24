@@ -17,6 +17,7 @@ from .artifact_store import (
     JsonlArtifactWriteResult,
     write_jsonl_artifact_manifest,
 )
+from .atomic_files import publish_file
 
 DEFAULT_WORKER_TIMEOUT_SECONDS = 30.0
 MAX_CAPTURED_STDERR_CHARS = 4000
@@ -248,8 +249,7 @@ class RustWorkerClient:
             )
             write_result = writer.close()
         if result.ok and write_result.rejected_count == 0:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            partial_path.replace(output_path)
+            publish_file(partial_path, output_path)
             final_manifest_path = output_path.with_suffix(output_path.suffix + ".manifest.json")
             write_result = write_jsonl_artifact_manifest(
                 output_path=output_path,

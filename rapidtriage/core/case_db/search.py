@@ -7,6 +7,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Mapping, Sequence
+from functools import cache
 from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
@@ -28,6 +29,7 @@ from .helpers import (
     artifact_search_metadata,
     artifact_source_path,
     build_fts_query,
+    citation_source_reference_has_hash,
     matched_keywords,
     optional_float,
     optional_int,
@@ -194,6 +196,73 @@ def _union_keywords(keywords: Sequence[str], *hits: Sequence[str]) -> list[str]:
 # Documents scanned by the short-term substring fallback (newest rows past
 # the budget are not scanned; the match rows say so in ``recall_note``).
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
+SNIPPET_BEFORE = 40
+SNIPPET_LENGTH = 120
+
+
+@cache
+def _simple_lowercase() -> dict[int, int]:
+    """Code point -> its one-code-point lowercase: the case rule of SQLite's FTS5 ``trigram`` tokenizer.
+
+    WHY: 3+ character terms are matched by the trigram index, which lowercases one code point to one
+    ("É" -> "é", "K" Kelvin sign -> "k") and never expands one ("ß" stays "ß", "İ" stays "İ"). The 1-2
+    character scan uses the same rule, so a term finds the same documents whichever path serves it;
+    Python's ``casefold`` ("ß" -> "ss") made a 1-2 character "ß" find "class" while a 3+ character
+    "straße" never found "STRASSE".
+    """
+    table: dict[int, int] = {}
+    for code in range(0x20000):
+        lowered = chr(code).lower()
+        if len(lowered) == 1 and lowered != chr(code):
+            table[code] = ord(lowered)
+    return table
+
+
+def fold_case(text: str) -> str:
+    """``text`` lowercased code point by code point (:func:`_simple_lowercase`); the length never changes."""
+    # WHY: str.lower() is the same per-code-point rule except for "İ" (two code points) and a word-final "Σ" ("ς");
+    # it runs in C, so the translate table is used only for evidence text that holds one of those two.
+    if "\u0130" in text or "\u03a3" in text:
+        return text.translate(_simple_lowercase())
+    return text.lower()
+
+
+def _sql_fold_contains(text: object, needle: object) -> int:
+    """SQL ``rt_fold_contains(text, needle)``: ``needle`` (already folded) occurs in :func:`fold_case` of ``text``."""
+    return int(isinstance(text, str) and isinstance(needle, str) and needle in fold_case(text))
+
+
+def _fold_match_sql(column: str, folded: str) -> tuple[str, bool]:
+    """SQL that is true when ``folded`` occurs in ``column`` folded, and whether it needs ``rt_fold_contains``.
+
+    WHY: a Python function per row was 2.5-3.5x slower than SQLite's own ``instr``; it is now used only for
+    a term with a cased non-ASCII letter ("é"). An ASCII term uses ``instr(lower(...))`` (SQLite's
+    ``lower`` folds ASCII; the only other letter whose lowercase is ASCII, the Kelvin sign, is replaced
+    first); a term no other letter lowercases into (Korean, digits) is a plain ``instr``.
+    """
+    table = _simple_lowercase()
+    if folded.isascii():
+        source = column
+        for code, lowered in table.items():
+            if code > 0x7F and lowered <= 0x7F and chr(lowered) in folded:
+                source = f"replace({source}, char({code}), char({lowered}))"
+        return f"instr(lower({source}), ?) > 0", False
+    targets = set(table.values())
+    if not any(ord(character) in targets for character in folded):
+        return f"instr({column}, ?) > 0", False
+    return f"rt_fold_contains({column}, ?)", True
+
+
+def _fold_snippet(text: str, needle: str) -> str | None:
+    """About :data:`SNIPPET_LENGTH` characters of ``text`` around the first folded ``needle``, or ``None``.
+
+    Folding keeps every character's position (one code point to one), so the folded index is the index in ``text``.
+    """
+    found = fold_case(text).find(needle)
+    if found < 0:
+        return None
+    begin = max(0, found - SNIPPET_BEFORE)
+    return text[begin : begin + SNIPPET_LENGTH]
 
 
 def _document_substring_matches(
@@ -217,11 +286,14 @@ def _document_substring_matches(
         needle = normalize_nfc(term.strip())
         if not needle:
             continue
-        lowered = needle.lower()
+        folded = fold_case(needle)
+        body_match, uses_function = _fold_match_sql("body", folded)
+        title_match, _ = _fold_match_sql("title", folded)
+        if uses_function:
+            connection.create_function("rt_fold_contains", 2, _sql_fold_contains, deterministic=True)
         rows = connection.execute(
-            """
-            SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(lower(body), ?) - 40), 120) AS snippet
+            f"""
+            SELECT id, citation_id, field_name, title, body
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
@@ -229,11 +301,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(lower(body), ?) > 0 OR instr(lower(title), ?) > 0
+            WHERE {body_match} OR {title_match}
             ORDER BY id
             LIMIT ?
             """,
-            (lowered, case_id, budget, lowered, lowered, limit or -1),
+            (case_id, budget, folded, folded, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
@@ -241,7 +313,8 @@ def _document_substring_matches(
                 known = seen[target_id]
                 known["matched_keywords"] = _union_keywords(keywords, known["matched_keywords"], [term])
                 continue
-            snippet = str(row["snippet"] or row["title"] or "")
+            body = row["body"] if isinstance(row["body"], str) else ""
+            snippet = _fold_snippet(body, folded) or body[:SNIPPET_LENGTH] or str(row["title"] or "")
             match = {
                 "source": "documents",
                 "citation_id": str(row["citation_id"]),
@@ -628,7 +701,7 @@ def build_review_priority(match: Mapping[str, object], keywords: list[str]) -> d
     if metadata.get("ai_service") or metadata.get("ai_conversation_candidate_count"):
         score += 12
         reasons.append("AI-service activity context")
-    if metadata.get("source_hashes") or metadata.get("record_hashes"):
+    if citation_source_reference_has_hash(metadata):
         reasons.append("hash-backed source reference")
     if metadata.get("parser_confidence") not in (None, ""):
         reasons.append("parser confidence available")

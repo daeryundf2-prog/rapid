@@ -10,10 +10,36 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
+  /** WHY: the server's per-export cap (`REPORT_MAX_ITEMS`) comes in the same response schema as `report_candidates`. */
+  report_max_items: number;
 }
 
 export function getReviewCounts(runId: string): Promise<ReviewCounts> {
   return api<ReviewCounts>(`/api/runs/${encodeURIComponent(runId)}/review-counts`);
+}
+
+/**
+ * WHY: `GET /api/runs/{id}/report-summary` (read-only) returns the 보고 page's checklist tallies, the
+ * export cap and the first included rows from one SQLite read. The preview rows have the review-map
+ * mark and case.json bookmark schema; the tallies cover every mark, not only the previewed ones.
+ */
+export interface ReportSummary {
+  run_id: string;
+  case_id: string;
+  exists: boolean;
+  included: number;
+  included_bookmarks: number;
+  relevant_left_out: number;
+  unnamed: number;
+  unnamed_included: number;
+  /** WHY: the 판정자 filter's counts: verdicts per person who set them (`""`: the stored name names nobody). */
+  reviewers: Array<{ reviewer: string; count: number }>;
+  max_items: number;
+  preview: { marks: Record<string, unknown>[]; bookmarks: Record<string, unknown>[] };
+}
+
+export function getReportSummary(runId: string, signal?: AbortSignal): Promise<ReportSummary> {
+  return api<ReportSummary>(`/api/runs/${encodeURIComponent(runId)}/report-summary`, { signal });
 }
 
 export interface EnsureCaseDbResult {
@@ -78,8 +104,6 @@ export interface ReviewMapMark {
   /** Who set the current verdict (status) and when; "" when the mark has none (P2-1). */
   status_by?: string;
   status_at?: string;
-  /** Times the mark changed (its history versions). */
-  change_count?: number;
   /** The current verdict was set by Z: the verdict version it cancelled and that version's reviewer, the
    * verdict it put back (`restored_version` null = no verdict before) with its reviewer and time, and who pressed Z. */
   undo_of?: {
@@ -90,7 +114,8 @@ export interface ReviewMapMark {
     restored_at?: string;
     actor?: string;
   };
-  /** The mark's version token: a write sends it back as `expected_version` (F14). */
+  /** WHY: the mark's version token: a write sends it back as `expected_version` (F14), so a stale verdict
+   * write is refused. It is also how many times the mark changed: every write adds one history version. */
   version?: number;
   /** File targets: the copy's modification time (a file has no event time). */
   file_modified_at?: string;
@@ -115,7 +140,6 @@ export type MarkVersionEntry = Pick<
 
 export interface ReviewMapPayload {
   run_id: string;
-  database: string;
   case_id: string;
   exists: boolean;
   marks: ReviewMapMark[];
@@ -126,19 +150,116 @@ export interface ReviewMapPayload {
   hidden_truncated?: boolean;
 }
 
-/** Read-only; never creates the case DB. */
+/** WHY: one review-map page is at most this many verdict marks; a page of the 50,000-mark sample is ~4 MB. */
+export const REVIEW_MAP_PAGE = 10_000;
+
+type ReviewMapPage = ReviewMapPayload & { next_after?: number | null };
+type PagedMark = ReviewMapMark & { row_id?: number };
+
+/** WHY: board order of verdict rows: last change newest first, then the newer row (`updated_at DESC, id DESC`). */
+function boardOrder(a: PagedMark, b: PagedMark): number {
+  if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? 1 : -1;
+  return (b.row_id ?? 0) - (a.row_id ?? 0);
+}
+
+/**
+ * WHY: read-only; never creates the case DB. Every verdict mark of the run, read in pages by row id
+ * (`after`), so the map has no total cap and a mark rewritten between two pages is listed once. Each
+ * page comes in board order; more than one page is merged back into board order.
+ */
 export async function getReviewMap(
   runId: string,
   signal?: AbortSignal,
   report = false,
 ): Promise<ReviewMapPayload> {
-  const query = report ? "limit=50000&report=1" : "limit=50000";
-  const map = await api<ReviewMapPayload & { error?: string }>(
-    `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
-    { signal },
-  );
-  if (map.error || (map.run_id && map.run_id !== runId)) throw new Error("검토 목록을 확인할 수 없습니다.");
-  return map;
+  let first: ReviewMapPage | null = null;
+  const marks: PagedMark[] = [];
+  const hidden: MarkVersionEntry[] = [];
+  let after: number | null = 0;
+  let pages = 0;
+  while (after !== null) {
+    const query = new URLSearchParams({ limit: String(REVIEW_MAP_PAGE), after: String(after) });
+    if (report) query.set("report", "1");
+    const page: ReviewMapPage = await api<ReviewMapPage>(
+      `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
+      { signal },
+    );
+    if (page.run_id && page.run_id !== runId) throw new Error("검토 목록을 확인할 수 없습니다.");
+    first ??= page;
+    for (const mark of page.marks ?? []) marks.push(mark);
+    for (const entry of page.hidden ?? []) hidden.push(entry);
+    const next: number | null = typeof page.next_after === "number" ? page.next_after : null;
+    // WHY: a cursor that does not move would page forever; the verdict map is then not known in full.
+    if (next !== null && next <= after) throw new Error("검토 목록을 확인할 수 없습니다.");
+    after = next;
+    pages += 1;
+  }
+  if (pages > 1) marks.sort(boardOrder);
+  return { ...(first as ReviewMapPage), marks, hidden, truncated: false, hidden_truncated: false };
+}
+
+/** WHY: `POST /api/runs/{id}/report-include-relevant` answers how many verdict marks and case.json bookmarks it
+ * put in, and the `action_id` its one-click undo names. */
+export interface IncludeRelevantResult {
+  updated_count: number;
+  marks: number;
+  bookmarks: number;
+  action_id: string;
+}
+
+/**
+ * WHY: '관련 있음 N건 보고서에 포함' is one server write: no verdict list is read or sent. `expectedCount` is
+ * the N on the button; a different count at write time is a 409 `relevant-count-changed` and nothing is
+ * written.
+ */
+export function includeRelevantInReport(
+  runId: string,
+  expectedCount: number,
+  reviewer: string,
+): Promise<IncludeRelevantResult> {
+  return api<IncludeRelevantResult>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant`, {
+    method: "POST",
+    body: JSON.stringify({ expected_count: expectedCount, reviewer }),
+  });
+}
+
+/**
+ * WHY: takes back exactly the items one bulk include (`actionId`) put in. When any of them changed since
+ * (or the undo already ran) the server answers 409 `bulk-action-changed` and nothing is written: no verdict
+ * or report flag moves.
+ */
+export function undoIncludeRelevantInReport(
+  runId: string,
+  actionId: string,
+  reviewer: string,
+): Promise<IncludeRelevantResult> {
+  return api<IncludeRelevantResult>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant/undo`, {
+    method: "POST",
+    body: JSON.stringify({ action_id: actionId, reviewer }),
+  });
+}
+
+/** WHY: the run's newest '관련 있음 N건 보고서에 포함' verdict write while its one-click undo would still succeed. */
+export interface LastIncludeRelevant {
+  action: {
+    action_id: string;
+    /** WHY: the undo takes back this many items (verdict marks plus case.json bookmarks). */
+    count: number;
+    marks: number;
+    bookmarks: number;
+    created_at: string | null;
+  } | null;
+}
+
+/**
+ * WHY: the undo of the last bulk verdict include is offered after a reload or a visit to another page too, so its
+ * `action_id` comes from the server, not from the page that made the write. `action` is null when there is
+ * none, it was undone, or any of its items changed since (the undo would be refused).
+ */
+export function fetchLastIncludeRelevant(runId: string, signal?: AbortSignal): Promise<LastIncludeRelevant> {
+  return api<LastIncludeRelevant>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant/last`, {
+    signal,
+  });
 }
 
 /** One write to a mark after the version the console sent: who, when, which fields (review P3-4). */

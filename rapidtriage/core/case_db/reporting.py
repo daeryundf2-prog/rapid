@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from ...artifacts.synthetic_media import (
     SYNTHETIC_MEDIA_SCORE_GUIDANCE,
@@ -25,6 +25,7 @@ from .constants import (
 )
 from .helpers import (
     artifact_details,
+    citation_source_reference_has_hash,
     nested_mapping_str,
     optional_float,
     parse_json_list,
@@ -38,10 +39,12 @@ from .integrity import (
 )
 from .review import (
     build_source_review_handoff,
-    load_review_target_match,
     normalize_source_citation_package,
+    review_target_match,
+    review_target_rows,
     source_citation_package_hash,
 )
+from .review_conflict import wanted_target_chunks
 from .schema import artifact_data_select_sql, artifact_row_data_json
 from .search import (
     enrich_case_search_matches,
@@ -76,33 +79,57 @@ __all__ = [
     "build_report_quality_matrix",
     "build_report_warning_display_profile",
     "build_report_warning_display_summary",
-    "build_review_export_item",
+    "build_review_export_items",
     "build_synthetic_media_summary",
     "case_report_commercial_uplift_evidence",
     "case_report_reportability_decision",
     "citation_diff_key",
     "citation_diff_value",
     "citation_manager_core_accuracy_gates",
-    "citation_source_reference_has_hash",
     "copy_safe_report_citation",
     "evidence_history_diff_key",
     "evidence_history_diff_value",
     "evidence_history_row_hash",
     "evidence_history_viewer_locator",
     "evidence_selection_core_accuracy_gates",
-    "load_review_history",
+    "load_review_histories",
     "render_case_db_report_markdown",
     "report_citation_source_viewer_locator",
 ]
 
-def build_review_export_item(
+def build_review_export_items(
     connection: sqlite3.Connection,
     case_id: str,
+    reviews: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """One report export item per review mark, in order.
+
+    WHY: the targets are read per target type and the version histories per chunk of targets, not two
+    queries per mark (5,000 exported marks were 10,000 queries). ``connection`` must return ``sqlite3.Row``.
+    """
+    targets = [(str(review.get("target_type") or ""), str(review.get("target_id") or "")) for review in reviews]
+    ids_by_type: dict[str, list[str]] = {}
+    for target_type, target_id in targets:
+        ids_by_type.setdefault(target_type, []).append(target_id)
+    rows = {
+        target_type: review_target_rows(connection, case_id, target_type, ids) for target_type, ids in ids_by_type.items()
+    }
+    histories = load_review_histories(connection, case_id, targets)
+    items = []
+    for review, (target_type, target_id) in zip(reviews, targets, strict=True):
+        row = rows[target_type].get(target_id)
+        match = review_target_match(target_type, row) if row is not None else None
+        items.append(_review_export_item(review, target_type, target_id, match, histories.get((target_type, target_id), [])))
+    return items
+
+
+def _review_export_item(
     review: Mapping[str, object],
+    target_type: str,
+    target_id: str,
+    match: dict[str, object] | None,
+    history: list[dict[str, object]],
 ) -> dict[str, object]:
-    target_type = str(review.get("target_type") or "")
-    target_id = str(review.get("target_id") or "")
-    match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
     if match is None:
         match = {
             "source": "unknown",
@@ -138,7 +165,7 @@ def build_review_export_item(
         "path": str(enriched.get("path") or ""),
         "preview": str(enriched.get("preview") or ""),
         "review": dict(review),
-        "review_history": load_review_history(connection, case_id, target_type=target_type, target_id=target_id),
+        "review_history": history,
         "source_citation_package": source_citation_package,
         "source_citation_package_hash": source_citation_package_hash(source_citation_package),
         "source_review_handoff": build_source_review_handoff(source_citation_package),
@@ -156,42 +183,39 @@ def build_review_export_item(
     }
 
 
-def load_review_history(
+def load_review_histories(
     connection: sqlite3.Connection,
     case_id: str,
-    *,
-    target_type: str,
-    target_id: str,
-) -> list[dict[str, object]]:
-    rows = connection.execute(
-        """
-        SELECT *
-        FROM review_mark_history
-        WHERE case_id = ? AND target_type = ? AND target_id = ?
-        ORDER BY version ASC, id ASC
-        """,
-        (case_id, target_type, target_id),
-    ).fetchall()
-    history = []
-    for row in rows:
-        history_row = {
-            "version": int(row["version"]),
-            "review_citation_id": str(row["review_citation_id"]),
-            "target_type": str(row["target_type"] or ""),
-            "target_id": str(row["target_id"] or ""),
-            "changed_at": str(row["changed_at"]),
-            "actor": str(row["actor"] or ""),
-            "changed_fields": parse_json_list(row["changed_fields_json"]),
-            "previous": parse_json_object(row["previous_json"]),
-            "current": parse_json_object(row["current_json"]),
-            "commercial_gap_ids": ["#65"],
-            "history_status": "immutable-version-row",
-        }
-        history_row["history_viewer_locator"] = evidence_history_viewer_locator(history_row)
-        history_row["row_hash"] = evidence_history_row_hash(history_row)
-        history_row["core_accuracy_gates"] = evidence_selection_core_accuracy_gates(history_rows=[history_row])
-        history.append(history_row)
-    return history
+    targets: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], list[dict[str, object]]]:
+    """Each target's review history rows (version order), read in target chunks; a target never written is absent."""
+    histories: dict[tuple[str, str], list[dict[str, object]]] = {}
+    for wanted, params in wanted_target_chunks(targets):
+        rows = connection.execute(
+            f"{wanted}SELECT h.* FROM wanted JOIN review_mark_history h "
+            "ON h.case_id = ? AND h.target_type = wanted.target_type AND h.target_id = wanted.target_id "
+            "ORDER BY h.target_type, h.target_id, h.version ASC, h.id ASC",
+            (*params, case_id),
+        ).fetchall()
+        for row in rows:
+            history_row = {
+                "version": int(row["version"]),
+                "review_citation_id": str(row["review_citation_id"]),
+                "target_type": str(row["target_type"] or ""),
+                "target_id": str(row["target_id"] or ""),
+                "changed_at": str(row["changed_at"]),
+                "actor": str(row["actor"] or ""),
+                "changed_fields": parse_json_list(row["changed_fields_json"]),
+                "previous": parse_json_object(row["previous_json"]),
+                "current": parse_json_object(row["current_json"]),
+                "commercial_gap_ids": ["#65"],
+                "history_status": "immutable-version-row",
+            }
+            history_row["history_viewer_locator"] = evidence_history_viewer_locator(history_row)
+            history_row["row_hash"] = evidence_history_row_hash(history_row)
+            history_row["core_accuracy_gates"] = evidence_selection_core_accuracy_gates(history_rows=[history_row])
+            histories.setdefault((str(row["target_type"]), str(row["target_id"])), []).append(history_row)
+    return histories
 
 
 def attach_report_citation_profile(item: Mapping[str, object]) -> dict[str, object]:
@@ -548,6 +572,7 @@ def build_case_db_report_generation_package(
     *,
     case_id: str,
     items: Sequence[Mapping[str, object]],
+    matched_count: int,
     citation_index: Sequence[Mapping[str, object]],
     status_counts: Mapping[str, int],
     verification_counts: Mapping[str, int],
@@ -557,6 +582,7 @@ def build_case_db_report_generation_package(
     markdown_document, markdown_truncated = render_case_db_report_markdown(
         case_id=case_id,
         items=items,
+        matched_count=matched_count,
         citation_index=citation_index,
         status_counts=status_counts,
         verification_counts=verification_counts,
@@ -634,22 +660,29 @@ def render_case_db_report_markdown(
     *,
     case_id: str,
     items: Sequence[Mapping[str, object]],
+    matched_count: int,
     citation_index: Sequence[Mapping[str, object]],
     status_counts: Mapping[str, int],
     verification_counts: Mapping[str, int],
     item_preview_limit: int,
     synthetic_media_summary: Mapping[str, object] | None = None,
 ) -> tuple[str, bool]:
+    """``matched_count``: every selected mark; ``items`` the ones exported (at most the export cap)."""
+    selected = (
+        f"{matched_count}건 (이 내보내기에는 앞의 {len(items)}건만 담음; 아래 상태 집계는 {matched_count}건 전체 기준)"
+        if matched_count > len(items)
+        else f"{len(items)}건"
+    )
     lines = [
-        "# RapidForensic Case DB Report Export",
+        "# RapidForensic 사례 DB 보고서 내보내기",
         "",
-        f"- Case ID: {markdown_code(case_id)}",
-        f"- Selected report candidates: {len(items)}",
-        f"- Citation rows: {len(citation_index)}",
-        f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
-        f"- Verification status counts: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
+        f"- 사례 ID: {markdown_code(case_id)}",
+        f"- 선택된 보고서 후보: {selected}",
+        f"- 인용 행: {len(citation_index)}건",
+        f"- 검토 상태 집계: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
+        f"- 검증 상태 집계: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
         "",
-        "## Report Candidates",
+        "## 보고서 후보",
         "",
     ]
     for index, item in enumerate(items[:item_preview_limit], start=1):
@@ -658,17 +691,16 @@ def render_case_db_report_markdown(
         blockers = profile.get("blockers") if isinstance(profile.get("blockers"), list) else []
         lines.extend(
             [
-                f"### {index}. {markdown_line(item.get('title') or item.get('target_citation_id') or 'report candidate')}",
+                f"### {index}. {markdown_line(item.get('title') or item.get('target_citation_id') or '보고서 후보')}",
                 "",
-                f"- Review citation: {markdown_code(item.get('review_citation_id', ''))}",
-                f"- Source citation: {markdown_code(item.get('target_citation_id', ''))}",
-                f"- Source path: {markdown_code(profile.get('source_path') or item.get('path') or '')}",
-                f"- Review status: `{review.get('status', '')}` / verification `{review.get('verification_status', '')}`",
-                f"- Parser: {markdown_code(profile.get('parser', ''))} version {markdown_code(profile.get('parser_version', ''))}"
-                f" confidence `{profile.get('parser_confidence', '')}`",
-                f"- Source hash: `{profile.get('source_hash_status', 'missing')}`; locator: `{profile.get('source_locator_status', 'missing')}`",
-                f"- Legal limitation: `{profile.get('legal_limitation_status', 'missing')}`",
-                f"- Blockers: {', '.join(str(blocker) for blocker in blockers[:8]) or 'none'}",
+                f"- 검토 인용: {markdown_code(item.get('review_citation_id', ''))}",
+                f"- 출처 인용: {markdown_code(item.get('target_citation_id', ''))}",
+                f"- 출처 경로: {markdown_code(profile.get('source_path') or item.get('path') or '')}",
+                f"- 검토 상태: `{review.get('status', '')}` / 검증 `{review.get('verification_status', '')}`",
+                f"- 파서: {markdown_code(profile.get('parser', ''))} 버전 {markdown_code(profile.get('parser_version', ''))} 신뢰도 `{profile.get('parser_confidence', '')}`",
+                f"- 출처 해시: `{profile.get('source_hash_status', 'missing')}`; 위치: `{profile.get('source_locator_status', 'missing')}`",
+                f"- 법적 한계: `{profile.get('legal_limitation_status', 'missing')}`",
+                f"- 막는 항목: {', '.join(str(blocker) for blocker in blockers[:8]) or '없음'}",
                 "",
             ]
         )
@@ -676,30 +708,30 @@ def render_case_db_report_markdown(
     if truncated:
         lines.extend(
             [
-                f"> Markdown preview is bounded to {item_preview_limit} items for large-case safety.",
-                "> The full selected item rows remain available in the JSON report export.",
+                f"> 큰 사례에서도 안전하도록 Markdown 미리보기는 {item_preview_limit}건까지만 보인다.",
+                "> 선택된 항목 전체 행은 JSON 보고서 내보내기에 그대로 있다.",
                 "",
             ]
         )
     if synthetic_media_summary is not None:
         lines.extend(
             [
-                "## Synthetic-Media Summary",
+                "## 합성 미디어 요약",
                 "",
-                f"- Artifact rows: {synthetic_media_summary.get('artifact_count', 0)}",
-                f"- Scanned files: {synthetic_media_summary.get('scanned_file_count', 0)}",
-                f"- High-band review hits: {synthetic_media_summary.get('high_band_count', 0)}",
-                f"- Scan errors: {synthetic_media_summary.get('scan_error_count', 0)}",
-                f"- Provider unavailable: `{bool(synthetic_media_summary.get('provider_unavailable'))}`",
-                f"- Band counts: `{json.dumps(synthetic_media_summary.get('band_counts') or {}, ensure_ascii=False, sort_keys=True)}`",
-                f"- Score semantics: `{synthetic_media_summary.get('score_semantics', '')}`",
-                f"- Guidance: {synthetic_media_summary.get('score_guidance', '')}",
+                f"- 아티팩트 행: {synthetic_media_summary.get('artifact_count', 0)}건",
+                f"- 검사한 파일: {synthetic_media_summary.get('scanned_file_count', 0)}개",
+                f"- 높은 구간 검토 대상: {synthetic_media_summary.get('high_band_count', 0)}건",
+                f"- 검사 오류: {synthetic_media_summary.get('scan_error_count', 0)}건",
+                f"- 제공자 사용 불가: {'예' if synthetic_media_summary.get('provider_unavailable') else '아니요'}",
+                f"- 구간별 집계: `{json.dumps(synthetic_media_summary.get('band_counts') or {}, ensure_ascii=False, sort_keys=True)}`",
+                f"- 점수 의미: `{synthetic_media_summary.get('score_semantics', '')}`",
+                f"- 안내: {synthetic_media_summary.get('score_guidance', '')}",
                 "",
             ]
         )
     lines.extend(
         [
-            "## Citation Index",
+            "## 인용 색인",
             "",
         ]
     )
@@ -710,7 +742,7 @@ def render_case_db_report_markdown(
         )
     if len(citation_index) > item_preview_limit:
         truncated = True
-        lines.append(f"- ... truncated after {item_preview_limit} citation rows; full citation index remains in JSON.")
+        lines.append(f"- … 인용 행 {item_preview_limit}건 뒤는 생략; 인용 색인 전체는 JSON에 있다.")
     lines.append("")
     return "\n".join(lines), truncated
 
@@ -1395,12 +1427,6 @@ def build_report_citation_report_grade_validation_plan(
         "reporting_boundary": "This plan makes the citation manager report-verifiable as a triage/export index, but it is not a court exhibit package until the external-required slots are attached.",
     }
     return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
-
-
-def citation_source_reference_has_hash(source_reference: Mapping[str, object]) -> bool:
-    source_hashes = source_reference.get("source_hashes") if isinstance(source_reference.get("source_hashes"), Mapping) else {}
-    record_hashes = source_reference.get("record_hashes") if isinstance(source_reference.get("record_hashes"), Mapping) else {}
-    return bool(source_hashes.get("sha256") or record_hashes.get("sha256"))
 
 
 def copy_safe_report_citation(*, citation_id: str, role: str, item: Mapping[str, object]) -> str:

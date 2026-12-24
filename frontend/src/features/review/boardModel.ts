@@ -1,26 +1,37 @@
 /**
- * Facts the 검토 panel and the 보고 page read from the review board's rows (design review F12/F16):
- * who set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
- * decisions carry no name, and how far the evidence hashes are verified.
+ * WHY: the 검토 panel and the 보고 page read the server's verdict tallies (design review F12/F16): who set
+ * each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which decisions
+ * carry no name, and how far the evidence hashes are verified.
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { getReportSummary, type ReportSummary } from "../../api/caseDb";
 import type { CaseEvidence } from "../../api/cases";
-import { fetchReviewRows } from "../../api/collections";
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
-import { decidedByText, reviewCollection } from "../grid/columns/review";
-import { UNNAMED_REVIEWER_LABEL } from "./author";
+import { reviewCollection } from "../grid/columns/review";
+import { reviewerLabel, UNNAMED_REVIEWER_LABEL } from "./author";
+
+/** WHY: the summary's preview rows are mapped like the board's, so both show one verdict per artifact. */
+export type ReportPreviewSummary = Omit<ReportSummary, "preview"> & { preview: GridRow[] };
 
 /**
- * Every row of the review board (case-DB marks + case.json bookmarks), mapped like the board.
- * The key starts with "review-map" + run id, so every applied mark refreshes it.
+ * WHY: the 보고 page's tallies, export cap and first included rows come from one server SQLite read:
+ * the page, the export dialog and the 검토 panel's left-out count share this one answer instead of
+ * loading every mark. Keyed under "review-map" so every applied mark refreshes it.
  */
-export function useReviewBoardRows(runId: string | null) {
+export function useReportSummary(runId: string | null) {
   return useQuery({
-    queryKey: ["review-map", runId, "board-rows"],
-    queryFn: async ({ signal }) => {
-      const page = await fetchReviewRows(runId as string, signal);
-      return page.rows.map((raw, index) => reviewCollection.mapRow(raw, index, { ref: { id: "review" } }));
+    queryKey: ["review-map", runId, "report-summary"],
+    queryFn: async ({ signal }): Promise<ReportPreviewSummary> => {
+      const summary = await getReportSummary(runId as string, signal);
+      const rows = [
+        ...summary.preview.marks.map((mark) => ({ ...mark, _store: "case-db" })),
+        ...summary.preview.bookmarks.map((bookmark) => ({ ...bookmark, _store: "bookmarks" })),
+      ];
+      const preview = rows.map((raw, index) =>
+        reviewCollection.mapRow(raw, index, { ref: { id: "review" } }),
+      );
+      return { ...summary, preview };
     },
     enabled: runId !== null,
     retry: false,
@@ -36,13 +47,15 @@ export function reviewerFilter(label: string): ColumnFilter[] {
 /** 보고서 column filter: rows left out of the report (with `status=relevant`: 관련 있음 중 미포함). */
 export const NOT_IN_REPORT_FILTER: ColumnFilter[] = [{ col: "report", op: ":", value: "미포함" }];
 
-/** People who set the board's verdicts (P2-1: not whoever last wrote a note) with their row counts,
- * most first; "이름 없음" last. Marks without a verdict are not counted. */
-export function reviewerCounts(rows: readonly GridRow[]): Array<{ label: string; count: number }> {
+/** WHY: people who set the case's verdicts (P2-1: not whoever last wrote a note) with their counts, from the
+ * server tally (`report-summary` `reviewers`), under the board's 판정자 labels; most first, "이름 없음" last. */
+export function reviewerCounts(
+  tally: ReadonlyArray<{ reviewer: string; count: number }>,
+): Array<{ label: string; count: number }> {
   const counts = new Map<string, number>();
-  for (const row of rows) {
-    const label = decidedByText(row);
-    if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const { reviewer, count } of tally) {
+    const label = reviewerLabel(reviewer);
+    counts.set(label, (counts.get(label) ?? 0) + count);
   }
   return [...counts.entries()]
     .map(([label, count]) => ({ label, count }))
@@ -51,34 +64,6 @@ export function reviewerCounts(rows: readonly GridRow[]): Array<{ label: string;
       if (b.label === UNNAMED_REVIEWER_LABEL) return -1;
       return b.count - a.count || a.label.localeCompare(b.label, "ko");
     });
-}
-
-export interface ReportChecklist {
-  /** Rows in the report (include_in_report). */
-  included: GridRow[];
-  /** 관련 있음 rows not in the report (X4: never added automatically). */
-  relevantLeftOut: GridRow[];
-  /** Verdicts whose setter names nobody ("" / web-ui / local-user). */
-  unnamed: number;
-  /** Of them, rows in the report (a report item nobody signed). */
-  unnamedIncluded: number;
-}
-
-export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
-  const included: GridRow[] = [];
-  const relevantLeftOut: GridRow[] = [];
-  let unnamed = 0;
-  let unnamedIncluded = 0;
-  for (const row of rows) {
-    const inReport = row.fields.includeInReport === true;
-    if (inReport) included.push(row);
-    else if (row.reviewStatus === "relevant") relevantLeftOut.push(row);
-    if (decidedByText(row) === UNNAMED_REVIEWER_LABEL) {
-      unnamed += 1;
-      if (inReport) unnamedIncluded += 1;
-    }
-  }
-  return { included, relevantLeftOut, unnamed, unnamedIncluded };
 }
 
 export interface HashCheck {

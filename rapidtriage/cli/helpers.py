@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.atomic_files import atomic_output
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
@@ -283,7 +284,7 @@ def write_kakaotalk_message_residue_csv(payload: dict[str, object], output: Path
         "attachment_length",
         "attachment_sha256",
     ]
-    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+    with atomic_output(output) as temporary, temporary.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for row in rows if isinstance(rows, list) else []:

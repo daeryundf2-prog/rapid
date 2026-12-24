@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
+from .atomic_files import atomic_write_text
+
 BROWSER_LARGE_RESULT_STRESS_VERSION = "browser-large-result-stress-harness-v1"
 DEFAULT_BROWSER_STRESS_RECORD_COUNT = 100_000
 DEFAULT_ROW_FILTER_TEXT_LIMIT = 900
@@ -288,5 +290,4 @@ def _write_browser_stress_payload(payload: dict[str, object], output_dir: str | 
     if output_dir is None:
         return
     output_path = Path(output_dir).expanduser().resolve()
-    output_path.mkdir(parents=True, exist_ok=True)
-    (output_path / "browser-large-result-stress.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(output_path / "browser-large-result-stress.json", json.dumps(payload, ensure_ascii=False, indent=2))

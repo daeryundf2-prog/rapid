@@ -22,6 +22,10 @@ function caseOfRunReason(runId: string | null): string | undefined {
 export interface CaseCommandFacts {
   /** include-in-report rows (case-db + case json); undefined until loaded. */
   reportCandidates: number | undefined;
+  /** WHY: the server's per-export cap, from the same response schema as `reportCandidates`. */
+  reportMaxItems: number | undefined;
+  /** WHY: an unreadable verdict list must not read as "ready to export" (undefined = still loading). */
+  reportCountsError?: string;
 }
 
 /**
@@ -184,6 +188,8 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
           runId: ctx.runId,
           runIsActive: ctx.runIsActive,
           reportCandidates: facts.reportCandidates,
+          reportMaxItems: facts.reportMaxItems,
+          reportCountsError: facts.reportCountsError,
         }),
       run: async (ctx) => {
         if (!ctx.runId) return;

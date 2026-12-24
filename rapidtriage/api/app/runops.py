@@ -33,6 +33,7 @@ from ...core.case import (
 )
 from ...core.case_db.case_memory import case_memory_markdown, case_memory_report
 from ...core.case_db.run_locator import canonical_run_case
+from ...core.case_json_store import CaseJsonLinkError
 from ...core.case_report import (
     build_case_report_markdown,
     case_report_export_paths,
@@ -96,6 +97,7 @@ from .email import (
     first_email_attachment_count,
 )
 from .helpers import (
+    CASE_JSON_LINK_DETAIL,
     allowed_source_roots,
     default_case_path,
     default_run_validation_package_path,
@@ -637,10 +639,13 @@ def build_run_output_preview(*, run_id: str, output_name: str, output_path: Path
 def load_case_payload_or_empty(case_path: Path) -> dict[str, object]:
     """Return the stored case payload, or an empty review payload when no
     bookmarks exist yet — a run-summary report/manifest is still valid."""
-    if not case_path.is_file():
-        return build_empty_case_payload(case_path, case_id=None, title=None)
     try:
         return load_case_payload(case_path)
+    except FileNotFoundError:
+        return build_empty_case_payload(case_path, case_id=None, title=None)
+    except CaseJsonLinkError as exc:
+        # WHY: a link (dangling or not) in place of the verdict file is refused, not a read failure: a 503 "try again" never clears it.
+        raise HTTPException(status_code=409, detail=CASE_JSON_LINK_DETAIL) from exc
     except CaseBookmarkError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -2430,7 +2435,7 @@ def build_run_artifact_export(
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-    # WHY: the CSV can list only the finished workbook's digests. The audit hashes both files after the CSV closes.
+    # WHY: a manifest cannot hold its own digest (written in place it listed the empty file's SHA-256); the audit receipt below hashes it.
     write_artifact_export_manifest(manifest_path, [output_path])
     write_audit_record(
         audit_path_for(output_path),

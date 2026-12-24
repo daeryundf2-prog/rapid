@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .docs import write_result
 from .e01 import (
     build_e01_segment_set_profile,
@@ -260,7 +261,7 @@ def run_e01_streaming_hash(
     }
     payload = {**payload_core, "manifest_sha256": stable_manifest_sha256(payload_core)}
     write_result(payload, json_path)
-    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_e01_streaming_hash_markdown(payload))
     if is_e01 and media.get("bytes_hashed") is not None and not media["available"]:
         raise E01StreamingHashError(f"{media['reason']} (컨테이너 해시는 {json_path}에 저장됨)")
     return payload
