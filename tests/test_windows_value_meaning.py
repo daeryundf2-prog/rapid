@@ -130,16 +130,20 @@ class RegistryValueTests(unittest.TestCase):
         root.path(cache + r"\C:").value("VolumeLabel", REG_SZ, sz(""))
         root.path(cache + r"\E:").value("VolumeLabel", REG_SZ, sz("MY $_@"))
         device = "_??_USBSTOR#Disk&Ven_SanDisk&Prod_Cruzer#4C53&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
-        for name in ("TO_B__MY $_@_3034076057", device + "A_B_1551191358", "ED_Q___3389815368"):
+        card = "_??_SD#VID_03&OID_5344#5&1#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+        version = root.path(r"Microsoft\Windows NT\CurrentVersion")
+        version.value("InstallDate", REG_DWORD, struct.pack("<I", 4_000_000_000))
+        for name in ("TO_B__MY $_@_3034076057", device + "A_B_1551191358", "ED_Q___3389815368", card + "CARD_1"):
             root.path("Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt\\" + name)
         with tempfile.TemporaryDirectory() as tmp:
             write_hive(Path(tmp), "Windows/System32/config/SOFTWARE", HiveWriter().build(root))
             rows = [row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "windows-mounted-device"]
         self.assertEqual(
             sorted((row["volume_label"], row.get("drive_letter"), row.get("volume_serial_number"), row.get("usb_serial_number")) for row in rows if row.get("volume_serial_number")),
-            [("A_B", None, "5C75-4D3E", "4C53&0"), ("MY $_@", None, "B4D8-5399", "")],
+            [("", None, "CA0C-7A48", ""), ("A_B", None, "5C75-4D3E", "4C53&0"), ("CARD", None, "0000-0001", ""), ("MY $_@", None, "B4D8-5399", "")],
         )
         self.assertEqual([(row["volume_label"], row["drive_letter"]) for row in rows if row.get("drive_letter")], [("MY $_@", "E:")])
+        self.assertTrue(all("설치 원본" in row["evidence_note"] for row in rows), "every key is older than this installation")
 
     def test_files_left_out_of_shadow_copies_and_backups(self) -> None:
         """The same case, answer 50: an OST is not in the shadow copy because Outlook put it on this list."""

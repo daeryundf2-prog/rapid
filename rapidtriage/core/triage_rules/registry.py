@@ -158,6 +158,8 @@ class UsbSerialCross(Rule):
         self.mounted_guids: dict[str, list[str]] = {}
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type == "windows-mounted-device" and row.text("mount_kind") == "volume-label":
+            return None
         if row.type == "windows-mounted-device":
             label = row.text("drive_letter", "mount_name", "value_name")
             serial = normalize_serial(row.get("usb_serial_number"))
