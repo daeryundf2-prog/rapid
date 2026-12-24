@@ -8255,6 +8255,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
+    "process-run-errors": {
+      "label": "process-run-errors",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-errors"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "process-run-id": {
       "label": "process-run-id",
       "kind": "panel",

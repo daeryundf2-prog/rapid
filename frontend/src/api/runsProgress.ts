@@ -76,11 +76,11 @@ export function useRunsPoll() {
     queryFn: listRunsWithProgress,
     refetchInterval: (q) => runsPollInterval(q.state.data),
   });
-  const { data, isError, error } = query;
+  const { data, dataUpdatedAt, isError, error } = query;
   const unauthorized = isError && error instanceof ApiError && error.status === 401;
   useEffect(() => {
-    if (data) useAppStore.getState().setRuns(data);
-  }, [data]);
+    if (data && dataUpdatedAt) useAppStore.getState().setRuns(data);
+  }, [data, dataUpdatedAt]);
   useEffect(() => {
     if (isError) useAppStore.getState().setRunsStatus("error");
   }, [isError]);

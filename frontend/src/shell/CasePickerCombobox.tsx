@@ -2,32 +2,34 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 
 import { CommandButton } from "../commands/CommandButton";
 import { Popover } from "../components/Popover";
 import { Icon } from "../icons";
-import { useRoute, useRuns } from "../state/hooks";
+import { useRoute, useRuns, useTimezone } from "../state/hooks";
 import { type CaseOption, casePickerOptions, caseStatusLabel, moveActiveIndex } from "./casePicker";
 
 export function CasePickerCombobox() {
   const { runs } = useRuns();
   const { route, navigate } = useRoute();
+  const { timezone } = useTimezone();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(-1);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
   const listId = useId();
   const optionPrefix = useId();
 
-  const options = useMemo(() => casePickerOptions(runs, query), [runs, query]);
+  const options = useMemo(() => casePickerOptions(runs, timezone, query), [runs, timezone, query]);
   const current = runs.find((run) => run.run_id === route.runId);
-  const currentOption = current ? casePickerOptions([current])[0] : undefined;
-  const activeIndex = active >= options.length ? options.length - 1 : active;
+  const currentOption = current ? casePickerOptions([current], timezone)[0] : undefined;
+  const found = options.findIndex((o) => o.runId === activeId);
+  const activeIndex = found >= 0 ? found : options.length ? 0 : -1;
   const activeOption = activeIndex >= 0 ? options[activeIndex] : undefined;
 
   // Each opening starts on the current case (or the first row).
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset once per opening
   useEffect(() => {
     if (!open) return;
-    const index = options.findIndex((o) => o.runId === route.runId);
-    setActive(index >= 0 && !query ? index : options.length ? 0 : -1);
+    const currentRow = query ? undefined : options.find((o) => o.runId === route.runId);
+    setActiveId(currentRow?.runId ?? options[0]?.runId ?? null);
   }, [open]);
 
   const close = () => {
@@ -43,13 +45,14 @@ export function CasePickerCombobox() {
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setActive(moveActiveIndex(activeIndex, event.key === "ArrowDown" ? 1 : -1, options.length));
+      const next = moveActiveIndex(activeIndex, event.key === "ArrowDown" ? 1 : -1, options.length);
+      setActiveId(options[next]?.runId ?? null);
     } else if (event.key === "Home" && options.length) {
       event.preventDefault();
-      setActive(0);
+      setActiveId(options[0]?.runId ?? null);
     } else if (event.key === "End" && options.length) {
       event.preventDefault();
-      setActive(options.length - 1);
+      setActiveId(options[options.length - 1]?.runId ?? null);
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (activeOption) choose(activeOption);
@@ -121,7 +124,7 @@ export function CasePickerCombobox() {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setActive(0);
+            setActiveId(null);
           }}
           onKeyDown={onInputKeyDown}
         />
@@ -139,7 +142,7 @@ export function CasePickerCombobox() {
                 aria-selected={index === activeIndex}
                 aria-current={option.runId === route.runId ? "true" : undefined}
                 className={`case-picker-option${index === activeIndex ? " active" : ""}${option.runId === route.runId ? " is-current" : ""}`}
-                onMouseMove={() => setActive(index)}
+                onMouseMove={() => setActiveId(option.runId)}
                 onClick={() => choose(option)}
               >
                 {/* The open case: a check in the accent ink (the tint is the keyboard/hover row). */}

@@ -1033,7 +1033,6 @@
 
 ### Fixed
 
-<<<<<<< HEAD
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
@@ -1065,7 +1064,6 @@
   means carries `participants_status`.
 - A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
 - A Google Drive permission change without a sharing state in the log is a permission change, not a share.
-=======
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
@@ -1078,7 +1076,6 @@
   of the page before, also past the first 500 rows; the last page says when a source had more matches than
   can be paged. A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
   documents source as partially searched.
->>>>>>> hunt/search-1225
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
   documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office

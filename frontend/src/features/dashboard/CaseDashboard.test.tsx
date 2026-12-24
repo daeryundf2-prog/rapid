@@ -403,6 +403,25 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(window.location.hash).toBe("#/case/r1/review/board/excluded");
   });
 
+  it("says the busiest time has no zoned events instead of loading forever when every clock is undetermined", async () => {
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1/timeline-histogram": {
+        ...histogram,
+        parsed_events: 0,
+        bucket_count: 0,
+        buckets: [],
+        zone_undetermined_events: 9,
+      },
+    });
+    const overview = screen.getByTestId("dash-overview");
+    await within(overview).findByRole("list", { name: "질문별 첫 답" });
+    const busiest = within(overview).getByTestId("overview-figures.button.busiest");
+    await waitFor(() => expect(busiest.textContent).toContain("시간대 미확정 9건만 있음"));
+    expect(busiest.textContent).not.toContain("불러오는 중");
+    expect((busiest as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("leaves the verdict breakdown out until the first verdict", async () => {
     await renderDashboard({
       ...overviewRoutes,
@@ -449,6 +468,36 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     fireEvent.click(within(failed).getByRole("button", { name: "처리 단계 보기" }));
     expect(useAppStore.getState().route.collection).toBe("process");
     expect(screen.getByTestId("dash-status").textContent).toContain("실패");
+  });
+
+  it("says a failed or cancelled run has no briefing instead of waiting for processing to end", async () => {
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1": {
+        run_id: "r1",
+        status: "cancelled",
+        request: { root: "D:/ev/case1.E01", mode: "fraud" },
+        progress: { status: "cancelled" },
+      },
+    });
+    const briefing = screen.getByTestId("dash-briefing");
+    expect(briefing.textContent).toContain("처리가 끝까지 완료되지 않아 브리핑을 만들지 않았습니다.");
+    expect(briefing.textContent).not.toContain("처리가 끝나면");
+  });
+
+  it("says the briefing failed to load instead of waiting for processing to end", async () => {
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1/briefing": () =>
+        new Response(JSON.stringify({ detail: "briefing exploded" }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    const briefing = screen.getByTestId("dash-briefing");
+    await waitFor(() =>
+      expect(briefing.textContent).toContain("브리핑을 불러오지 못했습니다. briefing exploded"),
+    );
   });
 
   it("says an empty run is empty instead of 0 0 0 0", async () => {

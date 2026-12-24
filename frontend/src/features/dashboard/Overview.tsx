@@ -65,22 +65,21 @@ const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
 export function Briefing({
   lines,
   processLines,
-  ready,
+  pending,
   onOpen,
 }: {
   lines: BriefingLine[];
   /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
   processLines: number;
-  // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
-  ready: boolean;
+  pending: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {
   const headingId = useId();
   return (
     <section className="dash-briefing" aria-labelledby={headingId} data-testid="dash-briefing">
       <h2 id={headingId}>브리핑</h2>
-      {!ready ? (
-        <p className="dash-note">처리가 끝나면 브리핑이 표시됩니다.</p>
+      {pending !== null ? (
+        <p className="dash-note">{pending}</p>
       ) : lines.length ? (
         <ul className="dash-briefing-list">
           {lines.map((line) => (
@@ -211,14 +210,21 @@ function FigureList({
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   const busiestText = histogram.isError
     ? { value: "—", pop: "날짜별 활동을 불러오지 못했습니다" }
-    : !busiest
-      ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
-      : {
+    : busiest
+      ? {
           value: activity.busiestHour
             ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
             : busiest.label,
           pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
-        };
+        }
+      : events === undefined || histogram.isPending
+        ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
+        : {
+            value: "—",
+            pop: undetermined
+              ? `시각이 확정된 이벤트가 없습니다 · 시간대 미확정 ${formatCount(undetermined)}건만 있음`
+              : "시각이 확정된 이벤트가 없습니다",
+          };
   const isEmpty = (card: QuestionCard) => card.count === 0;
   const shown = cards.filter((card) => !isEmpty(card));
   const tiles = shown.length + (events === 0 ? 0 : 1);
