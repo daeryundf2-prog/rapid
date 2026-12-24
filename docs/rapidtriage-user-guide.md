@@ -651,7 +651,7 @@ The app writes its log to `logs/rapidtriage.log` in the app data folder (Windows
 
 To ask for help, run `rapidtriage support-bundle --output FILE.zip [--run OUTPUT_DIR]` or download `GET /api/support-bundle?run_id=<id>`. The ZIP holds versions and engine state, the scrubbed end of the log, scrubbed crash reports and, for the run, its plan, step statuses and counts. It never holds evidence content or evidence file names from the run. Free text in the log is scrubbed by pattern, so read the files before sending them; the `README.txt` inside lists what is and is not included.
 
-If the saved run list (`runs.json`) is damaged, RapidTriage keeps it as `runs.json.corrupt-<time>`, starts with the runs it could read and says so on the console and in `/api/doctor`. Starting `rapidtriage web` while it already serves the same port, or another port with the same run list, changes nothing and prints how to return to the running console. A second server needs its own run list (`RAPIDTRIAGE_STATE_PATH`).
+If the saved run list (`runs.json`) is damaged, RapidTriage keeps it as `runs.json.corrupt-<time>`, starts with the runs it could read and says so on the console and in `/api/doctor`. Starting `rapidtriage web` while it already serves the same port, or another port with the same run list, changes nothing and prints how to return to the running console. A second server needs its own run list in another folder (`RAPIDTRIAGE_STATE_PATH`).
 
 Back up Case DB work before upgrades or handoff:
 

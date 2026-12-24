@@ -219,6 +219,11 @@ def run_unified_search(
         warnings.append(f"케이스 DB 색인을 쓰지 못해 산출물을 훑어 검색했습니다: {index_error}")
     if budget.truncated:
         warnings.append(f"시간 제한({budget.seconds:g}초)에 걸려 산출물 일부는 검색하지 못했습니다. 범위를 줄이거나 케이스 DB 색인을 만드세요")
+    if budget.unread_documents:
+        warnings.append(
+            f"문서 {budget.unread_documents:,}건은 원본을 읽지 못해 본문을 검색하지 못했습니다. 검색어가 없다는 뜻이 아닙니다. "
+            "증거 원본이 이 PC에 연결되어 있는지 확인하세요"
+        )
     if budget.unread_outputs:
         warnings.append(f"읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(budget.unread_outputs)}")
     if limit_cut:

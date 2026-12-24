@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from ...search_sources import (
@@ -67,10 +67,12 @@ def checked_search_conditions(
     metadata_filters: Iterable[str] | None,
     review_status: str | None,
     verification_status: str | None,
+    *,
+    allowed_sources: Collection[str] = CASE_SEARCH_SOURCES,
 ) -> tuple[set[str], dict[str, str], str | None, str | None]:
     """The checked conditions of a case search; one that names nothing known is refused, never dropped."""
     try:
-        source_filter = checked_search_sources(sources, CASE_SEARCH_SOURCES)
+        source_filter = checked_search_sources(sources, allowed_sources)
     except SearchSourceError as exc:
         raise CaseDatabaseError(str(exc)) from exc
     metadata = parse_metadata_filters(metadata_filters or [])

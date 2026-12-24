@@ -43,6 +43,7 @@ from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
 from .row_links import RowLinks
+from .run_attribution import attributed_case_id
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -70,7 +71,8 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
     when no persisted case exists. Prefer an existing ``run-<run_id>`` case
     (older ensure calls), then the persisted case, then a case persisted
     under an older id form (:func:`legacy_run_case_ids`, e.g.
-    ``run-run-subset7``), else ``run-<run_id>``.
+    ``run-run-subset7``), then the case that holds the run's rows (the id of a
+    renamed folder names the old one), else ``run-<run_id>``.
     """
     output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
     database = output_dir / CASE_DB_FILE_NAME
@@ -91,8 +93,9 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
                 f"SELECT case_id FROM case_record WHERE case_id IN ({', '.join('?' for _ in wanted)})", wanted
             )
         }
+        moved = attributed_case_id(connection, summary) if not rows else None
     except sqlite3.Error:
-        rows = set()
+        rows, moved = set(), None
     finally:
         connection.close()
     if legacy in rows:
@@ -102,7 +105,7 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
     for case_id in older:
         if case_id in rows:
             return database, case_id
-    return database, legacy
+    return database, moved or legacy
 
 
 def normalize_collection(collection: str, kind: str = "") -> tuple[str, str]:

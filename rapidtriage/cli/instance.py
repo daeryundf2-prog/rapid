@@ -36,9 +36,9 @@ PORT_TAKEN_MESSAGE = """포트 {port}번을 사용할 수 없어 RapidTriage를 
 다른 포트로 실행하세요. 예: rapidtriage web --port {other}"""
 
 RUN_LIST_TAKEN_MESSAGE = """RapidTriage가 다른 주소에서 이미 실행 중입니다: {url}
-서버 두 개가 같은 처리 작업 목록({state})을 쓰면 진행 중인 작업이 중단된 것으로 바뀌고 목록이 서로 지워지므로 시작하지 않습니다.
+서버 두 개가 한 폴더({folder})의 처리 작업 목록과 사건 목록을 함께 쓰면 진행 중인 작업이 중단된 것으로 바뀌고 목록이 서로 지워지므로 시작하지 않습니다.
 실행 중인 콘솔을 사용하거나, 그 콘솔 창에서 Ctrl+C로 종료한 뒤 다시 실행하세요.
-따로 실행해야 하면 환경 변수 RAPIDTRIAGE_STATE_PATH에 다른 목록 파일을 지정하세요."""
+따로 실행해야 하면 환경 변수 RAPIDTRIAGE_STATE_PATH에 다른 폴더의 목록 파일을 지정하세요. 같은 폴더의 다른 파일로는 시작하지 않습니다."""
 
 
 class ServerAlreadyRunning(Exception):
@@ -104,7 +104,7 @@ def _lock_run_list(path: Path) -> int | None:
         while (descriptor := try_lock_file(path)) is None:
             if time.monotonic() >= deadline:
                 raise ServerAlreadyRunning(
-                    RUN_LIST_TAKEN_MESSAGE.format(url=_recorded_url(path) or "주소 확인 못 함", state=default_state_path())
+                    RUN_LIST_TAKEN_MESSAGE.format(url=_recorded_url(path) or "주소 확인 못 함", folder=path.parent)
                 )
             time.sleep(POLL_SECONDS)
     except OSError:

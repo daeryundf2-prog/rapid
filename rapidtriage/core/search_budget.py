@@ -34,10 +34,13 @@ def resolve_scan_budget_seconds(value: float | None = None) -> float:
 class SourceScan:
     """Per-source scan slice: counts rows and enforces the slice deadline.
 
-    ``unchecked`` counts the rows that were read but not searched to their end in time.
+    ``unchecked`` counts the rows that were read but not searched to their end in time,
+    ``unread_documents`` the documents whose text could not be read again.
     """
 
-    __slots__ = ("deadline", "elapsed", "matches", "rows", "source", "started", "stopped", "unchecked", "unread_outputs")
+    __slots__ = (
+        "deadline", "elapsed", "matches", "rows", "source", "started", "stopped", "unchecked", "unread_documents", "unread_outputs",
+    )
 
     def __init__(self, source: str, deadline: float | None) -> None:
         self.source = source
@@ -46,6 +49,7 @@ class SourceScan:
         self.matches = 0
         self.unchecked = 0
         self.stopped = ""
+        self.unread_documents = 0
         self.unread_outputs: list[str] = []
         self.started = time.monotonic()
         self.elapsed = 0.0
@@ -73,10 +77,11 @@ class SourceScan:
         return {
             "rows": self.rows,
             "matches": self.matches,
-            "complete": not self.stopped and not self.unchecked and not self.unread_outputs,
+            "complete": not (self.stopped or self.unchecked or self.unread_documents or self.unread_outputs),
             "unchecked_rows": self.unchecked,
             "stopped": self.stopped or None,
             "elapsed_ms": round(self.elapsed * 1000, 1),
+            **({"unread_documents": self.unread_documents} if self.unread_documents else {}),
             **({"unread_outputs": list(self.unread_outputs)} if self.unread_outputs else {}),
         }
 
@@ -119,6 +124,10 @@ class SearchBudget:
     @property
     def unread_outputs(self) -> list[str]:
         return sorted({name for scan in self.sources.values() for name in scan.unread_outputs})
+
+    @property
+    def unread_documents(self) -> int:
+        return sum(scan.unread_documents for scan in self.sources.values())
 
     def elapsed_ms(self) -> float:
         return round((time.monotonic() - self.started) * 1000, 1)

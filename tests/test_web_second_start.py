@@ -13,6 +13,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from rapidtriage.cli import instance
 
 START_SECONDS = 120
 LAUNCHER = """
@@ -122,6 +125,22 @@ class SecondStartTests(unittest.TestCase):
         self.assertIn("RAPIDTRIAGE_STATE_PATH", text)
         self.assertEqual(self.state.read_bytes(), saved)
         self.assertEqual(len(self.opened()), 1)
+
+    def test_the_advice_for_a_second_server_works(self) -> None:
+        def claim(state: Path):
+            environment = mock.patch.dict(os.environ, {"RAPIDTRIAGE_STATE_PATH": str(state)})
+            return environment, instance.claimed_address("127.0.0.1", free_port())
+
+        first, running = claim(self.state)
+        with first, running, mock.patch.object(instance, "RUN_LIST_WAIT_SECONDS", 0.0):
+            same_folder, refused = claim(self.state.with_name("other.json"))
+            with same_folder, self.assertRaises(instance.ServerAlreadyRunning) as caught, refused:
+                pass
+            self.assertIn("다른 폴더의 목록 파일을 지정하세요", str(caught.exception))
+            self.assertIn(str(self.state.parent), str(caught.exception))
+            other_folder, accepted = claim(self.base / "second" / "runs.json")
+            with other_folder, accepted:
+                pass
 
     def test_a_double_click_starts_one_server(self) -> None:
         both = [self.start(), self.start()]

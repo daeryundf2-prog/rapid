@@ -26,6 +26,7 @@ from ..case_db.row_links import link_marked_rows
 from ..case_db.run_attribution import (
     RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
+    attributed_case_id,
     attributed_evidence_source_id,
 )
 from ..case_db.run_search_rows import (
@@ -266,6 +267,7 @@ def build_run_case_db(
     }
     summary = {
         "root": root,
+        "output_dir": str(output_dir),
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
     }
@@ -289,7 +291,9 @@ def build_run_case_db(
             if run_id:
                 case_ids.insert(0, f"run-{run_id}")
             cases = {row[0] for row in connection.execute("SELECT case_id FROM case_record")}
-            case_id = next((candidate for candidate in case_ids if candidate in cases), run_case_id(output_dir))
+            case_id = next((candidate for candidate in case_ids if candidate in cases), None)
+            if case_id is None:
+                case_id = attributed_case_id(connection, summary) or run_case_id(output_dir)
             record["case_id"] = case_id
             previous = _last_completed_source(connection, summary, case_id, input_fingerprint) if same_evidence else None
             earlier = attributed_evidence_source_id(connection, summary)

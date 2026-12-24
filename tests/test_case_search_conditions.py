@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,25 @@ class CaseSearchConditionTests(unittest.TestCase):
                 run_unified_search(self.summary, ["invoice"], sources=sources)
         docs = run_unified_search(self.summary, ["invoice"], sources=["docs"])
         self.assertEqual(docs["options"]["sources"], ["documents"])
+
+    def test_every_source_the_console_offers_can_be_searched_and_saved(self) -> None:
+        frontend = Path(__file__).resolve().parents[1] / "frontend" / "src" / "api"
+        offered = re.search(r"SEARCH_SOURCES[^=]*= \[(.*?)\n\];", (frontend / "keywordPacks.ts").read_text(encoding="utf-8"), re.DOTALL)
+        questions = (frontend / "questionSearch.ts").read_text(encoding="utf-8")
+        chosen = re.search(r"SOURCE_OF_COLLECTION[^=]*= \{(.*?)\n\};", questions, re.DOTALL)
+        sources = {
+            *re.findall(r'id: "(\w+)"', offered.group(1)),
+            *re.findall(r': "(\w+)"', chosen.group(1)),
+            *re.findall(r'sources\.push\("(\w+)"\)', questions),
+        }
+        self.assertTrue({"documents", "web"} <= sources, sources)
+        for scope in (*([source] for source in sorted(sources)), sorted(sources), []):
+            with self.subTest(scope=scope):
+                run_unified_search(self.summary, ["invoice"], sources=scope)
+                saved = self.database.save_search(case_id="C1", name="범위", keywords=["invoice"], sources=scope)
+                self.assertEqual(saved["filters"]["sources"], sorted(scope))
+        with self.assertRaises(CaseDatabaseError):
+            self.database.save_search(case_id="C1", name="범위", keywords=["invoice"], sources=["documnts"])
 
     def test_the_command_line_prints_the_warnings(self) -> None:
         with mock.patch.object(row_filter.CaseRowFilter, "within_budget", return_value=True), mock.patch(

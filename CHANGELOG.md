@@ -928,11 +928,14 @@
   that were not searched to the end. The command line prints these warnings.
 - A result file that lost rows no longer looks like a smaller result: pages carry `unreadable_rows` and `truncated`,
   and `matched` is empty. Analysis rows without their file answer 404.
-- A second `rapidtriage web` on another port does not start while a server uses the same run list. It marked the
+- A copied, moved or renamed run folder is searched through its own case DB and search index, also on a computer
+  without the evidence and when the folder was made on Windows. The review board of a renamed folder shows its
+  verdicts; they were missing before. A search that has to read the documents again says how many it could not read.
+- A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
   running runs as interrupted, and the two servers overwrote each other's list.
 - The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not
   replace a case by an import that lacks some of its runs. Two case numbers that are stored under one id
-  (`2026/1`, `2026-1`) are not joined.
+  (`2026/1`, `2026-1`) are not joined; the id shown in the list means the case it is shown for.
 - A run that could not be recorded in its case is cancelled, and the answer names it.
 - The input inventory of an audit receipt leaves out files that a link reaches outside the evidence, and counts such links.
 - One damaged value, page or file no longer hides the readable evidence around it.
