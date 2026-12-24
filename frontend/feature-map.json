@@ -8195,6 +8195,17 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
+    "paged-rows-note.button.button": {
+      "label": "button",
+      "kind": "action",
+      "selector": {
+        "testId": "paged-rows-note.button.button"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/pagedRows.tsx#PagedRowsNote"
+    },
     "palette-button": {
       "label": "명령 팔레트",
       "kind": "action",
@@ -11401,17 +11412,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
-    },
-    "user-activity-cut": {
-      "label": "user-activity-cut",
-      "kind": "panel",
-      "selector": {
-        "testId": "user-activity-cut"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
     },
     "user-activity-error": {
       "label": "user-activity-error",
