@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..._shared import file_hashes
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
+from .constants import SHORTCUT_PATTERN
 from .jumplist import jump_list_metadata
 from .lnk import parse_lnk_metadata
 
@@ -18,7 +19,7 @@ def iter_profile_shortcuts(user_root: Path, recent_root: Path) -> Iterable[Path]
     ``Recent-Archive`` is not mistaken for ``Recent``.
     """
     recent_parts = tuple(part.lower() for part in recent_root.parts)
-    for candidate in sorted(user_root.rglob("*.lnk"), key=lambda item: str(item).lower()):
+    for candidate in sorted(user_root.rglob(SHORTCUT_PATTERN), key=lambda item: str(item).lower()):
         if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) == recent_parts:
             continue
         if candidate.is_file():
@@ -31,6 +32,7 @@ SHORTCUT_LOCATION_MARKERS = (
     ("\\internet explorer\\quick launch\\user pinned\\taskbar\\", "taskbar-pinned"),
     ("\\internet explorer\\quick launch\\", "quick-launch"),
     ("\\microsoft\\windows\\winx\\", "winx-menu"),
+    ("\\microsoft\\office\\recent\\", "office-recent"),
     ("\\desktop\\", "desktop"),
     ("\\documents\\", "documents"),
     ("\\downloads\\", "downloads"),

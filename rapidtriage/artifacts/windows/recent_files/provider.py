@@ -15,6 +15,7 @@ from .constants import (
     PARSER_VERSION,
     RECENT_PATTERNS,
     RECENT_ROOT,
+    SHORTCUT_PATTERN,
     TEMPLATE_PROFILE_NAMES,
 )
 from .shortcuts import (
@@ -59,7 +60,10 @@ class WindowsRecentFilesProvider:
         # Launch, WinX ...) are the same Shell Link format, scoped with a
         # ``location`` label so they are not mistaken for recent-file use.
         for candidate in iter_profile_shortcuts(user_root, recent_root):
-            yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
+            location = shortcut_location(candidate, user_root)
+            # Office keeps its own list of opened documents, apart from the Windows Recent folder.
+            artifact_type = "recent-shortcut" if location == "office-recent" else "shell-shortcut"
+            yield from self._records_for(candidate, artifact_type, user_root, location)
 
     def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
         if not recent_root.is_dir():
@@ -75,7 +79,7 @@ class WindowsRecentFilesProvider:
     def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
         if not start_menu.is_dir():
             return
-        for candidate in sorted(start_menu.rglob("*.lnk"), key=lambda item: str(item).lower()):
+        for candidate in sorted(start_menu.rglob(SHORTCUT_PATTERN), key=lambda item: str(item).lower()):
             if candidate.is_file():
                 yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
 
