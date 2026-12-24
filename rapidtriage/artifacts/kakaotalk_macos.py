@@ -16,8 +16,10 @@ import subprocess
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
+from ..core.kakaotalk_attachments import file_part
 from ..core.models import ArtifactRecord
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
@@ -65,16 +67,34 @@ KAKAO_MAC_SKIP_DIR_NAMES = {
 EMPTY_ACCOUNT_SHA512 = (
     "31bca02094eb78126a517b206a88c73cfa9ec6f704c7030d18212cace820f025f00bf0ea68dbf3f3a5436ca63b53bf7bf80ad8d5de7d8359d0b7fed9dbc3ab99"
 )
-SQLCIPHER_TIMEOUT_SECONDS = 6
+SQLCIPHER_TIMEOUT_SECONDS = 30
+SQLCIPHER_EXPORT_TIMEOUT_SECONDS = 300
 DEFAULT_MACOS_REPORT_MAX_MESSAGES = 100_000
 DEFAULT_MACOS_REPORT_MAX_CONTEXT_ROWS = 100_000
 VIEWER_MAX_MESSAGES = 5_000
 VIEWER_MAX_CONTEXT_WARNINGS = 20
-MACOS_REPORT_VERSION = "kakaotalk-macos-report-v1"
+MACOS_REPORT_VERSION = "kakaotalk-macos-report-v2"
+MESSAGE_EXPORT_NOTES = {
+    "timeout": "시간 제한 안에 읽지 못함 — 메시지가 없다는 뜻이 아님",
+    "tool-failed": "sqlcipher 실행 실패 — 메시지가 없다는 뜻이 아님",
+    "unreadable-output": "sqlcipher 출력에서 열 이름을 찾지 못함 — 값을 맞출 수 없어 내보내지 않음",
+    "sqlite-read-failed": "SQLite 읽기 실패 — 메시지가 없다는 뜻이 아님",
+    "sqlcipher-not-installed": "sqlcipher가 없어 암호화 DB를 읽지 못함",
+    "sqlcipher-working-copy-failed": "작업 사본을 만들지 못해 읽지 못함",
+    "sqlcipher-context-not-reopened": "키 후보로 DB를 열지 못함",
+    "no-readable-message-table": "메시지 표를 찾지 못함",
+    "empty-message-table": "메시지 표에 행이 없음",
+    "message-limit-reached": "메시지 상한에 이르러 이 DB는 읽지 않음",
+    "partial": "메시지 일부만 내보냄",
+}
 
 
 class KakaoTalkMacOsReportError(RuntimeError):
     """Raised when a macOS KakaoTalk report cannot be produced safely."""
+
+
+class KakaoTalkMacOsReadError(RuntimeError):
+    """A message or context table that could not be read; ``args[0]`` is a key of ``MESSAGE_EXPORT_NOTES``."""
 
 
 class KakaoTalkMacOsProvider:
@@ -375,7 +395,7 @@ def analyze_kakaotalk_macos_sqlite(
                 if not is_kakaotalk_message_table_candidate(table_name, columns):
                     continue
                 row_count = sqlite_count(connection, table_name)
-                row_total += row_count
+                row_total += row_count or 0
                 candidates.append(
                     {
                         "table": table_name,
@@ -872,7 +892,7 @@ def sqlcipher_schema_and_message_counts(
         if not is_kakaotalk_message_table_candidate(table_name, columns):
             continue
         row_count = sqlcipher_count_rows(tool, path, key, compatibility, table_name)
-        row_total += row_count
+        row_total += row_count or 0
         message_candidates.append(
             {
                 "table": table_name,
@@ -907,9 +927,10 @@ def sqlcipher_table_columns(tool: str, path: Path, key: str, compatibility: int,
     return columns
 
 
-def sqlcipher_count_rows(tool: str, path: Path, key: str, compatibility: int, table_name: str) -> int:
+def sqlcipher_count_rows(tool: str, path: Path, key: str, compatibility: int, table_name: str) -> int | None:
+    """Rows of the table; ``None`` when they could not be counted."""
     if not SAFE_SQL_NAME_RE.fullmatch(table_name):
-        return 0
+        return None
     sql = (
         f"PRAGMA cipher_default_compatibility = {compatibility};\n"
         f"PRAGMA key = '{key}';\n"
@@ -917,11 +938,11 @@ def sqlcipher_count_rows(tool: str, path: Path, key: str, compatibility: int, ta
     )
     completed = run_sqlcipher(tool, path, sql)
     if completed is None or completed.returncode != 0:
-        return 0
+        return None
     try:
         return int(completed.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
-        return 0
+        return None
 
 
 SQLCIPHER_WORKING_DATABASE_NAME = "source.db"
@@ -987,12 +1008,12 @@ def sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]
         return []
 
 
-def sqlite_count(connection: sqlite3.Connection, table_name: str) -> int:
+def sqlite_count(connection: sqlite3.Connection, table_name: str) -> int | None:
+    """Rows of the table; ``None`` when they could not be counted."""
     try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
-        return int(row[0]) if row else 0
-    except (sqlite3.DatabaseError, TypeError, ValueError):
-        return 0
+        return int(connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[0])
+    except sqlite3.DatabaseError:
+        return None
 
 
 def classify_kakaotalk_macos_db_role(path: Path, analysis: Mapping[str, object]) -> str:
@@ -1144,6 +1165,7 @@ def run_kakaotalk_macos_report(
         identity_context = build_kakaotalk_macos_identity_context(db_path)
         analysis = analyze_kakaotalk_macos_sqlite(db_path, sqlite_meta, identity_context=identity_context)
         source_hashes = compute_hashes(db_path)
+        limit_reached = max_messages > 0 and remaining <= 0
         db_entry: dict[str, object] = {
             "source_path": str(db_path.resolve()),
             "source_size": safe_file_size(db_path),
@@ -1154,8 +1176,14 @@ def run_kakaotalk_macos_report(
             "plain_sqlite_opened": analysis.get("db_access_status") == "plain-sqlite-opened",
             "compatibility_mode": None,
             "message_table": "",
-            "message_export_status": "not-attempted",
+            "message_table_row_count": None,
+            "message_rows_exported": 0,
+            "message_export_status": "message-limit-reached" if limit_reached else "not-attempted",
         }
+        if limit_reached:
+            db_entry["message_table_row_count"] = analysis.get("message_row_count_estimate")
+            databases.append(db_entry)
+            continue
         exported_rows: list[dict[str, object]] = []
         table_name = ""
 
@@ -1178,17 +1206,25 @@ def run_kakaotalk_macos_report(
                         db_entry["sqlcipher_opened"] = True
                         db_entry["db_access_status"] = "sqlcipher-opened-read-only"
                         db_entry["compatibility_mode"] = context["compatibility"]
-                        exported_rows, table_name = read_kakaotalk_macos_sqlcipher_messages(
-                            db_path,
-                            key=str(context["key"]),
-                            compatibility=int(context["compatibility"]),
-                            table_names=list(context["table_names"]),
-                            max_rows=remaining,
-                            include_message_text=include_message_text,
-                            tool=sqlcipher_tool,
-                            working_path=working_path,
-                            source_hash=str(source_hashes.get("sha256", "")),
-                        )
+                        table_name = select_kakaotalk_macos_message_table(list(context["table_names"]))
+                        try:
+                            exported_rows = read_kakaotalk_macos_sqlcipher_messages(
+                                db_path,
+                                key=str(context["key"]),
+                                compatibility=int(context["compatibility"]),
+                                table_name=table_name,
+                                max_rows=remaining,
+                                include_message_text=include_message_text,
+                                tool=sqlcipher_tool,
+                                working_path=working_path,
+                                source_hash=str(source_hashes.get("sha256", "")),
+                            )
+                        except KakaoTalkMacOsReadError as exc:
+                            db_entry["message_export_status"] = str(exc.args[0])
+                        if table_name:
+                            db_entry["message_table_row_count"] = sqlcipher_count_rows(
+                                sqlcipher_tool, working_path, str(context["key"]), int(context["compatibility"]), table_name
+                            )
                         context_rows, context_coverage = read_kakaotalk_macos_sqlcipher_context_rows(
                             db_path,
                             key=str(context["key"]),
@@ -1203,12 +1239,15 @@ def run_kakaotalk_macos_report(
                         rooms.extend(context_rows)
                         context_row_coverage.extend(context_coverage)
         elif db_access_status == "plain-sqlite-opened":
-            exported_rows, table_name = read_kakaotalk_macos_plain_messages(
-                db_path,
-                max_rows=remaining,
-                include_message_text=include_message_text,
-                source_hash=str(source_hashes.get("sha256", "")),
-            )
+            try:
+                exported_rows, table_name, db_entry["message_table_row_count"] = read_kakaotalk_macos_plain_messages(
+                    db_path,
+                    max_rows=remaining,
+                    include_message_text=include_message_text,
+                    source_hash=str(source_hashes.get("sha256", "")),
+                )
+            except KakaoTalkMacOsReadError as exc:
+                db_entry["message_export_status"] = str(exc.args[0])
             context_rows, context_coverage = read_kakaotalk_macos_plain_context_rows(
                 db_path,
                 include_text=include_message_text,
@@ -1217,19 +1256,38 @@ def run_kakaotalk_macos_report(
             )
             rooms.extend(context_rows)
             context_row_coverage.extend(context_coverage)
+        else:
+            db_entry["message_export_status"] = "sqlite-read-failed"
 
+        db_entry["message_table"] = table_name
+        db_entry["message_rows_exported"] = len(exported_rows)
         if exported_rows:
-            db_entry["message_export_status"] = "exported"
-            db_entry["message_table"] = table_name
+            row_count = db_entry["message_table_row_count"]
+            complete = isinstance(row_count, int) and row_count <= len(exported_rows)
+            db_entry["message_export_status"] = "exported" if complete else "partial"
             messages.extend(exported_rows)
             media.extend(extract_kakaotalk_macos_media_rows(exported_rows, source_hash=str(source_hashes.get("sha256", ""))))
             if max_messages > 0:
                 remaining = max(max_messages - len(messages), 0)
         elif db_entry["message_export_status"] == "not-attempted":
-            db_entry["message_export_status"] = "no-readable-message-table"
+            if not table_name:
+                db_entry["message_export_status"] = "no-readable-message-table"
+            else:
+                db_entry["message_export_status"] = (
+                    "empty-message-table" if db_entry["message_table_row_count"] == 0 else "unreadable-output"
+                )
         databases.append(db_entry)
-        if max_messages > 0 and remaining <= 0:
-            break
+
+    for db_entry in databases:
+        note = MESSAGE_EXPORT_NOTES.get(str(db_entry["message_export_status"]), "")
+        if note:
+            total = db_entry["message_table_row_count"]
+            count = f"전체 {total:,}건" if isinstance(total, int) else "전체 건수 확인 못 함"
+            db_entry["message_export_note_ko"] = f"{note} ({count} 중 {db_entry['message_rows_exported']:,}건 내보냄)"
+    unread_databases = [
+        item for item in databases if item["message_export_status"] not in {"exported", "empty-message-table", "no-readable-message-table"}
+    ]
+    known_rows = sum(int(item["message_table_row_count"] or 0) for item in databases)
 
     messages_csv = output_dir / "kakaotalk_macos_messages.csv"
     rooms_csv = output_dir / "kakaotalk_macos_rooms.csv"
@@ -1246,6 +1304,7 @@ def run_kakaotalk_macos_report(
         rooms=rooms,
         media=media,
         context_row_coverage=context_row_coverage,
+        read_notes=[str(item["message_export_note_ko"]) for item in unread_databases],
         include_message_text=include_message_text,
         root=root,
         max_messages=max_messages,
@@ -1261,19 +1320,24 @@ def run_kakaotalk_macos_report(
         "privacy": {
             "message_text_exported": include_message_text,
             "raw_user_id_exported": False,
+            "message_author_id_exported": bool(messages),
             "sqlcipher_key_exported": False,
             "sqlcipher_invocation": "read-only",
         },
         "summary": {
             "database_count": len(database_paths),
-            "processed_database_count": len(databases),
+            "processed_database_count": sum(1 for item in databases if item["message_export_status"] != "message-limit-reached"),
+            "message_row_count_total": known_rows,
+            "message_row_count_total_is_minimum": any(item["message_table_row_count"] is None for item in unread_databases),
+            "not_fully_read_database_count": len(unread_databases),
+            "message_export_status": "partial" if unread_databases else "complete",
             "sqlcipher_opened_count": sum(1 for item in databases if item.get("sqlcipher_opened")),
             "plain_sqlite_opened_count": sum(1 for item in databases if item.get("plain_sqlite_opened")),
             "message_count": len(messages),
             "room_context_row_count": len(rooms),
             "room_context_row_estimate": sum(int(item.get("row_count") or 0) for item in context_row_coverage),
             "context_row_limit": max_context_rows,
-            "context_limit_reached": bool(context_truncated_tables),
+            "context_limit_reached": any(item["status"] == "truncated-context-export" for item in context_row_coverage),
             "context_truncated_table_count": len(context_truncated_tables),
             "media_reference_count": len(media),
             "max_messages": max_messages,
@@ -1342,19 +1406,19 @@ def read_kakaotalk_macos_sqlcipher_messages(
     *,
     key: str,
     compatibility: int,
-    table_names: Sequence[str],
+    table_name: str,
     max_rows: int,
     include_message_text: bool,
     tool: str,
     working_path: Path,
     source_hash: str,
-) -> tuple[list[dict[str, object]], str]:
-    table_name = select_kakaotalk_macos_message_table(table_names)
+) -> list[dict[str, object]]:
+    """Message rows of the table; raises :class:`KakaoTalkMacOsReadError` when they could not be read."""
     if not table_name:
-        return [], ""
+        return []
     columns = sqlcipher_table_columns(tool, working_path, key, compatibility, table_name)
     if not columns:
-        return [], table_name
+        raise KakaoTalkMacOsReadError("tool-failed")
     rows = run_sqlcipher_select_dicts(
         tool,
         working_path,
@@ -1375,7 +1439,7 @@ def read_kakaotalk_macos_sqlcipher_messages(
             include_message_text=include_message_text,
         )
         for index, row in enumerate(rows, start=1)
-    ], table_name
+    ]
 
 
 def read_kakaotalk_macos_plain_messages(
@@ -1384,7 +1448,8 @@ def read_kakaotalk_macos_plain_messages(
     max_rows: int,
     include_message_text: bool,
     source_hash: str,
-) -> tuple[list[dict[str, object]], str]:
+) -> tuple[list[dict[str, object]], str, int | None]:
+    """``(rows, table, rows of the table)``; raises :class:`KakaoTalkMacOsReadError` when the read failed."""
     try:
         with open_sqlite_snapshot(path) as connection:
             table_names = [
@@ -1393,19 +1458,20 @@ def read_kakaotalk_macos_plain_messages(
             ]
             table_name = select_kakaotalk_macos_message_table(table_names)
             if not table_name:
-                return [], ""
+                return [], "", None
             columns = sqlite_columns(connection, table_name)
             order_clause = sqlite_order_clause(message_order_columns(columns))
             limit_clause = f" LIMIT {int(max_rows)}" if max_rows > 0 else ""
             selected = ", ".join(f'"{column}"' for column in columns if SAFE_SQL_NAME_RE.fullmatch(column))
             if not selected:
-                return [], table_name
+                raise KakaoTalkMacOsReadError("sqlite-read-failed")
+            row_count = sqlite_count(connection, table_name)
             rows = [
                 dict(zip([column for column in columns if SAFE_SQL_NAME_RE.fullmatch(column)], row))
                 for row in connection.execute(f'SELECT {selected} FROM "{table_name}"{order_clause}{limit_clause}').fetchall()
             ]
-    except (sqlite3.DatabaseError, OSError):
-        return [], ""
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise KakaoTalkMacOsReadError("sqlite-read-failed") from exc
     return [
         normalize_kakaotalk_macos_message_row(
             row,
@@ -1416,7 +1482,7 @@ def read_kakaotalk_macos_plain_messages(
             include_message_text=include_message_text,
         )
         for index, row in enumerate(rows, start=1)
-    ], table_name
+    ], table_name, row_count
 
 
 def read_kakaotalk_macos_sqlcipher_context_rows(
@@ -1437,20 +1503,27 @@ def read_kakaotalk_macos_sqlcipher_context_rows(
         if table_name not in table_names:
             continue
         columns = sqlcipher_table_columns(tool, working_path, key, compatibility, table_name)
-        table_rows = run_sqlcipher_select_dicts(
-            tool,
-            working_path,
-            key=key,
-            compatibility=compatibility,
-            table_name=table_name,
-            columns=columns,
-            order_columns=message_order_columns(columns),
-            max_rows=max_rows,
-        )
+        failure = ""
+        table_rows: list[dict[str, object]] = []
+        try:
+            table_rows = run_sqlcipher_select_dicts(
+                tool,
+                working_path,
+                key=key,
+                compatibility=compatibility,
+                table_name=table_name,
+                columns=columns,
+                order_columns=message_order_columns(columns),
+                max_rows=max_rows,
+            )
+        except KakaoTalkMacOsReadError as exc:
+            failure = str(exc.args[0])
         row_count = sqlcipher_count_rows(tool, working_path, key, compatibility, table_name)
         for index, row in enumerate(table_rows, start=1):
             rows.append(normalize_kakaotalk_macos_context_row(row, table_name, index, path, source_hash, include_text))
-        coverage.append(build_kakaotalk_macos_context_coverage(path, source_hash, table_name, row_count, len(table_rows), max_rows))
+        coverage.append(
+            build_kakaotalk_macos_context_coverage(path, source_hash, table_name, row_count, len(table_rows), max_rows, failure)
+        )
     return rows, coverage
 
 
@@ -1463,6 +1536,9 @@ def read_kakaotalk_macos_plain_context_rows(
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     rows: list[dict[str, object]] = []
     coverage: list[dict[str, object]] = []
+    table_name = ""
+    row_count: int | None = None
+    exported_for_table = 0
     try:
         with open_sqlite_snapshot(path) as connection:
             table_names = [
@@ -1503,7 +1579,11 @@ def read_kakaotalk_macos_plain_context_rows(
                     )
                 )
     except (sqlite3.DatabaseError, OSError):
-        return rows, coverage
+        coverage.append(
+            build_kakaotalk_macos_context_coverage(
+                path, source_hash, table_name, row_count, exported_for_table, max_rows, "sqlite-read-failed"
+            )
+        )
     return rows, coverage
 
 
@@ -1511,11 +1591,14 @@ def build_kakaotalk_macos_context_coverage(
     path: Path,
     source_hash: str,
     table_name: str,
-    row_count: int,
+    row_count: int | None,
     exported_rows: int,
     max_rows: int,
+    failure: str = "",
 ) -> dict[str, object]:
-    truncated = bool(max_rows > 0 and row_count > exported_rows)
+    if not failure and row_count is None:
+        failure = "row-count-unread"
+    truncated = bool(failure) or (row_count or 0) > exported_rows
     return {
         "source_database": str(path.resolve()),
         "source_database_sha256": source_hash,
@@ -1524,7 +1607,7 @@ def build_kakaotalk_macos_context_coverage(
         "exported_rows": exported_rows,
         "row_limit": max_rows,
         "truncated": truncated,
-        "status": "truncated-context-export" if truncated else "complete",
+        "status": f"not-fully-read:{failure}" if failure else "truncated-context-export" if truncated else "complete",
     }
 
 
@@ -1575,32 +1658,60 @@ def run_sqlcipher_select_dicts(
         f"PRAGMA key = '{key}';\n"
         f'SELECT {selected} FROM "{table_name}"{order_clause}{limit_clause};\n'
     )
-    completed = run_sqlcipher_csv(tool, path, sql)
-    if completed is None or completed.returncode != 0 or not completed.stdout.strip():
-        return []
-    reader = csv.DictReader(io.StringIO(completed.stdout))
-    return [dict(row) for row in reader]
+    return sqlcipher_csv_rows(run_sqlcipher_csv(tool, path, sql), selected_columns)
 
 
-def run_sqlcipher_csv(tool: str, path: Path, sql: str) -> subprocess.CompletedProcess[str] | None:
-    if not path.exists():
-        return None
+def sqlcipher_csv_rows(output: str, columns: Sequence[str]) -> list[dict[str, object]]:
+    """Rows of the SELECT below its header line; the PRAGMA results printed before it are not rows.
+
+    ``PRAGMA key`` prints ``ok`` since SQLCipher 4.3.0
+    (https://github.com/sqlcipher/sqlcipher/blob/master/CHANGELOG.md), and a SELECT without rows prints no header.
+    """
+    reader = csv.reader(io.StringIO(output))
+    before: list[list[str]] = []
+    try:
+        for cells in reader:
+            if cells == list(columns):
+                return [dict(zip(columns, row, strict=True)) for row in reader]
+            before.append(cells)
+    except (csv.Error, ValueError) as exc:
+        raise KakaoTalkMacOsReadError("unreadable-output") from exc
+    if any(cells not in (["ok"], []) for cells in before):
+        raise KakaoTalkMacOsReadError("unreadable-output")
+    return []
+
+
+@lru_cache(maxsize=8)
+def sqlcipher_text_options(tool: str) -> tuple[str, ...]:
+    """The option that prints stored control characters as they are; SQLite shells before 3.50 always do and refuse it."""
     try:
         completed = subprocess.run(
-            [tool, "-readonly", "-ifexists", "-batch", "-header", "-csv", str(path)],
-            input=sql.encode("utf-8"),
-            capture_output=True,
-            timeout=SQLCIPHER_TIMEOUT_SECONDS,
-            check=False,
-        )
-        return subprocess.CompletedProcess(
-            completed.args,
-            completed.returncode,
-            completed.stdout.decode("utf-8", errors="replace"),
-            completed.stderr.decode("utf-8", errors="replace"),
+            [tool, "-version"], input="", encoding="utf-8", errors="replace", capture_output=True,
+            timeout=SQLCIPHER_TIMEOUT_SECONDS, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return ()
+    version = re.match(r"(\d+)\.(\d+)", completed.stdout)
+    return ("-escape", "off") if version and (int(version[1]), int(version[2])) >= (3, 50) else ()
+
+
+def run_sqlcipher_csv(tool: str, path: Path, sql: str) -> str:
+    """CSV text the script prints; raises :class:`KakaoTalkMacOsReadError` with the reason when it did not finish."""
+    try:
+        completed = subprocess.run(
+            [tool, "-readonly", "-ifexists", "-batch", "-csv", "-header", *sqlcipher_text_options(tool), str(path)],
+            input=sql.encode("utf-8"),
+            capture_output=True,
+            timeout=SQLCIPHER_EXPORT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise KakaoTalkMacOsReadError("timeout") from exc
+    except OSError as exc:
+        raise KakaoTalkMacOsReadError("tool-failed") from exc
+    if completed.returncode != 0:
+        raise KakaoTalkMacOsReadError("tool-failed")
+    return completed.stdout.decode("utf-8", errors="replace")
 
 
 def normalize_kakaotalk_macos_message_row(
@@ -1633,6 +1744,7 @@ def normalize_kakaotalk_macos_message_row(
         "message_text_redacted": not include_message_text,
         "attachment_sha256": hash_text(attachment) if attachment else "",
         "attachment_length": len(attachment),
+        "attachment_summary": parse_attachment_summary(attachment, include_name=include_message_text),
         "local_file_path": local_path,
         "local_file_path_sha256": hash_text(local_path) if local_path else "",
         "content_exported": include_message_text,
@@ -1646,6 +1758,9 @@ def normalize_kakaotalk_macos_message_row(
     return normalized
 
 
+CONTEXT_NAME_COLUMNS = {"nick_name": "nickName", "display_name": "displayName", "friend_nick_name": "friendNickName"}
+
+
 def normalize_kakaotalk_macos_context_row(
     row: Mapping[str, object],
     table_name: str,
@@ -1654,7 +1769,7 @@ def normalize_kakaotalk_macos_context_row(
     source_hash: str,
     include_text: bool,
 ) -> dict[str, object]:
-    display = first_text(row, "title", "name", "nickName", "displayName", "member", "members")
+    display = first_text(row, "title", "name", "chatName", "nickName", "displayName", "friendNickName", "member", "members")
     row_json = json.dumps({str(k): stringify_scalar(v) for k, v in row.items()}, ensure_ascii=False, sort_keys=True)
     item: dict[str, object] = {
         "row_index": row_index,
@@ -1667,6 +1782,8 @@ def normalize_kakaotalk_macos_context_row(
         "row_json_sha256": hash_text(row_json),
         "content_exported": include_text,
     }
+    for field, column in CONTEXT_NAME_COLUMNS.items():
+        item[field] = first_text(row, column) if include_text else ""
     item["display_text"] = display if include_text else ""
     item["row_json"] = row_json if include_text else ""
     return item
@@ -1710,21 +1827,21 @@ def timestamp_iso_guess(value: str) -> str:
 def extract_kakaotalk_macos_media_rows(messages: Sequence[Mapping[str, object]], *, source_hash: str) -> list[dict[str, object]]:
     media_rows: list[dict[str, object]] = []
     for message in messages:
-        attachment = str(message.get("attachment") or "")
+        parsed = message.get("attachment_summary") or {}
         local_path = str(message.get("local_file_path") or "")
-        if not attachment and not local_path:
+        if not isinstance(parsed, Mapping) or (not parsed and not local_path):
             continue
-        parsed = parse_attachment_summary(attachment)
         media_rows.append(
             {
                 "message_row_index": message.get("row_index"),
                 "chat_id": message.get("chat_id"),
                 "log_id": message.get("log_id"),
+                "source_database": message.get("source_database"),
                 "source_database_sha256": source_hash,
                 "local_file_path": local_path,
                 "local_file_path_sha256": hash_text(local_path) if local_path else "",
-                "attachment_sha256": hash_text(attachment) if attachment else "",
-                "attachment_length": len(attachment),
+                "attachment_sha256": message.get("attachment_sha256"),
+                "attachment_length": message.get("attachment_length"),
                 "attachment_kind": parsed.get("kind", ""),
                 "attachment_name": parsed.get("name", ""),
                 "attachment_url_present": parsed.get("url_present", False),
@@ -1733,18 +1850,24 @@ def extract_kakaotalk_macos_media_rows(messages: Sequence[Mapping[str, object]],
     return media_rows
 
 
-def parse_attachment_summary(attachment: str) -> dict[str, object]:
+def parse_attachment_summary(attachment: str, *, include_name: bool = True) -> dict[str, object]:
+    """Kind, name and link state of the attachment; empty when the column holds none (``{}``, links or mentions of the text)."""
     if not attachment:
         return {}
     try:
         parsed = json.loads(attachment)
     except JSON_READ_ERRORS:
         return {"kind": "raw-text", "name": "", "url_present": "http" in attachment.lower()}
+    if not parsed:
+        return {}
     if not isinstance(parsed, Mapping):
         return {"kind": type(parsed).__name__, "name": "", "url_present": False}
+    parsed = file_part(parsed)
+    if not parsed:
+        return {}
     name = ""
     for key in ("name", "fileName", "filename", "title"):
-        if parsed.get(key):
+        if include_name and parsed.get(key):
             name = str(parsed[key])
             break
     return {
@@ -1775,6 +1898,7 @@ def message_csv_fields(*, include_message_text: bool) -> list[str]:
         "source_table",
         "source_database_sha256",
         "content_exported",
+        "source_database",
     ]
     if include_message_text:
         fields.insert(9, "message_text")
@@ -1792,10 +1916,12 @@ def room_csv_fields(*, include_text: bool) -> list[str]:
         "row_json_sha256",
         "source_database_sha256",
         "content_exported",
+        "source_database",
     ]
     if include_text:
         fields.insert(3, "display_text")
         fields.insert(7, "row_json")
+        fields.extend(CONTEXT_NAME_COLUMNS)
     return fields
 
 
@@ -1812,6 +1938,7 @@ def media_csv_fields(*, include_text: bool) -> list[str]:
         "attachment_name",
         "attachment_url_present",
         "source_database_sha256",
+        "source_database",
     ]
 
 
@@ -1834,6 +1961,7 @@ def render_kakaotalk_macos_viewer(
     root: Path,
     max_messages: int,
     max_context_rows: int,
+    read_notes: Sequence[str] = (),
 ) -> None:
     rendered_messages = []
     for message in messages[:VIEWER_MAX_MESSAGES]:
@@ -1844,7 +1972,7 @@ def render_kakaotalk_macos_viewer(
             "\n".join(
                 [
                     '<article class="bubble">',
-                    f'<div class="meta">chat {escape_html(message.get("chat_id"))} · author {escape_html(message.get("author_id"))} · {escape_html(message.get("sent_at_raw"))}</div>',
+                    f'<div class="meta">chat {escape_html(message.get("chat_id"))} · author {escape_html(message.get("author_id"))} · {escape_html(message.get("sent_at_iso_guess") or message.get("sent_at_raw"))}</div>',
                     f'<div class="body">{escape_html(text)}</div>',
                     f'<div class="cite">table {escape_html(message.get("source_table"))} · row {escape_html(message.get("row_index"))} · db {escape_html(str(message.get("source_database_sha256", ""))[:16])}</div>',
                     "</article>",
@@ -1916,6 +2044,16 @@ def render_kakaotalk_macos_viewer(
             ),
             "</aside>",
             '<section class="timeline">',
+            *(
+                [
+                    '<section class="panel warning"><strong>다 읽지 못한 DB '
+                    f"{len(read_notes):,}개</strong><br>"
+                    + "<br>".join(escape_html(note) for note in read_notes[:VIEWER_MAX_CONTEXT_WARNINGS])
+                    + "<br>전체 목록은 kakaotalk_macos_report.json의 databases에 있습니다.</section>"
+                ]
+                if read_notes
+                else []
+            ),
             (
                 '<section class="panel warning"><strong>일부만 표시</strong><br>'
                 f"전체 {len(messages):,}건 중 처음 {VIEWER_MAX_MESSAGES:,}건만 이 화면에 있습니다. "
