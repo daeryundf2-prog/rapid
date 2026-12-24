@@ -13,11 +13,11 @@ from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import BinaryIO
-from xml.parsers.expat import ExpatError
 
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.models import ArtifactRecord
 from ._shared import (
+    PLIST_READ_ERRORS,
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
     read_prefix,
@@ -43,6 +43,7 @@ MAX_MBOX_MESSAGES = 200
 _MBOX_DATED_SEPARATOR_RE = re.compile(
     rb"From .*\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? +(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} +\d{1,2}:\d{2}"
 )
+_MBOX_ADDRESS_SEPARATOR_RE = re.compile(rb"From \S+@\S+\s*")
 _MESSAGE_HEADER_LINE_RE = re.compile(rb"[!-9;-~]+[ \t]*:|>From ")
 # Maildir 판정: 부모 폴더 이름(cur/new)만 보면 소스 트리의 new/ 디렉터리가 걸린다.
 # 앞부분만 읽어 RFC 5322 머리글을 확인한다.
@@ -346,13 +347,14 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
 
 def is_mbox_separator(line: bytes, following: bytes, previous_blank: bool) -> bool:
     """Whether ``line`` starts a message rather than being body text such as "From now on we meet at five"."""
-    # WHY: RFC 4155 separators carry the delivery date; writers that leave it out still put a blank line before
-    # the separator and a header line after it.
-    if not line.startswith(b"From ") or not line.endswith(b"\n"):
+    # WHY: RFC 4155 separators carry the delivery date; writers that leave it out still put a blank line before the
+    # separator, or name only the sender's address on it, and a header line after it.
+    if not line.startswith(b"From ") or not line.endswith(b"\n") or not line[5:].strip():
         return False
-    return bool(
-        _MBOX_DATED_SEPARATOR_RE.match(line) or (previous_blank and _MESSAGE_HEADER_LINE_RE.match(following))
-    )
+    if _MBOX_DATED_SEPARATOR_RE.match(line):
+        return True
+    undated = previous_blank or _MBOX_ADDRESS_SEPARATOR_RE.fullmatch(line)
+    return bool(undated and _MESSAGE_HEADER_LINE_RE.match(following))
 
 
 def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
@@ -951,6 +953,7 @@ def _attachment_summaries(
             "filename": part.get_filename() or "",
             "content_type": part.get_content_type(),
             "content_id": str(part.get("Content-ID") or "").strip(),
+            "content_disposition": part.get_content_disposition() or "",
             "inline": bool(str(part.get("Content-ID") or "").strip()) and part.get_content_type().startswith("image/"),
             "size": len(payload),
             "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
@@ -1909,8 +1912,7 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
         parsed = plistlib.loads(trailer)
-    # WHY: plistlib raises AttributeError on a malformed <date> of the property-list format.
-    except (ValueError, ExpatError, OverflowError, TypeError, AttributeError):
+    except PLIST_READ_ERRORS:
         return {"trailer_format": "unparsed"}
     return {"trailer_format": "apple-property-list", "trailer_metadata": json_safe_plist(parsed)}
 
@@ -2068,7 +2070,8 @@ def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object
     flags: list[str] = []
     if any(token in lowered for token in ("password", "otp", "invoice", "wire", "payment", "credential")):
         flags.append("sensitive-email-content")
-    if attachments:
+    # WHY: an image the body shows through its Content-ID (RFC 2392) is part of the letter, unless the sender declared it an attachment.
+    if any(not item.get("inline") or item.get("content_disposition") == "attachment" for item in attachments):
         flags.append("email-attachments")
     return flags
 

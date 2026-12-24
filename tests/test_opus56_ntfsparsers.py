@@ -34,6 +34,7 @@ from rapidtriage.core.ntfs_volume import parse_volume_record
 from tests import ntfs_r3_fixtures as fx
 from tests import ntfs_synthetic as syn
 from tests.ntfs_volume_gen import encode_runs
+from tests.test_rapid_ntfs_parity import run_ntfs_meta
 
 TIMES = tuple(syn.ticks(1, salt) for salt in range(4))
 ROOT = syn.reference(5, 5)
@@ -324,6 +325,48 @@ Units are in 512-byte sectors
             self.assertEqual(manifest["partition"]["description"], "NTFS / exFAT (0x07)")
             with self.assertRaises(NTFSMetadataError):
                 extract_ntfs_metadata(image, Path(temp) / "meta", partition_start_sector=7, **options)
+
+
+class NtfsMetaRowTests(unittest.TestCase):
+    """Rows of the NTFS metadata analysis ($MFT, then $UsnJrnl)."""
+
+    def rows(self, specs: list[syn.MftSpec] | bytes, journal: bytes = b"") -> list[dict[str, object]]:
+        blob = specs if isinstance(specs, bytes) else syn.build_mft(specs)
+        return [row["details"] for row in run_ntfs_meta(blob, journal, "python")[1]]
+
+    def test_size_is_the_unnamed_stream_not_the_name_record_or_another_stream(self) -> None:
+        note = syn.MftSpec(
+            1, names=[("note.txt", 3, ROOT)], nonresident_runlist=encode_runs([(100, 4)]), nonresident_name="hidden",
+            extra_attribute=syn._resident(0x80, b"A" * 300, attribute_id=6),
+        )
+        (row,) = [row for row in self.rows([syn.MftSpec(0), note]) if row.get("name") == "note.txt"]
+        self.assertEqual(row["size"], 300)
+
+    def test_content_repeating_the_record_signature_does_not_hide_later_records(self) -> None:
+        specs = [
+            syn.MftSpec(number, names=[(f"f{number}.txt", 1, ROOT)], resident_data=b"FILE" * 160 if number < 40 else b"x")
+            for number in range(100)
+        ]
+        self.assertEqual([row["entry_number"] for row in self.rows(specs) if row["source"] == "mft"], list(range(100)))
+
+    def test_journal_path_is_not_that_of_a_later_owner_of_the_folder_record(self) -> None:
+        specs = [
+            syn.MftSpec(5, sequence=5, directory=True, names=[(".", 3, ROOT)]),
+            syn.MftSpec(41, sequence=9, directory=True, names=[("System32", 3, ROOT)]),
+            syn.MftSpec(42, sequence=4, directory=True, in_use=False, names=[("deleted", 3, ROOT)]),
+        ]
+        journal = b"".join(
+            syn.usn_v2(name, 0x100, syn.reference(70, 1), parent, index * 1000, syn.ticks(index))
+            for index, (name, parent) in enumerate(
+                [("old.exe", syn.reference(41, 3)), ("new.dll", syn.reference(41, 9)), ("gone.txt", syn.reference(42, 3))], start=1
+            )
+        )
+        paths = {row["file_name"]: (row["path"], row["parent_path_status"]) for row in self.rows(specs, journal) if row["source"] == "usn"}
+        self.assertEqual(paths, {
+            "old.exe": ("old.exe", "parent-record-reused"),
+            "new.dll": ("\\System32\\new.dll", "resolved"),
+            "gone.txt": ("\\deleted\\gone.txt", "resolved"),
+        })
 
 
 if __name__ == "__main__":

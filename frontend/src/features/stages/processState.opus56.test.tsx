@@ -12,7 +12,7 @@ import { useAnalysisStore } from "../analysis/store";
 import { useCaseLinks } from "../case/caseLink";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage, ProcessPanel } from "./ProcessStage";
-import { ReportPage } from "./ReviewReportStage";
+import { ReportPage, ReviewPanel } from "./ReviewReportStage";
 
 configure({ asyncUtilTimeout: 5000 });
 vi.mock("../grid/DataGrid", () => ({ DataGrid: () => <div data-testid="grid-stub" /> }));
@@ -135,31 +135,38 @@ describe("보고 전 점검 · 증거 해시", () => {
   });
 });
 
+it("a tree that could not be read is not a run without 특이사항", async () => {
+  setRoute(`#/case/${RUN}/review/board`);
+  installFetch({ "/tree": () => jsonResponse({ detail: "트리 읽기 오류" }, 500) });
+  show(<ReviewPanel />);
+  const note = await screen.findByText(/특이사항 요약을 불러오지 못했습니다/);
+  expect(note.textContent).toContain("트리 읽기 오류");
+  expect(screen.queryByTestId("review-flags-none")).toBeNull();
+});
+
 it("a report message of one run does not stay on the next run's page", async () => {
   registerAppSlots();
   setRoute(`#/case/${RUN}/report/outputs`);
   installFetch({
-    "/review-map": (url) =>
+    "/report-include-relevant": () => jsonResponse({ detail: "합성 쓰기 오류" }, 500),
+    "/report-summary": (url) =>
       jsonResponse({
-        marks: url.pathname.includes("/run-1/")
-          ? [
-              {
-                target_type: "file",
-                target_id: "0",
-                status: "relevant",
-                tags: [],
-                note: "",
-                include_in_report: false,
-                collection: "files",
-                kind: "",
-                locator: "/candidates/0",
-              },
-            ]
-          : [],
+        run_id: url.pathname.split("/")[3],
+        case_id: "c",
+        exists: true,
+        included: 0,
+        included_bookmarks: 0,
+        relevant_left_out: 1,
+        unnamed: 0,
+        unnamed_included: 0,
+        reviewers: [],
+        max_items: 5000,
+        preview: { marks: [], bookmarks: [] },
       }),
   });
   show(<Slot name="grid" />);
   fireEvent.click(await screen.findByTestId("report-include-relevant"));
+  fireEvent.click(screen.getByTestId("report-include-relevant-confirm"));
   await screen.findByText(/보고서에 포함하지 못했습니다/);
   act(() => setRoute("#/case/run-2/report/outputs"));
   await waitFor(() => expect(screen.queryByText(/보고서에 포함하지 못했습니다/)).toBeNull());

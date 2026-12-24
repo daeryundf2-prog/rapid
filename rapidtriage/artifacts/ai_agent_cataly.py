@@ -10,7 +10,6 @@ import sys
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -18,6 +17,7 @@ else:
     import tomli as tomllib
 
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
+from ._shared import PLIST_READ_ERRORS
 from .ai_agent_editor import DB_BYTES, VALUE_BYTES, database_bytes
 from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, reference, utc
 
@@ -152,8 +152,7 @@ def cataly(src, path: Path, mode: str, line_records):
                 doc = tomllib.loads(raw.decode("utf-8-sig"))
             else:
                 doc = json.loads(raw.decode("utf-8-sig"))
-        except (ValueError, LookupError, RecursionError, ExpatError):
-            # plistlib raises LookupError for an unknown XML encoding and IndexError for an unbalanced key.
+        except PLIST_READ_ERRORS:
             yield src.note("invalid-document")
             return
         yield from {"service": service, "hub-config": hub_config, "overlay": overlay,

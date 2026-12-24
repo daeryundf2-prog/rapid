@@ -413,7 +413,6 @@ class ReusedProducerBuildTests(unittest.TestCase):
         label = next(spec.label for spec in native_engines.ENGINES if spec.key == "registry")
         self.assertNotIn(f"{label}:", self.replay_a)
 
-    @unittest.expectedFailure  # #213 / #223: replay must disclose the changed producer build.
     def test_replaying_with_the_replacement_warns_about_both_builds(self):
         for fingerprint in (self.a[:12], self.b[:12]):
             self.assertIn(fingerprint, self.replay_b)

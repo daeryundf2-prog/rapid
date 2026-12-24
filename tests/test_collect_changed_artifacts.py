@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.artifacts._shared import HashedSnapshot
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import artifacts, files
 from rapidtriage.core.artifact_profiles import iter_payload_records
@@ -24,18 +25,18 @@ class ChangedArtifactTests(unittest.TestCase):
                 stable = root / "unchanged.Zone.Identifier"
                 stable.write_bytes(b"[ZoneTransfer]\nZoneId=2")
                 records = None if mode == "inline" else Path(tmp) / "records.jsonl"
-                file_hashes = filesystem.file_hashes
+                capture = HashedSnapshot.capture
 
-                def edit_then_hash(path, *, source=source, file_hashes=file_hashes):
-                    if path.name == source.name:
+                def hash_then_edit(snapshot, stream, algorithms, *, source=source, capture=capture):
+                    capture(snapshot, stream, algorithms)
+                    if snapshot.source.name == source.name:
                         source.write_bytes(b"[ZoneTransfer]\nZoneId=3\nUpdated=true")
-                    return file_hashes(path)
 
                 with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
                     files.enable_evidence_path_cache(root)
                 try:
                     with patch.object(artifacts, "get_artifact_collector", return_value=AdsCollector()), patch.object(
-                        filesystem, "file_hashes", side_effect=edit_then_hash
+                        HashedSnapshot, "capture", hash_then_edit
                     ):
                         payload = artifacts.run_artifact_collection(
                             root, kind="windows-filesystem", use_cache=False, records_path=records,

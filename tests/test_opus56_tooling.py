@@ -295,6 +295,19 @@ class ReferenceScriptTests(TempDirTestCase):
         entry = {"offset": 512, "kind": "jpeg", "status": "footer-validated", "end_offset": 99, "sha256": "y"}
         self.assertNotEqual(carve.measure(truth, [entry]), carve.measure(truth, [{**entry, "status": "partial"}]))
 
+    def test_completed_run_streams_every_row_not_the_preview(self) -> None:
+        from rapidtriage.core.artifact_profiles import iter_payload_records
+
+        complete = load_script("complete-run")
+        rows = [{"artifact_type": "t", "path": str(number), "details": {}} for number in range(5)]
+        (self.root / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        output = self.root / "rapidtriage-artifacts-x.json"
+        output.write_text(
+            json.dumps({"kind": "x", "records_path": str(self.root / "rows.jsonl"), "artifacts": rows[:2]}), encoding="utf-8"
+        )
+        payload = complete.artifact_streaming_payload(output, "x")
+        self.assertEqual(len(list(iter_payload_records(payload, payload_path=output))), 5)
+
     def test_equal_expectations_need_as_many_rows(self) -> None:
         sample = load_script("sample-check")
         expect = {"match": {"name": "a"}, "fields": {}}
@@ -342,6 +355,26 @@ class KakaoReportScriptTests(TempDirTestCase):
         after = source.stat()
         self.assertEqual((after.st_nlink, after.st_ctime_ns), (before.st_nlink, before.st_ctime_ns))
         self.assertEqual((self.root / "staged.edb").read_bytes(), b"chat")
+
+    def test_a_failed_report_leaves_no_decrypted_databases(self) -> None:
+        source, plain = self.root / "evidence.edb", self.root / "plain"
+        source.write_bytes(b"chat")
+
+        def make_plain(prefix: str = "", **_options: object) -> str:
+            plain.mkdir()
+            (plain / "opened.sqlite").write_bytes(b"decrypted")
+            return str(plain)
+
+        argv = ["kakaotalk_zip_to_report.py", str(source), "--output-dir", str(self.root / "out")]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(self.script, "resolve_source_root", return_value=self.root),
+            mock.patch.object(self.script.tempfile, "mkdtemp", make_plain),
+            mock.patch.object(self.script, "run_kakaotalk_sqlcipher_probe", side_effect=RuntimeError("synthetic")),
+            self.assertRaises(RuntimeError),
+        ):
+            self.script.main()
+        self.assertFalse(plain.exists())
 
     def test_message_text_stays_text_in_csv_and_xlsx(self) -> None:
         try:

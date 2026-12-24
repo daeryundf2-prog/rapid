@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts._shared import file_hashes
 from rapidtriage.artifacts.windows import browser_webcache, shellbags
 from rapidtriage.artifacts.windows.browser_webcache import (
     content_base_dirs,
@@ -22,6 +23,7 @@ from rapidtriage.artifacts.windows.browser_webcache import (
     resolve_content_file,
     safe_component,
 )
+from rapidtriage.artifacts.windows.registry import NativeRegistryHive
 from rapidtriage.artifacts.windows.shellbags import collect_native_shellbag_hive
 from tests.browser_cache_fixtures import sample_webcache
 from tests.test_parser_quality_registry import (
@@ -344,7 +346,7 @@ def _shellbag_entry_record(
 
 
 def _old_shellbags_namespace() -> dict[str, object]:
-    namespace = dict(vars(shellbags))
+    namespace = {"file_hashes": file_hashes, "NativeRegistryHive": NativeRegistryHive, **vars(shellbags)}
     exec(compile(OLD_SHELLBAGS_SOURCE, "<old-shellbags>", "exec"), namespace)  # noqa: S102
     return namespace
 

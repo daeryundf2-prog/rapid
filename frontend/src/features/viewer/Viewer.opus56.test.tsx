@@ -189,6 +189,20 @@ describe("메모", () => {
     expect((await screen.findByTestId("meta-note")).textContent).toBe("lee: 원본 확인함");
   });
 
+  it("Escape keeps a note whose Hangul is still being composed", async () => {
+    open();
+    act(() => setViewerTarget(targetOf(fileRow(1)), fileRow(1)));
+    await loaded();
+    const box = openForm();
+    fireEvent.change(box, { target: { value: "압수물 확" } });
+    fireEvent.keyDown(box, { key: "Escape", isComposing: true, keyCode: 229 });
+    expect((screen.queryByRole("textbox", { name: "메모" }) as HTMLTextAreaElement | null)?.value).toBe(
+      "압수물 확",
+    );
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "메모" })).toBeNull();
+  });
+
   it("a save that answers late does not close the form opened on the next row", async () => {
     let answer: ((value: Response) => void) | undefined;
     open({}, { "review-batch": () => new Promise<Response>((resolve) => (answer = resolve)) });

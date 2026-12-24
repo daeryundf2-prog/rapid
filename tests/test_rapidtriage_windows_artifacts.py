@@ -4929,7 +4929,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn("page-level source citation", edb_gate["satisfied_checks"])
             self.assertIn("stable Windows.edb citation manifest", edb_gate["satisfied_checks"])
             self.assertIn("Windows.edb semantics warning", edb_gate["satisfied_checks"])
-            self.assertTrue(edb_files[0]["details"]["search_index_native_capabilities"]["native_row_level_decode"])
+            self.assertFalse(edb_files[0]["details"]["search_index_native_capabilities"]["native_row_level_decode"])
             self.assertTrue(edb_files[0]["details"]["search_index_native_capabilities"]["native_page_map_triage"])
             self.assertEqual(
                 edb_files[0]["details"]["edb_analysis_method"]["method_id"],

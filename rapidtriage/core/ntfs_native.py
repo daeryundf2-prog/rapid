@@ -50,7 +50,7 @@ ENGINES = (AUTO_ENGINE, PYTHON_ENGINE, RUST_ENGINE)
 # and is not used; bump both together whenever either parser changes. This is
 # the crate's contract number: the extension's surface changed in 0.1.1
 # (byte_entropy / looks_like_text), so a 0.1.0 build must not be loaded.
-RAPID_NTFS_VERSION = "0.1.1"
+RAPID_NTFS_VERSION = "0.1.2"
 
 # Field groups of the Python records that the Rust records leave out.
 PYTHON_ONLY_FIELDS = {

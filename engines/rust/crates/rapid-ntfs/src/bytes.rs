@@ -38,11 +38,25 @@ fn utf16_units(blob: &[u8]) -> impl Iterator<Item = u16> + '_ {
         .map(|pair| u16::from_le_bytes(*pair))
 }
 
-/// Python `blob.decode("utf-16le", errors="ignore")`.
-pub fn utf16_ignore(blob: &[u8]) -> String {
-    char::decode_utf16(utf16_units(blob))
-        .filter_map(Result::ok)
-        .collect()
+/// Python `blob.decode("utf-16le", errors="replace")`.
+fn utf16_replace(blob: &[u8]) -> String {
+    let mut text: String = char::decode_utf16(utf16_units(blob))
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    // CPython's error range for a high surrogate in the last unit also covers an odd trailing byte.
+    let ends_high = matches!(utf16_units(blob).last(), Some(0xD800..=0xDBFF));
+    if !blob.len().is_multiple_of(2) && !ends_high {
+        text.push(char::REPLACEMENT_CHARACTER);
+    }
+    text
+}
+
+/// `decode_ntfs_name` of filesystem.py: the text, and the raw bytes in hex when they are not valid UTF-16.
+pub fn ntfs_name(blob: &[u8]) -> (String, Option<String>) {
+    match utf16_strict(blob) {
+        Some(name) => (name, None),
+        None => (utf16_replace(blob), Some(hex(blob))),
+    }
 }
 
 /// Python `blob.decode("utf-16le")` (strict); `None` where Python raises.
@@ -98,11 +112,16 @@ mod tests {
     #[test]
     fn utf16_decoders_match_python_error_modes() {
         let lone_surrogate = [0x41, 0x00, 0x00, 0xD8, 0x42, 0x00];
-        assert_eq!(utf16_ignore(&lone_surrogate), "AB");
         assert_eq!(utf16_strict(&lone_surrogate), None);
-        assert_eq!(utf16_ignore(&[0x41, 0x00, 0x42]), "A");
         assert_eq!(utf16_strict(&[0x41, 0x00, 0x42]), None);
         assert_eq!(utf16_strict(&[0x41, 0x00]).as_deref(), Some("A"));
+        assert_eq!(
+            ntfs_name(&lone_surrogate),
+            ("A\u{FFFD}B".to_string(), Some("410000d84200".to_string()))
+        );
+        assert_eq!(ntfs_name(&[0x41, 0x00, 0x42]).0, "A\u{FFFD}");
+        assert_eq!(ntfs_name(&[0x00, 0xD8, 0x42]).0, "\u{FFFD}");
+        assert_eq!(ntfs_name(&[0x41, 0x00]), ("A".to_string(), None));
     }
 
     #[test]

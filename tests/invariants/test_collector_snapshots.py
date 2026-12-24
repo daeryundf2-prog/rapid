@@ -504,7 +504,8 @@ def provider_case(kind, phase):
                 if phase == "first_open" and types - {t for t, _, _ in observed}:
                     refusals = [r["details"].get("reason", "") for r in payload["artifacts"]]
                     self.assertTrue(
-                        run.rejected_fingerprint or any("changed while fingerprinting" in reason for reason in refusals),
+                        run.rejected_fingerprint
+                        or any("changed while fingerprinting" in reason or reason == "changed during collection" for reason in refusals),
                         f"{kind} suppressed expected rows without a source-change diagnosis",
                     )
 

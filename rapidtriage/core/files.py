@@ -1229,7 +1229,7 @@ def run_files_scan(
         fuzzy_text_groups=fuzzy_text_groups,
         fuzzy_profile=fuzzy_stats,
     )
-    hash_cache_manifest = build_hash_cache_manifest()
+    hash_cache_manifest = build_hash_cache_manifest(scope=input_root.root_path.resolve())
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
     payload = {
         "command": "files",

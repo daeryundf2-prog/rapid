@@ -26,7 +26,9 @@ _SECRET = re.compile(
     r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}"']+)"""
 )
 _TOKEN = re.compile(
-    r"\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|AIza[\w-]{20,}|glpat-[\w-]{20,}"
+    # WHY: Slack's ``xoxd-`` cookie token is base64, and an evidence record often holds it in percent encoding.
+    r"\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[a-z]-[\w%+/=-]+|AIza[\w-]{20,}|glpat-[\w-]{20,}"
+    r"|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}"
     r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|(?:AKIA|ASIA)[0-9A-Z]{16}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*)"
     # Telegram bot tokens (bot ID, colon, secret), also inside a Bot API URL path ``/bot<token>/``.
     r"|(?:(?<![A-Za-z0-9_-])|(?<=bot))\d{6,12}:[A-Za-z0-9_-]{30,}"

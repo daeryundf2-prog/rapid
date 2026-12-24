@@ -33,7 +33,6 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
             "rapidtriage.artifacts.windows.execution",
             "rapidtriage.artifacts.windows.registry",
             "rapidtriage.artifacts.windows.search_index",
-            "rapidtriage.artifacts.windows.recent_files",
             "rapidtriage.artifacts.windows.eventlog",
             "rapidtriage.artifacts.windows.os_account",
         ]
@@ -60,7 +59,6 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
             "rapidtriage.artifacts.windows.eventlog",
             "rapidtriage.artifacts.windows.ese",
             "rapidtriage.artifacts.windows.system_extras",
-            "rapidtriage.artifacts.windows.superfetch",
         ]
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "evidence.bin"
@@ -110,7 +108,7 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                 )
 
     def test_parse_hex_bytes(self) -> None:
-        modules = ["rapidtriage.artifacts.windows.execution", "rapidtriage.artifacts.windows.os_account"]
+        modules = ["rapidtriage.artifacts.windows.execution"]
         for module, parse_hex_bytes in helpers("parse_hex_bytes", modules):
             with self.subTest(module):
                 self.assertEqual(parse_hex_bytes("01,ff,\\\n 0a,,"), b"\x01\xff\x0a")

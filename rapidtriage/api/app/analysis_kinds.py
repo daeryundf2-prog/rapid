@@ -44,7 +44,7 @@ from array import array
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -1175,12 +1175,15 @@ class _NodeView(Mapping):
         self._name_start = array("q")
         self._name_length = array("H")
         self._namespace = bytearray()
+        self._in_use = bytearray()
         self._names = bytearray()
         self._namespaces: list[str] = []
         self._namespace_codes: dict[str, int] = {}
         self._count = 0
 
-    def add(self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str) -> None:
+    def add(
+        self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str, in_use: bool = True
+    ) -> None:
         if number < 0:
             return
         grow = number + 1 - len(self._sequence)
@@ -1190,6 +1193,7 @@ class _NodeView(Mapping):
                 column.extend(fill)
             self._name_length.extend([0] * grow)
             self._namespace.extend(b"\x00" * grow)
+            self._in_use.extend(b"\x00" * grow)
         if self._sequence[number] == _MISSING:
             self._count += 1
         encoded = name.encode("utf-8")[:65535]
@@ -1206,6 +1210,17 @@ class _NodeView(Mapping):
             self._namespaces.append(namespace)
             code = self._namespace_codes[namespace] = len(self._namespaces)
         self._namespace[number] = code or 0
+        self._in_use[number] = in_use
+
+    def holds(self, number: int, sequence: object) -> bool:
+        """Whether record ``number`` still describes the file a reference with ``sequence`` names."""
+        if number not in self:
+            return False
+        if not sequence:
+            return True
+        # WHY: NTFS raises a record's sequence number when its file is deleted, so a free record one past the
+        # reference still describes that deleted folder; any other difference is a later owner of the record.
+        return self._sequence[number] == sequence or (not self._in_use[number] and self._sequence[number] == int(sequence) + 1)
 
     def __contains__(self, key: object) -> bool:
         return isinstance(key, int) and 0 <= key < len(self._sequence) and self._sequence[key] != _MISSING
@@ -1247,14 +1262,37 @@ def mft_record_size(mft_path: Path) -> int:
     return MFT_RECORD_SIZE
 
 
-def _mft_data_size(record: Mapping[str, object], file_name: Mapping[str, object]) -> int | None:
-    for item in record.get("data_attributes") or []:
-        if isinstance(item, Mapping):
-            for key in ("real_size", "size", "value_length"):
-                if isinstance(item.get(key), int):
-                    return int(item[key])
-    value = file_name.get("real_size")
-    return int(value) if isinstance(value, int) else None
+def _mft_data_size(record: Mapping[str, object]) -> int | None:
+    """Size of the unnamed ``$DATA`` stream this record holds, else ``None``.
+
+    WHY: NTFS refreshes the size in ``$FILE_NAME`` only on create and rename, so it is not the file's size, and a
+    named ``$DATA`` attribute is an alternate stream. A stream described only in an extension record is unknown here.
+    """
+    for item in record.get("attributes") or ():
+        if not isinstance(item, Mapping) or item.get("attribute_type") != 0x80 or item.get("name"):
+            continue
+        if not item.get("nonresident"):
+            return int(item["resident_metadata"]["value_length"])
+        if item["nonresident_metadata"]["lowest_vcn"] == 0:
+            return int(item["nonresident_metadata"]["real_size"])
+    return None
+
+
+def _mft_chunk_records(engine: Any, blob: bytes, record_size: int, base: int = 0) -> Iterator[tuple[int, Mapping[str, object]]]:
+    """``(byte offset, record)`` of every record header in ``blob``."""
+    from ...artifacts.windows.filesystem import MFT_RECORD_SCAN_LIMIT
+
+    parsed = engine.parse_mft_record_headers(blob)
+    if len(parsed) >= MFT_RECORD_SCAN_LIMIT and len(blob) > record_size:
+        # WHY: file content repeating "FILE" uses up the parser's hit limit and the rest of the MFT chunk was lost.
+        half = max(1, len(blob) // record_size // 2) * record_size
+        yield from _mft_chunk_records(engine, blob[:half], record_size, base)
+        yield from _mft_chunk_records(engine, blob[half:], record_size, base + half)
+        return
+    for record in parsed:
+        offset = int(record.get("record_offset") or 0)
+        if offset % record_size == 0:  # WHY: any other "FILE" is record content, not a record header of the MFT format
+            yield base + offset, record
 
 
 def mismatch_reference_time(image: Path) -> tuple[dt.datetime, str]:
@@ -1306,10 +1344,7 @@ def parse_mft_file(
             blob = handle.read(MFT_CHUNK_RECORDS * record_size)
             if not blob:
                 break
-            for record in engine.parse_mft_record_headers(blob):
-                offset = int(record.get("record_offset") or 0)
-                if offset % record_size:
-                    continue  # "FILE" inside record content, not a record header
+            for offset, record in _mft_chunk_records(engine, blob, record_size):
                 number = (base + offset) // record_size
                 file_name = mft_preferred_file_name_entry(record)
                 parent = file_name.get("parent_reference") if isinstance(file_name.get("parent_reference"), Mapping) else {}
@@ -1321,6 +1356,7 @@ def parse_mft_file(
                     parent=parent.get("record_number", ""),
                     parent_sequence=parent.get("sequence_number", ""),
                     namespace=str(file_name.get("namespace") or ""),
+                    in_use=bool(record.get("in_use")),
                 )
                 si = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
                 si_times = si.get("timestamps") if isinstance(si.get("timestamps"), Mapping) else {}
@@ -1336,7 +1372,7 @@ def parse_mft_file(
                             # name null; the console titles them by entry_number + in_use.
                             "name": name or None,
                             "parent_entry_number": parent.get("record_number"),
-                            "size": _mft_data_size(record, file_name),
+                            "size": _mft_data_size(record),
                             "created_at": si_times.get("created_at") or fn_times.get("created_at"),
                             "modified_at": si_times.get("modified_at") or fn_times.get("modified_at"),
                             "mft_modified_at": si_times.get("mft_modified_at") or fn_times.get("mft_modified_at"),
@@ -1472,8 +1508,9 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
                 file_ref = record.get("file_reference_number_decoded") or {}
                 parent_ref = record.get("parent_file_reference_number_decoded") or {}
                 parent_number = parent_ref.get("record_number") if isinstance(parent_ref, Mapping) else None
+                parent_sequence = parent_ref.get("sequence_number") if isinstance(parent_ref, Mapping) else None
                 parent_path = ""
-                if isinstance(parent_number, int) and parent_number in nodes:
+                if isinstance(parent_number, int) and nodes.holds(parent_number, parent_sequence):
                     if parent_number not in parent_paths:
                         parent_paths[parent_number] = str(resolve_mft_bounded_path(parent_number, nodes).get("path") or "")
                     parent_path = parent_paths[parent_number]
@@ -1490,7 +1527,11 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
                             "timestamp": record.get("timestamp"),
                             "entry_number": file_ref.get("record_number") if isinstance(file_ref, Mapping) else None,
                             "parent_entry_number": parent_number,
+                            "parent_sequence_number": parent_sequence,
                             "parent_path": parent_path or None,
+                            "parent_path_status": "resolved" if parent_path else (
+                                "parent-record-reused" if isinstance(parent_number, int) and parent_number in nodes else "parent-not-in-mft"
+                            ),
                             "path": path,
                             "file_attributes": record.get("file_attribute_names"),
                             "record_offset": position + int(record.get("record_offset") or 0),

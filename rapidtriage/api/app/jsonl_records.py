@@ -21,6 +21,7 @@ import json
 import logging
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ...core.artifact_profiles import (
     PROFILE_REF_KEY,
@@ -28,6 +29,7 @@ from ...core.artifact_profiles import (
     expand_profile,
     resolve_records_path,
 )
+from ...core.jobs import RunJobStore
 
 LOGGER = logging.getLogger(__name__)
 
@@ -141,6 +143,29 @@ def iter_artifact_records(
             return
         if row is not None:
             yield index, expand_row(row, profiles)
+
+
+def iter_output_rows(
+    store: RunJobStore, run_id: str, kind: str, unreadable: list[dict[str, Any]]
+) -> Iterator[tuple[Mapping[str, object], dict[str, object]]]:
+    """``(payload, expanded row)`` of the run's ``kind`` output, for views that join several kinds.
+
+    A kind the run did not collect (or has not finished) yields nothing. An output that is recorded but gone or
+    damaged adds ``{kind, reason}`` to ``unreadable``: its rows are unknown, not absent.
+    """
+    name = f"artifacts_{kind}"
+    try:
+        payload = store.read_output(run_id, name)
+        if not isinstance(payload, Mapping):
+            raise ValueError("JSON 객체가 아닙니다")
+        for _index, row in iter_artifact_records(payload, payload_path=store.output_path(run_id, name)):
+            yield payload, row
+    except (KeyError, RuntimeError):
+        return
+    except FileNotFoundError as exc:
+        unreadable.append({"kind": kind, "reason": f"결과 파일이 없습니다: {Path(exc.filename or str(exc)).name}"})
+    except (OSError, ValueError) as exc:
+        unreadable.append({"kind": kind, "reason": f"결과 파일을 읽을 수 없습니다: {exc}"})
 
 
 def iter_records_at(

@@ -4,13 +4,14 @@ import gc
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import stat
 import struct
 import tempfile
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -26,6 +27,46 @@ _decode_text = partial(str, encoding="utf-8", errors="replace")
 
 class SqliteSnapshotError(sqlite3.OperationalError):
     pass
+
+
+class ReadRows:
+    """The rows of one statement up to the first database error, which is noted instead of raised."""
+
+    def __init__(self, cursor: sqlite3.Cursor | None, note: Callable[[sqlite3.DatabaseError], None]) -> None:
+        self._cursor = cursor
+        self._note = note
+
+    def __iter__(self) -> Iterator[sqlite3.Row]:
+        while (row := self.fetchone()) is not None:
+            yield row
+
+    def fetchone(self) -> sqlite3.Row | None:
+        if self._cursor is None:
+            return None
+        try:
+            return self._cursor.fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._cursor = None
+            self._note(exc)
+            return None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return list(self)
+
+
+class TolerantConnection:
+    """``execute`` of an evidence database in which one damaged page does not hide the other rows."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.errors: list[sqlite3.DatabaseError] = []
+
+    def execute(self, sql: str, parameters: Sequence[object] = ()) -> ReadRows:
+        try:
+            return ReadRows(self._connection.execute(sql, parameters), self.errors.append)
+        except sqlite3.DatabaseError as exc:
+            self.errors.append(exc)
+            return ReadRows(None, self.errors.append)
 
 
 JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
@@ -85,15 +126,23 @@ def classify_rollback_journal(path: Path) -> dict[str, object]:
         }
 
 
+def _live_lstat(path: Path) -> os.stat_result:
+    # WHY: an evidence path answers stat() from the collection run's cache, which never shows that the file was replaced.
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return path.lstat()
+
+
 def _fingerprint(path: Path) -> dict[str, object]:
     try:
-        before = path.lstat()
+        before = _live_lstat(path)
     except FileNotFoundError:
         return {"path": str(path), "exists": False}
     if not stat.S_ISREG(before.st_mode):
         raise SqliteSnapshotError(f"SQLite source is not a regular file: {path}")
     digest = compute_sha256(path)
-    after = path.lstat()
+    after = _live_lstat(path)
     keys = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns", "st_mode")
     if any(getattr(before, key) != getattr(after, key) for key in keys):
         raise SqliteSnapshotError(f"SQLite source changed while fingerprinting: {path}")

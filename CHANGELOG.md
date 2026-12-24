@@ -747,6 +747,19 @@
   and refuses output inside the evidence. ISO multi-extent files, EGG/ALZ
   members past 4 GiB, `$I30` names with unusual characters, `$LogFile` records
   across stale pages and NTFS metadata on 4Kn disks are read correctly.
+- Korean mail and cloud exports in CP949 or UTF-16 are readable, files a sender
+  attached without the attachment marker are listed, and a signature image alone
+  no longer raises the attachment flag. One damaged SQLite page, plist, ZIP,
+  locked messenger file or unreadable image no longer hides the other rows; each
+  is reported, and so is every row, table or scan limit that was reached.
+- Rows and digests of documents, notes, macOS databases and desktop AI apps come
+  from one read of the evidence, and a media file rewritten while it is read is
+  refused. Working copies of evidence databases never go inside the evidence.
+- USN records of versions 3 and 4 name their MFT records and paths, NTFS names
+  with an unpaired surrogate are marked instead of shortened, and `BAAD` MFT
+  records are counted. Rebuild `rapid-ntfs` (0.1.2).
+- Slack browser tokens (`xoxc-`, `xoxd-`) and Stripe keys are masked in agent
+  records.
 
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now

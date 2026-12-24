@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.case_db.run_locator import parse_ordinal
 from .routes_runs import row_conditions_or_422
-from .row_conditions import row_reading
+from .row_conditions import event_zone_undetermined, parse_moment
 from .text_filter import nfc_fold
 
 API_VERSION = "1"
@@ -132,7 +132,7 @@ def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> C
     anchor = _anchor_event(related, events)
     match related.relation:
         case "time_window":
-            if related.at is None and row_reading(anchor, "timeline")[1]:
+            if related.at is None and event_zone_undetermined(anchor):
                 raise HTTPException(
                     status_code=422,
                     detail="기준 행의 시각은 시간대가 확인되지 않은 현지 시각이라 앞뒤 시간으로 고를 수 없습니다. at에 시간대를 포함한 ISO 시각을 보내세요.",
@@ -193,9 +193,10 @@ def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object
 def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
     """What the selection holds: counts, time span, top values and a few sample rows."""
     rows = [event for _, event in resolved.events]
-    readings = [row_reading(event, "timeline") for event in rows]
-    # WHY: a wall clock of undetermined zone is no UTC instant, so it cannot bound a UTC time range.
-    instants = sorted(moment for moment, wall_clock in readings if moment is not None and not wall_clock)
+    # WHY: a local time of undetermined zone is no UTC instant, so it cannot bound a UTC time range.
+    undetermined = [event_zone_undetermined(event) for event in rows]
+    moments = (parse_moment(event.get("timestamp")) for event, unknown in zip(rows, undetermined, strict=True) if not unknown)
+    instants = sorted(moment for moment in moments if moment is not None)
     return {
         "total": len(resolved.targets),
         "limit": MAX_TARGETS,
@@ -203,7 +204,7 @@ def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
         "by_collection": dict(Counter(target["collection"] for target in resolved.targets)),
         "timeline_rows": len(rows),
         "time_range": {"first": instants[0].isoformat(), "last": instants[-1].isoformat()} if instants else None,
-        "zone_undetermined_rows": sum(1 for _, wall_clock in readings if wall_clock),
+        "zone_undetermined_rows": sum(undetermined),
         "by_source": dict(Counter(str(event.get("source") or "") for event in rows).most_common(10)),
         "by_event_type": dict(Counter(str(event.get("event_type") or "") for event in rows).most_common(10)),
         "top_paths": [

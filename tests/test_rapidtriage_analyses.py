@@ -733,7 +733,7 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertEqual(details["status"], "ok")
             self.assertEqual(details["confidence"], 90.0)
             self.assertEqual(details["language"], "kor")
-            again = self.wait(str(self.submit("ocr-batch", {"target": {"kind": "media-image"}})["analysis_id"]))
+            again = self.wait(str(self.submit("ocr-batch", {"target": {"kind": "media-image"}, "languages": ["kor"]})["analysis_id"]))
             reused = self.rows(again["analysis_id"])["rows"][0]["details"]
             self.assertEqual(reused["reused_from"], state["analysis_id"])
         self.assertEqual(len(calls), 1)  # second batch reused the stored result

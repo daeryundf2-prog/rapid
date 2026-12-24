@@ -117,7 +117,12 @@ and `$FILE_NAME` timestamp dictionary. The MFT artifact collector compares these
 100 ns ticks when checking for timestamp anomalies. Display timestamps retain
 microsecond precision.
 
-The NTFS-meta analysis reads none of these keys; `tests/test_rapid_ntfs_parity.py`
+Names (0.1.2): NTFS accepts any UTF-16 code units. A name with an unpaired surrogate shows U+FFFD in its place,
+keeps its raw bytes as hex (`file_name_utf16le` / `name_utf16le`, present only then) and carries a validation
+warning. The decoded 128-bit file ID of a USN v3/v4 record also has `record_number` and `sequence_number` when
+its upper 64 bits are zero, as on NTFS; a ReFS ID that uses them has only `hex`.
+
+The NTFS-meta analysis reads none of the left-out keys; `tests/test_rapid_ntfs_parity.py`
 records every key it reads and fails if one is added, and fails if another
 module starts using `resolve_ntfs_engine` without the same audit.
 

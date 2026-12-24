@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import os
 import shutil
 import struct
 import tempfile
@@ -21,6 +22,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
 from ..core.models import ArtifactRecord
@@ -311,15 +313,23 @@ def unparsed_source_record(
 def file_signature(path: Path) -> tuple[int, ...] | None:
     """Identity, size and times of a file; two equal signatures around a read mean the same file version."""
     try:
-        info = path.stat()
+        # WHY: an evidence path answers stat() from the collection run's cache, which never shows a changed file.
+        info = os.stat(path)
     except OSError:
-        return None
+        try:
+            info = path.stat()
+        except OSError:
+            return None
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 # WHY: Python's zipfile reports a damaged or encrypted entry of an evidence ZIP through all of these.
 ZIP_READ_ERRORS = (OSError, RuntimeError, ValueError, EOFError, KeyError, zlib.error, struct.error,
                    zipfile.BadZipFile, zipfile.LargeZipFile)
+
+# WHY: Python's plistlib reports a damaged property list through all of these: AttributeError for a malformed <date>,
+# TypeError for a date without a day, LookupError for an unknown XML encoding or an unbalanced key.
+PLIST_READ_ERRORS = (ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError)
 
 
 def evidence_relative_path(path: Path, root: Path) -> Path:

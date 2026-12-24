@@ -22,7 +22,7 @@ from ..core.filetime import filetime_to_iso as filetime_ticks_to_iso
 from ..core.filetime import webkit_to_iso
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
-from ..core.sqlite_snapshot import open_sqlite_snapshot
+from ..core.sqlite_snapshot import TolerantConnection, open_sqlite_snapshot
 from ..core.submission import compute_hashes
 from ._shared import (
     ZIP_READ_ERRORS,
@@ -300,12 +300,14 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             zipfile.ZipFile(source) as archive,
         ):
             return {**zip_inventory_profile(archive.infolist()), **zip_nesting(archive)}
-    except (OSError, zipfile.BadZipFile):
+    # WHY: a ZIP that needs a newer format version than Python reads raises NotImplementedError.
+    except ZIP_READ_ERRORS as exc:
         return {
             "profile_version": "archive-inventory-profile-v1",
             "analysis_status": "zip-open-failed",
             "entry_count": 0,
             "sample_entries": [],
+            "open_error": f"{type(exc).__name__}: {exc}"[:300],
             "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
         }
 
@@ -2089,9 +2091,9 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
         emitted = 0
         live_note_hashes: set[str] = set()
         live_note_texts: set[str] = set()
+        rows_dropped = False
+        tolerant = TolerantConnection(connection)
         for table_name, columns in tables:
-            if emitted >= STICKY_NOTE_ROW_LIMIT:
-                break
             text_column = first_matching_column(columns, ("text", "content", "body", "note", "plain", "payload"))
             if not text_column:
                 continue
@@ -2100,22 +2102,17 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
             deleted_column = first_matching_column(columns, ("isdeleted", "deleted", "trashed"))
             color_column = first_matching_column(columns, ("color", "theme"))
             account_column = first_matching_column(columns, ("account", "user", "userid", "email"))
-            sql = f'SELECT rowid, * FROM "{table_name}" LIMIT ?'
-            try:
-                rows = connection.execute(sql, (STICKY_NOTE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error as exc:
-                yield unparsed_source_record(
-                    GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes,
-                    source_table=table_name,
-                )
-                continue
-            for row in rows:
+            for row in tolerant.execute(f"SELECT rowid, * FROM {quote_sqlite_identifier(table_name)}"):
                 text = optional_text(row[text_column])
                 if not text.strip():
                     continue
                 text_hash = sha256_text(text)
+                # WHY: a live row past the row limit is still in the SQLite table; its text must not come back below as a deleted note.
                 live_note_hashes.add(text_hash)
                 live_note_texts.add(" ".join(text.split()))
+                if emitted >= STICKY_NOTE_ROW_LIMIT:
+                    rows_dropped = True
+                    continue
                 emitted += 1
                 is_deleted = boolish(row[deleted_column]) if deleted_column else False
                 account_hint = optional_text(row[account_column]) if account_column else ""
@@ -2156,13 +2153,26 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                         "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
                     },
                 )
-        if emitted >= STICKY_NOTE_ROW_LIMIT:
+            for exc in tolerant.errors:
+                yield unparsed_source_record(
+                    GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes,
+                    source_table=table_name,
+                )
+            tolerant.errors.clear()
+        if rows_dropped:
             yield scan_limit_record(
                 GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes, row_limit=STICKY_NOTE_ROW_LIMIT
             )
-        working_copy = str(connection.execute("PRAGMA database_list").fetchone()[2] or path)
-        recovered = sticky_note_recovery_candidates(Path(working_copy), live_note_hashes, live_note_texts)
-        for candidate_index, candidate in enumerate(recovered):
+        working_copy = Path(str(connection.execute("PRAGMA database_list").fetchone()[2] or path))
+        recovered = sticky_note_recovery_candidates(working_copy, live_note_hashes, live_note_texts)
+        scanned_size = int(safe_stat(working_copy)["size"])
+        if len(recovered) > STICKY_NOTE_RECOVERY_LIMIT or scanned_size > STICKY_NOTE_RECOVERY_SCAN_BYTES:
+            yield scan_limit_record(
+                GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes,
+                limit_kind="sticky-note-recovery", recovery_candidate_limit=STICKY_NOTE_RECOVERY_LIMIT,
+                scanned_byte_limit=STICKY_NOTE_RECOVERY_SCAN_BYTES, source_size=scanned_size,
+            )
+        for candidate_index, candidate in enumerate(recovered[:STICKY_NOTE_RECOVERY_LIMIT]):
             yield ArtifactRecord(
                 provider=GenericDocumentArtifactProvider.name,
                 artifact_type="sticky-note-recovery-candidate",
@@ -2315,7 +2325,7 @@ def sticky_note_recovery_candidates(
                     "recovery_reason": "string-fragment-not-present-in-live-note-rows",
                 }
             )
-            if len(candidates) >= STICKY_NOTE_RECOVERY_LIMIT:
+            if len(candidates) > STICKY_NOTE_RECOVERY_LIMIT:
                 return candidates
     return candidates
 
@@ -2683,7 +2693,8 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             continue
         stat_result = safe_stat(path)
         sqlite_profile = desktop_ai_sqlite_profile(path)
-        message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
+        source_hashes = sqlite_profile.pop("database_hashes", None) or safe_source_hashes(path)
+        message_tables = sqlite_profile.get("message_table_candidates", [])
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
             artifact_type="desktop-ai-app-artifact",
@@ -2693,7 +2704,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "desktop-ai-app-inventory",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "product_hint": product,
                 "artifact_role": desktop_ai_app_role(path),
                 "source_size": stat_result.get("size", 0),
@@ -2715,7 +2726,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             path=path,
             product=product,
             sqlite_profile=sqlite_profile,
-            source_hashes=safe_source_hashes(path),
+            source_hashes=source_hashes,
         )
 
 
@@ -2729,6 +2740,11 @@ def collect_desktop_ai_conversation_candidates(
     if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
         return
     message_tables = sqlite_profile.get("message_table_candidates")
+    if sqlite_profile.get("truncated_tables"):
+        yield scan_limit_record(
+            GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes, limit_kind="desktop-ai-tables",
+            table_limit=DESKTOP_AI_TABLE_LIMIT, table_count=sqlite_profile.get("table_count"),
+        )
     if not isinstance(message_tables, list) or not message_tables:
         return
     # Evidence SQLite is only ever read from a private snapshot copy
@@ -2886,8 +2902,9 @@ def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
+    provenance: dict[str, object] = {}
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
     except sqlite3.Error as exc:
         snapshot_stack.close()
@@ -2914,9 +2931,13 @@ def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
             table_profile = {"name": table_name, "columns": columns, "row_count": row_count}
             tables.append(table_profile)
             normalized_columns = {normalize_column(column) for column in columns}
+            if is_core_data_table(columns):
+                # WHY: the Core Data SQLite schema prefixes every attribute column with Z (ZROLE, ZCONTENT).
+                normalized_columns |= {column.removeprefix("z") for column in normalized_columns}
             if normalized_columns.intersection({"role", "author", "sender", "content", "text", "message", "prompt", "answer", "response"}):
                 message_candidates.append(table_profile)
     return {
+        "database_hashes": dict(provenance["database_hashes"]),
         "database_open_status": "opened",
         "table_count": len(table_rows),
         "bounded_table_count": len(tables),

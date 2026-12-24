@@ -51,7 +51,6 @@ import json
 import math
 import os
 import re
-import sqlite3
 import struct
 import zlib
 from collections import deque
@@ -61,6 +60,7 @@ from pathlib import Path
 
 from ...core import collection_index
 from ...core.models import ArtifactRecord
+from ...core.sqlite_snapshot import TolerantConnection
 from .._shared import changed_source_record, hashed_snapshot
 from ..mobile.helpers import (
     chat_table_is_message_candidate,
@@ -1204,11 +1204,11 @@ class WindowsMessengerProvider:
         carved: list[tuple[bytes, int, ArtifactRecord]] = []
         local_storage = directory.name.lower() == "leveldb" and directory.parent.name.lower() == "local storage"
         for path in files:
-            data = self._read_bounded(run, path)
+            source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
+            data = self._read_bounded(run, path, source_format)
             if data is None:
                 continue
             stats = ReadStats()
-            source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
             try:
                 self._leveldb_file(run, path, source_format, data, stats, deleted_keys, carved, local_storage=local_storage)
             except LevelDBError as exc:
@@ -1316,7 +1316,7 @@ class WindowsMessengerProvider:
             files = files[: self.limits.max_store_files]
         run.stores.append({"path": str(directory), "kind": "chromium-cache", "files": len(files), "status": "read"})
         for path in files:
-            data = self._read_bounded(run, path)
+            data = self._read_bounded(run, path, "chromium-cache")
             if not data:
                 continue
             try:
@@ -1363,7 +1363,6 @@ class WindowsMessengerProvider:
             self._encrypted_store(run, path)
             return
         provenance: dict[str, object] = {}
-        tables_read = 0
         run.owner = ""  # the account owner is per database (one Skype main.db per account)
         snapshot_bytes = _snapshot_size(path)
         if not run.can_read(snapshot_bytes):
@@ -1371,93 +1370,102 @@ class WindowsMessengerProvider:
             return
         run.bytes_read += snapshot_bytes  # the snapshot copy (database + journal/WAL) counts as bytes read
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            # Probe the schema outside the helpers (which swallow errors): a damaged DB must become a parse-error row.
+            # WHY: a damaged SQLite schema must fail the whole store, so this probe runs outside the tolerant reader.
             connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
-            tables = sqlite_table_names(connection)[: self.limits.max_sqlite_tables]
-            lowered = {table.lower(): table for table in tables}
-            if run.spec.sqlite_mapper and self._mapped_sqlite(run, path, connection, lowered, provenance):
-                run.stores.append(
-                    {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables),
-                     "mapper": run.spec.sqlite_mapper, "status": "read"}
-                )
-                return
-            if "accounts" in lowered:
-                owner_row = _select(connection, lowered["accounts"], ("skypename", "fullname"), 1)
-                if owner_row:
-                    run.owner = str(owner_row[0].get("skypename") or "")
-            conversations = {}
-            if "conversations" in lowered:
-                for item in _select(connection, lowered["conversations"], ("id", "displayname", "identity"), self.limits.max_sqlite_rows):
-                    conversations[str(item.get("id"))] = str(item.get("displayname") or item.get("identity") or "")
-            profile = chat_app_profile(run.spec.profile_service) or {}
-            profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))  # type: ignore[union-attr]
-            for table in tables:
-                columns = sqlite_columns(connection, table)
-                if not columns or not safe_sqlite_identifier(table):
-                    continue
-                lowered_columns = {column.lower() for column in columns}
-                skype_transfer = table.lower() == "transfers" and {"filename", "partner_handle"} <= lowered_columns
-                interesting = (
-                    skype_transfer
-                    or chat_table_is_message_candidate(table, columns, profile_tables)
-                    or _looks_like_message_table(lowered_columns)
-                    or bool(lowered_columns & set(CONTACT_STRONG_KEYS))
-                    or bool(lowered_columns & {"filename", "file_name", "filepath"})
-                )
-                if not interesting:
-                    continue
-                tables_read += 1
-                rows = _select(connection, table, tuple(columns), self.limits.max_sqlite_rows + 1)
-                if len(rows) > self.limits.max_sqlite_rows:
-                    run.cap("sqlite-row-cap")
-                    rows = rows[: self.limits.max_sqlite_rows]
-                for index, row in enumerate(rows):
-                    record = dict(row)
-                    if table.lower() == "messages" and record.get("body_xml") == "" and record.get("edited_timestamp"):
-                        record["deleted"] = True  # Skype empties body_xml and stamps edited_timestamp on delete
-                    if skype_transfer:
-                        transfer_type = str(record.get("type") or "")
-                        record["outgoing"] = {"1": False, "2": True}.get(transfer_type)
-                        record.setdefault("to", record.get("partner_handle"))
-                    for candidate in classify_object(record, max_text_chars=self.limits.max_text_chars, owner=run.owner):
-                        if skype_transfer and candidate.artifact_type == "chat-attachment":
-                            partner = str(record.get("partner_handle") or "")
-                            if candidate.fields.get("direction") == "incoming":  # type 1: the partner sent it to the owner
-                                candidate.fields.update({"sender": partner, "recipient": run.owner})
-                            else:  # type 2: the owner sent it to the partner
-                                candidate.fields["recipient"] = partner
-                                if candidate.fields.get("direction") == "outgoing":
-                                    candidate.fields["sender"] = run.owner
-                            candidate.fields["transfer_status"] = str(record.get("status") or "")
-                            start_iso = parse_chat_time(record.get("starttime"))[0]
-                            if start_iso:
-                                candidate.fields.update({"timestamp": start_iso, "timestamp_source": "field:starttime"})
-                        if conversations and candidate.artifact_type in ("chat-message", "chat-attachment"):
-                            title = conversations.get(str(record.get("convo_id")))
-                            if title:
-                                candidate.fields["conversation_title"] = title
-                        self._emit(
-                            run,
-                            candidate,
-                            path,
-                            "sqlite",
-                            recovery_method="sqlite-table",
-                            offset=None,
-                            extra={
-                                "source_table": table,
-                                "source_row": index,
-                                "sqlite_snapshot": provenance.get("profile_version", ""),
-                                **({"contact_role": "account-owner"} if table.lower() == "accounts" else {}),
-                            },
-                            raw=record,
-                        )
-        run.stores.append(
-            {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "tables_read": tables_read, "status": "read"}
-        )
+            tolerant = TolerantConnection(connection)
+            store = self._sqlite_rows(run, path, tolerant, provenance)
+        for exc in tolerant.errors[:5]:
+            self._parse_error(run, path, "sqlite", exc, reason_ko=_SQLITE_ROW_ERROR_REASON_KO)
+        if tolerant.errors:
+            store["read_error_count"] = len(tolerant.errors)
+        run.stores.append(store)
+
+    def _sqlite_rows(self, run: _AppRun, path: Path, connection: TolerantConnection,
+                     provenance: Mapping[str, object]) -> dict[str, object]:
+        """Rows of one plaintext database; returns its inventory entry."""
+        tables = sqlite_table_names(connection)[: self.limits.max_sqlite_tables]
+        store: dict[str, object] = {
+            "path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "status": "read",
+        }
+        lowered = {table.lower(): table for table in tables}
+        if run.spec.sqlite_mapper and self._mapped_sqlite(run, path, connection, lowered, provenance):
+            return {**store, "mapper": run.spec.sqlite_mapper}
+        tables_read = 0
+        if "accounts" in lowered:
+            owner_row = _select(connection, lowered["accounts"], ("skypename", "fullname"), 1)
+            if owner_row:
+                run.owner = str(owner_row[0].get("skypename") or "")
+        conversations = {}
+        if "conversations" in lowered:
+            for item in _select(connection, lowered["conversations"], ("id", "displayname", "identity"), self.limits.max_sqlite_rows):
+                conversations[str(item.get("id"))] = str(item.get("displayname") or item.get("identity") or "")
+        profile = chat_app_profile(run.spec.profile_service) or {}
+        profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))  # type: ignore[union-attr]
+        for table in tables:
+            columns = sqlite_columns(connection, table)
+            if not columns or not safe_sqlite_identifier(table):
+                continue
+            lowered_columns = {column.lower() for column in columns}
+            skype_transfer = table.lower() == "transfers" and {"filename", "partner_handle"} <= lowered_columns
+            interesting = (
+                skype_transfer
+                or chat_table_is_message_candidate(table, columns, profile_tables)
+                or _looks_like_message_table(lowered_columns)
+                or bool(lowered_columns & set(CONTACT_STRONG_KEYS))
+                or bool(lowered_columns & {"filename", "file_name", "filepath"})
+            )
+            if not interesting:
+                continue
+            tables_read += 1
+            rows = _select(connection, table, tuple(columns), self.limits.max_sqlite_rows + 1)
+            if len(rows) > self.limits.max_sqlite_rows:
+                run.cap("sqlite-row-cap")
+                rows = rows[: self.limits.max_sqlite_rows]
+            for index, row in enumerate(rows):
+                record = dict(row)
+                if table.lower() == "messages" and record.get("body_xml") == "" and record.get("edited_timestamp"):
+                    record["deleted"] = True  # Skype empties body_xml and stamps edited_timestamp on delete
+                if skype_transfer:
+                    transfer_type = str(record.get("type") or "")
+                    record["outgoing"] = {"1": False, "2": True}.get(transfer_type)
+                    record.setdefault("to", record.get("partner_handle"))
+                for candidate in classify_object(record, max_text_chars=self.limits.max_text_chars, owner=run.owner):
+                    if skype_transfer and candidate.artifact_type == "chat-attachment":
+                        partner = str(record.get("partner_handle") or "")
+                        if candidate.fields.get("direction") == "incoming":  # type 1: the partner sent it to the owner
+                            candidate.fields.update({"sender": partner, "recipient": run.owner})
+                        else:  # type 2: the owner sent it to the partner
+                            candidate.fields["recipient"] = partner
+                            if candidate.fields.get("direction") == "outgoing":
+                                candidate.fields["sender"] = run.owner
+                        candidate.fields["transfer_status"] = str(record.get("status") or "")
+                        start_iso = parse_chat_time(record.get("starttime"))[0]
+                        if start_iso:
+                            candidate.fields.update({"timestamp": start_iso, "timestamp_source": "field:starttime"})
+                    if conversations and candidate.artifact_type in ("chat-message", "chat-attachment"):
+                        title = conversations.get(str(record.get("convo_id")))
+                        if title:
+                            candidate.fields["conversation_title"] = title
+                    self._emit(
+                        run,
+                        candidate,
+                        path,
+                        "sqlite",
+                        recovery_method="sqlite-table",
+                        offset=None,
+                        extra={
+                            "source_table": table,
+                            "source_row": index,
+                            "sqlite_snapshot": provenance.get("profile_version", ""),
+                            **({"contact_role": "account-owner"} if table.lower() == "accounts" else {}),
+                        },
+                        raw=record,
+                    )
+        return {**store, "tables_read": tables_read}
 
     # -- app-specific SQLite joins (R5 L1) ---------------------------------------------------------
 
-    def _mapped_sqlite(self, run: _AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
+    def _mapped_sqlite(self, run: _AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str],
                        provenance: Mapping[str, object]) -> bool:
         """Viber / Facebook Messenger joins; ``False`` when their tables are absent (the generic mapping runs instead)."""
         if run.spec.sqlite_mapper == "viber":
@@ -1466,14 +1474,14 @@ class WindowsMessengerProvider:
             return self._fb_msys_store(run, path, connection, lowered, provenance)
         return False
 
-    def _rows(self, run: _AppRun, connection: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
+    def _rows(self, run: _AppRun, connection: TolerantConnection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
         rows = _select(connection, table, columns, self.limits.max_sqlite_rows + 1)
         if len(rows) > self.limits.max_sqlite_rows:
             run.cap("sqlite-row-cap")
             rows = rows[: self.limits.max_sqlite_rows]
         return [_lower_map(row) for row in rows]
 
-    def _viber_store(self, run: _AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
+    def _viber_store(self, run: _AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str],
                      provenance: Mapping[str, object]) -> bool:
         """Viber PC ``viber.db``: ``Events`` (time, direction, contact, chat) joined with ``Messages`` (body, payload).
 
@@ -1543,7 +1551,7 @@ class WindowsMessengerProvider:
                 )
         return True
 
-    def _fb_msys_store(self, run: _AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
+    def _fb_msys_store(self, run: _AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str],
                        provenance: Mapping[str, object]) -> bool:
         """Facebook Messenger desktop ``msys_*.db`` (best effort): ``messages`` + ``contacts`` + ``threads`` when present."""
         if "messages" not in lowered:
@@ -1619,7 +1627,9 @@ class WindowsMessengerProvider:
             return
         sha256, header = self._charged_sha256(run, path)
         if not sha256:
-            header = _read_head(path, 16)
+            # WHY: a file that cannot be opened has no header bytes either; it must fail here, not be listed as an empty database.
+            with path.open("rb") as handle:
+                header = handle.read(16)
         try:
             size = path.stat().st_size
         except OSError:
@@ -1699,10 +1709,10 @@ class WindowsMessengerProvider:
             if path.name.lower() in ("meeting_saved_chat.txt", "chat.txt")
         ][: self.limits.max_store_files]
         for path in logs:
-            data = self._read_bounded(run, path)
+            data = self._read_bounded(run, path, "text")
             if data is None:
                 continue
-            text = data.decode("utf-8-sig", errors="replace")
+            text = data.decode("utf-8", errors="surrogateescape")
             meeting_date, previous_seconds = _zoom_folder_start(path.parent.name)
             day_offset = 0
             for message in parse_zoom_chat_log(text):
@@ -1750,18 +1760,20 @@ class WindowsMessengerProvider:
 
     # -- helpers ------------------------------------------------------------------------------------
 
-    def _read_bounded(self, run: _AppRun, path: Path) -> bytes | None:
+    def _read_bounded(self, run: _AppRun, path: Path, source_format: str) -> bytes | None:
+        """Bytes of one file, or ``None``; a file that cannot be read (locked, I/O error) is recorded and the store goes on."""
         try:
             size = path.stat().st_size
-        except OSError:
+            to_read = min(size, self.limits.max_file_bytes)
+            if size > self.limits.max_file_bytes:
+                run.cap("file-byte-cap")
+            if not run.can_read(to_read):
+                return None
+            with path.open("rb") as handle:
+                data = handle.read(to_read)
+        except OSError as exc:
+            self._parse_error(run, path, source_format, exc, reason_ko=_FILE_ERROR_REASON_KO)
             return None
-        to_read = min(size, self.limits.max_file_bytes)
-        if size > self.limits.max_file_bytes:
-            run.cap("file-byte-cap")
-        if not run.can_read(to_read):
-            return None
-        with path.open("rb") as handle:
-            data = handle.read(to_read)
         run.bytes_read += len(data)
         return data
 
@@ -1859,6 +1871,7 @@ class WindowsMessengerProvider:
 # --- module helpers ----------------------------------------------------------------------------------
 
 _FILE_ERROR_REASON_KO = "이 파일을 처리하다 오류가 나 건너뜀 — 같은 저장소의 나머지 파일은 계속 처리"
+_SQLITE_ROW_ERROR_REASON_KO = "SQLite 일부 행을 읽지 못함(손상된 페이지) — 손상 앞까지 읽은 행은 그대로 표시"
 
 
 def _snapshot_size(path: Path) -> int:
@@ -2054,7 +2067,7 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, object]]:
+def _select(connection: TolerantConnection, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, object]]:
     if not safe_sqlite_identifier(table):
         return []
     available = {column.lower(): column for column in sqlite_columns(connection, table)}
@@ -2062,11 +2075,7 @@ def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...]
     if not chosen:
         return []
     quoted = ", ".join(f'"{column}"' for column in chosen)
-    try:
-        cursor = connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),))
-        rows = cursor.fetchall()
-    except sqlite3.Error:
-        return []
+    rows = connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),))
     out: list[dict[str, object]] = []
     for row in rows:
         record: dict[str, object] = {}
@@ -2099,12 +2108,16 @@ def _zoom_folder_start(name: str) -> tuple[dt.date | None, int | None]:
 
 
 def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[str, object]]:
-    """Zoom saved meeting chat: ``HH:MM:SS From A to B:`` + tab-indented body lines, or the older ``HH:MM:SS From A : body``."""
+    """Zoom saved meeting chat: ``HH:MM:SS From A to B:`` + tab-indented body lines, or the older ``HH:MM:SS From A : body``.
+
+    ``text`` is the file decoded with ``errors="surrogateescape"``, so every ``offset`` is the byte offset of the line in the file.
+    """
     messages: list[dict[str, object]] = []
     offset = 0
     current: dict[str, object] | None = None
     for line_number, line in enumerate(text.splitlines(keepends=True), start=1):
-        stripped = line.rstrip("\r\n")
+        raw = line.encode("utf-8", "surrogateescape")
+        stripped = raw.decode("utf-8-sig" if line_number == 1 else "utf-8", errors="replace").rstrip("\r\n")
         # WHY: indentation marks the body in the saved chat format, even when it quotes a complete timestamp and sender.
         match = _ZOOM_NEW.match(stripped)
         if match:
@@ -2119,7 +2132,7 @@ def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[s
                 messages.append(current)
             elif current is not None and stripped[:1] in ("\t", " ") and stripped.strip():
                 current["text"] = (str(current["text"]) + "\n" + stripped.strip()).strip()
-        offset += len(line.encode("utf-8"))
+        offset += len(raw)
         if len(messages) >= max_messages:
             break
     return [message for message in messages if str(message["text"]).strip()]

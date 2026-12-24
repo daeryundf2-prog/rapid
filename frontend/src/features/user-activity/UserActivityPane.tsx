@@ -15,7 +15,7 @@ import {
 } from "../grid/columns/userActivityColumns";
 import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
-import { PagedRowsNote, usePagedRows } from "./pagedRows";
+import { EmptyRowsNote, PagedRowsNote, UnreadableOutputsNote, usePagedRows } from "./pagedRows";
 import "../derived/derived.css";
 
 function errorText(error: unknown): string {
@@ -152,9 +152,8 @@ export function UserActivityPane() {
             사용자 행위를 불러오는 중…
           </p>
         ) : null}
-        {!rows.isPending && !rows.isError && rowList.length === 0 ? (
-          <p className="derived-hint">이 범주에는 행이 없습니다.</p>
-        ) : null}
+        <EmptyRowsNote paged={paged} text="이 범주에는 행이 없습니다." />
+        <UnreadableOutputsNote paged={paged} />
         <PagedRowsNote paged={paged} />
       </div>
     </section>

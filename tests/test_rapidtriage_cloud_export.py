@@ -103,7 +103,7 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 row.details["timestamp"] for row in CloudExportProvider().collect(root)
                 if row.artifact_type == "cloud-location"
             ]
-        self.assertEqual(timestamps, ["1738407600123001", "2025-02-01T11:00:00+00:00"])
+        self.assertEqual(timestamps, ["1738407600123001", "2025-02-01T11:00:00.123000+00:00"])
 
     def test_cloud_export_inventories_provider_zip_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
+from rapidtriage.artifacts._shared import HashedSnapshot
 from rapidtriage.artifacts.windows.filesystem import (
     build_native_mft_record,
     build_native_usn_record,
@@ -65,15 +66,13 @@ class Stage5SourceHashCallCountTests(unittest.TestCase):
             root = Path(temp)
             (root / "$MFT").write_bytes(_minimal_mft_blob(5))
             calls: list[str] = []
-            real_file_hashes = __import__(
-                "rapidtriage.artifacts.windows.filesystem", fromlist=["file_hashes"]
-            ).file_hashes
+            real_capture = HashedSnapshot.capture
 
-            def counting(path):
-                calls.append(str(path))
-                return real_file_hashes(path)
+            def counting(snapshot, stream, algorithms):
+                calls.append(str(snapshot.source))
+                return real_capture(snapshot, stream, algorithms)
 
-            with patch("rapidtriage.artifacts.windows.filesystem.file_hashes", side_effect=counting):
+            with patch.object(HashedSnapshot, "capture", counting):
                 artifacts = list(collect_native_ntfs_artifacts(root))
 
         mft_rows = [a for a in artifacts if a.artifact_type == "mft-record"]

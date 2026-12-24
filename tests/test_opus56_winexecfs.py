@@ -37,6 +37,7 @@ from rapidtriage.artifacts.windows import (
 from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.shellbags import decode_shell_item_entry
 from rapidtriage.core import collection_index
+from tests import ntfs_synthetic as synth
 from tests.test_d12_registry import amcache_hive
 from tests.test_parser_quality_registry import (
     REG_BINARY,
@@ -478,6 +479,56 @@ class NativeNtfsTests(TempRootCase):
         (row,) = filesystem.collect_ntfs_logfile_artifacts(self.root)
         self.assertEqual(row.details["signature_counts"], [{"value": "log_record_page", "count": 2048}])
         self.assertFalse(row.details["validation_checks"]["bounded_scan_completed"])
+
+    def test_version_3_journal_records_name_their_mft_records(self) -> None:
+        users, alice = synth.reference(64, 2), synth.reference(65, 7)
+        (self.root / "$MFT").write_bytes(synth.build_mft(synth.parity_mft_specs()))
+        refs = (0xABCDEF << 64) | alice
+        (self.root / "$J").write_bytes(
+            synth.usn_v3("alice report.txt", 0x100, alice, users, 1, synth.ticks(1))
+            + synth.usn_v3("refs.txt", 0x100, refs, (1 << 127) | users, 2, synth.ticks(2))
+            + synth.usn_v4(alice, users, 3, 0x2, [(0, 4096)])
+        )
+        ntfs, foreign, extents = self.native("usn-record")
+        for row in (ntfs, extents):
+            self.assertEqual(row["file_reference_number_decoded"],
+                             {"format": "file-id-128", "hex": f"{alice:032x}", "record_number": 65, "sequence_number": 7})
+            self.assertEqual(row["parent_file_reference_number_decoded"]["record_number"], 64)
+        self.assertEqual(ntfs["usn_bounded_mft_path"]["path_candidate"], "\\Users\\alice report.txt")
+        # WHY: a ReFS file ID uses all 128 bits; its low bytes are no NTFS record number.
+        self.assertNotIn("record_number", foreign["file_reference_number_decoded"])
+        self.assertEqual((foreign["usn_bounded_mft_path"]["file_reference_number"],
+                          foreign["usn_bounded_mft_path"]["path_candidate"]), ("", ""))
+
+    def test_name_with_an_unpaired_surrogate_is_neither_shortened_nor_called_valid(self) -> None:
+        name, shown = "a\ud800b.txt", "a\ufffdb.txt"
+        raw = name.encode("utf-16-le", "surrogatepass").hex()
+        stream = synth.MftSpec(1, names=[("plain.txt", synth.WIN32, synth.reference(5, 5))],
+                               extra_attribute=synth._resident(0x80, b"x", attribute_id=9, name="s1"))
+        blob = bytearray(synth.build_mft([synth.MftSpec(0, names=[(name, synth.WIN32, synth.reference(5, 5))]), stream]))
+        position = blob.index("s1".encode("utf-16-le"))
+        blob[position : position + 2] = b"\x00\xdc"
+        named, streamed = filesystem.parse_mft_record_headers(bytes(blob))
+        (entry,) = named["file_name_entries"]
+        self.assertEqual((entry["file_name"], entry["file_name_utf16le"], named["validation_status"]),
+                         (shown, raw, "valid-with-warnings"))
+        self.assertTrue([item for item in named["validation_warnings"] if item.startswith("file-name-invalid-utf16:")])
+        self.assertEqual(streamed["attributes"][-1]["name"], "\ufffd1")
+        self.assertTrue([item for item in streamed["validation_warnings"] if item.startswith("attribute-name-invalid-utf16:")])
+        (record,) = filesystem.parse_usn_records(synth.usn_v2(name, 0x100, 1, 5, 1, synth.ticks(1)))
+        self.assertEqual((record["file_name"], record["file_name_utf16le"], record["file_name_decode_status"]),
+                         (shown, raw, "invalid-utf16"))
+
+    def test_records_marked_baad_are_counted(self) -> None:
+        for size in (1024, 4096):
+            with self.subTest(size=size):
+                specs = [synth.MftSpec(number, names=[(f"{number}.txt", synth.WIN32, synth.reference(5, 5))]) for number in range(4)]
+                blob = bytearray(synth.build_mft(specs, size=size))
+                blob[2 * size : 2 * size + 4] = b"BAAD"
+                blob[size + 700 : size + 704] = b"BAAD"
+                (self.root / "$MFT").write_bytes(blob)
+                (row,) = self.native("mft-file")
+                self.assertEqual((row["native_record_count"], row["baad_record_count"], row["baad_record_offsets"]), (3, 1, [2 * size]))
 
     def test_upper_case_recycle_bin_folder_is_read(self) -> None:
         folder = self.root / "$RECYCLE.BIN" / "S-1-5-21-1"

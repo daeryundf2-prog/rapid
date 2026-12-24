@@ -380,7 +380,10 @@ export function CaseDashboard({ runId }: { runId: string }) {
 
         {visible("case-evidence") ? (
           <Card
-            {...cardProps("case-evidence", () => void intake.detail.refetch())}
+            {...cardProps("case-evidence", () => {
+              void snapshot.refetch();
+              void intake.detail.refetch();
+            })}
             meta={
               caseDetail
                 ? `증거 ${caseDetail.evidence_count}건, 처리 작업 ${caseDetail.run_count}개`
@@ -426,11 +429,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
 
         {visible("case-memo") ? (
           <Card
-            {...cardProps("case-memo", () => void intake.notes.refetch())}
+            {...cardProps("case-memo", () => {
+              void snapshot.refetch();
+              void intake.notes.refetch();
+            })}
             meta={intake.notes.data ? `${intake.notes.data.count}건` : undefined}
           >
             {snapshot.isPending || (intake.caseId && intake.notes.isPending) ? (
               <CardLoading />
+            ) : snapshot.isError ? (
+              <CardError error={snapshot.error} />
             ) : !intake.caseId ? (
               <CardEmpty title="케이스 메모">
                 케이스에 연결하면 작성자·시각이 남는 케이스 메모를 쓸 수 있습니다.

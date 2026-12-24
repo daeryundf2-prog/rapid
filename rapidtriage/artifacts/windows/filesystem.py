@@ -126,6 +126,7 @@ NTFS_LOGFILE_OPERATION_KEYWORDS = {
 }
 SIGNATURE_SCAN_LIMIT = 4096
 MFT_RECORD_SCAN_LIMIT = 5000
+MFT_DEFAULT_RECORD_SIZE = 1024
 USN_RECORD_SCAN_LIMIT = 5000
 _USN_NONZERO_BYTE = re.compile(rb"[^\x00]")
 USN_LARGE_RECORD_THRESHOLD = 512
@@ -2122,6 +2123,17 @@ def ntfs_logfile_operation_profile(
     }
 
 
+def mft_baad_record_profile(blob: bytes, records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Count and first offsets of the record slots NTFS marked ``BAAD``.
+
+    NTFS writes that signature over ``FILE`` when a record failed its multi-sector transfer check, so
+    :func:`parse_mft_record_headers` never lists such a record.
+    """
+    stride = int(records[0]["record_size_used_for_slot"]) if records else MFT_DEFAULT_RECORD_SIZE
+    offsets = [match.start() for match in re.finditer(b"BAAD", blob) if match.start() % stride == 0]
+    return {"baad_record_count": len(offsets), "baad_record_offsets": offsets[:50]}
+
+
 def nearest_mft_path_cache(
     path: Path,
     caches_by_volume: Mapping[Path, Mapping[int, Mapping[str, object]]],
@@ -2189,6 +2201,7 @@ def build_mft_inventory_record(
             "native_record_count": len(mft_records),
             "record_limit": MFT_RECORD_SCAN_LIMIT,
             "record_limit_reached": len(mft_records) >= MFT_RECORD_SCAN_LIMIT,
+            **mft_baad_record_profile(blob, mft_records),
             "scan_truncated": len(blob) < stat_result.st_size or len(mft_records) >= MFT_RECORD_SCAN_LIMIT,
             "recovery_candidate_inventory": {
                 "schema": "candidate-kind-v1",
@@ -3588,6 +3601,9 @@ def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str
     if raw_value in (None, ""):
         return None
     raw_int = int(raw_value)
+    # WHY: a 128-bit file ID above 64 bits (ReFS) names no NTFS record; its low 48 bits are not an MFT record number.
+    if raw_int >= 1 << 64:
+        return None
     return raw_int & 0x0000FFFFFFFFFFFF if raw_int > 0x0000FFFFFFFFFFFF else raw_int
 
 
@@ -3597,7 +3613,7 @@ def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: s
     if value not in (None, ""):
         return int(value)
     raw_value = record.get(raw_key)
-    if raw_value in (None, ""):
+    if raw_value in (None, "") or int(raw_value) >= 1 << 64:
         return None
     return (int(raw_value) >> 48) & 0xFFFF
 
@@ -6643,7 +6659,7 @@ def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
                 # slot 3 rather than becoming 1 KiB slot 12), but such a
                 # record is never trusted for file-reference links below.
                 plausible_size = allocated_size in (1024, 2048, 4096)
-                record_size = allocated_size if own_geometry_ok or plausible_size else 1024
+                record_size = allocated_size if own_geometry_ok or plausible_size else MFT_DEFAULT_RECORD_SIZE
                 record_number_source = "record-offset-divided-by-record-size"
                 if not 48 <= allocated_size <= 4096:
                     geometry_issues.append(f"allocated-size-invalid-{allocated_size}")
@@ -7050,6 +7066,10 @@ def parse_mft_attributes(record_blob: bytes, first_attribute_offset: int, used_s
         parsed = parse_mft_attribute(attribute_blob, offset)
         attributes.append(parsed)
         attribute_types.append(str(parsed["attribute_type_name"]))
+        if "name_utf16le" in parsed:
+            warnings.append(f"attribute-name-invalid-utf16:{offset}")
+        if "file_name_utf16le" in (parsed.get("file_name") or {}):
+            warnings.append(f"file-name-invalid-utf16:{offset}")
         if parsed["attribute_type"] == 0x10 and isinstance(parsed.get("standard_information"), Mapping):
             standard_information = dict(parsed["standard_information"])
         elif parsed["attribute_type"] == 0x20 and isinstance(parsed.get("attribute_list"), Mapping):
@@ -7074,15 +7094,28 @@ def parse_mft_attributes(record_blob: bytes, first_attribute_offset: int, used_s
     }
 
 
+def decode_ntfs_name(raw: bytes) -> tuple[str, bool]:
+    """``(text, valid)`` of a stored UTF-16LE name.
+
+    NTFS stores any 16-bit units; an unpaired surrogate reads as U+FFFD so the name keeps its length and is
+    never shown as another, shorter name.
+    """
+    try:
+        return raw.decode("utf-16le"), True
+    except UnicodeDecodeError:
+        return raw.decode("utf-16le", errors="replace"), False
+
+
 def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> dict[str, object]:
     attribute_type = int_from(attribute_blob, 0, 4)
     length = int_from(attribute_blob, 4, 4)
     nonresident = bool(int_from(attribute_blob, 8, 1))
     name_length = int_from(attribute_blob, 9, 1)
     name_offset = int_from(attribute_blob, 10, 2)
-    name = ""
+    name, name_valid, name_bytes = "", True, b""
     if name_length and name_offset + name_length * 2 <= len(attribute_blob):
-        name = attribute_blob[name_offset : name_offset + name_length * 2].decode("utf-16le", errors="ignore")
+        name_bytes = attribute_blob[name_offset : name_offset + name_length * 2]
+        name, name_valid = decode_ntfs_name(name_bytes)
     parsed: dict[str, object] = {
         "record_relative_offset": record_relative_offset,
         "attribute_type": attribute_type,
@@ -7093,6 +7126,8 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
         "flags": int_from(attribute_blob, 12, 2),
         "attribute_id": int_from(attribute_blob, 14, 2),
     }
+    if not name_valid:
+        parsed["name_utf16le"] = name_bytes.hex()
     if nonresident:
         runlist_offset = int_from(attribute_blob, 32, 2)
         runlist_blob = (
@@ -7172,11 +7207,14 @@ def parse_attribute_list_attribute(value: bytes) -> dict[str, object]:
         if offset + entry_length > len(value):
             warnings.append(f"attribute-list-entry-overruns-value:{offset}")
             break
-        name = ""
+        name, name_valid, name_bytes = "", True, b""
         absolute_name_offset = offset + name_offset
         absolute_name_end = absolute_name_offset + name_length * 2
         if name_length and absolute_name_end <= offset + entry_length:
-            name = value[absolute_name_offset:absolute_name_end].decode("utf-16le", errors="ignore")
+            name_bytes = value[absolute_name_offset:absolute_name_end]
+            name, name_valid = decode_ntfs_name(name_bytes)
+            if not name_valid:
+                warnings.append(f"attribute-list-entry-name-invalid-utf16:{offset}")
         extension_reference_raw = int_from(value, offset + 16, 8)
         entries.append(
             {
@@ -7191,6 +7229,7 @@ def parse_attribute_list_attribute(value: bytes) -> dict[str, object]:
                 "extension_reference_decoded": split_mft_reference(extension_reference_raw),
                 "attribute_id": int_from(value, offset + 24, 2),
                 "requires_extension_record_resolution": bool(extension_reference_raw),
+                **({} if name_valid else {"name_utf16le": name_bytes.hex()}),
             }
         )
         offset += align8(entry_length)
@@ -7312,6 +7351,7 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
     namespace = int_from(value, 65, 1)
     name_bytes = value[66 : 66 + name_length * 2] if 66 + name_length * 2 <= len(value) else b""
     file_attributes = int_from(value, 56, 4)
+    file_name, name_valid = decode_ntfs_name(name_bytes)
     ticks = mft_attribute_ticks(value, 8)
     return {
         "parent_reference": split_mft_reference(parent_reference_raw),
@@ -7324,7 +7364,8 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "name_length": name_length,
         "namespace": FILE_NAME_NAMESPACE_NAMES.get(namespace, str(namespace)),
-        "file_name": name_bytes.decode("utf-16le", errors="ignore"),
+        "file_name": file_name,
+        **({} if name_valid else {"file_name_utf16le": name_bytes.hex()}),
     }
 
 
@@ -7671,12 +7712,8 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
     unknown_source_info_mask = unknown_flag_mask(source_info, USN_SOURCE_INFO_FLAGS)
     unknown_file_attribute_mask = unknown_flag_mask(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES)
     file_name_blob = record_blob[name_offset : name_offset + name_length]
-    try:
-        file_name = file_name_blob.decode("utf-16le")
-        file_name_decode_status = "valid"
-    except UnicodeDecodeError:
-        file_name = file_name_blob.decode("utf-16le", errors="ignore")
-        file_name_decode_status = "invalid-utf16"
+    file_name, file_name_valid = decode_ntfs_name(file_name_blob)
+    file_name_decode_status = "valid" if file_name_valid else "invalid-utf16"
     validation_warnings = usn_validation_warnings(
         length=length,
         name_length=name_length,
@@ -7745,6 +7782,7 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
             "large_record": length >= USN_LARGE_RECORD_THRESHOLD,
         },
         "parser_confidence": parser_confidence,
+        **({} if file_name_valid else {"file_name_utf16le": file_name_blob.hex()}),
     }
 
 
@@ -7904,9 +7942,12 @@ def decode_usn_file_reference(value: int, size: int) -> dict[str, object]:
             "record_number": decoded["record_number"],
             "sequence_number": decoded["sequence_number"],
         }
+    # WHY: NTFS stores its 64-bit file reference zero-extended in the 128-bit file ID of USN record formats 3 and 4;
+    # only ReFS uses the upper half.
     return {
         "format": "file-id-128",
         "hex": f"{value:032x}",
+        **(split_mft_reference(value) if value < 1 << 64 else {}),
     }
 
 

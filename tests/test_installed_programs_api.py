@@ -90,6 +90,22 @@ class FilterInstalledProgramRowsTests(unittest.TestCase):
         self.assertEqual(len(filter_installed_program_rows(rows, include_system=True)), len(rows))
 
 
+class InstalledProgramsScanTests(unittest.TestCase):
+    def test_prefetch_rows_are_joined(self) -> None:
+        prefetch = {
+            "artifact_type": "prefetch-file",
+            "details": {"executable_reference_path": r"C:\Portable\tool.exe", "run_count": 4, "timestamp": "2024-02-03T00:00:00Z"},
+        }
+
+        def rows(_store, _run_id, kind, _unreadable):
+            return [({}, prefetch)] if kind == "windows-prefetch" else []
+
+        with mock.patch.object(routes, "iter_output_rows", side_effect=rows):
+            found, unreadable = routes._scan_installed_program_rows(object(), "run-a")
+        self.assertEqual(unreadable, [])
+        self.assertEqual([(row.status, row.run_count) for row in found], [(STATUS_TRACE_ONLY, 4)])
+
+
 class InstalledProgramsRowsCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         routes._INSTALLED_PROGRAMS_CACHE.clear()
@@ -99,7 +115,7 @@ class InstalledProgramsRowsCacheTests(unittest.TestCase):
         self.output.write_text("{}\n", encoding="utf-8")
 
     def test_unchanged_outputs_are_scanned_once_and_a_changed_output_is_scanned_again(self) -> None:
-        scans = mock.Mock(return_value=[])
+        scans = mock.Mock(return_value=([], []))
         with (
             mock.patch.object(routes, "get_output_path", return_value=str(self.output)),
             mock.patch.object(routes, "_scan_installed_program_rows", scans),
@@ -114,7 +130,7 @@ class InstalledProgramsRowsCacheTests(unittest.TestCase):
     def test_the_cache_keeps_a_bounded_number_of_runs(self) -> None:
         with (
             mock.patch.object(routes, "get_output_path", return_value=str(self.output)),
-            mock.patch.object(routes, "_scan_installed_program_rows", return_value=[]),
+            mock.patch.object(routes, "_scan_installed_program_rows", return_value=([], [])),
         ):
             for index in range(routes._INSTALLED_PROGRAMS_CACHE_MAX + 3):
                 routes._installed_program_rows(object(), f"run-{index}")

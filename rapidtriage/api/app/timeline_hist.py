@@ -13,9 +13,9 @@ from collections.abc import Mapping, Sequence
 from .row_conditions import (
     RowConditions,
     event_family,
+    event_zone_undetermined,
     parse_moment,
     row_is_partial,
-    row_reading,
 )
 
 HISTOGRAM_VERSION = "timeline-histogram-v1"
@@ -100,7 +100,7 @@ def _time_exclusion(
 ) -> str | None:
     if timestamp is None:
         return "unparsed"
-    if exclude_unconfirmed and row_reading(event, "timeline")[1]:
+    if exclude_unconfirmed and event_zone_undetermined(event):
         return "unconfirmed"
     if timestamp < start or (end is not None and timestamp >= end):
         return "out_of_range"

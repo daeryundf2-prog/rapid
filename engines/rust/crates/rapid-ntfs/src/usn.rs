@@ -1,4 +1,4 @@
-use crate::bytes::{int_from_u128, u16_at, u32_at, u64_at, utf16_ignore, utf16_strict};
+use crate::bytes::{int_from_u128, ntfs_name, u16_at, u32_at, u64_at};
 use crate::dict;
 use crate::filetime::filetime_to_iso;
 use crate::flags::{
@@ -89,16 +89,18 @@ fn reference_value(value: u128, size: usize) -> Value {
 }
 
 fn decode_reference(value: u128, size: usize) -> Value {
-    if size == 8 {
-        let value = value as u64;
-        dict! {
-            "format" => "mft-reference-64",
-            "record_number" => value & 0x0000_FFFF_FFFF_FFFF,
-            "sequence_number" => (value >> 48) & 0xFFFF,
-        }
+    let mut decoded = if size == 8 {
+        dict! { "format" => "mft-reference-64" }
     } else {
         dict! { "format" => "file-id-128", "hex" => format!("{value:032x}") }
+    };
+    // NTFS zero-extends its 64-bit file reference to the 128-bit file ID of v3/v4 records;
+    // only ReFS uses the upper half.
+    if let Ok(reference) = u64::try_from(value) {
+        decoded.insert("record_number", reference & 0x0000_FFFF_FFFF_FFFF);
+        decoded.insert("sequence_number", (reference >> 48) & 0xFFFF);
     }
+    decoded
 }
 
 struct Parsed {
@@ -267,9 +269,11 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
     let names = flag_names(reason, USN_REASON_FLAGS);
     let unknown_reason = unknown_flag_mask(reason, USN_REASON_FLAGS);
     let name_blob = &record[name_offset..name_offset + name_length];
-    let (file_name, decode_status) = match utf16_strict(name_blob) {
-        Some(name) => (name, "valid"),
-        None => (utf16_ignore(name_blob), "invalid-utf16"),
+    let (file_name, raw_name) = ntfs_name(name_blob);
+    let decode_status = if raw_name.is_none() {
+        "valid"
+    } else {
+        "invalid-utf16"
     };
     let mut warnings: Vec<&str> = Vec::new();
     if !(2..=3).contains(&major) {
@@ -313,7 +317,7 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
     let end = offset + length;
     let payload = name_offset + name_length;
     let character_count = file_name.chars().count();
-    let value = dict! {
+    let mut value = dict! {
         "record_offset" => offset,
         "record_cursor" => offset,
         "next_record_cursor" => end,
@@ -363,6 +367,9 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
         },
         "parser_confidence" => if status == "valid" { 0.85 } else { 0.7 },
     };
+    if let Some(raw) = raw_name {
+        value.insert("file_name_utf16le", raw);
+    }
     Some(Parsed {
         value,
         next_cursor: end,
@@ -504,6 +511,33 @@ mod tests {
         record[58..60].copy_from_slice(&60u16.to_le_bytes());
         record[60..60 + encoded.len()].copy_from_slice(&encoded);
         record
+    }
+
+    #[test]
+    fn v3_ntfs_reference_and_lone_surrogate_name_decode_like_python() {
+        let mut record = v2("a?.txt", 0x100, 0, 0, 1, 133_485_408_000_000_007);
+        record.splice(8..24, [0u8; 32]);
+        let length = (record.len() as u32).to_le_bytes();
+        record[0..4].copy_from_slice(&length);
+        record[4..6].copy_from_slice(&3u16.to_le_bytes());
+        record[8..16].copy_from_slice(&((3u64 << 48) | 42).to_le_bytes());
+        record[39] = 0x80;
+        record[74..76].copy_from_slice(&76u16.to_le_bytes());
+        record[78..80].copy_from_slice(&0xD800u16.to_le_bytes());
+        let parsed = parse_usn_record_at(&record, 0).unwrap().value;
+        let reference = parsed.get("file_reference_number_decoded").unwrap();
+        assert_eq!(reference.get("record_number"), Some(&Value::Int(42)));
+        assert_eq!(reference.get("sequence_number"), Some(&Value::Int(3)));
+        let parent = parsed.get("parent_file_reference_number_decoded").unwrap();
+        assert_eq!(parent.get("record_number"), None);
+        assert_eq!(
+            parsed.get("file_name").and_then(Value::as_str),
+            Some("a\u{FFFD}.txt")
+        );
+        assert_eq!(
+            parsed.get("file_name_utf16le").and_then(Value::as_str),
+            Some("610000d82e00740078007400")
+        );
     }
 
     #[test]

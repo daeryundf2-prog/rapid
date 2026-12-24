@@ -5032,7 +5032,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("network-share", categories)
             run_mru = next(record for record in records if record.details["user_activity_category"] == "run-dialog-mru")
             run_mru_command = next(row for row in run_mru.details["normalized_activity_rows"] if row["value_name"] == "a")
-            self.assertEqual(run_mru_command["display_value"], r"notepad.exe C:\\Users\\alice\\notes.txt")
+            self.assertEqual(run_mru_command["display_value"], r"notepad.exe C:\Users\alice\notes.txt")
             recent = next(record for record in records if record.details["user_activity_category"] == "recent-document")
             recent_row = next(row for row in recent.details["normalized_activity_rows"] if row["value_name"] == "0")
             self.assertEqual(recent.details["decoded_values"]["0"]["recent_document_hint"], "report.docx")
@@ -5093,7 +5093,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         raw = bytearray(0xCC + 256)
         cursor = put_descriptor(raw, 0x0C, 0, "alice")
         cursor = put_descriptor(raw, 0x18, cursor, "Alice Example")
-        put_descriptor(raw, 0x60, cursor, r"C:\Users\alice")
+        put_descriptor(raw, 0x6C, cursor, r"C:\Users\alice")
         reg_hex = ",".join(f"{byte:02x}" for byte in raw)
 
         decoded = decode_sam_binary_field("V", f"hex:{reg_hex}")
@@ -5484,7 +5484,11 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     for artifact in value_recovery
                 )
             )
-            run_key = next(artifact for artifact in registry_provider["artifacts"] if artifact["artifact_type"] == "registry-run-key")
+            run_key = next(
+                artifact
+                for artifact in registry_provider["artifacts"]
+                if artifact["artifact_type"] == "registry-run-key" and "SecurityUpdater" in artifact["details"]["values"]
+            )
             run_key_locator = run_key["details"]["source_viewer_locator"]
             self.assertEqual(run_key_locator["profile_version"], "registry-record-source-viewer-locator-v1")
             self.assertEqual(run_key_locator["key_path"], run_key["details"]["key"])

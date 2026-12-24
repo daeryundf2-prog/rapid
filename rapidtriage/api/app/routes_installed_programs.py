@@ -24,8 +24,8 @@ from ...core.installed_programs import (
 from ...core.jobs import RunJobStore
 from ...core.triage_rules.antiforensics import INSTALL_TYPES, TRACE_TYPES
 from .analyses import run_scope
-from .helpers import get_named_output, get_output_path
-from .jsonl_records import iter_artifact_records
+from .helpers import get_output_path
+from .jsonl_records import iter_output_rows
 
 REGISTRY_KIND = "windows-registry"
 EXECUTION_KINDS = ("windows-execution", "windows-prefetch")
@@ -48,50 +48,48 @@ def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, 
     return tuple(signature)
 
 
-def _installed_program_rows(store: RunJobStore, run_id: str) -> list[InstalledProgramRow]:
-    """Every registry-install / execution-trace row of the run, joined (cached by output signature)."""
+def _installed_program_rows(
+    store: RunJobStore, run_id: str
+) -> tuple[list[InstalledProgramRow], list[dict[str, object]]]:
+    """Every registry-install / execution-trace row of the run, joined (cached by output signature), and the
+    outputs that could not be read."""
     signature = _output_signature(store, run_id)
     with _INSTALLED_PROGRAMS_CACHE_LOCK:
         cached = _INSTALLED_PROGRAMS_CACHE.get(run_id)
         if cached is not None and cached[0] == signature:
-            return cached[1]
-    rows = _scan_installed_program_rows(store, run_id)
-    with _INSTALLED_PROGRAMS_CACHE_LOCK:
-        _INSTALLED_PROGRAMS_CACHE.pop(run_id, None)
-        while len(_INSTALLED_PROGRAMS_CACHE) >= _INSTALLED_PROGRAMS_CACHE_MAX:
-            _INSTALLED_PROGRAMS_CACHE.pop(next(iter(_INSTALLED_PROGRAMS_CACHE)))
-        _INSTALLED_PROGRAMS_CACHE[run_id] = (signature, rows)
-    return rows
+            return cached[1], []
+    rows, unreadable = _scan_installed_program_rows(store, run_id)
+    if not unreadable:
+        # WHY: a records file that is locked or gone can come back without the evidence output's own signature changing.
+        with _INSTALLED_PROGRAMS_CACHE_LOCK:
+            _INSTALLED_PROGRAMS_CACHE.pop(run_id, None)
+            while len(_INSTALLED_PROGRAMS_CACHE) >= _INSTALLED_PROGRAMS_CACHE_MAX:
+                _INSTALLED_PROGRAMS_CACHE.pop(next(iter(_INSTALLED_PROGRAMS_CACHE)))
+            _INSTALLED_PROGRAMS_CACHE[run_id] = (signature, rows)
+    return rows, unreadable
 
 
-def _scan_installed_program_rows(store: RunJobStore, run_id: str) -> list[InstalledProgramRow]:
+def _scan_installed_program_rows(
+    store: RunJobStore, run_id: str
+) -> tuple[list[InstalledProgramRow], list[dict[str, object]]]:
+    unreadable: list[dict[str, object]] = []
     registry_rows: list[dict[str, object]] = []
-    try:
-        payload = get_named_output(store, run_id, f"artifacts_{REGISTRY_KIND}")
-        path = get_output_path(store, run_id, f"artifacts_{REGISTRY_KIND}")
-        for _index, row in iter_artifact_records(payload, payload_path=path):
-            if str(row.get("artifact_type") or "") in INSTALL_TYPES:
-                details = row.get("details")
-                if isinstance(details, dict):
-                    registry_rows.append(details)
-    except HTTPException:
-        pass
+    for _payload, row in iter_output_rows(store, run_id, REGISTRY_KIND, unreadable):
+        if str(row.get("artifact_type") or "") in INSTALL_TYPES:
+            details = row.get("details")
+            if isinstance(details, dict):
+                registry_rows.append(details)
 
     execution_rows: list[dict[str, object]] = []
     for kind in EXECUTION_KINDS:
-        try:
-            payload = get_named_output(store, run_id, f"artifacts_{kind}")
-            path = get_output_path(store, run_id, f"artifacts_{kind}")
-        except HTTPException:
-            continue
-        for _index, row in iter_artifact_records(payload, payload_path=path):
+        for _payload, row in iter_output_rows(store, run_id, kind, unreadable):
             artifact_type = str(row.get("artifact_type") or "")
             if artifact_type in TRACE_TYPES:
                 details = row.get("details")
                 if isinstance(details, dict):
                     execution_rows.append({**details, "artifact_type": artifact_type})
 
-    return build_installed_program_rows(registry_rows, execution_rows)
+    return build_installed_program_rows(registry_rows, execution_rows), unreadable
 
 
 def build_installed_programs_router(store: RunJobStore) -> APIRouter:
@@ -102,12 +100,12 @@ def build_installed_programs_router(store: RunJobStore) -> APIRouter:
         run_id: str,
         include_system: bool = Query(default=False),
     ) -> dict[str, object]:
-        """``{run_id, total, hidden_system_component_count, status_counts, risk_tag_counts}``;
+        """``{run_id, total, hidden_system_component_count, status_counts, risk_tag_counts, unreadable_outputs}``;
         a run with no registry-install/execution-trace rows returns a zeroed summary, not an error."""
         run_scope(store, run_id, require_ready=False)
-        rows = _installed_program_rows(store, run_id)
+        rows, unreadable = _installed_program_rows(store, run_id)
         summary = build_installed_program_summary(rows, include_system=include_system)
-        return {"run_id": run_id, **summary}
+        return {"run_id": run_id, **summary, "unreadable_outputs": unreadable}
 
     @router.get("/api/runs/{run_id}/installed-programs/rows")
     def get_installed_programs_rows(
@@ -116,14 +114,18 @@ def build_installed_programs_router(store: RunJobStore) -> APIRouter:
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=250, ge=1, le=2000),
     ) -> dict[str, object]:
-        """``{run_id, total, rows: [InstalledProgramRow.as_dict(), ...]}``; system-component rows
-        are left out unless ``include_system`` is set (grid default-hide, 67a9676f's behavior)."""
+        """``{run_id, total, rows: [InstalledProgramRow.as_dict(), ...], unreadable_outputs: [{kind, reason}]}``;
+        system-component rows are left out unless ``include_system`` is set (grid default-hide, 67a9676f's behavior)."""
         run_scope(store, run_id, require_ready=False)
-        rows = filter_installed_program_rows(
-            _installed_program_rows(store, run_id), include_system=include_system
-        )
+        all_rows, unreadable = _installed_program_rows(store, run_id)
+        rows = filter_installed_program_rows(all_rows, include_system=include_system)
         page = rows[offset : offset + limit]
-        return {"run_id": run_id, "total": len(rows), "rows": [row.as_dict() for row in page]}
+        return {
+            "run_id": run_id,
+            "total": len(rows),
+            "rows": [row.as_dict() for row in page],
+            "unreadable_outputs": unreadable,
+        }
 
     return router
 
@@ -131,7 +133,7 @@ def build_installed_programs_router(store: RunJobStore) -> APIRouter:
 def tree_installed_programs_node(store: RunJobStore, run_id: str) -> dict[str, object]:
     """``/tree`` ``installed-programs`` node (설치 프로그램): count is the visible (system-component
     rows left out) total, matching the grid's default-hide."""
-    rows = _installed_program_rows(store, run_id)
+    rows, _unreadable = _installed_program_rows(store, run_id)
     summary = build_installed_program_summary(rows, include_system=False)
     return {
         "id": "installed-programs",

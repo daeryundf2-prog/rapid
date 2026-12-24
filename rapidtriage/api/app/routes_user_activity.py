@@ -24,8 +24,8 @@ from ...core.user_activity import (
     classify_row,
 )
 from .analyses import run_scope
-from .helpers import get_named_output, get_output_path
-from .jsonl_records import iter_artifact_records
+from .helpers import get_output_path
+from .jsonl_records import iter_output_rows
 
 ACCOUNT_KIND = "windows-os-account"
 
@@ -47,47 +47,39 @@ def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, 
     return tuple(signature)
 
 
-def _activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str]]:
-    """Every classifiable row of the run's known artifact kinds, plus the run's SID->name map."""
+def _activity_rows(
+    store: RunJobStore, run_id: str
+) -> tuple[list[ActivityRow], dict[str, str], list[dict[str, object]]]:
+    """Every classifiable row of the run's known artifact kinds, the run's SID->name map, and the outputs that
+    could not be read."""
     signature = _output_signature(store, run_id)
     with _ACTIVITY_CACHE_LOCK:
         cached = _ACTIVITY_CACHE.get(run_id)
         if cached is not None and cached[0] == signature:
-            return cached[1], cached[2]
-    activity_rows, sid_name_map = _scan_activity_rows(store, run_id)
-    with _ACTIVITY_CACHE_LOCK:
-        _ACTIVITY_CACHE.pop(run_id, None)
-        while len(_ACTIVITY_CACHE) >= _ACTIVITY_CACHE_MAX:
-            _ACTIVITY_CACHE.pop(next(iter(_ACTIVITY_CACHE)))
-        _ACTIVITY_CACHE[run_id] = (signature, activity_rows, sid_name_map)
-    return activity_rows, sid_name_map
+            return cached[1], cached[2], []
+    activity_rows, sid_name_map, unreadable = _scan_activity_rows(store, run_id)
+    if not unreadable:
+        # WHY: a records file that is locked or gone can come back without the evidence output's own signature changing.
+        with _ACTIVITY_CACHE_LOCK:
+            _ACTIVITY_CACHE.pop(run_id, None)
+            while len(_ACTIVITY_CACHE) >= _ACTIVITY_CACHE_MAX:
+                _ACTIVITY_CACHE.pop(next(iter(_ACTIVITY_CACHE)))
+            _ACTIVITY_CACHE[run_id] = (signature, activity_rows, sid_name_map)
+    return activity_rows, sid_name_map, unreadable
 
 
-def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str]]:
-    account_rows: list[dict[str, object]] = []
-    try:
-        account_payload = get_named_output(store, run_id, f"artifacts_{ACCOUNT_KIND}")
-        account_path = get_output_path(store, run_id, f"artifacts_{ACCOUNT_KIND}")
-        account_rows = [row for _index, row in iter_artifact_records(account_payload, payload_path=account_path)]
-    except HTTPException:
-        pass
-    sid_name_map = build_sid_name_map(account_rows)
-
+def _scan_activity_rows(
+    store: RunJobStore, run_id: str
+) -> tuple[list[ActivityRow], dict[str, str], list[dict[str, object]]]:
+    unreadable: list[dict[str, object]] = []
+    sid_name_map = build_sid_name_map([row for _payload, row in iter_output_rows(store, run_id, ACCOUNT_KIND, unreadable)])
     activity_rows: list[ActivityRow] = []
     for kind in ARTIFACT_ACTION_MAP:
-        output_name = f"artifacts_{kind}"
-        try:
-            payload = get_named_output(store, run_id, output_name)
-            path = get_output_path(store, run_id, output_name)
-        except HTTPException:
-            continue
-        evidence_root = str(payload.get("root") or "")
-        for _index, row in iter_artifact_records(payload, payload_path=path):
-            artifact_type = str(row.get("artifact_type") or "")
-            activity = classify_row(artifact_type, kind, row, evidence_root)
+        for payload, row in iter_output_rows(store, run_id, kind, unreadable):
+            activity = classify_row(str(row.get("artifact_type") or ""), kind, row, str(payload.get("root") or ""))
             if activity is not None:
                 activity_rows.append(activity)
-    return activity_rows, sid_name_map
+    return activity_rows, sid_name_map, unreadable
 
 
 def build_user_activity_router(store: RunJobStore) -> APIRouter:
@@ -95,12 +87,12 @@ def build_user_activity_router(store: RunJobStore) -> APIRouter:
 
     @router.get("/api/runs/{run_id}/user-activity")
     def get_user_activity(run_id: str) -> dict[str, object]:
-        """``{run_id, categories: [{id, label, count, direct_count, inferred_count}, ...]}`` (model
-        §3): every action category is listed, 0-count categories included."""
+        """``{run_id, categories: [{id, label, count, direct_count, inferred_count}, ...], unreadable_outputs:
+        [{kind, reason}]}`` (model §3): every action category is listed, 0-count categories included."""
         run_scope(store, run_id, require_ready=False)
-        activity_rows, sid_name_map = _activity_rows(store, run_id)
+        activity_rows, sid_name_map, unreadable = _activity_rows(store, run_id)
         result = aggregate_user_activity(activity_rows, sid_name_map)
-        return {"run_id": run_id, "categories": result["categories"]}
+        return {"run_id": run_id, "categories": result["categories"], "unreadable_outputs": unreadable}
 
     @router.get("/api/runs/{run_id}/user-activity/rows")
     def get_user_activity_rows(
@@ -114,11 +106,11 @@ def build_user_activity_router(store: RunJobStore) -> APIRouter:
         direct, basis}, ...]}`` (grid columns 시각·사용자·행위·대상·앱·직접/추정·근거): ``user``
         matches the display name or the raw value; ``action`` is one of the category ids."""
         run_scope(store, run_id, require_ready=False)
-        activity_rows, sid_name_map = _activity_rows(store, run_id)
+        activity_rows, sid_name_map, unreadable = _activity_rows(store, run_id)
         result = aggregate_user_activity(activity_rows, sid_name_map, user=user, action=action)
         rows = result["rows"]
         page = rows[offset : offset + limit]
-        return {"run_id": run_id, "total": len(rows), "rows": page}
+        return {"run_id": run_id, "total": len(rows), "rows": page, "unreadable_outputs": unreadable}
 
     return router
 
@@ -126,7 +118,7 @@ def build_user_activity_router(store: RunJobStore) -> APIRouter:
 def tree_user_activity_node(store: RunJobStore, run_id: str) -> dict[str, object]:
     """``/tree`` ``user-activity`` node (사용자 행위): one child per action category (model §3),
     0-count categories included so the tree always lists the full category set."""
-    activity_rows, sid_name_map = _activity_rows(store, run_id)
+    activity_rows, sid_name_map, _unreadable = _activity_rows(store, run_id)
     result = aggregate_user_activity(activity_rows, sid_name_map)
     children = [
         {

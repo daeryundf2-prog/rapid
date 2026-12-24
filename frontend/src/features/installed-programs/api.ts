@@ -1,6 +1,7 @@
 /** WHY: client for the 설치 프로그램 registry/execution artifact-trace join endpoints (routes_installed_programs.py). */
 import { api } from "../../api/client";
 import type { InstalledProgramRow } from "../grid/columns/installedProgramsColumns";
+import type { UnreadableOutput } from "../user-activity/pagedRows";
 
 const enc = encodeURIComponent;
 
@@ -26,6 +27,7 @@ export interface InstalledProgramsPage {
   run_id: string;
   total: number;
   rows: InstalledProgramRow[];
+  unreadable_outputs?: UnreadableOutput[];
 }
 
 export function installedProgramsSummaryKey(runId: string | null, includeSystem: boolean) {

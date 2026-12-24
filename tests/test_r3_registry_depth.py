@@ -234,7 +234,7 @@ class PcaAndBitLockerFileTests(unittest.TestCase):
             rows = [record.details for record in collect_pca_text_files(base, "windows-execution")]
             provider_types = Counter(record.artifact_type for record in WindowsExecutionProvider().collect(base))
         self.assertEqual(provider_types["execution-pca"], 3)
-        launch = [row for row in rows if row["source_kind"] == "pca-app-launch-dic"]
+        launch = [row for row in rows if row.get("source_kind") == "pca-app-launch-dic"]
         self.assertEqual(len(launch), 2)
         bleach = next(row for row in launch if row["executable_name"] == "bleachbit.exe")
         self.assertEqual(bleach["last_run_at"], "2024-05-02T01:02:03.456+00:00")

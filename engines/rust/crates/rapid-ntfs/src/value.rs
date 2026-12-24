@@ -18,6 +18,13 @@ impl Value {
         }
     }
 
+    /// Appends an entry to a dict; other values are left as they are.
+    pub fn insert(&mut self, key: &'static str, value: impl Into<Value>) {
+        if let Value::Dict(items) = self {
+            items.push((key, value.into()));
+        }
+    }
+
     pub fn as_int(&self) -> Option<i128> {
         match self {
             Value::Int(v) => Some(*v),

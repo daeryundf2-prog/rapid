@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandContext } from "../../contracts/command";
 import { resetAppStore, useAppStore } from "../../state/store";
@@ -97,4 +97,22 @@ it("says that more sources and event types exist than the line names", () => {
   const types = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`type-${i}`, 20 - i]));
   const line = summarize({ ...PROFILE, by_event_type: types }, "utc").find((fact) => fact.label === "이벤트");
   expect(line?.value).toContain("외 6종 이상");
+});
+
+it("a mark that answers late does not close the dialog opened after it", async () => {
+  let answer: ((value: Response) => void) | undefined;
+  installFetch({
+    "/actions/select": () => jsonResponse(PROFILE),
+    "/actions/mark": () => new Promise<Response>((resolve) => (answer = resolve)),
+  });
+  renderWithClient(<ActionsHost />);
+  act(() => useActionDialog.getState().open({ mode: "analyze", runId: "r1", rows: [loaded], unloaded: 0 }));
+  fireEvent.click(await screen.findByRole("button", { name: "1건 표시" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  act(() => useActionDialog.getState().open({ mode: "related", runId: "r1", row: viewerRow }));
+  await act(async () => {
+    answer?.(jsonResponse({ updated_count: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(useActionDialog.getState().target?.mode).toBe("related");
 });

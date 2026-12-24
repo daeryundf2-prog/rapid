@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::bytes::{find, hex, int_from, u16_at, u32_at, u64_at, utf16_ignore};
+use crate::bytes::{find, hex, int_from, ntfs_name, u16_at, u32_at, u64_at};
 use crate::dict;
 use crate::filetime::{filetime_to_iso, FILETIME_OUT_OF_RANGE_ISO};
 use crate::flags::{
@@ -261,15 +261,15 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
     let name_length = int_from(value, 64, 1) as usize;
     let namespace = int_from(value, 65, 1);
     let name_end = 66 + name_length * 2;
-    let name = if name_end <= value.len() {
-        utf16_ignore(&value[66..name_end])
+    let (name, raw_name) = if name_end <= value.len() {
+        ntfs_name(&value[66..name_end])
     } else {
-        String::new()
+        (String::new(), None)
     };
     let file_attributes = u32_at(value, 56);
     let (ticks, texts) = timestamps(value, 8);
     let (text, raw) = timestamp_dicts(&ticks, &texts);
-    let parsed = dict! {
+    let mut parsed = dict! {
         "parent_reference" => split_mft_reference(parent_reference_raw),
         "parent_reference_raw" => parent_reference_raw,
         "timestamps" => text,
@@ -282,6 +282,9 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
         "namespace" => file_name_namespace(namespace),
         "file_name" => name,
     };
+    if let Some(raw) = raw_name {
+        parsed.insert("file_name_utf16le", raw);
+    }
     (parsed, texts)
 }
 
@@ -307,13 +310,13 @@ fn parse_attribute_list_attribute(value: &[u8]) -> Value {
         }
         let name_start = offset + name_offset;
         let name_end = name_start + name_length * 2;
-        let name = if name_length != 0 && name_end <= offset + entry_length {
-            utf16_ignore(&value[name_start..name_end])
+        let (name, raw_name) = if name_length != 0 && name_end <= offset + entry_length {
+            ntfs_name(&value[name_start..name_end])
         } else {
-            String::new()
+            (String::new(), None)
         };
         let extension_reference_raw = u64_at(value, offset + 16);
-        entries.push(dict! {
+        let mut entry = dict! {
             "entry_index" => entries.len(),
             "entry_offset" => offset,
             "attribute_type" => attribute_type,
@@ -325,7 +328,12 @@ fn parse_attribute_list_attribute(value: &[u8]) -> Value {
             "extension_reference_decoded" => split_mft_reference(extension_reference_raw),
             "attribute_id" => u16_at(value, offset + 24),
             "requires_extension_record_resolution" => extension_reference_raw != 0,
-        });
+        };
+        if let Some(raw) = raw_name {
+            warnings.push(format!("attribute-list-entry-name-invalid-utf16:{offset}"));
+            entry.insert("name_utf16le", raw);
+        }
+        entries.push(entry);
         offset += align8(entry_length);
     }
     if entries.len() >= 256 {
@@ -483,10 +491,10 @@ fn parse_mft_attribute(
     let nonresident = int_from(attribute, 8, 1) != 0;
     let name_length = int_from(attribute, 9, 1) as usize;
     let name_offset = u16_at(attribute, 10);
-    let name = if name_length != 0 && name_offset + name_length * 2 <= attribute.len() {
-        utf16_ignore(&attribute[name_offset..name_offset + name_length * 2])
+    let (name, raw_name) = if name_length != 0 && name_offset + name_length * 2 <= attribute.len() {
+        ntfs_name(&attribute[name_offset..name_offset + name_length * 2])
     } else {
-        String::new()
+        (String::new(), None)
     };
     let type_name = attribute_type_name(attribute_type);
     let mut items: Vec<(&'static str, Value)> = vec![
@@ -499,6 +507,9 @@ fn parse_mft_attribute(
         ("flags", u16_at(attribute, 12).into()),
         ("attribute_id", u16_at(attribute, 14).into()),
     ];
+    if let Some(raw) = raw_name {
+        items.push(("name_utf16le", raw.into()));
+    }
     if nonresident {
         let runlist_offset = u16_at(attribute, 32);
         let runlist_blob: &[u8] = if runlist_offset < attribute.len() {
@@ -656,6 +667,19 @@ fn parse_mft_attributes(
         }
         let (attribute, type_name, decoded) =
             parse_mft_attribute(&record[offset..offset + length], offset);
+        if attribute.get("name_utf16le").is_some() {
+            parsed
+                .warnings
+                .push(format!("attribute-name-invalid-utf16:{offset}"));
+        }
+        if attribute
+            .get("file_name")
+            .is_some_and(|name| name.get("file_name_utf16le").is_some())
+        {
+            parsed
+                .warnings
+                .push(format!("file-name-invalid-utf16:{offset}"));
+        }
         parsed.attributes.push(attribute);
         parsed.attribute_types.push(type_name);
         match decoded {

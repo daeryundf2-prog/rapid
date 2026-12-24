@@ -444,6 +444,13 @@ class CrossToolTests(TempCase):
             reference_outputs={"tool": Path(self.write_json("reference.json", reference))},
         )
 
+    def test_account_names_that_share_digits_are_different_people(self) -> None:
+        actor = cross_tool.normalize_mobile_actor
+        self.assertNotEqual(actor("john1234567@a.com"), actor("mary1234567@b.com"))
+        self.assertNotEqual(actor("user_1234567"), actor("other_1234567"))
+        self.assertEqual(actor("010-1234-5678"), actor("010 1234 5678"))
+        self.assertEqual(actor("+82 10-1234-5678"), "+821012345678")
+
     def test_an_empty_reference_never_passes(self) -> None:
         for reference in ([], {"artifacts": []}):
             with self.subTest(reference=reference):

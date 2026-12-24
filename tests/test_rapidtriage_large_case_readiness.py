@@ -58,6 +58,7 @@ class RapidTriageLargeCaseReadinessTests(unittest.TestCase):
                             f"needle pagination proof body {index}",
                         ),
                     )
+            case_db.rebuild_search_indexes("CASE-LARGE")
 
             payload = build_large_case_readiness_report(
                 case_db_path=root / "case.db",

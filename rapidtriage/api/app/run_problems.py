@@ -100,7 +100,7 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
         level = "error" if level == "failed" else level
         items.append({"reason_id": classify_warning(message, level), "source": "warning",
                       "step": str(warning.get("step") or ""), "level": level, "message": message})
-    # Steps already count each provider's parser errors: outputs with a recorded 0 are not opened
+    # WHY: steps already count each provider's parser errors: outputs with a recorded 0 are only looked up, not opened
     # (24 artifact JSONs, some tens of MB, on a real run).
     recorded_errors = {
         str(step.get("name")): step.get("parser_error_count")
@@ -113,9 +113,8 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
             if not str(name).startswith("artifacts_"):
                 continue
             kind = str(name).removeprefix("artifacts_")
-            if recorded_errors.get(f"artifacts-{kind}") == 0:
-                continue
-            errors, unreadable = output_parser_errors(store, run_id, str(name))
+            recorded_none = recorded_errors.get(f"artifacts-{kind}") == 0
+            errors, unreadable = output_parser_errors(store, run_id, str(name), recorded_none=recorded_none)
             if unreadable is not None:
                 items.append({"reason_id": "output-unreadable", "source": "output", "step": f"artifacts-{kind}",
                               "level": "error", "message": unreadable})

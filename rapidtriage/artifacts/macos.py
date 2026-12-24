@@ -6,12 +6,16 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 
 from ..core.collector_errors import classify_collector_error
 from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal, unreadable_source_record
+from ._shared import (
+    PLIST_READ_ERRORS,
+    file_hashes,
+    hashed_source_or_refusal,
+    unreadable_source_record,
+)
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -88,23 +92,13 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        refused: set[str] = set()
-        for record in self.collect_records(root):
-            # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-            # one unreadable plist gets one refusal row, not one per walk.
-            if record.artifact_type == "collection-error":
-                if record.path in refused:
-                    continue
-                refused.add(record.path)
-            yield record
-
-    def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
         # WHY: these sources sit at fixed paths, not on the link-safe evidence walk, so each read is
         # checked against the root the same way: a link out of it is the analyst's own machine.
         guard = RootLinkGuard(root)
-        for user_root in iter_macos_user_homes(root):
+        homes = list(iter_macos_user_homes(root))
+        for user_root in homes:
             yield user_profile_record(user_root)
             yield from collect_macos_browsers(user_root, guard=guard)
             yield from collect_quarantine_events(user_root, guard=guard)
@@ -112,8 +106,11 @@ class MacOsSystemArtifactsProvider:
                 user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user", guard=guard
             )
             yield from collect_launch_agents(user_root, guard=guard)
-        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system", guard=guard)
-        yield from collect_system_launch_agents(root, guard=guard)
+        # WHY: an evidence root that is itself a macOS home folder was read above through the same paths; only LaunchDaemons is left there.
+        if root not in homes:
+            yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system", guard=guard)
+        for relative_parts in LAUNCH_AGENT_DIRS[1:] if root in homes else LAUNCH_AGENT_DIRS:
+            yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system", guard=guard)
         yield from collect_macos_native_inventory(root)
         yield from collect_ai_service_export_artifacts(
             root,
@@ -122,10 +119,14 @@ class MacOsSystemArtifactsProvider:
         )
 
 
+def is_macos_system_volume(root: Path) -> bool:
+    return (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir()
+
+
 def looks_like_macos_evidence(root: Path) -> bool:
-    if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
-        return True
-    return any((candidate / "Library").is_dir() for candidate in iter_macos_user_homes(root))
+    return is_macos_system_volume(root) or any(
+        (candidate / "Library").is_dir() for candidate in iter_macos_user_homes(root)
+    )
 
 
 def iter_macos_user_homes(root: Path) -> Iterable[Path]:
@@ -137,7 +138,8 @@ def iter_macos_user_homes(root: Path) -> Iterable[Path]:
             if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS and guard.allows(candidate):
                 yield candidate
         return
-    if (root / "Library").is_dir():
+    # WHY: the system volume in macOS evidence keeps its own /Library; read as a home too, its TCC.db and launch agents gave each row twice.
+    if (root / "Library").is_dir() and not is_macos_system_volume(root):
         yield root
 
 
@@ -262,7 +264,8 @@ def browser_records(
 
 def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
     """Safari visits; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
-    with open_sqlite_snapshot(history_db) as connection:
+    provenance: dict[str, object] = {}
+    with open_sqlite_snapshot(history_db, provenance=provenance) as connection:
         if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
             return []
         title = "NULL"
@@ -293,6 +296,7 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
                     "title": row["title"] or "",
                     "visit_count": int(row["visit_count"] or 0),
                     "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
+                    "sqlite_snapshot": provenance,
                 }
             )
         return rows
@@ -301,9 +305,8 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
 def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
-    source_hashes = file_hashes(path)
     try:
-        quarantine_rows = extract_quarantine_rows(path)
+        quarantine_rows, source_hashes = extract_quarantine_rows(path)
     except (sqlite3.DatabaseError, OSError):
         # WHY: collect_quarantine_events reads this same SQLite file under the same guard and emits its parse-error row.
         return []
@@ -354,9 +357,8 @@ def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Itera
     path = user_root.joinpath(*QUARANTINE_DB)
     if not path.is_file() or not guard.allows(path):
         return
-    source_hashes = file_hashes(path)
     try:
-        quarantine_rows = extract_quarantine_rows(path)
+        quarantine_rows, source_hashes = extract_quarantine_rows(path)
     except (sqlite3.DatabaseError, OSError) as exc:
         yield sqlite_parse_error_record(path, exc, parser="macos-quarantine-events")
         return
@@ -380,12 +382,17 @@ def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Itera
         )
 
 
-def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
-    """LaunchServices quarantine events; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
-    with open_sqlite_snapshot(path) as connection:
+def extract_quarantine_rows(path: Path) -> tuple[list[dict[str, object]], dict[str, str]]:
+    """LaunchServices quarantine events and the digests of the database copy they were read from.
+
+    Raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read.
+    """
+    provenance: dict[str, object] = {}
+    rows: list[dict[str, object]] = []
+    with open_sqlite_snapshot(path, provenance=provenance) as connection:
+        source_hashes = dict(provenance["database_hashes"])
         if not sqlite_table_exists(connection, "LSQuarantineEvent"):
-            return []
-        rows = []
+            return rows, source_hashes
         for row in connection.execute(
             """
             SELECT
@@ -409,15 +416,14 @@ def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
                     "sender_name": row["sender_name"] or "",
                 }
             )
-        return rows
+        return rows, source_hashes
 
 
 def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     if not path.is_file() or not guard.allows(path):
         return
-    source_hashes = file_hashes(path)
     try:
-        tcc_rows = extract_tcc_rows(path)
+        tcc_rows, source_hashes = extract_tcc_rows(path)
     except (sqlite3.DatabaseError, OSError) as exc:
         yield sqlite_parse_error_record(path, exc, parser="macos-tcc-db")
         return
@@ -445,11 +451,17 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLi
         )
 
 
-def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
-    """TCC ``access`` grants; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
-    with open_sqlite_snapshot(path) as connection:
+def extract_tcc_rows(path: Path) -> tuple[list[dict[str, object]], dict[str, str]]:
+    """TCC ``access`` grants and the digests of the database copy they were read from.
+
+    Raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read.
+    """
+    provenance: dict[str, object] = {}
+    rows: list[dict[str, object]] = []
+    with open_sqlite_snapshot(path, provenance=provenance) as connection:
+        source_hashes = dict(provenance["database_hashes"])
         if not sqlite_table_exists(connection, "access"):
-            return []
+            return rows, source_hashes
         columns = table_columns(connection, "access")
         selected_columns = [
             column
@@ -469,8 +481,7 @@ def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
             if column in columns
         ]
         if not selected_columns:
-            return []
-        rows = []
+            return rows, source_hashes
         query = f"SELECT {', '.join(selected_columns)} FROM access ORDER BY service ASC, client ASC"
         for row in connection.execute(query):
             normalized = {column: normalize_sqlite_value(row[column]) for column in selected_columns}
@@ -491,7 +502,7 @@ def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
                     "last_modified_at": isoformat_from_unix_seconds(normalized.get("last_modified")),
                 }
             )
-        return rows
+        return rows, source_hashes
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
@@ -556,11 +567,6 @@ def tcc_risk_score(flags: list[str]) -> int:
 def collect_launch_agents(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for relative_parts in LAUNCH_AGENT_DIRS[:1]:
         yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name, guard=guard)
-
-
-def collect_system_launch_agents(root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
-    for relative_parts in LAUNCH_AGENT_DIRS:
-        yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system", guard=guard)
 
 
 def collect_launch_agent_dir(path: Path, *, owner: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
@@ -729,7 +735,7 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
 def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
     try:
         payload = plistlib.loads(data)
-    except (plistlib.InvalidFileException, ValueError, ExpatError):
+    except PLIST_READ_ERRORS:
         return {}
     return payload if isinstance(payload, dict) else {}
 

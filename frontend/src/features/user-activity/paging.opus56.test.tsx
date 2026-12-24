@@ -93,4 +93,25 @@ describe.each(PANES)("$name beyond the first server page", ({ name, collection, 
         .map((c) => new URL(c.url, "http://x").searchParams.get("offset")),
     ).toEqual(["0", "250", "500"]);
   });
+
+  it("names an output that could not be read instead of calling the table empty", async () => {
+    useAppStore.getState().navigate({ runId: RUN, collection });
+    const rowsRoute = Object.keys(routes).find((route) => route.endsWith("/rows")) as string;
+    const answer = (unreadable: object[]) => () =>
+      jsonResponse({ run_id: RUN, total: 0, rows: [], unreadable_outputs: unreadable });
+    installFetch({
+      ...routes,
+      [rowsRoute]: answer([{ kind: "windows-registry", reason: "결과 파일이 없습니다: r.json" }]),
+    });
+    renderWithClient(pane);
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toContain("결과 파일 1개를 읽지 못해");
+    expect(note.textContent).toContain("결과 파일이 없습니다: r.json");
+    expect(screen.queryByText(/행이 없습니다/)).toBeNull();
+    cleanup();
+    installFetch({ ...routes, [rowsRoute]: answer([]) });
+    renderWithClient(pane);
+    await screen.findByText(/행이 없습니다/);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
 });

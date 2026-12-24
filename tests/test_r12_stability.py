@@ -89,7 +89,7 @@ class FileHashesFailureIsVisibleTests(unittest.TestCase):
         hashed = build_review_priority({"title": "t", "metadata": {"source_hashes": {"sha256": "ab" * 32}}}, [])
         self.assertIn("hash-backed source reference", hashed["reasons"])
 
-    def test_macos_quarantine_row_records_the_hash_failure(self) -> None:
+    def test_unreadable_macos_quarantine_store_is_a_refusal_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root.joinpath("Users", "alice", *QUARANTINE)
@@ -104,21 +104,18 @@ class FileHashesFailureIsVisibleTests(unittest.TestCase):
             finally:
                 connection.close()
             real_open = Path.open
-            refused: list[Path] = []
 
-            def refuse_first_read(self: Path, *args: object, **kwargs: object):
-                # WHY: file_hashes is the first reader of this file; the SQLite snapshot after it still reads it.
-                if self == path and not refused:
-                    refused.append(self)
+            def refuse(self: Path, *args: object, **kwargs: object):
+                if self == path:
                     raise PermissionError(13, "Permission denied")
                 return real_open(self, *args, **kwargs)
 
-            with mock.patch.object(Path, "open", refuse_first_read):
+            with mock.patch.object(Path, "open", refuse):
                 records = list(MacOsSystemArtifactsProvider().collect(root))
-        self.assertEqual(refused, [path])
-        quarantine = [record for record in records if record.artifact_type == "macos-quarantine-event"]
-        self.assertEqual(len(quarantine), 1)
-        self.assertEqual(quarantine[0].details["source_hashes"]["hash_status"], "unreadable")
+        self.assertNotIn("macos-quarantine-event", {record.artifact_type for record in records})
+        (error,) = [record.details for record in records if record.artifact_type == "collection-error"]
+        self.assertEqual((error["source_path"], error["parser"]), (str(path), "macos-quarantine-events"))
+        self.assertNotIn("source_hashes", error)
 
 
 def write_empty_databases(user_root: Path) -> None:

@@ -1439,7 +1439,11 @@ def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
 def read_csv_stream(stream: BinaryIO, *, limit: int) -> list[Mapping[str, object]]:
     _text, codec = detect_and_decode_text(stream.read(64 * 1024), final=False)
     stream.seek(0)
-    return read_csv_rows(io.TextIOWrapper(stream, encoding=codec, errors="replace", newline=""), limit=limit)
+    text = io.TextIOWrapper(stream, encoding=codec, errors="replace", newline="")
+    try:
+        return read_csv_rows(text, limit=limit)
+    finally:
+        text.detach()
 
 
 def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]]:

@@ -232,6 +232,14 @@ export function ViewerToolbar({
     : "";
   const latestReviewState = useRef(reviewState);
   latestReviewState.current = reviewState;
+  // WHY: once the stored verdict of the shown row has changed, what this button wrote earlier is no longer evidence of its state.
+  useEffect(() => {
+    setApplied((prev) =>
+      prev.key === key && prev.state !== reviewState
+        ? { key: "", state: "", actions: [], cleared: [] }
+        : prev,
+    );
+  }, [key, reviewState]);
   const noteApplied = (judged: string, marked: readonly string[], unmarked: readonly string[]) =>
     setApplied((prev) => {
       const state = latestReviewState.current;

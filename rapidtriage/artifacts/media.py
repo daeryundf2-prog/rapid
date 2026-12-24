@@ -23,6 +23,7 @@ from itertools import islice
 from pathlib import Path
 from types import ModuleType
 
+from ._shared import changed_source_record, file_signature, unreadable_source_record
 from ._walk import sorted_evidence_files
 
 try:
@@ -36,7 +37,11 @@ except ImportError:
     Image = None  # type: ignore[assignment]
 
 from ..core import mediascan_engine
-from ..core.collection_index import native_file_handle, read_current_head
+from ..core.collection_index import (
+    ChangedDuringCollectionError,
+    native_file_handle,
+    read_current_head,
+)
 from ..core.doc_text import detect_and_decode_text
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.hash_cache import (
@@ -532,19 +537,31 @@ class MediaImageProvider:
         }
         with _media_hash_queue(self.media_hash_profile) as queue:
             for path in queue.ordered_paths(paths, posters):
-                suffix = path.suffix.lower()
-                if suffix in AV_EXTENSIONS:
-                    kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
-                    yield build_media_av_record(
-                        path,
-                        media_kind=kind,
-                        # WHY: The listed alias determines digest policy; cache accesses must stay serial.
-                        source_hashes=lambda _, source=path: queue.hashes(source),
-                        preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
-                        media_hash_profile=self.media_hash_profile,
-                    )
+                signature = file_signature(path)
+                try:
+                    record = self._record(path, queue)
+                except ChangedDuringCollectionError:
+                    record = changed_source_record(self.name, path)
+                except OSError as exc:
+                    record = unreadable_source_record(self.name, path, exc)
                 else:
-                    yield build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
+                    # WHY: digest, header and pixels come from separate reads of the evidence file; a rewrite in between mixes two versions.
+                    if signature != file_signature(path):
+                        record = changed_source_record(self.name, path)
+                yield record
+
+    def _record(self, path: Path, queue: _MediaHashQueue) -> ArtifactRecord:
+        suffix = path.suffix.lower()
+        if suffix not in AV_EXTENSIONS:
+            return build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
+        return build_media_av_record(
+            path,
+            media_kind="video" if suffix in VIDEO_EXTENSIONS else "audio",
+            # WHY: The listed alias determines digest policy; cache accesses must stay serial.
+            source_hashes=lambda _: queue.hashes(path),
+            preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
+            media_hash_profile=self.media_hash_profile,
+        )
 
 
 def build_media_av_record(
@@ -749,7 +766,7 @@ def find_media_preview_sidecars(
             {
                 "path": str(candidate.resolve()),
                 "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": (preview_hashes or compute_hashes)(candidate),
+                "sidecar_hashes": sidecar_digests(candidate, preview_hashes or compute_hashes),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
                 "image_profile": image_profile,
@@ -848,7 +865,7 @@ def find_codec_metadata_sidecars(
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
             "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-            "sidecar_hashes": compute_hashes(candidate),
+            "sidecar_hashes": sidecar_digests(candidate),
             "format": candidate.suffix.lower().lstrip("."),
             "size": candidate.stat().st_size,
             "parse_status": parse_status,
@@ -875,7 +892,7 @@ def read_codec_metadata_payload(path: Path) -> tuple[object | None, str, str]:
     try:
         with path.open("rb") as handle:
             payload = json.loads(handle.read().decode("utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
 
@@ -965,23 +982,21 @@ def parse_int(value: object) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
-        return int(value)
     try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
+        return int(value) if isinstance(value, float) else int(str(value).strip())
+    # WHY: ffprobe's JSON format can hold Infinity, or a number such as 1e999 that Python reads as infinity.
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def parse_float(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
-    if isinstance(value, (int, float)):
-        return round(float(value), 6)
     try:
-        return round(float(str(value).strip()), 6)
-    except (TypeError, ValueError):
+        number = float(value) if isinstance(value, (int, float)) else float(str(value).strip())
+    except (TypeError, ValueError, OverflowError):
         return None
+    return round(number, 6) if math.isfinite(number) else None
 
 
 # ---------------------------------------------------------------------------
@@ -3054,6 +3069,14 @@ def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, obje
     return fields
 
 
+def sidecar_digests(path: Path, hasher: Callable[[Path], dict[str, str]] = compute_hashes) -> dict[str, str]:
+    """Digests of a sidecar, or ``hash_status``/``hash_error`` when it cannot be read; the media file keeps its row."""
+    try:
+        return hasher(path)
+    except OSError as exc:
+        return {"hash_status": "unreadable", "hash_error": f"{type(exc).__name__}: {exc.strerror or exc}"}
+
+
 def find_transcript_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
@@ -3071,7 +3094,7 @@ def find_transcript_sidecars(
             {
                 "path": str(candidate.resolve()),
                 "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": compute_hashes(candidate),
+                "sidecar_hashes": sidecar_digests(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
                 "contains_hangul": contains_hangul(text),

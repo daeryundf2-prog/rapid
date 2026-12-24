@@ -6,7 +6,7 @@ from tests.lint_forensic_sources import analyze
 class SplitOpenTests(unittest.TestCase):
     def test_prefix_and_path_digest_are_separate_opens(self):
         source = (
-            "def profile(path, size):\n    with path.open('rb') as handle: return handle.read(size)\n"
+            "def profile(path, size): return read_prefix(path, size)\n"
             "def records(path):\n    return compute_sha256(path), profile(path, 8)\n"
         )
         findings = analyze("rapidtriage/fixture.py", source, True)

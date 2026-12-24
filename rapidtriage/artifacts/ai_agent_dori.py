@@ -19,8 +19,8 @@ import plistlib
 import re
 from dataclasses import replace
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 
+from ._shared import PLIST_READ_ERRORS
 from .ai_agent_records import PRIVATE_ROOM, clean, items, mapping, reference, utc
 
 KIND = "dori-state"
@@ -199,8 +199,7 @@ def dori(src, path: Path, mode: str, line_records):
             doc = raw.decode("ascii").strip()
         else:
             doc = json.loads(raw.decode("utf-8-sig"))
-    except (ValueError, LookupError, RecursionError, ExpatError):
-        # plistlib raises LookupError for an unknown XML encoding and IndexError for an unbalanced key.
+    except PLIST_READ_ERRORS:
         yield src.note("invalid-document")
         return
     yield from DOCUMENT_ROWS[mode](src, doc, path)

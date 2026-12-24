@@ -3426,8 +3426,8 @@ def normalize_mobile_actor(value: object) -> str:
     text = str(value).strip()
     if not text:
         return ""
-    digits = re.sub(r"\D+", "", text)
-    if text.startswith("+") or len(digits) >= 7:
+    # WHY: reducing an account name to its digits made two artifacts of different senders ("john1234567", "mary1234567") equal.
+    if re.fullmatch(r"(?:tel:)?[+\d\s().\-/]+", text, re.IGNORECASE) and len(re.findall(r"\d", text)) >= 7:
         return normalize_mobile_phone(text)
     return normalize_mobile_identifier(text)
 

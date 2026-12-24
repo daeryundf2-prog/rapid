@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandContext } from "../../contracts/command";
 import { resetAppStore } from "../../state/store";
 import { BaselineHistogram } from "../review/BaselineHistogram";
+import { TagManagerDialog } from "../review/TagManagerDialog";
 import { EvidenceTree } from "../tree/EvidenceTree";
 import { TextLines } from "../viewer/views/SourceView";
 import { BatchBar } from "./BatchBar";
@@ -96,6 +97,24 @@ describe("keys that belong to the Hangul composition", () => {
     const form = screen.getByRole("form", { name: "기준선 저장" });
     fireEvent.keyDown(within(form).getByLabelText("기준선 이름"), composing("Escape"));
     expect(screen.queryByRole("form", { name: "기준선 저장" })).toBeTruthy();
+  });
+
+  it("Escape keeps the tag form open while its name is composed", async () => {
+    installFetch({
+      "/review-counts": () => jsonResponse({ run_id: "r1", case_id: "run-r1", exists: true, by_status: {} }),
+      "/tags": () => jsonResponse({ case_id: "run-r1", exists: true, tags: [] }),
+    });
+    renderWithClient(<TagManagerDialog runId="r1" onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("tag-new"));
+    const box = within(screen.getByRole("form", { name: "새 태그" })).getByLabelText(
+      "이름",
+    ) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "유출 후" } });
+    fireEvent.keyDown(box, composing("Escape"));
+    expect(screen.getByRole("form", { name: "새 태그" }).contains(box)).toBe(true);
+    expect(box.value).toBe("유출 후");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("form", { name: "새 태그" })).toBeNull();
   });
 });
 

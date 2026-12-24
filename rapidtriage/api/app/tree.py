@@ -915,18 +915,36 @@ def build_analyses_node(output_dir: Path | None, web_log_summary: dict[str, Any]
     return _node("analyses", "분석 작업", len([item for item in states if item.get("kind")]), children=children, collection="analysis")
 
 
-def output_parser_errors(store: RunJobStore, run_id: str, name: str) -> tuple[list[Any], str | None]:
-    """``parser_errors`` of an artifact output, and why the output itself cannot be read (``None``: it can)."""
+# WHY: above this size only the head of an evidence output is read for its parser errors; a JSONL-backed output stays far below it.
+OUTPUT_CHECK_MAX_BYTES = 8 * 1024 * 1024
+
+
+def output_parser_errors(
+    store: RunJobStore, run_id: str, name: str, *, recorded_none: bool = False
+) -> tuple[list[Any], str | None]:
+    """``parser_errors`` of an artifact output, and why the output itself cannot be read (``None``: it can).
+
+    ``recorded_none``: the run recorded no parser error, so the output is only looked up, not opened.
+    """
     try:
         path = get_output_path(store, run_id, name)
     except HTTPException as exc:
         return [], f"결과 파일을 열 수 없습니다: {exc.detail}"
+    if recorded_none:
+        return [], None
     errors = read_output_key(path, "parser_errors")
-    if errors is None:
-        try:
-            read_output_json(path)
-        except (OSError, ValueError) as exc:
-            return [], f"결과 파일을 읽을 수 없습니다({path.name}): {exc}"
+    try:
+        if errors is None or path.stat().st_size <= OUTPUT_CHECK_MAX_BYTES:
+            # WHY: an evidence output cut after its head still has a readable parser_errors, and its rows can sit in a
+            # records file that is gone.
+            payload = read_output_json(path)
+            if not isinstance(payload, dict):
+                raise ValueError("JSON 객체가 아닙니다")
+            records = jsonl_records_path(payload, path)
+            if records is not None and not records.is_file():
+                raise FileNotFoundError(f"행 파일이 없습니다: {records.name}")
+    except (OSError, ValueError) as exc:
+        return errors if isinstance(errors, list) else [], f"결과 파일을 읽을 수 없습니다({path.name}): {exc}"
     return errors if isinstance(errors, list) else [], None
 
 

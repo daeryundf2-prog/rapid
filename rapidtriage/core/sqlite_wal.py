@@ -35,6 +35,8 @@ SQLITE_MAX_FREELIST_LEAF_PREVIEW = 100
 SQLITE_MAX_CELL_PREVIEW = 20
 SQLITE_MAX_RECORD_VALUE_PREVIEW_BYTES = 128
 SQLITE_MAX_FREEBLOCK_CANDIDATES = 20
+# WHY: the SQLite database header stores the encoding of every TEXT value as 1 (UTF-8), 2 (UTF-16LE) or 3 (UTF-16BE).
+SQLITE_TEXT_CODECS = {2: "utf-16-le", 3: "utf-16-be"}
 SQLITE_TRUSTED_TOOL_PROFILE_VERSION = "sqlite-trusted-tool-comparison-profile-v1"
 
 
@@ -71,10 +73,14 @@ def build_sqlite_wal_preview(
     analysis_database_path = Path(safe_copy["analysis_database_path"]) if safe_copy.get("analysis_database_path") else database_path
     wal_path = analysis_database_path.with_name(analysis_database_path.name + "-wal")
     shm_path = analysis_database_path.with_name(analysis_database_path.name + "-shm")
-    wal_info = parse_sqlite_wal_file(wal_path, max_frames=max_frames) if wal_path.is_file() else missing_wal_info(wal_path)
+    database_header_profile = sqlite_database_header_profile(analysis_database_path)
+    wal_info = (
+        parse_sqlite_wal_file(wal_path, max_frames=max_frames, text_codec=sqlite_text_codec(database_header_profile))
+        if wal_path.is_file()
+        else missing_wal_info(wal_path)
+    )
     schema_profile = sqlite_schema_profile(analysis_database_path)
     wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
-    database_header_profile = sqlite_database_header_profile(analysis_database_path)
     freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
     trusted_tool_profile = sqlite_trusted_tool_profile(
         database_path=analysis_database_path,
@@ -112,6 +118,7 @@ def build_sqlite_wal_preview(
             "schema_aware_record_mapping_attempted": schema_profile.get("status") == "parsed",
             "schema_mapped_record_count": sqlite_wal_schema_mapped_record_count(wal_info),
             "deleted_record_candidate_count": sqlite_wal_deleted_record_candidate_count(wal_info),
+            "deleted_record_scan_limits": sqlite_wal_deleted_record_scan_limits(wal_info),
             "trusted_tool_comparison_status": trusted_tool_profile.get("status"),
             "trusted_tool_comparison_ready": trusted_tool_profile.get("summary", {}).get("ready_for_candidate_diff", False),
             "trusted_semantic_diff_status": trusted_semantic_diff_profile.get("status"),
@@ -561,7 +568,11 @@ def sqlite_sidecar_paths(database_path: Path) -> tuple[Path, Path, Path]:
     return (database_path, database_path.with_name(database_path.name + "-wal"), database_path.with_name(database_path.name + "-shm"))
 
 
-def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, object]:
+def sqlite_text_codec(header_profile: dict[str, object]) -> str:
+    return SQLITE_TEXT_CODECS.get(int(header_profile.get("text_encoding") or 1), "utf-8")
+
+
+def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int, text_codec: str = "utf-8") -> dict[str, object]:
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
         header = handle.read(SQLITE_WAL_HEADER_SIZE)
@@ -585,6 +596,9 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
                 frame_header,
             )
             frame_index += 1
+            # WHY: until the first checkpoint only page 1 in the WAL holds the SQLite header with the real text encoding.
+            if page_number == 1 and page.startswith(b"SQLite format 3\x00"):
+                text_codec = SQLITE_TEXT_CODECS.get(int.from_bytes(page[56:60], "big"), "utf-8")
             frames.append(
                 {
                     "frame_index": frame_index,
@@ -595,7 +609,9 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
                     "checksum1": frame_checksum1,
                     "checksum2": frame_checksum2,
                     "page_sha256": hashlib.sha256(page).hexdigest(),
-                    "page_profile": sqlite_page_profile(page_number=page_number, page=page, page_size=page_size),
+                    "page_profile": sqlite_page_profile(
+                        page_number=page_number, page=page, page_size=page_size, text_codec=text_codec
+                    ),
                 }
             )
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
@@ -678,6 +694,22 @@ def sqlite_wal_deleted_record_candidate_count(wal_info: dict[str, object]) -> in
             continue
         total += int(candidate_profile.get("candidate_count") or 0)
     return total
+
+
+def sqlite_wal_deleted_record_scan_limits(wal_info: dict[str, object]) -> list[str]:
+    """The preview limits that ended the search for deleted records early; empty when every WAL frame was searched whole."""
+    frames = wal_info.get("frames")
+    if not isinstance(frames, list):
+        return []
+    limits = set()
+    if int(wal_info.get("estimated_frame_count") or 0) > len(frames):
+        limits.add("frame-preview-limit-reached")
+    for frame in frames:
+        page_profile = frame["page_profile"]
+        for name in ("freeblock_profile", "deleted_record_candidate_profile"):
+            anomalies = (page_profile.get(name) or {}).get("anomalies") or []
+            limits.update(item for item in anomalies if item.endswith("-preview-limit-reached"))
+    return sorted(limits)
 
 
 def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile: dict[str, object]) -> dict[str, object]:
@@ -774,7 +806,7 @@ def sqlite_cell_schema_mapping(cell: dict[str, object], table: dict[str, object]
     }
 
 
-def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dict[str, object]:
+def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int, text_codec: str = "utf-8") -> dict[str, object]:
     header_offset = 100 if page_number == 1 else 0
     if len(page) <= header_offset:
         return {
@@ -808,6 +840,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dic
         page_size=page_size,
         header_offset=header_offset,
         cell_count=cell_count or 0,
+        text_codec=text_codec,
     ) if page_type == 0x0D else None
     deleted_record_candidate_profile = sqlite_deleted_record_candidate_profile(
         page=page,
@@ -815,6 +848,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dic
         freeblock_profile=freeblock_profile,
         header_offset=header_offset,
         cell_count=cell_count or 0,
+        text_codec=text_codec,
     ) if page_type == 0x0D else None
     return {
         "profile_version": "sqlite-page-profile-v1",
@@ -842,6 +876,7 @@ def sqlite_deleted_record_candidate_profile(
     freeblock_profile: dict[str, object],
     header_offset: int,
     cell_count: int,
+    text_codec: str = "utf-8",
 ) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-deleted-record-candidate-profile-v1",
@@ -871,7 +906,10 @@ def sqlite_deleted_record_candidate_profile(
             if pointer_array_start <= cursor < pointer_array_end:
                 cursor = pointer_array_end
                 continue
-            candidate = sqlite_deleted_record_candidate_at(page=page, page_size=page_size, cell_offset=cursor, block_offset=block_offset, block_end=body_end, candidate_index=len(candidates))
+            candidate = sqlite_deleted_record_candidate_at(
+                page=page, page_size=page_size, cell_offset=cursor, block_offset=block_offset, block_end=body_end,
+                candidate_index=len(candidates), text_codec=text_codec,
+            )
             if candidate is None:
                 cursor += 1
                 continue
@@ -891,6 +929,7 @@ def sqlite_deleted_record_candidate_at(
     block_offset: int,
     block_end: int,
     candidate_index: int,
+    text_codec: str = "utf-8",
 ) -> dict[str, object] | None:
     page_limit = min(page_size, len(page), block_end)
     try:
@@ -903,7 +942,7 @@ def sqlite_deleted_record_candidate_at(
     if payload_length.value <= 0 or payload_end > page_limit:
         return None
     payload = page[payload_offset:payload_end]
-    record_profile = sqlite_record_preview(payload)
+    record_profile = sqlite_record_preview(payload, text_codec=text_codec)
     if record_profile.get("status") != "parsed":
         return None
     serial_types = record_profile.get("serial_types")
@@ -933,6 +972,7 @@ def sqlite_leaf_table_cell_profile(
     header_offset: int,
     cell_count: int,
     max_cells: int = SQLITE_MAX_CELL_PREVIEW,
+    text_codec: str = "utf-8",
 ) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-leaf-table-cell-profile-v1",
@@ -952,14 +992,18 @@ def sqlite_leaf_table_cell_profile(
     for cell_index in range(min(cell_count, max_cells)):
         pointer_offset = pointer_array_offset + cell_index * 2
         cell_offset = int.from_bytes(page[pointer_offset : pointer_offset + 2], "big")
-        cell = sqlite_leaf_table_cell_preview(page=page, page_size=page_size, cell_index=cell_index, cell_offset=cell_offset)
+        cell = sqlite_leaf_table_cell_preview(
+            page=page, page_size=page_size, cell_index=cell_index, cell_offset=cell_offset, text_codec=text_codec
+        )
         cells.append(cell)
     if cell_count > max_cells:
         anomalies.append("cell-preview-limit-reached")
     return {**profile, "preview_cell_count": len(cells), "cells": cells, "anomalies": anomalies}
 
 
-def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: int, cell_offset: int) -> dict[str, object]:
+def sqlite_leaf_table_cell_preview(
+    *, page: bytes, page_size: int, cell_index: int, cell_offset: int, text_codec: str = "utf-8"
+) -> dict[str, object]:
     cell: dict[str, object] = {
         "cell_index": cell_index,
         "cell_offset": cell_offset,
@@ -985,7 +1029,7 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: i
         if local_end < payload_end and local_end + 4 <= page_limit:
             overflow_page = int.from_bytes(page[local_end : local_end + 4], "big")
     payload = page[payload_offset:local_payload_end]
-    record_profile = sqlite_record_preview(payload)
+    record_profile = sqlite_record_preview(payload, text_codec=text_codec)
     return {
         **cell,
         "status": "parsed" if record_profile.get("status") == "parsed" else "parsed-with-record-anomalies",
@@ -1037,7 +1081,7 @@ def read_sqlite_varint(data: bytes, offset: int, limit: int | None = None) -> Sq
     raise ValueError("varint-too-long")
 
 
-def sqlite_record_preview(payload: bytes) -> dict[str, object]:
+def sqlite_record_preview(payload: bytes, *, text_codec: str = "utf-8") -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-record-preview-v1",
         "status": "unavailable",
@@ -1076,7 +1120,7 @@ def sqlite_record_preview(payload: bytes) -> dict[str, object]:
             anomalies.append("record-value-truncated")
             values.append({"status": "truncated", "serial_type": serial_type["serial_type"], "available_bytes": max(0, len(payload) - body_offset)})
             break
-        values.append(sqlite_record_value_preview(payload[body_offset:value_end], serial_type))
+        values.append(sqlite_record_value_preview(payload[body_offset:value_end], serial_type, text_codec=text_codec))
         body_offset = value_end
     return {
         **profile,
@@ -1118,7 +1162,7 @@ def sqlite_serial_type_profile(serial_type: int) -> dict[str, object]:
     return {"serial_type": serial_type, "type": "text", "size_bytes": (serial_type - 13) // 2}
 
 
-def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object]) -> dict[str, object]:
+def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object], *, text_codec: str = "utf-8") -> dict[str, object]:
     value_type = serial_type.get("type")
     if value_type == "null":
         return {"status": "parsed", "type": value_type, "value": None}
@@ -1133,7 +1177,7 @@ def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object]) ->
         return {
             "status": "parsed",
             "type": value_type,
-            "text_preview": preview_bytes.decode("utf-8", errors="replace"),
+            "text_preview": preview_bytes.decode(text_codec, errors="replace"),
             "size_bytes": len(value),
             "truncated": len(value) > len(preview_bytes),
             "sha256": hashlib.sha256(value).hexdigest(),
@@ -1413,14 +1457,24 @@ SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record
 
 
 def sqlite_freelist_deleted_table_rows(
-    database_path: Path, *, max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP
+    database_path: Path, *, max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP, limits: list[str] | None = None
 ) -> list[dict[str, object]]:
     """Recover readable table-leaf cells still sitting in this database's freelist pages.
 
     WHY: freeing a page only unlinks it from the freelist/btree as evidence of allocator
     bookkeeping; SQLite never zeroes the bytes, so a table-leaf page freed by a DELETE
     without a VACUUM keeps its old cells readable until the page is reused.
+
+    ``limits`` receives the name of every limit that left freed pages or cells unread.
     """
+    reached: set[str] = set()
+    rows = _freelist_deleted_table_rows(database_path, max_rows, reached)
+    if limits is not None:
+        limits.extend(sorted(reached))
+    return rows
+
+
+def _freelist_deleted_table_rows(database_path: Path, max_rows: int, reached: set[str]) -> list[dict[str, object]]:
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
     # WHY: a SQLite freelist longer than the trunk preview, or cut by a damaged trunk, still names readable freed pages.
@@ -1434,28 +1488,36 @@ def sqlite_freelist_deleted_table_rows(
     except OSError:
         return []
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
+    text_codec = sqlite_text_codec(header_profile)
+    if "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", []):
+        reached.add("freelist-trunk-pages")
     leaf_pages: list[int] = []
     for trunk in freelist_profile.get("trunk_pages", []):
         if isinstance(trunk, dict):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
+            if "freelist-leaf-preview-truncated" in trunk["anomalies"]:
+                reached.add("freelist-leaf-pages")
     rows: list[dict[str, object]] = []
     for page_number in leaf_pages:
-        if len(rows) >= max_rows:
-            break
         page_offset = (page_number - 1) * page_size
         if page_offset < 0 or page_offset + page_size > len(data):
             continue
         page_bytes = data[page_offset : page_offset + page_size]
-        page_profile = sqlite_page_profile(page_number=page_number, page=page_bytes, page_size=page_size)
+        page_profile = sqlite_page_profile(
+            page_number=page_number, page=page_bytes, page_size=page_size, text_codec=text_codec
+        )
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
+        if "cell-preview-limit-reached" in cell_profile["anomalies"]:
+            reached.add("cells-per-page")
         table = rootpage_map.get(page_number)
         for cell in cell_profile.get("cells", []):
-            if len(rows) >= max_rows:
-                break
             if not isinstance(cell, dict) or cell.get("status") != "parsed":
                 continue
+            if len(rows) >= max_rows:
+                reached.add("rows")
+                return rows
             schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
             record_profile = cell.get("record_profile")
             values_preview = (

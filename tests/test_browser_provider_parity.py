@@ -179,9 +179,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
 
 class BrowserDamagedStoreParityTests(unittest.TestCase):
     def test_corrupt_page_reported_before_malformed_visit_id(self) -> None:
-        # The malformed id sorts first through the timestamp index and the
-        # corrupt table page later. Reading every visit row before converting
-        # any id keeps the parse-error row instead of an escaping ValueError.
+        # WHY: the malformed id sorts first through the timestamp index and the corrupt SQLite table page later;
+        # the visits read before that page are kept next to the parse-error row.
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), tempfile.TemporaryDirectory() as temporary:
                 path = Path(temporary) / "store.sqlite"
@@ -203,7 +202,10 @@ class BrowserDamagedStoreParityTests(unittest.TestCase):
                 context = browser.BrowserRowContext(provider="browser", user="sample", browser=family, profile="sample")
                 errors: list = []
                 rows = browser.browser_sqlite_rows(context, path, errors, reader(context))
-                self.assertEqual(rows, [])
+                visits = [row.details for row in rows if row.artifact_type == "browser-visit"]
+                self.assertTrue(0 < len(visits) < 600, len(visits))
+                self.assertIsNone(visits[0]["source_row_id"])
+                self.assertEqual([row["source_row_id"] for row in visits[1:]], list(range(1, len(visits))))
                 self.assertEqual(
                     [(error.artifact_type, error.details["error_type"]) for error in errors],
                     [("browser-parse-error", "DatabaseError")],

@@ -490,7 +490,27 @@ class RunFolderTests(FolderCase):
         self.assertEqual(record["warnings"], ["second volume not extracted"])
 
 
+class HashCacheScopeTests(FolderCase):
+    def test_file_names_of_another_case_never_reach_a_run(self) -> None:
+        hash_cache.reset_hash_cache()
+        self.addCleanup(hash_cache.reset_hash_cache)
+        payloads = {}
+        for case in ("a", "b"):
+            folder = self.root / case
+            folder.mkdir()
+            for number in range(2):
+                (folder / f"{case}-secret-{number}.txt").write_text(f"same bytes {case}", encoding="utf-8")
+            payloads[case] = json.dumps(run_files_scan(folder, categories=["documents"]))
+        self.assertIn("a-secret", payloads["a"])
+        self.assertGreater(hash_cache.build_hash_cache_manifest(scope=(self.root / "a").resolve())["entry_count"], 0)
+        self.assertNotIn("a-secret", payloads["b"])
+
+
 class OddNameTests(FolderCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(hash_cache.reset_hash_cache)
+
     def test_a_name_utf8_cannot_hold_is_hashed_and_reported(self) -> None:
         hash_cache.append_hash_cache_event("miss", Path(f"/evidence/{LONE}.txt"), ("x", 1, 1, 1, 1), cache_hit=False)
         report = crash.write_crash_report(ValueError(f"cannot read {LONE}"), context={"path": LONE}, output_dir=self.root / "crash")

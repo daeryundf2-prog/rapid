@@ -17,7 +17,7 @@ class ActivityRowsCacheTests(unittest.TestCase):
         self.output.write_text("{}\n", encoding="utf-8")
 
     def test_unchanged_outputs_are_scanned_once_and_a_changed_output_is_scanned_again(self) -> None:
-        scans = mock.Mock(return_value=([], {}))
+        scans = mock.Mock(return_value=([], {}, []))
         with (
             mock.patch.object(routes, "get_output_path", return_value=str(self.output)),
             mock.patch.object(routes, "_scan_activity_rows", scans),
@@ -32,7 +32,7 @@ class ActivityRowsCacheTests(unittest.TestCase):
     def test_the_cache_keeps_a_bounded_number_of_runs(self) -> None:
         with (
             mock.patch.object(routes, "get_output_path", return_value=str(self.output)),
-            mock.patch.object(routes, "_scan_activity_rows", return_value=([], {})),
+            mock.patch.object(routes, "_scan_activity_rows", return_value=([], {}, [])),
         ):
             for index in range(routes._ACTIVITY_CACHE_MAX + 3):
                 routes._activity_rows(object(), f"run-{index}")

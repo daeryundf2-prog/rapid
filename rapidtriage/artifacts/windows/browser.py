@@ -6,7 +6,7 @@ import json
 import re
 import sqlite3
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ from ...core.filetime import filetime_to_iso
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from ...core.sqlite_snapshot import TolerantConnection, sqlite_snapshot_reference
 from .._shared import (
     ZIP_READ_ERRORS,
     changed_source_record,
@@ -7187,14 +7187,21 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
     """
     # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
     from ...core.sqlite_wal import (
+        SQLITE_DELETED_RECORD_ROW_CAP,
         SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
         sqlite_freelist_deleted_table_rows,
     )
 
+    limits: list[str] = []
     try:
-        candidates = sqlite_freelist_deleted_table_rows(source_path)
+        candidates = sqlite_freelist_deleted_table_rows(source_path, limits=limits)
     except (OSError, ValueError):
         return
+    if limits:
+        yield scan_limit_record(
+            provider, source_path, limit_kind="sqlite-deleted-records", limits_reached=limits,
+            row_limit=SQLITE_DELETED_RECORD_ROW_CAP,
+        )
     for candidate in candidates:
         yield ArtifactRecord(
             provider=provider,
@@ -7935,46 +7942,6 @@ def null_fill_profile(path: Path) -> dict[str, object] | None:
     }
 
 
-class _ReadRows:
-    """The rows of one statement up to the first database error, which is noted instead of raised."""
-
-    def __init__(self, cursor: sqlite3.Cursor | None, note: Callable[[sqlite3.DatabaseError], None]) -> None:
-        self._cursor = cursor
-        self._note = note
-
-    def __iter__(self) -> Iterator[sqlite3.Row]:
-        while (row := self.fetchone()) is not None:
-            yield row
-
-    def fetchone(self) -> sqlite3.Row | None:
-        if self._cursor is None:
-            return None
-        try:
-            return self._cursor.fetchone()
-        except sqlite3.DatabaseError as exc:
-            self._cursor = None
-            self._note(exc)
-            return None
-
-    def fetchall(self) -> list[sqlite3.Row]:
-        return list(self)
-
-
-class _TolerantConnection:
-    """``execute`` of an evidence database in which one damaged page does not hide the other rows."""
-
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self._connection = connection
-        self.errors: list[sqlite3.DatabaseError] = []
-
-    def execute(self, sql: str, parameters: Sequence[object] = ()) -> _ReadRows:
-        try:
-            return _ReadRows(self._connection.execute(sql, parameters), self.errors.append)
-        except sqlite3.DatabaseError as exc:
-            self.errors.append(exc)
-            return _ReadRows(None, self.errors.append)
-
-
 def browser_sqlite_rows(
     context: BrowserRowContext,
     path: Path,
@@ -8011,7 +7978,7 @@ def browser_sqlite_rows(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            tolerant = _TolerantConnection(connection)
+            tolerant = TolerantConnection(connection)
             records = reader(tolerant, resolved)
         for exc in tolerant.errors[:5]:
             errors.append(

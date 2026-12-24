@@ -9,7 +9,12 @@ import { useRoute, useTimezone } from "../../state/hooks";
 import { observeScrollRect } from "../derived/virtualRect";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
-import { PagedRowsNote, usePagedRows } from "../user-activity/pagedRows";
+import {
+  EmptyRowsNote,
+  PagedRowsNote,
+  UnreadableOutputsNote,
+  usePagedRows,
+} from "../user-activity/pagedRows";
 import { ErrorState } from "../views/ViewState";
 import {
   fetchInstalledProgramsRows,
@@ -140,9 +145,8 @@ export function InstalledProgramsPane() {
             설치 프로그램을 불러오는 중…
           </p>
         ) : null}
-        {!rows.isPending && !rows.isError && rowList.length === 0 ? (
-          <p className="derived-hint">이 처리 작업에는 설치 프로그램 증거 행이 없습니다.</p>
-        ) : null}
+        <EmptyRowsNote paged={paged} text="이 처리 작업에는 설치 프로그램 증거 행이 없습니다." />
+        <UnreadableOutputsNote paged={paged} />
         <PagedRowsNote paged={paged} />
       </div>
     </section>

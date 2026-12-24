@@ -408,7 +408,7 @@ class MediaAndNotificationTests(unittest.TestCase):
         expiry = arrival + 3 * 86400 * 10_000_000
         connection.execute("INSERT INTO Notification VALUES (1, '<toast/>', ?, ?)", (expiry, arrival))
         columns = ["Id", "Payload", "ExpiryTime", "ArrivalTime"]
-        sample = system.sqlite_normalized_timeline_samples(connection, "Notification", columns)[0]
+        sample = system.sqlite_normalized_timeline_samples(connection, "Notification", columns, limit=5)[0]
         self.assertEqual(sample["time_column"], "ArrivalTime")
         self.assertTrue(str(sample["normalized_time"]).startswith("2025-05-21"))
         self.assertIn("ExpiryTime", sample["secondary_times"])

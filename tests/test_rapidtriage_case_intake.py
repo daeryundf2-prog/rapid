@@ -1065,9 +1065,9 @@ class CaseIntakeApiTests(unittest.TestCase):
                    {"name": "artifacts-email", "status": "completed", "parser_error_count": 1}],
         )
         job = self.store.import_completed_run(run_dir)
-        from rapidtriage.api.app import run_problems
+        from rapidtriage.api.app import tree
 
-        with patch.object(run_problems, "read_output_key", wraps=run_problems.read_output_key) as reader:
+        with patch.object(tree, "read_output_key", wraps=tree.read_output_key) as reader:
             payload = self.client.get(f"/api/runs/{job.run_id}/problems").json()
         opened = [Path(call.args[0]).name for call in reader.call_args_list]
         self.assertEqual(opened, ["rapidtriage-artifacts-email.json"])
