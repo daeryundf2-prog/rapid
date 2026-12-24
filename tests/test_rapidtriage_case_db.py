@@ -2113,7 +2113,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             self.assertEqual(citation_diff["status"], "pass")
             self.assertIn("citation index manifest", citation_gates[0]["satisfied_checks"])
             self.assertIn("trusted citation index diff pass", citation_gates[0]["satisfied_checks"])
-            # WHY: a clock tick of Windows (15 ms) can give both marks one time, so the order of the items is open.
+            # WHY: both evidence marks can get one timestamp (the Windows clock moves in 15 ms steps), so the item order is open.
             reviewed_item = next(item for item in export["items"] if item["target_id"] == targets[0]["target_id"])
             self.assertGreaterEqual(len(reviewed_item["review_history"]), 1)
             self.assertIn("#65", reviewed_item["review_history"][0]["commercial_gap_ids"])
