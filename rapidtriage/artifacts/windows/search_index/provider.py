@@ -34,13 +34,12 @@ class WindowsSearchIndexProvider:
 
     def __init__(self) -> None:
         self.collection_notes: list[str] = []
-        self._row_gaps: list[str] = []
 
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes, self._row_gaps = [], []
+        self.collection_notes = []
         # WHY: an index of a used PC has hundreds of thousands of entries: they are passed on one by one and only counted here.
         others: list[ArtifactRecord] = []
         extensions: Counter[str] = Counter()
@@ -56,7 +55,7 @@ class WindowsSearchIndexProvider:
                 others.append(record)
             yield record
         summary = build_search_index_summary(
-            root, others, entry_count=entry_count, extension_counts=extensions, entry_sources=entry_sources, row_gaps=self._row_gaps
+            root, others, entry_count=entry_count, extension_counts=extensions, entry_sources=entry_sources
         )
         if summary is not None:
             yield summary
@@ -119,7 +118,6 @@ class WindowsSearchIndexProvider:
             yield record
         if gaps:
             note = f"{path.name}: 색인 행 {count:,}개를 읽음 — {'; '.join(gaps)}. 색인에만 남은 파일 경로·방문 주소·메일이 결과에서 빠졌을 수 있습니다"
-            self._row_gaps.append(note)
             self.collection_notes.append(note)
         if not count:
             yield from build_edb_candidate_records(path, inventory.details)
@@ -164,7 +162,6 @@ def build_search_index_summary(
     entry_count: int,
     extension_counts: Counter[str],
     entry_sources: set[str],
-    row_gaps: Sequence[str],
 ) -> ArtifactRecord | None:
     """``records`` are the rows other than index entries, which are only counted."""
     edb_files = [record for record in records if record.artifact_type == "windows-search-edb-file"]
@@ -211,7 +208,6 @@ def build_search_index_summary(
             "reportability": "triage",
             "source_path": str(root.resolve()),
             "entry_count": entry_count,
-            **({"edb_row_gaps": list(row_gaps)} if row_gaps else {}),
             "inventory_count": len(edb_files),
             "edb_pivot_count": len(edb_pivots),
             "edb_page_candidate_count": len(edb_page_candidates),
