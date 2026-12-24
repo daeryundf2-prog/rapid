@@ -18,14 +18,10 @@ import { useAppStore } from "../../state/store";
 import { analysisCollection } from "../grid/columns/analysis";
 import { reviewCollection } from "../grid/columns/review";
 import { installFetch, jsonResponse } from "../grid/testSupport";
-import {
-  ProcessPage,
-  ProcessPanel,
-  runNameParts,
-  stepNameLabel,
-  stepStatusLabel,
-} from "../stages/ProcessStage";
-import { domainNodeCount } from "../tree/model";
+import { ProcessPanel, runNameParts } from "../stages/ProcessPanel";
+import { ProcessPage } from "../stages/ProcessStage";
+import { stepNameLabel, stepStatusLabel } from "../stages/stepLabels";
+import { domainNodeCount } from "../tree/model/domainCounts";
 import { AnalysisDialog } from "./AnalysisDialog";
 import { AnalysisPane, lastStateText } from "./AnalysisPane";
 import { registerAnalysisCommands } from "./commands";

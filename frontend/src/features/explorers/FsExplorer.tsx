@@ -41,8 +41,6 @@ export function fsScopeOf(category: string | undefined): FsScope {
     : "candidates";
 }
 
-export { fsExplorerOpen } from "./fsRoute";
-
 const n = (value: number) => value.toLocaleString("ko-KR");
 
 export function folderItem(folder: FsFolder): ExplorerTreeItem {

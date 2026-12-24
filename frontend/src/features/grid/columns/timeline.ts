@@ -19,9 +19,6 @@ import { targetCell } from "./TargetCell";
 import { TIME_KINDS_SEPARATOR, timeKindsCell } from "./TimelineCells";
 import { timelineTarget } from "./timelineTarget";
 
-/** Time-kind labels moved to utils/timeKinds.ts (shared with the record view); re-exported. */
-export { TIMESTAMP_KIND_LABELS, timestampKindLabel } from "../../../utils/timeKinds";
-
 /** Korean names of the timeline event `source` (core/timeline.py: files, docs, artifacts). */
 export const TIMELINE_SOURCE_LABELS: Readonly<Record<string, string>> = {
   files: "파일",

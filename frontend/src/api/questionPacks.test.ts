@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS } from "./keywordPacks";
-import { type QuestionPack, searchFromQuestion } from "./questionPacks";
+import type { QuestionPack } from "./questionPacks";
+import { searchFromQuestion } from "./questionSearch";
 
 const pack = (over: Partial<QuestionPack> = {}): QuestionPack => ({
   id: "exfil-cloud-upload",

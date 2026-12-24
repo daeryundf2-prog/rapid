@@ -22,7 +22,7 @@ import {
   flagsSectionNode,
   flagsUnavailableReason,
   treeFlagsSection,
-} from "../tree/model";
+} from "../tree/model/flags";
 import { EvidenceTail, TAIL_REASONS } from "../viewer/views/meta/EvidenceTail";
 import { artifactColumnsForKind, isMixedGrid } from "./columns/artifacts";
 import { rowMark } from "./columns/common";

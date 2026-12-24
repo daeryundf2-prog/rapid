@@ -13,20 +13,18 @@ import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { explorerCommands } from "../explorers/commands";
-import { ancestorIds, FsExplorerLayout, fsExplorerOpen, fsScopeOf } from "../explorers/FsExplorer";
+import { ancestorIds, FsExplorerLayout, fsScopeOf } from "../explorers/FsExplorer";
+import { fsExplorerOpen } from "../explorers/fsRoute";
 import { MediaExplorerPanel, mediaPathKey } from "../explorers/MediaExplorerPanel";
 import { keyAncestorIds, RegistryExplorer } from "../explorers/RegistryExplorer";
 import { MAX_AUTO_PAGES } from "../explorers/useExplorerBranches";
 import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { installFetch, jsonResponse, renderWithClient, resetGridStore } from "../grid/testSupport";
 import { targetKey } from "../tree/domains";
-import {
-  buildTreeModel,
-  domainNodeCount,
-  domainRoute,
-  findTreeNode,
-  NO_REGISTRY_TREE_REASON,
-} from "../tree/model";
+import { buildTreeModel } from "../tree/model";
+import { domainNodeCount, NO_REGISTRY_TREE_REASON } from "../tree/model/domainCounts";
+import { domainRoute } from "../tree/model/domainNodes";
+import { findTreeNode } from "../tree/model/questions";
 import { narrowedActiveIndex } from "./mediaRows";
 
 configure({ asyncUtilTimeout: 5000 });
