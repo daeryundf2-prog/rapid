@@ -78,6 +78,10 @@ summary: string
  * Row record state when the source states one (EVTX: live, slack-recovered, ...)
  */
 record_state?: string
+/**
+ * Zone the row states for a timestamp without an offset (UTC, or local-unknown when the source records none)
+ */
+time_zone?: string
 }
 }[]
 }
