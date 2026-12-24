@@ -4,6 +4,8 @@
 
 ### Added
 
+- Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
+  of the computer only and is shown without a time zone.
 - Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
   the item was restored or removed.
 - Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet

@@ -12,7 +12,6 @@ from .common import iter_windows_user_homes
 BROWSER = "browser"
 MAIL = "mail"
 ACCOUNT = "account"
-RECYCLE_BIN = "recycle-bin"
 SHOWN_PATHS = 5
 
 
@@ -30,8 +29,6 @@ OUTLOOK_EXPRESS_STORE = LegacyFormat(
     MAIL, "Outlook Express 저장소(.dbx)", "메일·뉴스그룹 글의 본문과 첨부", (".dbx",), bytes.fromhex("cfad12fe")
 )
 LEGACY_FORMATS = (
-    LegacyFormat(RECYCLE_BIN, "휴지통 색인(INFO2)", "지운 파일의 원래 경로와 삭제 시각", ("info2", "info")),
-    LegacyFormat(BROWSER, "Internet Explorer 기록(index.dat)", "방문 기록·쿠키·캐시 목록", ("index.dat",), b"Client UrlCache MMF Ver "),
     LegacyFormat(BROWSER, "Internet Explorer 3 캐시 색인(mm256.dat·mm1024.dat)", "방문 기록과 캐시 목록", ("mm256.dat", "mm1024.dat")),
     OUTLOOK_EXPRESS_STORE,
     LegacyFormat(MAIL, "Windows 주소록(.wab)", "연락처", (".wab",), bytes.fromhex("9ccbcb8d1375d211")),
@@ -39,7 +36,6 @@ LEGACY_FORMATS = (
     LegacyFormat(ACCOUNT, "Windows 95·98·Me 레지스트리(user.dat·system.dat)", "사용자·계정·설치 정보", ("user.dat", "system.dat"), b"CREG"),
     LegacyFormat(ACCOUNT, "Windows 95·98·Me 암호 목록(.pwl)", "저장된 접속 계정", (".pwl",)),
 )
-RECYCLER_FOLDERS = frozenset({"recycler", "recycled"})
 
 
 def legacy_files(root: Path, legacy: LegacyFormat) -> list[Path]:
@@ -50,8 +46,6 @@ def _is_legacy_file(path: Path, legacy: LegacyFormat) -> bool:
     name = path.name.lower()
     if not any(name.endswith(item) if item.startswith(".") else name == item for item in legacy.names):
         return False
-    if legacy.family == RECYCLE_BIN:
-        return not RECYCLER_FOLDERS.isdisjoint(part.lower() for part in path.parts[-3:-1])
     try:
         with path.open("rb") as handle:
             return handle.read(len(legacy.signature)) == legacy.signature

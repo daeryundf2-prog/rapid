@@ -38,6 +38,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .firefox import collect_firefox_profile_rows, extract_firefox_history
+from .index_dat import collect_index_dat_artifacts
 from .profile_records import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -95,6 +96,7 @@ class WindowsBrowserArtifactsProvider:
         )
         for collector in (
             collect_webcachev01_artifacts,
+            collect_index_dat_artifacts,
             collect_desktop_cloud_sync_db_artifacts,
             collect_ai_service_export_artifacts,
         ):
