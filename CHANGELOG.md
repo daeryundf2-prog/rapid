@@ -873,6 +873,19 @@
   a long `provenance.media_hash_files` list, so the tool version and source hash are no longer reported as
   unknown for runs with many hashed media files. The telemetry export writes `events.jsonl` as the exact
   bytes its manifest hash covers on every platform.
+- Source reading: a Windows `pffexport.EXE`/`readpst.exe` gets its own arguments (it ran without `-f`/`-t`/`-o` and
+  the container was marked normalized with 0 messages), and a tool that exits 0 without writing any export file
+  is now `failed`, not `normalized`. A BOM-less UTF-8 or ANSI `REGEDIT4` export of even length is no longer read
+  as UTF-16 by the KakaoTalk collectors (DeviceInfo and user-ID values were lost). KakaoTalk database, picture and
+  macOS container detection reads folder names below the evidence root; the root's own folders count only as exact
+  KakaoTalk data folders (`Kakao\KakaoTalk`, `Local\Kakao`, `Roaming\Kakao`, `AppData`, the received-files folder, a
+  macOS container or `Application Support/KakaoTalk`), so a case folder such as `kakaotalk_2024` or `cases\Kakao` no
+  longer turns every `.db`/`.edb`/`.dat` or AppData picture into KakaoTalk data, while a root picked inside the
+  KakaoTalk folders still is. The Firefox profile summary (Windows and macOS) now carries the places.sqlite downloads
+  (`download_count`, `downloads`, unified timeline; unreadable download annotations add a parse-error row and keep
+  the history); on Windows it is then the `browser-history-downloads` aggregate, which the timeline skips beside the
+  per-row download records. Chrome 16–25 download end times (Unix seconds) are no longer read as WebKit times (1601
+  dates), and a Thunderbird mbox message cut by the read limit is marked `message_truncated`.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

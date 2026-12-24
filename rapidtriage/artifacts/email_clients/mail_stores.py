@@ -208,6 +208,10 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
     with path.open("rb") as handle:
         for line in handle:
             if offset >= read_limit:
+                # WHY: the unread line still belongs to the open message unless it is the next ``From `` separator,
+                # so the last message's bytes (and the body digest of them) are partial evidence.
+                if start >= 0 and not (line.startswith(b"From ") and previous_blank):
+                    truncated = True
                 break
             if digest is not None:
                 digest.update(line)

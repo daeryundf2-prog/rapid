@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
@@ -421,7 +421,7 @@ def email_source_header_profile(suffix: str, header: bytes) -> dict[str, object]
 
 
 def build_email_external_command(tool: str, source_path: Path, export_dir: Path, suffix: str) -> list[str]:
-    tool_name = Path(tool).name
+    tool_name = PureWindowsPath(tool).stem.lower()
     if tool_name == "pffexport":
         return [tool, "-f", "all", "-t", str(export_dir / source_path.stem), str(source_path)]
     if tool_name == "readpst":
