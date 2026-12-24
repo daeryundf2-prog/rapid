@@ -14,8 +14,10 @@ class CloudApiCollectionError(ValueError):
 
 
 def url_origin(url: str) -> tuple[str, str]:
+    """Scheme and ``host:port`` (the scheme's own port when none is written)."""
     parsed = urllib.parse.urlparse(str(url))
-    return (parsed.scheme.lower(), parsed.netloc.lower())
+    scheme = parsed.scheme.lower()
+    return scheme, f"{parsed.hostname}:{parsed.port or {'https': 443, 'http': 80}.get(scheme)}"
 
 
 def is_sensitive_header(name: object) -> bool:
@@ -52,6 +54,23 @@ def validate_hop_url(next_url: str, *, current_url: str, allow_insecure_http: bo
         )
 
 
+def refuse_body_to_other_origin(next_url: str, *, origin: tuple[str, str]) -> None:
+    """A request body holds account names, search terms or keys of the case: it goes to the declared server only."""
+    if url_origin(next_url) != origin:
+        raise CloudApiCollectionError(
+            "refusing to send the request body to another server than the manifest names: "
+            f"{redact_url(next_url, placeholder=REDACTED_VALUE)}"
+        )
+
+
+def hop_failure(exc: ValueError) -> dict[str, str]:
+    """``error`` / ``reason`` of an address that was refused, or that cannot be requested at all."""
+    return {
+        "error": "refused-hop" if isinstance(exc, CloudApiCollectionError) else "invalid-url",
+        "reason": str(redact_url(str(exc), placeholder=REDACTED_VALUE)),
+    }
+
+
 class CredentialScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Scope credential headers to the request origin and reject HTTPS downgrades."""
 
@@ -76,8 +95,12 @@ class CredentialScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def validate_url(url: str, *, allow_insecure_http: bool) -> None:
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
+    try:
+        parsed = urllib.parse.urlparse(url)
+        absolute = parsed.scheme in {"https", "http"} and bool(parsed.hostname) and parsed.port != 0
+    except ValueError:
+        absolute = False
+    if not absolute:
         raise CloudApiCollectionError(
             f"cloud API URL must be absolute http(s): {redact_url(url, placeholder=REDACTED_VALUE)}"
         )

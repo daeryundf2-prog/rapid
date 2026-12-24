@@ -19,10 +19,11 @@ DISCONNECT_POLL_SECONDS = 0.25
 
 
 def query_error(exc: QueryError) -> JSONResponse:
-    """400 ``{"detail": "질의 7번째 글자: …", "position": 7}`` (404 for a missing hash set)."""
+    """400 ``{"detail": "질의 7번째 글자: …", "position": 7}``; 404 for a missing hash set, 409 for an outdated or
+    damaged index, 503 when the index or the case DB cannot be read now."""
     if exc.status == 404:
         return JSONResponse(status_code=404, content={"detail": exc.detail})
-    return JSONResponse(status_code=400, content={"detail": exc.detail, "position": exc.position, "message": exc.message})
+    return JSONResponse(status_code=exc.status, content={"detail": exc.detail, "position": exc.position, "message": exc.message})
 
 
 class RequestGone(Exception):

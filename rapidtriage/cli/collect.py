@@ -65,6 +65,11 @@ def handle_cloud_collect(args: argparse.Namespace, parser: argparse.ArgumentPars
             f"Requests: {payload['summary']['request_count']}  "
             f"Collected: {payload['summary']['collected_count']}  Errors: {payload['summary']['error_count']}"
         )
+        if payload["summary"]["redirected_response_count"]:
+            print(
+                f"Redirected responses: {payload['summary']['redirected_response_count']} "
+                f"(from another server: {payload['summary']['cross_origin_redirect_count']}); see redirected_responses"
+            )
         return 0
 
 

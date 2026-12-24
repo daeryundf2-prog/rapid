@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import random
+import re
 import struct
 import sys
 import tempfile
@@ -23,6 +25,7 @@ from rapidtriage.core.search import (
     search_docs,
     search_ocr,
 )
+from rapidtriage.core.search.matching import _nearest_distance
 from rapidtriage.core.search_backend import (
     build_external_search_adapter_contract,
     build_search_backend_contract,
@@ -30,6 +33,7 @@ from rapidtriage.core.search_backend import (
     build_ui_virtualization_contract,
     build_uniform_cursor_pagination_contract,
 )
+from rapidtriage.core.search_index.regex_guard import GuardedRegex
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -1370,6 +1374,57 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             self.assertIn("정규식이 너무 복잡합니다", str(caught.exception))
             benign = run_unified_search(summary_path, [r"power[s]hell"], include_ocr=False, include_analysis=False, search_mode="regex")
             self.assertEqual(benign["summary"]["match_count"], 1)
+
+    def test_a_common_regex_keeps_the_time_limit_and_reports_unchecked_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            texts = {
+                "long-run.txt": "A" * 300_000,
+                "mail.txt": "word " * 20_000 + "kim@mail.example.com",
+                "far.txt": "BEGIN" + " x" * 40_000 + "END",
+            }
+            for name, text in texts.items():
+                (root / name).write_text(text, encoding="utf-8")
+            docs_path = root / "docs.json"
+            write_json(docs_path, {"candidates": [{"path": str(root / name), "kind": "txt"} for name in texts], "results": []})
+            summary = {"output_dir": str(root), "outputs": {"docs": str(docs_path)}}
+
+            def search(keywords: list[str], **options: object) -> tuple[dict, float]:
+                started = time.monotonic()
+                result = run_unified_search(summary, keywords, include_ocr=False, include_analysis=False, sources=["documents"], **options)
+                return result, time.monotonic() - started
+
+            result, elapsed = search([r"\w+@\w+\.example"], search_mode="regex", scan_budget_seconds=8)
+            self.assertLess(elapsed, 8)
+            self.assertEqual([match["title"] for match in result["matches"]], ["mail.txt"])
+            self.assertTrue(result["truncated"])
+            self.assertEqual(result["scanned"]["documents"]["unchecked_rows"], 1)
+            self.assertFalse(result["scanned"]["documents"]["complete"])
+            self.assertTrue(any("시간 제한" in warning for warning in result["warnings"]))
+            result, _ = search([r"BEGIN[^~]+END"], search_mode="regex", scan_budget_seconds=8)
+            self.assertEqual([match["title"] for match in result["matches"]], ["far.txt"])
+            self.assertFalse(result["truncated"])
+
+            (root / "far.txt").write_text("invoice transfer " * 20_000, encoding="utf-8")
+            result, elapsed = search(["invoice", "transfer"], proximity_window=5, scan_budget_seconds=8)
+            self.assertLess(elapsed, 8)
+            self.assertEqual(result["matches"][0]["search_match"]["proximity"]["nearest_distance"], 1)
+
+    def test_bounded_matching_agrees_with_the_regex_itself(self) -> None:
+        generator = random.Random(1224)
+        patterns = [r"a\w*b", r"^b.*a$", r"\bab\b", r"b+(?=a)", r"(?<!a)b\s+a", r"a[^b]*\n", r"(ab|ba)a{2,}", r"b.{1,40}?a\b"]
+        for case in range(400):
+            text = "".join(generator.choices("ab \nx", weights=(3, 3, 1, 1, 8), k=generator.randint(0, 3000)))
+            compiled = re.compile(generator.choice(patterns), re.IGNORECASE | re.MULTILINE)
+            with self.subTest(case=case, pattern=compiled.pattern):
+                self.assertEqual(GuardedRegex(compiled).matches_by(text, time.monotonic() + 30), compiled.search(text) is not None)
+
+    def test_nearest_distance_is_the_minimum_over_all_pairs(self) -> None:
+        generator = random.Random(1224)
+        for case in range(300):
+            left, right = (sorted(generator.sample(range(60), generator.randint(1, 12))) for _ in range(2))
+            with self.subTest(case=case):
+                self.assertEqual(_nearest_distance(left, right), min(abs(a - b) for a in left for b in right))
 
     def test_search_backend_contract_exposes_default_and_candidate_engines(self) -> None:
         contract = build_search_backend_contract(

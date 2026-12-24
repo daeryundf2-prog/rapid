@@ -115,7 +115,7 @@ def search_docs(
                 }
             )
             text = ""
-        matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(text, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         reached = bound.add(
@@ -176,7 +176,7 @@ def search_files(
         if scan is not None and not scan.tick():
             break
         haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
-        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         path = str(candidate.get("path", ""))
@@ -226,7 +226,7 @@ def search_artifacts(
             if scan is not None and not scan.tick():
                 return matches
             haystack = json_search_text(json.dumps(artifact, ensure_ascii=False))
-            matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
+            matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
             if not matched:
                 continue
             path = str(artifact.get("path", ""))
@@ -267,7 +267,7 @@ def search_timeline(
         if scan is not None and not scan.tick():
             break
         haystack = json_search_text(json.dumps(event, ensure_ascii=False))
-        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         reached = bound.add(
@@ -310,7 +310,7 @@ def search_indicators(
         if scan is not None and not scan.tick():
             return matches
         haystack = json_search_text(json.dumps(indicator, ensure_ascii=False))
-        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         sources = indicator.get("sources")
@@ -370,7 +370,7 @@ def search_ioc_scanner_hits(
         if scan is not None and not scan.tick():
             break
         haystack = json_search_text(json.dumps(hit, ensure_ascii=False))
-        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         sources = hit.get("sources")
@@ -426,7 +426,7 @@ def _match_ocr_sidecars(
             except OSError as exc:
                 errors.append({"path": str(sidecar), "error": str(exc)})
                 continue
-            matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
+            matched = match_keywords(text, keywords, search_options=search_options, plan=plan, scan=scan)
             if not matched:
                 continue
             reached = limit.add(
@@ -510,7 +510,7 @@ def search_ocr(
         except Exception as exc:
             errors.append({"path": str(path), "error": str(exc)})
             continue
-        matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
+        matched = match_keywords(text, keywords, search_options=search_options, plan=plan, scan=scan)
         if not matched:
             continue
         reached = bound.add(

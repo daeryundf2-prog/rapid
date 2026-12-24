@@ -845,6 +845,31 @@
 
 ### Fixed
 
+- `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
+  (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
+- 관련 항목 표시 around a row whose time zone is unknown read its clock as UTC and marked rows of another hour.
+  It is refused now; send `at` with an offset.
+- Searching inside a source file, `source-search` and 관련 항목 표시 missed Korean stored as separate jamo
+  (macOS file names, for example) while the search index found it. Both forms match now; offsets and
+  snippets are still those of the stored text.
+- `review:`, `tag:` and `note:` searches left out marks on timeline rows without a word, and read a case
+  database that could not be opened as a case without marks. The search names the number of marks it
+  cannot show, and answers 503 when the case database is unreadable. An outdated search index is a 409.
+- A common regular expression (`\w+@\w+`) on a long unbroken run of characters held `/search` far past its time
+  limit. The limit holds now; rows it could not check to the end are counted (`scanned.*.unchecked_rows`)
+  and the result is marked as cut by time. The proximity search of long documents is faster.
+- Search index: 대소문자 구분 with 단어 단위 also returned rows that hold the word only in another case, and
+  `near:` ignored the option. An end time with milliseconds could miss the row of exactly that time. A hash
+  list that runs out of time answers 503 with the reason instead of an internal error.
+- `/api/ioc/cross-device` with a blank `run_ids` compared every run; it is refused now.
+- The table list of a KakaoTalk memory database counted the rows of another table when a table name holds a quotation mark.
+- `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
+  It stops there now and records the reason.
+- `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.
+  `redirected_responses` names the real address, and an HTML page after a redirect counts as an error.
+- One refused address ended a whole `cloud-collect` run and left the responses received so far without a hash
+  record. Only that request fails now, and the manifest is checked before the first request is sent.
+- `cloud-collect` into a folder with responses of an earlier collection mixed both. Such a folder is refused.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

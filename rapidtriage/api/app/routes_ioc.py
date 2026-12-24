@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from ...core.cross_device import build_cross_device_ioc_package
 from ...core.jobs import RunJobStore
@@ -20,6 +20,8 @@ def build_ioc_router(store: RunJobStore) -> APIRouter:
         max_shared: int = Query(default=500, ge=1, le=5000),
     ) -> dict[str, Any]:
         requested = {item.strip() for item in (run_ids or "").split(",") if item.strip()}
+        if run_ids is not None and not requested:
+            raise HTTPException(status_code=422, detail="run_ids 값이 비어 있습니다. 모든 처리 작업을 비교하려면 run_ids를 빼세요.")
         entries: list[dict[str, object]] = []
         for job in store.list():
             if requested and job.run_id not in requested:

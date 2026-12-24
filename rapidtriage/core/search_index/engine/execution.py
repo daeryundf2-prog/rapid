@@ -512,8 +512,26 @@ def run_hashes(
     budget: Budget,
     docs_per_hash: int = 50,
 ) -> dict[str, object]:
-    """Hash list lookup: ``hashes`` are normalized ``(algorithm, value)`` pairs."""
+    """Hash list lookup: ``hashes`` are normalized ``(algorithm, value)`` pairs.
+
+    A lookup cut by the time budget is a 503, never a list with hashes missing from it."""
     _check_index(meta)
+    try:
+        return _lookup_hashes(index_path, meta, hashes, budget=budget, docs_per_hash=docs_per_hash)
+    except (Interrupted, sqlite3.OperationalError, OverflowError) as exc:
+        if budget.expired():
+            raise QueryError(f"{budget.reason} 해시 목록을 나누어 다시 찾으세요", status=503) from exc
+        raise _sql_error(exc) from exc
+
+
+def _lookup_hashes(
+    index_path: Path,
+    meta: Mapping[str, object],
+    hashes: list[tuple[str, str]],
+    *,
+    budget: Budget,
+    docs_per_hash: int,
+) -> dict[str, object]:
     matched: list[dict[str, object]] = []
     with SearchIndex(index_path, meta, budget=budget) as index:
         connection = index.connection

@@ -18,6 +18,7 @@ try:
 
     from rapidtriage.api.app import analyses, create_app
     from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
+    from rapidtriage.api.app.routes_search_index import queries
     from rapidtriage.api.app.search_index_service import (
         AUTO_INDEX_ENV,
         QUERY_LIMITER,
@@ -257,6 +258,10 @@ class SearchApiTests(unittest.TestCase):
         only_md5 = self.client.post(self.url("/search/hashes"), json={"hashes": [exe["sha256"], exe["md5"]], "algorithms": ["md5"]}).json()
         self.assertEqual(only_md5["matched_count"], 1)
         self.assertEqual(only_md5["invalid_count"], 1)
+        with mock.patch.object(queries, "DEFAULT_BUDGET_SECONDS", 0.0):
+            cut = self.client.post(self.url("/search/hashes"), json={"hashes": [exe["md5"]]})
+        self.assertEqual(cut.status_code, 503, cut.text)
+        self.assertIn("시간 예산", cut.json()["detail"])
         too_many = self.client.post(self.url("/search/hashes"), json={"hashes": ["a" * 32] * 100_001})
         self.assertEqual(too_many.status_code, 413)
         self.assertEqual(too_many.json()["detail"], "해시 목록이 너무 큽니다(최대 100,000개)")

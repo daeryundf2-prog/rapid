@@ -7,10 +7,11 @@ import datetime as dt
 import hashlib
 import sqlite3
 from collections.abc import Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 
 from ..sqlite_snapshot import open_sqlite_snapshot
-from ..textnorm import lowered_offset_map
+from ..textnorm import FoldedText, normalize_nfc, normalize_search_term
 from ..zip_members import SourceReadError
 from .constants import (
     DEFAULT_MAX_HEX_BYTES,
@@ -47,7 +48,7 @@ def run_source_search(
     max_search_bytes: int = DEFAULT_SOURCE_SEARCH_BYTES,
     sqlite_row_scan_limit: int = 5_000,
 ) -> dict[str, object]:
-    normalized = [item.strip().lower() for item in keywords if item.strip()]
+    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
     if not normalized:
         raise SourceReadError("at least one keyword is required")
     source_payload = run_source_read(
@@ -239,20 +240,14 @@ def search_preview_text(
 ) -> list[dict[str, object]]:
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
-    lower_text = text.lower()
-    original_offset = lowered_offset_map(text, lower_text)
+    folded = FoldedText(text)
     matches: list[dict[str, object]] = []
     for keyword in keywords:
-        start = 0
-        while len(matches) < normalized_limit:
-            index = lower_text.find(keyword, start)
-            if index < 0:
-                break
-            offset = original_offset(index)
+        for offset, end in islice(folded.find(normalize_search_term(keyword)), normalized_limit - len(matches)):
             line = text.count("\n", 0, offset) + 1
             line_start = text.rfind("\n", 0, offset) + 1
             snippet_start = max(0, offset - normalized_context)
-            snippet_end = min(len(text), offset + len(keyword) + normalized_context)
+            snippet_end = min(len(text), end + normalized_context)
             matches.append(
                 {
                     "match_id": f"{hashlib.sha256(f'{relative_path}:{keyword}:{offset}'.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}",
@@ -265,7 +260,6 @@ def search_preview_text(
                     "source_path": relative_path,
                 }
             )
-            start = index + max(1, len(keyword))
         if len(matches) >= normalized_limit:
             break
     matches.sort(key=lambda item: int(item["offset"]))
