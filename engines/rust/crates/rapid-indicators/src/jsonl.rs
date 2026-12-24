@@ -30,7 +30,7 @@ mod walk;
 
 use policy::Policy;
 
-pub const MAGIC: &[u8; 7] = b"RINDJ3\n";
+pub const MAGIC: &[u8; 7] = b"RINDJ4\n";
 const FRAME_BYTES: usize = 1 << 20;
 const FRAME_LINES: u64 = 4096;
 
@@ -319,6 +319,13 @@ mod tests {
                 ),
                 Record::Hit(
                     0,
+                    "/artifacts/0/l/0".into(),
+                    "10.0.0.5".into(),
+                    context.clone(),
+                    vec![[1, 0, 8]]
+                ),
+                Record::Hit(
+                    0,
                     "/artifacts/0/l/1/v".into(),
                     "10.0.0.6".into(),
                     vec![],
@@ -329,7 +336,7 @@ mod tests {
                 Record::Line(7, 5, 1, "{\"path\":{\"x\":1},\"u\":\"10.0.0.9\"}".into()),
                 Record::Line(10, 7, 1, "{bad".into()),
                 Record::PyScalar(7, "/artifacts/7/t".into(), "\u{e9} 1.2.3.4".into(), vec![]),
-                Record::Checkpoint([input.len() as u64, 11, 8, 9]),
+                Record::Checkpoint([input.len() as u64, 11, 8, 10]),
                 Record::End(END_COMPLETE, input.len() as u64),
             ]
         );
@@ -338,7 +345,8 @@ mod tests {
     #[test]
     fn direct_members_of_an_evidence_named_map_are_scanned_whatever_their_name() {
         let records = scan_text(concat!(
-            "{\"values\":{\"output\":\"10.0.0.1\",\"a_manifest\":{\"output\":\"10.0.0.2\",\"u\":\"10.0.0.3\"}},",
+            "{\"values\":{\"output\":\"10.0.0.1\",\"a_manifest\":{\"output\":\"10.0.0.2\",\"u\":\"10.0.0.3\"},",
+            "\"x_sha256\":[\"10.0.0.5\"]},\"output\":[\"10.0.0.6\"],",
             "\"l\":{\"values\":[{\"output\":\"10.0.0.4\"}]}}"
         ).as_bytes());
         let pointers: Vec<_> = records
@@ -352,7 +360,8 @@ mod tests {
             pointers,
             [
                 "/artifacts/0/values/output",
-                "/artifacts/0/values/a_manifest/u"
+                "/artifacts/0/values/a_manifest/u",
+                "/artifacts/0/values/x_sha256/0"
             ]
         );
     }
@@ -445,7 +454,7 @@ mod tests {
         let mut config = policy_bytes();
         config.push(0);
         assert!(Policy::read(config.as_slice()).is_err());
-        assert!(Policy::read(&b"RINDJ3\n"[..]).is_err());
+        assert!(Policy::read(&b"RINDJ4\n"[..]).is_err());
         assert!(Policy::read(&b"BADHDR!"[..]).is_err());
     }
 

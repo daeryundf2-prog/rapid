@@ -55,7 +55,7 @@ fn render_builtin_event_message(binxml_model: &serde_json::Value) -> Option<serd
         .and_then(|value| value.as_array())
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let first = |keys: &[&str]| first_event_value(event_data, substitutions, keys);
+    let first = |keys: &[&str]| first_event_value(event_data, keys);
     let message = match event_id.as_str() {
         "4104" => format!(
             "PowerShell script block was recorded. Script={}.",
@@ -107,27 +107,15 @@ fn render_builtin_event_message(binxml_model: &serde_json::Value) -> Option<serd
     }))
 }
 
+/// The first named event value; an unnamed template value says nothing about its field.
 fn first_event_value(
     event_data: Option<&serde_json::Map<String, serde_json::Value>>,
-    substitutions: &[serde_json::Value],
     keys: &[&str],
 ) -> String {
-    for key in keys {
-        if let Some(value) = event_data.and_then(|data| data.get(*key)) {
-            let text = json_scalar_to_text(value);
-            if !text.is_empty() {
-                return text;
-            }
-        }
-    }
-    for substitution in substitutions {
-        if let Some(text) = substitution.get("text").and_then(|value| value.as_str()) {
-            if !text.is_empty() {
-                return text.to_string();
-            }
-        }
-    }
-    String::new()
+    keys.iter()
+        .filter_map(|key| event_data?.get(*key).map(json_scalar_to_text))
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
 }
 
 fn collect_binxml_preview_values(model: &serde_json::Value, output: &mut Vec<String>) {

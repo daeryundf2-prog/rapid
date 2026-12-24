@@ -36,6 +36,8 @@ fn has_key(value: &Value, key: &[u8]) -> bool {
     }
 }
 
+type Members<'v> = [(Cow<'v, [u8]>, Value<'v>)];
+
 /// One row's traversal. `Err(())` means "send the raw line to Python".
 pub(super) struct Walker<'p> {
     pub(super) policy: &'p Policy,
@@ -96,7 +98,8 @@ impl Walker<'_> {
                 }
                 Value::Array(items) => {
                     if evidence_named || !self.policy.subtree(key) {
-                        self.array(items)?;
+                        let scanned = evidence_named || !self.policy.leaf(key);
+                        self.array(items, scanned.then_some(members), &mut context)?;
                     }
                 }
                 Value::Null => {}
@@ -112,26 +115,42 @@ impl Walker<'_> {
         Ok(())
     }
 
-    fn array(&mut self, items: &[Value]) -> Result<(), ()> {
+    /// Plain items belong to the field that holds the list: `scope` is that field's mapping, or
+    /// `None` when the field is not scanned.
+    fn array(
+        &mut self,
+        items: &[Value],
+        scope: Option<&Members>,
+        context: &mut Option<Vec<u8>>,
+    ) -> Result<(), ()> {
         for (index, item) in items.iter().enumerate() {
             let depth = self.pointer.len();
             match item {
                 Value::Object(children) => {
-                    self.pointer
-                        .extend_from_slice(format!("/{index}").as_bytes());
+                    self.push_index(index);
                     self.object(children, false)?;
                 }
                 Value::Array(nested) => {
-                    self.pointer
-                        .extend_from_slice(format!("/{index}").as_bytes());
-                    self.array(nested)?;
+                    self.push_index(index);
+                    self.array(nested, scope, context)?;
                 }
-                // `iter_scalar_contexts` ignores list scalars.
-                _ => {}
+                Value::Null => {}
+                scalar => {
+                    let text = scalar_text(scalar).ok_or(())?;
+                    if let Some(members) = scope.filter(|_| !text.is_empty()) {
+                        self.push_index(index);
+                        self.scalar(text, members, context)?;
+                    }
+                }
             }
             self.pointer.truncate(depth);
         }
         Ok(())
+    }
+
+    fn push_index(&mut self, index: usize) {
+        self.pointer
+            .extend_from_slice(format!("/{index}").as_bytes());
     }
 
     fn scalar(

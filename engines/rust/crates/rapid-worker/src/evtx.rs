@@ -1,14 +1,16 @@
 //! EVTX file, chunk and record headers, with the recovery labels of each record.
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
+use rapidcore::evtx::read_block;
+use rapidcore::evtx_binxml::ChunkDecoder;
 use rapidcore::ArtifactRecordV1;
 
 use crate::binxml::{binxml_model_status, parse_binxml_object_model};
-use crate::bytes::{find_bytes, read_u16_le, read_u32_le, read_u64_le};
-use crate::inventory::evtx_candidate_paths;
+use crate::bytes::{find_bytes, read_u32_le, read_u64_le};
+use crate::inventory::{evtx_candidate_paths, warn_record_limit};
 use crate::message::render_evtx_message_preview;
 use crate::options::ParseOptions;
 
@@ -84,34 +86,12 @@ pub(crate) fn emit_evtx_records(options: ParseOptions) -> Result<(), String> {
             println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
             emitted += 1;
             if emitted >= options.max_records {
+                warn_record_limit(options.max_records);
                 return Ok(());
             }
         }
     }
     Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct EvtxHeader {
-    pub(crate) signature_valid: bool,
-    pub(crate) major_version: u16,
-    pub(crate) minor_version: u16,
-    pub(crate) next_record_identifier: u64,
-}
-
-pub(crate) fn read_evtx_header(path: &Path) -> Result<EvtxHeader, String> {
-    let mut file =
-        fs::File::open(path).map_err(|err| format!("failed to open {}: {err}", path.display()))?;
-    let mut header = [0u8; 4096];
-    let bytes_read = file
-        .read(&mut header)
-        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
-    Ok(EvtxHeader {
-        signature_valid: bytes_read >= 8 && &header[0..8] == b"ElfFile\0",
-        minor_version: read_u16_le(&header, 38),
-        major_version: read_u16_le(&header, 40),
-        next_record_identifier: read_u64_le(&header, 24),
-    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,21 +146,20 @@ fn parse_evtx_file_streaming(path: &Path, max_items: usize) -> Result<Vec<EvtxPa
     let mut items = Vec::new();
     let mut chunk_index = 0u64;
     let mut absolute_offset = FILE_HEADER_SIZE;
-    let mut buffer = vec![0u8; CHUNK_SIZE];
+    let mut chunk_blob = Vec::with_capacity(CHUNK_SIZE);
     loop {
-        let bytes_read = file
-            .read(&mut buffer)
+        read_block(&mut file, CHUNK_SIZE, &mut chunk_blob)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        let bytes_read = chunk_blob.len();
         if bytes_read == 0 {
             break;
         }
-        let chunk_blob = &buffer[..bytes_read];
-        if let Some(chunk) = parse_evtx_chunk_header_at(chunk_blob, absolute_offset, chunk_index) {
+        if let Some(chunk) = parse_evtx_chunk_header_at(&chunk_blob, absolute_offset, chunk_index) {
             items.push(EvtxParsedItem::Chunk(chunk.clone()));
             if items.len() >= max_items {
                 break;
             }
-            for record in parse_evtx_record_headers_in_chunk(chunk_blob, &chunk) {
+            for record in parse_evtx_record_headers_in_chunk(&chunk_blob, &chunk) {
                 items.push(EvtxParsedItem::Record(record));
                 if items.len() >= max_items {
                     break;
@@ -222,6 +201,50 @@ fn parse_evtx_chunk_header_at(
     })
 }
 
+/// Field model of one record from the chunk BinXML decoder (`rapidcore::evtx_binxml`): template
+/// bodies and names are referenced by chunk offset, so a record cannot be decoded on its own.
+fn decode_chunk_record(
+    decoder: &mut ChunkDecoder,
+    offset: usize,
+    declared_size: u32,
+) -> Option<serde_json::Value> {
+    let decoded = decoder
+        .decode_record(offset as i64, i64::from(declared_size), false)
+        .ok()?;
+    let mut fields = serde_json::Map::new();
+    for (name, value) in decoded.system_fields {
+        let key = match name {
+            "ProviderName" => "provider_name",
+            "EventID" => "event_id",
+            "Level" => "level",
+            "Channel" => "channel",
+            "Computer" => "computer",
+            "TimeCreated" => "system_time",
+            "ProcessID" => "process_id",
+            "ThreadID" => "thread_id",
+            "UserID" => "user_sid",
+            _ => continue,
+        };
+        fields.insert(key.to_string(), value.into());
+    }
+    let event_data: serde_json::Map<String, serde_json::Value> = decoded
+        .event_data_sequence
+        .into_iter()
+        .map(|item| (item.name, item.value.into()))
+        .collect();
+    if !event_data.is_empty() {
+        fields.insert("event_data".to_string(), event_data.into());
+    }
+    Some(serde_json::json!({
+        "status": "decoded",
+        "token_count": 0,
+        "extracted_fields": fields,
+        "tokens": [],
+        "nodes": [],
+        "warnings": []
+    }))
+}
+
 fn parse_evtx_record_headers_in_chunk(
     blob: &[u8],
     chunk: &EvtxChunkHeader,
@@ -231,6 +254,7 @@ fn parse_evtx_record_headers_in_chunk(
     const MAX_RECORD_SIZE: u32 = 16 * 1024 * 1024;
     let mut output = Vec::new();
     let mut offset = 0usize;
+    let mut decoder = ChunkDecoder::new(blob.to_vec());
     while offset + RECORD_HEADER_SIZE <= blob.len() {
         let Some(relative) = find_bytes(&blob[offset..], RECORD_MAGIC) else {
             break;
@@ -250,7 +274,8 @@ fn parse_evtx_record_headers_in_chunk(
         let payload = blob
             .get(offset + RECORD_HEADER_SIZE..end - 4)
             .unwrap_or_default();
-        let binxml_model = parse_binxml_object_model(payload);
+        let binxml_model = decode_chunk_record(&mut decoder, offset, declared_size)
+            .unwrap_or_else(|| parse_binxml_object_model(payload));
         let message_rendering = render_evtx_message_preview(&binxml_model);
         let absolute_record_offset = chunk.offset as usize + offset;
         let allocation_status = evtx_allocation_status(absolute_record_offset, chunk);
@@ -341,11 +366,12 @@ mod tests {
         let mut header = vec![0u8; 4096];
         header[0..8].copy_from_slice(b"ElfFile\0");
         header[24..32].copy_from_slice(&42u64.to_le_bytes());
-        header[38..40].copy_from_slice(&1u16.to_le_bytes());
-        header[40..42].copy_from_slice(&3u16.to_le_bytes());
+        header[36..38].copy_from_slice(&1u16.to_le_bytes());
+        header[38..40].copy_from_slice(&3u16.to_le_bytes());
+        header[40..42].copy_from_slice(&4096u16.to_le_bytes());
         fs::write(&path, header).unwrap();
 
-        let parsed = read_evtx_header(&path).unwrap();
+        let parsed = rapidcore::evtx::read_evtx_file_header(&path).unwrap();
 
         assert!(parsed.signature_valid);
         assert_eq!(parsed.major_version, 3);

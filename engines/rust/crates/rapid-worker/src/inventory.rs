@@ -6,7 +6,6 @@ use std::time::UNIX_EPOCH;
 
 use rapidcore::ArtifactRecordV1;
 
-use crate::evtx::read_evtx_header;
 use crate::options::ParseOptions;
 
 pub(crate) fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
@@ -24,7 +23,10 @@ pub(crate) fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
     while let Some(path) = stack.pop() {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(err) => {
+                warn_unreadable(&path, &err);
+                continue;
+            }
         };
         if metadata.is_dir() {
             push_children(&mut stack, &path);
@@ -49,31 +51,46 @@ pub(crate) fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
         );
         println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
         if emitted >= options.max_records {
+            warn_record_limit(options.max_records);
             break;
         }
     }
     Ok(())
 }
 
-/// Pushes a directory's entries so that they pop in path order; an unreadable directory adds none.
+/// Pushes a directory's entries so that they pop in path order; one that cannot be listed is named on
+/// stderr (kept in the run result) and adds none.
 fn push_children(stack: &mut Vec<PathBuf>, directory: &Path) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(err) => {
+            warn_unreadable(directory, &err);
+            return;
+        }
     };
     let first = stack.len();
     stack.extend(entries.flatten().map(|entry| entry.path()));
     stack[first..].sort_by(|left, right| right.cmp(left));
 }
 
+fn warn_unreadable(path: &Path, err: &std::io::Error) {
+    eprintln!("unreadable, not listed: {}: {err}", path.display());
+}
+
+pub(crate) fn warn_record_limit(max_records: usize) {
+    eprintln!("record limit reached (--max-records {max_records}): later records may be missing");
+}
+
 pub(crate) fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
     let candidates = evtx_candidate_paths(&options)?;
+    let limit_reached = candidates.len() >= options.max_records;
     for path in candidates.into_iter().take(options.max_records) {
         let metadata = fs::symlink_metadata(&path)
             .map_err(|err| format!("failed to read metadata for {}: {err}", path.display()))?;
         if !metadata.is_file() {
             continue;
         }
-        let header = read_evtx_header(&path)?;
+        let header = rapidcore::evtx::read_evtx_file_header(&path)?;
         let record = ArtifactRecordV1::evtx_inventory(
             options.case_id.clone(),
             options.source_id.clone(),
@@ -86,6 +103,9 @@ pub(crate) fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
             header.next_record_identifier,
         );
         println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
+    }
+    if limit_reached {
+        warn_record_limit(options.max_records);
     }
     Ok(())
 }
@@ -117,7 +137,10 @@ fn collect_evtx_paths(root: PathBuf, max_records: usize) -> Vec<PathBuf> {
         }
         let metadata = match fs::symlink_metadata(&path) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(err) => {
+                warn_unreadable(&path, &err);
+                continue;
+            }
         };
         if metadata.is_dir() {
             push_children(&mut stack, &path);
