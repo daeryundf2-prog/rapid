@@ -137,7 +137,8 @@ class ReviewConflictCoreTests(unittest.TestCase):
     def test_batch_is_all_or_nothing_and_lists_every_conflict(self) -> None:
         one = self._mark("1", status="relevant", reviewer="kim")
         two = self._mark("2", status="relevant", reviewer="kim")
-        self._mark("2", status="needs-review", reviewer="lee")
+        with mock.patch("rapidtriage.core.case_db.database.review_marks.now_iso", return_value="2026-11-28T00:00:00+00:00"):
+            self._mark("2", status="needs-review", reviewer="lee")  # another time than two, also within one clock tick
         before = _history_count(self.path)
         targets = [
             {"target_type": "file_record", "target_id": "1", "expected_updated_at": one["updated_at"]},
