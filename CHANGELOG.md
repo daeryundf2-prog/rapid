@@ -858,6 +858,9 @@
 - A common regular expression (`\w+@\w+`) on a long unbroken run of characters held `/search` far past its time
   limit. The limit holds now; rows it could not check to the end are counted (`scanned.*.unchecked_rows`)
   and the result is marked as cut by time. The proximity search of long documents is faster.
+- Search index: 대소문자 구분 with 단어 단위 also returned rows that hold the word only in another case, and
+  `near:` ignored the option. An end time with milliseconds could miss the row of exactly that time. A hash
+  list that runs out of time answers 503 with the reason instead of an internal error.
 - `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
   It stops there now and records the reason.
 - `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.
