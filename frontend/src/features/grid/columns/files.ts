@@ -92,6 +92,7 @@ function fsTime(id: string, header: string, key: string): ColumnSpec {
       if (!value) return "";
       return formatGridTime(value, currentTimezone(), rowTimeZone(r));
     },
+    sourceZone: rowTimeZone,
     filterKind: "time",
     zoneInHeader: true,
   });
