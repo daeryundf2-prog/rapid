@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts.media import pixels
+from rapidtriage.artifacts.media.bmff import parse_mvhd_payload
 from rapidtriage.artifacts.media.records import (
     build_image_record,
     build_media_av_record,
@@ -44,6 +45,17 @@ class RecordingAndPictureValueTests(unittest.TestCase):
                 mvhd = details["container_profile"]["mvhd_profile"]  # type: ignore[index]
                 self.assertEqual((mvhd["creation_time_raw"], mvhd["time_basis"].startswith("unix-1970")), (seconds, assumed))
                 self.assertEqual(str(UNIX_S) in str(details["timestamp_note"]), assumed)
+
+    def test_the_epoch_of_a_movie_without_a_creation_time_is_that_of_its_modification(self) -> None:
+        unix, mp4 = "unix-1970-epoch-assumed-from-value", "mp4-1904-epoch-utc-by-spec"
+        for creation, modification, expected in (
+            (0, UNIX_S, (unix, None)), (0, MP4_S, (mp4, None)), (0, 0, (mp4, None)),
+            (UNIX_S, 0, (unix, None)), (MP4_S, UNIX_S, (mp4, unix)), (UNIX_S, MP4_S, (unix, mp4)),
+        ):  # fmt: skip
+            with self.subTest(creation=creation, modification=modification):
+                payload = struct.pack(">B3x4I", 0, creation, modification, 1000, 5000) + bytes(80)
+                profile = parse_mvhd_payload(payload, box_offset=0, box_size=len(payload) + 8)
+                self.assertEqual((profile["time_basis"], profile.get("modification_time_basis")), expected)
 
     def test_wav_duration_is_the_sound_that_is_there(self) -> None:
         path = self.root / "a.wav"
