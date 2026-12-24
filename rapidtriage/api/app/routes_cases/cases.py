@@ -12,7 +12,7 @@ from ....core import telemetry
 from ....core.case_db.base import CaseDatabaseError
 from ....core.jobs import RunJobStore
 from ..case_access import request_case_access
-from ..case_workspace import CaseWorkspace, checked_local_path
+from ..case_workspace import CaseWorkspace, checked_output_path
 from ..models import CaseCreateRequest, CaseNoteCreateRequest, CasePatchRequest
 from .lookup import _actor, _case_error, _integrity_conflict, case_detail, case_or_404
 
@@ -22,7 +22,7 @@ def create_case_record(store: RunJobStore, workspace: CaseWorkspace, request: Ca
     case_number = request.case_number.strip()
     if not case_number:
         raise HTTPException(status_code=422, detail="사건 번호가 비어 있습니다")
-    case_root = checked_local_path(request.case_root, label="케이스 폴더") if request.case_root.strip() else ""
+    case_root = checked_output_path(request.case_root, label="케이스 폴더") if request.case_root.strip() else ""
     fields = request.model_dump()
     fields["case_number"] = case_number
     try:

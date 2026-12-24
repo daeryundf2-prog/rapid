@@ -1,5 +1,6 @@
 """Ordinary synthetic requests conform to a server-administered permissions matrix."""
 import json
+from concurrent.futures import wait
 
 import pytest
 from fastapi.testclient import TestClient
@@ -128,6 +129,111 @@ def test_removed_grant_and_unreadable_policy_denies_new_delivery(fixture):
     assert exporter.get(downloads[OWN]).status_code == 403
     grants.unlink()
     assert exporter.get(downloads[OWN]).status_code == 403
+
+
+def test_the_text_report_needs_the_export_grant(fixture):
+    runs, _, _, _, app, _ = fixture
+    job = app.state.case_workspace._store.get(runs[OWN])
+    report = job.output_dir() / "report.txt"
+    report.write_text("synthetic report", encoding="utf-8")
+    job.summary = {**job.summary, "outputs": {**job.summary["outputs"], "report": str(report)}}
+    url = f"/api/runs/{runs[OWN]}/report"
+    assert client_for(app, "reader").get(url).status_code == 403
+    answer = client_for(app, "exporter").get(url)
+    assert (answer.status_code, answer.text) == (200, "synthetic report")
+
+
+def _listed_for_reader(app, run_id):
+    reader = client_for(app, "reader")
+    listed = {row["run_id"] for row in reader.get(f"/api/cases/{OWN}/runs").json()["runs"]}
+    return run_id in listed and reader.get(f"/api/runs/{run_id}/summary").status_code == 200
+
+
+def test_a_run_in_the_default_folder_linked_to_a_case_stays_visible(fixture):
+    _, raw, _, local, app, _ = fixture
+    started = local.post("/api/runs", json={"root": str(raw[OWN].parent), "mode": "fraud", "wait": True})
+    assert started.status_code == 202 and started.json()["status"] == "completed", started.text
+    run_id = started.json()["run_id"]
+    citation = app.state.case_workspace.intake.list_evidence(OWN)[0]["citation_id"]
+    linked = local.post(f"/api/cases/{OWN}/runs/link", json={"run_id": run_id, "evidence_citation_id": citation})
+    assert linked.status_code == 201, linked.text
+    assert linked.json()["snapshot"]["snapshot"]["request"]["output_dir"]
+    assert _listed_for_reader(app, run_id)
+
+
+def _retry_case_run(app, local, request, *, body=None, forced_link=None):
+    """Retry an interrupted run linked to ``OWN``; the new run id and the evidence item, once the retry ended."""
+    store, intake = app.state.case_workspace._store, app.state.case_workspace.intake
+    job = RunJob(run_id="interrupted", request=request, status="interrupted")
+    store._jobs[job.run_id] = job
+    evidence = intake.list_evidence(OWN)[0]
+    snapshot = build_processing_snapshot(run_request=request, case=intake.get_case(OWN), evidence=evidence, origin="case-run")
+    if forced_link is not None:
+        snapshot["forced_link"] = forced_link
+    intake.save_snapshot(run_id=job.run_id, case_id=OWN, evidence_citation_id=evidence["citation_id"],
+                         snapshot=snapshot, actor="fixture-admin")
+    retry = local.post(f"/api/runs/{job.run_id}/retry", json=body or {})
+    assert retry.status_code == 202, retry.text
+    run_id = retry.json()["run_id"]
+    wait([store.completion_future(run_id)], timeout=120)
+    return run_id, evidence
+
+
+def _retry_audit(app, run_id):
+    with app.state.case_workspace.intake.connect() as connection:
+        row = connection.execute(
+            "SELECT params_json FROM audit_event WHERE action = 'run.created' AND target_id = ?", (run_id,)).fetchone()
+    return json.loads(row[0])
+
+
+def test_a_retry_of_a_case_run_is_a_run_of_the_same_case(fixture):
+    _, raw, _, local, app, _ = fixture
+    run_id, evidence = _retry_case_run(app, local, RunRequest(root=str(raw[OWN].parent), mode="fraud"))
+    snapshot = app.state.case_workspace.intake.get_snapshot(run_id)
+    assert (snapshot["case_id"], snapshot["evidence_citation_id"]) == (OWN, evidence["citation_id"])
+    assert "forced_link" not in snapshot["snapshot"] and "forced" not in _retry_audit(app, run_id)
+    assert app.state.case_workspace._store.get(run_id).status == "completed" and _listed_for_reader(app, run_id)
+
+
+def test_a_retry_of_a_force_linked_run_stays_force_linked(fixture):
+    _, raw, _, local, app, _ = fixture
+    forced = {"reason": "synthetic copy of the evidence", "run_root": str(raw[OWN].parent), "evidence_path": "elsewhere"}
+    run_id, _ = _retry_case_run(app, local, RunRequest(root=str(raw[OWN].parent), mode="fraud"), forced_link=forced)
+    assert app.state.case_workspace.intake.get_snapshot(run_id)["snapshot"]["forced_link"] == forced
+    audit = _retry_audit(app, run_id)
+    assert (audit["forced"], audit["force_reason"], audit["run_root"], audit["evidence_path"]) == (
+        True, forced["reason"], forced["run_root"], "elsewhere")
+
+
+def test_a_resumed_case_run_keeps_the_snapshot_file_of_the_run_it_resumes(fixture, tmp_path):
+    _, raw, _, local, app, _ = fixture
+    output = tmp_path / "resumed-output"
+    output.mkdir()
+    original = output / "processing-snapshot.json"
+    original.write_text('{"synthetic": "snapshot of the resumed run"}', encoding="utf-8")
+    request = RunRequest(root=str(raw[OWN].parent), mode="fraud", output_dir=str(output))
+    run_id, _ = _retry_case_run(app, local, request, body={"resume": True})
+    assert original.read_text(encoding="utf-8") == '{"synthetic": "snapshot of the resumed run"}'
+    recorded = app.state.case_workspace.intake.get_snapshot(run_id)["snapshot"]["file"]
+    assert recorded == str(app.state.case_workspace.linked_snapshot_dir(run_id) / "processing-snapshot.json")
+    assert _retry_audit(app, run_id)["snapshot_file"] == recorded
+
+
+def test_a_run_folder_outside_the_output_roots_is_named_only_to_a_granted_caller(fixture, tmp_path, monkeypatch):
+    runs, raw, _, _, app, _ = fixture
+    (tmp_path / "outputs").mkdir()
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS", str(tmp_path / "outputs"))
+    exporter = client_for(app, "exporter")
+    other = f"/api/runs/{runs[OTHER]}"
+    denied = [
+        exporter.post(f"{other}/extract", json={"rows": [{"path": str(raw[OTHER])}]}),
+        exporter.get(f"{other}/case-report/file"),
+        exporter.get("/api/runs/synthetic-unregistered/summary"),
+    ]
+    assert [reply.status_code for reply in denied] == [403] * 3
+    assert all(reply.json() == denied[-1].json() for reply in denied)
+    own = exporter.post(f"/api/runs/{runs[OWN]}/extract", json={"rows": [{"path": str(raw[OWN])}]})
+    assert own.status_code == 403 and "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS" in own.json()["detail"]
 
 
 def test_remote_per_user_server_requires_case_policy_before_start(tmp_path, monkeypatch):

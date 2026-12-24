@@ -428,6 +428,14 @@
 
 ### Changed
 
+- API access fixes. `GET /api/runs/{id}/report` (the text report) needs the `export` grant with case grants and
+  leaves a download record, like the other report files. `source-hex-range` download records name the `offset` and
+  `length`, so each range read is its own record. A retry ("이어서 실행"/"처음부터 다시") of a case run is linked to the
+  same case and evidence, and a run linked to a case after it ran in its default folder records that folder; both
+  stayed out of the case before and were refused under case grants. Term counts, hash lookups, row selection and
+  mark previews work for a run whose output folder may not be written. With case grants, a caller without a grant on
+  a run gets the same refusal as for any run, never that run's output folder. A case folder (`case_root`) must be
+  an allowed output folder (422 at case creation, not later at every case run).
 - A list or search condition that is sent without a usable value (`extension=`, `weekday=,`, `source=,`) is a 422, and so are
   unknown run ids of `GET /api/ioc/cross-device`. They were dropped before, and every row was shown as if it had matched.
   Unknown search sources, review statuses and verification statuses are refused; they gave 0 hits. `docs` is accepted

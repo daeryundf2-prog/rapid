@@ -192,6 +192,23 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertIn("허용 범위", outside.json()["detail"])
         self.assertEqual(inside.status_code, 201, inside.text)
 
+    def test_output_roots_confine_the_case_folder(self) -> None:
+        roots = {"RAPIDTRIAGE_ANALYSIS_ROOTS": str(self.evidence_dir), "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS": str(self.temp)}
+        with patch.dict(os.environ, roots):
+            replies = {
+                name: self.client.post("/api/cases", json={"case_number": name, "case_root": str(folder)})
+                for name, folder in (
+                    ("outside", self.temp.parent / "rapid-case-outside"),
+                    ("evidence", self.evidence_dir / "case"),
+                    ("inside", self.temp / "cases"),
+                )
+            }
+        self.assertEqual(replies["outside"].status_code, 422, replies["outside"].text)
+        self.assertIn("케이스 폴더 경로가 허용 범위", replies["outside"].json()["detail"])
+        self.assertEqual(replies["evidence"].status_code, 422, replies["evidence"].text)
+        self.assertIn("증거 루트", replies["evidence"].json()["detail"])
+        self.assertEqual(replies["inside"].status_code, 201, replies["inside"].text)
+
     def test_evidence_hash_verification_matches_and_mismatches(self) -> None:
         case = self.create_case()
         url = f"/api/cases/{case['case_id']}/evidence"
