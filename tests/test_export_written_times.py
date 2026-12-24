@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import tempfile
 import unittest
+from email import message_from_bytes
 from pathlib import Path
 
 from rapidtriage.artifacts.cloud.activity import (
@@ -17,8 +18,10 @@ from rapidtriage.artifacts.cloud.activity import (
     normalize_cloud_audit,
 )
 from rapidtriage.artifacts.cloud.values import cloud_time_fields
+from rapidtriage.artifacts.email.message_parts import email_date_to_utc
 from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
 from rapidtriage.artifacts.mobile.times import ExportTimes
+from rapidtriage.core.mail_decoding import MAIL_POLICY, parse_mail_date
 from rapidtriage.core.timeline import TimelineStats
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 
@@ -27,12 +30,12 @@ MORNING, EVENING = "2024-01-15T10:30:00", "2024-01-15T22:30:00"
 
 # WHY: format of each cell -> (timestamp, status); an empty status is a UTC instant.
 NOTATIONS: dict[str, tuple[str, str]] = {
-    # epoch
+    # WHY: timestamp format: epoch
     "1705282200": (INSTANT, ""),
     "1705282200.5": ("2024-01-15T01:30:00.500000+00:00", ""),
     "1705282200123": ("2024-01-15T01:30:00.123000+00:00", ""),
     "1705282200123456": ("2024-01-15T01:30:00.123456+00:00", ""),
-    # written offset
+    # WHY: timestamp format: written offset
     "2024-01-15T01:30:00Z": ("2024-01-15T01:30:00+00:00", ""),
     "2024-01-15 01:30:00 UTC": (INSTANT, ""),
     "2024-01-15 10:30:00 +0900": (INSTANT, ""),
@@ -52,7 +55,7 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "Jan 15, 2024, 10:30:00\u202fAM KST": (INSTANT, ""),
     "Jan 14, 2024 8:30:00 PM EST": (INSTANT, ""),
     "2024. 1. 15. 오전 10:30:00 KST": (INSTANT, ""),
-    # twelve-hour clock without a zone
+    # WHY: timestamp format: twelve-hour clock without a zone
     "Jan 15, 2024 10:30:00 AM": (MORNING, "zone-unrecorded"),
     "Jan 15, 2024 10:30:00 PM": (EVENING, "zone-unrecorded"),
     "Mon, 15 Jan 2024 10:30:00 PM": (EVENING, "zone-unrecorded"),
@@ -62,7 +65,7 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "2024-01-15 10:30:00 PM": (EVENING, "zone-unrecorded"),
     "2024. 1. 15. 오후 10:30": (EVENING, "zone-unrecorded"),
     "2024년 1월 15일 월요일 오후 10:30": (EVENING, "zone-unrecorded"),
-    # other wall clocks
+    # WHY: timestamp format: other wall clocks
     "2024-01-15T10:30:00": (MORNING, "zone-unrecorded"),
     "2024/01/15 10:30": (MORNING, "zone-unrecorded"),
     "15.01.2024 10:30:00": (MORNING, "zone-unrecorded"),
@@ -70,14 +73,14 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "15 January 2024 10:30": (MORNING, "zone-unrecorded"),
     "20240115103000": (MORNING, "zone-unrecorded"),
     "202401151030": (MORNING, "zone-unrecorded"),
-    # a zone name with several meanings
+    # WHY: timestamp format: a zone name with several meanings
     "2024-01-15 10:30:00 CST": (MORNING, "zone-name-unresolved"),
     "15 Jan 2024 10:30:00 IST": (MORNING, "zone-name-unresolved"),
-    # a day
+    # WHY: timestamp format: a day
     "2024-01-15": ("2024-01-15", "date-only"),
     "15 Jan 2024": ("2024-01-15", "date-only"),
     "1/15/2024": ("2024-01-15", "date-only"),
-    # no certain time
+    # WHY: timestamp format: no certain time
     "3/5/2024 10:30:00 PM": ("", "day-month-order-unrecorded"),
     "03.05.2024": ("", "day-month-order-unrecorded"),
     "726849000": ("", "epoch-unrecorded"),
@@ -125,6 +128,16 @@ class NotationTests(unittest.TestCase):
             self.assertEqual(sum(stats.unparseable.values()), 1)
 
 
+class MailDateTests(unittest.TestCase):
+    def test_a_twelve_hour_clock_is_no_rfc_5322_time(self) -> None:
+        """RFC 5322 3.3 has hours 00 to 23 and no meridiem; read as a zone name, PM would leave 10:30 in the morning."""
+        for text in ("Mon, 15 Jan 2024 10:30:00 PM", "Mon, 15 Jan 2024 10:30 pm +0900"):
+            self.assertIsNone(parse_mail_date(text))
+            message = message_from_bytes(f"Date: {text}\r\nSubject: s\r\n\r\nx".encode(), policy=MAIL_POLICY)
+            self.assertEqual((str(message["Date"]), email_date_to_utc(str(message["Date"]))), (text, ""))
+        self.assertEqual(parse_mail_date("Mon, 15 Jan 2024 22:30:00 +0900"), dt.datetime(2024, 1, 15, 13, 30, tzinfo=dt.timezone.utc))
+
+
 class ExportRowTests(unittest.TestCase):
     def rows(self, name: str, kind: str, table: list[list[str]]) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as folder:
@@ -146,6 +159,10 @@ class ExportRowTests(unittest.TestCase):
     def test_a_date_column_with_the_whole_time_is_not_lost_to_its_clock(self) -> None:
         (call,) = self.rows("Calls.csv", "mobile-call", [["Number", "Call Type", "Date", "Time"], ["010", "Incoming", "2024-01-15T01:30:00Z", "10:30:00"]])
         self.assertEqual(call["timestamp"], INSTANT)
+
+    def test_an_open_day_beside_a_clock_keeps_both_as_written(self) -> None:
+        (call,) = self.rows("Calls.csv", "mobile-call", [["Number", "Call Type", "Date", "Time"], ["010", "Incoming", "3/5/2024", "10:30 PM"]])
+        self.assertEqual((call["timestamp"], call["timestamp_raw"], call["timestamp_status"]), ("", "3/5/2024 10:30 PM", "day-month-order-unrecorded"))
 
     def test_a_message_text_says_nothing_about_day_and_month(self) -> None:
         def messages(*rows: list[str]) -> list[tuple[object, object]]:

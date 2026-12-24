@@ -83,13 +83,15 @@ class ExportTimes:
 
     def _joined(self, row: Mapping[str, object]) -> dict[str, str] | None:
         """The time of an export that writes date and clock in two columns."""
+        unread = None
         for date_key, clock_key in SPLIT_KEYS:
             date, clock = (optional_text(row.get(key)).strip() for key in (date_key, clock_key))
             if is_clock_only(clock) and is_day_only(date):
                 fields = self.cell(f"{date} {clock}")
                 if fields["timestamp"]:
                     return fields
-        return None
+                unread = unread or fields
+        return unread
 
     def row(self, row: Mapping[str, object], extra_keys: tuple[str, ...] = ()) -> dict[str, str]:
         """The time of a row. An instant wins over a wall clock, and a time over a day: columns such as ``Date`` and ``Time``
@@ -98,10 +100,12 @@ class ExportTimes:
         if _is_instant(exact):
             return exact
         joined = self._joined(row)
-        if joined and (_is_instant(joined) or not _has_clock(exact)):
+        if joined and (_is_instant(joined) or (joined["timestamp"] and not _has_clock(exact))):
             return joined
         if _has_clock(exact):
             return exact
+        if joined and not exact["timestamp"]:
+            return joined
         keys = (*EXACT_KEYS, *TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys)
         cells = [value for key in keys if (value := first_value(row, (key,))) != ""]
         # WHY: format: a clock alone is half of a timestamp; the date column beside it may hold the whole one.
