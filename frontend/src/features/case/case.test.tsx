@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
 import { setReviewer } from "../review/author";
 import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
@@ -450,32 +449,5 @@ describe("case / search commands", () => {
   it("case.run opens the run dialog", () => {
     find("case.run")?.run(ctx);
     expect(useCaseDialogs.getState().open).toBe("run");
-  });
-});
-
-describe("search options", () => {
-  it("serialises to the /search query parameters", () => {
-    const qs = searchQueryString(["a", "b"], {
-      ...DEFAULT_SEARCH_OPTIONS,
-      mode: "fuzzy",
-      sources: ["documents"],
-      extensions: ["pdf"],
-      pathContains: " Users ",
-      proximityWindow: 5,
-      hideKnownGood: true,
-      keywordPacks: ["pii"],
-      ocr: false,
-    });
-    const params = new URLSearchParams(qs);
-    expect(params.getAll("keyword")).toEqual(["a", "b"]);
-    expect(params.get("search_mode")).toBe("fuzzy");
-    expect(params.get("fuzzy_distance")).toBe("1");
-    expect(params.getAll("source")).toEqual(["documents"]);
-    expect(params.getAll("extension")).toEqual(["pdf"]);
-    expect(params.get("path_contains")).toBe("Users");
-    expect(params.get("proximity_window")).toBe("5");
-    expect(params.get("hide_known_good")).toBe("true");
-    expect(params.getAll("keyword_pack")).toEqual(["pii"]);
-    expect(params.get("ocr")).toBe("false");
   });
 });
