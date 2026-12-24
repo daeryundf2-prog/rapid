@@ -25,6 +25,10 @@ DOWNLOAD_LOG_NAME = "evidence-downloads.jsonl"
 # WHY: a player asks for one film in many byte ranges, so one person's repeats of a file within this time are one record.
 REPEAT_SECONDS = 60.0
 REPEATS_KEPT = 1024
+# WHY: these query values choose one file inside the evidence file that ``path`` names.
+_PART_DEFAULTS = {
+    "/api/runs/{run_id}/source-email-attachment": {"message_index": "1", "attachment_index": "1", "include_content": "false"},
+}
 # WHY: the app log is bounded in bytes; one refused-token line in this time cannot push older lines out of it.
 REFUSED_LOG_SECONDS = 60.0
 
@@ -45,13 +49,14 @@ class DownloadLog:
     def record(self, request: Request, status_code: int, actor: str) -> None:
         """Append one record; a log that cannot be written is reported in the app log and never stops the answer."""
         assert self._path is not None
-        params = request.path_params
+        params, route = request.path_params, request.scope["route"].path_format
         taken = {
             "actor": actor,
             "run_id": params.get("run_id"),
-            "route": request.scope["route"].path_format,
+            "route": route,
             "file": request.query_params.get("path") or params.get("output_name") or params.get("name")
             or params.get("format_name"),
+            **{name: request.query_params.get(name, default) for name, default in _PART_DEFAULTS.get(route, {}).items()},
         }
         key = tuple(taken.values())
         with self._lock:

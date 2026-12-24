@@ -7,6 +7,7 @@ import os
 import stat
 import tempfile
 import unittest
+from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
 
@@ -75,6 +76,24 @@ class DownloadLogTests(unittest.TestCase):
         self.assertTrue(all(row["at"] for row in records))
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+
+    def test_each_attachment_of_a_mail_is_its_own_record(self) -> None:
+        message = EmailMessage()
+        message["Subject"] = "synthetic"
+        message.set_content("body")
+        for name in ("one.txt", "two.txt"):
+            message.add_attachment(name.encode(), maintype="application", subtype="octet-stream", filename=name)
+        mail = self.source.with_name("mail.eml")
+        mail.write_bytes(message.as_bytes())
+        client = self.client(KIM, tokens_file=self.tokens)
+        url = f"/api/runs/{self.run_id}/source-email-attachment"
+        for part in ({}, {"include_content": "true"}, {"attachment_index": 2, "include_content": "true"}):
+            for _ in range(2):
+                self.assertEqual(client.get(url, params={"path": str(mail), **part}).status_code, 200)
+        self.assertEqual(
+            [(row["file"], row["message_index"], row["attachment_index"], row["include_content"]) for row in self.records()],
+            [(str(mail), "1", "1", "false"), (str(mail), "1", "1", "true"), (str(mail), "1", "2", "true")],
+        )
 
     def test_a_log_that_cannot_be_written_is_reported_and_the_file_still_arrives(self) -> None:
         client = self.client(KIM, tokens_file=self.tokens)
