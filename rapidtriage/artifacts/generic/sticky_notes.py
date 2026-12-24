@@ -9,8 +9,9 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
+from .._shared import file_hashes, filetime_to_iso, normalize_key, read_prefix, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
+from .compound_file import CompoundFile, CompoundFileError
 from .constants import (
     EMAIL_RE,
     PARSER_VERSION,
@@ -35,9 +36,59 @@ from .values import (
 
 def collect_sticky_notes(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.name.lower() != "plum.sqlite":
-            continue
-        yield from collect_sticky_notes_sqlite(path)
+        name = path.name.lower()
+        if name == "plum.sqlite":
+            yield from collect_sticky_notes_sqlite(path)
+        elif name == "stickynotes.snt":
+            yield from collect_sticky_notes_compound(path)
+
+
+def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
+    """Notes of ``StickyNotes.snt``, the store Windows 7 to 10 1511 used: one storage per note, its text in stream ``3``."""
+    base: dict[str, object] = {
+        "parser": "sticky-notes-snt",
+        "parser_version": PARSER_VERSION,
+        "source_path": str(path.resolve()),
+        "source_format": "compound-file",
+        "source_hashes": file_hashes(path),
+        "validation_required": True,
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": sticky_notes_blockers(),
+    }
+    try:
+        compound = CompoundFile(path.read_bytes())
+    except (OSError, CompoundFileError) as exc:
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="sticky-note-db-unreadable",
+            path=str(path.resolve()),
+            supported=False,
+            details={**base, "coverage_status": "compound-file-open-failed", "error": str(exc)[:300]},
+        )
+        return
+    storages = [(name, compound.entries[index]) for name, index in compound.paths.items() if compound.entries[index]["type"] == 1]
+    for index, (name, storage) in enumerate(storages):
+        raw = compound.read_stream(f"{name}/3")
+        text = (raw or b"").decode("utf-16le", errors="replace").rstrip("\x00").strip()
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="sticky-note",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **base,
+                "source_index": index,
+                "note_id": name,
+                "created_at": filetime_to_iso(int(storage["created"])),
+                "updated_at": filetime_to_iso(int(storage["modified"])),
+                "is_deleted": False,
+                "text_preview": redact_note_preview(text),
+                "text_sha256": sha256_text(text),
+                "text_length": len(text),
+                "coverage_status": "snt-note-text-missing" if raw is None else "snt-note-storage-decoded",
+                "risk_flags": sticky_note_risk_flags(text, False, account_hint=""),
+            },
+        )
 
 
 def _sticky_note_record(

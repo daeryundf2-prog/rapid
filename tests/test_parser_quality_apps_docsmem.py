@@ -514,6 +514,22 @@ class GenericSqliteSnapshotTests(unittest.TestCase):
         self.assertTrue(targets)
         self.assertFalse([target for target in targets if str(db.parent.as_posix()) in target.replace("\\", "/")])
 
+    def test_sticky_notes_of_windows_7_are_read_from_their_compound_file(self) -> None:
+        """``StickyNotes.snt`` holds one storage per note; stream 3 is the text, the storage has the times."""
+        blob = bytearray(build_cfb({"ccbb72fb-d253-11e4-b": b"", "0": b"{\\rtf1 note}", "3": "내일 봅시다\r\n\r\n\0".encode("utf-16le")}))
+        storage = 2 * 512 + 128  # the directory starts at sector 1; entry 1 becomes a storage around the two streams
+        blob[storage + 0x42] = 1
+        struct.pack_into("<II", blob, storage + 0x48, 0xFFFFFFFF, 2)
+        struct.pack_into("<QQ", blob, storage + 0x64, 130_716_955_010_000_000, 130_716_955_190_000_000)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            note = Path(tmp_dir) / "Users" / "kim" / "AppData" / "Roaming" / "Microsoft" / "Sticky Notes" / "StickyNotes.snt"
+            note.parent.mkdir(parents=True)
+            note.write_bytes(blob)
+            rows = list(collect_sticky_notes(Path(tmp_dir)))
+        self.assertEqual([(row.artifact_type, row.details["text_preview"]) for row in rows], [("sticky-note", "내일 봅시다")])
+        self.assertEqual(rows[0].details["created_at"], "2015-03-24T18:31:41+00:00")
+        self.assertEqual(rows[0].details["updated_at"], "2015-03-24T18:31:59+00:00")
+
 
 # ---------------------------------------------------------------- KakaoTalk registry traces
 
