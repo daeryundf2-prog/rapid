@@ -99,9 +99,7 @@ def write_review_marks(
     conflicts = review_conflicts(connection, normalized_case_id, targets)
     if conflicts:
         raise ReviewConflictError(conflicts)
-    # Z writes undo only the mark's current version (re-review P3-D1) and put back exactly the
-    # state before it (audit 2026-11-29 #2): else 422, nothing written. ``restores`` holds the
-    # exact prior values each undo target stores.
+    # WHY: a Z write must name exactly the verdict it puts back on the evidence row; else 422 and nothing is written.
     restores = check_undo_versions(
         connection,
         normalized_case_id,

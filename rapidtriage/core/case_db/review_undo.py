@@ -14,18 +14,20 @@ history version of the verdict it undoes -- and its ``review_mark_history`` row 
   (``NULL`` / ``""`` when the row had no verdict before). When that version was itself an
   undo, its own restored verdict is named, so the original author stays visible.
 
-Only the mark's current version can be undone (re-review P3-D1): ``undo_of_version`` must be
-the newest history version of the mark at the write, else :class:`ReviewUndoVersionError`
-(422) and nothing is written -- the append-only history never records an undo of a version
-that does not exist or was already superseded.
+A version can be undone while it is still in effect (blind re-review 2026-12-24): no later write
+undid it, and no later write still in effect changed a review field it changed. An undo and the
+version it undid cancel each other out, so verdict, verdict, Z, Z works, and a later note stays.
+Anything else is :class:`ReviewUndoVersionError` (422) and nothing is written -- the append-only
+history never records an undo of a version that does not exist or was superseded.
 
-The write puts back exactly the state before ``undo_of_version`` (audit 2026-11-29 #2): the
-status, report flag, verification, tags and note that version changed are stored with their
-values from its ``previous_json`` (derived when the request omits them; an undo target's omitted
-tags are never cleared, whatever ``keep_tags`` says); a requested value that differs
-(``excluded`` for a stored ``not-relevant`` is the console's reading of the same verdict; tags
-compare as a set), or a target named twice, is refused with the same 422 before any target of
-the batch is written -- the restored verdict the history names is the one the write stores.
+The write puts back the state before ``undo_of_version`` (audit 2026-11-29 #2): the status,
+report flag, verification, tags and note that version changed are stored with their values from
+its ``previous_json`` (derived when the request omits them; an undo target's omitted tags are
+never cleared, whatever ``keep_tags`` says), and the other fields keep their current values. A
+requested value that differs (``excluded`` for a stored ``not-relevant`` is the console's reading
+of the same verdict; tags compare as a set), or a target named twice, is refused with the same
+422 before any target of the batch is written -- the restored verdict the history names is the
+one the write stores.
 
 Schema extension (idempotent): the columns are added to existing DBs; older rows keep the
 defaults (no backfill: an undo was not recorded before). A read-only DB not migrated yet
@@ -66,7 +68,7 @@ _DEFAULTS = {
 
 
 class ReviewUndoVersionError(CaseDatabaseError):
-    """``undo_of_version`` is not the mark's current version; nothing was written (422)."""
+    """``undo_of_version`` is no longer in effect on the mark; nothing was written (422)."""
 
 
 def _history_columns(connection: sqlite3.Connection) -> set[str]:
@@ -157,21 +159,51 @@ def _asked_value(requested: Mapping[str, object], field: str, before: object) ->
     return bool(value) if field == "include_in_report" else str(value)
 
 
-def _undone_state(
+def _later_writes(
     connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str, version: int
-) -> tuple[dict[str, object], dict[str, object]]:
-    """The review fields just before ``version`` (its ``previous_json``) and as it stored them."""
-    row = connection.execute(
-        "SELECT previous_json, current_json FROM review_mark_history "
-        "WHERE case_id = ? AND target_type = ? AND target_id = ? AND version = ? LIMIT 1",
+) -> list[tuple[int, int | None, dict[str, object], dict[str, object]]]:
+    """``(version, version it undid, review fields before, after)`` of ``version`` and every later write, oldest first."""
+    columns = _history_columns(connection)
+    undone_sql = "CASE WHEN kind = 'undo' THEN undone_version END" if {"kind", "undone_version"} <= columns else "NULL"
+    rows = connection.execute(
+        f"SELECT version, {undone_sql}, previous_json, current_json FROM review_mark_history "
+        "WHERE case_id = ? AND target_type = ? AND target_id = ? AND version >= ? ORDER BY version",
         (case_id, target_type, target_id, version),
-    ).fetchone()
-    try:
-        before = json.loads(str(row[0] or "{}")) if row is not None else {}
-        after = json.loads(str(row[1] or "{}")) if row is not None else {}
-    except json.JSONDecodeError:
-        before, after = {}, {}
-    return _review_fields(before), _review_fields(after)
+    ).fetchall()
+    writes = []
+    for number, undone, previous, current in rows:
+        try:
+            before, after = json.loads(previous or "{}"), json.loads(current or "{}")
+        except json.JSONDecodeError:
+            before, after = {}, {}
+        writes.append((int(number), undone, _review_fields(before), _review_fields(after)))
+    return writes
+
+
+def _changed(before: Mapping[str, object], after: Mapping[str, object]) -> set[str]:
+    return {field for field in before if before[field] != after[field]}
+
+
+def _superseding_version(
+    writes: list[tuple[int, int | None, dict[str, object], dict[str, object]]], version: int
+) -> int | None:
+    """The later write that keeps ``version`` from being undone: one that undid it, or one in effect on the same fields."""
+    in_effect = {number: True for number, *_ in writes}
+    undid = {number: undone for number, undone, *_ in writes if undone in in_effect}
+    for undone in undid.values():
+        # WHY: undoing an undo puts the evidence verdict that one had cancelled back into effect.
+        cancelled: int | None = undone
+        state = False
+        while cancelled is not None:
+            in_effect[cancelled] = state
+            cancelled, state = undid.get(cancelled), not state
+    if not in_effect.get(version):
+        return max((number for number, undone in undid.items() if undone == version), default=version)
+    fields = _changed(writes[0][2], writes[0][3])
+    for number, _, before, after in writes[1:]:
+        if in_effect[number] and number not in undid and fields & _changed(before, after):
+            return number
+    return None
 
 
 def check_undo_versions(
@@ -180,15 +212,15 @@ def check_undo_versions(
     targets: Iterable[Mapping[str, object]],
     requested: Mapping[str, object] | None = None,
 ) -> dict[tuple[str, str], dict[str, object]]:
-    """Every Z write undoes its mark's current version and restores exactly the state before it.
+    """Every Z write undoes a version still in effect and restores the state before it.
 
     Checked for every target before the first write. ``requested`` holds the review fields the
-    write sets (``None`` = left as stored). A value that differs from the one before the undone
-    version is refused, and so is a target named twice (audit 2026-11-29 #2): the history row of
-    an undo must never name a restored state the write did not put back. Returns, per undo
-    target, the exact prior values the write stores: every field the request names, and every
-    field the undone version changed (an omitted one is derived from that version's
-    ``previous_json``, not left as the undone value).
+    write sets (``None`` = left as stored). A value that differs from the one the undo leaves is
+    refused, and so is a target named twice (audit 2026-11-29 #2): the history row of an undo
+    must never name a restored state the write did not put back. Returns, per undo target, the
+    exact values the write stores: every field the request names, and every field the undone
+    version changed (an omitted one is derived from that version's ``previous_json``, not left
+    as the undone value).
     """
     requested = requested or {}
     restores: dict[tuple[str, str], dict[str, object]] = {}
@@ -202,24 +234,26 @@ def check_undo_versions(
                 f"{target_type}:{target_id}을(를) 한 요청에서 두 번 되돌릴 수 없어 아무것도 바꾸지 않았습니다."
             )
         current = mark_version(connection, case_id, target_type, target_id)
-        if version != current:
+        writes = _later_writes(connection, case_id, target_type, target_id, version) if version <= current else []
+        superseded_by = _superseding_version(writes, version) if writes else current
+        if superseded_by is not None:
             raise ReviewUndoVersionError(
-                f"되돌릴 수 있는 것은 지금 판정(v{current})뿐입니다: {target_type}:{target_id}의 "
-                f"undo_of_version v{version}은 현재 버전이 아니라 아무것도 바꾸지 않았습니다."
+                f"{target_type}:{target_id}의 undo_of_version v{version}은(는) 되돌릴 수 없습니다: "
+                f"v{superseded_by}에서 이미 바뀌었거나 없는 버전이라 아무것도 바꾸지 않았습니다(지금 v{current})."
             )
-        prior, undone = _undone_state(connection, case_id, target_type, target_id, version)
+        prior, undone = writes[0][2], writes[0][3]
+        changed = _changed(prior, undone)
+        left = {**writes[-1][3], **{field: prior[field] for field in changed}}
         restore: dict[str, object] = {}
-        for field, before in prior.items():
-            asked = _asked_value(requested, field, before)
-            if asked is not None:
-                if not _same_value(field, asked, before):
-                    raise ReviewUndoVersionError(
-                        f"{target_type}:{target_id}의 v{version} 되돌리기는 {field}를 그 전 값 {before!r}(으)로 "
-                        f"되돌려야 하는데 요청은 {asked!r}이라 아무것도 바꾸지 않았습니다."
-                    )
-                restore[field] = before
-            elif undone[field] != before:
-                restore[field] = before
+        for field, value in left.items():
+            asked = _asked_value(requested, field, value)
+            if asked is not None and not _same_value(field, asked, value):
+                raise ReviewUndoVersionError(
+                    f"{target_type}:{target_id}의 v{version} 되돌리기는 {field}를 그 전 값 {value!r}(으)로 "
+                    f"되돌려야 하는데 요청은 {asked!r}이라 아무것도 바꾸지 않았습니다."
+                )
+            if asked is not None or field in changed:
+                restore[field] = value
         restores[(target_type, target_id)] = restore
     return restores
 

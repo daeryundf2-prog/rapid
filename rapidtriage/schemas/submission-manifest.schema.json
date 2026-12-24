@@ -83,6 +83,18 @@
             "properties": {
               "path": { "type": "string" },
               "name": { "type": "string" },
+              "archive_member": { "type": "string" },
+              "processing_comparison": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status"],
+                "properties": {
+                  "status": { "enum": ["matches", "unrecorded"] },
+                  "basis": { "enum": ["sha256", "size", "size-and-modified-time"] },
+                  "recorded": { "type": "string" },
+                  "current": { "type": "string" }
+                }
+              },
               "size": { "type": "integer" },
               "modified_at": { "type": "string", "format": "date-time" },
               "modified_at_source": { "type": "string" },
@@ -118,7 +130,8 @@
           "summary": { "type": "string" },
           "note": { "type": "string" },
           "path": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "processing_comparison": { "type": "object" }
         }
       }
     }

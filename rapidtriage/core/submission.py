@@ -29,6 +29,9 @@ def build_submission_manifest(
     include_all: bool = False,
     max_items: int = REPORT_MAX_ITEMS,
 ) -> dict[str, object]:
+    # WHY: imported here because the evidence document readers import the collectors, which import this module.
+    from .docs.archive_members import split_member_path
+
     bookmarks = case_payload.get("bookmarks")
     rows = [item for item in bookmarks if isinstance(item, Mapping)] if isinstance(bookmarks, list) else []
     allowed = [root.expanduser().resolve() for root in allowed_roots]
@@ -52,17 +55,24 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, reason=str(case_db["unresolved_reason"])))
             continue
 
+        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
         raw_path = snapshot_payload.get("path")
         if not isinstance(raw_path, str) or not raw_path:
-            skipped.append(build_skip(bookmark, reason="no-source-path"))
+            indicator = reference_payload.get("command") == "indicators"
+            skipped.append(build_skip(bookmark, reason="indicator-row" if indicator else "no-source-path"))
             continue
 
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
         source_path = Path(raw_path).expanduser().resolve()
+        # WHY: a document inside an archive has no file of its own; its evidence file is the archive.
+        member_path = None if source_path.is_file() else split_member_path(source_path)
+        archive_member = ""
+        if member_path is not None:
+            source_path, archive_member = member_path[0].resolve(), member_path[1]
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
@@ -70,7 +80,6 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
 
-        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
         withheld = verify_reference_row(reference_payload, source_cache)
         if withheld:
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
@@ -81,7 +90,11 @@ def build_submission_manifest(
         with source_path.open("rb") as handle:
             stat_result = os.fstat(handle.fileno())
             hashes = hash_stream(handle)
-        recorded_times = recorded_file_times(reference_payload, source_path, source_cache)
+        row = cited_file_row(reference_payload, source_path, source_cache)
+        comparison = processing_comparison(row, stat_result, hashes)
+        if comparison["status"] == "changed":
+            skipped.append({**build_skip(bookmark, path=source_path, reason="source-changed"), "processing_comparison": comparison})
+            continue
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -93,12 +106,14 @@ def build_submission_manifest(
                 "snapshot": dict(snapshot_payload),
                 "evidence": {
                     "path": str(source_path),
-                    "name": source_path.name,
+                    "name": f"{source_path.name} (압축 안의 문서: {archive_member})" if archive_member else source_path.name,
+                    **({"archive_member": archive_member} if archive_member else {}),
                     "size": stat_result.st_size,
                     # Integer nanoseconds, not the float: 100 ns apart stays apart.
                     "modified_at": unix_ns_to_iso(stat_result.st_mtime_ns),
                     "modified_at_source": "fresh-stat-st_mtime_ns",
-                    **recorded_times,
+                    **recorded_file_times(row),
+                    "processing_comparison": comparison,
                     "hashes": hashes,
                     "hash_source": "fresh-file-read",
                 },
@@ -252,41 +267,88 @@ MODIFIED_AT_LABELS = {
 }
 
 
-def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
-    """What the submitted file's own mtime is, and the original mtime the run recorded for it.
-
-    ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
-    that is the copy's host time, not the evidence time. The cited output row (only once
-    :func:`verify_reference_row` matched its digest, and only when it describes this very file)
-    says which: its ``time_origin`` (files) or ``modified_at_origin`` (docs), and the original
-    filesystem time it kept as ``fs_modified_at`` (core/files.py).
-    """
+def cited_file_row(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The cited output row, only once :func:`verify_reference_row` matched its digest and only when it describes ``source_path``."""
     from . import case as case_rows
 
-    subject = "unrecorded"
-    original: str | None = None
-    original_origin: str | None = None
-    original_zone: object = None
     verification = reference.get("row_verification")
     status = verification.get("status") if isinstance(verification, Mapping) else None
     raw_file = reference.get("file")
     pointer = reference.get("pointer")
-    payload = (
-        load_reference_document(raw_file, cache)
-        if status in {"verified", "pointer-corrected"} and isinstance(raw_file, str) and isinstance(pointer, str)
-        else None
-    )
-    row: Mapping[str, object] | None = None
-    if payload is not None:
-        command = str(payload.get("command") or reference.get("command") or "")
-        try:
-            row = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=str(pointer))
-        except case_rows.CaseBookmarkError:
-            row = None
-    row_path = row.get("path") if row is not None else None
-    if isinstance(row_path, str) and names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor):
-        row_path = None
-    if row is not None and isinstance(row_path, str) and Path(row_path).expanduser().resolve() == source_path:
+    if status not in {"verified", "pointer-corrected"} or not isinstance(raw_file, str) or not isinstance(pointer, str):
+        return None
+    payload = load_reference_document(raw_file, cache)
+    if payload is None:
+        return None
+    command = str(payload.get("command") or reference.get("command") or "")
+    try:
+        row = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=pointer)
+    except case_rows.CaseBookmarkError:
+        return None
+    row_path = row.get("path")
+    if not isinstance(row_path, str) or (names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor)):
+        return None
+    return row if Path(row_path).expanduser().resolve() == source_path else None
+
+
+def processing_comparison(
+    row: Mapping[str, object] | None, stat_result: os.stat_result, hashes: Mapping[str, str]
+) -> dict[str, object]:
+    """Whether the file is still the one the cited row was made from: ``matches``, ``changed`` or ``unrecorded``.
+
+    The row's own source SHA-256 decides; a row without one is compared by the size and modified time it recorded.
+    """
+    if row is None:
+        return {"status": "unrecorded"}
+    details = row.get("details")
+    holder = details if isinstance(details, Mapping) else row
+    recorded_hashes = holder.get("source_hashes") if isinstance(details, Mapping) else holder.get("hashes")
+    recorded = recorded_hashes.get("sha256") if isinstance(recorded_hashes, Mapping) else None
+    recorded = recorded or holder.get("source_sha256" if isinstance(details, Mapping) else "sha256")
+    if isinstance(recorded, str) and len(recorded) == 64:
+        current = str(hashes.get("sha256") or "")
+        return {
+            "status": "matches" if recorded.lower() == current else "changed", "basis": "sha256", "recorded": recorded, "current": current,
+        }
+    if isinstance(details, Mapping) or not isinstance(row.get("size"), int):
+        return {"status": "unrecorded"}
+    # WHY: a "listing" time was read from the image's file table; the evidence copy on disk carries another one.
+    from_listing = "listing" in (row.get("time_origin"), row.get("modified_at_origin"))
+    modified_at = None if from_listing else row.get("modified_at")
+    same = row["size"] == stat_result.st_size and (not modified_at or same_moment(str(modified_at), stat_result.st_mtime_ns))
+    return {
+        "status": "matches" if same else "changed",
+        "basis": "size-and-modified-time" if modified_at else "size",
+        "recorded": f"{row['size']}바이트, {modified_at or '수정 시각 기록 없음'}",
+        "current": f"{stat_result.st_size}바이트, {unix_ns_to_iso(stat_result.st_mtime_ns)}",
+    }
+
+
+def same_moment(recorded: str, now_ns: int) -> bool:
+    """``recorded`` (ISO text, rounded to microseconds by some stages) names the file time ``now_ns``."""
+    try:
+        moment = dt.datetime.fromisoformat(recorded)
+    except ValueError:
+        return True
+    if moment.tzinfo is None:
+        return True
+    delta = moment - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+    return abs((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds - now_ns // 1000) <= 1
+
+
+def recorded_file_times(row: Mapping[str, object] | None) -> dict[str, object]:
+    """What the submitted file's own mtime is, and the original mtime the run recorded for it.
+
+    ``evidence.modified_at`` is a stat of the submitted file now. For an extracted copy that is
+    the copy's host time, not the evidence time. The cited row (:func:`cited_file_row`) says
+    which: its ``time_origin`` (files) or ``modified_at_origin`` (docs), and the original
+    filesystem time it kept as ``fs_modified_at`` (core/files.py).
+    """
+    subject = "unrecorded"
+    original: str | None = None
+    original_origin: str | None = None
+    original_zone: object = None
+    if row is not None:
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
             subject = "original-filesystem"
@@ -334,6 +396,8 @@ def build_skip(bookmark: Mapping[str, object], *, reason: str, path: Path | None
 SKIP_REASON_LABELS = {
     "max-items": "최대 항목 수 초과",
     "no-source-path": "원본 파일 경로가 없음",
+    "indicator-row": "지표(IOC) 행은 원본 파일 하나를 가리키지 않음. 지표가 나온 원본 행을 대신 포함하세요",
+    "source-changed": "처리한 뒤 원본 파일이 바뀜. 표시한 내용이 지금 파일과 다를 수 있으니 다시 처리한 뒤 표시하세요",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
     "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
@@ -361,5 +425,8 @@ def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
         line += f": {SKIP_REASON_LABELS.get(reason, reason)}"
         if item.get("path"):
             line += f" — {item.get('path')}"
+        comparison = item.get("processing_comparison")
+        if isinstance(comparison, Mapping):
+            line += f" (처리할 때: {comparison.get('recorded')}, 지금: {comparison.get('current')})"
         lines.append(line)
     return "\n".join(lines)

@@ -124,7 +124,7 @@ def _mark_preserving_tags(
 
 
 def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> dict[str, object]:
-    """The review marks of the run's case DB with their run-output locators."""
+    """The review marks of the run's case DB with their run-output locators; with ``unreadable`` the empty ``marks`` mean nothing."""
     job = get_finished_job(store, run_id)
     database_path, case_id = canonical_run_case(job.summary, run_id)
     payload: dict[str, object] = {
@@ -137,6 +137,7 @@ def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> 
         "truncated": False,
         "hidden": [],
         "hidden_truncated": False,
+        "unreadable": [],
     }
     if not database_path.is_file():
         return payload
@@ -157,6 +158,7 @@ def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> 
             connection.close()
     except sqlite3.Error as exc:
         payload["error"] = str(exc)
+        payload["unreadable"] = ["case_db"]
         return payload
     payload["marks"] = marks
     payload["truncated"] = truncated
@@ -249,7 +251,7 @@ def register_review_routes(router: APIRouter, store: RunJobStore, open_request_c
         mark's ``version`` from the review map or a write answer, ``0`` = no mark; the older
         ``expected_updated_at`` still works): when any stored mark changed since, the answer is 409
         with every conflict and nothing is written (F14). A Z write's ``undo_of_version`` must be
-        the mark's current version, else 422 and nothing is written. Each answered mark carries
+        a version still in effect on the mark, else 422 and nothing is written. Each answered mark carries
         its new ``version`` and the ``previous_version`` it replaced."""
         return mark_review_batch(store, open_request_case_database, request)
 

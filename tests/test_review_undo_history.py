@@ -171,6 +171,31 @@ class ReviewUndoHistoryTests(unittest.TestCase):
         self.assertEqual((_row(self.path, "1")["status"], _row(self.path, "2")["status"]), ("needs-review", "relevant"))
         self.assertEqual(self._undo(3, "relevant")["marks"][0]["version"], 4)
 
+    def test_two_verdicts_are_undone_one_after_the_other(self) -> None:
+        self._batch({}, status="relevant", reviewer="kim")
+        self._batch({}, status="needs-review", reviewer="kim")
+        self.assertEqual(self._undo(2, "relevant")["marks"][0]["status"], "relevant")
+        with self.assertRaises(ReviewUndoVersionError):
+            self._batch({"expected_version": 3, "undo_of_version": 2}, status="relevant", reviewer="kim")
+        undone = self._batch({"expected_version": 3, "undo_of_version": 1}, status="unreviewed", reviewer="kim")
+        self.assertEqual(undone["marks"][0]["status"], "unreviewed")
+        self.assertEqual([entry["undone_version"] for entry in self._entries()[:2]], [1, 2])
+        with self.assertRaises(ReviewUndoVersionError):
+            self._batch({"expected_version": 4, "undo_of_version": 1}, status="unreviewed", reviewer="kim")
+
+    def test_a_later_note_stays_when_the_verdict_before_it_is_undone(self) -> None:
+        self._batch({}, status="relevant", reviewer="kim")
+        self._batch({}, note="나중 메모", reviewer="lee")
+        mark = self._batch({"expected_version": 2, "undo_of_version": 1}, status="unreviewed", reviewer="kim")["marks"][0]
+        self.assertEqual((mark["status"], mark["note"]), ("unreviewed", "나중 메모"))
+
+    def test_a_later_verdict_keeps_the_earlier_one_from_being_undone(self) -> None:
+        self._batch({}, status="relevant", reviewer="kim")
+        self._batch({}, note="메모", reviewer="lee")
+        self._batch({}, status="excluded", reviewer="lee")
+        with self.assertRaises(ReviewUndoVersionError):
+            self._batch({"expected_version": 3, "undo_of_version": 1}, status="unreviewed", reviewer="kim")
+
     def test_a_db_from_before_the_columns_reads_and_migrates(self) -> None:
         self._batch({}, status="relevant", reviewer="lee")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:
