@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ...evidence_text import EvidenceConnection, json_text, plain_text
+from ...search_sources import RUN_SEARCH_SOURCES
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
 from ..audit_trail import record_audit_heads
@@ -570,8 +571,9 @@ class CaseDatabase(RunImports):
         if not normalized_name:
             raise CaseDatabaseError("saved search name is required")
         timestamp = now_iso()
+        # WHY: the console saves the scope of a run search, where browser artifacts are a source of their own.
         source_filter, metadata_filter, review_status, verification_status = checked_search_conditions(
-            sources, metadata_filters, review_status, verification_status
+            sources, metadata_filters, review_status, verification_status, allowed_sources=RUN_SEARCH_SOURCES
         )
         filters = {
             "keywords": normalized_keywords,
