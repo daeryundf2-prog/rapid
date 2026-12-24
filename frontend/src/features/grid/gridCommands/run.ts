@@ -1,4 +1,4 @@
-import { runVerdict, writeUndoable } from "../../../commands/verdict";
+import { runVerdict } from "../../../commands/verdict";
 import type { GridRow } from "../../../contracts/collection";
 import type { CommandContext } from "../../../contracts/command";
 import {
@@ -66,7 +66,7 @@ async function runMark(
     optimisticPatch(action, tag),
   );
   try {
-    const result = await writeUndoable(host.runId, rows, action, { tag });
+    const result = await applyReviewAction(host.runId, rows, action, { tag });
     host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
     return true;
   } catch (error) {

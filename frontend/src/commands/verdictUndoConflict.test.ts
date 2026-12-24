@@ -6,15 +6,15 @@ import { installFetch, jsonResponse } from "../features/grid/testSupport";
 import { resetMarkVersions } from "../features/review/markVersions";
 import { useReviewConflict } from "../features/review/reviewConflict";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
-import { resetAppStore, useAppStore } from "../state/store";
-import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
-import { reviewCommands } from "./review";
 import {
   CONFLICT_WRITE_UNDO_REASON,
   NOTHING_TO_UNDO_REASON,
-  useVerdictPrefs,
   useVerdictUndo,
-} from "./verdict";
+} from "../features/review/undoLog";
+import { resetAppStore, useAppStore } from "../state/store";
+import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
+import { reviewCommands } from "./review";
+import { useVerdictPrefs } from "./verdict";
 
 // Z against other examiners' changes (review #106 P1-1 / P2-2, with #102's versioned writes).
 const RUN = "run-z";

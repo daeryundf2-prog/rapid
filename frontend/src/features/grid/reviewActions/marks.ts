@@ -208,3 +208,18 @@ export function restoredPatch(before: GridRow, action: BatchAction): (row: GridR
     return next;
   };
 }
+
+const VERDICT_LABELS: Partial<Record<BatchAction, string>> = {
+  relevant: "관련 있음",
+  "needs-review": "재검토",
+  excluded: "제외",
+  bookmark: "북마크",
+  "include-in-report": "보고서 포함",
+  "clear-review": "판정 해제",
+  "remove-from-report": "보고서 포함 해제",
+};
+
+export function verdictLabel(action: BatchAction, tag?: string): string {
+  if (action === "tag") return tag ? `태그 '${tag}'` : "태그";
+  return VERDICT_LABELS[action] ?? action;
+}

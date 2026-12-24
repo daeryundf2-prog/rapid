@@ -3,6 +3,7 @@ import type { ReviewMarkBody } from "../../../api/collections";
 import { extractRows, type RunExtractBody } from "../../../api/extract";
 import type { GridRow } from "../../../contracts/collection";
 import { emit, type TagSurface, tagApplied } from "../../../telemetry/telemetry";
+import { recordMark } from "../../review/undoLog";
 import { str } from "../columns/common";
 import {
   type BatchAction,
@@ -12,8 +13,10 @@ import {
   MARK_LABELS,
   type MarkPayload,
   markBody,
+  optimisticPatch,
   storedStatusOf,
   tagActionOf,
+  verdictLabel,
 } from "./marks";
 import { BOOKMARK_FALLBACK_NOTICE, type ReviewStore } from "./store";
 import { type ApplyResult, applyBody, type ExpectedVersions, ReviewConflictError } from "./write";
@@ -64,7 +67,7 @@ export async function applyReviewAction(
   runId: string,
   rows: GridRow[],
   action: BatchAction,
-  options: ApplyOptions & { tag?: string; surface?: TagSurface } = {},
+  options: ApplyOptions & { tag?: string; surface?: TagSurface; focusKey?: string | null } = {},
 ): Promise<ApplyResult> {
   if (action === "extract") {
     const items = extractSources(rows);
@@ -73,13 +76,24 @@ export async function applyReviewAction(
     const extract = await extractRows(runId, { rows: items });
     return { applied: extract.summary.extracted_count, extract };
   }
-  const result = await applyBody(
-    runId,
-    rows,
-    markBody(action, options.tag),
-    caseDbMark(action, options.tag),
-    MARK_LABELS[action],
-    options.expected,
+  const result = await recordMark(
+    {
+      runId,
+      rows,
+      action,
+      label: verdictLabel(action, options.tag),
+      patch: optimisticPatch(action, options.tag),
+      focusKey: options.focusKey,
+    },
+    () =>
+      applyBody(
+        runId,
+        rows,
+        markBody(action, options.tag),
+        caseDbMark(action, options.tag),
+        MARK_LABELS[action],
+        options.expected,
+      ),
   );
   emit(
     tagApplied({

@@ -23,6 +23,7 @@ import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
+import { PROPAGATED_UNDO_REASON, recordMark } from "./undoLog";
 
 export const PROPAGATE_COMMAND = "review.tags.propagateByHash";
 export const CSV_COMMAND = "grid.exportSelectionCsv";
@@ -110,17 +111,23 @@ export async function propagateTagsByHash(
   const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
   const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
   if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
-  const handle = await tagHandle(runId);
   const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
-  const result = await postTagBatch(handle, runId, targets, {
-    tag_ids: chosen.map((tag) => tag.id),
-    propagate_by_hash: true,
-    reviewer: currentReviewer(),
-  });
-  rememberWrite(runId, { marks: result.marks });
+  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
+  const { result } = await recordMark(
+    { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON },
+    async () => {
+      const handle = await tagHandle(runId);
+      const answer = await postTagBatch(handle, runId, targets, {
+        tag_ids: chosen.map((tag) => tag.id),
+        propagate_by_hash: true,
+        reviewer: currentReviewer(),
+      });
+      rememberWrite(runId, { marks: answer.marks });
+      return { result: answer };
+    },
+  );
   notifyReviewApplied(runId);
   currentRowSource()?.refetch?.();
-  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
   const hashless = result.propagation?.hashless_targets ?? 0;
   const tail = hashless ? ` (해시가 없는 행 ${hashless.toLocaleString("ko-KR")}건은 그 행에만 적용)` : "";
   return `같은 해시 행 ${result.applied_count.toLocaleString("ko-KR")}건에 태그 ${label}을(를) 전파했습니다${tail}`;

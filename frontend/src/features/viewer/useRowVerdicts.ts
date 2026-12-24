@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y";
-import { writeUndoable } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { applyReviewAction, MARK_LABELS, storeNotice, unmarkActionOf } from "../grid/reviewActions";
@@ -76,9 +75,9 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
     const undo = unmarkActionOf(action);
     if (!target || !undo) return;
     try {
-      const result = row
-        ? await writeUndoable(target.runId, [row], undo, { surface: "viewer" })
-        : await applyReviewAction(target.runId, [targetAsGridRow(target)], undo, { surface: "viewer" });
+      const result = await applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], undo, {
+        surface: "viewer",
+      });
       clearActions(key, undo === "clear-review" ? EXCLUSIVE : [action]);
       announceViewerMark(target.runId);
       announce(`표시 해제됨: ${MARK_LABELS[undo]}${storeNotice(result)}`);

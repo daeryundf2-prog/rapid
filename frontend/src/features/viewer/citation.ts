@@ -3,7 +3,6 @@
  */
 
 import { isArchiveEntryPath } from "../../api/viewer";
-import { writeUndoable } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { evidenceTime, exactEvidenceTime } from "../../utils/time";
@@ -145,10 +144,7 @@ export async function applyMark(
 ): Promise<ApplyResult> {
   const reason = markDisabledReason(target, action);
   if (reason) throw new Error(reason);
-  // Without the grid row the earlier state is unknown, so there is nothing Z could put back.
-  return row
-    ? writeUndoable(target.runId, [row], action, { surface: "viewer" })
-    : applyReviewAction(target.runId, [targetAsGridRow(target)], action, { surface: "viewer" });
+  return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action, { surface: "viewer" });
 }
 
 /** Tests: forget the per-run case-db handles cached by the shared review implementation. */

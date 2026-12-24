@@ -5,11 +5,11 @@ import { installFetch, jsonResponse } from "../features/grid/testSupport";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
+import { useVerdictUndo } from "../features/review/undoLog";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
 import { reviewCommands } from "./review";
-import { useVerdictUndo } from "./verdict";
 
 const actions = ["relevant", "excluded", "needs-review", "bookmark"];
 const handle = { database: "sample.db", case_id: "sample" };

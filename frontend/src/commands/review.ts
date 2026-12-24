@@ -112,8 +112,8 @@ export function verdictFlowCommands(queryClient: QueryClient | null): Command[] 
       shortcut: KEY_MAP.undoVerdict,
       icon: "refresh",
       disabledReason: (ctx) => undoDisabledReason(ctx.runId),
-      run: async () => {
-        await undoLastVerdict(queryClient);
+      run: async (ctx) => {
+        if (ctx.runId) await undoLastVerdict(queryClient, ctx.runId);
       },
     },
     ...advance,

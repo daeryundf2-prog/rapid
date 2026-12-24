@@ -8,6 +8,7 @@ import {
   registerRowSource,
   resetRowSources,
 } from "../features/review/rowSource";
+import { NOTHING_TO_UNDO_REASON, useVerdictUndo } from "../features/review/undoLog";
 import { hexCursorSentence } from "../features/viewer/hex";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
@@ -15,11 +16,9 @@ import { reviewCommands } from "./review";
 import {
   ADVANCE_STORAGE_KEY,
   ALL_SELECTED_HIDDEN_REASON,
-  NOTHING_TO_UNDO_REASON,
   reviewScope,
   rowScopeLabel,
   useVerdictPrefs,
-  useVerdictUndo,
 } from "./verdict";
 
 const row = (n: number, patch: Partial<GridRow> = {}): GridRow => ({

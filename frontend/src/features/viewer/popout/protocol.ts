@@ -18,6 +18,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
 import type { Theme } from "../../../state/slices/prefs";
 import { readStoredJson, writeStored } from "../../../state/storage";
+import type { UndoEntry } from "../../review/undoLog";
 
 export const POPOUT_CHANNEL = "rapidforensic.viewer";
 export const POPOUT_WINDOW_NAME = "rapidforensic-viewer";
@@ -79,6 +80,9 @@ export type PopoutToMain =
   | { type: "mode"; mode: ViewerMode | undefined }
   | { type: "command"; id: string }
   | { type: "invalidate"; runId: string }
+  /** A mark the window is saving, then its undo entry (null = not saved): one Z line for both windows. */
+  | { type: "marking"; seq: number; runId: string }
+  | { type: "marked"; seq: number; entry: UndoEntry | null }
   /** A route link clicked inside the window (`#/case/…`): the main window opens it. */
   | { type: "navigate"; hash: string }
   | { type: "return" }
@@ -116,6 +120,18 @@ export function isPopoutToMain(value: unknown): value is PopoutToMain {
       return typeof value.id === "string" && FORWARDED_COMMANDS.has(value.id);
     case "invalidate":
       return typeof value.runId === "string";
+    case "marking":
+      return typeof value.seq === "number" && typeof value.runId === "string";
+    case "marked":
+      return (
+        typeof value.seq === "number" &&
+        (value.entry === null ||
+          (isRecord(value.entry) &&
+            typeof value.entry.runId === "string" &&
+            typeof value.entry.action === "string" &&
+            typeof value.entry.label === "string" &&
+            Array.isArray(value.entry.before)))
+      );
     case "navigate":
       return isRouteHash(value.hash);
     default:

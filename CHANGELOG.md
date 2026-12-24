@@ -857,12 +857,13 @@
 
 ### Fixed
 
-- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu,
-  report page, tag menu); before, it undid an older verdict. A verdict from the separate viewer window marks
+- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
+  viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash) is said instead. A verdict from the separate viewer window marks
   only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
   rows after a filter or sort change. Marks from the viewer menu show in the list at once.
-- Console: messages that name only the other party (Android SMS) are one conversation per person, no longer one
-  conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
+- Console: messages that name only the other party (Android SMS) are one conversation per person and
+  phone, however the number is written, no longer one conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
   A known account is no longer matched to a SID of another domain by its last number, and the rebuilt event XML
   shows the process and account that wrote the record. GPS coordinates keep all their digits, a stored NT hash
   is not hidden behind a missing LM hash, and an uninstall command is not shown as the install location.

@@ -13,11 +13,12 @@ import { type CaseTag, postTagBatch } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
-import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
+import { notifyReviewApplied, rememberWrite, reviewTargetOf, verdictLabel } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
+import { recordMark } from "./undoLog";
 
 /** Built-in name of digit n's fallback tag (same as commands/review.ts priorityTag). */
 const priorityTag = (level: number) => `우선순위 ${level}`;
@@ -103,17 +104,21 @@ export async function toggleCaseTagOnContextRow(
   inflight.add(flightKey);
   try {
     const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
-    const handle = await tagHandle(target.runId);
-    const result = await postTagBatch(handle, target.runId, [reviewTarget], {
-      ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
-      reviewer: currentReviewer(),
-    });
-    // The version this write stored: a decision right after it (before the review map reloads)
-    // must not conflict with this console's own tag (review P3-2).
-    rememberWrite(target.runId, { marks: result.marks });
     const patch = (current: GridRow): GridRow => ({
       ...current,
       tags: toggledTags(current.tags, tag.name, !has),
+    });
+    const label = has ? `${verdictLabel("tag", tag.name)} 해제` : verdictLabel("tag", tag.name);
+    await recordMark({ runId: target.runId, rows: [row], action: "tag", label, patch }, async () => {
+      const handle = await tagHandle(target.runId);
+      const result = await postTagBatch(handle, target.runId, [reviewTarget], {
+        ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
+        reviewer: currentReviewer(),
+      });
+      // The version this write stored: a decision right after it (before the review map reloads)
+      // must not conflict with this console's own tag (review P3-2).
+      const [written] = rememberWrite(target.runId, { marks: result.marks });
+      return written ? { versions: [written.version] } : {};
     });
     const now = useAppStore.getState();
     if (now.viewerRow && now.viewerRow.rowKey === row.rowKey)

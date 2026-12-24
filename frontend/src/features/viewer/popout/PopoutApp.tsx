@@ -22,6 +22,7 @@ import { useShortcuts } from "../../../shortcuts";
 import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
+import { setMarkRelay } from "../../review/undoLog";
 import {
   getViewerRouteMode,
   getViewerRow,
@@ -283,6 +284,13 @@ export function PopoutApp() {
     };
     document.addEventListener("click", onLinkClick, true);
 
+    let markSeq = 0;
+    setMarkRelay((runId) => {
+      markSeq += 1;
+      const seq = markSeq;
+      post({ type: "marking", seq, runId });
+      return (entry) => post({ type: "marked", seq, entry: entry && cloneable(entry) });
+    });
     const offMarked = onViewerMark((runId) => post({ type: "invalidate", runId }));
 
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -307,6 +315,7 @@ export function PopoutApp() {
       clearTimeout(boundsTimer);
       window.removeEventListener("message", onToken);
       document.removeEventListener("click", onLinkClick, true);
+      setMarkRelay(null);
       offMarked();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onUnload);
