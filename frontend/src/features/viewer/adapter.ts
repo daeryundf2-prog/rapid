@@ -70,19 +70,15 @@ function setState(patch: Partial<AdapterState>): void {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+/** Also for the S1 bridge: observe target / mode / focus changes made inside the viewer. */
+export function subscribeViewerAdapter(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** S1 bridge: observe target / mode / focus changes made inside the viewer. */
-export function subscribeViewerAdapter(listener: () => void): () => void {
-  return subscribe(listener);
-}
-
 function useAdapter<T>(select: (s: AdapterState) => T): T {
   return useSyncExternalStore(
-    subscribe,
+    subscribeViewerAdapter,
     () => select(state),
     () => select(state),
   );
