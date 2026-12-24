@@ -30,6 +30,7 @@ from .case import (
 )
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_verdict import verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 
 # Why a mark has no citable output row (``reference.case_db.unresolved_reason``).
@@ -48,72 +49,16 @@ def review_mark_bookmarks(
     """Every active review mark of ``case_id`` as a case bookmark (oldest first).
 
     ``outputs`` is the run summary's output map; only outputs under
-    ``output_dir`` are read."""
+    ``output_dir`` are read. A locked or damaged case DB raises
+    :class:`ReviewMarksUnreadableError`: a submission must never read as "no marks"."""
     if not database.is_file():
         return []
-    output_root = output_dir.expanduser().resolve()
     try:
-        connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
-        connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        return []
-    try:
-        try:
-            rows = connection.execute(
-                "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-                "reviewer, created_at, updated_at "
-                f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
-                (case_id,),
-            ).fetchall()
-        except sqlite3.Error:
-            return []  # a case DB without review tables has no marks
-        index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_root)
-        sources: dict[Path, dict[str, object]] = {}
-        bookmarks: list[dict[str, object]] = []
-        for row in rows:
-            citation_id, target_type, target_id = str(row[0]), str(row[1]), str(row[2])
-            try:
-                tags = normalize_tags(json.loads(str(row[4] or "[]")))
-            except json.JSONDecodeError:
-                tags = []
-            mark = {
-                "citation_id": citation_id,
-                "status": str(row[3] or "unreviewed"),
-                "tags": tags,
-                "note": str(row[5] or ""),
-                "include_in_report": bool(row[6]),
-                "created_at": str(row[8] or ""),
-                "updated_at": str(row[9] or ""),
-            }
-            case_db = {
-                "database": str(database),
-                "case_id": case_id,
-                "citation_id": citation_id,
-                "target_type": target_type,
-                "target_id": target_id,
-                "reviewer": str(row[7] or ""),
-            }
-            location = index.locate(target_type, target_id)
-            source = location_source(location) if location is not None else None
-            reason = MARK_ROW_NOT_FOUND if location is None else MARK_NOT_CITABLE if source is None else ""
-            bookmark = None
-            if source is not None:
-                output_name, pointer = source
-                case_db["locator"] = dict(location or {})
-                try:
-                    bookmark = _mark_bookmark(mark, _output_file(outputs, output_name, output_root), pointer, sources)
-                except (OSError, CaseBookmarkError) as exc:
-                    reason = MARK_SOURCE_UNREADABLE
-                    case_db["unresolved_detail"] = str(exc)
-            if bookmark is None:
-                match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
-                bookmark = _unresolved_bookmark(mark, match)
-                case_db["unresolved_reason"] = reason
-            bookmark["reference"]["case_db"] = case_db
-            bookmarks.append(bookmark)
-        return bookmarks
-    finally:
-        connection.close()
+        return _read_review_mark_bookmarks(database, case_id, outputs, output_dir=output_dir)
+    except sqlite3.Error as exc:
+        raise ReviewMarksUnreadableError(
+            f"케이스 DB의 검토 표시를 읽을 수 없어 제출물을 만들지 않았습니다: {database} ({exc})"
+        ) from exc
 
 
 def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, object]]) -> dict[str, object]:
@@ -158,6 +103,11 @@ def _mark_bookmark(
     bookmark = holder["bookmarks"][0]  # type: ignore[index]
     bookmark["created_at"] = mark["created_at"] or bookmark["created_at"]
     bookmark["updated_at"] = mark["updated_at"] or bookmark["updated_at"]
+    # WHY: the evidence manifest must date the examiner's decision, not the moment the submission was generated.
+    if bookmark["review"]["reviewed_at"] and mark["reviewed_at"]:
+        bookmark["review"]["reviewed_at"] = mark["reviewed_at"]
+    if mark["updated_at"]:
+        bookmark["review_history"][0]["at"] = mark["updated_at"]
     return bookmark
 
 
@@ -194,3 +144,76 @@ def _unresolved_bookmark(mark: Mapping[str, object], match: Mapping[str, object]
             summary=summary,
         ),
     }
+
+
+class ReviewMarksUnreadableError(RuntimeError):
+    """The run's case DB exists but its review marks could not be read."""
+
+
+def _read_review_mark_bookmarks(
+    database: Path,
+    case_id: str,
+    outputs: Mapping[str, object],
+    *,
+    output_dir: Path,
+) -> list[dict[str, object]]:
+    output_root = output_dir.expanduser().resolve()
+    connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark'").fetchone() is None:
+            return []  # a case DB without review tables has no marks
+        rows = connection.execute(
+            "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
+            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)} "
+            f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
+            (case_id,),
+        ).fetchall()
+        index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_root)
+        sources: dict[Path, dict[str, object]] = {}
+        bookmarks: list[dict[str, object]] = []
+        for row in rows:
+            citation_id, target_type, target_id = str(row[0]), str(row[1]), str(row[2])
+            try:
+                tags = normalize_tags(json.loads(str(row[4] or "[]")))
+            except json.JSONDecodeError:
+                tags = []
+            mark = {
+                "citation_id": citation_id,
+                "status": str(row[3] or "unreviewed"),
+                "tags": tags,
+                "note": str(row[5] or ""),
+                "include_in_report": bool(row[6]),
+                "created_at": str(row[8] or ""),
+                "updated_at": str(row[9] or ""),
+                "reviewed_at": str(row[11] or row[9] or ""),
+            }
+            case_db = {
+                "database": str(database),
+                "case_id": case_id,
+                "citation_id": citation_id,
+                "target_type": target_type,
+                "target_id": target_id,
+                "reviewer": str(row[7] or ""),
+            }
+            location = index.locate(target_type, target_id)
+            source = location_source(location) if location is not None else None
+            reason = MARK_ROW_NOT_FOUND if location is None else MARK_NOT_CITABLE if source is None else ""
+            bookmark = None
+            if source is not None:
+                output_name, pointer = source
+                case_db["locator"] = dict(location or {})
+                try:
+                    bookmark = _mark_bookmark(mark, _output_file(outputs, output_name, output_root), pointer, sources)
+                except (OSError, CaseBookmarkError) as exc:
+                    reason = MARK_SOURCE_UNREADABLE
+                    case_db["unresolved_detail"] = str(exc)
+            if bookmark is None:
+                match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
+                bookmark = _unresolved_bookmark(mark, match)
+                case_db["unresolved_reason"] = reason
+            bookmark["reference"]["case_db"] = case_db
+            bookmarks.append(bookmark)
+        return bookmarks
+    finally:
+        connection.close()

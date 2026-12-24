@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email
+import html
 import re
 from collections.abc import Iterator
 from email.message import EmailMessage
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
+from ..mail_decoding import MAIL_POLICY, header_text, part_content, unknown_charset
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 
@@ -44,7 +45,7 @@ def email_message_to_text(message: EmailMessage) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
     for name in header_names:
-        value = message.get(name)
+        value = header_text(message, name)
         if value:
             sections.append(f"{name}: {value}")
     body_parts: list[str] = []
@@ -126,8 +127,11 @@ def _unique_strings(values: list[str]) -> list[str]:
 
 
 def _strip_markup(text: str) -> str:
-    text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    for name in ("script", "style"):
+        # WHY: the HTML format ends raw text only at its closing tag; searching past the last one takes quadratic time.
+        end = max((match.end() for match in re.finditer(rf"</{name}>", text, re.IGNORECASE)), default=0)
+        text = re.sub(rf"<{name}\b.*?</{name}>", " ", text[:end], flags=re.IGNORECASE | re.DOTALL) + text[end:]
     # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    end = text.rfind(">") + 1
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text[:end]) + text[end:]
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()

@@ -69,7 +69,12 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     (
         "devices",
         "windows-system",
-        ("usb-setupapi-device-install-candidate", "third-party-remote-control-artifact", "wifi-profile"),
+        (
+            "usb-setupapi-device-install-candidate",
+            "usb-setupapi-device",
+            "third-party-remote-control-artifact",
+            "wifi-profile",
+        ),
     ),
     (
         "os",

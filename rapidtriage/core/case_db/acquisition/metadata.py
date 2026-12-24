@@ -375,7 +375,12 @@ def build_acquisition_metadata_record(
         )
         for row in evidence_rows
     ]
-    status = "metadata-recorded" if acquisition_records and not missing else "metadata-check-required"
+    sources_without_record = evidence_sources_without_record(evidence_sources, acquisition_records)
+    status = (
+        "metadata-recorded"
+        if acquisition_records and not missing and not sources_without_record
+        else "metadata-check-required"
+    )
     if trusted_diff is None:
         trusted_diff = missing_acquisition_metadata_trusted_diff()
     blockers = []
@@ -395,6 +400,7 @@ def build_acquisition_metadata_record(
         required_fields=required_fields,
         missing_required_fields=missing,
         trusted_diff=trusted_diff,
+        sources_without_record=sources_without_record,
     )
     report_grade_validation_plan = build_acquisition_metadata_report_grade_validation_plan(
         records=acquisition_records,
@@ -454,7 +460,8 @@ def build_acquisition_metadata_record(
             "whole_source_hash_recorded": any(
                 str(record.get("whole_source_sha256") or "").strip() for record in acquisition_records
             ),
-            "ready_for_submission": bool(acquisition_records and not missing),
+            "ready_for_submission": status == "metadata-recorded",
+            "evidence_sources_without_record": sources_without_record,
             "missing_required_fields": missing,
             "acquisition_metadata_handoff_manifest_hash": handoff_manifest["manifest_hash"],
             "acquisition_field_completion_matrix_hash": handoff_manifest["field_completion_matrix_hash"],
@@ -488,6 +495,7 @@ def build_acquisition_metadata_input_manifest(
     required_fields: Sequence[str],
     missing_required_fields: Sequence[str],
     trusted_diff: Mapping[str, object],
+    sources_without_record: Sequence[str] = (),
 ) -> dict[str, object]:
     form_fields = [
         ("evidence_source_citation_id", "Evidence source", True),
@@ -537,7 +545,8 @@ def build_acquisition_metadata_input_manifest(
         "audit_action": "record_acquisition_metadata",
         "audit_required": True,
         "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "ready_for_submission": bool(records and not missing_required_fields),
+        "evidence_sources_without_record": list(sources_without_record),
+        "ready_for_submission": bool(records and not missing_required_fields and not sources_without_record),
         "operator_warning": "The GUI must preserve these fields in the audit log and report export before report-defensible use.",
     }
     return {**manifest_core, "manifest_hash": stable_payload_sha256(manifest_core)}
@@ -601,3 +610,20 @@ def acquisition_metadata_functional_profile(
             "operator_warning": "Record write-blocker and acquisition handoff details before relying on custody-grade outputs.",
         },
     }
+
+
+def evidence_sources_without_record(
+    evidence_sources: Sequence[Mapping[str, object]], records: Sequence[Mapping[str, object]]
+) -> list[str]:
+    """Citations of the evidence no acquisition record names; one source needs no naming, and re-imports share a path."""
+    if len(evidence_sources) == 1 and records:
+        return []
+    cited = {str(record.get("evidence_source_citation_id") or "") for record in records}
+    covered_paths = {
+        source["original_path"] for source in evidence_sources if source["citation_id"] in cited and source["original_path"]
+    }
+    return [
+        str(source["citation_id"])
+        for source in evidence_sources
+        if source["citation_id"] not in cited and source["original_path"] not in covered_paths
+    ]

@@ -9,7 +9,12 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .link_safe_walk import WalkStats, iter_files_no_links, lstat_is_link
+from .link_safe_walk import RootLinkGuard, WalkStats, iter_files_no_links, lstat_is_link
+from .local_paths import path_within
+
+SNAPSHOT_NAME_TOKENS = ("vss", "vsc", "shadow", "snapshot", "volume shadow", "restorepoint")
+MAX_UNREADABLE_PATHS_LISTED = 1000
+
 
 # Optional cancellation hook of API callers: called every CANCEL_CHECK_EVERY
 # walked entries (and before each hashed or copied file); it aborts by raising.
@@ -31,6 +36,7 @@ class FileEntry:
     modified_at: str
     modified_ns: int
     sha256: str = ""
+    hash_failed: bool = False
 
 
 def build_vsc_image_workflow_handoff(
@@ -219,19 +225,26 @@ def discover_vsc_snapshot_roots(
             continue  # e.g. the run output dir itself (an input root) is never a snapshot
         if search_root in seen or not allowed(search_root) or not search_root.is_dir():
             continue
+        inside_current = current in search_root.parents
+        if inside_current and any(search_root.samefile(root) for root in walked_roots):
+            continue
         seen.add(search_root)
         walked_roots.append(search_root)
         paths = iter_candidate_snapshot_dirs(
             search_root,
-            max_depth=max_depth,
+            max_depth=0 if inside_current else max_depth,
             start_depth=start_depth,
             allow=allowed_child,
             check_cancel=check_cancel,
             skip_links=skip_links,
         )
         for path in [search_root, *paths] if start_is_candidate else paths:
-            if path == current or current in path.parents:
+            if path == current or (current in path.parents and not inside_current):
                 continue
+            if inside_current:
+                own_name = f"{search_root.name}/{path.name}".lower()
+                if not any(token in own_name for token in SNAPSHOT_NAME_TOKENS):
+                    continue
             label = path.name
             score = vsc_snapshot_name_score(path)
             if score <= 0:
@@ -321,7 +334,7 @@ def iter_candidate_snapshot_dirs(
 def vsc_snapshot_name_score(path: Path) -> int:
     text = "/".join(part.lower() for part in path.parts[-4:])
     score = 0
-    for token in ("vss", "vsc", "shadow", "snapshot", "volume shadow", "restorepoint"):
+    for token in SNAPSHOT_NAME_TOKENS:
         if token in text:
             score += 3
     if "system volume information" in text:
@@ -376,7 +389,14 @@ def compare_vsc_snapshots(
     """Index both sides and diff them; ``allowed_roots`` confines the embedded snapshot discovery.
 
     ``skip_links`` (API callers) indexes no file reached through a symlink or
-    junction; each comparison summary then reports ``link_skipped_count``.
+    junction; the default walk indexes none reached through a link that leaves
+    its root. Each comparison summary reports ``link_skipped_count``.
+
+    A file that could not be compared (its folder or the file is unreadable on
+    the other side, or a requested hash failed) is never called deleted, added
+    or modified: it counts as ``unverified`` and is listed in the comparison's
+    ``unverified`` rows. Snapshots inside the current root are left out of the
+    current index.
 
     Status counts are exact over the whole change set; only the ``records``
     listing is capped by ``max_records`` (0 = unlimited), filled deleted ->
@@ -396,29 +416,39 @@ def compare_vsc_snapshots(
         if not snapshot.is_dir():
             raise VscCompareError(f"Snapshot root is not a directory: {snapshot}")
 
+    nested_snapshots = [snapshot for snapshot in snapshots if current in snapshot.parents]
     current_stats = WalkStats()
-    current_index = build_file_index(
+    current_exact = build_file_index(
         current,
         compute_hashes=compute_hashes,
-        case_sensitive=case_sensitive,
+        case_sensitive=True,
         check_cancel=check_cancel,
         skip_links=skip_links,
         stats=current_stats,
+        exclude_dirs=nested_snapshots,
     )
+    current_unreadable = unreadable_keys(current, current_stats, case_sensitive=case_sensitive)
     comparisons: list[dict[str, object]] = []
-    totals = {"deleted": 0, "added": 0, "modified": 0, "unchanged": 0}
+    totals = {"deleted": 0, "added": 0, "modified": 0, "unchanged": 0, "unverified": 0}
+    link_skipped_count = current_stats.skipped_links
 
     for snapshot in snapshots:
         snapshot_stats = WalkStats()
         snapshot_index = build_file_index(
             snapshot,
             compute_hashes=compute_hashes,
-            case_sensitive=case_sensitive,
+            case_sensitive=True,
             check_cancel=check_cancel,
             skip_links=skip_links,
             stats=snapshot_stats,
         )
-        counts: dict[str, int] = {"deleted": 0, "added": 0, "modified": 0, "unchanged": 0}
+        current_index = current_exact
+        if not case_sensitive:
+            current_index, snapshot_index = fold_index_case(current_exact, snapshot_index)
+        link_skipped_count += snapshot_stats.skipped_links
+        snapshot_unreadable = unreadable_keys(snapshot, snapshot_stats, case_sensitive=case_sensitive)
+        counts: dict[str, int] = {"deleted": 0, "added": 0, "modified": 0, "unchanged": 0, "unverified": 0}
+        unverified: list[dict[str, object]] = []
         records = compare_indexes(
             current_index,
             snapshot_index,
@@ -426,13 +456,17 @@ def compare_vsc_snapshots(
             max_records=max_records,
             statuses=listed_statuses,
             counts=counts,
+            current_unreadable=current_unreadable,
+            snapshot_unreadable=snapshot_unreadable,
+            unverified=unverified,
+            case_sensitive=case_sensitive,
         )
         for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
         listable = sum(
-            value
-            for key, value in counts.items()
-            if key != "unchanged" and (listed_statuses is None or key in listed_statuses)
+            counts[key]
+            for key in ("deleted", "modified", "added")
+            if listed_statuses is None or key in listed_statuses
         )
         comparisons.append(
             {
@@ -445,13 +479,17 @@ def compare_vsc_snapshots(
                     "record_count": len(records),
                     "change_count": listable,
                     "truncated": len(records) < listable,
-                    **(
-                        {"link_skipped_count": current_stats.skipped_links + snapshot_stats.skipped_links}
-                        if skip_links
-                        else {}
-                    ),
+                    "link_skipped_count": current_stats.skipped_links + snapshot_stats.skipped_links,
+                    "current_unreadable_count": len(current_unreadable),
+                    "snapshot_unreadable_count": len(snapshot_unreadable),
+                    "unverified_listed_count": len(unverified),
                 },
                 "records": records,
+                "unverified": unverified,
+                "unreadable_paths": {
+                    "current": sorted(current_unreadable)[:MAX_UNREADABLE_PATHS_LISTED],
+                    "snapshot": sorted(snapshot_unreadable)[:MAX_UNREADABLE_PATHS_LISTED],
+                },
             }
         )
 
@@ -482,12 +520,15 @@ def compare_vsc_snapshots(
         },
         "summary": {
             "snapshot_count": len(snapshots),
-            "current_file_count": len(current_index),
+            "current_file_count": len(current_exact),
             **totals,
+            "link_skipped_count": link_skipped_count,
         },
+        "current_index_excluded_snapshots": [str(path) for path in nested_snapshots],
         "comparisons": comparisons,
         "notes": [
             "deleted means present in the snapshot but absent from the current root.",
+            "unverified means one side could not be read (or hashed), so the file is neither confirmed present, absent nor equal.",
             "modified is based on size/mtime by default; use --hash when byte-level confirmation is required.",
             "Direct VSC mounting from E01/RAW is not implemented; use mounted/exported snapshot folders.",
         ],
@@ -543,6 +584,7 @@ def extract_vsc_changes(
     copied_bytes = 0
     selected_count = 0
     used_labels: set[str] = set()
+    used_destinations: set[str] = set()
     for comparison_row in comparison["comparisons"]:
         # WHY: separate snapshots can both be mounted as "volume". Even with
         # overwrite enabled, each manifest digest must still identify its own copy.
@@ -566,6 +608,7 @@ def extract_vsc_changes(
                 file_limit_reached=max_file_count > 0 and len(copied) >= max_file_count,
                 remaining_bytes=max_total_bytes - copied_bytes if max_total_bytes > 0 else None,
                 overwrite=overwrite,
+                used_destinations=used_destinations,
             )
             if row is None:
                 skipped.append(skip)
@@ -599,7 +642,10 @@ def extract_vsc_changes(
             "selection_truncated": any(
                 (row.get("summary") or {}).get("truncated") for row in comparison["comparisons"]
             ),
+            "unverified_count": comparison["summary"]["unverified"],
+            "link_skipped_count": comparison["summary"]["link_skipped_count"],
         },
+        "unverified": [row for item in comparison["comparisons"] for row in item["unverified"]][:max_skipped_records],
         "comparison_summary": comparison["summary"],
         "image_workflow_handoff": build_vsc_image_workflow_handoff(
             current_root=current_root.expanduser().resolve(),
@@ -613,6 +659,7 @@ def extract_vsc_changes(
         "notes": [
             "deleted and modified records copy the snapshot-side file by default; added records copy the current-side file when selected.",
             "The manifest records source and destination SHA256 values for preservation review.",
+            "unverified files (one side unreadable) are not copied; make them readable and run again.",
         ],
     }
 
@@ -636,6 +683,7 @@ def copy_vsc_change(
     file_limit_reached: bool,
     remaining_bytes: int | None,
     overwrite: bool,
+    used_destinations: set[str],
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     """Copy one change's file: ``(copied row, None)``, or ``(None, skip record)``."""
     source = source_entry_for_vsc_extract(record)
@@ -653,7 +701,7 @@ def copy_vsc_change(
         return None, skip_record(record, "max-file-count")
     if remaining_bytes is not None and size > remaining_bytes:
         return None, skip_record(record, "max-total-bytes")
-    destination = destination_dir / safe_relative_path(relative_path)
+    destination = unused_destination(destination_dir / safe_relative_path(relative_path), used_destinations)
     if destination.exists() and not overwrite:
         return None, skip_record(record, "destination-exists", destination=destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -673,6 +721,17 @@ def copy_vsc_change(
         "modified_at": source.get("modified_at") or "",
         "evidence_strength": "vsc-snapshot-file-copy",
     }, None
+
+
+def unused_destination(path: Path, used: set[str]) -> Path:
+    """``path``, renamed when this extraction already wrote a name equal to it but for case."""
+    candidate = path
+    suffix = 2
+    while str(candidate).casefold() in used:
+        candidate = path.with_name(f"{path.stem}~{suffix}{path.suffix}")
+        suffix += 1
+    used.add(str(candidate).casefold())
+    return candidate
 
 
 def source_entry_for_vsc_extract(record: dict[str, object]) -> dict[str, object] | None:
@@ -716,24 +775,31 @@ def build_file_index(
     check_cancel: CancelCheck | None = None,
     skip_links: bool = False,
     stats: WalkStats | None = None,
+    exclude_dirs: Sequence[Path] = (),
 ) -> dict[str, FileEntry]:
+    stats = stats if stats is not None else WalkStats()
     index: dict[str, FileEntry] = {}
-    for path in iter_regular_files(root, check_cancel=check_cancel, skip_links=skip_links, stats=stats):
+    for path in iter_regular_files(
+        root, check_cancel=check_cancel, skip_links=skip_links, stats=stats, exclude_dirs=exclude_dirs
+    ):
         if compute_hashes and check_cancel is not None:
             check_cancel()  # hashing one file can take long
         try:
             stat_result = path.stat()
-        except (FileNotFoundError, PermissionError, OSError):
+        except OSError:
+            stats.unreadable_paths.append(str(path))
             continue
         relative = path.relative_to(root).as_posix()
         key = relative if case_sensitive else relative.lower()
+        sha256 = file_sha256(path) if compute_hashes else ""
         index[key] = FileEntry(
             relative_path=relative,
             absolute_path=str(path.resolve()),
             size=stat_result.st_size,
             modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc).isoformat(),
             modified_ns=stat_result.st_mtime_ns,
-            sha256=file_sha256(path) if compute_hashes else "",
+            sha256=sha256,
+            hash_failed=compute_hashes and not sha256,
         )
     return index
 
@@ -746,28 +812,54 @@ def compare_indexes(
     max_records: int,
     statuses: set[str] | None = None,
     counts: dict[str, int] | None = None,
+    current_unreadable: set[str] = frozenset(),
+    snapshot_unreadable: set[str] = frozenset(),
+    unverified: list[dict[str, object]] | None = None,
+    case_sensitive: bool = False,
 ) -> list[dict[str, object]]:
     """Change records: deleted, then modified, then added (path order within each).
 
     Every key is classified (``counts`` receives exact per-status totals);
     only the returned listing is capped at ``max_records`` (0 = unlimited),
     so a cap never hides a deletion behind additions that sort earlier.
-    ``statuses`` restricts which changes are listed.
+    ``statuses`` restricts which changes are listed. ``unverified`` receives
+    the files one side could not read or hash, under the same cap.
     """
     buckets: dict[str, list[dict[str, object]]] = {"deleted": [], "modified": [], "added": []}
     for key in sorted(set(current_index) | set(snapshot_index)):
         current = current_index.get(key)
         snapshot = snapshot_index.get(key)
-        if current is None and snapshot is not None:
+        reason = ""
+        if current is None and _under_unreadable(key, current_unreadable, case_sensitive=case_sensitive):
+            reason = "current-unreadable"
+        elif snapshot is None and _under_unreadable(key, snapshot_unreadable, case_sensitive=case_sensitive):
+            reason = "snapshot-unreadable"
+        elif (
+            current is not None
+            and snapshot is not None
+            and current.size == snapshot.size
+            and (current.hash_failed or snapshot.hash_failed)
+        ):
+            reason = "hash-failed"
+        if reason:
+            status = "unverified"
+        elif current is None:
             status = "deleted"
-        elif snapshot is None and current is not None:
+        elif snapshot is None:
             status = "added"
-        elif current is not None and snapshot is not None and entries_differ(current, snapshot):
+        elif entries_differ(current, snapshot):
             status = "modified"
         else:
-            continue
+            status = "unchanged"
         if counts is not None:
             counts[status] = counts.get(status, 0) + 1
+        if status == "unverified":
+            if unverified is not None and (max_records <= 0 or len(unverified) < max_records):
+                row = change_record(status, snapshot_label, snapshot=snapshot, current=current)
+                unverified.append({**row, "reason": reason})
+            continue
+        if status == "unchanged":
+            continue
         if statuses is not None and status not in statuses:
             continue
         bucket = buckets[status]
@@ -822,6 +914,8 @@ def entry_payload(entry: FileEntry | None) -> dict[str, object] | None:
     }
     if entry.sha256:
         payload["sha256"] = entry.sha256
+    if entry.hash_failed:
+        payload["hash_status"] = "unreadable"
     return payload
 
 
@@ -845,36 +939,65 @@ def iter_regular_files(
     check_cancel: CancelCheck | None = None,
     skip_links: bool = False,
     stats: WalkStats | None = None,
+    exclude_dirs: Sequence[Path] = (),
 ) -> Iterable[Path]:
     """Regular files below ``root``.
 
-    The default (CLI) walk follows directory links as it always has.
-    ``skip_links`` (API callers) uses ``iter_files_no_links``: symlinked or
-    junction directories are never entered and linked files never yielded
-    (counted in ``stats.skipped_links``), so a link cannot leave ``root`` and
-    a junction loop cannot hang the walk.
+    The default (CLI) walk follows links that stay inside ``root``, except one
+    that leads back to a folder already on its own route (a loop); one that
+    leaves ``root`` is skipped (``RootLinkGuard``), so the examiner's own files
+    are never indexed as evidence. ``skip_links`` (API callers) uses
+    ``iter_files_no_links``: symlinked or junction directories are never
+    entered and linked files never yielded. Skipped links and unreadable paths
+    are recorded in ``stats``; the ``exclude_dirs`` subtrees are not walked.
     """
+    stats = stats if stats is not None else WalkStats()
+    excluded = set(exclude_dirs)
     if skip_links:
-        yield from iter_files_no_links(root, check_cancel=check_cancel, every=CANCEL_CHECK_EVERY, stats=stats)
+        yield from iter_files_no_links(
+            root,
+            check_cancel=check_cancel,
+            every=CANCEL_CHECK_EVERY,
+            stats=stats,
+            prune_dir=excluded.__contains__ if excluded else None,
+        )
         return
-    pending = [root]
+    guard = RootLinkGuard(root)
+    # WHY: linked evidence folders can point at each other; ``route`` holds the real folders left through a link.
+    pending: list[tuple[Path, tuple[Path, ...]]] = [(root, ())]
     walked = 0
     while pending:
-        current = pending.pop()
+        current, route = pending.pop()
         try:
             entries = sorted(current.iterdir(), key=lambda item: item.name)
-        except (FileNotFoundError, NotADirectoryError, PermissionError, OSError):
+        except OSError:
+            stats.unreadable_dirs += 1
+            stats.unreadable_paths.append(str(current))
             continue
         for entry in entries:
             walked += 1
             if check_cancel is not None and walked % CANCEL_CHECK_EVERY == 0:
                 check_cancel()  # every N walked entries, files or not
+            if excluded and entry in excluded:
+                stats.pruned_dirs += 1
+                continue
+            if not guard.allows(entry):
+                stats.skipped_links += 1
+                continue
             try:
                 if entry.is_dir():
-                    pending.append(entry)
+                    entry_route = route
+                    if lstat_is_link(entry):
+                        target = entry.resolve()
+                        entry_route = (*route, current.resolve())
+                        if any(folder == target or target in folder.parents for folder in entry_route):
+                            stats.skipped_links += 1
+                            continue
+                    pending.append((entry, entry_route))
                 elif entry.is_file():
                     yield entry
-            except (FileNotFoundError, PermissionError, OSError):
+            except OSError:
+                stats.unreadable_paths.append(str(entry))
                 continue
 
 
@@ -892,3 +1015,43 @@ def file_sha256(path: Path) -> str:
 def stable_json_hash(payload: dict[str, object]) -> str:
     redacted = {key: value for key, value in payload.items() if key != "manifest_sha256"}
     return hashlib.sha256(json.dumps(redacted, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "backslashreplace")).hexdigest()
+
+
+def fold_index_case(*indexes: dict[str, FileEntry]) -> list[dict[str, FileEntry]]:
+    """``indexes`` keyed by lower-case path; names that differ only by case keep their exact path."""
+    colliding: set[str] = set()
+    for index in indexes:
+        seen: set[str] = set()
+        for key in index:
+            lowered = key.lower()
+            if lowered in seen:
+                colliding.add(lowered)
+            seen.add(lowered)
+    return [
+        {key if key.lower() in colliding else key.lower(): entry for key, entry in index.items()} for index in indexes
+    ]
+
+
+def unreadable_keys(root: Path, stats: WalkStats, *, case_sensitive: bool) -> set[str]:
+    """Index keys of the paths the walk of ``root`` could not read (``.`` is ``root`` itself)."""
+    keys = {Path(path).relative_to(root).as_posix() for path in stats.unreadable_paths}
+    return keys if case_sensitive else {key.lower() for key in keys}
+
+
+def _under_unreadable(key: str, unreadable: set[str], *, case_sensitive: bool) -> bool:
+    if not unreadable:
+        return False
+    key = key if case_sensitive else key.lower()
+    if "." in unreadable or key in unreadable:
+        return True
+    end = key.rfind("/")
+    while end > 0:
+        if key[:end] in unreadable:
+            return True
+        end = key.rfind("/", 0, end)
+    return False
+
+
+def evidence_root_holding(output: Path, roots: Iterable[Path]) -> Path | None:
+    """The evidence root that is, or contains, ``output``."""
+    return next((root for root in roots if path_within(str(output), str(root))), None)

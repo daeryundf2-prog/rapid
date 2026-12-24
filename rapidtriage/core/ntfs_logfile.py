@@ -112,8 +112,8 @@ TAIL_COPY_PAGES = 34
 
 # Window a carved $FILE_NAME FILETIME must fall in to be a name record rather than
 # uninitialised bytes; shared with the $I30 slack carver (core.ntfs_indx).
-FILETIME_MIN_PLAUSIBLE = 119_600_064_000_000_000  # 1980-01-01
-FILETIME_MAX_PLAUSIBLE = 159_017_436_000_000_000  # 2104-12-31
+FILETIME_MIN_PLAUSIBLE = 116_443_872_000_000_000  # WHY: timestamp 1969-12-31 UTC, a day before the Unix epoch some tools set
+FILETIME_MAX_PLAUSIBLE = 159_046_847_990_000_000  # WHY: timestamp 2104-12-31T23:59:59 UTC
 
 
 def operation_label(code: int) -> str:
@@ -162,8 +162,8 @@ def file_name_candidates(data: bytes, *, limit: int = MAX_NAME_CANDIDATES) -> li
     """``$FILE_NAME`` structures in ``data``: ``[{name, parent_entry, created_at}]`` (bounded, deduplicated).
 
     A candidate at ``p`` needs four plausible FILETIMEs at ``p+8..p+40``, a
-    namespace 0-3 at ``p+65`` and a 1-255 character UTF-16 name without
-    control characters at ``p+66``.
+    namespace 0-3 at ``p+65`` and a 1-255 character UTF-16 name NTFS can store
+    at ``p+66`` (no control character, no path or wildcard character).
     """
     found: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -180,7 +180,7 @@ def file_name_candidates(data: bytes, *, limit: int = MAX_NAME_CANDIDATES) -> li
                     name = raw.decode("utf-16le")
                 except UnicodeDecodeError:
                     name = ""
-                if name and all(ch.isprintable() and ch not in "\\/:*?\"<>|" for ch in name) and name not in seen:
+                if name and all(ch >= " " and ch not in "\\/:*?\"<>|" for ch in name) and name not in seen:
                     seen.add(name)
                     parent = int.from_bytes(data[position : position + 8], "little") & 0x0000FFFFFFFFFFFF
                     found.append({"name": name, "parent_entry": parent, "created_at": _filetime_iso(times[0])})
@@ -510,12 +510,14 @@ def _next_header(
                 return header, start, page_end
     if position < page_end:
         return None, position, page_end
-    # ``next_record_offset`` may name the start of a record that continues on
-    # the next page: accept it when its LSN belongs to this page.
+    # WHY: Log format: ``next_record_offset`` may name the start of a record that continues on the next page; it is one
+    # when its LSN belongs to this page, or to its offset in the page that a tail copy stands for.
     page_size = scan.page_size
     header = _read_header(fixed, position, page_size, scan)
     expected = _lsn_offset(header.this_lsn, scan.seq_number_bits) if header is not None else None
-    if expected is None or not page_offset <= expected < page_offset + page_size:
+    if header is None or expected is None:
+        return None, position, page_size
+    if not page_offset <= expected < page_offset + page_size and not (is_copy and _at_own_offset(header, position, page_size)):
         return None, position, page_size
     return header, position, page_size
 

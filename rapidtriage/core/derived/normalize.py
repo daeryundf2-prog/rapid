@@ -43,6 +43,7 @@ PLACEHOLDERS = frozenset(
 MAX_VALUE_CHARS = 2048
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+MAILBOX = re.compile(rf"<\s*({EMAIL.pattern})\s*>")
 PHONE_CHARS = re.compile(r"^\+?[\d\s().-]{7,24}$")
 PHONE_PUNCTUATION = re.compile(r"[\s().-]")
 WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
@@ -77,11 +78,12 @@ def phone_e164(text: str) -> str | None:
     if len(digits) < 7 or len(digits) > 15:
         return None
     stripped = text.lstrip()
-    if stripped.startswith("+"):
-        return f"+{digits}"
-    if digits.startswith("00"):
-        return f"+{digits[2:]}"
-    if digits.startswith("0") and len(digits) in (9, 10, 11):
+    international = digits if stripped.startswith("+") else digits[2:] if digits.startswith("00") else ""
+    if international:
+        # WHY: the E.164 format drops the trunk 0 of "+82 (0)10-…"; no Korean number starts with 0 after 82.
+        return f"+82{international[3:]}" if international.startswith("820") else f"+{international}"
+    # WHY: Korean 0502-0508 forwarding numbers are the only 12-digit numbers in the national format.
+    if digits.startswith("0") and (len(digits) in (9, 10, 11) or (len(digits) == 12 and re.match(r"050[2-8]", digits))):
         return f"+82{digits[1:]}"
     if digits.startswith("0"):
         return digits
@@ -93,6 +95,10 @@ def phone_e164(text: str) -> str | None:
 
 
 def person_key(text: str) -> str:
+    # WHY: in the RFC 5322 format '"boss@corp" <attacker@evil>' the mailbox is in <>; the name before it is free text.
+    mailbox = MAILBOX.search(text)
+    if mailbox:
+        return mailbox.group(1).lower()
     email = EMAIL.search(text)
     if email:
         return email.group(0).lower()

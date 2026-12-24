@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -34,6 +35,9 @@ from .signatures import (
     STATUS_TEXT_BOUNDARY,
     CarvingSignature,
 )
+
+EXTRACT_STEM_MAX_BYTES = 160
+
 
 # Rejections that mean "the bytes after this offset are the same unterminated header block":
 # the rejected range is claimed so every following header line is not re-parsed (quadratic).
@@ -205,7 +209,11 @@ def _build_candidate_entry(
     if claim_end is not None:
         entry[_CLAIM_END] = claim_end
     if extract:
-        output_path = output_dir / f"{path.stem}-{offset:012x}-{digest[:12]}{signature.extension}"
+        stem = path.stem
+        encoded = os.fsencode(stem)
+        if len(encoded) > EXTRACT_STEM_MAX_BYTES:
+            stem = encoded[:EXTRACT_STEM_MAX_BYTES].decode("utf-8", "ignore")
+        output_path = output_dir / f"{stem}-{offset:012x}-{digest[:12]}{signature.extension}"
         if output_path.write_bytes(carved) != len(carved):
             raise OSError(f"short write in carved extract: {output_path}")
         entry["extracted_path"] = str(output_path)

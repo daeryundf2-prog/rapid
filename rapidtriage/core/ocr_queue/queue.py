@@ -65,7 +65,8 @@ def build_ocr_queue(
     image_paths = [
         path
         for path in sorted(resolved_root.rglob("*"), key=lambda item: str(item).lower())
-        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+        # WHY: a linked image in evidence can lead out of the queued folder; the queue reads only files kept in it.
+        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS and not path.is_symlink()
     ]
     if max_items > 0:
         image_paths = image_paths[:max_items]

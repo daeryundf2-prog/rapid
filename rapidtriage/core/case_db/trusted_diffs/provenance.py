@@ -462,6 +462,8 @@ def compare_indexed_integrity_rows(
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
     mismatches: list[dict[str, object]] = []
+    if not trusted_index:
+        mismatches.append({"id": "trusted-manifest", "field": "row", "rapid": len(rapid_index), "trusted": None})
     for key, trusted_row in sorted(trusted_index.items()):
         rapid_row = rapid_index.get(key)
         if rapid_row is None:
@@ -479,10 +481,8 @@ def compare_indexed_integrity_rows(
 
 def index_provenance_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
     indexed: dict[str, Mapping[str, object]] = {}
-    for row in rows:
-        key = str(row.get("target_citation_id") or row.get("review_citation_id") or row.get("source_path") or "")
-        if not key:
-            continue
+    for position, row in enumerate(rows):
+        key = str(row.get("target_citation_id") or row.get("review_citation_id") or row.get("source_path") or f"row:{position}")
         indexed[key] = {
             "source_path": row.get("source_path"),
             "hashes": row.get("hashes"),

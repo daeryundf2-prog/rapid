@@ -7,7 +7,11 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from ..helpers import metadata_matches
 from .cursors import case_search_source_requested
-from .documents import case_document_extraction_errors, search_indexed_documents
+from .documents import (
+    case_document_extraction_error_count,
+    case_document_extraction_errors,
+    search_indexed_documents,
+)
 from .matches import (
     CASE_SEARCH_HIT_TYPE_LABELS,
     attach_review_marks,
@@ -33,13 +37,15 @@ def collect_case_matches(
     verification_status: str | None,
     query_limit: int,
     scan_candidate_limit: int,
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """``(matches, document extraction errors)`` of the requested sources, in review-priority order."""
+) -> tuple[list[dict[str, object]], list[dict[str, object]], int]:
+    """``(matches, newest document extraction errors, their full count)`` of the requested sources, in review-priority order."""
     matches: list[dict[str, object]] = []
     document_errors: list[dict[str, object]] = []
+    document_error_count = 0
     if case_search_source_requested(source_filter, "documents"):
         matches.extend(search_indexed_documents(connection, case_id, keywords, query_limit))
         document_errors = case_document_extraction_errors(connection, case_id)
+        document_error_count = case_document_extraction_error_count(connection, case_id)
     if case_search_source_requested(source_filter, "files"):
         matches.extend(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit))
     if case_search_source_requested(source_filter, "artifacts", "indicators"):
@@ -69,7 +75,7 @@ def collect_case_matches(
         # One record can hit as its raw row, a detection, a summary and a timeline event.
         match["hit_type"] = case_search_hit_type(match)
         match["hit_type_label"] = CASE_SEARCH_HIT_TYPE_LABELS[match["hit_type"]]
-    return matches, document_errors
+    return matches, document_errors, document_error_count
 
 
 def count_case_matches(matches: Sequence[Mapping[str, object]], keywords: Iterable[str]) -> dict[str, dict[str, int]]:

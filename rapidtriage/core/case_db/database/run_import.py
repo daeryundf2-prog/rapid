@@ -181,8 +181,9 @@ class RunImports:
             raise CaseDatabaseError("run summary does not include outputs")
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
-        root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
-        case_root = root.resolve() if str(root) else None
+        root_text = str(summary.get("root") or source_payload.get("analysis_root") or "")
+        # WHY: Path("") is the server's working directory, which is not the evidence folder of the case.
+        case_root = Path(root_text).expanduser().resolve() if root_text else None
 
         with self.connect() as connection:
             apply_schema(connection)
@@ -267,8 +268,8 @@ class RunImports:
         if str(payload.get("tool") or "") != "rapidtriage-vsc-compare":
             raise CaseDatabaseError("VSC compare JSON must come from rapidtriage vsc-compare")
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        current_root = Path(str(payload.get("current_root") or "")).expanduser()
-        case_root = current_root.resolve() if str(current_root) else None
+        root_text = str(payload.get("current_root") or "")
+        case_root = Path(root_text).expanduser().resolve() if root_text else None
 
         with self.connect() as connection:
             apply_schema(connection)
@@ -363,7 +364,9 @@ class RunImports:
         timestamp = now_iso()
         readable = bool(source_path) and (source_allowed is None or source_allowed(source_path))
         size = path_size(source_path) if readable else None
-        hashes = hash_existing_file(source_path) if hash_source and readable else {}
+        # WHY: this digest is the custody record of the evidence source, so it is always of the bytes on disk now; the
+        # metadata-keyed cache would repeat an older digest after a same-size rewrite that kept the file time.
+        hashes = hash_existing_file(source_path, fresh=True) if hash_source and readable else {}
         with self.connect() as connection:
             citation_id = next_citation_id_for_connection(connection, case_id, "evidence")
             cursor = connection.execute(

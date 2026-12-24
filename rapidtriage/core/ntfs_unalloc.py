@@ -282,7 +282,7 @@ def iter_unallocated_chunks(
                 check_cancel()
             want = min(chunk_bytes, end - position, budget)
             data = cache.read(position, want)
-            if not data:
+            if not data and not tail:
                 break
             position += len(data)
             budget -= len(data)
@@ -344,9 +344,12 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
     reader.seek(mft_offset + BITMAP_INODE * record_size)
     record = reader.read(record_size)
     content, runlist, data_size = bitmap_data_attribute(record)
+    wanted = (total_clusters + 7) // 8
+    # WHY: a damaged record can state a shorter $Bitmap; the clusters it does not cover are unknown evidence, not used space.
+    if (len(content) if content is not None else data_size) < wanted:
+        raise NtfsUnallocError("$Bitmap 크기가 볼륨 클러스터 수보다 짧습니다(손상된 MFT 레코드)")
     if content is not None:
         return content
-    wanted = min(data_size, (total_clusters + 7) // 8)
     if wanted > MAX_BITMAP_BYTES:
         raise NtfsUnallocError(f"$Bitmap이 너무 큽니다({wanted:,}바이트 > {MAX_BITMAP_BYTES:,})")
     out = bytearray()
@@ -449,6 +452,8 @@ def open_unallocated_image(
                 offset = sector_offset_arguments(int(partition["byte_offset"]) // sector_size, sector_size)  # type: ignore[call-overload]
                 bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
                 method = "sleuthkit-icat"
+                if bitmap is not None and len(bitmap) * 8 < total_clusters:
+                    bitmap = None
             if bitmap is None:
                 bitmap = _read_bitmap_native(reader, int(partition["byte_offset"]), vbr, total_clusters)  # type: ignore[call-overload]
                 method = "native-mft-record-6"

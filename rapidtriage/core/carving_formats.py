@@ -1085,3 +1085,9 @@ def walk_evtx(window: bytes) -> Boundary | str:
         return "evtx-no-chunks"  # a header with zero chunks is not a recoverable log
     total = EVTX_HEADER_BLOCK + max(declared, chunks) * EVTX_CHUNK
     return _length_boundary(total, window, "chunk-count")
+
+
+def pe_image_file_end(probe: bytes) -> int | None:
+    """End of the on-disk headers, sections and certificate table of a PE image."""
+    layout = _pe_layout(probe) if probe.startswith(b"MZ") else ""
+    return int(layout["end"]) if isinstance(layout, dict) else None  # type: ignore[call-overload]

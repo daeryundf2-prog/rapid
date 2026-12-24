@@ -22,6 +22,10 @@ from .formats import (
 )
 from .redaction import redact_document_text
 
+# WHY: the OOXML format names the body part through a relationship; Word for the web writes word/document2.xml.
+_DOCX_BODY_RE = re.compile(r"word/document[0-9]*\.xml")
+
+
 
 def _check_zip_member_limits(
     archive: zipfile.ZipFile,
@@ -55,7 +59,7 @@ OFFICE_UNMASKED_SECRET_NOTICE = (
 # the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
 # during collection.
 OFFICE_FLAT_TEXT_PARTS = {
-    "docx": ("word/document.xml",),
+    "docx": ("word/document",),
     "pptx": ("ppt/slides/slide",),
     "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
 }
@@ -118,7 +122,10 @@ def _reveals_secret(path: Path, text: str) -> bool:
 
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
     """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
-    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    names = [
+        name for name in archive.namelist()
+        if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind]) and (kind != "docx" or _DOCX_BODY_RE.fullmatch(name))
+    ]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
@@ -146,8 +153,8 @@ def _office_layout(
             archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
     else:
-        part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
-        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+        part_pattern = _DOCX_BODY_RE if kind == "docx" else re.compile(r"ppt/slides/slide[^/]*\.xml")
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if part_pattern.fullmatch(name)]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
     names = [part for _, part in sheets]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
@@ -480,7 +487,7 @@ def _extract_open_document_text(
             max_member_count=max_member_count,
         )
         with archive.open("content.xml") as handle:
-            return " ".join(_extract_xml_text(handle.read()))
+            return _open_document_text(handle.read())
 
 
 def _extract_xml_text(xml_data: bytes) -> list[str]:
@@ -490,3 +497,25 @@ def _extract_xml_text(xml_data: bytes) -> list[str]:
         if node.text and node.text.strip():
             texts.append(node.text.strip())
     return texts
+
+
+def _open_document_text(xml_data: bytes) -> str:
+    """``content.xml`` with one line per paragraph; text an inline element is followed by belongs to its paragraph."""
+    blocks: list[list[str]] = [[]]
+    stack: list[tuple[ET.Element, list[str], bool]] = [(safe_xml_fromstring(xml_data), blocks[0], False)]
+    while stack:
+        node, block, is_tail = stack.pop()
+        if is_tail:
+            block.append(node.tail or "")
+            continue
+        namespace, _, name = node.tag.rpartition("}")
+        # WHY: the OpenDocument format marks inline text with elements of its text namespace; a paragraph, or
+        # an element of another namespace (frame, annotation, author), holds text of its own.
+        if name in {"p", "h"} or not namespace.endswith("text:1.0"):
+            block = []
+            blocks.append(block)
+        block.append({"tab": "\t", "s": " ", "line-break": "\n"}.get(name, "") + (node.text or ""))
+        for child in reversed(node):
+            stack.append((child, block, True))
+            stack.append((child, block, False))
+    return "\n".join(text for block in blocks if (text := "".join(block).strip()))

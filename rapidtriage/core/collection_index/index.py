@@ -98,7 +98,6 @@ class CollectionIndex:
         # ``root`` to back it (RAPIDTRIAGE_E01_SELECTIVE); its listing/content all come from the
         # row, and a full read uses register_e01_image_source's image.
         self.catalog_only: dict[str, tuple[str, int]] = {}
-        self.image_source = _E01_IMAGE_SOURCES.get(self.real_root)
 
     def key(self, path: str) -> str:
         # Providers use both the spelling supplied by the operator and resolved paths.
@@ -357,11 +356,13 @@ class CollectionIndex:
 
     def read_catalog_only(self, key: str) -> bytes:
         """Full bytes of the catalog-only file ``key``, read on demand from the E01 image
-        ``register_e01_image_source`` recorded for this index's root."""
+        ``register_e01_image_source`` recorded for the stage folder its extraction root is in."""
         relative, size = self.catalog_only[key]
-        if self.image_source is None:
+        extraction_root = key[: -len(relative)].rstrip(os.sep)
+        source = _E01_IMAGE_SOURCES.get(os.path.realpath(os.path.dirname(extraction_root)))
+        if source is None:
             raise OSError(errno.EIO, "no E01 image source registered for a catalog-only read", key)
-        segments, partition_offset, partition_size = self.image_source
+        segments, partition_offset, partition_size = source
         module, problem = _load_extract_module()
         if module is None:
             raise OSError(errno.EIO, f"E01 extraction extension unavailable for a catalog-only read: {problem}", key)

@@ -12,9 +12,9 @@ from ..aes_cbc import aes_cbc_decrypt
 from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge, _inflate
 from .pdf_syntax import (
     _PDF_ENDSTREAM_RE,
-    _PDF_OBJ_RE,
     _PDF_REF_RE,
     _PDF_STREAM_SPLIT_RE,
+    _iter_pdf_objects,
     _pdf_dict_value,
     _pdf_int,
     _pdf_literal_end,
@@ -268,16 +268,13 @@ class _PdfDocument:
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
         self.fonts: dict[int, _PdfFont] = {}
-        for match in _PDF_OBJ_RE.finditer(data):
-            number = int(match.group(1))
-            generation = int(match.group(2))
-            body = match.group(3)
+        for number, generation, body, offset in _iter_pdf_objects(data):
             parts = _PDF_STREAM_SPLIT_RE.split(body, maxsplit=1)
             if len(parts) == 2:
                 dictionary, stream = parts[0], _PDF_ENDSTREAM_RE.sub(b"", parts[1])
-                self._define(number, _PdfObject(dictionary, stream, number, generation), match.start())
+                self._define(number, _PdfObject(dictionary, stream, number, generation), offset)
             else:
-                self._define(number, _PdfObject(body, None, number, generation), match.start())
+                self._define(number, _PdfObject(body, None, number, generation), offset)
         if self.encrypted():
             encrypt = _pdf_dict_value(self._trailer_region(), b"Encrypt") or b""
             obj = self.get(_pdf_ref(encrypt))

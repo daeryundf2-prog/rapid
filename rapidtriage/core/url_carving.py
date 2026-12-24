@@ -113,13 +113,16 @@ def _scan_window(
     patterns: list[tuple[re.Pattern[bytes], str]],
     found: dict[tuple[str, str], dict[str, object]],
     state: UrlCarveState,
+    resume: dict[str, int],
 ) -> None:
     """Matches of ``window`` starting before ``cutoff`` (the rest belongs to the next window);
-    ``base`` is the offset of ``window[0]`` in the source."""
+    ``base`` is the offset of ``window[0]`` in the source. ``resume`` keeps the end offset of each
+    encoding's last match, so a URL nested in a match that crosses ``cutoff`` is not read again."""
     for pattern, encoding in patterns:
-        for match in pattern.finditer(window):
+        for match in pattern.finditer(window, max(resume.get(encoding, 0) - base, 0)):
             if match.start() >= cutoff:
                 break
+            resume[encoding] = base + match.end()
             text = match.group(0).decode("ascii" if encoding == "ascii" else "utf-16-le", errors="replace")
             _add(found, state, text, encoding, base + match.start())
 
@@ -139,12 +142,13 @@ def scan_url_source(
     offset = 0
     tail = b""
     patterns = _patterns(ascii_urls, utf16_urls)
+    resume: dict[str, int] = {}
     with path.open("rb") as handle:
         while offset < read_limit:
             if check_cancel is not None:
                 check_cancel()
             chunk = handle.read(min(CHUNK_BYTES, read_limit - offset))
-            if not chunk:
+            if not chunk and not tail:
                 break
             offset += len(chunk)
             scanned += len(chunk)
@@ -155,9 +159,9 @@ def scan_url_source(
             # window where it starts before the overlap (URLs are shorter than the overlap, so it
             # ends inside the window); the last window takes everything.
             cutoff = len(window) if final else max(len(window) - OVERLAP_BYTES, 0)
-            _scan_window(window, base, cutoff, patterns, found, state)
+            _scan_window(window, base, cutoff, patterns, found, state, resume)
             tail = window[cutoff:]
-            if state.capped:
+            if state.capped or not chunk:
                 break
     return list(found.values()), scanned
 
@@ -173,8 +177,9 @@ def scan_url_windows(
     ``base`` is an absolute image byte offset, so is every candidate's ``offset``)."""
     found: dict[tuple[str, str], dict[str, object]] = {}
     patterns = _patterns(ascii_urls, utf16_urls)
+    resume: dict[str, int] = {}
     for window, base, cutoff in windows:
-        _scan_window(window, base, cutoff, patterns, found, state)
+        _scan_window(window, base, cutoff, patterns, found, state, resume)
         if state.capped:
             break
     return list(found.values())

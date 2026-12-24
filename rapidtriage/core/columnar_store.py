@@ -135,40 +135,33 @@ def write_parquet_artifacts(
         (name, pa.int64() if name in {"offset", "length"} else pa.bool_() if isinstance(value, bool) else pa.float64() if isinstance(value, float) else pa.string())
         for name, value in empty_columnar_row().items()
     ])
-    writer = None
     rows: list[dict[str, object]] = []
     record_count = 0
     rejected_count = 0
     row_group_count = 0
-    for index, record in enumerate(records, start=1):
-        validation_errors = validate_artifact_record(record)
-        if validation_errors:
-            rejected_count += 1
-            if reject_invalid:
-                continue
-        rows.append(normalize_artifact_record_for_columnar(record, fallback_id=f"invalid-{index}"))
-        if len(rows) >= row_group_size:
-            table = pa.Table.from_pylist(rows, schema=schema)
-            if writer is None:
-                writer = pq.ParquetWriter(output_path, table.schema)
-            writer.write_table(table)
-            record_count += len(rows)
-            row_group_count += 1
-            rows.clear()
-    if rows:
-        table = pa.Table.from_pylist(rows, schema=schema)
-        if writer is None:
-            writer = pq.ParquetWriter(output_path, table.schema)
-        writer.write_table(table)
-        record_count += len(rows)
-        row_group_count += 1
-        rows.clear()
-    if writer is not None:
-        writer.close()
-    else:
-        table = pa.Table.from_pylist([empty_columnar_row()], schema=schema).slice(0, 0)
-        pq.write_table(table, output_path)
-        row_group_count = 0
+    temporary = output_path.with_name(f"{output_path.name}.tmp")
+    try:
+        with pq.ParquetWriter(temporary, schema) as writer:
+            for index, record in enumerate(records, start=1):
+                if validate_artifact_record(record):
+                    rejected_count += 1
+                    if reject_invalid:
+                        continue
+                rows.append(normalize_artifact_record_for_columnar(record, fallback_id=f"invalid-{index}"))
+                if len(rows) >= row_group_size:
+                    writer.write_table(pa.Table.from_pylist(rows, schema=schema))
+                    record_count += len(rows)
+                    row_group_count += 1
+                    rows.clear()
+            if rows:
+                writer.write_table(pa.Table.from_pylist(rows, schema=schema))
+                record_count += len(rows)
+                row_group_count += 1
+        # WHY: a conversion that stopped part way must not leave a file that reads as all artifact rows.
+        temporary.replace(output_path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     manifest = {
         "command": "parquet-artifact-store",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -180,7 +173,7 @@ def write_parquet_artifacts(
         "row_group_size": row_group_size,
         "row_group_count": row_group_count,
         "streaming_safe": True,
-        "column_count": len(table.schema),
+        "column_count": len(schema),
         "storage_role": "high-volume-artifact-columnar-store",
     }
     return ColumnarWriteResult(

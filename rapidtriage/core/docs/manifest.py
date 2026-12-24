@@ -13,9 +13,11 @@ from typing import Protocol
 from ...artifacts import all_providers, collect_cached
 from .. import collection_index
 from ..artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from ..collection_scope import capture_provider_decoders
 from ..collection_scope import scopes as collection_scopes
 from ..collector_errors import collector_error_entry
 from ..input_root import InputRoot, resolve_input_root
+from ..native_engines import decoder_history, package_source_identity
 from .result_writer import write_result
 
 MANIFEST_COLLECT_MAX_WORKERS = 8
@@ -130,16 +132,19 @@ def build_manifest(
         # Providers outside the run profile are not run outputs
         # (artifacts_<kind>); keep them apart from the per-kind outputs.
         output_path = records_dir / MANIFEST_ONLY_RECORDS_DIR / f"rapidtriage-artifacts-{progress_key}.json"
-        payload = run_artifact_collection(
-            input_root,
-            kind=progress_key,
-            collector_options={"media_hash_profile": media_hash_profile} if progress_key == "media-image" else None,
-            records_path=output_path.with_suffix(".jsonl"),
-            use_cache=False,
-            check_cancel=cancel_checker(progress_key) if callable(cancel_checker) else None,
-            on_rows=rows_reporter(progress_key) if callable(rows_reporter) else None,
-            on_message=message_reporter(progress_key) if callable(message_reporter) else None,
-        )
+        started_at = dt.datetime.now(dt.timezone.utc).isoformat()
+        with capture_provider_decoders() as counts:
+            payload = run_artifact_collection(
+                input_root,
+                kind=progress_key,
+                collector_options={"media_hash_profile": media_hash_profile} if progress_key == "media-image" else None,
+                records_path=output_path.with_suffix(".jsonl"),
+                use_cache=False,
+                check_cancel=cancel_checker(progress_key) if callable(cancel_checker) else None,
+                on_rows=rows_reporter(progress_key) if callable(rows_reporter) else None,
+                on_message=message_reporter(progress_key) if callable(message_reporter) else None,
+            )
+        payload["decoder_history"] = decoder_history(counts, started_at, package_source_identity()["package_source_sha256"])
         write_result(payload, output_path)
         row = manifest_summary_row(provider, payload, output_path=output_path)
         summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}

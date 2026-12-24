@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def with_recovery_unlock_profile(result: EvidenceAdapterResult) -> EvidenceAdapt
     enriched = replace(
         result,
         recovery_unlock_profile=recovery_profile,
-        warnings=[*result.warnings, *snapshot_scan_warnings(recovery_profile)],
+        warnings=[*result.warnings, *snapshot_scan_warnings(recovery_profile), *fde_scan_warnings(recovery_profile)],
     )
     if enriched.image_stress_workflow_profile is not None:
         return enriched
@@ -144,3 +145,26 @@ def adapter_support_level(adapter: EvidenceAdapter) -> str:
     if isinstance(adapter, MemoryDumpAdapter):
         return "import-tool-output"
     return "detected-only"
+
+
+def fde_scan_warnings(recovery_profile: Mapping[str, object]) -> list[str]:
+    workflow = recovery_profile.get("fde_unlock_workflow")
+    if not isinstance(workflow, Mapping) or workflow.get("status") == "indicator-found":
+        return []
+    coverage = workflow.get("scan_coverage")
+    if coverage == "container-bytes-only":
+        return [
+            "Encryption scan read the container file's own bytes, not the volume inside it (컨테이너 바이트만 확인): "
+            "whether the volume is encrypted (BitLocker/LUKS) is unknown."
+        ]
+    if coverage not in {"prefix-only", "prefix-and-partition-starts"}:
+        return []
+    partition_scan = workflow.get("partition_scan")
+    unread = partition_scan.get("unread_partition_offsets") if isinstance(partition_scan, Mapping) else None
+    checked = " and the first sector of each partition" if coverage == "prefix-and-partition-starts" else ""
+    return [
+        f"Encryption scan read only the first {workflow.get('scan_limit_bytes', 0):,} of "
+        f"{workflow.get('source_size_bytes', 0):,} bytes{checked} (일부만 확인): "
+        "no BitLocker/LUKS indicator was found there; the rest is unknown."
+        + (f" {len(unread)} partitions start past the end of this file and were not read." if unread else "")
+    ]

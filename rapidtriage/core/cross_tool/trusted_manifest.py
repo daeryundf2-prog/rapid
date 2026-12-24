@@ -416,7 +416,7 @@ def file_integrity(path: Path) -> dict[str, object]:
         for entry in sorted(resolved.rglob("*")):
             if not entry.is_file():
                 continue
-            entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+            entry_hash = str(file_integrity(entry)["sha256"])
             hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode("utf-8", "surrogatepass"))
             size += entry.stat().st_size
         return {

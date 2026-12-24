@@ -73,7 +73,7 @@ def printable_ratio(text: str) -> float:
 def decode_text_bytes(data: bytes) -> str:
     """Decode a plain-text file: BOM (UTF-8/16/32), BOM-less UTF-16 (NUL in
     every other byte: WER/setup logs), strict UTF-8, strict CP949 (Korean
-    ANSI), else UTF-8 with U+FFFD replacements (not counted as binary)."""
+    ANSI), else UTF-8 or CP949 with U+FFFD replacements (not counted as binary)."""
     return detect_and_decode_text(data)[0]
 
 
@@ -105,7 +105,13 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
-    return decode_text_with(data, "utf-8", final=final), "utf-8"
+    utf8 = decode_text_with(data, "utf-8", final=final)
+    cp949 = decode_text_with(data, "cp949", final=final)
+    # WHY: one cut or damaged byte in a CP949 evidence file fails both strict codecs; UTF-8 would then
+    # replace all its Korean text, CP949 only that byte.
+    if cp949.count(_REPLACEMENT_CHAR) * 4 < utf8.count(_REPLACEMENT_CHAR):
+        return cp949, "cp949"
+    return utf8, "utf-8"
 
 
 def decode_text_with(data: bytes, codec: str, *, final: bool = True) -> str:

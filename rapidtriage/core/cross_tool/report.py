@@ -19,6 +19,10 @@ from .trusted_manifest import (
     file_integrity,
 )
 
+# WHY: the report lists a sample of a tool's source record keys; the comparison itself uses every key.
+MAX_REPORTED_KEYS = 5000
+
+
 
 def build_cross_tool_validation_report(
     *,
@@ -102,8 +106,8 @@ def build_cross_tool_validation_report(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "status": status,
         "min_overlap": min_overlap,
-        "rapid_output": rapid_dataset,
-        "reference_outputs": list(reference_datasets.values()),
+        "rapid_output": _reported_dataset(rapid_dataset),
+        "reference_outputs": [_reported_dataset(dataset) for dataset in reference_datasets.values()],
         "backlog_items": mapped_items,
         "source_evidence_integrity": source_evidence_integrity,
         "independent_review_integrity": independent_review_integrity,
@@ -132,3 +136,8 @@ def build_cross_tool_validation_report(
         write_result(payload, output.expanduser().resolve())
         payload["output"] = str(output.expanduser().resolve())
     return payload
+
+
+def _reported_dataset(dataset: Mapping[str, object]) -> dict[str, object]:
+    keys = dataset.get("keys")
+    return {**dataset, "keys": keys[:MAX_REPORTED_KEYS] if isinstance(keys, list) else []}

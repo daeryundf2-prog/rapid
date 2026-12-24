@@ -12,7 +12,8 @@ from .field_policy import (
     is_provenance_subtree,
 )
 
-MAX_SCALAR_LENGTH = 4096
+# WHY: EVTX rows keep script blocks and command lines whole up to 64 KiB; a shorter limit skipped the URLs and addresses in them without a trace.
+MAX_SCALAR_LENGTH = 64 * 1024
 
 
 def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str, str, dict[str, str]]]:
@@ -27,7 +28,11 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
             if isinstance(item, (Mapping, list)):
                 if key_text == "ioc_hits" or (is_provenance_subtree(key_text) and not is_evidence_named_map(pointer)):
                     continue
-                yield from iter_scalar_contexts(item, child_pointer)
+                if isinstance(item, list):
+                    skipped = is_provenance_leaf(key_text) and not is_evidence_named_map(pointer)
+                    yield from _iter_list_contexts(item, child_pointer, None if skipped else context)
+                else:
+                    yield from iter_scalar_contexts(item, child_pointer)
                 continue
             if item is None or (is_provenance_leaf(key_text) and not is_evidence_named_map(pointer)):
                 continue
@@ -36,8 +41,7 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
                 yield child_pointer, text, context
         return
     if isinstance(value, list):
-        for index, item in enumerate(value):
-            yield from iter_scalar_contexts(item, f"{pointer}/{index}")
+        yield from _iter_list_contexts(value, pointer, None)
 
 
 CONTEXT_KEYS: tuple[str, ...] = ("path", "source_path", "artifact_type", "kind", "event_type", "source", "parser")
@@ -54,3 +58,19 @@ def context_from_mapping(value: Mapping[str, object]) -> dict[str, str]:
 
 def escape_pointer(value: str) -> str:
     return value.replace("~", "~0").replace("/", "~1")
+
+
+def _iter_list_contexts(
+    items: list[object], pointer: str, context: dict[str, str] | None
+) -> Iterable[tuple[str, str, dict[str, str]]]:
+    """Scalars under a list; its own plain items belong to the field that holds it (``context``; ``None``: not scanned)."""
+    for index, item in enumerate(items):
+        child_pointer = f"{pointer}/{index}"
+        if isinstance(item, list):
+            yield from _iter_list_contexts(item, child_pointer, context)
+        elif isinstance(item, Mapping):
+            yield from iter_scalar_contexts(item, child_pointer)
+        elif context is not None and item is not None:
+            text = str(item)
+            if text and len(text) <= MAX_SCALAR_LENGTH:
+                yield child_pointer, text, context

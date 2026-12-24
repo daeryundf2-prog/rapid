@@ -159,6 +159,20 @@ def sqlite_wal_deleted_record_candidate_count(wal_info: dict[str, object]) -> in
     )
 
 
+def sqlite_wal_deleted_record_scan_limits(wal_info: dict[str, object]) -> list[str]:
+    """The preview limits that ended the search for deleted records early; empty when every WAL frame was searched whole."""
+    frames = wal_info.get("frames")
+    if not isinstance(frames, list):
+        return []
+    limits = set()
+    if int(wal_info.get("estimated_frame_count") or 0) > len(frames):
+        limits.add("frame-preview-limit-reached")
+    for name in ("freeblock_profile", "deleted_record_candidate_profile"):
+        for _frame, profile in iter_wal_page_profiles(wal_info, name):
+            limits.update(item for item in profile["anomalies"] if item.endswith("-preview-limit-reached"))
+    return sorted(limits)
+
+
 def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile: dict[str, object]) -> dict[str, object]:
     rootpage_map = sqlite_schema_rootpage_map(schema_profile)
     if not rootpage_map:

@@ -160,13 +160,14 @@ def _encryption_state(recovery_unlock_profile: Mapping[str, object]) -> tuple[st
     if not isinstance(workflow, Mapping):
         workflow = recovery_unlock_profile
     status = str(workflow.get("status") or "not-inspected")
-    indicator_count = sum(1 for item in workflow.get("indicators", []) if isinstance(item, Mapping))
-    suspected = indicator_count > 0 or status in {
+    products = [item.get("product_hint") for item in workflow.get("indicators", []) if isinstance(item, Mapping)]
+    # WHY: "EFI PART", the GPT header every modern disk format has, is reported as a hint without an encryption product.
+    suspected = any(product in {"BitLocker", "LUKS"} for product in products) or status in {
         "indicator-found",
         "unlock-material-required",
         "external-unlock-required-if-detected",
     }
-    return status, indicator_count, suspected
+    return status, len(products), suspected
 
 
 def _image_source_integrity_rows(

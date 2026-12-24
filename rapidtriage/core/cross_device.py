@@ -171,6 +171,7 @@ def build_cross_device_ioc_package(
             str(item["value"]),
         )
     )
+    shared_total = len(shared_iocs)
     shared_iocs = shared_iocs[:max_shared]
     shared_keys = {(item["type"], item["value"]) for item in shared_iocs}
     movement_hints = [hint for hint in movement_hints if (hint["type"], hint["value"]) in shared_keys]
@@ -191,9 +192,12 @@ def build_cross_device_ioc_package(
         },
         "summary": {
             "run_count": len(run_entries),
+            "unread_run_count": sum(device["indicators_status"] != "read" for device in devices),
             "device_count": len({d["device_root"] for d in devices}) or len(devices),
             "indicator_rows_seen": total_indicators,
             "shared_ioc_count": len(shared_iocs),
+            "shared_ioc_total": shared_total,
+            "shared_iocs_truncated": shared_total > len(shared_iocs),
             "movement_hint_count": len(movement_hints),
         },
         "devices": devices,

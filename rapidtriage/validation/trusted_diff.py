@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
@@ -268,7 +268,7 @@ def _result(
         "manifest_path": str(manifest_path),
         "rapid_results_path": str(rapid_results_path),
         "trusted_results_path": str(trusted_results_path),
-        "compared_at_utc": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "compared_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "counts": counts,
         "diffs": [diff_entry_to_dict(diff) for diff in diffs],
         "errors": [{"path": error.path, "message": error.message, "validator": error.validator} for error in errors],

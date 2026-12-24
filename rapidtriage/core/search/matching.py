@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from ..evidence_text import plain_text
-from ..search_index.regex_guard import RegexRejected, analyze_regex
+from ..search_index.regex_guard import RegexRejected, analyze_regex, required_literal
 from ..textnorm import normalize_nfc, normalize_search_text
 from .outputs import SearchError
 
@@ -81,6 +81,7 @@ def build_keyword_match_plan(
         if mode == "regex":
             try:
                 entry["regex"] = re.compile(normalize_nfc(keyword), flags=re.IGNORECASE | re.MULTILINE)
+                entry["literal"] = required_literal(normalize_nfc(keyword), "i").lower()
             except re.error:
                 entry["regex"] = None
         elif mode == "fuzzy":
@@ -102,6 +103,7 @@ def match_keywords(
     entries = list(plan) if plan is not None else build_keyword_match_plan(keywords, search_options=search_options)
     lower: str | None = None
     nfc_text: str | None = None
+    nfc_lower: str | None = None
     tokens: set[str] | None = None
     matched: list[str] = []
     for entry in entries:
@@ -113,6 +115,12 @@ def match_keywords(
                 continue
             if nfc_text is None:
                 nfc_text = normalize_nfc(text)
+            literal = str(entry.get("literal") or "")
+            if literal:
+                if nfc_lower is None:
+                    nfc_lower = nfc_text.lower()
+                if literal not in nfc_lower:
+                    continue
             if pattern.search(nfc_text):
                 matched.append(keyword)
             continue

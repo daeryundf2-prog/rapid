@@ -81,7 +81,11 @@ def attach_validation_diff_outputs(
     prior = summary.get("validation_diff_attachments")
     previous_rows = []
     if isinstance(prior, Mapping) and isinstance(prior.get("items"), list):
-        previous_rows = [item for item in prior["items"] if isinstance(item, Mapping)]
+        # WHY: a replaced receipt keeps no second row: its attached file and SHA-256 are those of the new one.
+        replaced = {row["output_key"] for row in rows}
+        previous_rows = [
+            item for item in prior["items"] if isinstance(item, Mapping) and item.get("output_key") not in replaced
+        ]
     attachment_manifest = {
         "profile_version": "run-validation-diff-attachments-v1",
         "attached_at": attached_at,

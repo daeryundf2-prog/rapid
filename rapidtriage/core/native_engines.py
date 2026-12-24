@@ -46,6 +46,7 @@ from threading import RLock
 from types import ModuleType
 
 from .. import __version__
+from .collection_scope import decoder_audit_fields
 
 AUTO = "auto"
 PYTHON = "python"
@@ -499,3 +500,24 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 checkout_commit=checkout, commit_matches=(commit == checkout) if commit and checkout else None,
             )
     return statuses
+
+
+def decoder_history(
+    counts: collections.Counter[tuple[str, str, str, str]], collected_at: str, package_source_sha256: object, *, evtx_engine: object = None,
+) -> list[dict[str, object]]:
+    """Per engine observed in ``counts`` (``capture_provider_decoders``), the build that produced this output's rows."""
+    fields = decoder_audit_fields(counts)
+    if not fields:
+        return []
+    return [
+        {
+            "engine": status["engine"],
+            "collected_at": collected_at,
+            "package_source_sha256": package_source_sha256,
+            "selected": status["active"],
+            "sha256": status["sha256"],
+            **fields[str(status["engine"])],
+        }
+        for status in engine_statuses(str(evtx_engine) if evtx_engine else None)
+        if status["engine"] in fields
+    ]

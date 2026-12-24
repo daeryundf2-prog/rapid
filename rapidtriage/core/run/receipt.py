@@ -101,7 +101,7 @@ def native_engine_executions(
 
 def run_tool_build_identity(
     evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None,
-    media_scan_builds: list[dict[str, object]] | None = None,
+    media_scan_builds: list[dict[str, object]] | None = None, indicator_kernel: object = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -119,7 +119,9 @@ def run_tool_build_identity(
     (mixed when both ran) and runtime retry counts from the run scope.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
-    environment for EVTX, so the EVTX entry is the selection the rows got."""
+    environment for EVTX, so the EVTX entry is the selection the rows got.
+    ``indicator_worker`` is the indicators output's own record (``indicator_kernel``) of the worker
+    build that matched it, on a reused output the build of the run that made it."""
     outcomes = executed or {}
     decoder_fields = decoder_audit_fields()
     engines = []
@@ -144,7 +146,10 @@ def run_tool_build_identity(
         if entry["executed"] and entry["executed"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
-    return {**package_source_identity(), "native_engines": engines}
+    identity = {**package_source_identity(), "native_engines": engines}
+    if isinstance(indicator_kernel, Mapping):
+        identity["indicator_worker"] = dict(indicator_kernel)
+    return identity
 
 
 def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, object]]:

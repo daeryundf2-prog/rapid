@@ -10,6 +10,7 @@ falls back to its own matcher on any worker failure.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import queue
 import shutil
@@ -22,11 +23,11 @@ from pathlib import Path
 
 from .json_stream import iter_jsonl_lines, parse_jsonl_line
 
-_MAGIC = b"RIND3\n"
-_JSONL_MAGIC = b"RINDJ3\n"
+_MAGIC = b"RIND4\n"
+_JSONL_MAGIC = b"RINDJ4\n"
 _U32 = struct.Struct("<I")
 _HIT = struct.Struct("<IIII")
-_MAX_SCALAR = 4096
+_MAX_SCALAR = 64 * 1024
 _MAX_ROWS = 8192
 _MAX_BATCH_BYTES = 1024 * 1024
 _TIMEOUT = 30.0
@@ -361,6 +362,7 @@ class IndicatorBatch:
         self._native_rows = 0
         self._python_rows = 0
         self._fallback_reason: str | None = None
+        self._worker_sha256 = worker_sha256()
 
     @property
     def metadata(self) -> dict[str, object]:
@@ -368,6 +370,8 @@ class IndicatorBatch:
             "native_rows": self._native_rows,
             "python_rows": self._python_rows,
             "fallback_reason": self._fallback_reason,
+            # WHY: provenance: a resumed run reuses these matches, so the output names the build that made them.
+            "executed_sha256": self._worker_sha256 if self._native_rows else None,
         }
 
     def add(self, text: str, source: Mapping[str, str]) -> None:
@@ -545,3 +549,12 @@ def _decode_python_lines(
         if index is not None:
             rows.append((index, row))
     return rows
+
+
+def worker_sha256() -> str | None:
+    """SHA-256 of the worker binary :func:`worker_path` runs; ``None`` without a readable one."""
+    worker = worker_path()
+    try:
+        return hashlib.sha256(worker.read_bytes()).hexdigest() if worker is not None else None
+    except OSError:
+        return None

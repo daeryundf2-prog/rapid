@@ -31,6 +31,7 @@ from .wal_frames import (
     missing_wal_info,
     parse_sqlite_wal_file,
     sqlite_wal_deleted_record_candidate_count,
+    sqlite_wal_deleted_record_scan_limits,
     sqlite_wal_freeblock_preview_count,
     sqlite_wal_schema_mapped_record_count,
 )
@@ -103,6 +104,7 @@ def build_sqlite_wal_preview(
             "schema_aware_record_mapping_attempted": schema_profile.get("status") == "parsed",
             "schema_mapped_record_count": sqlite_wal_schema_mapped_record_count(wal_info),
             "deleted_record_candidate_count": sqlite_wal_deleted_record_candidate_count(wal_info),
+            "deleted_record_scan_limits": sqlite_wal_deleted_record_scan_limits(wal_info),
             "trusted_tool_comparison_status": trusted_tool_profile.get("status"),
             "trusted_tool_comparison_ready": trusted_tool_profile.get("summary", {}).get("ready_for_candidate_diff", False),
             "trusted_semantic_diff_status": trusted_semantic_diff_profile.get("status"),

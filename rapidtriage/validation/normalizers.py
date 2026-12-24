@@ -25,6 +25,7 @@ SUPPORTED_TOOLS: Final = frozenset(
         "tsk-recover-manifest-placeholder",
     },
 )
+REQUIRED_TSV_COLUMNS: Final = frozenset({"normalized_path", "observed_status", "recovery_mode", "size_bytes", "sha256"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +74,11 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
     error_count = 0
     inconclusive_count = 0
     try:
-        with input_path.open("r", encoding="utf-8", newline="") as file_obj:
+        with input_path.open("r", encoding="utf-8-sig", newline="") as file_obj:
             reader = csv.DictReader(file_obj, delimiter="\t", quoting=csv.QUOTE_NONE)
+            missing_columns = REQUIRED_TSV_COLUMNS - set(reader.fieldnames or ())
+            if missing_columns:
+                return _error(f"input file has no column: {', '.join(sorted(missing_columns))}")
             for index, row in enumerate(reader, start=1):
                 size_bytes, row_error = _validated_size_bytes(index, row)
                 if row_error is not None:
@@ -137,7 +141,7 @@ def _error_summary(prefix: str, errors: list[ManifestValidationError]) -> str:
 def _row_to_item(index: int, row: dict[str, str | None], size_bytes: int | None) -> JsonObject:
     source_run_id = row.get("source_tool_run_id") or "synthetic-tsv-normalized-001"
     return {
-        "item_id": f"synthetic-tsv-{index:03d}",
+        "item_id": row.get("item_id") or f"synthetic-tsv-{index:03d}",
         "normalized_path": row.get("normalized_path") or "",
         "observed_status": row.get("observed_status") or "inconclusive",
         "recovery_mode": row.get("recovery_mode") or "none",

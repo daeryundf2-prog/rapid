@@ -60,7 +60,7 @@ class TimestampOutOfRange(Rule):
                 found.append((str(key), value))
             elif year >= self._latest.year - 1:
                 moment = parse_time(value)
-                if moment is not None and moment > self._latest:
+                if year == 9999 or (moment is not None and moment > self._latest):
                     found.append((str(key), value))
             if len(found) >= 3:
                 break

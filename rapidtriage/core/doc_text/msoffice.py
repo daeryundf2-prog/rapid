@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .decoding import DocumentText, code_page_codec, finalize
+from .hwp import _with_losses
 from .ole import OleError, open_ole
 
 # --- Word .doc (OLE2) -------------------------------------------------------------
@@ -87,7 +88,8 @@ def extract_doc_text(path: Path) -> DocumentText:
         text = "\n".join(_utf16_runs(word[0x200:]))
         method = "doc-text-runs"
         warnings.append("piece table 해석 실패: UTF-16 텍스트 처리 작업으로 대체")
-    return finalize(_clean_word_text(text), method=method, warnings=warnings)
+    losses = ["본문 구조(piece table) 해석 실패로 문자열만 수집"] if method == "doc-text-runs" else []
+    return _with_losses(finalize(_clean_word_text(text), method=method, warnings=warnings), losses)
 
 
 # --- Excel .xls (BIFF8) -----------------------------------------------------------------

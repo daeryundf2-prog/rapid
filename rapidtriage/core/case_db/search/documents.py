@@ -210,6 +210,16 @@ def _document_match(connection: sqlite3.Connection, row: Mapping[str, object], k
     }
 
 
+def case_document_extraction_error_count(connection: sqlite3.Connection, case_id: str) -> int:
+    """All recorded extraction failures; :func:`case_document_extraction_errors` lists only the newest ones."""
+    return int(
+        connection.execute(
+            "SELECT COUNT(*) FROM audit_event WHERE case_id = ? AND action = 'document-text-extraction' AND result = 'failed'",
+            (case_id,),
+        ).fetchone()[0]
+    )
+
+
 def case_document_extraction_errors(
     connection: sqlite3.Connection,
     case_id: str,

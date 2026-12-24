@@ -315,7 +315,8 @@ def migrate_string_tags(connection: sqlite3.Connection) -> int:
         "SELECT id, case_id, tags_json, reviewer FROM review_mark WHERE tag_ids_json IS NULL"
     ).fetchall()
     for row in rows:
-        names = mark_tag_names(row[2])
+        # WHY: an examiner's old free-text tag that is too long for a case_tag row was erased from the verdict here.
+        names = [storable_tag_name(name) for name in mark_tag_names(row[2])]
         ids = resolve_tag_names(connection, str(row[1]), names, actor=str(row[3] or "") or "migration")
         connection.execute(
             "UPDATE review_mark SET tag_ids_json = ?, tags_json = ? WHERE id = ?",
@@ -326,3 +327,9 @@ def migrate_string_tags(connection: sqlite3.Connection) -> int:
 
 
 register_schema_extension(apply_review_schema)
+
+
+def storable_tag_name(value: str) -> str:
+    """``value`` as a name ``case_tag`` can hold: control characters removed, over-long names cut with ``…``."""
+    text = " ".join("".join(ch for ch in value if not unicodedata.category(ch).startswith("C")).split())
+    return text if len(text) <= TAG_NAME_MAX else f"{text[: TAG_NAME_MAX - 1]}…"

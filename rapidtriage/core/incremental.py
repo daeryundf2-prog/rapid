@@ -247,7 +247,10 @@ def materialize_delta_scope(
     *,
     max_files: int = EVIDENCE_DELTA_MAX_SCOPE_FILES,
 ) -> dict[str, object]:
-    """Hardlink (or copy) changed/added files into a dedicated scope directory.
+    """Copy changed/added files into a dedicated scope directory.
+
+    Files are hard-linked only when they are the run's own extracted copies: a link to an
+    evidence file changes that file's link count and change time.
 
     The scope manifest is written next to the scope directory, never inside it,
     so artifact collectors scanning the scope root never ingest the manifest.
@@ -257,6 +260,7 @@ def materialize_delta_scope(
         shutil.rmtree(scope_dir)
     scope_dir.mkdir(parents=True, exist_ok=True)
     source_root = source_root.expanduser().resolve()
+    own_copy = source_root.is_relative_to(scope_dir.parent)
     entries: list[dict[str, object]] = []
     skipped: list[dict[str, str]] = []
     truncated = False
@@ -274,16 +278,20 @@ def materialize_delta_scope(
             skipped.append({"relative_path": str(relative_path), "reason": "missing"})
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
-        link_kind = "hardlink"
+        link_kind = "copy"
         try:
-            os.link(source, destination)
-        except OSError:
-            try:
+            if own_copy:
+                try:
+                    os.link(source, destination)
+                    link_kind = "hardlink"
+                except OSError:
+                    shutil.copy2(source, destination)
+            else:
                 shutil.copy2(source, destination)
-                link_kind = "copy"
-            except OSError:
-                skipped.append({"relative_path": str(relative_path), "reason": "link-failed"})
-                continue
+        except OSError:
+            destination.unlink(missing_ok=True)
+            skipped.append({"relative_path": str(relative_path), "reason": "copy-failed"})
+            continue
         # WHY: The rebuilt scope path repeats the previous resume's path, inode, size and mtime (a hardlink
         # or a copy2 of an mtime-preserving rewrite), so its cached digest may describe earlier bytes.
         invalidate_hash_cache_paths((destination,))
@@ -392,6 +400,32 @@ def _reuse_decision(relative: str | None, delta: EvidenceDeltaContext) -> str:
     return "recollected-in-delta-scope"
 
 
+def delta_needs_full_collection(
+    previous: Mapping[str, object],
+    delta_payload: Mapping[str, object] | None,
+    delta: EvidenceDeltaContext,
+) -> bool:
+    """Whether per-file merging would leave this kind's folder or whole-evidence rows wrong.
+
+    WHY: rows such as logon sessions, provider summaries and app folders are derived from many
+    evidence files, so once one of the kind's own files changed neither the stored row nor a row
+    of the changed files alone describes the evidence.
+    """
+    previous_rows = previous.get("artifacts") if isinstance(previous.get("artifacts"), list) else []
+    delta_rows = delta_payload.get("artifacts") if isinstance(delta_payload, Mapping) else None
+    touched = bool(delta_rows)
+    aggregate = False
+    for row in previous_rows:
+        bound = _bound_file(artifact_record_relative_path(row, delta.source_root), delta)
+        if bound is None:
+            aggregate = True
+        elif bound not in delta.unchanged:
+            touched = True
+        if aggregate and touched:
+            return True
+    return False
+
+
 def merge_delta_artifact_payload(
     previous: Mapping[str, object],
     delta_payload: Mapping[str, object] | None,
@@ -407,7 +441,7 @@ def merge_delta_artifact_payload(
     unbound_previous: list[Mapping[str, object]] = []
     previous_rows = previous.get("artifacts") if isinstance(previous.get("artifacts"), list) else []
     for row in previous_rows:
-        relative = artifact_record_relative_path(row, source_root)
+        relative = _bound_file(artifact_record_relative_path(row, source_root), delta)
         if relative is None:
             if isinstance(row, Mapping):
                 unbound_previous.append(row)
@@ -435,7 +469,7 @@ def merge_delta_artifact_payload(
             rewrite_scoped_paths(dict(row), scope_root=scope_root, source_root=source_root)
         )
         relative = artifact_record_relative_path(merged_row, source_root)
-        if relative is None:
+        if _bound_file(relative, delta) is None:
             delta_unbound_types.add(str(merged_row.get("artifact_type") or ""))
         merged_row["incremental_reuse"] = {"decision": _reuse_decision(relative, delta)}
         kept.append(merged_row)
@@ -469,11 +503,14 @@ def merge_delta_artifact_payload(
     for row in kept:
         if isinstance(row, Mapping) and row.get("artifact_type"):
             type_counts[str(row["artifact_type"])] += 1
-    previous_errors = (
-        previous.get("parser_errors") if isinstance(previous.get("parser_errors"), list) else []
-    )
+    previous_errors = [
+        error
+        for error in (previous.get("parser_errors") if isinstance(previous.get("parser_errors"), list) else [])
+        if (bound := _bound_file(artifact_record_relative_path(error, source_root), delta)) is None
+        or bound in delta.unchanged
+    ]
     delta_errors = (
-        delta_payload.get("parser_errors")
+        rewrite_scoped_paths(delta_payload["parser_errors"], scope_root=scope_root, source_root=source_root)
         if isinstance(delta_payload, Mapping) and isinstance(delta_payload.get("parser_errors"), list)
         else []
     )
@@ -737,3 +774,17 @@ def build_evidence_delta_manifest(
     ).hexdigest()
     write_result(manifest, output_dir / EVIDENCE_DELTA_MANIFEST_NAME)
     return manifest
+
+
+def _bound_file(relative: str | None, delta: EvidenceDeltaContext) -> str | None:
+    """The fingerprinted file a row was read from, or ``None`` for a folder, root or unbound row.
+
+    A row inside a container (``mail.zip!/a.eml``, ``disk.db/table``) belongs to the container file.
+    """
+    known = (delta.unchanged, delta.changed, delta.added, delta.removed)
+    candidate = relative or ""
+    while candidate:
+        if any(candidate in paths for paths in known):
+            return candidate
+        candidate = candidate[: max(candidate.rfind(mark) for mark in "/!#:|") + 1][:-1]
+    return None

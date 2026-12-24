@@ -32,6 +32,7 @@ from ..case_db.run_search_rows import (
 from ..docs import extract_document_text
 from ..docs.archive_members import ZipDocuments
 from ..evidence_text import json_text
+from ..json_safe import escape_lone_surrogates
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -85,7 +86,9 @@ class DocumentTextSpool:
     def write(self, path: str, text: str, extraction_error: str) -> None:
         if self._handle is None:
             return
-        self._handle.write(json.dumps([path, text, extraction_error], ensure_ascii=False))
+        # WHY: an evidence path can hold a lone UTF-16 surrogate, which UTF-8 cannot; the docs output spells it the same way.
+        row = escape_lone_surrogates([path, text, extraction_error])[0]
+        self._handle.write(json.dumps(row, ensure_ascii=False))
         self._handle.write("\n")
         self.count += 1
 

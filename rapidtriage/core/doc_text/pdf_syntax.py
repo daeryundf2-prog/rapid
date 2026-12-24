@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 # --- PDF --------------------------------------------------------------------------------
 
-_PDF_OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj", re.DOTALL)
+_PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\b")
+_PDF_OBJ_END_RE = re.compile(rb"\bendobj")
 _PDF_REF_RE = re.compile(rb"(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
@@ -20,6 +21,18 @@ class _PdfObject:
     stream: bytes | None
     number: int = 0
     generation: int = 0
+
+
+def _iter_pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
+    """``(number, generation, body, offset)`` of every ``N G obj … endobj``."""
+    position = 0
+    while start := _PDF_OBJ_START_RE.search(data, position):
+        # WHY: ISO 32000-1 7.3.10 ends an object with endobj; without one after this start no later start has one either.
+        end = _PDF_OBJ_END_RE.search(data, start.end())
+        if end is None:
+            return
+        yield int(start.group(1)), int(start.group(2)), data[start.end() : end.start()], start.start()
+        position = end.end()
 
 
 def _pdf_dict_value(dictionary: bytes, key: bytes) -> bytes | None:

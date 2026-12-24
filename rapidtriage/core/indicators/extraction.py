@@ -328,13 +328,13 @@ def _iter_stream_events(
     if isinstance(node, Scalar):
         return
     if isinstance(node, LazyArray):
-        for index, item in enumerate(node.items(lazy=True)):
-            yield from _iter_stream_events(item, f"{pointer}/{index}")
+        yield from _iter_stream_array(node, pointer, None)
         return
     if not isinstance(node, LazyObject):
         return
     scalars: dict[str, object] = {}
     scalar_order: list[str] = []
+    list_scalars: list[tuple[str, str]] = []
     hits: list[tuple[str, Mapping[str, object]]] = []
     head = is_payload_head(pointer)
     for key, child in node.members():
@@ -351,6 +351,9 @@ def _iter_stream_events(
                 hit_pointer = f"{pointer}/ioc_hits/{index}"
                 if isinstance(hit, Mapping):
                     hits.append((hit_pointer, hit))
+        elif isinstance(child, LazyArray):
+            skipped = is_provenance_leaf(str(key)) and not is_evidence_named_map(pointer)
+            yield from _iter_stream_array(child, f"{pointer}/{escape_pointer(str(key))}", None if skipped else list_scalars)
         else:
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
@@ -364,6 +367,22 @@ def _iter_stream_events(
         text = str(item)
         if text and len(text) <= MAX_SCALAR_LENGTH:
             yield "scalar", f"{pointer}/{escape_pointer(str(key))}", text, context
+    for scalar_pointer, text in list_scalars:
+        yield "scalar", scalar_pointer, text, context
     tag = "ioc_root" if not pointer else "ioc"
     for hit_pointer, hit in hits:
         yield tag, hit_pointer, hit, context
+
+
+def _iter_stream_array(node: LazyArray, pointer: str, sink: list[tuple[str, str]] | None) -> Iterable[tuple]:
+    """Events of an array's objects; its plain items go to ``sink`` until the parent's context is complete."""
+    for index, item in enumerate(node.items(lazy=True)):
+        item_pointer = f"{pointer}/{index}"
+        if isinstance(item, LazyArray):
+            yield from _iter_stream_array(item, item_pointer, sink)
+        elif not isinstance(item, Scalar):
+            yield from _iter_stream_events(item, item_pointer)
+        elif sink is not None and item.value is not None:
+            text = str(item.value)
+            if text and len(text) <= MAX_SCALAR_LENGTH:
+                sink.append((item_pointer, text))

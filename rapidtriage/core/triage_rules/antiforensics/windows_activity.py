@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
-from ...wmi import WMI_COMMAND
+from ...wmi import wmi_command_candidates
 from ..base import (
     PERSISTENCE_MARKERS,
     FlagContext,
@@ -109,7 +109,10 @@ class WmiPersistenceRunsACommand(Rule):
         commands = []
         scripts = []
         if marker == "commandlineeventconsumer":
-            commands = [value for value in wmi_executable_values(as_list(row.get("command_candidates"))) if WMI_COMMAND.match(value)]
+            commands = wmi_command_candidates(
+                wmi_executable_values(as_list(row.get("command_candidates"))),
+                as_list(row.get("property_marker_hits")),
+            )
         elif marker == "activescripteventconsumer":
             scripts = wmi_executable_values(as_list(row.get("script_candidates")))
         if not commands and not scripts:

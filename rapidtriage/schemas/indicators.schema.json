@@ -40,7 +40,8 @@
         "python_rows": {"type": "integer", "minimum": 0},
         "fallback_reason": {
           "enum": [null, "worker-unavailable", "worker-io-error", "worker-timeout", "worker-exit-error", "invalid-worker-response"]
-        }
+        },
+        "executed_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
       }
     },
     "generated_at": {

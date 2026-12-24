@@ -495,5 +495,6 @@ def _audit_options(
             },
             media_scan_builds=receipt_builds(results.artifacts.get("media-image", {}).get("media_scan_builds", {})),
             live_output=live_output,
+            indicator_kernel=results.indicators.get("indicator_kernel"),
         ),
     }

@@ -98,6 +98,16 @@ def _unlabelled_header_text(value: str) -> str:
 MAIL_POLICY = MailPolicy(header_factory=MAIL_HEADER_FACTORY)
 
 
+def header_text(message: EmailMessage, name: str) -> str:
+    """The header ``name`` as text, or ``""``; one the parser cannot take apart is given as it is stored."""
+    try:
+        return str(message.get(name) or "")
+    except (ValueError, LookupError, TypeError, AttributeError, AssertionError):
+        # WHY: email.headerregistry fails on some malformed address headers (``To: "``); the stored header text is still evidence.
+        stored = (str(value) for key, value in message.raw_items() if key.lower() == name.lower())
+        return _unlabelled_header_text(next(stored, ""))
+
+
 def part_content(part: EmailMessage) -> object:
     """``part.get_content()``, with text under a Korean charset label decoded as CP949 and 8-bit text
     without a charset label decoded by its bytes (UTF-8, CP949)."""

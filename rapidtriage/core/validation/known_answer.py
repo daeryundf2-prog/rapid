@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -42,12 +43,16 @@ def build_known_answer_validation(
     manifest_error = ""
     if resolved is not None:
         try:
-            raw = json.loads(resolved.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            raw = json.loads(resolved.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
             raise ValidationError(f"failed to read known-answer manifest: {exc}") from exc
         loaded = raw.get("datasets") if isinstance(raw, Mapping) else None
         if isinstance(loaded, list):
             raw_datasets = loaded
+            unusable = [f"datasets[{index}]" for index, item in enumerate(loaded) if not isinstance(item, Mapping)]
+            if unusable:
+                # WHY: a dropped row can be the one evidence set that failed; the rest must not read as "all-passed".
+                manifest_error = f"manifest rows are not objects: {', '.join(unusable[:20])}"
         else:
             manifest_error = "manifest must contain a datasets list"
     datasets = [
@@ -150,9 +155,11 @@ def build_known_answer_trusted_diff(
     trusted_validation: Mapping[str, object],
 ) -> dict[str, object]:
     """Compare the datasets of two validations by id, both ways."""
-    rapid_index = {str(row["id"]): row for row in rapid_validation["datasets"]}
-    trusted_index = {str(row["id"]): row for row in trusted_validation["datasets"]}
+    rapid_index = _index_datasets(rapid_validation["datasets"])
+    trusted_index = _index_datasets(trusted_validation["datasets"])
     mismatches: list[dict[str, object]] = []
+    if not trusted_index:
+        mismatches.append({"id": "trusted-manifest", "field": "row", "rapid": len(rapid_index), "trusted": None})
     for key, trusted_row in sorted(trusted_index.items()):
         rapid_row = rapid_index.get(key)
         if rapid_row is None:
@@ -173,6 +180,17 @@ def build_known_answer_trusted_diff(
         "compared_dataset_count": len(trusted_index),
         "mismatches": mismatches,
     }
+
+
+def _index_datasets(rows: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
+    # WHY: a repeated dataset id is a second result; the later row must not hide the earlier receipt's outcome.
+    indexed: dict[str, Mapping[str, object]] = {}
+    seen: Counter[str] = Counter()
+    for row in rows:
+        dataset_id = str(row["id"])
+        seen[dataset_id] += 1
+        indexed[dataset_id if seen[dataset_id] == 1 else f"{dataset_id}#{seen[dataset_id]}"] = row
+    return indexed
 
 
 def _comparable(value: object) -> object:

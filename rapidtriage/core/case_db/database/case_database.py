@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -413,7 +414,7 @@ class CaseDatabase(RunImports):
                 scan_candidate_limit=scan_candidate_limit,
                 keywords=normalized_keywords,
             )
-            matches, document_errors = collect_case_matches(
+            matches, document_errors, document_error_count = collect_case_matches(
                 connection,
                 normalized_case_id,
                 normalized_keywords,
@@ -493,7 +494,7 @@ class CaseDatabase(RunImports):
                 "has_more": has_more,
                 "next_cursor": next_cursor,
                 **counts,
-                "document_error_count": len(document_errors),
+                "document_error_count": document_error_count,
                 **_search_index_counts(large_case_search_plan),
                 "cursor_api": {
                     "profile_version": CASE_SEARCH_CURSOR_VERSION,
@@ -804,6 +805,9 @@ class CaseDatabase(RunImports):
         notes: str = "",
     ) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
+        source_sha256 = whole_source_sha256.strip().lower()
+        if source_sha256 and not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+            raise CaseDatabaseError("whole_source_sha256 must be 64 hexadecimal digits")
         timestamp = now_iso()
         with self.connect() as connection:
             apply_schema(connection)
@@ -886,6 +890,8 @@ class CaseDatabase(RunImports):
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
+                raise CaseDatabaseError(f"case not found: {normalized_case_id}")
             rows = connection.execute(
                 """
                 SELECT * FROM acquisition_metadata

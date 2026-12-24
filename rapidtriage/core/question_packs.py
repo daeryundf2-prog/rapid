@@ -119,7 +119,9 @@ def read_question_pack_file(path: Path) -> list[dict[str, object]]:
     """질문 팩 JSON 한 파일. 우리 스키마(목록/`packs`)도, 이름→단어 목록도 받는다."""
     resolved = Path(path).expanduser()
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
+        payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise QuestionPackError(f"질문 팩 파일이 UTF-8 이 아닙니다: {resolved}") from exc
     except json.JSONDecodeError as exc:
         raise QuestionPackError(f"질문 팩 파일이 JSON 이 아닙니다: {resolved}") from exc
     except OSError as exc:
@@ -135,12 +137,19 @@ def question_packs_from_payload(payload: object, *, origin: str = "custom") -> l
     if isinstance(payload, Mapping):
         # 다른 도구의 "이름 → 단어 목록" 내보내기: 질문 한 건으로 옮긴다.
         rows = []
+        used: set[str] = set()
         for name, keywords in payload.items():
             if not isinstance(keywords, list):
                 raise QuestionPackError(f"질문 팩 {name}: 단어 목록이어야 합니다")
+            base = pack_id = f"{origin}-{_slug(str(name))}"
+            number = 1
+            while pack_id in used:
+                number += 1
+                pack_id = f"{base}-{number}"
+            used.add(pack_id)
             rows.append(
                 {
-                    "id": f"{origin}-{_slug(str(name))}",
+                    "id": pack_id,
                     "question": str(name),
                     "category": "가져온 목록",
                     "keywords": keywords,
@@ -181,6 +190,8 @@ def _user_pack_files(extra_paths: Sequence[str | Path] | None) -> list[Path]:
             files.extend(sorted(path.glob("*.json")))
         elif path.is_file():
             files.append(path)
+        elif candidate is not USER_QUESTION_PACK_DIR:
+            raise QuestionPackError(f"질문 팩 경로가 없습니다: {path}")
     return files
 
 

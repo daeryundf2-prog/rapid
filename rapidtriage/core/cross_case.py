@@ -11,9 +11,9 @@ import hashlib
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from itertools import chain, combinations
+from itertools import combinations, count
 from pathlib import Path
 
 from .case_db.base import normalize_identifier
@@ -84,7 +84,7 @@ def _index_case(
     scope: Mapping[str, str],
     hash_index: dict[tuple[str, str], list[dict[str, object]]],
     path_index: dict[str, list[dict[str, object]]],
-    artifact_index: dict[tuple[str, str], list[dict[str, object]]],
+    artifact_index: dict[tuple[str, str, str], list[dict[str, object]]],
 ) -> dict[str, object]:
     """Add one case's files and artifacts to the indexes; returns its scope row."""
     case_id = scope["case_id"]
@@ -98,7 +98,7 @@ def _index_case(
     ).fetchall()
     artifact_rows = connection.execute(
         """
-        SELECT citation_id, artifact_type, title
+        SELECT citation_id, artifact_type, title, summary
         FROM artifact WHERE case_id = ? ORDER BY id ASC
         """,
         (case_id,),
@@ -119,11 +119,16 @@ def _index_case(
                 _occurrence(scope, citation_id, path=path)
             )
     for row in artifact_rows:
+        title = str(row["title"] or "")
+        # WHY: a stored title cuts its value at 80 characters and ends in "..."; two different URLs or
+        # paths with one beginning are not the same artifact, so the uncut summary decides.
         identifier = (
             str(row["artifact_type"] or ""),
-            str(row["title"] or ""),
+            title,
+            str(row["summary"] or "") if title.endswith("...") else "",
         )
-        if not identifier[0]:
+        # WHY: an artifact title that is only the type names no value, so it links no two cases.
+        if not identifier[0] or title in ("", identifier[0]):
             continue
         artifact_index.setdefault(identifier, []).append(
             _occurrence(
@@ -140,42 +145,45 @@ def _index_case(
     }
 
 
+def _bounded_occurrences(by_scope: Mapping[str, list[dict[str, object]]]) -> list[dict[str, object]]:
+    """At most ``CROSS_CASE_MAX_OCCURRENCES`` entries, taken from every scope in turn.
+
+    WHY: a bound over the sorted list cut whole scopes, so a hash found 200 times in one case hid the evidence of the
+    other case it is shared with.
+    """
+    order = count()
+    ranked = sorted((rank, next(order), entry) for entries in by_scope.values() for rank, entry in enumerate(entries))
+    shown = [entry for _rank, _order, entry in ranked[:CROSS_CASE_MAX_OCCURRENCES]]
+    return sorted(shown, key=lambda entry: (str(entry["scope"]), str(entry["citation_id"])))
+
+
 def _shared_groups(
     index: Mapping[object, list[dict[str, object]]],
     limit: int,
     key_fields: Callable[[object], dict[str, object]],
+    pair_counts: Counter[tuple[str, str]],
 ) -> tuple[list[dict[str, object]], bool]:
-    """Entities seen in at least two scopes, and whether ``limit`` cut the list."""
-    shared = [
-        (key, occurrences, scope_count)
-        for key, occurrences in index.items()
-        if (scope_count := len({entry["scope"] for entry in occurrences})) >= 2
-    ]
-    shared.sort(key=lambda item: (str(item[0]), str(item[1][0].get("citation_id") or "")))
-    groups = [
-        {
-            **key_fields(key),
-            "occurrences": sorted(
-                occurrences,
-                key=lambda entry: (str(entry["scope"]), str(entry["citation_id"])),
-            )[:CROSS_CASE_MAX_OCCURRENCES],
-            "occurrence_count": len(occurrences),
-            "scope_count": scope_count,
-        }
-        for key, occurrences, scope_count in shared[:limit]
-    ]
+    """Entities seen in at least two scopes, and whether ``limit`` cut the list; ``pair_counts`` gets their scope pairs."""
+    shared: list[tuple[object, dict[str, list[dict[str, object]]]]] = []
+    for key, occurrences in index.items():
+        by_scope: dict[str, list[dict[str, object]]] = {}
+        for entry in sorted(occurrences, key=lambda entry: (str(entry["scope"]), str(entry["citation_id"]))):
+            by_scope.setdefault(str(entry["scope"]), []).append(entry)
+        if len(by_scope) >= 2:
+            shared.append((key, by_scope))
+    shared.sort(key=lambda item: str(item[0]))
+    groups = []
+    for key, by_scope in shared[:limit]:
+        pair_counts.update(combinations(sorted(by_scope), 2))
+        groups.append(
+            {
+                **key_fields(key),
+                "occurrences": _bounded_occurrences(by_scope),
+                "occurrence_count": sum(map(len, by_scope.values())),
+                "scope_count": len(by_scope),
+            }
+        )
     return groups, len(shared) > limit
-
-
-def _correlated_pairs(groups: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
-    """Shared-entity count of every scope pair."""
-    pair_counts: Counter[tuple[str, str]] = Counter()
-    for group in groups:
-        pair_counts.update(combinations(sorted({entry["scope"] for entry in group["occurrences"]}), 2))
-    return [
-        {"left_scope": left, "right_scope": right, "shared_entity_count": count}
-        for (left, right), count in sorted(pair_counts.items())
-    ]
 
 
 def correlate_case_databases(
@@ -195,7 +203,7 @@ def correlate_case_databases(
 
     hash_index: dict[tuple[str, str], list[dict[str, object]]] = {}
     path_index: dict[str, list[dict[str, object]]] = {}
-    artifact_index: dict[tuple[str, str], list[dict[str, object]]] = {}
+    artifact_index: dict[tuple[str, str, str], list[dict[str, object]]] = {}
     scopes: list[dict[str, object]] = []
 
     # WHY: pc/run and usb/run can share both a database name and case ID.
@@ -225,14 +233,18 @@ def correlate_case_databases(
         )
 
     limit = max(1, int(max_shared))
+    pair_counts: Counter[tuple[str, str]] = Counter()
     shared_hashes, hashes_truncated = _shared_groups(
-        hash_index, limit, lambda key: {"algorithm": key[0], "value": key[1]}
+        hash_index, limit, lambda key: {"algorithm": key[0], "value": key[1]}, pair_counts
     )
-    shared_paths, paths_truncated = _shared_groups(path_index, limit, lambda key: {"normalized_path": key})
+    shared_paths, paths_truncated = _shared_groups(path_index, limit, lambda key: {"normalized_path": key}, pair_counts)
     shared_artifacts, artifacts_truncated = _shared_groups(
-        artifact_index, limit, lambda key: {"artifact_type": key[0], "title": key[1]}
+        artifact_index, limit, lambda key: {"artifact_type": key[0], "title": key[1]}, pair_counts
     )
-    correlated_pairs = _correlated_pairs(chain(shared_hashes, shared_paths, shared_artifacts))
+    correlated_pairs = [
+        {"left_scope": left, "right_scope": right, "shared_entity_count": shared_count}
+        for (left, right), shared_count in sorted(pair_counts.items())
+    ]
 
     report = {
         "command": "cross-case-correlate",

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
-from ..audit import compute_sha256
 from ..e01 import (
     describe_source_integrity,
     image_report_grade_assessment,
@@ -458,13 +458,14 @@ def build_verified_export_manifest_profile(
         "profile_version": "forensic-container-verified-export-manifest-v1",
         "manifest_present": True,
         "manifest_path": str(manifest_path.resolve()),
-        "manifest_sha256": compute_sha256(manifest_path),
         "validation_status": "review-required",
         "warnings": [],
     }
     try:
-        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = manifest_path.read_bytes()
+        profile["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        payload = json.loads(raw)
+    except (OSError, ValueError) as exc:
         profile.update(
             {
                 "parse_status": "failed",
@@ -481,7 +482,13 @@ def build_verified_export_manifest_profile(
     manifest_source_sha256 = str(payload.get("source_sha256") or payload.get("original_container_sha256") or "")
     required_fields = ["vendor_tool", "vendor_tool_version", "export_root_sha256", "files"]
     missing_required = [field for field in required_fields if not payload.get(field)]
-    source_hash_matches = bool(source_sha256 and manifest_source_sha256 and source_sha256.lower() == manifest_source_sha256.lower())
+    source_hash_matches: bool | None = None
+    source_hash_comparison = "not-compared-no-manifest-hash"
+    if manifest_source_sha256 and not source_sha256:
+        source_hash_comparison = "not-compared-source-hash-not-computed"
+    elif manifest_source_sha256:
+        source_hash_matches = source_sha256.lower() == manifest_source_sha256.lower()
+        source_hash_comparison = "match" if source_hash_matches else "mismatch"
     profile.update(
         {
             "parse_status": "json-parsed",
@@ -491,6 +498,7 @@ def build_verified_export_manifest_profile(
             "export_root_sha256": str(payload.get("export_root_sha256") or ""),
             "source_sha256": manifest_source_sha256,
             "source_hash_matches_manifest": source_hash_matches,
+            "source_hash_comparison": source_hash_comparison,
             "file_count": len(files),
             "hashed_file_count": sum(1 for item in files if isinstance(item, dict) and item.get("sha256")),
             "missing_required_fields": missing_required,
@@ -508,8 +516,13 @@ def build_verified_export_manifest_profile(
     )
     if missing_required:
         profile["warnings"].append(f"Vendor export manifest is missing required fields: {', '.join(missing_required)}")
-    if manifest_source_sha256 and not source_hash_matches:
+    if source_hash_matches is False:
         profile["warnings"].append("Vendor export manifest source hash does not match the detected container hash.")
+    elif source_hash_comparison == "not-compared-source-hash-not-computed":
+        profile["warnings"].append(
+            "Vendor export manifest source hash was not compared: the container hash was not computed "
+            "(larger than the preflight hash limit, or unreadable). Hash the container and compare it before reporting."
+        )
     return profile
 
 

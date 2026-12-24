@@ -19,6 +19,9 @@ def normalized_mismatches(
         trusted_value = normalize_integrity_value(trusted.get(field))
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
+    if not any(trusted.get(field) for field in fields):
+        # WHY: two empty evidence integrity records have no differing field; without a reference value nothing was compared.
+        mismatches.append({"field": "trusted-manifest", "rapid": "present", "trusted": None})
     return mismatches
 
 

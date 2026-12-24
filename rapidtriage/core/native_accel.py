@@ -156,8 +156,8 @@ def _scan_evtx_python(path: Path, max_records: int) -> dict[str, Any]:
         header = handle.read(FILE_HEADER_SIZE)
         file_header = {
             "signature_valid": header[0:8] == EVTX_FILE_SIGNATURE,
-            "major_version": struct.unpack_from("<H", header, 40)[0] if len(header) > 41 else 0,
-            "minor_version": struct.unpack_from("<H", header, 38)[0] if len(header) > 39 else 0,
+            "major_version": struct.unpack_from("<H", header, 38)[0] if len(header) > 39 else 0,
+            "minor_version": struct.unpack_from("<H", header, 36)[0] if len(header) > 37 else 0,
             "next_record_identifier": _read_u64(header, 24),
         }
         result: dict[str, Any] = {

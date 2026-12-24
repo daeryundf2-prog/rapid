@@ -378,6 +378,10 @@ def ensure_document_trigram_index(connection: sqlite3.Connection) -> bool:
             f"CREATE VIRTUAL TABLE {DOCUMENT_TRIGRAM_TABLE} USING fts5("
             "title, body, content='indexed_document', content_rowid='id', tokenize='trigram')"
         )
+        # WHY: a case DB made before this index already holds documents; searches use the new index alone, so an
+        # index left empty would report that the evidence documents do not contain the keyword.
+        if connection.execute("SELECT 1 FROM indexed_document LIMIT 1").fetchone() is not None:
+            connection.execute(f"INSERT INTO {DOCUMENT_TRIGRAM_TABLE}({DOCUMENT_TRIGRAM_TABLE}) VALUES('rebuild')")
     except sqlite3.OperationalError:
         return False
     # WHY: the document search asks only this index once it exists; the evidence rows an older DB

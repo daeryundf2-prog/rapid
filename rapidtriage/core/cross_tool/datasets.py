@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..artifact_profiles.output_rows import iter_payload_records, resolve_records_path
 from .browser import browser_storage_field_index, browser_timeline_field_index
 from .ese import ese_field_index
 from .event_logs import record_field_index
@@ -43,6 +44,9 @@ from .windows_activity import (
     user_activity_field_index,
 )
 
+# WHY: an EvtxECmd or registry CSV cell of evidence data is often longer than the csv module's 131,072-character default.
+MAX_CSV_FIELD_CHARS = 2**31 - 1
+
 
 def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
     path = path.expanduser().resolve()
@@ -62,7 +66,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "truncated": truncated,
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
-        "keys": keys[:5000],
+        "keys": keys,
         "key_quality": key_quality_profile(row_keys),
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
@@ -117,15 +121,30 @@ def key_quality_profile(row_keys: Sequence[Sequence[str]]) -> dict[str, object]:
 def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
     file_format = infer_format(path)
     if file_format == "json":
-        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        try:
+            raw = json.loads(path.read_text(encoding=_text_encoding(path), errors="replace"))
+        except json.JSONDecodeError as exc:
+            if exc.msg != "Extra data":
+                raise CrossToolValidationError(f"{path} is not valid JSON: {exc}") from exc
+            # WHY: EvtxECmd and similar tools write one record per line (JSON Lines format) into a file named .json.
+            yield from rows_from_items(_json_lines(path), max_rows=max_rows)
+            return
+        if isinstance(raw, Mapping) and any(raw.get(key) for key in ("records_path", "records_file", "artifact_type_profiles")):
+            # WHY: a run's artifacts JSON keeps a preview of its rows and hoists shared fields out of them; the
+            # tool comparison needs every evidence row, whole.
+            records = resolve_records_path(raw, path)
+            if records is not None and not records.is_file():
+                raise CrossToolValidationError(f"the artifact rows of {path} were not found: {records}")
+            yield from rows_from_items(iter_payload_records(raw, payload_path=path), max_rows=max_rows)
+            return
         yield from rows_from_json(raw, max_rows=max_rows)
         return
     if file_format == "jsonl":
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
-            yield from rows_from_items((json.loads(line) for line in handle if line.strip()), max_rows=max_rows)
+        yield from rows_from_items(_json_lines(path), max_rows=max_rows)
         return
     if file_format == "csv":
-        with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+        csv.field_size_limit(max(csv.field_size_limit(), MAX_CSV_FIELD_CHARS))
+        with path.open("r", encoding=_text_encoding(path), errors="replace", newline="") as handle:
             reader = csv.DictReader(handle)
             for index, row in enumerate(reader):
                 if index >= max_rows:
@@ -133,6 +152,23 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
                 yield {str(key): value for key, value in row.items() if key is not None}
         return
     raise CrossToolValidationError(f"unsupported output format for {path}: use JSON, JSONL, or CSV")
+
+
+def _text_encoding(path: Path) -> str:
+    with path.open("rb") as handle:
+        head = handle.read(2)
+    return "utf-16" if head in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+
+
+def _json_lines(path: Path) -> Iterator[object]:
+    with path.open("r", encoding=_text_encoding(path), errors="replace") as handle:
+        for number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise CrossToolValidationError(f"{path} line {number} is not valid JSON: {exc.msg}") from exc
 
 
 def rows_from_json(raw: object, *, max_rows: int) -> Iterable[dict[str, object]]:

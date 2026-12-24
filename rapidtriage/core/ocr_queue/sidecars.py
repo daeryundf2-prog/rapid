@@ -12,6 +12,8 @@ from ...artifacts.media import (
     ocr_quality_metrics,
     stem_shared_with_sibling,
 )
+from ...artifacts.media.av_sidecars import read_sidecar_text
+from ..source_paths import is_folder_sidecar
 from ..submission import compute_hashes
 
 OCR_SIDECAR_CANDIDATE_SUFFIXES = (
@@ -34,10 +36,10 @@ TRANSLATION_SIDECAR_MAX_CHARS = 20_000
 
 def load_ocr_sidecar_with_metadata(path: Path) -> dict[str, object]:
     for candidate in ocr_sidecar_candidates(path):
-        if not candidate.is_file():
+        if not is_folder_sidecar(candidate, path):
             continue
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue
@@ -68,11 +70,11 @@ def load_translation_sidecar(path: Path) -> dict[str, object]:
     candidates.extend(path.with_suffix(suffix) for suffix in TRANSLATION_SIDECAR_SUFFIXES)
     seen: set[Path] = set()
     for candidate in candidates:
-        if candidate in seen or not candidate.is_file():
+        if candidate in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(candidate)
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue
@@ -103,7 +105,7 @@ def ocr_sidecar_candidates(path: Path) -> list[Path]:
     stem_candidates: list[Path] = [path.with_name(f"{path.stem}.ocr.txt")]
     stem_candidates.extend(path.with_suffix(suffix) for suffix in OCR_SIDECAR_CANDIDATE_SUFFIXES)
     candidates = [path.with_name(f"{path.name}.ocr.txt")]
-    if any(candidate.is_file() for candidate in stem_candidates) and not stem_shared_with_sibling(path):
+    if any(is_folder_sidecar(candidate, path) for candidate in stem_candidates) and not stem_shared_with_sibling(path):
         candidates.extend(stem_candidates)
     seen: set[Path] = set()
     unique: list[Path] = []
@@ -122,7 +124,7 @@ def load_ocr_metadata(path: Path, sidecar: Path) -> dict[str, object]:
     ]
     candidates.extend(path.with_suffix(suffix) for suffix in OCR_METADATA_SUFFIXES)
     for candidate in candidates:
-        if not candidate.is_file():
+        if not is_folder_sidecar(candidate, path):
             continue
         try:
             payload = json.loads(candidate.read_text(encoding="utf-8"))

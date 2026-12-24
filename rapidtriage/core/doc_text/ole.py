@@ -50,7 +50,8 @@ class OleFile:
             entries = struct.unpack(f"<{self.sector_size // 4}I", raw)
             difat.extend(entries[:-1])
             sector = entries[-1]
-        fat_sectors = [item for item in difat if item < _MAX_SECT][:num_fat or None]
+        # WHY: a FAT sector is a sector of the file ([MS-CFB] 2.3), so a looping DIFAT chain names at most that many.
+        fat_sectors = [item for item in difat if item < _MAX_SECT][: min(num_fat or len(difat), len(data) // self.sector_size)]
         fat_bytes = b"".join(self._sector(item) for item in fat_sectors)
         self.fat = list(struct.unpack(f"<{len(fat_bytes) // 4}I", fat_bytes))
         dir_bytes = self._chain_bytes(first_dir, self.fat, self.sector_size, self._sector)
@@ -87,12 +88,13 @@ class OleFile:
         offset = index * self.mini_sector_size
         return self.ministream[offset : offset + self.mini_sector_size]
 
-    @staticmethod
-    def _chain_bytes(start: int, table: Sequence[int], size: int, reader) -> bytes:  # type: ignore[no-untyped-def]
+    def _chain_bytes(self, start: int, table: Sequence[int], size: int, reader) -> bytes:  # type: ignore[no-untyped-def]
         chunks: list[bytes] = []
         seen: set[int] = set()
         sector = start
-        while sector < _MAX_SECT and sector < len(table) + 1 and sector not in seen:
+        # WHY: a chain visits each sector of the file at most once; entries past the file's end hold no evidence bytes.
+        limit = len(self.data) // size + 1
+        while sector < _MAX_SECT and sector < len(table) + 1 and sector not in seen and len(seen) < limit:
             seen.add(sector)
             chunks.append(reader(sector))
             if sector >= len(table):

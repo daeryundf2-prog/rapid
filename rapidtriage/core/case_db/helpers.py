@@ -11,6 +11,7 @@ from typing import Any
 from ..compare import stable_payload_sha256
 from ..docs import extract_document_text
 from ..evidence_text import path_key
+from ..hash_cache import compute_hashes_fresh
 from ..submission import compute_hashes
 from ..textnorm import (
     json_search_text,
@@ -52,14 +53,14 @@ def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
     return result.text, result.not_indexed
 
 
-def hash_existing_file(path: str) -> dict[str, str]:
+def hash_existing_file(path: str, *, fresh: bool = False) -> dict[str, str]:
     if not path:
         return {}
     resolved = Path(path).expanduser()
     try:
         if not resolved.is_file():
             return {}
-        return compute_hashes(resolved)
+        return compute_hashes_fresh(resolved) if fresh else compute_hashes(resolved)
     except OSError:
         return {}
 
@@ -136,7 +137,9 @@ def shared_detail_values(full: Mapping[str, object], varying: Mapping[str, objec
     return {
         key: value
         for key, value in full.items()
-        if key not in varying and value not in (None, "") and isinstance(value, (str, int, float)) and not isinstance(value, bool) and not is_noise_key(key)
+        if key not in varying and value not in (None, "") and isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        # WHY: a raw preview is evidence text; when all rows of a type share it, a user name in it was in no indexed row.
+        and (key == "raw_preview" or not is_noise_key(key))
     }
 
 

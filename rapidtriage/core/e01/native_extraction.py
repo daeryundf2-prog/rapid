@@ -193,6 +193,7 @@ def native_recovered_manifest(
     notes = [note] if (note := unextracted_partitions_note(partitions)) else []
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
+    notes.extend(str(item) for item in result.get("content_unavailable_notes") or ())
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -205,6 +206,7 @@ def native_recovered_manifest(
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
         **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
+        "native_content_unavailable": list(result.get("content_unavailable") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         "extraction_notes_ko": notes,
     }
@@ -401,6 +403,17 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             f"{stats.get('name_collisions_unresolved'):,} recovered files were not written because no "
             "free output name was left for them or their folder; they are listed as unresolved in "
             "native_output_name_collisions and counted as errors."
+        )
+    live_errors = int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0)
+    if live_errors > 0:
+        warnings.append(
+            f"할당된 파일 트리의 항목 {live_errors:,}개를 읽지 못해 추출한 파일에 없습니다(삭제된 레코드는 "
+            f"{int(stats.get('deleted_read_errors') or 0):,}개). $Secure처럼 기본 스트림이 없는 NTFS 메타데이터 레코드도 이 수에 들어갑니다."
+        )
+    if stats.get("deleted_sweep_unread_records"):
+        warnings.append(
+            "읽을 수 없는 MFT 레코드가 이어져 삭제 파일 검색을 멈췄습니다. 그 뒤의 레코드 "
+            f"{stats.get('deleted_sweep_unread_records'):,}개에서는 삭제된 파일을 찾지 않았습니다."
         )
     if stats.get("short_files"):
         warnings.append(

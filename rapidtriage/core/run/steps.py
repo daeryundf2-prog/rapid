@@ -700,6 +700,9 @@ def extract_warning_messages(
         messages.append("선택한 원본 경로 일부를 찾을 수 없습니다.")
     if "destination-exists" in skip_reason_counts:
         messages.append("이미 있는 파일은 덮어쓰지 않았습니다.")
+    unread = skip_reason_counts.get("read-failed", 0) + skip_reason_counts.get("copy-failed", 0)
+    if unread:
+        messages.append(f"선택한 파일 {unread:,}개를 읽거나 복사하지 못했습니다. 추출 목록(manifest)의 사유를 확인하세요.")
     return messages
 
 

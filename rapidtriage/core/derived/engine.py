@@ -219,7 +219,8 @@ def iter_items(value: object, semantic: str) -> Iterable[object]:
             continue
         if semantic in ("person_sender", "person_recipient") and isinstance(item, str):
             parts = [part.strip() for part in item.replace(";", ",").split(",")]
-            if len(parts) > 1 and all("@" in part for part in parts if part):
+            # WHY: in the RFC 5322 format a quoted display name can hold the separator and a second address.
+            if len(parts) > 1 and '"' not in item and all("@" in part for part in parts if part):
                 yield from (part for part in parts if part)
                 continue
             if len(parts) > 1 and item.count("@") > 1:

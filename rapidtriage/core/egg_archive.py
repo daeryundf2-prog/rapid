@@ -220,7 +220,7 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                 archive["solid"] = True
         hashed = 0
         try:
-            while reader.tell() < min(size, MAX_SCAN_BYTES):
+            while True:
                 if check_cancel is not None and len(entries) % 200 == 0:
                     check_cancel()
                 signature = reader.u32()
@@ -237,9 +237,12 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                     break
                 entry, hashed = _egg_file(reader, archive, extract=extract, hashed=hashed)
                 entries.append(entry)
+                archive.pop("open_member", None)
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
+            if "open_member" in archive:
+                notes.append(f"member-cut-off:{archive['open_member']}"[:200])
     return _profile("egg", status, entries, notes, archive)
 
 
@@ -251,6 +254,7 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
     name_encrypted = False
     modified: str | None = None
     attributes = 0
+    posix_directory = False
     encryption = ""
     while True:
         signature = reader.u32()
@@ -274,11 +278,13 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
             modified = _filetime(struct.unpack_from("<Q", data, 0)[0])
             attributes = data[8]
         elif signature == EGG_POSIX_INFO and len(data) >= 20:
+            posix_directory = struct.unpack_from("<I", data, 0)[0] & 0o170000 == 0o040000
             moment = struct.unpack_from("<Q", data, 12)[0]
             if 0 < moment < 4_102_444_800:
                 modified = dt.datetime.fromtimestamp(moment, tz=dt.timezone.utc).isoformat().replace("+00:00", "Z")
         elif signature == EGG_ENCRYPT and data:
             encryption = EGG_ENCRYPTION.get(data[0], f"unknown-{data[0]}")
+    archive["open_member"] = name
     compressed = 0
     crc_ok: bool | None = None
     digest = None
@@ -288,6 +294,8 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
     extract_note = ""
     while True:
         position = reader.tell()
+        if position >= reader.size:
+            break
         signature = reader.u32()
         if signature != EGG_BLOCK:
             reader.handle.seek(position)
@@ -329,10 +337,12 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
             if can_extract and method not in ("store", "deflate", "bzip2", "lzma"):
                 can_extract, extract_note = False, f"list-only-method:{method}"
             reader.skip(block_compressed)
+    if crc_ok and (not can_extract or len(collected) != uncompressed):
+        crc_ok = None
     if can_extract and len(collected) == uncompressed and crc_ok is not None:
         digest = hashlib.sha256(bytes(collected)).hexdigest()
         hashed += 1
-    is_dir = bool(attributes & 0x80)
+    is_dir = bool(attributes & 0x80) or posix_directory
     entry = _entry(
         name,
         name_encoding=name_encoding,
@@ -359,13 +369,14 @@ def list_alz(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
     entries: list[dict[str, object]] = []
     notes: list[str] = []
     status = "alz-parsed"
+    open_member = ""
     with path.open("rb") as handle:
         reader = _Reader(handle, size)
         if reader.read(4) != ALZ_SIGNATURE:
             raise ArchiveFormatError("ALZ 서명(ALZ\\x01)이 아닙니다")
         reader.skip(4)
         try:
-            while reader.tell() < min(size, MAX_SCAN_BYTES):
+            while True:
                 if check_cancel is not None and len(entries) % 200 == 0:
                     check_cancel()
                 signature = reader.read(4)
@@ -398,9 +409,11 @@ def list_alz(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                     raise ArchiveFormatError("ALZ 파일 이름 길이가 비정상입니다")
                 name = reader.read(name_length).decode("cp949", errors="replace")
                 encrypted = bool(descriptor & 0x01)
+                open_member = name
                 if encrypted:
                     reader.skip(12)
                 reader.skip(compressed)
+                open_member = ""
                 entries.append(
                     _entry(
                         name,
@@ -424,6 +437,8 @@ def list_alz(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
         except ArchiveFormatError as exc:
             status = "alz-partial"
             notes.append(f"corrupt: {exc}"[:200])
+            if open_member:
+                notes.append(f"member-cut-off:{open_member}"[:200])
     return _profile("alz", status, entries, notes, {})
 
 

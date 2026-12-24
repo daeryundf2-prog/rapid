@@ -234,6 +234,10 @@ def _plan_evidence_delta(
         blockers.append(
             "scan scope narrower than the fingerprinted input root; files stage delta disabled"
         )
+    scope_incomplete = bool(scope_manifest["skipped"] or scope_manifest["truncated"])
+    if scope_incomplete:
+        files_delta_enabled = False
+        blockers.append("changed files could not all be copied into the delta scope; per-file delta disabled")
     context = EvidenceDeltaContext(
         scope_root=Path(str(scope_manifest["scope_root"])),
         source_root=fingerprint_root,
@@ -244,7 +248,7 @@ def _plan_evidence_delta(
         unchanged=frozenset(str(path) for path in (delta.get("unchanged_paths") or [])),
         files_delta_enabled=files_delta_enabled,
         # Fingerprint and providers share the input root.
-        artifacts_delta_enabled=True,
+        artifacts_delta_enabled=not scope_incomplete,
         blockers=tuple(blockers),
         scope_manifest=scope_manifest,
     )

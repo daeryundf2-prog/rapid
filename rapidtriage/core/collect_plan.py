@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+import stat
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .audit import compute_sha256
 from .input_root import InputRoot, resolve_input_root
+from .link_safe_walk import RootLinkGuard, lstat_is_link
 
 COLLECT_PLAN_VERSION = "1.0"
 MAX_MATCHES_PER_TARGET = 50
@@ -434,38 +437,56 @@ def run_collect_export(
 
     entries: list[dict[str, object]] = []
     skipped: list[dict[str, object]] = []
-    copied_bytes = 0
+    copied_bytes = selected_bytes = 0
     seen_sources: set[str] = set()
 
+    guard = RootLinkGuard(root_path)
     for target in plan["targets"]:
+        for folder in target.get("unreadable") or []:
+            skipped.append(skip_record(target, source_path=Path(folder), reason="unreadable-directory"))
         if not bool(target.get("exists")):
             skipped.append(skip_record(target, reason="missing-target"))
             continue
         if target.get("label") in BROAD_DIRECTORY_LABELS:
             skipped.append(skip_record(target, reason="broad-directory-inventory-only"))
             continue
-        for source_path in iter_target_export_files(target, export_globs):
+
+        def note_unreadable(path: Path, exc: OSError, target: Mapping[str, object] = target) -> None:
+            if str(path) not in (target.get("unreadable") or []):
+                skipped.append(skip_record(target, source_path=path, reason="unreadable-directory", error=str(exc)))
+
+        for source_path in iter_target_export_files(target, export_globs, note_unreadable):
+            if lstat_is_link(source_path):
+                skipped.append(skip_record(target, source_path=source_path, reason="symlink-skipped"))
+                continue
+            if not guard.allows(source_path):
+                # WHY: a folder link in evidence taken from another machine resolves to this machine's own files.
+                skipped.append(skip_record(target, source_path=source_path, reason="outside-root-link"))
+                continue
             source_key = str(source_path.resolve())
             if source_key in seen_sources:
                 skipped.append(skip_record(target, source_path=source_path, reason="duplicate-source"))
                 continue
             seen_sources.add(source_key)
-            if source_path.is_symlink():
-                skipped.append(skip_record(target, source_path=source_path, reason="symlink-skipped"))
-                continue
-            if not source_path.exists() or not source_path.is_file():
-                skipped.append(skip_record(target, source_path=source_path, reason="not-a-file"))
-                continue
             try:
                 source_stat = source_path.stat()
-            except (OSError, PermissionError) as exc:
+            except OSError as exc:
                 skipped.append(skip_record(target, source_path=source_path, reason="stat-failed", error=str(exc)))
+                continue
+            if not stat.S_ISREG(source_stat.st_mode):
+                skipped.append(skip_record(target, source_path=source_path, reason="not-a-file"))
                 continue
             if max_file_count and len(entries) >= max_file_count:
                 skipped.append(skip_record(target, source_path=source_path, reason="max-file-count"))
                 continue
-            if max_total_bytes and copied_bytes + source_stat.st_size > max_total_bytes:
+            if max_total_bytes and selected_bytes + source_stat.st_size > max_total_bytes:
                 skipped.append(skip_record(target, source_path=source_path, reason="max-total-bytes"))
+                continue
+            try:
+                source_sha256 = compute_sha256(source_path)
+            except OSError as exc:
+                # WHY: a live hive or log another process holds is unreadable; the rest of the evidence is still exported.
+                skipped.append(skip_record(target, source_path=source_path, reason="read-failed", error=str(exc)))
                 continue
 
             relative_path = safe_relative(source_path, root_path)
@@ -479,7 +500,7 @@ def run_collect_export(
                 "destination_path": str(destination_path),
                 "size": source_stat.st_size,
                 "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, dt.timezone.utc).isoformat(),
-                "sha256": compute_sha256(source_path),
+                "sha256": source_sha256,
                 "copied": False,
             }
             if copy_files:
@@ -489,14 +510,16 @@ def run_collect_export(
                 try:
                     destination_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source_path, destination_path)
-                except (OSError, PermissionError) as exc:
+                    entry["destination_sha256"] = compute_sha256(destination_path)
+                except OSError as exc:
                     skipped.append(skip_record(target, source_path=source_path, reason="copy-failed", error=str(exc)))
                     continue
                 entry["copied"] = True
-                entry["destination_sha256"] = compute_sha256(destination_path)
+                entry["copy_verified"] = entry["destination_sha256"] == entry["sha256"]
                 copied_bytes += source_stat.st_size
             else:
                 skipped.append(skip_record(target, source_path=source_path, reason="dry-run"))
+            selected_bytes += source_stat.st_size
             entries.append(entry)
 
     return {
@@ -521,6 +544,7 @@ def run_collect_export(
             "copied_file_count": sum(1 for entry in entries if entry.get("copied")),
             "skipped_count": len(skipped),
             "copied_bytes": copied_bytes,
+            "copy_mismatch_count": sum(1 for entry in entries if entry.get("copy_verified") is False),
         },
         "plan": plan,
         "entries": entries,
@@ -559,44 +583,40 @@ def describe_target(
                 "truncated": len(matches) > MAX_MATCHES_PER_TARGET,
             }
         )
+        if unreadable := unreadable_folders(root, target.relative_path):
+            base["unreadable"] = unreadable
         return base
 
     path = root / target.relative_path
     base.update(describe_path(path, root))
-    base["exists"] = path.exists()
+    if unreadable := unreadable_folders(root, target.relative_path):
+        base["unreadable"] = unreadable
     return base
 
 
-def iter_target_export_files(target: Mapping[str, object], export_globs: Mapping[str, list[Path]]) -> Iterable[Path]:
+def iter_target_export_files(
+    target: Mapping[str, object], export_globs: Mapping[str, list[Path]], on_unreadable: Callable[[Path, OSError], None]
+) -> Iterable[Path]:
     if target.get("kind") == "glob":
         for match in export_globs[str(target["relative_path"])]:
-            yield from iter_exportable_files(match)
+            yield from iter_exportable_files(match, on_unreadable)
         return
     if target.get("path"):
-        yield from iter_exportable_files(Path(str(target["path"])))
+        yield from iter_exportable_files(Path(str(target["path"])), on_unreadable)
 
 
-def iter_exportable_files(path: Path) -> Iterable[Path]:
-    if path.is_file():
-        yield path
-        return
-    if not path.is_dir():
-        return
+def iter_exportable_files(path: Path, on_unreadable: Callable[[Path, OSError], None]) -> Iterable[Path]:
+    """Files at or below ``path``; a link (symlink, junction) is yielded itself and never followed."""
     pending = [path]
     while pending:
         current = pending.pop()
         try:
-            entries = sorted(current.iterdir(), key=lambda item: item.name.lower())
-        except (OSError, PermissionError):
-            continue
-        for entry in entries:
-            if entry.is_symlink():
-                yield entry
+            if lstat_is_link(current) or not current.is_dir():
+                yield current
                 continue
-            if entry.is_dir():
-                pending.append(entry)
-            elif entry.is_file():
-                yield entry
+            pending.extend(sorted(current.iterdir(), key=lambda item: item.name.lower(), reverse=True))
+        except OSError as exc:
+            on_unreadable(current, exc)
 
 
 def skip_record(
@@ -619,16 +639,17 @@ def skip_record(
 
 
 def describe_path(path: Path, root: Path) -> dict[str, object]:
+    exists = path_exists(path)
     record: dict[str, object] = {
         "path": str(path),
         "relative_path": safe_relative(path, root),
-        "exists": path.exists(),
+        "exists": exists,
     }
-    if not path.exists():
+    if not exists:
         return record
     try:
         stat_result = path.stat()
-    except (OSError, PermissionError):
+    except OSError:
         record["error"] = "stat-failed"
         return record
     if path.is_dir():
@@ -650,11 +671,12 @@ def safe_relative(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
-def count_direct_children(path: Path) -> int:
+def count_direct_children(path: Path) -> int | None:
+    """Entries of ``path``; ``None`` when it cannot be listed (never 0: an unread folder is not an empty one)."""
     try:
         return sum(1 for _ in path.iterdir())
-    except (OSError, PermissionError):
-        return 0
+    except OSError:
+        return None
 
 
 def summarize_targets(targets: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -704,3 +726,28 @@ def build_next_steps(targets: Sequence[Mapping[str, object]]) -> list[str]:
     if any(target.get("kind") == "glob" and target.get("truncated") for target in targets):
         steps.append("One or more glob targets were truncated in the plan; inspect the source folder directly before exporting.")
     return steps
+
+
+def path_exists(path: Path) -> bool:
+    """``path.exists()``, false for a path whose parent folder cannot be read (listed under ``unreadable``)."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def unreadable_folders(root: Path, relative_path: str) -> list[str]:
+    """Folders on the way to ``relative_path`` (a path or glob) this user cannot list: evidence below them is not missing, it is unseen."""
+    parts = PurePosixPath(relative_path).parts
+    unreadable = []
+    for depth in range(len(parts) + 1):
+        for folder in [root] if depth == 0 else root.glob("/".join(parts[:depth])):
+            try:
+                if folder.is_dir():
+                    with os.scandir(folder):
+                        pass
+            except PermissionError:
+                unreadable.append(str(folder))
+            except OSError:
+                continue
+    return unreadable

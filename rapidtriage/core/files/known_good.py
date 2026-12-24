@@ -8,8 +8,10 @@ import datetime as dt
 import hashlib
 import io
 import json
+import lzma
 import re
 import zipfile
+import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
@@ -266,13 +268,18 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
         return _parse_known_good_stream(path, stream)
 
 
+def _feed_text(data: bytes) -> str:
+    # WHY: PowerShell's ">" and Export-Csv -Encoding Unicode write UTF-16 with a byte order mark; read as UTF-8 no hash in it is found.
+    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+
+
 def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
     """Parse the open feed while retaining its supplied name and source metadata."""
     suffix = path.suffix.lower()
     if suffix == ".zip":
         return parse_known_good_zip_feed(path, stream)
     if suffix == ".json":
-        data = json.loads(stream.read().decode("utf-8-sig"))
+        data = json.loads(_feed_text(stream.read()))
         records: list[dict[str, object]] = []
         if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" and isinstance(data.get("records"), list):
             for item in data.get("records", []):
@@ -296,10 +303,9 @@ def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
             "row_count": len(records) if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" else 0,
             "nsrl_rds_header_detected": False,
         }
+    text = _feed_text(stream.read())
     if suffix == ".csv":
-        text = stream.read().decode("utf-8-sig", errors="replace")
         return parse_known_good_csv_text(path, text)
-    text = stream.read().decode("utf-8", errors="replace")
     header = next(csv.reader(io.StringIO(text, newline="")), [])
     if is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text)
@@ -382,10 +388,15 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
                         }
                     )
                     continue
-                raw = archive.read(info)
+                try:
+                    parsed = parse_known_good_member_text(path, member_name, suffix, _feed_text(archive.read(info)))
+                except NotImplementedError:
+                    raise
+                except (ValueError, RuntimeError, EOFError, zlib.error, lzma.LZMAError) as exc:
+                    # WHY: an encrypted, damaged or non-JSON ZIP member has no hashes to compare; it is listed, not counted as read.
+                    skipped_members.append({"member": member_name, "reason": "unreadable-member", "error": type(exc).__name__})
+                    continue
                 total_uncompressed += info.file_size
-                text = raw.decode("utf-8-sig", errors="replace")
-                parsed = parse_known_good_member_text(path, member_name, suffix, text)
                 records.extend(parsed["records"])
                 row_count += int(parsed.get("row_count") or 0)
                 nsrl_detected = nsrl_detected or bool(parsed.get("nsrl_rds_header_detected"))
@@ -426,10 +437,7 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
 
 def parse_known_good_member_text(path: Path, archive_member: str, suffix: str, text: str) -> dict[str, object]:
     if suffix == ".json":
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            data = {}
+        data = json.loads(text)
         records: list[dict[str, object]] = []
         collect_hash_records_from_json(
             data,

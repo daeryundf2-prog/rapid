@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ..extraction_failures import NATIVE_ADS_SOURCE_ID
@@ -35,9 +35,13 @@ ZONE_IDENTIFIER = "zone.identifier"
 EXTEND_FOLDER = "$Extend/"
 
 
-def _named_streams(volume: NtfsMetadataStreams) -> Iterator[tuple[int, str, int]]:
+def _named_streams(
+    volume: NtfsMetadataStreams, on_record: Callable[[int, bytes], None] | None
+) -> Iterator[tuple[int, str, int]]:
     """``(record of the file, stream name, attribute id)`` of every named ``$DATA`` stream of user files."""
     for number, record in volume.iter_records():
+        if on_record is not None:
+            on_record(number, record)
         base = int.from_bytes(record[0x20:0x26], "little") or number
         if base < FIRST_USER_RECORD:
             continue
@@ -71,12 +75,14 @@ def recover_named_streams(
     *,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
     max_streams: int = ADS_MAX_STREAMS,
+    on_record: Callable[[int, bytes], None] | None = None,
 ) -> dict[str, object]:
-    """Copy the named streams next to the extracted tree; ``Zone.Identifier`` first when there are too many."""
+    """Copy the named streams next to the extracted tree; ``Zone.Identifier`` first when there are too many.
+    ``on_record`` sees every record in use of the one pass over the ``$MFT``."""
     found: set[tuple[int, str, int]] = set()
     warnings = []
     try:
-        found.update(_named_streams(volume))
+        found.update(_named_streams(volume, on_record))
     except (NativeImageError, OSError) as exc:
         warnings.append(f"$MFT를 끝까지 읽지 못해 대체 스트림이 빠졌을 수 있습니다({exc}).")
     streams = sorted(found, key=lambda item: (item[1].casefold() != ZONE_IDENTIFIER, item))

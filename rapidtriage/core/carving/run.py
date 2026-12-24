@@ -178,6 +178,13 @@ def run_bounded_carving(
     if progress.resumed and progress.entries:
         source_order = {str(path): index for index, path in enumerate(inventory.paths)}
         progress.entries.sort(key=lambda row: source_order[row["source_path"]])
+    byte_capped = [
+        {"path": str(path), "size": stamp["size"], "scanned_bytes": max_scan_bytes}
+        for path in inventory.paths
+        if (key := _source_key(path, source_root)) in progress.completed_sources
+        and (stamp := inventory.stamps[key]) is not None
+        and stamp["size"] > max_scan_bytes
+    ]
 
     payload = {
         "command": "carve",
@@ -196,7 +203,12 @@ def run_bounded_carving(
             "scan_chunk_bytes": SCAN_CHUNK_BYTES,
             "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
         },
-        "summary": _carve_summary(progress, report_skipped),
+        "summary": {
+            **_carve_summary(progress, report_skipped),
+            # WHY: a cap reached inside the last evidence file leaves no unscanned file to list, so it is stated here.
+            "candidate_cap_reached": len(progress.entries) >= max_candidates,
+            "byte_capped_source_count": len(byte_capped),
+        },
         "resume": {
             "checkpoint_path": str(checkpoint_path),
             "resumed_from_checkpoint": progress.resumed,
@@ -205,6 +217,7 @@ def run_bounded_carving(
         },
         "entries": progress.entries,
         "skipped": report_skipped,
+        "byte_capped_sources": byte_capped,
     }
     with _atomic_output(report_path) as tmp:
         write_result(payload, tmp)

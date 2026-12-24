@@ -46,27 +46,42 @@ def _rooted_tail(text: str) -> list[str]:
     return [] if any(":" in part for part in parts) else list(parts)
 
 
+def _expand_home(path: Path) -> Path:
+    """``path`` with a leading ``~`` expanded; one that names no user of this machine (``~WRL0001.tmp``) stays as written."""
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
+
+
 def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list[Path]:
     """Return safe source-path candidates for absolute, relative, and Windows-style paths."""
-    text = str(raw_path or "").strip()
+    recorded = str(raw_path or "")
+    text = recorded.strip()
     if not text:
         return []
 
     given_roots = [Path(root).expanduser() for root in allowed_roots]
     roots = [root.resolve() for root in given_roots]
     candidates: list[Path] = []
-    requested = Path(text).expanduser()
+    requested = _expand_home(Path(text))
     # WHY: a path in an evidence row belongs to the source computer; only roots the run itself reads from are looked up.
     foreign = names_remote_or_device(text) and not any(lexically_within(text, str(root)) for root in (*given_roots, *roots))
 
     def add(path: Path) -> None:
         try:
-            resolved = path.expanduser().resolve()
-        except OSError:
+            resolved = _expand_home(path).resolve()
+            resolved.is_file()
+        except (OSError, ValueError):
+            # WHY: an evidence name this host's file system cannot hold (NUL, over 255 bytes) names no file here.
             return
         if resolved not in candidates:
             candidates.append(resolved)
 
+    # WHY: evidence can hold "memo.txt " beside "memo.txt"; the name as recorded is looked up before the
+    # stripped one, or the viewer shows and hashes the other file.
+    if recorded != text and not foreign and Path(recorded).is_absolute():
+        add(Path(recorded))
     if foreign:
         windows_tail = windows_path_tail(text)
         for root in roots if windows_tail else ():
@@ -98,7 +113,9 @@ def resolve_source_path_in_roots(raw_path: str, allowed_roots: Iterable[Path]) -
         if any(is_relative_to(candidate, root) for root in roots):
             return candidate
     text = str(raw_path or "").strip()
-    return Path(text) if names_remote_or_device(text) else Path(text).expanduser().resolve()
+    if names_remote_or_device(text) or "\0" in text:
+        return Path(text)
+    return _expand_home(Path(text)).resolve()
 
 
 def source_path_resolution_diagnostics(
@@ -165,3 +182,20 @@ def is_relative_to(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def is_folder_sidecar(candidate: Path, source: Path) -> bool:
+    """Whether ``candidate`` is a file kept in ``source``'s own folder (both resolved).
+
+    WHY: evidence can hold a link named like a sidecar (``photo.ocr.txt``) that leads to any file this account
+    can read; its text would be shown and stored as evidence.
+    """
+    try:
+        return candidate.is_file() and candidate.resolve().parent == source.resolve().parent
+    except OSError:
+        return False
+
+
+def refused_sidecar_links(candidates: Iterable[Path], source: Path) -> list[str]:
+    """Names of the sidecars that were not read because their link leaves ``source``'s folder."""
+    return sorted({item.name for item in candidates if item.is_file() and not is_folder_sidecar(item, source)})

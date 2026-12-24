@@ -184,6 +184,7 @@ def _pdf_stream_contents(doc: _PdfDocument, streams: Iterable[_PdfObject], unrea
 
 
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
+_PDF_DRAW_RE = re.compile(rb"/([^\s/<>\[\]()%]+)\s+Do\b")
 
 
 def _pdf_form_texts(
@@ -191,25 +192,32 @@ def _pdf_form_texts(
     resources: bytes,
     fonts: Mapping[bytes, _PdfFont],
     default_font: _PdfFont,
-    *,
-    depth: int,
+    content: bytes,
+    seen: set[int],
+    depth: int = 0,
 ) -> list[str]:
-    """Text of Form XObjects drawn by a page, with their own font resources."""
+    """Text of the Form XObjects ``content`` draws, each once, with their own font resources."""
     if depth > 4:
         return []
     texts: list[str] = []
+    # WHY: ISO 32000-1 8.8 paints an XObject only through the Do operator; a resource dictionary shared by
+    # all pages also names the forms of the other pages.
+    drawn = set(_PDF_DRAW_RE.findall(content))
+    if not drawn:
+        return texts
     xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    for _name, number in _PDF_NAMED_REF_RE.findall(xobjects):
+    for name, number in _PDF_NAMED_REF_RE.findall(xobjects):
         obj = doc.get(int(number))
-        if obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
+        if name not in drawn or int(number) in seen or obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
             continue
+        seen.add(int(number))
         form_resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources"))
         form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
-        content = doc.stream_bytes(obj)
-        if content and b"BT" in content:
-            texts.append(_pdf_content_text([content], form_fonts, default_font))
-        if form_resources:
-            texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
+        form_content = doc.stream_bytes(obj) or b""
+        if b"BT" in form_content:
+            texts.append(_pdf_content_text([form_content], form_fonts, default_font))
+        # WHY: ISO 32000-1 7.8.3: a form without a resource dictionary uses the page's.
+        texts.extend(_pdf_form_texts(doc, form_resources or resources, form_fonts, default_font, content=form_content, seen=seen, depth=depth + 1))
     return texts
 
 
@@ -271,8 +279,9 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
         streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
-        page_text = [_pdf_content_text(_pdf_stream_contents(doc, streams, unread_streams), fonts, default_font)]
-        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
+        contents = list(_pdf_stream_contents(doc, streams, unread_streams))
+        page_text = [_pdf_content_text(contents, fonts, default_font)]
+        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, content=b"\n".join(item or b"" for item in contents), seen=set()))
         text = "\n".join(item for item in page_text if item)
         if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
             image_only_pages += 1
@@ -290,7 +299,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     body = "\n".join(item for item in texts if item)
     glyph_only = sum(font.glyph_only for font in doc.fonts.values())
     glyph_note = (
-        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 CID 글꼴 글리프 "
+        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 글꼴의 글리프 "
         f"{glyph_only:,}개는 텍스트로 복원하지 않음(검색되지 않음)"
         if glyph_only
         else ""

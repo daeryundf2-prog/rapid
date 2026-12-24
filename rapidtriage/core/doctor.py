@@ -450,7 +450,9 @@ def check_port_available(host: str, port: int) -> DoctorCheck:
 
 def tool_version(command: Sequence[str]) -> str | None:
     try:
-        result = subprocess.run(list(command), capture_output=True, text=True, timeout=3)
+        result = subprocess.run(
+            list(command), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     text = (result.stdout or result.stderr).strip()

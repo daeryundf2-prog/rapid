@@ -250,6 +250,8 @@ _DIRECT_USER_FIELDS: tuple[str, ...] = (
     "hive_user",
     "profile_owner",
     "account_name",
+    "user",
+    "webcache_user",
 )
 _DIRECT_SID_FIELDS: tuple[str, ...] = ("user_sid", "sid", "owner_sid", "sid_hint")
 _SID_RE = re.compile(r"^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)

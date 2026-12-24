@@ -22,6 +22,10 @@ def entry_names(info: zipfile.ZipInfo) -> tuple[str, ...]:
     return (decoded,) if decoded == info.filename else (decoded, info.filename)
 
 
+def _slashed_names(info: zipfile.ZipInfo) -> list[str]:
+    return [name.replace("\\", "/") for name in entry_names(info)]
+
+
 def find_zip_entry(
     archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False
 ) -> tuple[int, zipfile.ZipInfo]:
@@ -29,11 +33,13 @@ def find_zip_entry(
     # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
     # which row was reviewed. Bind the index and bytes to one central-directory record.
     infos = archive.infolist()
-    matches = ((i, info) for i, info in enumerate(infos) if entry_name in entry_names(info))
+    # WHY: old .NET ZIP writers store "dir\a.txt"; a locator spells the separator "/", so both spellings name the member.
+    wanted = entry_name.replace("\\", "/")
+    matches = ((i, info) for i, info in enumerate(infos) if wanted in _slashed_names(info))
     match = next(matches, None)
     if match is None and not exact_only:
-        lower = entry_name.lower()
-        matches = ((i, info) for i, info in enumerate(infos) if any(name.lower() == lower for name in entry_names(info)))
+        lower = wanted.lower()
+        matches = ((i, info) for i, info in enumerate(infos) if any(name.lower() == lower for name in _slashed_names(info)))
         match = next(matches, None)
     if match is None:
         raise KeyError(entry_name)

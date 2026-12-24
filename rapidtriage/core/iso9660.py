@@ -210,6 +210,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                     if not flags & 0x80:
                         open_sections = None
                     continue
+                if open_sections is not None:
+                    notes.append(f"multi-extent-file-incomplete:{parent or '/'}"[:200])
                 open_sections = None
                 name = _name(raw_name, is_joliet)
                 full = f"{parent}/{name}" if parent else name
@@ -240,7 +242,9 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         notes.append("depth-cap-reached")
                     else:
                         queue.append((child_extent, child_size, full, depth + 1))
-    unread = ("directory-extent-out-of-range:", "directory-record-damaged:")
+            if open_sections is not None:
+                notes.append(f"multi-extent-file-incomplete:{parent or '/'}"[:200])
+    unread = ("directory-extent-out-of-range:", "directory-record-damaged:", "multi-extent-file-incomplete:")
     partial = any(note.endswith("cap-reached") or note.startswith(unread) for note in notes)
     status = "iso9660-partial" if partial else "iso9660-parsed"
     return _profile(status, entries, sorted(set(notes)), volume, udf=udf)

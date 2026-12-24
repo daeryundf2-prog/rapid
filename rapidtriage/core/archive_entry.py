@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import lzma
 import zipfile
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -18,6 +20,7 @@ from typing import BinaryIO
 
 from . import collection_index
 from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
+from .textnorm import normalize_nfc
 from .zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
@@ -32,6 +35,10 @@ from .zip_names import (
     zip_entry_name,
 )
 
+# WHY: the ZIP methods zipfile can decompress; Windows Explorer writes Deflate64 (method 9) for members over 2 GB.
+READABLE_ZIP_METHODS = frozenset(
+    {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, getattr(zipfile, "ZIP_ZSTANDARD", 8)}
+)
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
 ARCHIVE_ENTRY_MAX_BYTES = 256 * 1024 * 1024
 # Uncompressed/compressed ratio above which a member is treated as a zip bomb ...
@@ -70,6 +77,7 @@ ENCRYPTED_ENTRY_MESSAGE = "암호화된 ZIP 항목은 열 수 없습니다(암�
 NESTED_ENTRY_MESSAGE = "압축 파일 안의 압축 파일은 한 단계까지만 엽니다. 안쪽 압축 파일의 항목은 열 수 없습니다"
 UNSAFE_NAME_MESSAGE = "상위 경로(..)나 절대 경로가 들어 있는 항목 이름이라 열지 않습니다"
 INVALID_ARCHIVE_MESSAGE = "ZIP 형식으로 읽을 수 없는 파일입니다"
+DAMAGED_ENTRY_MESSAGE = "압축 항목의 데이터가 손상되어 읽을 수 없습니다"
 
 
 class ArchiveEntryError(ValueError):
@@ -126,6 +134,8 @@ def refusal_reason(info: zipfile.ZipInfo) -> str | None:
         return ENCRYPTED_ENTRY_MESSAGE
     if is_unsafe_entry_name(info.filename):
         return UNSAFE_NAME_MESSAGE
+    if info.compress_type not in READABLE_ZIP_METHODS:
+        return f"지원하지 않는 압축 방식(method {info.compress_type})이라 내용을 열 수 없습니다"
     if info.file_size > ARCHIVE_ENTRY_MAX_BYTES:
         return f"항목 크기({info.file_size:,}바이트)가 미리보기 한도({ARCHIVE_ENTRY_MAX_BYTES // (1024 * 1024)} MB)를 넘습니다"
     if info.file_size > ARCHIVE_ENTRY_RATIO_FLOOR_BYTES and compression_ratio(info) > ARCHIVE_ENTRY_MAX_RATIO:
@@ -220,8 +230,12 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
     than the size the guards approved.
     """
     if isinstance(source, ArchiveEntry):
-        with open_zip_archive(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
-            yield handle
+        with open_zip_archive(source.archive_path) as archive:
+            try:
+                with archive.open(source.entry_name, "r") as handle:
+                    yield handle
+            except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError) as exc:
+                raise ArchiveEntryError(DAMAGED_ENTRY_MESSAGE, status=422) from exc
     else:
         with source.open("rb") as handle:
             yield handle
@@ -291,7 +305,8 @@ def list_archive_entries(
     with open_zip_archive(archive_path) as archive:
         infos = archive.infolist()
     kind_counts: dict[str, int] = {}
-    needle = name_contains.strip().lower()
+    # WHY: a ZIP made on macOS stores decomposed (NFD) Hangul names; the console sends composed text.
+    needle = normalize_nfc(name_contains.strip()).lower()
     wanted = kind.strip().lower()
     matched = 0
     encrypted_count = 0
@@ -303,7 +318,7 @@ def list_archive_entries(
         own = entry_kind(name, is_directory=info.is_dir())
         kind_counts[own] = kind_counts.get(own, 0) + 1
         encrypted_count += bool(info.flag_bits & 0x1)
-        if (wanted and own != wanted) or (needle and needle not in name.lower()):
+        if (wanted and own != wanted) or (needle and needle not in normalize_nfc(name).lower()):
             continue
         index = matched
         matched += 1

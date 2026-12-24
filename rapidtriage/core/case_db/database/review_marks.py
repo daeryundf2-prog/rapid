@@ -31,7 +31,12 @@ from ..review_conflict import (
     mark_version,
     review_conflicts,
 )
-from ..review_schema import sync_review_mark_tag_ids, tag_names_for_ids
+from ..review_schema import (
+    normalize_tag_name,
+    storable_tag_name,
+    sync_review_mark_tag_ids,
+    tag_names_for_ids,
+)
 from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
 from ..review_verdict import CarriedReviewOrigin, verdict_changed
 from .review_history import insert_review_history
@@ -83,6 +88,14 @@ def write_review_marks(
         verification_status = normalize_verification_status(verification_status)
     add_tags = normalize_tags(add_tags or [])
     tags = normalize_tags(tags) if tags is not None else None
+    if carry_origin and tags is not None:
+        # WHY: a replay copies the examiner's old marks; a tag too long for a case_tag row is shortened as the
+        # schema migration does, not a reason to leave the verdict behind.
+        tags = normalize_tags(storable_tag_name(tag) for tag in tags)
+    # WHY: a tag no case_tag row can hold (over 60 characters, control characters) was dropped without a word while
+    # the verdict was saved; refuse it before anything is written.
+    for tag in (*add_tags, *(tags or ())):
+        normalize_tag_name(tag)
     conflicts = review_conflicts(connection, normalized_case_id, targets)
     if conflicts:
         raise ReviewConflictError(conflicts)

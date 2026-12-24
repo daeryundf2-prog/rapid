@@ -17,7 +17,7 @@ ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("url", re.compile(r"\bhttps?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\"'<>),|]+|(?<!<http://)(?<!<https://)[^\s\"'<>),]+)", re.IGNORECASE)),
     ("ipv4", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
     ("hash", re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")),
-    ("phone", re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
+    ("phone", re.compile(r"(?<!\w)(?<!\d:)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
 )
 MAX_ENTITY_MATCH_REFERENCES = 15
 ENTITY_REPORT_GRADE_VALIDATION_PLAN_VERSION = "search-entity-report-grade-validation-plan-v1"
@@ -545,7 +545,8 @@ def normalize_entity_value(entity_type: str, value: str) -> str:
             stripped = origin.group().lower() + stripped[origin.end() :]
     if entity_type == "phone":
         digits = re.sub(r"\D", "", stripped)
-        return stripped if len(digits) >= 8 else ""
+        # WHY: evidence log text writes dates as 2024-01-01 09:00:00; eight digits of one are not a phone number.
+        return stripped if len(digits) >= 8 and not re.match(r"(?:19|20)\d\d([-.])\d\d\1\d\d(?!\d)", stripped) else ""
     if entity_type == "person":
         if "://" in stripped or "@" in stripped or len(stripped) > 120:
             return ""

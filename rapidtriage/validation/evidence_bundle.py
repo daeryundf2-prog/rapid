@@ -3,16 +3,16 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
 from rapidtriage.validation.json_fields import int_field, list_field, object_field
 from rapidtriage.validation.known_answer_types import JsonObject, JsonValue
 
-FORBIDDEN_EXTENSIONS: Final = frozenset({".e01", ".ex01", ".dd", ".raw", ".img", ".vhd", ".vhdx", ".aff", ".001"})
-# WHY: every segment of a split image is evidence: EWF .E02-.E99 / .Ex02-.Ex99, raw parts .002, .0001 or .00001.
-SPLIT_IMAGE_SEGMENT: Final = re.compile(r"\.(?:ex?\d{2}|\d{3}|0\d{3,4})", re.IGNORECASE)
+FORBIDDEN_EXTENSIONS: Final = frozenset({".dd", ".raw", ".img", ".vhd", ".vhdx", ".vmdk", ".aff", ".aff4", ".ad1"})
+# WHY: every segment of a split image is evidence: EWF .E02-.E99 / .Ex02-.Ex99 / .L01, raw parts .002, .0001 or .00001.
+SPLIT_IMAGE_SEGMENT: Final = re.compile(r"\.(?:[el]x?\d{2}|\d{3}|0\d{3,4})", re.IGNORECASE)
 LARGE_FILE_THRESHOLD_BYTES: Final = 1_048_576
 HASH_CHUNK_SIZE_BYTES: Final = 1024 * 1024
 
@@ -35,7 +35,12 @@ def build_bundle_manifest(root: Path) -> BundleResult:
         issues.append(_issue("critical", str(root), "bundle root is not a directory", True))
         return _bundle_result(root, artifacts, issues, total_size_bytes)
 
-    for path in sorted(candidate for candidate in resolved_root.rglob("*") if candidate.is_file()):
+    for path in sorted(resolved_root.rglob("*")):
+        if path.is_symlink() and not path.exists():
+            issues.append(_issue("critical", path.relative_to(resolved_root).as_posix(), "broken symbolic link", True))
+            continue
+        if not path.is_file():
+            continue
         relative_path = _relative_path(resolved_root, path)
         if relative_path is None:
             issues.append(_issue("critical", str(path), "path escapes bundle root", True))
@@ -59,7 +64,7 @@ def _bundle_result(
     document: JsonObject = {
         "schema_version": "rapidforensic-release-evidence-bundle-manifest-v1",
         "bundle_root": str(root),
-        "generated_at_utc": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "release_evidence_status": status,
         "artifacts": artifacts,
         "policy_issues": issues,

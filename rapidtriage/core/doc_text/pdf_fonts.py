@@ -14,7 +14,7 @@ class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
         self.code_bytes = 1
         self.cmap: dict[int, str] = {}
-        # WHY: codes of a composite PDF font no mapping turns into text are counted, never guessed (glyph-only).
+        # WHY: codes of a PDF font no mapping turns into text are counted, never guessed (glyph-only).
         self.glyph_only = 0
         self._doc = doc
         self._dictionary = dictionary
@@ -40,9 +40,10 @@ class _PdfFont:
             parsed = pdf_cid.parse_cid_cmap(embedded) if embedded else None
             if parsed is not None:
                 self.code_bytes, self._code_cids = parsed
-        self.codec = "cp1252"
-        if b"MacRoman" in encoding:
-            self.codec = "mac_roman"
+        simple_encoding = b"" if self.composite else doc.resolve_dict(encoding)
+        self.codec = "mac_roman" if b"MacRoman" in simple_encoding else "cp1252"
+        self._base_encoding = b"MacRoman" in simple_encoding or b"WinAnsi" in simple_encoding
+        self._differences = _pdf_differences(simple_encoding)
         to_unicode = doc.get(_pdf_ref(_pdf_dict_value(dictionary, b"ToUnicode")))
         if to_unicode is not None:
             content = doc.stream_bytes(to_unicode)
@@ -78,6 +79,8 @@ class _PdfFont:
             text, missing = self._decoder(raw)
             self.glyph_only += missing
             return text
+        if not self.identity and not self.composite and (self.cmap or self._differences):
+            return "".join(self._simple_text(code) for code in raw)
         if self.cmap or self.identity:
             # WHY: a ToUnicode CMap may cover only some glyphs of a composite PDF font: fall back per
             # code; a code no source maps stays out of the text and is counted as glyph-only.
@@ -99,6 +102,20 @@ class _PdfFont:
                 out.append(text or "")
             return "".join(out)
         return raw.decode(self.codec, errors="replace")
+
+    def _simple_text(self, code: int) -> str:
+        text = self.cmap.get(code)
+        if text is None and code in self._differences:
+            text = pdf_cid.glyph_name_text(self._differences[code]) or None
+        elif text is None and self._base_encoding and code >= 32:
+            # WHY: PDF writers leave codes of the named encoding (often the space) out of a ToUnicode CMap.
+            text = bytes([code]).decode(self.codec, errors="replace")
+        if text is not None:
+            return text
+        if not self.cmap:
+            return bytes([code]).decode(self.codec, errors="replace")
+        self.glyph_only += 1
+        return ""
 
 
 def _pdf_descendant_font(doc: _PdfDocument, dictionary: bytes) -> bytes:
@@ -199,3 +216,16 @@ def _pdf_global_font_map(doc: _PdfDocument) -> dict[bytes, _PdfFont]:
         for name, font in _pdf_font_map(doc, obj.dictionary).items():
             fonts.setdefault(name, font)
     return fonts
+
+
+def _pdf_differences(encoding: bytes) -> dict[int, str]:
+    """Code -> glyph name of a simple font's ``/Differences`` array."""
+    names: dict[int, str] = {}
+    code = 0
+    for name, number in re.findall(rb"/([^\s/<>\[\]()]+)|(\d+)", _pdf_dict_value(encoding, b"Differences") or b""):
+        if number:
+            code = int(number)
+        else:
+            names[code] = name.decode("latin-1")
+            code += 1
+    return names

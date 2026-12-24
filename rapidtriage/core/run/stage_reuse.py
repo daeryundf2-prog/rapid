@@ -174,6 +174,11 @@ def load_reusable_artifact_payload(
         records_path = resolve_records_path(payload, artifact_path)
         if records_path is None or not records_path.is_file():
             return None
+        count = payload.get("record_count")
+        if isinstance(count, int) and jsonl_line_count(records_path) != count:
+            # WHY: rows and summary are two files; a run killed between their writes, or a cut JSONL, would
+            # otherwise be resumed with fewer evidence rows than the summary reports.
+            return None
     if payload.get("kind") == "media-image" and not restore_media_scan_builds(payload, artifact_path):
         return None
     return payload
@@ -214,3 +219,12 @@ def restore_media_scan_builds(payload: Mapping[str, object], artifact_path: Path
     with scope.lock:
         scope.media_scan_builds.update(producers)
     return True
+
+
+def jsonl_line_count(path: Path) -> int:
+    """Complete (newline-terminated) lines of a JSONL file; ``-1`` when it cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            return sum(chunk.count(b"\n") for chunk in iter(lambda: handle.read(1 << 20), b""))
+    except OSError:
+        return -1

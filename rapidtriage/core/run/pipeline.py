@@ -44,7 +44,7 @@ from .plan import (
     utc_now,
 )
 from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
-from .progress import RunProgress, read_run_progress
+from .progress import RunProgress, load_run_progress_view, read_run_progress
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -173,6 +173,12 @@ def run_triage_mode(
     )
     if output_check.level == BLOCK:
         raise RunModeError(output_check.message)
+    current = load_run_progress_view(output_dir)
+    if current is not None and current["live"]:
+        # WHY: two runs in one folder overwrite each other's evidence rows, plan and audit record.
+        raise RunModeError(
+            f"다른 처리 작업이 이 출력 폴더에 쓰고 있습니다: {output_dir}. 끝난 뒤 다시 실행하거나 다른 --output-dir을 지정하세요."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
     # only when the previous run's plan finished ``complete``: after a

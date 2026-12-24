@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 from .base import (
     EVENTLOG,
@@ -198,14 +198,19 @@ class RdpEnabled(Rule):
             target = row.ev_text("TargetObject")
             data = row.ev_text("Details")
         else:
-            target = row.text("name", "value_name")
+            # WHY: the artifact row of a .reg export holds every value of its key: {name: "dword:00000000"}.
+            values = row.get("values")
+            exported = {str(name).lower(): str(value) for name, value in values.items()} if isinstance(values, Mapping) else {}
+            target = "fDenyTSConnections" if "fdenytsconnections" in exported else row.text("name", "value_name")
             if target.lower() != "fdenytsconnections":
                 return None
-            data = row.text("activity_value", "value_data", "decoded_data_preview", "value_data_inline")
+            data = exported.get("fdenytsconnections") or row.text(
+                "activity_value", "value_data", "decoded_data_preview", "value_data_inline"
+            )
         if not target.lower().endswith("fdenytsconnections"):
             return None
         normalized = data.lower().replace(" ", "")
-        if normalized not in {"0", "dword(0x00000000)", "0x00000000", "0x0"}:
+        if normalized not in {"0", "dword(0x00000000)", "0x00000000", "0x0", "dword:00000000"}:
             return None
         return RuleResult(evidence(target_object=target, value=data))
 

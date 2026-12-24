@@ -21,6 +21,7 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from .content_elsewhere import ContentElsewhere
 from .damaged_files import container_damage_report
 from .fat_extraction import (
     FAT_FILESYSTEMS,
@@ -350,7 +351,8 @@ def extract_e01_native(
                 system_artifacts["mft"] = str(mft_path)
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
-        named_streams = recover_named_streams(volume, extract_dir.parent)
+        elsewhere = ContentElsewhere(volume)
+        named_streams = recover_named_streams(volume, extract_dir.parent, on_record=elsewhere.check)
         damage_fields = _damage_fields(handle, volume, byte_offset)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
@@ -368,6 +370,8 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
+            "content_unavailable": elsewhere.files,
+            "content_unavailable_notes": elsewhere.notes(),
             "system_artifacts": system_artifacts,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,

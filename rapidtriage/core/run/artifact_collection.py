@@ -22,17 +22,18 @@ from ..artifacts import (
     materialize_artifact_payload,
     run_artifact_collection,
 )
-from ..collection_scope import capture_provider_decoders, decoder_audit_fields
+from ..collection_scope import capture_provider_decoders
 from ..collection_scope import scopes as collection_scopes
 from ..docs import write_result
 from ..files import MOBILE_INNER_DIR_NAME
 from ..incremental import (
     EvidenceDeltaContext,
+    delta_needs_full_collection,
     media_delta_needs_source_tree,
     merge_delta_artifact_payload,
 )
 from ..input_root import InputRoot, derive_child_input_root
-from ..native_engines import engine_statuses, package_source_identity
+from ..native_engines import decoder_history, package_source_identity
 from ..rules import RuleSet
 from .artifact_processes import (
     artifact_processes_enabled,
@@ -226,6 +227,8 @@ class _ArtifactStage:
             for item in self.delta_pending:
                 if self.delta.scope_file_count:
                     queue.append(item)
+                elif self._needs_full_collection(item, None):
+                    queue.append(_QueuedKind("full", item.kind, item.path, None))
                 else:
                     # Removal-only delta: no scope files to recollect.
                     self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
@@ -242,7 +245,7 @@ class _ArtifactStage:
                     if event is not None and progress is not None and progress.task_cancel_requested(running.kind):
                         event.set()
                 for future in done:
-                    self._handle_completed(future, futures.pop(future))
+                    self._handle_completed(future, futures.pop(future), queue)
                     self._submit_next(executor, queue, futures)
         except BaseException:
             # Fail fast (e.g. memory cap): drop queued providers instead of
@@ -282,7 +285,14 @@ class _ArtifactStage:
             return True
         return False
 
-    def _handle_completed(self, future: Future, item: _QueuedKind) -> None:
+    def _needs_full_collection(self, item: _QueuedKind, collected: Mapping[str, object] | None) -> bool:
+        return delta_needs_full_collection(
+            materialize_artifact_payload(item.previous, payload_path=item.path),
+            materialize_artifact_payload(collected) if collected is not None else None,
+            self.delta,
+        )
+
+    def _handle_completed(self, future: Future, item: _QueuedKind, queue: list[_QueuedKind]) -> None:
         kind, progress = item.kind, self.progress
         try:
             outcome = future.result()
@@ -301,6 +311,9 @@ class _ArtifactStage:
                 # A cancelled delta collection leaves the previous complete output untouched.
                 if progress is not None:
                     progress.provider_finished(kind, status="cancelled", artifact_count=0)
+                return
+            if status == "completed" and self._needs_full_collection(item, payload):
+                queue.append(_QueuedKind("full", kind, item.path, None))
                 return
             if status == "completed":
                 self._merge_delta(
@@ -529,23 +542,12 @@ def timed_artifact_collection(
             on_rows=on_rows,
             on_message=on_message,
         )
-    fields = decoder_audit_fields(counts)
     # WHY: store the observations with the provider output before its checkpoint can be reused,
     # so a resumed run keeps their provenance.
-    history = []
-    if fields:
-        for status in engine_statuses():
-            role = str(status["engine"])
-            if role in fields:
-                history.append({
-                    "engine": role,
-                    "collected_at": started_at,
-                    "package_source_sha256": package_source_identity()["package_source_sha256"],
-                    "selected": status["active"],
-                    "sha256": status["sha256"],
-                    **fields[role],
-                })
-    payload["decoder_history"] = history
+    payload["decoder_history"] = decoder_history(
+        counts, started_at, package_source_identity()["package_source_sha256"],
+        evtx_engine=(collector_options or {}).get("evtx_engine") if kind == "eventlog" else None,
+    )
     completed_at = dt.datetime.now(dt.timezone.utc).isoformat()
     duration_ms = max(0, int((time.perf_counter() - start) * 1000))
     return payload, started_at, completed_at, duration_ms

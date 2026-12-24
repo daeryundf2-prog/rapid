@@ -66,6 +66,8 @@ DOCUMENT_READ_ERRORS = (
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
     # compression and encrypted members raise RuntimeError or a subclass instead.
     zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
+    # WHY: crafted bytes that break the format can fail a parser's own type and attribute use; one file must not end the run.
+    AttributeError, TypeError, AssertionError,
 )
 
 

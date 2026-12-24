@@ -8,14 +8,19 @@ import sqlite3
 import stat
 import tempfile
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+
+# WHY: SQLite stores TEXT bytes unchecked and Python decodes them strictly; one damaged value would end the query and
+# hide every other evidence row. A bad byte reads as U+FFFD.
+_decode_text = partial(str, encoding="utf-8", errors="replace")
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -230,6 +235,7 @@ def open_sqlite_snapshot(
             connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
             try:
                 connection.row_factory = sqlite3.Row
+                connection.text_factory = _decode_text
                 connection.execute("PRAGMA query_only=ON")
                 if not recursive_views:
                     # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
@@ -279,3 +285,43 @@ def sqlite_snapshot_reference(provenance: object) -> dict[str, object]:
         "wal_included": bool(provenance.get("wal_included")),
         "hash_scope": str(provenance.get("hash_scope") or ""),
     }
+
+
+class TolerantConnection:
+    """``execute`` of an evidence database in which one damaged page does not hide the other rows."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.errors: list[sqlite3.DatabaseError] = []
+
+    def execute(self, sql: str, parameters: Sequence[object] = ()) -> ReadRows:
+        try:
+            return ReadRows(self._connection.execute(sql, parameters), self.errors.append)
+        except sqlite3.DatabaseError as exc:
+            self.errors.append(exc)
+            return ReadRows(None, self.errors.append)
+
+
+class ReadRows:
+    """The rows of one statement up to the first database error, which is noted instead of raised."""
+
+    def __init__(self, cursor: sqlite3.Cursor | None, note: Callable[[sqlite3.DatabaseError], None]) -> None:
+        self._cursor = cursor
+        self._note = note
+
+    def __iter__(self) -> Iterator[sqlite3.Row]:
+        while (row := self.fetchone()) is not None:
+            yield row
+
+    def fetchone(self) -> sqlite3.Row | None:
+        if self._cursor is None:
+            return None
+        try:
+            return self._cursor.fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._cursor = None
+            self._note(exc)
+            return None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return list(self)

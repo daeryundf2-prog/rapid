@@ -8,6 +8,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .artifact_profiles.output_rows import iter_payload_records
 from .docs import write_result
 
 VOLATILE_KEYS = {
@@ -114,12 +115,16 @@ def build_output_hashes(summary: Mapping[str, object]) -> dict[str, dict[str, ob
         payload = read_json_path(Path(str(raw_path)))
         if payload is None:
             continue
-        canonical = canonicalize(payload)
-        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        hashes[str(name)] = {
-            "sha256": hashlib.sha256(encoded).hexdigest(),
-            "record_count": count_records(payload),
-        }
+        # WHY: a run writes artifact rows to a JSONL file beside the JSON output, so the JSON alone never shows a changed row.
+        streamed = isinstance(payload, Mapping) and bool(payload.get("records_path") or payload.get("records_file"))
+        head = {key: value for key, value in payload.items() if key != "records_path"} if streamed else payload
+        hasher = hashlib.sha256(canonical_json(head))
+        count = 0
+        for _pointer, row in output_rows(payload, Path(str(raw_path))) if isinstance(payload, Mapping) else ():
+            count += 1
+            if streamed:
+                hasher.update(b"\n" + canonical_json(row))
+        hashes[str(name)] = {"sha256": hasher.hexdigest(), "record_count": count}
     return hashes
 
 
@@ -170,3 +175,16 @@ def render_reproducibility_markdown(payload: Mapping[str, object]) -> str:
             )
     lines.append("")
     return "\n".join(lines)
+
+
+def canonical_json(value: object) -> bytes:
+    return json.dumps(canonicalize(value), sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
+
+
+def output_rows(payload: Mapping[str, object], path: Path) -> Iterable[tuple[str, Mapping[str, object]]]:
+    """Every row of an output: the inline arrays, or the JSONL rows an artifact output only previews inline."""
+    if payload.get("records_path") or payload.get("records_file"):
+        for index, row in enumerate(iter_payload_records(payload, payload_path=path)):
+            yield f"/artifacts/{index}", row
+        return
+    yield from rows_from_payload(payload)

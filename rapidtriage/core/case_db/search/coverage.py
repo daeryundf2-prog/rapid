@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...textnorm import normalize_nfc
 from ..constants import (
     CASE_DB_SEARCH_MIN_SCAN_ROWS,
     CASE_DB_SEARCH_SCAN_OVERSAMPLE,
@@ -16,7 +18,9 @@ from ..fts import case_db_search_index_health
 from ..helpers import stable_payload_sha256
 from ..review import build_review_queue_source_viewer_locator
 from ..run_search_rows import outdated_imports, run_imports
+from ..schema import document_trigram_available
 from .cursors import case_search_source_requested
+from .documents import DOCUMENT_SUBSTRING_SCAN_BUDGET
 from .records import fts_has_rows, keywords_outside_index
 
 
@@ -117,6 +121,11 @@ def build_case_search_execution_plan(
             entry["partial_coverage_warning"] = True
             entry["notes"].append(
                 "search index health is not clean; run case-db --search-index-health and --rebuild-search-indexes before absence claims"
+            )
+        if requested and keywords and fts_table and not _word_lookup_is_complete(connection, case_id, fts_table, keywords):
+            entry["partial_coverage_warning"] = True
+            entry["notes"].append(
+                "a keyword is too short or too common for the word index; rows that hold it only inside a longer word can be missing"
             )
         sources.append(entry)
 
@@ -431,3 +440,20 @@ def case_search_reportability_decision(
         "commercial_gap_ids": ["#52", "#61", "#64", "#65", "#74", "#78", "#79"],
     }
     return {**core, "decision_hash": stable_payload_sha256(core)}
+
+
+def _word_lookup_is_complete(connection: sqlite3.Connection, case_id: str, fts_table: str, keywords: Sequence[str]) -> bool:
+    """False when ``keyword_match_query`` could look a keyword up only at the start of a word."""
+    from ...search_fts import _terms_containing, fts_tokenize, table_vocabulary
+
+    if fts_table == "indexed_document_fts" and document_trigram_available(connection):
+        if all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+            return True
+        row = connection.execute("SELECT COUNT(*) FROM indexed_document WHERE case_id = ?", (case_id,)).fetchone()
+        return int(row[0]) <= DOCUMENT_SUBSTRING_SCAN_BUDGET
+    path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2] or ""))
+    vocabulary = table_vocabulary(connection, path, fts_table)
+    tokens = fts_tokenize(connection, list(keywords))
+    return vocabulary is not None and all(
+        not words or _terms_containing(vocabulary, words[0]) is not None for words in tokens.values()
+    )

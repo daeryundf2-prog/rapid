@@ -67,9 +67,10 @@ def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> di
             break
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            reports.append(summarize_crash_report(path, payload))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             continue
+        if isinstance(payload, dict):
+            reports.append(summarize_crash_report(path, payload))
     dashboard = build_crash_trend_dashboard(reports, directory=directory)
     return {
         "command": "crash-reports",
@@ -100,8 +101,10 @@ def read_crash_report(crash_id: str, *, output_dir: Path | None = None) -> dict[
     path = resolve_crash_report_path(crash_id, output_dir=output_dir)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise FileNotFoundError(f"failed to read crash report {crash_id}") from exc
+    if not isinstance(payload, dict):
+        raise FileNotFoundError(f"failed to read crash report {crash_id}")
     return {"path": str(path), "summary": summarize_crash_report(path, payload), "payload": payload}
 
 

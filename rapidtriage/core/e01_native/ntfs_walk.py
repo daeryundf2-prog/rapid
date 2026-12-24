@@ -13,6 +13,9 @@ from typing import Any
 from .limits import ExtractSpaceGuard, native_extract_file_limit
 from .output_names import _OutputEntry, _safe_component
 
+MAX_CONSECUTIVE_MISSING_RECORDS = 100_000
+
+
 # Recovered files carry their record's last access / modification times, so a parser that reads a
 # copy's filesystem time reports evidence time, not extraction time (and two runs of one image
 # agree). $STANDARD_INFORMATION is the source, the first $FILE_NAME with a usable pair the fallback.
@@ -344,16 +347,7 @@ def _mft_record_count(fs: Any) -> int:
         stream_size = int(fs.mft.fh.size)
     except Exception:
         return 0
-    record_size = 1024
-    try:
-        clusters_per_record = int(fs.boot_sector.clusters_per_file_record)
-        if clusters_per_record < 0:
-            record_size = 1 << (-clusters_per_record)
-        elif clusters_per_record > 0:
-            record_size = clusters_per_record * int(fs.cluster_size)
-    except (AttributeError, TypeError, ValueError):
-        record_size = 1024
-    return stream_size // max(record_size, 256)
+    return stream_size // max(int(getattr(fs, "_record_size", 0) or 1024), 256)
 
 
 def _sweep_deleted_mft_records(
@@ -375,7 +369,8 @@ def _sweep_deleted_mft_records(
             rec = fs.mft.get(index)
         except Exception:
             consecutive_missing += 1
-            if consecutive_missing > 100_000 and index > 16:
+            if consecutive_missing > MAX_CONSECUTIVE_MISSING_RECORDS and index > 16:
+                stats["deleted_sweep_unread_records"] = total - index - 1
                 break
             continue
         consecutive_missing = 0

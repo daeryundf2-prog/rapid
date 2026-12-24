@@ -18,7 +18,11 @@ from ..docs import (
     write_result,
 )
 from ..evidence_text import PLAIN_ERRORS
-from ..extract import build_disabled_extract_payload, run_extract
+from ..extract import (
+    build_disabled_extract_payload,
+    extracted_files_present,
+    run_extract,
+)
 from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
@@ -554,7 +558,14 @@ def _run_carve_stage(
     except CarvingError as exc:
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"
-    reason = "카빙 중 입출력 오류" if partial else None
+    summary = payload["summary"]
+    byte_capped = summary.get("byte_capped_source_count")
+    notes = [
+        *(["카빙 중 입출력 오류"] if partial else []),
+        *(["후보 수 상한에 닿아 이후 데이터는 보고하지 않음"] if summary.get("candidate_cap_reached") else []),
+        *([f"파일당 바이트 상한으로 앞부분만 검사한 파일 {byte_capped:,}개"] if byte_capped else []),
+    ]
+    reason = "; ".join(notes) or None
     state.checkpoint("carve", paths.carve, reused=False, planned=("partial", reason) if partial else None)
     state.finish("carve", {
         "status": "partial" if partial else "completed",
@@ -588,6 +599,7 @@ def _run_extract_stage(
             # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
             # copies; the run summary names the build that selected them.
             same_producer=False,
+            still_valid=extracted_files_present,
             producer=lambda: run_extract(
                 source,
                 directory,

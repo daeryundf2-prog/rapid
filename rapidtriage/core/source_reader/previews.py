@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import lzma
 import zipfile
+import zlib
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..doc_text.decoding import decode_text_bytes
 from ..docs import SUPPORTED_DOC_EXTS, extract_text
 from ..source_paths import is_relative_to
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
@@ -41,7 +44,7 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
 
     if source_path.stat().st_size <= max_chars and not is_probably_binary(source_path):
         try:
-            text = source_path.read_text(encoding="utf-8", errors="replace")
+            text = decode_text_bytes(source_path.read_bytes())
             return text_preview_payload(text, max_chars=max_chars, strategy="bounded-plain-text")
         except OSError as exc:
             return {
@@ -74,6 +77,8 @@ def build_archived_source_preview(
         raise SourceReadError(f"unsupported zip feature ({exc}): {archive_path}") from exc
     except ZIP_DIRECTORY_ERRORS as exc:
         raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
+    except (zlib.error, lzma.LZMAError, EOFError) as exc:
+        raise SourceReadError(f"archive entry data is damaged: {entry_name}: {exc}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc
     except RuntimeError as exc:
@@ -111,7 +116,7 @@ def build_archived_source_preview(
     }
 
     if whole and len(blob) <= max_chars and not is_probably_binary_bytes(blob):
-        text = blob.decode("utf-8", errors="replace")
+        text = decode_text_bytes(blob)
         preview = text_preview_payload(text, max_chars=max_chars, strategy="bounded-zip-entry-text")
     else:
         preview = hex_preview_payload_from_bytes(blob, hex_bytes=hex_bytes, total_size=info.file_size)

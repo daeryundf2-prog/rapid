@@ -6,7 +6,7 @@ import re
 import struct
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -16,7 +16,12 @@ from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
 from ..zip_names import ZIP_DIRECTORY_ERRORS
 from .decoding import DocumentText, finalize
-from .inflate import ZIP_MEMBER_ERRORS, _inflate, read_zip_member
+from .inflate import (
+    MAX_DECOMPRESSED_STREAM_BYTES,
+    ZIP_MEMBER_ERRORS,
+    _inflate,
+    read_zip_member,
+)
 from .ole import OleError, open_ole
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -82,15 +87,16 @@ def hwp_para_text(payload: bytes) -> str:
     return "".join(out)
 
 
-def _hwp_section_text(stream: bytes, compressed: bool) -> str:
+def _hwp_section_text(stream: bytes, compressed: bool, limit: int) -> tuple[str, int]:
+    """``(text, record bytes)`` of one section; more than ``limit`` record bytes: the text of the first ``limit``."""
     data = stream
     if compressed:
         try:
-            data = _inflate(stream, raw=True)
+            data = _inflate(stream, raw=True, limit=limit + 1)
         except zlib.error:
-            data = _inflate(stream, raw=False)
-    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data) if tag == HWPTAG_PARA_TEXT]
-    return "".join(parts)
+            data = _inflate(stream, raw=False, limit=limit + 1)
+    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data[:limit]) if tag == HWPTAG_PARA_TEXT]
+    return "".join(parts), len(data)
 
 
 def extract_hwp_text(path: Path) -> DocumentText:
@@ -113,22 +119,34 @@ def extract_hwp_text(path: Path) -> DocumentText:
         key=lambda name: int(re.sub(r"\D", "", name.rsplit("/", 1)[-1]) or 0),
     )
     texts: list[str] = []
+    losses: list[str] = []
+    remaining = MAX_DECOMPRESSED_STREAM_BYTES
     if not password and not distribution:
         for name in sections:
+            if remaining <= 0:
+                losses.append(f"{name}(압축 해제 상한 {MAX_DECOMPRESSED_STREAM_BYTES:,}바이트 초과)")
+                continue
             try:
-                texts.append(_hwp_section_text(ole.read(name), compressed))
+                section, size = _hwp_section_text(ole.read(name), compressed, remaining)
             except (zlib.error, OleError, struct.error) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
+                losses.append(f"{name}({type(exc).__name__})")
+                continue
+            texts.append(section)
+            if size > remaining:
+                losses.append(f"{name}(압축 해제 상한 {MAX_DECOMPRESSED_STREAM_BYTES:,}바이트 초과)")
+            remaining -= size
     text = "\n".join(item for item in texts if item)
     method = "hwp5-bodytext"
     if not text.strip() and ole.exists("PrvText"):
         text = ole.read("PrvText").decode("utf-16le", errors="ignore")
         method = "hwp5-prvtext"
         warnings.append("본문 대신 미리보기(PrvText) 텍스트 사용")
+        losses.append("본문 대신 미리보기(PrvText) 텍스트 사용")
     if password or distribution:
         reason = "암호 설정 HWP 문서" if password else "배포용(DRM) HWP 문서: ViewText 암호화"
         return finalize(text, method=method, encrypted=True, empty_reason=reason, warnings=warnings)
-    return finalize(text, method=method, warnings=warnings)
+    return _with_losses(finalize(text, method=method, warnings=warnings), losses)
 
 
 # --- HWPX ---------------------------------------------------------------------
@@ -203,10 +221,12 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         texts: list[str] = []
         deletions: list[str] = []
         damaged: list[Exception] = []
+        unparsed: list[str] = []
         for name in sections:
             info = archive.getinfo(name)
             if info.file_size > max_member_bytes:
                 warnings.append(f"{name}: too large")
+                unparsed.append(name)
                 continue
             try:
                 xml_data = archive.read(name)
@@ -220,6 +240,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 root = safe_xml_fromstring(xml_data)
             except (ET.ParseError, ValueError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
+                unparsed.append(name)
                 continue
             deleted_paragraphs: set[ET.Element] = set()
             for paragraph in root.iter():
@@ -248,4 +269,17 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         notes.append(f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
     if deletions:
         notes.append(f"변경 추적으로 삭제된 텍스트 {len(deletions):,}곳: 본문 뒤에 따로 실음(현재 본문 아님)")
-    return replace(result, reason=" · ".join(notes)) if notes and result.status == "ok" else result
+    if notes and result.status == "ok":
+        result = replace(result, reason=" · ".join(notes))
+    return _with_losses(result, unparsed)
+
+
+def _with_losses(result: DocumentText, losses: Sequence[str]) -> DocumentText:
+    """``result`` naming in its reason the parts whose text is missing.
+
+    The docs output carries ``reason``, not ``warnings``: a partly read document must not look complete.
+    """
+    if not losses:
+        return result
+    note = "본문 일부 누락 가능: " + ", ".join(losses[:5])
+    return replace(result, reason=f"{result.reason}; {note}" if result.reason else note)
