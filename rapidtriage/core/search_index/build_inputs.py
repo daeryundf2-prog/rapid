@@ -28,8 +28,7 @@ from ..docs import (
 )
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
-from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS
-from .textutil import parse_ts_ms
+from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -126,9 +125,9 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
 
 def load_timeline_times(
     timeline_path: Path | None, check_cancel: Callable[[], None], skipped: Counter[str] | None = None
-) -> dict[tuple[str, int], list[tuple[int, str, tuple[str, ...]]]]:
-    """``(output, row_index) -> [(ts_ms, timestamp_kind, labels)]`` from the timeline output (streamed)."""
-    times: dict[tuple[str, int], list[tuple[int, str, tuple[str, ...]]]] = {}
+) -> dict[tuple[str, int], list[DocTime]]:
+    """``(output, row_index) -> [DocTime]`` from the timeline output (streamed)."""
+    times: dict[tuple[str, int], list[DocTime]] = {}
     if timeline_path is None or not timeline_path.is_file():
         return times
     for position, event in enumerate(iter_array_items(timeline_path, "events")):
@@ -140,14 +139,19 @@ def load_timeline_times(
         source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
         if source is None or not isinstance(source.get("row_index"), int):
             continue
-        millis = parse_ts_ms(event.get("timestamp"))
-        if millis is None:
-            continue
         labels = event.get("labels")
-        label_tuple = tuple(str(item) for item in labels) if isinstance(labels, list) else ()
+        time = doc_time(
+            event.get("timestamp"),
+            str(event.get("timezone") or ""),
+            str(event.get("timestamp_kind") or "event"),
+            tuple(str(item) for item in labels) if isinstance(labels, list) else (),
+            day_only=details.get("time_precision") == "date",
+        )
+        if time is None:
+            continue
         bucket = times.setdefault((str(source.get("output") or ""), int(source["row_index"])), [])
         if len(bucket) < MAX_TIMES_PER_ROW:
-            bucket.append((millis, str(event.get("timestamp_kind") or "event"), label_tuple))
+            bucket.append(time)
         elif skipped is not None:
             skipped["times-capped"] += 1
     return times

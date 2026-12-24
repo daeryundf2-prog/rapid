@@ -20,6 +20,14 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from ..evidence_zone import field_time_zone
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
+    WALL_CLOCK_MAX_EAST,
+    WALL_CLOCK_MAX_WEST,
+)
+
 GRADES = ("A", "B", "C")
 GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
@@ -134,11 +142,21 @@ class RowView:
         return None
 
     def time(self, *keys: str) -> dt.datetime | None:
+        """The first readable time among ``keys``; one whose zone the record leaves open is a wall clock (:data:`WALL_CLOCK`)."""
         for key in keys:
-            moment = parse_time(self.get(key))
+            moment = parse_time(self.get(key), self.time_zone(key))
             if moment is not None:
                 return moment
         return None
+
+    def time_zone(self, key: str) -> str:
+        """Zone of an offset-free ``key``: the record's label or declaration. An event log export is read
+        as UTC (``timestamp_utc_basis``), anything else without a statement as undetermined."""
+        if self.collection == "files":
+            return str(self.details.get("fs_timezone") or "UTC")
+        if self.source_kind == "eventlog" or self.type in ("eventlog-event", "eventlog-detection"):
+            return "UTC"
+        return field_time_zone(self.type, self.details, key) or UNDECLARED_WALL_CLOCK_TIMEZONE
 
     def number(self, *keys: str) -> float | None:
         return as_number(self.get(*keys))
@@ -289,10 +307,23 @@ class FlagContext:
     file_paths_known: bool = False
     hostnames: set[str] = field(default_factory=set)
     shared: dict[str, Any] = field(default_factory=dict)
+    # WHY: a wall clock that only some UTC offsets put inside the incident window is counted, not decided.
+    incident_undetermined: int = 0
 
     def in_incident(self, moment: dt.datetime | None) -> bool:
         if moment is None or (self.incident_start is None and self.incident_end is None):
             return False
+        if is_wall_clock(moment):
+            inside = [self._in_window(moment - offset) for offset in (WALL_CLOCK_MAX_EAST, -WALL_CLOCK_MAX_WEST)]
+            if all(inside):
+                return True
+            start, end = self.incident_start, self.incident_end
+            if (end is None or moment - WALL_CLOCK_MAX_EAST <= end) and (start is None or moment + WALL_CLOCK_MAX_WEST >= start):
+                self.incident_undetermined += 1
+            return False
+        return self._in_window(moment)
+
+    def _in_window(self, moment: dt.datetime) -> bool:
         if self.incident_start is not None and moment < self.incident_start:
             return False
         return not (self.incident_end is not None and moment > self.incident_end)
@@ -330,8 +361,31 @@ _FRACTION = re.compile(r"(\.\d{6})\d+")
 _EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
 
-def parse_time(value: object) -> dt.datetime | None:
-    """ISO-8601 text (``Z``, 7-digit fractions, naive = UTC) or epoch seconds -> aware UTC datetime."""
+class _WallClock(dt.tzinfo):
+    """Zone of a time whose UTC offset the evidence does not record: ordered by its own digits, never an instant."""
+
+    def utcoffset(self, moment: dt.datetime | None) -> dt.timedelta:
+        return dt.timedelta(0)
+
+    def dst(self, moment: dt.datetime | None) -> dt.timedelta | None:
+        return None
+
+    def tzname(self, moment: dt.datetime | None) -> str:
+        return UNDECLARED_WALL_CLOCK_TIMEZONE
+
+
+WALL_CLOCK = _WallClock()
+
+
+def is_wall_clock(moment: dt.datetime) -> bool:
+    return moment.tzinfo is WALL_CLOCK
+
+
+def parse_time(value: object, zone: str = "UTC") -> dt.datetime | None:
+    """ISO-8601 text (``Z``, 7-digit fractions) or epoch seconds -> aware UTC datetime. Text without an
+    offset is UTC, or a wall clock when ``zone`` is a label of an undetermined zone."""
+    if isinstance(value, dt.datetime):
+        return value
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -358,9 +412,11 @@ def parse_time(value: object) -> dt.datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=dt.timezone.utc)
+        moment = moment.replace(tzinfo=WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
+    if is_wall_clock(moment):
+        return moment
     try:
         return moment.astimezone(dt.timezone.utc)
     except OverflowError:
@@ -427,7 +483,7 @@ def short(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [short(item) for item in list(value)[:10]]
     if isinstance(value, dt.datetime):
-        return value.isoformat()
+        return value.replace(tzinfo=None).isoformat() if is_wall_clock(value) else value.isoformat()
     return value
 
 
@@ -671,14 +727,30 @@ def hex_hash(value: object) -> int | None:
 
 
 def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int:
+    """Local hour of an instant ``offset_hours`` from UTC; a wall clock already shows the local hour."""
+    if is_wall_clock(moment):
+        return moment.hour
     return (moment + dt.timedelta(hours=offset_hours)).hour
+
+
+def least_gap(later: dt.datetime, earlier: dt.datetime) -> float:
+    """Seconds between two times, sign kept; when only one is an instant, the least the unknown offset allows."""
+    seconds = (later - earlier).total_seconds()
+    if is_wall_clock(later) == is_wall_clock(earlier):
+        return seconds
+    slack = WALL_CLOCK_MAX_EAST.total_seconds()
+    return max(0.0, seconds - slack) if seconds > 0 else min(0.0, seconds + slack)
 
 
 def window_groups(
     items: list[tuple[dt.datetime, RowRef]], window: dt.timedelta, minimum: int
 ) -> list[list[tuple[dt.datetime, RowRef]]]:
     """Runs where at least ``minimum`` items fall within ``window``, windows sharing an item joined
-    (items sorted in place)."""
+    (items sorted in place). Instants and wall clocks are grouped apart: their distance is not known."""
+    clocks = [item for item in items if is_wall_clock(item[0])]
+    if clocks and len(clocks) < len(items):
+        instants = [item for item in items if not is_wall_clock(item[0])]
+        return window_groups(instants, window, minimum) + window_groups(clocks, window, minimum)
     items.sort(key=lambda item: item[0])
     runs: list[list[int]] = []
     start = 0

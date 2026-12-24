@@ -897,6 +897,27 @@
   sound in the file.
 - A resumed run collects the mail, mobile, cloud export and messenger rows of an earlier version again. Rows and search
   indexes of finished runs keep the old values until the evidence is analysed again.
+- Times the evidence records without a time zone were read as UTC after the parser and shown 9 hours late in KST:
+  network profile connections, USB first install (SetupAPI), task registration, antivirus detections, saved KakaoTalk
+  pictures. Lists, the record view, the selection CSV, citations, the map and 사용자 행위 now show them as written,
+  marked 현지(미확정), and time conditions do not decide them as UTC.
+- The search index stored such times as UTC, so an afternoon entry was found by a night search. They are kept as
+  written (`ts_wall`), time conditions leave them out and the search says how many. An index built earlier has to be
+  rebuilt; the console asks for it.
+- 특이사항 read message times without an offset as UTC: afternoon messages were a night burst and night messages were
+  not. Hours are read as written now, and `incident_window.zone_undetermined_times` counts times of unknown zone that
+  may or may not lie in the incident window.
+- A date without a time of day (install date, FAT access date, password change) was an event at midnight and moved to
+  the day before in some time zones. It stays that date, and hour conditions do not match it.
+- `timeline-export --end 2025-05-30` left out all of that day but its first instant.
+- An event type condition missed a time that was merged into another event of the same instant (a file created and
+  modified at once), and the timeline report counted it only once.
+- Local times of the search index were an hour off for half of the year when the evidence zone has daylight saving.
+- The run count of 설치 프로그램 added Prefetch and UserAssist, which count the same runs. Each source has its own
+  number now (`run_counts`); `run_count` is `null` when several sources state one.
+- Calls and places of mobile exports were missing from the timeline.
+- The case report says when a bookmarked time has no offset or is only a date, and the CASE/UCO export no longer
+  writes such a date as `xsd:dateTime`.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
   Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
   and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.

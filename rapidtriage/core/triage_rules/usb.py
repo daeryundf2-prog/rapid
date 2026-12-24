@@ -14,6 +14,7 @@ from .base import (
     Rule,
     RuleResult,
     evidence,
+    is_wall_clock,
     parse_time,
     register,
     select,
@@ -123,7 +124,7 @@ class MassStorageActivity(Rule):
                     self.devices.append((row.ref, row.text("friendly_name", "product"), moments))
             return None
         moment = row.time("key_last_written_at", "last_written_at") or shortcut_written(row, ctx)
-        if moment is not None:
+        if moment is not None and not is_wall_clock(moment):
             self.activity.append(moment)
         return None
 

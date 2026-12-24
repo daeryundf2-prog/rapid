@@ -11,9 +11,9 @@ import type { GridRow } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import type { Route } from "../../router";
 import { flatValue } from "../../utils/flatValue";
-import { shiftIso } from "../../utils/time";
+import { shiftIso, wallClockOf } from "../../utils/time";
 import { eventHeaderTime } from "./eventMeaning";
-import { isRecord, layoutFields, recordLayout } from "./fieldSheets";
+import { fieldTimeZone, isRecord, layoutFields, recordLayout } from "./fieldSheets";
 
 export type PivotId =
   | "same-user"
@@ -69,6 +69,9 @@ const REASONS: Record<PivotId, string> = {
   "matched-event": "탐지 행이 아니거나 원 이벤트 위치(matched_event)가 없습니다.",
   "source-artifact": "타임라인 이벤트가 아니거나 원본 레코드 위치(source_record)가 없습니다.",
 };
+
+export const UNZONED_TIME_REASON =
+  "이 레코드의 시각은 시간대가 확인되지 않은 현지 시각이라 타임라인 전후 구간을 정할 수 없습니다.";
 
 /** ±5 minutes, the window of "타임라인 ±5분". */
 export const TIMELINE_WINDOW_MS = 5 * 60_000;
@@ -295,7 +298,10 @@ export function recordPivots(
   const timeKey = timeEntry?.key ?? firstKey(fields, TIME_KEYS)?.[0];
   const headerTime = timeEntry?.timeKind === "event" ? eventHeaderTime(fields) : undefined;
   const timeValue = headerTime ?? timeEntry?.raw ?? (timeKey ? fields[timeKey] : row.timestamp);
-  const windowRoute = timelineWindowRoute(runId, timeValue ?? row.timestamp, TIMELINE_WINDOW_MS, tz);
+  const windowTime = timeValue ?? row.timestamp;
+  // WHY: a wall clock whose zone the evidence does not establish has no UTC instant, and the timeline API's from/to never matches one.
+  const unzoned = wallClockOf(windowTime, fieldTimeZone(fields, timeKey ?? "timestamp", windowTime)) !== null;
+  const windowRoute = unzoned ? null : timelineWindowRoute(runId, windowTime, TIMELINE_WINDOW_MS, tz);
   const timeline = windowRoute
     ? { key: timeKey ?? "timestamp", value: scalar(timeValue), route: windowRoute }
     : null;
@@ -314,7 +320,9 @@ export function recordPivots(
     make("same-target", target),
     make("same-key", regKey),
     make("same-source", source),
-    make("timeline-window", timeline),
+    unzoned
+      ? { id: "timeline-window", label: PIVOT_LABELS["timeline-window"], reason: UNZONED_TIME_REASON }
+      : make("timeline-window", timeline),
     make("matched-event", matched ? { key: "matched_event", value: "", route: matched } : null),
     make(
       "source-artifact",

@@ -4,6 +4,7 @@ import { formatGridTime } from "../../../utils/time";
 
 export interface UserActivityRow {
   time: string;
+  time_zone?: string;
   user: string;
   user_sid: string | null;
   action: string;
@@ -15,6 +16,7 @@ export interface UserActivityRow {
   /** WHY: evidence semantics: a time that is not the action's own (the opened file's, a registry key's), with the label that says so. */
   other_time?: string;
   other_time_label?: string;
+  other_time_zone?: string;
 }
 
 export interface UserActivityColumn {
@@ -32,7 +34,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     header: "시각",
     width: 180,
     zoneInHeader: true,
-    text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone) : ""),
+    text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone, row.time_zone) : ""),
   },
   {
     id: "user",
@@ -79,7 +81,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     width: 320,
     text: (row, timezone) =>
       row.other_time
-        ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone)}`.trim()
+        ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone, row.other_time_zone)}`.trim()
         : "",
   },
 ];

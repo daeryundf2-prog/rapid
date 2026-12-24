@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ....core import telemetry
 from ....core.jobs import RunJobStore
+from ....core.timeline import event_types
 from ..artifact_sort import SORT_ORDERS
 from ..evidence_sort import timeline_order
 from ..helpers import get_named_output, get_output_path
@@ -175,7 +176,7 @@ def timeline_page(
 ) -> dict[str, object]:
     """One ``GET /timeline`` page: row index first for a large output, else the parsed payload."""
     extra_filter = combine_predicates(
-        (lambda row: nfc_fold(row.get("event_type")) in wanted_event_types) if wanted_event_types else None,
+        (lambda row: any(nfc_fold(name) in wanted_event_types for name in event_types(row))) if wanted_event_types else None,
         (lambda row: row_matches_text(row, text_tokens, collection="timeline")) if text_tokens else None,
     )
     extra_key = (

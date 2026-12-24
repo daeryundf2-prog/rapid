@@ -14,6 +14,7 @@ from .base import (
     as_number,
     base_name,
     evidence,
+    least_gap,
     parse_time,
     register,
     select,
@@ -101,7 +102,7 @@ class ModifiedVsFs(Rule):
         fs_time = row.time("source_file_mtime", "fs_modified_at") or parse_time(ctx.shared.get("file_mtimes", {}).get(row.path().casefold()))
         if internal is None or fs_time is None:
             return None
-        gap = abs((fs_time - internal).total_seconds()) / 3600
+        gap = abs(least_gap(fs_time, internal)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):
             return None
         return RuleResult(evidence(document=document_label(row), internal_modified=internal, fs_modified=fs_time, gap_hours=round(gap, 1)))

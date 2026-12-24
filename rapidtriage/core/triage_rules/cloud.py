@@ -18,6 +18,7 @@ from .base import (
     as_number,
     email_domain,
     evidence,
+    is_wall_clock,
     org_domain,
     parse_time,
     register,
@@ -210,7 +211,7 @@ class DeleteAfterShare(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 60)))
         for moment, ref, item in self.deletes:
-            before = [at for at in self.touched.get(item, ()) if moment - window <= at <= moment]
+            before = [at for at in self.touched.get(item, ()) if is_wall_clock(at) == is_wall_clock(moment) and moment - window <= at <= moment]
             if before:
                 yield ref, RuleResult(evidence(item=item, shared_or_downloaded_at=max(before), deleted_at=moment))
 

@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from .audit import compute_sha256
 from .evidence_text import plain_text
-from .filetime import LOCAL_TIMEZONE_LABELS
+from .filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks, is_date_only
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import (
@@ -328,7 +328,16 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
         state_text = " (레코드 상태: 활성)"
     else:
         state_text = f" (레코드 상태: 복원 후보 {markdown_code(state)} — 활성 기록이 아니며 활성 합계에 넣지 않음)"
-    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{state_text}"
+    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{_unzoned_note(timestamp)}{state_text}"
+
+
+def _unzoned_note(timestamp: str) -> str:
+    """What the bookmarked time does not say; read from its own text, so cases saved earlier state it too."""
+    if is_date_only(timestamp):
+        return " (날짜만 기록됨)"
+    if event_timestamp_utc_ticks(timestamp)[1] == "iso-no-offset-assumed-utc":
+        return " (시간대 미확정: 원문에 오프셋이 없는 시각)"
+    return ""
 
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.

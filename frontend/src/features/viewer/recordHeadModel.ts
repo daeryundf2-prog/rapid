@@ -102,7 +102,7 @@ export function recordHeadModel(
     typeof row.fields.tsKind === "string" && row.fields.tsKind ? timestampKindLabel(row.fields.tsKind) : "";
   // The row's own time kind first (a timeline event's "마지막 방문"); a sheet's generic "시각" says nothing.
   const kind = ownKind || (time?.kind === "시각" ? "" : (time?.kind ?? ""));
-  const timeLine = time ? { label: timeLabel(kind), text: time.reading.text } : null;
+  const timeLine = time ? { label: timeLabel(kind), text: time.text } : null;
 
   const evidence =
     caseCitationParts(target.runId)

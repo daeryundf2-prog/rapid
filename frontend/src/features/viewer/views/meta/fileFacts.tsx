@@ -1,5 +1,6 @@
-import type { SourceMetadata, SourcePreview } from "../../../../api/viewer";
+import { isArchiveEntryPath, type SourceMetadata, type SourcePreview } from "../../../../api/viewer";
 import type { ViewerTarget } from "../../../../contracts/viewer";
+import { zipTimeLabel } from "../ArchiveView";
 import { HashValue } from "./CopyButton";
 import { TimeValue } from "./EntryValue";
 import { Fact } from "./Fact";
@@ -19,9 +20,12 @@ interface FileFactsProps {
 
 export function FileFacts({ target, preview, metadata }: FileFactsProps & { target: ViewerTarget }) {
   // 파일 섹션은 값이 있는 줄만 그린다: "—"로 채운 줄은 자리만 먹고 아무 사실도 말하지 않는다.
-  const size = metadata?.size ?? preview?.size;
-  const mime = metadata?.mime_type ?? preview?.mime_type;
-  const modified = metadata?.modified_at ?? preview?.modified_at;
+  // WHY: source-metadata describes the ZIP itself for an `archive.zip::member` path; the member's own size, type and time come with its preview.
+  const member = isArchiveEntryPath(target.sourcePath ?? "");
+  const file = member ? null : metadata;
+  const size = file?.size ?? preview?.size;
+  const mime = file?.mime_type ?? preview?.mime_type;
+  const modified = file?.modified_at ?? preview?.modified_at;
   return (
     <dl className="viewer-dl">
       <Fact term="경로" className="mono viewer-break">
@@ -36,12 +40,17 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps & { targ
       {mime ? <Fact term="MIME">{mime}</Fact> : null}
       {modified ? (
         <Fact term="수정 시각">
-          <TimeValue value={modified} label="수정 시각" kind="modified" runId={target.runId} />
+          {/* WHY: a ZIP member's timestamp is a DOS wall clock with no zone (APPNOTE 4.4.6): shown as recorded. */}
+          {member ? (
+            `${zipTimeLabel(String(modified))} (ZIP 기록 · 시간대 미상)`
+          ) : (
+            <TimeValue value={modified} label="수정 시각" kind="modified" runId={target.runId} />
+          )}
         </Fact>
       ) : null}
-      {metadata?.created_at ? (
+      {file?.created_at ? (
         <Fact term="생성 시각">
-          <TimeValue value={metadata.created_at} label="생성 시각" kind="created" runId={target.runId} />
+          <TimeValue value={file.created_at} label="생성 시각" kind="created" runId={target.runId} />
         </Fact>
       ) : null}
     </dl>

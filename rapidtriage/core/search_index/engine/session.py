@@ -18,6 +18,7 @@ from ..schema import (
     open_read_only,
 )
 from ..textutil import parse_offset
+from ..zone import index_zone
 from .budget import Budget, Interrupted
 from .compiler import (
     CompileContext,
@@ -113,6 +114,12 @@ class SearchIndex:
         # WHY: Older index builds do not store digest coverage, so derive it from the indexed rows.
         return media_missing_hash_counts(self.connection)
 
+    @property
+    def zone_undetermined(self) -> int:
+        summary = self.meta.get("summary")
+        count = summary.get("zone_undetermined_count") if isinstance(summary, Mapping) else None
+        return count if isinstance(count, int) else 0
+
     def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
         counts = {}
         for algorithm in sorted(set(algorithms)):
@@ -122,15 +129,15 @@ class SearchIndex:
                 warnings.append(f"이 색인의 미디어 행 {count:,}건에 {algorithm.upper()} 해시가 없어 이 알고리즘으로 대조할 수 없습니다")
         return counts
 
-    def tz(self, override: str | None) -> dt.timedelta:
+    def tz(self, override: str | None) -> dt.tzinfo:
         if override:
             offset = parse_offset(override)
             if offset is None:
                 raise QueryError("options.tz는 +09:00 같은 UTC 오프셋이어야 합니다")
-            return offset
-        return parse_offset(self.meta.get("tz")) or dt.timedelta(0)
+            return dt.timezone(offset)
+        return index_zone(self.meta)
 
-    def reference_ms(self, override: str | None, tz: dt.timedelta) -> int | None:
+    def reference_ms(self, override: str | None, tz: dt.tzinfo) -> int | None:
         if override:
             return resolve_time(override, 0, end=False, tz=tz, ref_ms=None)
         row = self.connection.execute("SELECT MAX(ts) FROM search_doc").fetchone()
@@ -154,6 +161,8 @@ class SearchIndex:
             options=options,
             review_provider=review_provider,
             hashset_resolver=hashset_resolver,
+            zone_undetermined=self.zone_undetermined,
+            fixed_offset_note="" if options.tz else str(self.meta.get("tz_note") or ""),
         )
         ctx.warnings.extend(parsed.warnings)
         compiler = Compiler(ctx)

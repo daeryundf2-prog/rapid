@@ -860,6 +860,9 @@ def source_row_time(item: Mapping[str, object]) -> str | None:
     A file row's ``modified_at`` is the host's extraction time when its origin is
     ``acquisition-copy`` (core/files/candidates.py); the original's own time is ``fs_modified_at``.
     """
+    details = item.get("details")
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        return str(item.get("timestamp") or "")[:10] or None
     original = item.get("fs_modified_at")
     if isinstance(original, str) and original:
         return find_first_string({**item, "modified_at": original}, TIMESTAMP_KEYS)
