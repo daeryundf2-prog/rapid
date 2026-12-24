@@ -1025,6 +1025,13 @@
 
 ### Fixed
 
+- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
+  nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
+  the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
+  virtual disks on a computer with Sleuth Kit, and E01 images with `RAPIDTRIAGE_E01_ENGINE=external` or where the
+  built-in reader could not be used; `--resume` corrects earlier results.
+- A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
+  as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
 - A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
   when the evidence is unchanged. A mark whose row cannot be told for certain is still listed as not carried over.
 - A time without a known zone is listed under `from`/`to` when every UTC offset puts it inside, in the lists, the
@@ -1082,10 +1089,6 @@
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
 - Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
   their path and time, and the client's inventory row counts them by name.
-- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
-  nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
-  records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
-  `RAPIDTRIAGE_E01_ENGINE=external` or where the built-in reader could not be used; `--resume` corrects earlier results.
 - The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.
 - The run report names the links that carving did not follow because they lead out of the evidence.
 - A collector that made no rows but left a note, for example about an export file of unknown format, was reported as
@@ -1160,8 +1163,6 @@
   another time of the same file shows whether the day or the month comes first. A day without a clock stays a day.
   Mobile exports also join a date and a clock from two columns, and a cell with an offset or a Unix time comes before a
   local clock beside it. A time that is not certain keeps the text of the cell and says why.
-- A mail `Date` header with a twelve-hour clock (`10:30:00 PM +0900`) lost its zone, and an evening time was read as the
-  morning.
 - AI conversation exports that start with a byte order mark gave no messages.
 - A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
   activity now, and lies in the incident window only when the whole day does.

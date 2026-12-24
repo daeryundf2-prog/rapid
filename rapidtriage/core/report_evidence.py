@@ -33,6 +33,7 @@ FILESYSTEM_NAMES = {
 }
 # WHY: folder names the shell cannot take apart from the image it names; the digest is of the file named beside it.
 _NO_IMAGE_HASH = "폴더 입력이라 이미지 해시가 없습니다."
+_STORED_HASH_NOTE = "이미징 도구가 E01 안에 적어 둔 디스크 내용의 해시입니다. 이미지 파일 자체의 해시와는 다른 값입니다."
 _SIZE_UNITS = ("바이트", "KB", "MB", "GB", "TB")
 
 
@@ -91,6 +92,16 @@ def source_parts(run_summary: Mapping[str, object], run_audit: Mapping[str, obje
     return list(found.values())
 
 
+def _unhashed_segments(image: Mapping[str, object], parts: list[tuple[str, int | None, str]]) -> list[tuple[str, int]]:
+    """``(path, size)`` of the segment files of an E01 set that ``parts`` leaves out: a run records only the first."""
+    known = {file_name(path).casefold() for path, _size, _digest in parts}
+    return [
+        (str(row.get("path") or ""), size)
+        for row in rows(mapping(image.get("segment_set_profile")).get("segments"))
+        if isinstance(size := row.get("size"), int) and file_name(row.get("path")).casefold() not in known
+    ]
+
+
 def file_name(path: object) -> str:
     text = str(path or "").replace("\\", "/").rstrip("/")
     return text.rpartition("/")[2] or text
@@ -110,18 +121,23 @@ def evidence_facts(
     parts = source_parts(run_summary, run_audit)
     intake = intake or {}
     image = image_output(run_summary)
-    size = sum(part[1] for part in parts if part[1] is not None) or intake.get("size_bytes")
+    others = _unhashed_segments(image, parts)
+    size = sum(part[1] for part in parts if part[1] is not None) + sum(size for _path, size in others) or intake.get("size_bytes")
+    files = len(parts) + len(others)
     name = evidence_name(run_summary)
     facts = [
         *([("증거 번호", markdown_text(intake["evidence_number"]))] if intake.get("evidence_number") else []),
         ("증거 이름", markdown_code(name) if name else UNKNOWN),
-        ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {len(parts)}개로 나뉨" if len(parts) > 1 else "")),
+        ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {files}개로 나뉨" if files > 1 else "")),
     ]
     if size_text(size):
-        facts.append(("크기", size_text(size)))
+        note = f"파일 {files}개를 더한 크기입니다." if files > 1 else ""
+        if kind == "e01" and not image:
+            note = "이미지 추출 기록을 읽지 못해, 나뉜 이미지라면 첫 파일만의 크기입니다."
+        facts.append(("크기", size_text(size) + (LINE_BREAK + note if note else "")))
     if image:
         facts.append(("파티션", _partitions_cell(image)))
-    facts += _hash_facts(kind, parts, run_summary, run_audit, intake)
+    facts += _hash_facts(kind, parts, run_summary, run_audit, intake, others=len(others))
     return [*facts, *_system_facts(run_summary)]
 
 
@@ -144,22 +160,43 @@ def _hash_facts(
     run_summary: Mapping[str, object],
     run_audit: Mapping[str, object] | None,
     intake: Mapping[str, object],
+    *,
+    others: int,
 ) -> list[tuple[str, str]]:
     if kind in ("folder", "directory") and not parts:
         return [("SHA-256", _NO_IMAGE_HASH), *_inventory_facts(run_audit)]
     integrity = mapping(run_summary.get("source")).get("source_integrity")
-    put_off = {str(item.get("path") or "").casefold(): item.get("hash_status") for item in rows(integrity if isinstance(integrity, list) else [integrity])}
+    recorded = rows(integrity if isinstance(integrity, list) else [integrity])
+    put_off = {str(item.get("path") or "").casefold(): item.get("hash_status") for item in recorded}
     facts = []
     for path, _size, digest in parts or [("", None, "")]:
-        label = "SHA-256" if len(parts) < 2 else f"SHA-256 ({markdown_text(file_name(path))})"
-        facts.append((label, markdown_code(digest) if digest else HASH_STATUS_TEXT.get(str(put_off.get(path.casefold())), UNKNOWN)))
+        # WHY: EWF: an E01 has a digest of its file and another of the disk in it, so a digest row names the file.
+        named = len(parts) + others > 1 or (kind == "e01" and digest)
+        label = "SHA-256" if not named else f"SHA-256 ({markdown_text(file_name(path))})"
+        value = markdown_code(digest) if digest else HASH_STATUS_TEXT.get(str(put_off.get(path.casefold())), UNKNOWN)
+        if others and digest:
+            # WHY: a run hashes the first file of an E01 set only; its digest stood in the report as that of the whole evidence.
+            value += f"{LINE_BREAK}이 파일 하나의 값입니다. 나머지 {others}개 파일의 해시는 처리할 때 계산하지 않았습니다."
+        facts.append((label, value))
+    if kind == "e01":
+        facts.append(("이미지에 저장된 취득 해시", _stored_hash_cell(recorded)))
+    computed = {name: value for name, value in mapping(intake.get("hashes")).items() if value}
+    if expected := intake.get("hash_expected"):
+        facts.append(("의뢰 때 받은 해시", markdown_code(expected)))
+    if computed:
+        label, read = ("디스크 내용의 해시", "디스크 내용을") if kind == "e01" else ("등록 때 계산한 해시", "파일을")
+        facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다."))
     status = str(intake.get("hash_status") or "")
     algorithm = str(intake.get("hash_compared_algorithm") or "").upper().replace("SHA", "SHA-").replace("--", "-")
     reference = "이미지에 저장된 취득 해시" if intake.get("hash_reference") == "ewf_embedded" else "의뢰 때 받은 해시"
+    # WHY: what an E01 stores is the digest of the disk; without its subject the sentence read as one about the row above it.
+    subject = "디스크 내용의 해시가 " if kind == "e01" else ""
     if status == "matched":
-        text = f"{reference}({algorithm})와 일치합니다."
+        text = f"{subject}{reference}({algorithm})와 일치합니다."
     elif status == "mismatched":
-        text = f"{reference}({algorithm})와 일치하지 않습니다. 증거를 다시 확인해야 합니다."
+        text = f"{subject}{reference}({algorithm})와 일치하지 않습니다. 증거를 다시 확인해야 합니다."
+    elif kind == "e01" and any(digest for _path, _size, digest in parts):
+        text = "SHA-256은 분석할 때 이미지 파일을 읽어 계산한 값입니다. 디스크 내용의 해시를 저장된 취득 해시와 비교한 기록은 없습니다."
     elif any(digest for _path, _size, digest in parts):
         text = "분석할 때 이미지 파일을 읽어 계산한 값입니다. 취득 당시 해시와 비교한 기록은 없습니다."
     else:
@@ -169,6 +206,17 @@ def _hash_facts(
     if checked:
         facts.append(("해시 확인 시각", checked))
     return facts if parts else [*facts, *_inventory_facts(run_audit)]
+
+
+def _stored_hash_cell(recorded: list[Mapping[str, object]]) -> str:
+    stored = next((item["stored_acquisition_hashes"] for item in recorded if "stored_acquisition_hashes" in item), None)
+    if stored is None:
+        return "이 결과의 처리 기록에 없어 확인하지 못했습니다."
+    return f"{_digest_lines(mapping(stored))}{LINE_BREAK}{_STORED_HASH_NOTE}" if stored else "이미지에 저장된 값이 없습니다."
+
+
+def _digest_lines(digests: Mapping[str, object]) -> str:
+    return LINE_BREAK.join(f"{markdown_text(name.upper().replace('SHA', 'SHA-'))} {markdown_code(value)}" for name, value in sorted(digests.items()))
 
 
 def _inventory_facts(run_audit: Mapping[str, object] | None) -> list[tuple[str, str]]:
