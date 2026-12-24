@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 
-from ..helpers import metadata_matches
 from .cursors import case_search_source_requested
 from .documents import case_document_extraction_errors, search_indexed_documents
 from .matches import (
@@ -20,6 +19,7 @@ from .records import (
     search_events,
     search_file_records,
 )
+from .row_filter import CaseRowFilter
 
 
 def collect_case_matches(
@@ -28,30 +28,30 @@ def collect_case_matches(
     keywords: list[str],
     *,
     source_filter: set[str],
-    metadata_filter: Mapping[str, str],
+    row_filter: CaseRowFilter,
     review_status: str | None,
     verification_status: str | None,
     query_limit: int,
     scan_candidate_limit: int,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """``(matches, document extraction errors)`` of the requested sources, in review-priority order."""
+    """``(matches, document extraction errors)`` of the requested sources, in review-priority order.
+
+    ``row_filter`` drops rows before ``query_limit`` cuts them; the verdict checks below use the shown mark."""
     matches: list[dict[str, object]] = []
     document_errors: list[dict[str, object]] = []
     if case_search_source_requested(source_filter, "documents"):
-        matches.extend(search_indexed_documents(connection, case_id, keywords, query_limit))
+        matches.extend(search_indexed_documents(connection, case_id, keywords, query_limit, row_filter))
         document_errors = case_document_extraction_errors(connection, case_id)
     if case_search_source_requested(source_filter, "files"):
-        matches.extend(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit))
+        matches.extend(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
     if case_search_source_requested(source_filter, "artifacts", "indicators"):
         wanted = ARTIFACT_SOURCES & source_filter or ARTIFACT_SOURCES
-        matches.extend(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit, wanted))
+        matches.extend(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit, wanted, row_filter))
     if case_search_source_requested(source_filter, "timeline"):
-        matches.extend(search_events(connection, case_id, keywords, query_limit, scan_candidate_limit))
+        matches.extend(search_events(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
     matches = attach_review_marks(connection, case_id, matches)
     if source_filter:
         matches = [match for match in matches if str(match.get("source") or "") in source_filter]
-    if metadata_filter:
-        matches = [match for match in matches if metadata_matches(match.get("metadata"), metadata_filter)]
     if review_status:
         matches = [
             match

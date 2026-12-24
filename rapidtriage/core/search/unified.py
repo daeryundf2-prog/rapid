@@ -9,6 +9,11 @@ from pathlib import Path
 from ..analysis import build_search_analysis
 from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
+from ..search_sources import (
+    RUN_SEARCH_SOURCES,
+    SearchSourceError,
+    checked_search_sources,
+)
 from ..textnorm import normalize_search_text
 from .filters import (
     apply_known_good_search_suppression,
@@ -91,8 +96,13 @@ def run_unified_search(
         reject_unsafe_regexes(normalized)
     normalized_fuzzy_distance = max(0, min(int(fuzzy_distance or 0), 2))
     normalized_proximity_window = max(0, min(int(proximity_window or 0), 100))
-    normalized_sources = {item.strip().lower() for item in (sources or []) if item.strip()}
-    normalized_extensions = normalize_extensions(extensions or [])
+    try:
+        normalized_sources = checked_search_sources(sources, RUN_SEARCH_SOURCES)
+    except SearchSourceError as exc:
+        raise SearchError(str(exc)) from exc
+    normalized_extensions = normalize_extensions(extensions or []) - {"."}
+    if extensions and not normalized_extensions:
+        raise SearchError("확장자(extension) 값이 비어 있습니다. 예: pdf")
     normalized_path_fragment = normalize_search_text((path_contains or "").strip())
 
     outputs = summary.get("outputs")

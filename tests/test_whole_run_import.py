@@ -91,9 +91,15 @@ class WholeRunImportTests(unittest.TestCase):
         self.assertEqual(self.counts(), (1, 3, 0))
         return {"database": str(self.database), "case_id": case_id}
 
+    def case_search(self, handle: dict[str, str]) -> tuple[int, bool]:
+        """Hits on the three files, and whether the answer says that an import did not finish."""
+        found = self.client.post("/api/case-db/search", json={**handle, "keywords": ["memo"], "sources": ["files"]}).json()
+        return found["summary"]["match_count"], any("가져오기가 끝나지 않은" in warning for warning in found["warnings"])
+
     def test_a_stopped_import_of_an_earlier_version_is_completed_and_keeps_its_verdicts(self) -> None:
         handle = self.leave_a_stopped_import()
         self.assertEqual((self.search()["backend"], self.search()["summary"]["match_count"]), ("scan", 3))
+        self.assertEqual(self.case_search(handle), (3, True))
         marked = self.client.post(
             "/api/case-db/review-batch",
             json={
@@ -108,6 +114,7 @@ class WholeRunImportTests(unittest.TestCase):
         self.assertTrue(answer["imported"])
         self.assertEqual(answer["import_result"]["review_marks"], [{"linked": 1, "not_linked": []}])
         self.assertEqual((self.search()["backend"], self.search()["summary"]["match_count"]), ("fts", 3))
+        self.assertEqual(self.case_search(handle), (3, False))
         marks = self.client.get(f"/api/runs/{self.run_id}/review-map").json()["marks"]
         self.assertEqual([(mark["locator"], mark["note"]) for mark in marks], [("/candidates/1", "판정 메모")])
         report = self.client.post(f"/api/runs/{self.run_id}/case-report", json={})

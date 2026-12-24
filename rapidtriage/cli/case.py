@@ -350,6 +350,8 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
             print_json(payload)
         else:
             print(f"Case search matches: {payload['summary']['match_count']}")
+            for warning in payload["warnings"]:
+                print(f"주의: {warning}")
             for match in payload["matches"]:
                 print(
                     f"- {match['citation_id']} [{match['source']}] "
