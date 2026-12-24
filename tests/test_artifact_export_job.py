@@ -239,6 +239,35 @@ class ArtifactExportJobTests(unittest.TestCase):
                 },
             )
 
+    def test_an_export_that_failed_while_saving_never_replaces_or_becomes_the_download(self) -> None:
+        def disk_full(_workbook, path) -> None:
+            Path(path).write_bytes(b"PK\x03\x04 cut off")
+            raise OSError(errno.ENOSPC, "synthetic full disk")
+
+        with tempfile.TemporaryDirectory() as tmp_dir, _client(RunJobStore()) as client:
+            run_id = _completed_run(client, tmp_dir)
+            url = f"/api/runs/{run_id}/artifact-export"
+
+            def export() -> object:
+                self.assertEqual(client.post(url).status_code, 202)
+                return _poll_status(client, run_id, until={"completed", "failed"})["status"]
+
+            with patch("openpyxl.workbook.workbook.Workbook.save", disk_full):
+                self.assertEqual(export(), "failed")
+            self.assertEqual(client.get(f"{url}/file").status_code, 409)
+            self.assertEqual(export(), "completed")
+            finished = client.get(f"{url}/file").content
+            with patch("openpyxl.workbook.workbook.Workbook.save", disk_full):
+                self.assertEqual(export(), "failed")
+            self.assertEqual(client.get(f"{url}/file").content, finished)
+            run_dir = Path(tmp_dir) / "run-out"
+            self.assertEqual(list(run_dir.glob(".*.part")), [])
+            workbook = run_dir / "rapidtriage-artifact-export.xlsx"
+            workbook.write_bytes(finished[:-1] + b"\x01")
+            changed = client.get(f"{url}/file")
+            self.assertEqual(changed.status_code, 409)
+            self.assertIn("해시 목록과 맞지 않습니다", changed.json()["detail"])
+
     def test_status_is_none_before_any_export_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             client = _client(RunJobStore())
