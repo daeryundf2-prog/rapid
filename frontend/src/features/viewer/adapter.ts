@@ -46,7 +46,8 @@ import type { Command, CommandContext } from "../../contracts/command";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
 import { parseSearchQuery, useSearchState } from "../case/searchState";
-import { resetFullRecordCache, useFullRecordRow } from "./fullRecord";
+import { resetArtifactRecords } from "./artifactRecordCache";
+import { useFullRecordRow } from "./fullRecord";
 import { resetViewerSession } from "./session";
 
 // ---------------------------------------------------------------------------
@@ -253,7 +254,7 @@ export async function dispatchCommand(id: string, ctx: CommandContext): Promise<
 /** Test helper: reset the local adapter between tests. */
 export function resetViewerAdapter(): void {
   resetViewerSession();
-  resetFullRecordCache();
+  resetArtifactRecords();
   for (const off of shellOffs.values()) off();
   shellOffs.clear();
   commands.clear();

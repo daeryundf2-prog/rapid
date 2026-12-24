@@ -234,7 +234,10 @@ export function useCollectionQuery(
   const queryClient = useQueryClient();
   const def = collectionDef(query.ref.id);
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
-  const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
+  // WHY: timeline events name their artifact by record index, so both listings follow the imported revision.
+  const revision = useArtifactRunRevision(
+    query.ref.id === "artifacts" || query.ref.id === "timeline" ? runId : null,
+  );
   const baseKey = collectionQueryKey(runId, query, pageSize, revision);
   const keyString = JSON.stringify(baseKey);
 
