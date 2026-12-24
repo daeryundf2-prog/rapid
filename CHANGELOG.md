@@ -1033,7 +1033,8 @@
 - A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
   as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
 - A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
-  when the evidence is unchanged. A mark whose row cannot be told for certain is still listed as not carried over.
+  when the evidence is unchanged and the recorded names, times and values of the row agree. A mark whose row cannot be
+  told for certain, or whose recorded value was corrected, is listed as not carried over.
 - A time without a known zone is listed under `from`/`to` when every UTC offset puts it inside, in the lists, the
   timeline, the action API and the search. The lists count the rows only their zone decides about as `time_undecided_rows`,
   the search names their number for the asked range.

@@ -8,9 +8,11 @@ new ids. A link then says which row of the latest import is the evidence row a m
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
+from functools import lru_cache
 from typing import NamedTuple
 
 from ..evidence_text import stored_path
@@ -167,23 +169,26 @@ def follow_rows(
     keys_of = _KEYS[table]
     artifact_types: set[str] = set()
     if table == "artifact":
-        marks = ", ".join("?" for _ in targets)
-        artifact_types = {str(row[0]) for row in connection.execute(f"SELECT DISTINCT artifact_type FROM artifact WHERE id IN ({marks})", list(targets))}
+        types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
+        artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
 
-    def grouped(source_id: int, wanted: set[str] | None) -> tuple[dict[str, list[int]], dict[int, list[str]]]:
-        groups: dict[str, list[int]] = {}
-        digests: dict[int, list[str]] = {}
+    def digests_of(row: sqlite3.Row) -> list[str]:
+        return [stable_payload_sha256([level, key]) for level, key in enumerate(keys_of(row, same_evidence=same_evidence))]
+
+    digests = {
+        int(row["id"]): digests_of(row) for row in _rows(connection, table, previous, artifact_types) if int(row["id"]) in targets
+    }
+    wanted = {digest for row_digests in digests.values() for digest in row_digests}
+
+    def holders(source_id: int) -> dict[str, list[int]]:
+        found: dict[str, list[int]] = {}
         for row in _rows(connection, table, source_id, artifact_types):
-            row_digests = [stable_payload_sha256([level, key]) for level, key in enumerate(keys_of(row, same_evidence=same_evidence))]
-            if int(row["id"]) in targets:
-                digests[int(row["id"])] = row_digests
-            for digest in row_digests:
-                if wanted is None or digest in wanted:
-                    groups.setdefault(digest, []).append(int(row["id"]))
-        return groups, digests
+            for digest in digests_of(row):
+                if digest in wanted:
+                    found.setdefault(digest, []).append(int(row["id"]))
+        return found
 
-    before, digests = grouped(previous, None)
-    after, _ = grouped(current, {digest for row_digests in digests.values() for digest in row_digests})
+    before, after = holders(previous), holders(current)
     found: dict[int, int] = {}
     for row_id, row_digests in digests.items():
         for digest in row_digests:
@@ -197,98 +202,162 @@ def follow_rows(
     return found
 
 
-class _Reread(NamedTuple):
-    """The artifact rows of one import that lie in the groups looked at, in import order."""
+# WHY: what the program derives, orders or states about a row; a newer parser changes it while the evidence record stays the same.
+_DERIVED_NAME = re.compile(
+    r"(^|_)(parser|schema|profile|rule_set|engine|validator)_version$"
+    r"|(^|_)(profile|manifest|gates?|plan|matrix|assessment|checklist|guidance|review|uplift_evidence|commercial\w*|coverage|limitations?)$"
+    r"|(^|_)(manifest|profile|row|plan|matrix|checklist|citation|bundle|package)(_\w+)?_(hash|sha256|id)$"
+    r"|(^|_)status$|^(cache_order|mru_position|ordinal|rank|sequence|risk_flags|confidence|citation_refs|locator_sha256|next_record_cursor)$"
+    r"|(^|_)(scan_summary|truncated(_\w+)?)$"
+    r"|(^|_)(row|source|entry|item|record|list|output)_(index|order|position|ordinal)$"
+)
+_NAME = re.compile(
+    r"^(name|title|subject|url|uri|target|guid|sid|ssid|serial|command_line|label)$"
+    r"|(^|_)(url|name|path|title|target|guid|serial|serial_number|message_id|device_id|instance_id|entry_id|identifier)$"
+)
+_CONTAINER_NAME = re.compile(r"^(source|hive|database|container|log|profile|browser|user|computer|host|provider|field|parser|rule)(_\w+)?_(name|path)$")
+_RECORD_NUMBER = re.compile(r"^(record_id|event_record_id|usn|mft_record|mft_record_number|record_number|rowid|row_id|visit_id|cell_offset|evtx_record_offset)$")
+_TIME = re.compile(r"(^|_)(timestamp|time|date|at|filetime)(_utc|_100ns)?$")
+# WHY: every row of the evidence file has to be read; above this number the marks are reported, not searched for.
+REREAD_GROUP_ROWS_MAX = 200_000
 
-    keys: dict[int, list[str]]
-    values: dict[int, dict[str, str]]
-    groups: dict[tuple[str, ...], list[int]]
-
-    def held(self, group: tuple[str, ...]) -> Counter[tuple[str, str]]:
-        """How many rows of ``group`` hold each value."""
-        return Counter(item for row_id in self.groups.get(group, ()) for item in self.values[row_id].items())
+_Group = tuple[str, str, str]
 
 
-def _values(value: object, path: str = "") -> Iterator[tuple[str, str]]:
+class _Record(NamedTuple):
+    """What an artifact row records of the evidence, without what the program derives from it."""
+
+    group: _Group
+    title: str
+    values: dict[str, object]
+
+
+@lru_cache(maxsize=4096)
+def _is_derived(name: str) -> bool:
+    return _DERIVED_NAME.search(name) is not None
+
+
+def _leaves(value: object, path: str = "") -> Iterator[tuple[str, object]]:
     if isinstance(value, Mapping):
         for key, item in value.items():
-            yield from _values(item, f"{path}.{key}")
+            if not _is_derived(str(key)) and not (str(key).endswith("_label") and str(key).removesuffix("_label") in value):
+                yield from _leaves(item, f"{path}.{key}" if path else str(key))
     else:
-        yield path, json.dumps(value, ensure_ascii=False, sort_keys=True)
+        yield path, value
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None) -> _Record | None:
+    """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
+    from ..review_carryover.comparison import _without_engine_provenance
+
+    data = json.loads(artifact_row_data_json(row))
+    output = (data.get("source_locator") or {}).get("output_name")
+    group = (str(output), str(row["artifact_type"]), str(data.get("path")))
+    if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups):
+        return None
+    kept = _without_engine_provenance({"details": _artifact_details(data)})
+    return _Record(group, str(row["title"]), dict(_leaves(kept["details"])))  # type: ignore[index]
+
+
+def _agree(old: Mapping[str, object], new: Mapping[str, object]) -> bool:
+    """Whether every value both rows record is equal; one the older parser could not decode says nothing."""
+    for field, value in old.items():
+        other = new.get(field)
+        if other != value and not _is_empty(value) and not _is_empty(other) and not (isinstance(value, str) and "\ufffd" in value):
+            return False
+    return True
+
+
+@lru_cache(maxsize=4096)
+def _kind(field: str) -> str:
+    """``name`` (record numbers too), ``time`` or ``""`` for the last part of a field path."""
+    name = field.rsplit(".", 1)[-1]
+    if _RECORD_NUMBER.search(name) or (_NAME.search(name) and not _CONTAINER_NAME.search(name)):
+        return "name"
+    return "time" if _TIME.search(name) else ""
+
+
+def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
+    """The recorded names and numbers, or times, that say which record of its file a row is."""
+    path = record.group[2].casefold()
+    return [
+        (field, value)
+        for field, value in record.values.items()
+        if _kind(field) == kind and isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        and value != "" and str(value).casefold() != path and "\ufffd" not in str(value)
+    ]
+
+
+def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
+    """A shared name or number, and a shared time if both record times.
+
+    Rows without any name are the same when both are the only row of their type for the file and have the same title."""
+    times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
+    if all(times) and times[0].isdisjoint(times[1]):
+        return False
+    if any(new.values.get(field) == value for field, value in _named(old, "name")):
+        return True
+    return only_rows and old.title == new.title and not _named(old, "name") and not _named(new, "name")
+
+
+def _candidates(
+    connection: sqlite3.Connection, source_id: int, artifact_types: set[str], wanted: Mapping[int, _Record], *, wanted_is_old: bool
+) -> tuple[dict[int, dict[int, _Record]], Counter[_Group]]:
+    """The rows of an import that no value tells apart from each ``wanted`` record (two at most), and the rows of its group."""
+    by_value: dict[_Group, dict[str, dict[object, list[int]]]] = {}
+    for row_id, record in wanted.items():
+        # WHY: a row of the evidence file that disagrees in this value is no candidate, so most rows need no comparison.
+        field, value = next(iter([*_named(record, "name"), *_named(record, "time")]), ("", ""))
+        by_value.setdefault(record.group, {}).setdefault(field, {}).setdefault(value, []).append(row_id)
+    found: dict[int, dict[int, _Record]] = {row_id: {} for row_id in wanted}
+    rows: Counter[_Group] = Counter()
+    for row in _rows(connection, "artifact", source_id, artifact_types):
+        record = _record(row, by_value)
+        if record is None:
+            continue
+        rows[record.group] += 1
+        for field, values in by_value[record.group].items():
+            value = record.values.get(field)
+            undecoded = not wanted_is_old and isinstance(value, str) and "\ufffd" in value
+            if _is_empty(value) or undecoded:
+                near = [row_id for ids in values.values() for row_id in ids]
+            else:
+                near = values.get(value, []) if isinstance(value, Hashable) else []
+            for row_id in near:
+                old, new = (wanted[row_id], record) if wanted_is_old else (record, wanted[row_id])
+                if len(found[row_id]) < 2 and _agree(old.values, new.values):
+                    found[row_id][int(row["id"])] = record
+    return found, rows
 
 
 def _follow_reread_rows(
     connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, artifact_types: set[str]
 ) -> dict[int, int]:
-    """Artifact rows whose recorded values another parser version changed, followed on unchanged evidence.
+    """Artifact rows whose recorded values a newer parser version reads differently, on unchanged evidence.
 
-    Within one output, type and path the rows no exact key follows must be equally many in both imports. A row is then
-    followed to the one at its place, if the two hold a value no other row of the group holds, no other row shares as
-    many of those, and most of the fields both have are equal."""
-    groups: set[tuple[str, ...]] = set()
-
-    def read(source_id: int, *, only: Collection[int] | None = None) -> _Reread:
-        found = _Reread({}, {}, {})
-        for row in _rows(connection, "artifact", source_id, artifact_types):
-            row_id = int(row["id"])
-            if row["parser_name"] == _INDICATOR_PARSER or (only is not None and row_id not in only):
-                continue
-            data = json.loads(artifact_row_data_json(row))
-            output = (data.get("source_locator") or {}).get("output_name")
-            group = (str(output), str(row["artifact_type"]), str(data.get("path")))
-            if only is not None:
-                groups.add(group)
-            elif group in groups:
-                keys = _artifact_keys(row, same_evidence=True)
-                found.keys[row_id] = [stable_payload_sha256([level, key]) for level, key in enumerate(keys)]
-                found.values[row_id] = {**dict(_values(_artifact_details(data))), "title": str(row["title"])}
-                found.groups.setdefault(group, []).append(row_id)
-        return found
-
-    read(previous, only=targets)
-    before, after = read(previous), read(current)
+    Followed: a row and the only row of the same output, type and path that agrees with it in every evidence value both
+    record, when they share a name or a record number, and a time if both record times. A row about the file itself, which
+    records no name, is followed when it is the only one of its type for the file in both imports.
+    May differ: values only one of them records, values the older parser could not decode, and what the program derives,
+    counts or states about the row (``_DERIVED_NAME``).
+    Not followed: a row with another corrected evidence value, a row with a second candidate on either side, and a row of
+    a file with more than ``REREAD_GROUP_ROWS_MAX`` rows. The position of a row in its file never decides."""
+    wanted = {
+        int(row["id"]): record
+        for row in _rows(connection, "artifact", previous, artifact_types)
+        if int(row["id"]) in targets and (record := _record(row)) is not None
+    }
+    after, rows_after = _candidates(connection, current, artifact_types, wanted, wanted_is_old=True)
+    single = {row_id: next(iter(rows.items())) for row_id, rows in after.items() if len(rows) == 1}
+    before, rows_before = _candidates(connection, previous, artifact_types, dict(single.values()), wanted_is_old=False)
     found: dict[int, int] = {}
-    for group, rows in before.groups.items():
-        exact = _exact_pairs(rows, after.groups.get(group, []), before.keys, after.keys)
-        taken = set(exact.values())
-        old = [row_id for row_id in rows if row_id not in exact]
-        new = [row_id for row_id in after.groups.get(group, []) if row_id not in taken]
-        if len(old) != len(new):
-            continue
-        # WHY: a value many rows of the evidence file share (a user, a channel) does not say which of them a row is.
-        held_before, held_after = before.held(group), after.held(group)
-        holder = {
-            item: row_id for row_id in new for item in after.values[row_id].items() if held_after[item] == held_before[item] == 1
-        }
-        for place, row_id in enumerate(old):
-            if row_id not in targets:
-                continue
-            mine, theirs = before.values[row_id], after.values[new[place]]
-            named = Counter(holder[item] for item in mine.items() if item in holder).most_common(2)
-            both = mine.keys() & theirs.keys()
-            equal = sum(mine[field] == theirs[field] for field in both)
-            if named and named[0][0] == new[place] and (len(named) == 1 or named[1][1] < named[0][1]) and equal * 2 > len(both):
-                found[row_id] = new[place]
+    for row_id, (other, record) in single.items():
+        rows = max(rows_after[record.group], rows_before[record.group])
+        if rows <= REREAD_GROUP_ROWS_MAX and list(before[other]) == [row_id]:
+            if _same_record(wanted[row_id], record, only_rows=rows == 1):
+                found[row_id] = other
     return found
-
-
-def _exact_pairs(
-    old: Sequence[int], new: Sequence[int], old_keys: Mapping[int, list[str]], new_keys: Mapping[int, list[str]]
-) -> dict[int, int]:
-    """The rows of one group that an exact key follows, whether a mark names them or not."""
-
-    def by_key(rows: Sequence[int], keys: Mapping[int, list[str]]) -> dict[str, list[int]]:
-        found: dict[str, list[int]] = {}
-        for row_id in rows:
-            for key in keys[row_id]:
-                found.setdefault(key, []).append(row_id)
-        return found
-
-    before, after = by_key(old, old_keys), by_key(new, new_keys)
-    pairs: dict[int, int] = {}
-    for row_id in old:
-        for key in old_keys[row_id]:
-            if len(before[key]) == len(after.get(key, ())):
-                pairs[row_id] = after[key][before[key].index(row_id)]
-                break
-    return pairs
