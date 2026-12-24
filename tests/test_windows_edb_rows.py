@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.ese_native.pages import page_checksum_matches
 from rapidtriage.artifacts.windows.search_index import (
     WindowsSearchIndexProvider,
@@ -19,6 +20,7 @@ from rapidtriage.artifacts.windows.search_index.inventory import (
     probe_edb_native_catalog,
 )
 from tests.browser_cache_fixtures import PAGE_SIZE, ese_database
+from tests.windows_artifact_fixtures import build_minimal_ese_database_with_lv
 
 SENT = 130_716_119_620_860_000
 TEXT, BINARY = 10, 9
@@ -39,14 +41,14 @@ def xor(data: bytes, start: int) -> int:
     return functools.reduce(operator.xor, struct.unpack(f"<{len(data) // 4}I", data), start)
 
 
-def sealed(data: bytes) -> bytes:
+def sealed(data: bytes, size: int = PAGE_SIZE) -> bytes:
     """The database with the checksum of its format in every page."""
     pages = bytearray(data)
-    for start in range(2 * PAGE_SIZE, len(pages), PAGE_SIZE):
-        if any(pages[start : start + PAGE_SIZE]):
+    for start in range(2 * size, len(pages), size):
+        if any(pages[start : start + size]):
             flags = int.from_bytes(pages[start + 36 : start + 40], "little") | 0x2000
             pages[start + 36 : start + 40] = flags.to_bytes(4, "little")
-            checksum = xor(pages[start + 8 : start + PAGE_SIZE], start // PAGE_SIZE - 1)
+            checksum = xor(pages[start + 8 : start + size], start // size - 1)
             pages[start : start + 4] = checksum.to_bytes(4, "little")
     return bytes(pages)
 
@@ -173,6 +175,19 @@ class WindowsEdbRowTests(unittest.TestCase):
         with mock.patch.object(property_store, "MAX_CACHED_PAGES", 0):
             _rows, summary, _notes = self.collect(bytes(data))
         self.assertEqual((summary["unreadable_pages"], summary["damaged_pages"]), (0, 1))
+
+    def test_a_long_text_from_a_damaged_page_marks_its_row(self) -> None:
+        """Long texts lie on pages of their own; here the page of the record itself is whole."""
+        text = "plan of May".encode("utf-16-le")
+        names = ("SystemIndex_PropertyStore", "System_ItemUrl", "System_Search_AutoSummary")
+        data = bytearray(sealed(clean(build_minimal_ese_database_with_lv(lv_chunks=[text], names=names, label=b"file:C:/a.txt")), 4096))
+        [whole], _summary, _notes = self.collect(bytes(data))
+        data[data.rindex("May".encode("utf-16-le"))] ^= 1
+        [row], summary, _notes = self.collect(bytes(data))
+        self.assertEqual((whole["body_excerpt"], "page_checksum" in whole), ("plan of May", False))
+        self.assertEqual((row["body_excerpt"], row["page_checksum"], summary["damaged_pages"]), ("plan of Lay", "page-checksum-mismatch", 1))
+        [(_node, _row, markers)] = EseDatabase(bytes(data)).iter_table_rows(EseDatabase(bytes(data)).tables[0])
+        self.assertEqual(markers, ["page-checksum-mismatch"])
 
     def test_a_damaged_catalog_page_was_read_but_is_not_a_complete_catalog(self) -> None:
         data = bytearray(sealed(clean(ese_database([("SystemIndex_0A", columns(), [])]))))

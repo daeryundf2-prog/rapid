@@ -21,6 +21,7 @@ from rapidtriage.artifacts.windows.execution import (
     number_value,
     numeric_total,
 )
+from tests.test_windows_edb_rows import sealed
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
 ESE_PAGE = 4096
@@ -163,6 +164,29 @@ class SrumEsePageCompletenessTests(unittest.TestCase):
         self.assertFalse(validation["ese_decode_complete"])
         self.assertEqual(validation["ese_unreadable_page_count"], 1)
         self.assertNotEqual(info["coverage_status"], "ese-catalog-and-rows-decoded")
+
+    def test_a_page_with_a_wrong_checksum_is_read_and_is_not_unreadable(self) -> None:
+        """The checksum of a page is the XOR of its words and its number (Extensible-Storage-Engine sources, checksum.cxx)."""
+        whole = sealed(_minimal_ese_database_with_catalog(), ESE_PAGE)
+        info = self.inventory(self.collect(whole))
+        self.assertEqual(info["coverage_status"], "ese-catalog-and-rows-decoded")
+        self.assertIs(info["native_srudb_validation"]["page_checksums_verified"], True)
+        old_format = self.inventory(self.collect(_minimal_ese_database_with_catalog()))["native_srudb_validation"]
+        self.assertEqual((old_format["page_checksums_verified"], old_format["ese_unchecked_page_count"]), (False, 2))
+
+        data = bytearray(whole)
+        data[data.rindex(b"hello")] = ord("j")
+        records = self.collect(bytes(data))
+        info = self.inventory(records)
+        catalog, validation = info["native_ese_catalog"], info["native_srudb_validation"]
+        table = catalog["tables"][0]
+        self.assertEqual((catalog["decode_status"], table["walk_status"], table["row_count"]), ("partial", "page-checksum-mismatch", 1))
+        self.assertEqual((table["unreadable_pages"], catalog["loss_locations"], validation["ese_unreadable_page_count"]), ([], [], 0))
+        self.assertEqual([page["page_number"] for page in catalog["damaged_page_locations"]], [table["root_page"]])
+        self.assertEqual(validation["validation_status"], "ese-partial-decode-page-checksum-mismatch")
+        self.assertEqual((validation["page_checksums_verified"], validation["ese_damaged_page_count"]), (False, 1))
+        [row] = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        self.assertEqual((row["row_fields"]["Label"], row["decode_markers"]), ("jello", ["page-checksum-mismatch"]))
 
     def test_reader_records_each_unreadable_page_reference(self) -> None:
         db = EseDatabase(_minimal_ese_database_with_catalog()[:-ESE_PAGE])

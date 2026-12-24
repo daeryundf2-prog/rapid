@@ -13,7 +13,7 @@ import sqlite3
 import struct
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import groupby
 from operator import itemgetter
@@ -36,7 +36,7 @@ from ..xpress_huffman import decompress
 MAX_CACHED_PAGES = 1024
 UNREPLAYED_LOG_KO = "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"
 NO_PROPERTY_TABLE_KO = "속성 표 없음"
-DAMAGED_PAGE_KO = "체크섬이 맞지 않는 색인 페이지에서 읽은 행입니다. 값이 틀릴 수 있습니다."
+DAMAGED_PAGE_KO = "체크섬이 맞지 않는 색인 페이지에서 읽은 값이 있습니다. 이 행의 값이 틀릴 수 있습니다."
 PROGRESS_EVERY = 20_000
 SELECTOR_PROPERTIES = frozenset({"System_ItemUrl", "System_Kind", "System_MIMEType"})
 _ESE_ID_COLUMNS = ("DocID", "WorkID")
@@ -152,7 +152,7 @@ class IndexItem:
         return filetime_to_iso(self.integer(name)) or ""
 
     def damage_fields(self) -> dict[str, object]:
-        """What the row of an item says when its page was read with a wrong checksum."""
+        """What the row of an item says when a page of it was read with a wrong checksum."""
         return {"page_checksum": PAGE_CHECKSUM_MISMATCH, "page_checksum_note_ko": DAMAGED_PAGE_KO} if self.page_damaged else {}
 
 
@@ -220,8 +220,10 @@ def _edb_table_items(
             page_damaged=PAGE_CHECKSUM_MISMATCH in markers,
         )
         if values and select(item):
+            damaged_page_uses = database.damaged_page_uses
             values.update(_detail_values(database, detail, node, status))
-            yield item
+            # WHY: a long text of the evidence lies on pages of its own, which can be damaged when the page of its record is not.
+            yield item if database.damaged_page_uses == damaged_page_uses else replace(item, page_damaged=True)
     status.unreadable_items += len(database.record_failures) - failed_records
     lost = database.page_failure_locations(failed_pages)
     damaged = sum(page["reason"] == PAGE_CHECKSUM_MISMATCH for page in lost)

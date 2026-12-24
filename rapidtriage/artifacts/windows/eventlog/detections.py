@@ -502,6 +502,7 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
         "level": details.get("level") or "",
         "computer": details.get("computer") or "",
         "user_sid": details.get("user_sid") or "",
+        **{key: details[key] for key in ("record_user_sid", "record_process_id") if details.get(key)},
         "user_name": details.get("user_name") or "",
         "subject_user_name": details.get("subject_user_name") or "",
         "target_user_name": details.get("target_user_name") or "",

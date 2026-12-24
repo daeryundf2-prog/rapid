@@ -19,6 +19,7 @@ from .constants import (
     ESE_MAX_PAGES,
     ESE_PAGE_SIZES,
     PAGE_CHECKSUM_MISMATCH,
+    PAGE_FLAG_NEW_CHECKSUM_FORMAT,
     PAGE_FLAG_NEW_RECORD_FORMAT,
     RECORD_DECODE_ERRORS,
     RECORD_STRUCTURE_INVALID,
@@ -86,6 +87,10 @@ class EseDatabase:
         self.page_failures: list[tuple[int, str]] = []
         # WHY: evidence of a page whose checksum does not hold is listed as a failure and still read: rows may be wrong or missing.
         self.damaged_pages: set[int] = set()
+        # WHY: evidence values can come from pages other than their record's: a rise while a value is read means one was damaged.
+        self.damaged_page_uses = 0
+        # WHY: the older page format has another checksum, which is not checked: these pages are not verified evidence.
+        self.unchecked_pages: set[int] = set()
         # Every record whose structure could not be decoded, in walk order;
         # the record is reported (marker + location), never silently dropped.
         self.record_failures: list[dict[str, object]] = []
@@ -138,6 +143,7 @@ class EseDatabase:
 
     def page(self, num: int) -> EsePage | None:
         if num in self._page_cache:
+            self.damaged_page_uses += num in self.damaged_pages
             return self._page_cache[num]
         if num < 1:
             self.page_failures.append((num, "invalid-page-number"))
@@ -161,6 +167,9 @@ class EseDatabase:
         if not page_checksum_matches(num, buf):
             self.page_failures.append((num, PAGE_CHECKSUM_MISMATCH))
             self.damaged_pages.add(num)
+            self.damaged_page_uses += 1
+        elif not read_u32(buf, 36) & PAGE_FLAG_NEW_CHECKSUM_FORMAT:
+            self.unchecked_pages.add(num)
         self._page_cache[num] = page
         return page
 
@@ -481,8 +490,7 @@ class EseDatabase:
         for node in self.iter_leaf_nodes(root):
             row = EseRow()
             markers: list[str] = list(table_markers)
-            if node.page_num in self.damaged_pages:
-                markers.append(PAGE_CHECKSUM_MISMATCH)
+            damaged_page_uses = self.damaged_page_uses
             try:
                 record = EseRecordData(
                     node.data,
@@ -540,6 +548,8 @@ class EseDatabase:
                 failure = self._record_failure(node, table.name, exc)
                 row = EseRow()
                 markers = [*table_markers, str(failure["reason"])]
+            if node.page_num in self.damaged_pages or self.damaged_page_uses != damaged_page_uses:
+                markers.append(PAGE_CHECKSUM_MISMATCH)
             yield node, row, markers
 
 
