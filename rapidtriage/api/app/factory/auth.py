@@ -29,6 +29,7 @@ from ..helpers import (
     server_actor,
     truthy_env,
 )
+from .middleware import routed_path
 
 
 @dataclass(frozen=True)
@@ -133,12 +134,12 @@ def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> No
         # Console session of this request: the telemetry events it records carry it (F2 funnel).
         telemetry.SESSION_ID.set(request.headers.get("X-RapidTriage-Session"))
         try:
-            if request.url.path.startswith("/api"):
+            path = routed_path(request)
+            if path.startswith("/api"):
                 refused = _refused_host_or_origin(request)
                 if refused is not None:
                     return refused
             token_name: str | None = None
-            path = request.url.path
             if auth.required and (path.startswith("/api") or path in schema_paths):
                 if "token" in request.query_params:
                     return JSONResponse(
