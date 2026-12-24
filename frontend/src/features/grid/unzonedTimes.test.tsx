@@ -9,6 +9,7 @@ import { COLLECTIONS } from "./columns";
 import { artifactsCollection } from "./columns/artifacts";
 import { rowTimeZone } from "./columns/common";
 import { catalogColumn } from "./columns/families";
+import { INSTALLED_PROGRAMS_COLUMNS } from "./columns/installedProgramsColumns";
 import { timelineCollection } from "./columns/timeline";
 import { USER_ACTIVITY_COLUMNS } from "./columns/userActivityColumns";
 
@@ -78,7 +79,15 @@ describe("a time whose zone the source never records", () => {
 it("a search hit without a UTC instant shows the text the index kept", () => {
   const hit = (ts_wall: string) =>
     COLLECTIONS.search.mapRow(
-      { doc_id: 1, collection: "files", locator: "/candidates/1", path: "a.txt", ts: null, ts_local: null, ts_wall },
+      {
+        doc_id: 1,
+        collection: "files",
+        locator: "/candidates/1",
+        path: "a.txt",
+        ts: null,
+        ts_local: null,
+        ts_wall,
+      },
       0,
       { ref: { id: "search" } },
     );
@@ -113,4 +122,13 @@ it("text that is neither ISO nor names a zone is not read as the examiner's own 
   expect(parseInstant("5/1/2024")).toBeNull();
   expect(formatGridTime("5/1/2024", KST)).toBe("5/1/2024");
   expect(parseInstant("Wed, 01 May 2024 10:00:00 +0900")?.toISOString()).toBe("2024-05-01T01:00:00.000Z");
+});
+
+it("run counts of two sources are shown apart, never as one sum", () => {
+  const column = INSTALLED_PROGRAMS_COLUMNS.find((entry) => entry.id === "run_count");
+  const shown = (row: object) => column?.text(row as never, KST);
+  expect(shown({ run_count: null, run_counts: { Prefetch: 5, UserAssist: 5 } })).toBe(
+    "Prefetch 5 · UserAssist 5",
+  );
+  expect(shown({ run_count: 3 })).toBe("3");
 });
