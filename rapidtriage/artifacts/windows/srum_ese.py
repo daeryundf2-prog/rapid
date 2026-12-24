@@ -168,6 +168,7 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     elif (
         loss_locations
         or damaged_locations
+        or db.suspect_pages
         or record_failures
         or db.catalog_anomalies
         or any(table.catalog_incomplete for table in db.tables)
@@ -186,6 +187,7 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         "damaged_page_count": len(db.damaged_pages),
         "damaged_page_locations": damaged_locations,
         "unchecked_page_count": len(db.unchecked_pages),
+        "suspect_page_count": len(db.suspect_pages),
         "undecodable_record_count": len(record_failures),
         "undecodable_records": record_failures[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP],
         # Decodable catalog records not applied (out of key order, no table).
@@ -302,6 +304,8 @@ def build_srudb_validation(path: Path, ese_header: Mapping[str, object], blob: b
             status = "ese-partial-decode-records-undecodable"
         elif decode.get("damaged_page_count"):
             status = "ese-partial-decode-page-checksum-mismatch"
+        elif decode.get("suspect_page_count"):
+            status = "ese-partial-decode-pages-without-checksum"
         else:
             status = "ese-partial-decode-pages-unreadable"
     return {

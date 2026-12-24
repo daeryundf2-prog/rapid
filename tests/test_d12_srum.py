@@ -174,8 +174,15 @@ class SrumEsePageCompletenessTests(unittest.TestCase):
         old_format = self.inventory(self.collect(_minimal_ese_database_with_catalog()))["native_srudb_validation"]
         self.assertEqual((old_format["page_checksums_verified"], old_format["ese_unchecked_page_count"]), (False, 2))
 
+        mixed = bytearray(whole)
+        mixed[len(mixed) - ESE_PAGE + 37] ^= 0x20
+        mixed[data_at := mixed.rindex(b"hello")] = ord("j")
+        info = self.inventory(self.collect(bytes(mixed)))
+        self.assertEqual(info["native_ese_catalog"]["decode_status"], "partial")
+        self.assertEqual(info["native_srudb_validation"]["validation_status"], "ese-partial-decode-pages-without-checksum")
+
         data = bytearray(whole)
-        data[data.rindex(b"hello")] = ord("j")
+        data[data_at] = ord("j")
         records = self.collect(bytes(data))
         info = self.inventory(records)
         catalog, validation = info["native_ese_catalog"], info["native_srudb_validation"]

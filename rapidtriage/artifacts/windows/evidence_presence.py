@@ -15,9 +15,10 @@ from typing import NamedTuple
 
 from ...core.collection_index import scandir
 from ...core.collection_index.listing import _data_reparse_directory
-from ...core.deleted_storage import deleted_record_of
+from ...core.deleted_storage import deleted_record_of, holds_only_deleted_files
 from ...core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ...core.e01_native.output_names import _safe_component
+from ...core.extraction_failures.existing_listing import folder_exists
 from ...core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ...core.link_safe_walk import info_is_link
 
@@ -37,6 +38,8 @@ NO_EMPTY_FOLDERS_KO = "추출한 증거에는 빈 폴더가 남지 않음"
 NO_PROFILE_KO = "사용자 폴더나 최상위 폴더 전체가 복사되지 않은 증거"
 BAD_PATH_KO = "기록된 경로가 Windows 경로 형식이 아니라 확인하지 않음"
 DELETED_COPY_KO = "이 경로에 있는 것은 지워진 파일을 복구한 사본뿐입니다."
+DELETED_FILES_KO = "이 폴더는 볼륨에 없고, 폴더에 있던 지워진 파일을 복구한 사본만 있습니다."
+DELETED_FOLDER_KO = "이 폴더에는 지워진 파일을 복구한 사본만 있어 폴더가 지금 있는지 알 수 없습니다."
 LINK_KO = "상위 폴더가 다른 위치를 가리키는 링크"
 UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
 
@@ -44,7 +47,7 @@ UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
 class Presence(NamedTuple):
     state: bool | None
     note_ko: str = ""
-    path: str = ""
+    is_folder: bool = False
 
 
 class EvidenceTree:
@@ -99,8 +102,6 @@ class EvidenceTree:
         if len(drive) != 1 or any(not part.strip(" .") or "/" in part or ":" in part for part in parts):
             return Presence(None, BAD_PATH_KO)
         found = self._find(parts, folder=False)
-        if found.state and deleted_record_of(Path(found.path)) is not None:
-            found = Presence(False, DELETED_COPY_KO)
         return found if found.state or not self.unknown_ko else Presence(None, self.unknown_ko)
 
     def _find(self, parts: tuple[str, ...], *, folder: bool) -> Presence:
@@ -123,7 +124,19 @@ class EvidenceTree:
                 if info_is_link(info) and not _data_reparse_directory(info):
                     return Presence(None, LINK_KO)
                 directory = entry.path
-        return Presence(True, path=os.path.join(directory, entry.name))
+        return self._existing(Path(directory, entry.name), entry)
+
+    def _existing(self, path: Path, entry: os.DirEntry) -> Presence:
+        """The answer for a path that is in the tree, where the extraction also writes deleted files."""
+        assert self.root is not None
+        is_folder = entry.is_dir(follow_symlinks=False)
+        if not is_folder:
+            return Presence(True) if deleted_record_of(path) is None else Presence(False, DELETED_COPY_KO)
+        if holds_only_deleted_files(path):
+            exists = folder_exists(self.root, path)
+            if not exists:
+                return Presence(exists, DELETED_FOLDER_KO if exists is None else DELETED_FILES_KO, is_folder=True)
+        return Presence(True, is_folder=True)
 
 
 def _folder_entries(directory: str) -> dict[str, os.DirEntry] | None:

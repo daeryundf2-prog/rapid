@@ -1040,7 +1040,8 @@
   the search names their number for the asked range.
 - A review mark no longer waits while an import into the same case database hashes files and extracts texts. If the
   database stays locked, the mark is refused with 503 and what to do, not with an error 500.
-- Another USB stick at the same drive letter is no longer processed into the output folder of the first one.
+- Another USB stick at the same drive letter is no longer processed into the output folder of the first one. Files with
+  another time are compared by content; the output folder check names how many it could not compare.
 - A message without a time zone no longer hides that the messages around it run backwards; comparisons its missing zone
   leaves open are counted in the run warnings.
 - A OneDrive folder in the evidence ended the whole run, because it carries a reparse point that is no link. Its files
@@ -1065,7 +1066,10 @@
   zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
   the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
   named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
-  A header that belongs to the newer file is not a sign of a disguise.
+  A header that belongs to the newer file is not a sign of a disguise. Content that was itself deleted and recovered is
+  named also for an item still in the bin, and a folder that only recovered files brought back is not called there again.
+- A database page of `Windows.edb`, `WebCacheV01.dat`, `SRUDB.dat` or a Windows Mail store that other data was written
+  over is reported as unreadable, and each of them says how many of its pages have no checksum.
 - A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
   it cannot read instead of reporting that `ewfmount` failed.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;

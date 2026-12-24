@@ -516,6 +516,15 @@ families:
   aux_columns:
   - key: ese_tables
     label: 표 목록
+  - key: ese_unreadable_page_count
+    label: 읽지 못한 페이지 수
+    format: number
+  - key: ese_damaged_page_count
+    label: 체크섬이 틀린 페이지 수
+    format: number
+  - key: ese_unchecked_page_count
+    label: 체크섬이 없는 페이지 수
+    format: number
   - key: ese_decode_error
     label: 해석 오류
   - key: note_ko

@@ -10,7 +10,7 @@ SYSTEM_CATALOG_TABLES = frozenset({"MSysObjects", "MSysObjectsShadow"})
 
 
 class EseTable:
-    __slots__ = ("catalog_incomplete", "column_id_map", "columns", "lv_root_page", "name", "objid", "root_page")
+    __slots__ = ("catalog_incomplete", "column_id_map", "columns", "lv_objid", "lv_root_page", "name", "objid", "root_page")
 
     def __init__(self, name: str, root_page: int, *, objid: int = 0):
         self.name = name
@@ -19,6 +19,7 @@ class EseTable:
         self.columns: list[EseColumn] = []
         self.column_id_map: dict[int, EseColumn] = {}
         self.lv_root_page = 0
+        self.lv_objid = 0
         # Why this table's catalog definition may be incomplete or wrong (a
         # catalog record next to it was lost, out of key order or orphaned, a
         # duplicate column id, an unknown fixed offset). Rows then carry

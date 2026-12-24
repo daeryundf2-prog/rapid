@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -25,6 +26,7 @@ class RecycledFile(NamedTuple):
     output_path: str
     parts: tuple[str, ...]
     content: str
+    record: int
 
     def bin_entry(self) -> tuple[str, str, bool]:
         """``(SID, name in the bin, whether the file was in a recycled folder of that name)``; the SID is empty when its folder is not known."""
@@ -54,6 +56,20 @@ def deleted_record_of(path: Path) -> int | None:
     return listing.in_place.get(key) if listing else None
 
 
+def holds_only_deleted_files(folder: Path) -> bool:
+    """Whether every file below ``folder`` is a copy of a deleted record; false for a folder without files."""
+    listing, _key = _listing_of(folder / "x")
+    if listing is None or not listing.in_place:
+        return False
+    found = False
+    for base, _folders, names in os.walk(folder):
+        for name in names:
+            if deleted_record_of(Path(base, name)) is None:
+                return False
+            found = True
+    return found
+
+
 def recycled_files(volume: Path) -> Mapping[str, RecycledFile]:
     """The recovered deleted files of ``volume`` that were in the Recycle Bin, by ``normalize_relative_key`` of their path below it."""
     listing, _key = _listing_of(volume / DELETED_SWEEP_DIR)
@@ -79,15 +95,15 @@ def _listing_of(path: Path) -> tuple[_Listing | None, str]:
     for root in path.parents:
         if is_extraction_root(root):
             try:
-                version = deleted_log_path(root.parent).stat().st_mtime_ns
+                written = deleted_log_path(root.parent).stat()
             except OSError:
                 continue
-            return _load(root, version), normalize_relative_key(path.relative_to(root).as_posix())
+            return _load(root, (written.st_mtime_ns, written.st_ino)), normalize_relative_key(path.relative_to(root).as_posix())
     return None, ""
 
 
 @lru_cache(maxsize=2)
-def _load(root: Path, _version: int) -> _Listing:
+def _load(root: Path, _version: tuple[int, int]) -> _Listing:
     reused: dict[str, str] = {}
     in_place: dict[str, int] = {}
     recycled: dict[str, RecycledFile] = {}
@@ -99,5 +115,5 @@ def _load(root: Path, _version: int) -> _Listing:
             in_place[key] = int(row["record"])
         parts = tuple(str(row.get("source_path") or "").split("/"))
         if row.get("written", True) and any(map(_is_bin_name, parts)):
-            recycled[key] = RecycledFile(str(row["output_path"]), parts, str(row["content"]))
+            recycled[key] = RecycledFile(str(row["output_path"]), parts, str(row["content"]), int(row["record"]))
     return _Listing(reused, in_place, recycled)

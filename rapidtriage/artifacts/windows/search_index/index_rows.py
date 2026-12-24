@@ -125,7 +125,7 @@ def _summary(
     status.limitations.extend(
         f"{_KIND_KO[kind]} 항목 {count:,}개는 상한에 걸려 행으로 만들지 않음" for kind, count in selection.left_out.items()
     )
-    unsound = status.unreadable_pages or status.damaged_pages
+    unsound = status.unreadable_pages or status.damaged_pages or status.suspect_pages
     lost = unsound or status.unreadable_items or status.unreadable_values or status.limitations
     return {
         "status": "error" if status.error else "partial" if lost else "read",
@@ -144,6 +144,7 @@ def _summary(
         "unreadable_items": status.unreadable_items,
         "unreadable_pages": status.unreadable_pages,
         "damaged_pages": status.damaged_pages,
+        "unchecked_pages": status.unchecked_pages,
         "unreadable_values": dict(status.unreadable_values),
         "limitations": status.limitations,
         "error": status.error,
@@ -184,6 +185,11 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
         notes.append(
             f"{path.name}: 색인 페이지 {summary['damaged_pages']:,}개는 읽었지만 체크섬이 맞지 않음. "
             "그 페이지의 행은 빠졌거나 값이 틀릴 수 있음(읽은 행에는 page_checksum 표시)"
+        )
+    if summary["unchecked_pages"]:
+        notes.append(
+            f"{path.name}: 색인 페이지 {summary['unchecked_pages']:,}개에는 체크섬이 없음(옛 형식이거나 다른 내용이 덮어쓴 페이지). "
+            "그 페이지의 행이 빠졌거나 값이 틀려도 알 수 없음"
         )
     if summary["limitations"]:
         notes.append(f"{path.name}: " + "; ".join(str(item) for item in summary["limitations"]))

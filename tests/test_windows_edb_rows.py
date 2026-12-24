@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import operator
+import random
 import struct
 import tempfile
 import unittest
@@ -42,8 +43,13 @@ def xor(data: bytes, start: int) -> int:
 
 
 def sealed(data: bytes, size: int = PAGE_SIZE) -> bytes:
-    """The database with the checksum of its format in every page."""
+    """The database with its object id and the checksum of its format in every page."""
     pages = bytearray(data)
+    owners = {4: 2}
+    for table in EseDatabase(data).tables:
+        owners |= {table.root_page: table.objid, table.lv_root_page: table.lv_objid}
+    for page, objid in owners.items():
+        pages[(page + 1) * size + 24 : (page + 1) * size + 28] = objid.to_bytes(4, "little")
     for start in range(2 * size, len(pages), size):
         if any(pages[start : start + size]):
             flags = int.from_bytes(pages[start + 36 : start + 40], "little") | 0x2000
@@ -88,7 +94,7 @@ class WindowsEdbRowTests(unittest.TestCase):
             "DocID": 394, "System_ItemPathDisplay": "http://a.example/", "System_ItemUrl": "iehistory://{S-1-5-21-1}/http://a.example",
             "System_Link_TargetUrl": "http://a.example/", "System_DateModified": SENT.to_bytes(8, "big"),
         }
-        [first, second], summary, notes = self.collect(clean(ese_database([("SystemIndex_0A", columns(), [message, page])])))
+        [first, second], summary, notes = self.collect(clean(sealed(ese_database([("SystemIndex_0A", columns(), [message, page])]))))
         self.assertEqual((summary["status"], summary["indexed_items"], len(notes)), ("read", 2, 1))
         self.assertEqual((first["index_item_id"], first["subject"], first["account"]), (393, "RE: plan", "kim@example.com"))
         self.assertEqual((first["submit_time"], first["message_size"]), ("2015-03-23T19:19:22.086000+00:00", 1821980))
@@ -215,6 +221,64 @@ class WindowsEdbRowTests(unittest.TestCase):
             profile = probe_edb_native_catalog(path)
         self.assertEqual((profile["catalog_unreadable_pages"], profile["catalog_damaged_pages"]), ([], [4]))
         self.assertEqual((profile["catalog_status"], profile["table_count"]), ("incomplete", 1))
+
+    def test_a_page_written_over_by_other_data_is_always_told(self) -> None:
+        """Other data has the bit that says "this page has a checksum" clear every second time."""
+        items = [{"DocID": number, "System_ItemUrl": f"file:C:/{number}.txt"} for number in range(1, 4)]
+        whole = sealed(clean(ese_database([("SystemIndex_0A", columns(), items)])))
+        other = random.Random(5)
+        for _attempt in range(300):
+            foreign = bytearray(other.randbytes(PAGE_SIZE))
+            foreign[32:36] = b"\x10\x00\x04\x00"
+            database = EseDatabase(whole[:-PAGE_SIZE] + bytes(foreign))
+            self.assertEqual(list(database.iter_table_rows(database.tables[0])), [])
+            self.assertEqual(database.page_failures, [(5, "page-structure-invalid")])
+        two = sealed(clean(ese_database([("Other", columns(), items), ("SystemIndex_0A", columns(), items)])))
+        rows, summary, _notes = self.collect(two[:-PAGE_SIZE] + two[-2 * PAGE_SIZE : -PAGE_SIZE])
+        self.assertEqual((rows, summary["unreadable_pages"], summary["status"]), ([], 1, "partial"))
+
+    def test_one_changed_bit_in_a_page_header_costs_no_record(self) -> None:
+        items = [{"DocID": number, "System_ItemUrl": f"file:C:/{number}.txt"} for number in range(1, 20)]
+        whole = sealed(clean(ese_database([("SystemIndex_0A", columns(), items)])))
+        intact = EseDatabase(whole)
+        expected = [bytes(node.data) for node in intact.page(5, intact.tables[0].objid).nodes()]
+        for bit in range(8 * 8, 36 * 8):
+            with self.subTest(offset=bit // 8, bit=bit % 8):
+                data = bytearray(whole)
+                data[len(data) - PAGE_SIZE + bit // 8] ^= 1 << bit % 8
+                database = EseDatabase(bytes(data))
+                page = database.page(5, database.tables[0].objid)
+                self.assertEqual([bytes(node.data) for node in page.nodes()], expected)
+                self.assertEqual(database.damaged_pages, {5})
+        for flag in range(32):
+            data = bytearray(whole)
+            data[len(data) - PAGE_SIZE + 36 + flag // 8] ^= 1 << flag % 8
+            database = EseDatabase(bytes(data))
+            list(database.iter_table_rows(database.tables[0]))
+            self.assertEqual(database.damaged_pages, {5})
+
+    def test_pages_without_a_checksum_are_told(self) -> None:
+        items = [{"DocID": 1, "System_ItemUrl": "file:C:/1.txt"}]
+        old_format = clean(ese_database([("SystemIndex_0A", columns(), items)]))
+        rows, summary, notes = self.collect(old_format)
+        self.assertEqual((len(rows), summary["status"], summary["unchecked_pages"]), (1, "read", 2))
+        self.assertTrue(any("페이지 2개에는 체크섬이 없음" in note for note in notes))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Windows.edb"
+            path.write_bytes(old_format)
+            profile = probe_edb_native_catalog(path)
+        self.assertEqual((profile["catalog_unchecked_pages"], profile["catalog_status"]), ([4], "complete"))
+        too_full = bytearray(old_format)
+        too_full[len(too_full) - PAGE_SIZE + 33] = 0x7F
+        rows, summary, _notes = self.collect(bytes(too_full))
+        self.assertEqual((rows, summary["status"], summary["unreadable_pages"]), ([], "partial", 1))
+        mixed = bytearray(sealed(old_format))
+        mixed[len(mixed) - PAGE_SIZE + 37] ^= 0x20
+        mixed[len(mixed) - PAGE_SIZE + 60] ^= 1
+        rows, summary, _notes = self.collect(bytes(mixed))
+        self.assertEqual((len(rows), summary["status"], summary["unchecked_pages"]), (1, "partial", 1))
+        _rows, summary, notes = self.collect(sealed(old_format))
+        self.assertEqual((summary["unchecked_pages"], any("체크섬" in note for note in notes)), (0, False))
 
     def test_a_large_page_has_four_checksums(self) -> None:
         page = bytearray(range(256)) * 128

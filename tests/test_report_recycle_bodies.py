@@ -59,5 +59,9 @@ def test_an_emptied_item_says_whether_a_file_is_at_its_original_path(tmp_path: P
     payload = {"command": "artifacts", "kind": "windows-filesystem", "artifacts": [row]}
 
     assert _facts(_report(tmp_path, payload, "/artifacts/0", {}))["원래 경로의 파일"].startswith(said)
+    row["details"] |= {"original_path_kind": "folder", "recycle_body_note_ko": "복구한 파일 1개"}  # type: ignore[operator]
+    facts = _facts(_report(tmp_path, payload, "/artifacts/0", {}))
+    assert ("다시 만든 폴더일" in facts["원래 경로의 폴더"]) is (present is True)
+    assert facts["$R 설명"] == "복구한 파일 1개."
     payload["artifacts"] = [_row("missing")]
     assert "원래 경로의 파일" not in _facts(_report(tmp_path, payload, "/artifacts/0", {}))

@@ -36,6 +36,7 @@ it.each([
       "presence_note_ko",
       "paired_payload_candidates",
       "recovered_folder_files",
+      "recycle_body_note_ko",
       "paired_payload_hash_note_ko",
     ],
   ],

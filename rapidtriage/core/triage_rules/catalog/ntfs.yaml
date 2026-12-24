@@ -398,10 +398,17 @@ families:
   - key: original_path_in_evidence
     label: 원래 경로가 증거에 있음
     value_labels:
-      'true': 있음(되돌렸거나 같은 이름으로 다시 만든 파일)
+      'true': 있음(되돌렸거나 같은 이름으로 다시 만든 것)
       'false': 없음
+  - key: original_path_kind
+    label: 원래 경로에 있는 것
+    value_labels:
+      file: 파일
+      folder: 폴더
   - key: presence_note_ko
     label: 증거 확인 설명
+  - key: recycle_body_note_ko
+    label: $R 설명
   - key: paired_payload_candidates
     label: 이름이 같은 $R 파일
   - key: recovered_folder_file_count

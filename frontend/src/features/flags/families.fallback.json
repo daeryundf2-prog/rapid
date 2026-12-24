@@ -1,5 +1,5 @@
 {
- "version": "3294275e039e359e",
+ "version": "0f7cfd3a3adf5ce1",
  "families": [
   {
    "id": "sam-account",
@@ -4944,6 +4944,21 @@
     {
      "key": "ese_tables",
      "label": "표 목록"
+    },
+    {
+     "key": "ese_unreadable_page_count",
+     "label": "읽지 못한 페이지 수",
+     "format": "number"
+    },
+    {
+     "key": "ese_damaged_page_count",
+     "label": "체크섬이 틀린 페이지 수",
+     "format": "number"
+    },
+    {
+     "key": "ese_unchecked_page_count",
+     "label": "체크섬이 없는 페이지 수",
+     "format": "number"
     },
     {
      "key": "ese_decode_error",
@@ -11446,13 +11461,25 @@
      "key": "original_path_in_evidence",
      "label": "원래 경로가 증거에 있음",
      "value_labels": {
-      "true": "있음(되돌렸거나 같은 이름으로 다시 만든 파일)",
+      "true": "있음(되돌렸거나 같은 이름으로 다시 만든 것)",
       "false": "없음"
+     }
+    },
+    {
+     "key": "original_path_kind",
+     "label": "원래 경로에 있는 것",
+     "value_labels": {
+      "file": "파일",
+      "folder": "폴더"
      }
     },
     {
      "key": "presence_note_ko",
      "label": "증거 확인 설명"
+    },
+    {
+     "key": "recycle_body_note_ko",
+     "label": "$R 설명"
     },
     {
      "key": "paired_payload_candidates",

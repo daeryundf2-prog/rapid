@@ -6867,6 +6867,7 @@
               "loss_locations": [],
               "damaged_page_count": 0,
               "damaged_page_locations": [],
+              "suspect_page_count": 0,
               "unchecked_page_count": 0,
               "undecodable_record_count": 0,
               "undecodable_records": [],
@@ -17016,6 +17017,7 @@
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
               "catalog_incomplete_tables": [],
+              "catalog_unchecked_pages": [],
               "catalog_unreadable_pages": [],
               "catalog_damaged_pages": [],
               "table_count": 0
@@ -17956,6 +17958,7 @@
               "items_without_row": {},
               "items_over_limit": {},
               "unreadable_items": 0,
+              "unchecked_pages": 0,
               "unreadable_pages": 0,
               "damaged_pages": 0,
               "unreadable_values": {},

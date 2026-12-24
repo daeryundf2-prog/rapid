@@ -17,7 +17,14 @@ from rapidtriage.core import collection_index
 from rapidtriage.core.carving import run_bounded_carving
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
-from rapidtriage.core.extraction_failures.deleted_listing import write_deleted_log
+from rapidtriage.core.extraction_failures.deleted_listing import (
+    open_file_log,
+    write_deleted_log,
+)
+from rapidtriage.core.extraction_failures.existing_listing import (
+    EXISTING_FILE_LOG_VERSION,
+    existing_log_path,
+)
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.recovery import (
     CANDIDATE_KINDS,
@@ -443,6 +450,82 @@ class FilesystemRecoveryTests(unittest.TestCase):
         self.assertEqual([Path(path).name for path in row["recovered_folder_files"]], ["12-plan.docx", "13-cost.xlsx"])
         self.assertIn("파일 2개를 복구함", row["said"])
         self.assertNotIn("본문 없음", row["said"])
+
+    def test_an_emptied_folder_reads_the_same_in_both_extraction_layouts(self) -> None:
+        """Sleuth Kit writes deleted files to their old path, so the $R folder is there again with nothing that exists in it."""
+        inside = f"$Recycle.Bin/{USER}/$RAAAAAA"
+        states = {"a.txt": "reused", "b.txt": "partly-reused", "c.txt": "unknown", "d.txt": "free"}
+        index = f"$Recycle.Bin/{USER}/$IAAAAAA"
+
+        def in_place(root: Path) -> None:
+            (root / inside).mkdir(parents=True)
+            (root / index).write_bytes(index_file("C:\\plans", 0))
+            for name in states:
+                (root / inside / name).write_bytes(b"plan")
+
+        swept = {"10-$IAAAAAA": index_file("C:\\plans", 0), **{f"{20 + n}-{name}": b"plan" for n, name in enumerate(states)}}
+        native = [logged("10-$IAAAAAA"), *(logged(f"{20 + n}-{name}", folder=inside, content=content) for n, (name, content) in enumerate(states.items()))]
+        sleuth_kit = [{**row, "output_path": row["source_path"]} for row in native]
+        rows = [
+            self.emptied(swept, native)["10-$IAAAAAA"],
+            self.emptied({}, sleuth_kit, prepare=in_place)["$IAAAAAA"],
+            self.emptied(swept, [*native, *({**row, "still_indexed": True} for row in sleuth_kit)], prepare=in_place)["$IAAAAAA"],
+        ]
+        for row in rows:
+            self.assertEqual((row["recycle_body_status"], row["recovered_folder_file_count"], row["paired_payload_path"]), ("folder-files", 4, ""))
+            self.assertIn("파일 4개를 복구함", row["said"])
+            self.assertNotIn("본문 있음", row["said"])
+            for said in ("(원래 내용 아님) 1개", "일부를 다른 파일이 쓰는 것 1개", "확인하지 못한 것 1개"):
+                self.assertIn(said, row["said"])
+
+        def with_a_live_file(root: Path) -> None:
+            in_place(root)
+            (root / inside / "kept.txt").write_bytes(b"kept")
+
+        self.assertEqual(self.emptied({}, sleuth_kit, prepare=with_a_live_file)["$IAAAAAA"]["recycle_body_status"], "present")
+
+    def test_a_live_index_file_names_its_deleted_and_recovered_body(self) -> None:
+        def live(root: Path) -> None:
+            (root / "$Recycle.Bin" / USER).mkdir(parents=True)
+            (root / "$Recycle.Bin" / USER / "$IAAAAAA.txt").write_bytes(index_file("C:\\a.txt"))
+
+        for content, status in (("free", "present"), ("reused", "reused"), ("unknown", "unconfirmed")):
+            with self.subTest(content=content):
+                rows = [logged("12-$RAAAAAA.txt", content=content)]
+                row = self.emptied({"12-$RAAAAAA.txt": b"twelve bytes"}, rows, prepare=live)["$IAAAAAA.txt"]
+                self.assertEqual((row["index_file_state"], row["recycle_body_status"]), ("live", status))
+                self.assertEqual(Path(row["paired_payload_path"]).name, "12-$RAAAAAA.txt")
+                self.assertIn("12-$RAAAAAA.txt. $R 파일도 지워졌던 것을 복구함", row["said"])
+                self.assertNotIn("no $R file", " ".join(row["recovery"]["limitations"]))
+        other = [logged("12-$RAAAAAA.txt", folder=f"$Recycle.Bin/{OTHER_USER}", content="free")]
+        self.assertEqual(self.emptied({"12-$RAAAAAA.txt": b"twelve bytes"}, other, prepare=live)["$IAAAAAA.txt"]["recycle_body_status"], "missing")
+
+    def test_a_folder_that_only_recovered_files_made_is_not_at_its_original_place(self) -> None:
+        def recovered_into(root: Path) -> None:
+            (root / "plans" / "2024").mkdir(parents=True)
+            (root / "plans" / "2024" / "a.txt").write_bytes(b"plan")
+
+        def listed(*folders: str):
+            def prepare(root: Path) -> None:
+                recovered_into(root)
+                with open_file_log(existing_log_path(root.parent), EXISTING_FILE_LOG_VERSION, "mft") as write:
+                    for folder in folders:
+                        write({"output_path": folder, "source_path": folder, "record": 30, "folder": True})
+            return prepare
+
+        def put_back(root: Path) -> None:
+            recovered_into(root)
+            (root / "plans" / "b.txt").write_bytes(b"kept")
+
+        rows = [logged("10-$IAAAAAA"), {**logged("20-a.txt"), "output_path": "plans/2024/a.txt", "source_path": "plans/2024/a.txt", "still_indexed": True}]
+        for prepare, state, deletion in (
+            (listed("other"), False, "deleted"), (recovered_into, None, "unknown"), (listed("plans"), True, "unknown"), (put_back, True, "unknown"),
+        ):
+            with self.subTest(state=state):
+                row = self.emptied({"10-$IAAAAAA": index_file("C:\\plans", 0)}, rows, prepare=prepare)["10-$IAAAAAA"]
+                self.assertEqual((row["original_path_in_evidence"], row["recovery"]["deletion_state"]), (state, deletion))
+                self.assertEqual("원래 위치에 폴더가 있음(되돌렸거나 다시 만든 폴더)" in row["said"], state is True)
+                self.assertNotIn("원래 위치에 파일", row["said"])
 
     def test_an_item_with_a_file_at_its_original_path_is_not_called_lost(self) -> None:
         def put_back(root: Path) -> None:

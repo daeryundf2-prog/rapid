@@ -56,6 +56,8 @@ export const META_LABELS: Record<string, string> = {
   original_path_in_evidence: "원래 경로가 증거에 있음",
   presence_note_ko: "증거 확인 설명",
   paired_payload_candidates: "이름이 같은 $R 파일",
+  original_path_kind: "원래 경로에 있는 것",
+  recycle_body_note_ko: "$R 설명",
   recovered_folder_file_count: "폴더에서 복구한 파일 수",
   recovered_folder_files: "폴더에서 복구한 파일",
   paired_payload_hash_note_ko: "$R 해시 설명",

@@ -241,8 +241,11 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             body = f"{body}: {Path(payload).name or payload}"
         if status == "folder-files":
             body = f"지워진 폴더 안에 있던 파일 {context.get('recovered_folder_file_count')}개를 복구함"
+        if body and context.get("recycle_body_note_ko"):
+            body = f"{body}. {context['recycle_body_note_ko']}"
         if status != "present" and context.get("original_path_in_evidence") is True:
-            body = f"{body}. 원래 위치에 파일이 있음(되돌렸거나 다시 만든 파일)"
+            there, kind = ("폴더가", "폴더") if context.get("original_path_kind") == "folder" else ("파일이", "파일")
+            body = f"{body}. 원래 위치에 {there} 있음(되돌렸거나 다시 만든 {kind})"
         bits = [name, original, f"— {body}" if body else ""]
         return f"Artifact event: {artifact_type} {' '.join(bit for bit in bits if bit)}"
     if artifact_type == "usb-setupapi-device-install-candidate":

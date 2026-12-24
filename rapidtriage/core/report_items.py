@@ -271,7 +271,10 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
         if cell:
             item.details.append((markdown_text(shown), cell))
     if "original_path_in_evidence" in fields:
-        item.details.append(("원래 경로의 파일", markdown_text(_original_path_state(fields))))
+        kind = "폴더" if fields.get("original_path_kind") == "folder" else "파일"
+        item.details.append((f"원래 경로의 {kind}", markdown_text(_original_path_state(fields, kind))))
+    if fields.get("recycle_body_note_ko"):
+        item.details.append(("$R 설명", markdown_text(f"{fields['recycle_body_note_ko']}.")))
     if not item.time:
         path, shown = _HOST_FILE_TIME
         item.time, item.time_label = _field(fields, path), shown
@@ -280,11 +283,11 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     item.excerpt = _excerpt(fields)
 
 
-def _original_path_state(fields: Mapping[str, object]) -> str:
+def _original_path_state(fields: Mapping[str, object], kind: str) -> str:
     """Whether a file is at the original path of an item whose Recycle Bin entry was itself deleted, by emptying or by restoring."""
     present, note = fields["original_path_in_evidence"], str(fields.get("presence_note_ko") or "")
     if present:
-        return "지금 증거에 있습니다. 휴지통에서 복원했거나 같은 이름으로 다시 만든 파일일 수 있습니다."
+        return f"지금 증거에 있습니다. 휴지통에서 복원했거나 같은 이름으로 다시 만든 {kind}일 수 있습니다."
     if present is None:
         return f"있는지 확인하지 못했습니다. {f'사유: {note}. ' if note else ''}휴지통에서 복원했을 수도 있습니다."
     return note or "지금 증거에 없습니다."

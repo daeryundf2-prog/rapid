@@ -99,6 +99,10 @@ class IndexReadStatus:
     unreadable_pages: int = 0
     damaged_pages: int = 0
     """Pages that were read although their checksum does not hold."""
+    unchecked_pages: int = 0
+    """Pages without a checksum, of the format before Windows Vista or written over: damage in them cannot be told."""
+    suspect_pages: int = 0
+    """Those of them in a database whose other pages have the checksum."""
     limitations: list[str] = field(default_factory=list)
     error: str = ""
     hashes: Mapping[str, str] = field(default_factory=dict)
@@ -229,6 +233,8 @@ def _edb_table_items(
     damaged = sum(page["reason"] == PAGE_CHECKSUM_MISMATCH for page in lost)
     status.damaged_pages += damaged
     status.unreadable_pages += len(lost) - damaged
+    status.unchecked_pages = len(database.unchecked_pages)
+    status.suspect_pages = len(database.suspect_pages)
 
 
 def _detail_values(database: EseDatabase, table: EseTable, node: EseNode, status: IndexReadStatus) -> dict[str, object]:
