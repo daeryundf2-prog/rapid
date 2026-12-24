@@ -79,6 +79,7 @@ kbd {
   flex: 1;
   min-height: 0;
   display: flex;
+  padding-inline-end: var(--space-2);
 }
 
 /* Panes beside the stage rail (console-ia §3); the drawer viewer stays positioned in here. */
@@ -156,7 +157,6 @@ kbd {
 .tree-strip {
   height: 100%;
   display: flex;
-  background: var(--bg-panel);
 }
 
 .tree-strip-button {
@@ -199,10 +199,6 @@ kbd {
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-:root:is([data-theme="light"], [data-theme="hc-light"]) .tree-strip {
-  background: var(--surface-0);
 }
 
 /* The left panel has no inner scroller: a tree taller than the window scrolls the panel itself
@@ -304,7 +300,7 @@ kbd {
 }
 
 .resize-handle {
-  width: 4px;
+  width: var(--space-2);
   background: transparent;
   position: relative;
 }
@@ -312,8 +308,8 @@ kbd {
 .resize-handle::after {
   content: "";
   position: absolute;
-  inset: 0 1px;
-  background: var(--line-subtle);
+  inset: 0 3px;
+  background: var(--quiet-edge);
 }
 
 .resize-handle[data-resize-handle-state="hover"]::after,
@@ -328,24 +324,11 @@ kbd {
   position: relative;
 }
 
-/* Light-surfaced modes (라이트, 고대비 라이트) surface tiers (review #23): navigation (stage rail,
-   tree) sits on surface-0, the working panes (grid, viewer) on white surface-1, split by 1px
-   line-subtle dividers. */
-:root:is([data-theme="light"], [data-theme="hc-light"]) .stage-rail,
-:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="tree-region"] {
-  background: var(--surface-0);
-}
-
-/* The grid paints its rows with --bg: re-point it at white inside the working panes. */
-:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="grid-region"],
-:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="viewer-region"] {
+/* Bars and navigation sit on the ground (surface-0); the working panes are rounded sheets on it,
+   set apart by the gap. The grid paints its rows with --bg: re-point it inside the panes. */
+.pane-frame:is([data-testid="grid-region"], [data-testid="viewer-region"]) {
   --bg: var(--surface-1);
-  background: var(--surface-1);
-}
-
-:root:is([data-theme="light"], [data-theme="hc-light"]) .resize-handle::after {
-  inset: 0 auto 0 0;
-  width: 1px;
+  border-radius: var(--radius-lg);
 }
 
 /* --- top bar -------------------------------------------------------------- */
@@ -359,8 +342,6 @@ kbd {
   gap: var(--space-3);
   height: 48px;
   padding: 0 var(--space-3);
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--line-subtle);
   flex: none;
 }
 
@@ -409,18 +390,19 @@ kbd {
   max-width: 280px;
   height: var(--control-h);
   padding: 0 var(--space-2);
-  border: 1px solid var(--field-edge);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--fs-body);
+  font-weight: 600;
   cursor: pointer;
 }
 
 .case-picker-trigger:hover,
 .case-picker-trigger[aria-expanded="true"] {
-  border-color: var(--line);
+  background: var(--bg-hover);
 }
 
 .case-picker-name {
@@ -536,6 +518,8 @@ kbd {
 
 .global-search input {
   width: 100%;
+  border-color: var(--quiet-edge);
+  background: var(--surface-1);
   padding-left: calc(var(--space-2) + 22px);
   padding-right: 36px;
 }
@@ -597,7 +581,7 @@ kbd {
   gap: var(--space-1);
   height: 32px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-muted);
@@ -608,7 +592,7 @@ kbd {
 
 .topbar-palette:hover {
   color: var(--text);
-  border-color: var(--line);
+  background: var(--bg-hover);
 }
 
 .topbar-palette kbd {

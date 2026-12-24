@@ -175,7 +175,7 @@ export function FilterBar(props: FilterBarProps) {
     : result.count === null
       ? result.loading
         ? "세는 중…"
-        : ""
+        : "확인 못 함"
       : `${result.count.toLocaleString("ko-KR")}건${result.atLeast ? " 이상" : ""}`;
 
   const openPanel = () => setPopoverOpen(true);

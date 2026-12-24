@@ -187,8 +187,8 @@ select:not([multiple]):not([size]) {
   height: 16px;
   margin: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-0);
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: var(--surface-1);
   vertical-align: -3px;
   cursor: pointer;
   transition:
@@ -317,8 +317,7 @@ input[type="radio"]:disabled:checked {
 
 /* secondary is the default; the class is accepted for clarity. */
 .button:hover:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--line);
-  background: var(--surface-3);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--surface-2);
 }
 
 .button:active:where(:not(:disabled, [aria-disabled="true"])) {
@@ -332,20 +331,20 @@ input[type="radio"]:disabled:checked {
 }
 
 .button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--key);
+  background: var(--key);
   color: var(--on-accent);
   font-weight: 600;
 }
 
 .button.primary:hover:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
+  border-color: var(--key-hover);
+  background: var(--key-hover);
 }
 
 .button.primary:active:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--accent-active);
-  background: var(--accent-active);
+  border-color: var(--key);
+  background: var(--key);
 }
 
 .button.ghost,
@@ -492,10 +491,9 @@ input[type="radio"]:disabled:checked {
   gap: 2px;
   height: var(--control-h);
   padding: 2px;
-  /* --line is the 3:1 control border (1.4.11); --line-subtle is 1.6:1 in dark themes. */
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--surface-0);
+  background: var(--surface-2);
 }
 
 .segmented > button,
@@ -530,9 +528,10 @@ input[type="radio"]:disabled:checked {
 .segmented > [aria-selected="true"],
 .segmented > [aria-checked="true"],
 .segmented > [aria-current="page"] {
-  border-color: var(--line);
-  background: var(--surface-3);
+  border-color: var(--quiet-edge);
+  background: var(--surface-1);
   color: var(--text);
+  font-weight: 600;
 }
 
 .segmented > :disabled,

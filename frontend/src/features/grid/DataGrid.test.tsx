@@ -621,8 +621,8 @@ describe("grid chrome (visual-polish S3 / §0)", () => {
     expect(bar.parentElement?.classList.contains("grid-frame")).toBe(true);
     expect(grid.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("region", { name: /그리드$/ }).hasAttribute("data-batch")).toBe(true);
-    // 관련 있음 is the one primary review action; the rest are ghost buttons.
-    expect(within(bar).getByRole("button", { name: "관련 있음" }).classList.contains("primary")).toBe(true);
+    // WHY: no verdict is recommended over another.
+    expect(within(bar).getByRole("button", { name: "관련 있음" }).classList.contains("ghost")).toBe(true);
     expect(within(bar).getByRole("button", { name: "제외" }).classList.contains("ghost")).toBe(true);
   });
 

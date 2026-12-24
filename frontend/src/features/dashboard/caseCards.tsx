@@ -478,11 +478,7 @@ export function CaseMemoCard({
             placeholder="분석관"
             onChange={(event) => setAuthor(event.target.value)}
           />
-          <ReasonButton
-            type="submit"
-            className="button primary"
-            reason={add.isPending ? "추가 중입니다" : reason}
-          >
+          <ReasonButton type="submit" className="button" reason={add.isPending ? "추가 중입니다" : reason}>
             {add.isPending ? "추가 중…" : "메모 추가"}
           </ReasonButton>
         </div>

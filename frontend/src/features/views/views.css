@@ -19,17 +19,16 @@
   flex: none;
   gap: 0;
   padding: 1px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--surface-2);
 }
 
 .view-switch-row {
   display: flex;
   align-items: center;
-  padding: 6px var(--space-3);
+  padding: var(--space-1) var(--space-3);
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--line-subtle);
 }
 
 .view-switch-button {
@@ -474,7 +473,7 @@
 .hist-bar-fill {
   display: block;
   width: 100%;
-  background: var(--accent);
+  background: var(--text-subtle);
   border-radius: 1px 1px 0 0;
 }
 
@@ -552,7 +551,7 @@
 .hist-cat-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--text-subtle);
 }
 
 .hist-cat-count {
@@ -698,7 +697,7 @@
 .tl-strip-fill {
   display: block;
   width: 100%;
-  background: var(--accent);
+  background: var(--text-subtle);
   border-radius: 1px 1px 0 0;
 }
 

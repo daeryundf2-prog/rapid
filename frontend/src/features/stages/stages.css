@@ -2,8 +2,6 @@
 .stage-rail {
   flex: none;
   width: 60px;
-  background: var(--bg-panel);
-  border-right: 1px solid var(--line-subtle);
   overflow-y: auto;
 }
 
@@ -41,10 +39,11 @@
   background: var(--bg-raised);
 }
 
-/* The current stage is a tonal wash with the icon in the accent ink (no side stripe). */
+/* The current stage is a sheet on the ground with a heavier label. */
 .stage-rail-item.is-current {
+  box-shadow: inset 0 0 0 1px var(--quiet-edge);
   color: var(--text);
-  background: var(--bg-selected);
+  background: var(--surface-1);
   font-weight: 600;
 }
 
@@ -602,7 +601,7 @@ summary.process-plan-head {
 .stage-heading {
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
-  font-size: var(--fs-screen-title);
+  font-size: var(--fs-panel-title);
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: var(--tracking-heading);

@@ -5,7 +5,6 @@
   display: flex;
   gap: 0;
   padding: 0 var(--space-1);
-  border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
 
@@ -50,18 +49,18 @@
   margin-left: auto;
   padding: 0 var(--space-2);
   color: var(--text-muted);
+  word-break: keep-all;
 }
 
 .viewer-tabs-row {
   display: flex;
   align-items: center;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .viewer-tabs-row > .viewer-tabs {
   flex: 1 1 auto;
   min-width: 0;
-  border-bottom: 0;
 }
 
 .viewer-tabs-loading {
@@ -77,7 +76,6 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-subtle);
 }
 
 .record-head-lines {
@@ -101,8 +99,12 @@
   font-weight: 600;
 }
 
-.record-head-path {
-  display: flex;
+/* WHY: the path is the source of the evidence; a long one wraps, no folder is elided. */
+.record-head-path :is(.mid-path, .mid-path-head, .mid-path-end, .mid-path-dirs, .mid-path-tail) {
+  display: inline;
+  direction: ltr;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* One record locator part per line (레코드= · 원본 레코드= · SQLite … · 바이트=). */
@@ -140,7 +142,6 @@
   gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
   container-type: inline-size;
-  border-bottom: 1px solid var(--line-subtle);
 }
 
 @container (max-width: 560px) {
@@ -160,9 +161,9 @@
   max-width: 16rem;
   height: 26px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: transparent;
+  background: var(--bg-raised);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-table-aux);

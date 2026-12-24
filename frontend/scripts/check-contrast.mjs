@@ -65,7 +65,7 @@ const PAIRS = [
   ...ROWS.map((b) => ["subtle text (placeholders, hints)", "--text-subtle", b, "text"]),
   ...SURFACES.map((b) => ["accent (links)", "--accent", b, "text"]),
   ...ROWS.map((b) => ["focus ring / selected-row bar", "--focus", b, "line"]),
-  ...["--accent", "--accent-hover", "--accent-active", "--danger"].map((b) => [
+  ...["--accent", "--accent-hover", "--key", "--key-hover", "--danger"].map((b) => [
     "on-accent text",
     "--on-accent",
     b,

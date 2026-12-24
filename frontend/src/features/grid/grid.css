@@ -127,6 +127,14 @@
 }
 
 @container grid-frame (max-width: 900px) {
+  .grid-batch-clear > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
   .grid-batch-tools {
     display: none;
   }
@@ -185,7 +193,7 @@
   padding: 0 var(--space-3);
   background: var(--bg-raised);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
   font: inherit;
   white-space: nowrap;
@@ -193,7 +201,7 @@
 }
 
 .grid-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-raised);
 }
 
 /* Icon buttons keep controls.css's disabled outline, whichever stylesheet loads last. */
@@ -321,16 +329,16 @@
    - Selected (checkbox) = the ticked box and the light accent tint (--bg-selected, shared with
      the tree). Only the checkbox, Space, Ctrl-click and Shift-click select; a click moves the
      cursor.
-   - Cursor (the J/K row the viewer shows) = a 2px inset accent ring drawn above the sticky
-     cells (::after), visible on a selected row too. Hover = a 4% text tint.
+   - Cursor (the J/K row the viewer shows) = the tint and a 3px bar at the row's start, drawn above
+     the sticky cells (::after); under keyboard focus the bar becomes a ring. Hover = a 4% text tint.
    - Verdict = the glyph in the select column (no row tint, F2). */
-.grid-row.is-selected {
+.grid-row:is(.is-selected, .is-focused) {
   background: var(--bg-selected);
 }
 
 /* Cells inherit the row background; the tint is painted on the row and the sticky cells
    repeat it over an opaque base so scrolled cells never show through. */
-.grid-body .grid-row:hover:not(.is-selected) {
+.grid-body .grid-row:hover:not(.is-selected, .is-focused) {
   background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg);
 }
 
@@ -342,8 +350,12 @@
   position: absolute;
   inset: 0;
   z-index: 3;
-  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
+  box-shadow: inset 3px 0 0 var(--focus);
   pointer-events: none;
+}
+
+.grid-row:focus-visible::after {
+  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
 }
 
 .grid-row:focus-visible {
@@ -398,7 +410,10 @@
   position: sticky;
   z-index: 2;
   background: inherit;
-  border-right: 1px solid var(--line-subtle);
+}
+
+.grid-body .grid-cell-first[data-col="title"] {
+  font-weight: 500;
 }
 
 /* Plain text cells ellipsize (a bare text node in the flex cell would just clip). */

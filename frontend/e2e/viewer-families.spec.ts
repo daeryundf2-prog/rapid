@@ -295,19 +295,6 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
 }) => {
   await openList(page, `#/case/${runId}/explore/files`);
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
-  // The pane background a row keeps whatever its verdict (F2: no review tint): the first opaque
-  // background behind the grid (light-surfaced modes paint the working pane white, review #23).
-  const pageBg = await page.evaluate(() => {
-    for (
-      let el: Element | null = document.querySelector('[data-testid="grid-region"]');
-      el;
-      el = el.parentElement
-    ) {
-      const bg = getComputedStyle(el).backgroundColor;
-      if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
-    }
-    return getComputedStyle(document.body).backgroundColor;
-  });
   // B on an unmarked row (other specs mark rows of this run, and a review status wins over the
   // 북마크 tag): a 북마크 glyph and its accessible name. Pinned by its key: once marked it no
   // longer matches :not([data-mark]).
@@ -330,6 +317,9 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   // R then X on one row: one mark at a time, its glyph follows the mark; the background stays.
   await row.click();
   await row.focus();
+  // WHY: the cursor row keeps one background whatever its verdict (F2: no review tint).
+  const background = () => row.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const cursorBg = await background();
   await page.keyboard.press("r");
   await expect(row).toHaveAttribute("data-mark", "relevant");
   // A verdict moves the list to the next row (판정 후 이동: 다음 행, F17); K comes back to judge it again.
@@ -342,7 +332,7 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   await expect(row).toHaveAttribute("aria-description", "검토 표시: 제외");
   await expect.poll(() => rowVerdict(row)).toBe("excluded");
   await page.mouse.move(0, 0);
-  expect(await row.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(pageBg);
+  expect(await background()).toBe(cursorBg);
   await expect(row.locator(".grid-row-stripe")).toHaveCount(0);
   // Meta tail.
   await page.keyboard.press("Enter");

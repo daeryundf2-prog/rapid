@@ -85,7 +85,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
       <div className="dash-notes-foot">
         <button
           type="submit"
-          className="button primary"
+          className="button"
           aria-disabled={save.isPending || !dirty || undefined}
           aria-describedby={save.isPending || !dirty ? noteStateId : undefined}
         >

@@ -141,6 +141,8 @@ export function TodoList({
   const headingId = useId();
   const rehash = useRehash(caseId ?? "");
   const targets = todoRehashTargets(seal);
+  // WHY: a run that ended without evidence results has one key action, 이어서 실행 in 사건 개요 (OverviewFigures).
+  const keyed = waiting || completed;
   const act = (item: TodoItem) => {
     if (item.id === "hash" && caseId && targets.length) rehash.mutate(targets);
     else onAction(item);
@@ -155,7 +157,7 @@ export function TodoList({
               <Icon name={TODO_ICON[item.severity]} size={16} className="dash-todo-icon" />
               <span className="dash-todo-text">{item.text}</span>
               <ReasonButton
-                className={index === 0 ? "button primary" : "button"}
+                className={keyed && index === 0 ? "button primary" : "button"}
                 reason={item.id === "hash" && rehash.isPending ? "요청 중입니다" : undefined}
                 onClick={() => act(item)}
               >
@@ -298,7 +300,7 @@ function FigureList({
               aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
               aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
             >
-              <span className="dash-figure-value is-time">{busiestText.value}</span>
+              <span className="dash-figure-value">{busiestText.value}</span>
               <span className="dash-figure-label">가장 붐빈 시각</span>
               <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
                 {busiestText.pop}

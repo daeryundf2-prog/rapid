@@ -17,7 +17,6 @@ describe("shared button tokens", () => {
       return alias?.[1] ? color(alias[1]) : value;
     }
     for (const foreground of [
-      "--button-edge",
       "--button-delete-edge",
       "--button-review-edge",
       "--focus",
@@ -31,8 +30,17 @@ describe("shared button tokens", () => {
         ).toBeGreaterThanOrEqual(3);
       }
     }
-    for (const fill of ["--accent", "--accent-hover", "--accent-active"]) {
+    for (const fill of ["--accent", "--accent-hover", "--key"]) {
       expect(contrast(color("--on-accent"), color(fill)), fill).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it.each(["hc-dark", "hc-light"])("draws the button edge in %s", (theme) => {
+    const palette = parseThemes(tokens)[theme];
+    expect(palette["--button-edge"]).toBe("var(--quiet-edge)");
+    expect(palette["--quiet-edge"]).toBe("var(--line)");
+    for (const background of ["--surface-0", "--surface-1", "--surface-2", "--surface-3"]) {
+      expect(contrast(palette["--line"], palette[background]), background).toBeGreaterThanOrEqual(4.5);
     }
   });
 

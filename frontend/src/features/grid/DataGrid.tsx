@@ -835,7 +835,12 @@ export function DataGrid(props: DataGridProps = {}) {
         display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
         resultCount={
           runId
-            ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading, atLeast: countIsLoadedRows }
+            ? {
+                // WHY: a list that failed to load has no count; "0건" would read as no such evidence.
+                count: cq.isLoading || (cq.error && displayCount === 0) ? null : resultCount,
+                loading: cq.isLoading,
+                atLeast: countIsLoadedRows,
+              }
             : undefined
         }
         trailing={reporting ? undefined : columnMenu}

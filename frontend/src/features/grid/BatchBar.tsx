@@ -159,7 +159,7 @@ export function BatchBar({
         data-testid="batch-bar.button.run-command"
         key={action}
         type="button"
-        className={action === "relevant" ? "button primary" : "button ghost"}
+        className="button ghost"
         data-command={id}
         data-status-button={isChipStatus(action) ? action : undefined}
         aria-disabled={reason ? true : undefined}

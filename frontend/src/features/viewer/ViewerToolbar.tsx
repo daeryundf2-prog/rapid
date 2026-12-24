@@ -320,7 +320,7 @@ export function ViewerToolbar({
           <DisabledReason reason={openCommand.disabledReason?.(ctx)}>
             <button
               type="button"
-              className="viewer-button"
+              className="button primary"
               data-command={openCommand.id}
               onClick={() => run(openCommand)}
             >

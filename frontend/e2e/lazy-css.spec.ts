@@ -46,7 +46,7 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
   expect(button["font-family"]).toMatch(/^"?JetBrains Mono/);
   expect(pick(button, ["font-size", "background-color", "border-top-width"])).toEqual({
     "font-size": "14px",
-    "background-color": "rgb(234, 238, 243)",
+    "background-color": "rgb(238, 240, 242)",
     "border-top-width": "1px",
   });
   const hash = await styleOf(panel.locator(".meta-hash-text").first(), PROPS);
@@ -81,11 +81,11 @@ test("timeline strip at phone width: the fold button is a borderless icon button
   });
 });
 
-test("evidence tree: muted count badges keep their fill; the tree region is positioned", async ({ page }) => {
+test("evidence tree: muted count badges have no fill; the tree region is positioned", async ({ page }) => {
   await loadRoute(page, `#/case/${runId}/explore/files`);
   const badge = page.locator(".case-tree-item .badge.muted").first();
   expect(pick(await styleOf(badge, PROPS), ["background-color", "padding-left"])).toEqual({
-    "background-color": "rgb(234, 238, 243)",
+    "background-color": "rgba(0, 0, 0, 0)",
     "padding-left": "0px",
   });
   // On a stage without the tree chunk, too (the wait pill anchors to it).
