@@ -249,6 +249,18 @@ class ExportEncodingTests(TemporaryRoot):
         [row] = [record.details for record in WindowsSearchIndexProvider().collect(self.root) if record.artifact_type == "windows-search-index-entry"]
         self.assertEqual((row["item_path"], row["source_encoding"]), ("C:\\자료\\a.txt", "utf-16"))
 
+    def test_event_log_exports_in_every_encoding(self) -> None:
+        row = {"EventID": "4624", "Channel": "Security", "TargetUserName": "홍길동"}
+        for encoding, mark, name in self.ENCODINGS:
+            for suffix, collect in ((".csv", collect_csv_events), (".json", collect_json_like_events), (".jsonl", collect_json_like_events)):
+                with self.subTest(encoding=name, suffix=suffix):
+                    text = json.dumps(row, ensure_ascii=False) if suffix != ".csv" else ",".join(row) + "\r\n" + ",".join(row.values()) + "\r\n"
+                    stats: dict[str, object] = {}
+                    path = self.write(f"events{suffix}", mark + text.encode(encoding))
+                    self.assertEqual([record.details["user_name"] for record in collect(path, stats=stats)], ["홍길동"])
+                    self.assertNotIn("error_type", stats)
+                    self.assertEqual(stats.get("source_encoding"), None if name.startswith("utf-8") else name)
+
     def test_an_export_that_cannot_be_read_is_reported(self) -> None:
         cases = {
             "encoding.csv": (b"AppId,BytesSent\r\na.exe,1\r\n\xff\xff,2\r\n", 0, "export-unreadable"),
