@@ -1072,7 +1072,8 @@
   when more than 500 gaps were cut (`histogram.gaps_truncated`), and `data.<field>:` warns that letters
   outside A-Z keep their case.
 - Case search: matches are ranked within every 500 of a source, and every page reads the rows the first page scanned
-  (kept in the cursor), so a page no longer repeats or skips rows of the page before, also past the first 500 rows.
+  (kept in the cursor), so a page no longer repeats or skips rows of the page before, also past the first 500 rows. In a
+  search by review status, rows marked between two pages still move the pages after them.
   A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
   documents source as partially searched.
 - Running again into the folder of an earlier run: a rebuilt `docs-extract`/`files-extract` manifest no longer lists every

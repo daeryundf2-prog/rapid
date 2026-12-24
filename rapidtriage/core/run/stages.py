@@ -698,25 +698,36 @@ def _set_aside_earlier_copies(directory: Path, manifest: Path) -> None:
         for number in itertools.count(1)
         if not (path := directory.with_name(f"{directory.name}-previous-{number}")).exists()
     )
+    # WHY: written before the folder moves, so that a full disk leaves the evidence copies and their manifest together.
+    rewritten = directory / f".{manifest.name}.moved"
     try:
+        payload = _moved_manifest(directory, manifest, aside)
+        if payload is not None:
+            write_result(payload, rewritten)
         directory.rename(aside)
     except OSError as exc:
+        rewritten.unlink(missing_ok=True)
         raise RunModeError(
             f"이전 실행이 추출한 사본 폴더를 옮기지 못해 추출하지 않았습니다({exc}). "
             f"폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {directory}"
         ) from exc
-    moved = aside / manifest.name
+    if payload is not None:
+        (aside / rewritten.name).replace(aside / manifest.name)
+
+
+def _moved_manifest(directory: Path, manifest: Path, aside: Path) -> dict[str, object] | None:
+    """The manifest of ``directory`` as it reads after the move to ``aside``; ``None`` without a readable one."""
     try:
-        payload = json.loads(moved.read_text(encoding="utf-8"))
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
-        return
+        return None
     if not isinstance(payload, dict):
-        return
+        return None
     for entry in payload.get("entries") or ():
         if isinstance(entry, dict) and isinstance(entry.get("relative_path"), str):
             entry["extracted_path"] = str(aside / entry["relative_path"])
     payload.update(output_dir=str(aside), moved_from=str(directory), moved_to=str(aside))
-    write_result(payload, moved)
+    return payload
 
 
 def _run_timeline_stage(

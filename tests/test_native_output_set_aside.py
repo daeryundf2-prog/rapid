@@ -328,6 +328,38 @@ class NativeOutputSetAsideTests(unittest.TestCase):
         self.assertFalse(any("native-partial" in warning for warning in result.warnings))
         self.assertEqual((result.extract_dir / "evidence.txt").read_text(encoding="utf-8"), "recovered once")
 
+    def test_a_failed_built_in_attempt_that_wrote_into_a_folder_of_the_earlier_result_is_noticed(self) -> None:
+        image = self.base / "case.E01"
+        image.write_bytes(b"EVF")
+        first = self.unresumable_sleuth_kit_result(image)
+        folder = first.extract_dir / "Users" / "a"
+        folder.mkdir(parents=True)
+        (folder / "kept.txt").write_text("sleuth kit copy", encoding="utf-8")
+
+        def cut(_source, _segments, extract_dir, **_options):
+            (extract_dir / "Users" / "a" / "built-in-only.txt").write_text("built-in copy", encoding="utf-8")
+            raise RuntimeError("synthetic walk failure")
+
+        with (
+            patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=True),
+            patch("rapidtriage.core.e01.extraction._native_start_sector", return_value=None),
+            patch("rapidtriage.core.e01_native.extract_e01_native", side_effect=cut),
+        ):
+            result = extract_e01_to_directory(image, self.stage, runner=_fake_e01_runner([]), tool_resolver=_all_tools)
+        self.assertEqual(list(result.extract_dir.rglob("built-in-only.txt")), [])
+        self.assertTrue(any("기록으로 알 수 없는" in warning for warning in result.warnings))
+
+    def test_a_run_without_tools_leaves_the_record_of_the_sleuth_kit_result(self) -> None:
+        image = self.base / "case.E01"
+        image.write_bytes(b"EVF")
+        self.unresumable_sleuth_kit_result(image)
+        with patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False):
+            with self.assertRaises(E01ExtractionError):
+                extract_e01_to_directory(image, self.stage, runner=_idle_runner, tool_resolver=lambda _name: None)
+            result = extract_e01_to_directory(image, self.stage, runner=_fake_e01_runner([]), tool_resolver=_all_tools)
+        self.assertEqual(list(self.stage.glob("*-partial-*")), [])
+        self.assertFalse(any("옮기고" in warning for warning in result.warnings))
+
     def test_a_process_that_ends_after_a_failed_built_in_attempt_leaves_the_right_record(self) -> None:
         image = self.base / "case.E01"
         image.write_bytes(b"EVF")
