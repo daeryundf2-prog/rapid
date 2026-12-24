@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..e01 import (
@@ -40,6 +40,7 @@ from ..e01.gap_stage import (
     run_extraction_gap_stage,
 )
 from ..e01.partitions import selected_partition_bytes
+from ..e01.stage_folder import claim_extraction_folder
 from ..e01.workflow_records import sector_offset_arguments, table_sector_size
 from ..e01_native import ExtractProgress, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
@@ -228,6 +229,27 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
     }
 
 
+def claim_raw_extraction_folder(
+    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None
+) -> list[str]:
+    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
+    checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME)
+    recorded = checkpoint.get("partition_start_sector")
+    try:
+        return claim_extraction_folder(
+            stage,
+            stage / "filesystem",
+            checkpoint,
+            raw_image_source_signature(signed_paths),
+            other_partition=partition_start_sector is not None
+            and bool(checkpoint.get("completed"))
+            and partition_start_sector != (recorded or 0),
+            former_path=former_path,
+        )
+    except E01ExtractionError as exc:
+        raise DiskImageExtractionError(str(exc)) from exc
+
+
 def raw_image_checkpoint_resume_ready(
     checkpoint: Mapping[str, object],
     *,
@@ -315,8 +337,12 @@ def extract_raw_image_to_directory(
     tool_resolver: ToolResolver = shutil.which,
     partition_start_sector: int | None = None,
     on_progress: ExtractProgress | None = None,
+    signed_paths: Sequence[Path] | None = None,
 ) -> DiskImageExtractionResult:
-    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed."""
+    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed.
+
+    ``signed_paths`` are the files whose state identifies the image: its own parts, unless it was converted from others.
+    """
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
@@ -339,12 +365,20 @@ def extract_raw_image_to_directory(
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
+    signed = tuple(signed_paths or image_paths)
+    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector)
+    if set_aside:
+        result = extract_raw_image_to_directory(
+            image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
+            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths,
+        )
+        return replace(result, warnings=(*set_aside, *result.warnings))
     extract_dir = stage / "filesystem"
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME
-    source_signature = raw_image_source_signature(image_paths)
+    source_signature = raw_image_source_signature(signed)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     if raw_image_checkpoint_resume_ready(
         checkpoint,
@@ -394,6 +428,11 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
+    # WHY: an interrupted extraction leaves files; this names the evidence image they came from.
+    write_e01_stage_checkpoint(
+        checkpoint_path,
+        {"profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION, "source_signature": source_signature, "completed": False},
+    )
     if missing:
         native = recover_raw_image(
             source_path,

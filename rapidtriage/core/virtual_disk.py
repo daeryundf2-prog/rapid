@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .disk_image import (
+    DiskImageExtractionError,
     DiskImageExtractionResult,
+    claim_raw_extraction_folder,
     extract_raw_image_to_directory,
     missing_raw_image_tools,
 )
@@ -891,8 +893,13 @@ def extract_virtual_disk_to_directory(
             "부모·조각 파일도 증거라면 이 디스크와 같은 폴더에 두고 상대 경로로 가리키는 사본을 만들거나, "
             "신뢰하는 도구로 RAW로 변환해 넣으세요."
         )
+    signed_paths = [source_path, *(path for path in references if path.is_file())]
     convert_dir = stage / "converted"
     converted_raw = convert_dir / f"{source_path.stem}.raw"
+    try:
+        set_aside = claim_raw_extraction_folder(stage / "raw-extract", signed_paths, former_path=converted_raw)
+    except DiskImageExtractionError as exc:
+        raise VirtualDiskExtractionError(str(exc)) from exc
     convert_dir.mkdir(parents=True, exist_ok=True)
 
     info_command = ["qemu-img", "info", "--output=json", str(source_path)]
@@ -912,12 +919,16 @@ def extract_virtual_disk_to_directory(
     if not converted_raw.exists():
         raise VirtualDiskExtractionError(f"qemu-img did not create expected raw image: {converted_raw}")
 
-    raw_result = extract_raw_image_to_directory(
-        converted_raw,
-        stage / "raw-extract",
-        runner=runner,
-        tool_resolver=tool_resolver,
-    )
+    try:
+        raw_result = extract_raw_image_to_directory(
+            converted_raw,
+            stage / "raw-extract",
+            runner=runner,
+            tool_resolver=tool_resolver,
+            signed_paths=signed_paths,
+        )
+    except DiskImageExtractionError as exc:
+        raise VirtualDiskExtractionError(str(exc)) from exc
     return VirtualDiskExtractionResult(
         source_path=source_path,
         stage_dir=stage,
@@ -931,6 +942,7 @@ def extract_virtual_disk_to_directory(
         virtual_disk_chain_profile=chain_profile,
         qemu_img_info_profile=qemu_img_info_profile,
         warnings=(
+            *set_aside,
             *(chain_profile["warnings"] if chain_profile.get("vhd_disk_type") == "differencing" else ()),
             *([f"이 가상 디스크는 같은 증거 폴더의 다른 파일과 함께 읽었습니다: {', '.join(path.name for path in references)}"] if references else []),
             *(raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),

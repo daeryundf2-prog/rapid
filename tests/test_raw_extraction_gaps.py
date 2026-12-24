@@ -183,6 +183,60 @@ class IncompleteCopyTests(ImageCase):
                 self.assertEqual((row["relative_path"], row["reason"], row["inode"]), ("Users/a.log", "write-failed", 65))
 
 
+class OneImagePerFolderTests(ImageCase):
+    """An output folder keeps the files of one image and partition."""
+
+    def run_tools(self, image: Path, **options):
+        extract = e01.extract_e01_to_directory if image.suffix == ".E01" else extract_raw_image_to_directory
+        with mock.patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False):
+            return extract(
+                image, self.root / "stage", runner=self.tool, tool_resolver=self.resolve,
+                stream_runner=stream_runner_factory(b"", self.commands), **options,
+            )
+
+    def tree(self) -> dict[str, bytes]:
+        return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in (self.root / "stage").rglob("*") if path.is_file()}
+
+    def test_another_image_is_refused_and_the_first_result_stays(self) -> None:
+        for suffix in (".dd", ".E01"):
+            with self.subTest(suffix=suffix), mock.patch.object(self, "root", self.root / suffix[1:]):
+                self.root.mkdir()
+                first, second = self.root / f"a{suffix}", self.root / f"b{suffix}"
+                first.write_bytes(b"EVF first")
+                second.write_bytes(b"EVF second")
+                self.absent = {"ewfmount"}
+                self.run_tools(first)
+                before = self.tree()
+                self.commands.clear()
+                with self.assertRaisesRegex((e01.E01ExtractionError, disk_image.DiskImageExtractionError), "다른 이미지.*섞이기"):
+                    self.run_tools(second)
+                self.assertNotIn("tsk_recover", self.workflow())
+                self.assertEqual(self.tree(), before)
+                with self.assertRaisesRegex((e01.E01ExtractionError, disk_image.DiskImageExtractionError), "다른 파티션"):
+                    self.run_tools(first, partition_start_sector=4096)
+                self.run_tools(first)
+                self.assertNotIn("tsk_recover", self.workflow())
+
+    def test_files_of_an_interrupted_extraction_are_not_taken_for_another_image(self) -> None:
+        other = self.root / "other.dd"
+        other.write_bytes(b"other")
+        with mock.patch("rapidtriage.core.disk_image.extraction.build_recovered_root_manifest", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_tools(self.image)
+        with self.assertRaisesRegex(disk_image.DiskImageExtractionError, "다른 이미지"):
+            self.run_tools(other)
+        self.assertTrue(self.run_tools(self.image).extract_dir.is_dir())
+
+    def test_a_changed_image_starts_in_an_empty_folder(self) -> None:
+        self.run_tools(self.image)
+        (self.root / "stage" / "filesystem" / "only-before.txt").write_text("x", encoding="utf-8")
+        self.image.write_bytes(b"changed content")
+        result = self.run_tools(self.image)
+        self.assertFalse((result.extract_dir / "only-before.txt").exists())
+        self.assertTrue((self.root / "stage-previous-1" / "filesystem" / "only-before.txt").is_file())
+        self.assertIn("stage-previous-1", result.warnings[0])
+
+
 def qcow2(backing: str = "", data_file: str = "") -> bytes:
     """Header of docs/interop/qcow2.txt, version 3."""
     name = backing.encode()
@@ -229,6 +283,16 @@ class VirtualDiskTests(ImageCase):
         result = self.convert("snapshot.qcow2", qcow2("base.qcow2"))
         self.assertTrue([text for text in result.warnings if "base.qcow2" in text])
         self.assertEqual(self.workflow()[:2], ["qemu-img", "qemu-img"])
+
+    def test_another_disk_of_the_same_name_is_refused_before_conversion(self) -> None:
+        self.convert("vm.qcow2", qcow2())
+        other = self.root / "other" / "vm.qcow2"
+        other.parent.mkdir()
+        other.write_bytes(qcow2())
+        self.commands.clear()
+        with self.assertRaisesRegex(VirtualDiskExtractionError, "다른 이미지"):
+            extract_virtual_disk_to_directory(other, self.root / "vm", runner=self.tool, tool_resolver=self.resolve)
+        self.assertNotIn("qemu-img", self.workflow())
 
     def test_output_that_is_not_utf8_does_not_stop_the_extraction(self) -> None:
         for module in (virtual_disk, disk_image, e01):

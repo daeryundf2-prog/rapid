@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from ..e01_lazy import ensure_lazy_tree
@@ -54,6 +55,7 @@ from .segments import (
     e01_source_signature,
     is_e01_path,
 )
+from .stage_folder import claim_extraction_folder
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
 from .workflow_records import table_sector_size
 
@@ -101,10 +103,22 @@ def extract_e01_to_directory(
     checkpoint_path = stage / E01_STAGE_CHECKPOINT_NAME
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     extract_dir = resolve_e01_extract_dir(stage, checkpoint)
+    source_signature = e01_source_signature(source_path)
+    earlier_request = checkpoint.get("requested_start_sector")
+    earlier_selection = dict(checkpoint.get("partition_selection") or {}).get("selected_start_sector")
+    set_aside = claim_extraction_folder(
+        stage, extract_dir, checkpoint, source_signature,
+        other_partition=partition_start_sector not in (earlier_request, earlier_selection),
+    )
+    if set_aside:
+        result = extract_e01_to_directory(
+            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
+            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress,
+        )
+        return replace(result, warnings=(*set_aside, *result.warnings))
     stage.mkdir(parents=True, exist_ok=True)
     mount_dir.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
-    source_signature = e01_source_signature(source_path)
     segment_set_profile = build_e01_segment_set_profile(source_path)
 
     missing = missing_e01_tools(tool_resolver)
