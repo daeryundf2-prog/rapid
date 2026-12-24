@@ -114,7 +114,6 @@ export function resetGridStore(): void {
     focusedRow: null,
     viewerFocusRequests: 0,
     density: "default",
-    toasts: [],
     selectionScope: null,
     commands: new Map(),
     visibleColumnIds: null,

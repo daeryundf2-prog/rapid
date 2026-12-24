@@ -17,12 +17,13 @@
  *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
  *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
  *   getRegisteredCommand(id) -> Command|undefined   (S1 getCommandsSnapshot().find)
- *   useToast()        -> { toasts, show(message, tone?) }  (S1 toast slot, if any)
+ *   toast.show(message, tone?)   (shell toast stack + announce())
  */
 
 import { create } from "zustand";
+import { announce } from "../../a11y";
 import { registerCommand as registerShellCommand } from "../../commands/registry";
-import { pushToast as pushGlobalToast, TOAST_MAX } from "../../components/toastStore";
+import { pushToast } from "../../components/toastStore";
 import type { CollectionQuery, CollectionRef, GridRow, ServerSort } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import type { RowRef } from "../../contracts/rowRef";
@@ -41,12 +42,6 @@ export interface RouteState {
   sort?: ServerSort;
   /** Promoted record-field columns (artifacts of one kind; URL `cols=details.<key>,…`). */
   cols?: string[];
-}
-
-export interface Toast {
-  id: number;
-  message: string;
-  tone: "error" | "info";
 }
 
 /**
@@ -70,7 +65,6 @@ interface LocalState {
   focusedRow: GridRow | null;
   viewerFocusRequests: number;
   density: Density;
-  toasts: Toast[];
   /** `run|collection` the current selection belongs to (a different grid clears it). */
   selectionScope: string | null;
   /** Clear the selection when `scope` differs from the selection's scope (review B2-1). */
@@ -88,10 +82,7 @@ interface LocalState {
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
   requestViewerFocus: () => void;
   setDensity: (density: Density) => void;
-  pushToast: (message: string, tone: Toast["tone"]) => void;
 }
-
-let toastSeq = 0;
 
 export const useGridLocalStore = create<LocalState>((set) => ({
   route: { runId: null, collection: { id: "artifacts" }, q: "", rowRef: null },
@@ -101,7 +92,6 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   focusedRow: null,
   viewerFocusRequests: 0,
   density: "default",
-  toasts: [],
   selectionScope: null,
   enterSelectionScope: (scope) =>
     set((s) =>
@@ -134,12 +124,6 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   publishFocusedRow: (row, target) => set({ focusedRow: row, target, focusedRowKey: row?.rowKey ?? null }),
   requestViewerFocus: () => set((s) => ({ viewerFocusRequests: s.viewerFocusRequests + 1 })),
   setDensity: (density) => set({ density }),
-  // Grid feedback shows in the shell's one toast stack (U-V7); the local list keeps the last few
-  // for the grid's own announce() and tests.
-  pushToast: (message, tone) => {
-    pushGlobalToast(message, tone);
-    set((s) => ({ toasts: [...s.toasts, { id: ++toastSeq, message, tone }].slice(-TOAST_MAX) }));
-  },
 }));
 
 /** Stable setters (usable in effect deps). */
@@ -195,14 +179,13 @@ export function useDensity() {
   return { density, setDensity };
 }
 
-export function useToast() {
-  const toasts = useGridLocalStore((s) => s.toasts);
-  const pushToast = useGridLocalStore((s) => s.pushToast);
-  return {
-    toasts,
-    show: (message: string, tone: Toast["tone"] = "error") => pushToast(message, tone),
-  };
-}
+/** Grid feedback: shown in the shell's one toast stack (U-V7) and spoken once. */
+export const toast = {
+  show(message: string, tone: "error" | "info" = "error"): void {
+    pushToast(message, tone);
+    announce(message, { politeness: tone === "error" ? "assertive" : "polite" });
+  },
+};
 
 /**
  * Register a command locally (RowMenu/BatchBar lookups, tests) AND in the S1

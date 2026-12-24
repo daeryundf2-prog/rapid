@@ -22,7 +22,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { mergedKindNode } from "../tree/model";
-import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
+import { toast, useDensity, useGridLocalStore, useRoute, useSelection, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
 import { ColumnNote, columnNoteScope } from "./ColumnNote";
@@ -212,7 +212,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const { density, setDensity } = useDensity();
   const selection = useSelection();
   const viewer = useViewerTarget();
-  const toast = useToast();
 
   const [preset, setPreset] = useState<GridPreset>(() => readPreset(props.initialPreset ?? "analysis"));
   const [visibility, setVisibility] = useState<VisibilityState>(() => visibilityFor(baseColumns, preset));
@@ -661,12 +660,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
   // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
   const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
-
-  const lastToast = toast.toasts.at(-1);
-  useEffect(() => {
-    if (lastToast)
-      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
-  }, [lastToast]);
 
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {

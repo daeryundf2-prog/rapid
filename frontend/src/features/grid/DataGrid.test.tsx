@@ -705,7 +705,7 @@ describe("DataGrid batch commands", () => {
         useToastStore.getState().toasts.some((t) => /제외 처리에 실패했습니다\. case locked/.test(t.text)),
       ).toBe(true),
     );
-    expect(useGridLocalStore.getState().toasts.some((t) => t.tone === "error")).toBe(true);
+    expect(useToastStore.getState().toasts.some((t) => t.tone === "error")).toBe(true);
   });
 
   it("추출 is disabled (aria-disabled + reason) when the rows have no source path and clicking explains why", async () => {
@@ -721,7 +721,24 @@ describe("DataGrid batch commands", () => {
     expect(extract.getAttribute("aria-disabled")).toBe("true");
     expect(extract.getAttribute("title")).toBe("원본 경로가 없는 행입니다.");
     fireEvent.click(extract);
-    expect(useGridLocalStore.getState().toasts.at(-1)?.message).toBe("원본 경로가 없는 행입니다.");
+    expect(useToastStore.getState().toasts.at(-1)?.text).toBe("원본 경로가 없는 행입니다.");
+  });
+
+  it("speaks a notice when it appears and not again when a list opens later", async () => {
+    installFetch({ "/docs": () => jsonResponse({ results: [{ kind: "pdf" }, { kind: "pdf" }], total: 2 }) });
+    useGridLocalStore.getState().setRoute({ collection: { id: "docs" } });
+    announceMock.mockClear();
+    const spoken = () => announceMock.mock.calls.filter(([text]) => text === "원본 경로가 없는 행입니다.");
+    const first = renderWithClient(<DataGrid />);
+    await waitFor(() => expect(rows().length).toBe(2));
+    fireEvent.keyDown(rowAt(0), { key: " " });
+    fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "추출" }));
+    await waitFor(() => expect(spoken()).toEqual([["원본 경로가 없는 행입니다.", { politeness: "polite" }]]));
+    first.unmount();
+    renderWithClient(<DataGrid />);
+    await waitFor(() => expect(rows().length).toBe(2));
+    expect(spoken()).toHaveLength(1);
   });
 
   it("추출 shows the manifest summary with a ZIP download button", async () => {

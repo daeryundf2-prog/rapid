@@ -224,7 +224,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
 
 export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost }): Command[] {
   const host = () => hostRef.current;
-  // The grid toast is also its spoken sentence (DataGrid announces the last toast).
+  // The grid toast is also its spoken sentence (toast.show).
   const report = (text: string, tone: "info" | "error" = "info") => host().toast(text, tone);
   return [
     {
