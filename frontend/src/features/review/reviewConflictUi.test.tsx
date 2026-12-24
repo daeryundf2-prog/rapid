@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import { makeRef, makeRow } from "../grid/columns/common";
@@ -118,6 +118,38 @@ describe("메모·이력 panel (P1-1)", () => {
     expect(items[0]?.textContent).not.toContain("원래 판정");
     expect(items[1]?.textContent).not.toContain("취소");
     expect(items[2]?.textContent).not.toContain("복원");
+  });
+
+  it("fills the note box with the history's note when the row carries none and nothing was typed", async () => {
+    cleanup();
+    const bare = makeRow(
+      makeRef("files", "/candidates/2"),
+      { title: "ledger.txt", sourcePath: "C:/x/ledger.txt" },
+      { pointer: "/candidates/2" },
+    );
+    installFetch({
+      "/review-history": () =>
+        jsonResponse({
+          entries: [
+            {
+              version: 1,
+              changed_at: "2026-11-28T02:00:00+00:00",
+              author: "lee",
+              changed_fields: ["note"],
+              note_before: "",
+              note_after: "이력의 메모",
+              tags_before: [],
+              tags_after: [],
+              kind: "",
+              undone_version: null,
+              restored_version: null,
+            },
+          ],
+        }),
+    });
+    renderWithClient(<NotePanel target={{ runId: RUN, row: bare }} onClose={() => {}} />);
+    await screen.findByTestId("note-current-meta");
+    expect((screen.getByLabelText("메모") as HTMLTextAreaElement).value).toBe("이력의 메모");
   });
 });
 

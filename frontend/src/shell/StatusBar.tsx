@@ -218,7 +218,7 @@ export function StatusBar() {
   return (
     <footer className="statusbar" data-testid="statusbar">
       {currentRun ? (
-        <RunProgress run={currentRun} />
+        <RunProgress key={currentRun.run_id} run={currentRun} />
       ) : (
         <span data-testid="status-run-count">케이스 {runs.length}건</span>
       )}

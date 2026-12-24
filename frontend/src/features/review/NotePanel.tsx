@@ -121,7 +121,8 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const entryCount = history.data?.entry_count ?? entries.length;
   const lastNote = entries.find((entry) => entry.changed_fields.includes("note"));
   const current = typeof row.fields.note === "string" ? row.fields.note : (lastNote?.note_after ?? "");
-  const [text, setText] = useState(current);
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? current;
   // The mark version this panel shows, pinned when it opened (P1-1): a background review-map reload
   // must not make another examiner's newer note the one this save expects.
   const [pin] = useState(() => pinExpected(runId, [row]));
@@ -207,7 +208,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
           </div>
           <div className="case-field">
             <label htmlFor={noteId}>메모</label>
-            <textarea id={noteId} rows={3} value={text} onChange={(event) => setText(event.target.value)} />
+            <textarea id={noteId} rows={3} value={text} onChange={(event) => setDraft(event.target.value)} />
           </div>
           {error ? <ErrorText key={error}>메모 저장 실패: {error}</ErrorText> : null}
           <div className="case-actions">
