@@ -5,7 +5,9 @@ import { evidenceTime, exactEvidenceTime, formatGridTime, parseInstant } from ".
 import { rowMatchesConditions } from "../filters/rowConditions";
 import type { CatalogColumn } from "../flags/catalog";
 import { EntryValue } from "../viewer/views/meta/EntryValue";
+import { COLLECTIONS } from "./columns";
 import { artifactsCollection } from "./columns/artifacts";
+import { rowTimeZone } from "./columns/common";
 import { catalogColumn } from "./columns/families";
 import { timelineCollection } from "./columns/timeline";
 import { USER_ACTIVITY_COLUMNS } from "./columns/userActivityColumns";
@@ -71,6 +73,21 @@ describe("a time whose zone the source never records", () => {
     };
     expect(column?.text(row as never, KST)).toBe("처음 설치 시각 2024-03-05 08:00:00 현지(미확정)");
   });
+});
+
+it("a search hit without a UTC instant shows the text the index kept", () => {
+  const hit = (ts_wall: string) =>
+    COLLECTIONS.search.mapRow(
+      { doc_id: 1, collection: "files", locator: "/candidates/1", path: "a.txt", ts: null, ts_local: null, ts_wall },
+      0,
+      { ref: { id: "search" } },
+    );
+  const shown = (ts_wall: string) => {
+    const row = hit(ts_wall);
+    return formatGridTime(row.timestamp, KST, rowTimeZone(row));
+  };
+  expect(shown("2025-05-28T14:00:00")).toBe("2025-05-28 14:00:00 현지(미확정)");
+  expect(shown("2025-05-28")).toBe("2025-05-28 (날짜만 기록됨)");
 });
 
 describe("a day without a time of day", () => {

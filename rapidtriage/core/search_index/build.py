@@ -85,6 +85,7 @@ from .schema import (
     open_writable,
     read_meta,
     write_meta,
+    zone_undetermined_count,
 )
 from .staleness import (
     drop_skipped_fields,
@@ -315,6 +316,7 @@ def build_search_index(
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
             "media_missing_hash_counts": media_missing_hash_counts(connection),
+            "zone_undetermined_count": zone_undetermined_count(connection),
             "row_count": writer.row_count,
             "by_domain": dict(sorted(writer.by_domain.items())),
             "text_bytes": writer.text_bytes,
@@ -511,6 +513,7 @@ def _build_incremental(
             "skipped": dict(skipped),
             "skipped_fields": skipped_fields,
             "truncated_by_domain": truncated_by_domain(connection),
+            "zone_undetermined_count": zone_undetermined_count(connection),
             "tokenizer": meta.get("tokenizer") or "",
         }
         build_summary["row_count"] = int(connection.execute("SELECT COUNT(*) FROM search_doc").fetchone()[0])

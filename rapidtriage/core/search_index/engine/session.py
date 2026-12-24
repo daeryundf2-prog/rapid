@@ -113,6 +113,12 @@ class SearchIndex:
         # WHY: Older index builds do not store digest coverage, so derive it from the indexed rows.
         return media_missing_hash_counts(self.connection)
 
+    @property
+    def zone_undetermined(self) -> int:
+        summary = self.meta.get("summary")
+        count = summary.get("zone_undetermined_count") if isinstance(summary, Mapping) else None
+        return count if isinstance(count, int) else 0
+
     def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
         counts = {}
         for algorithm in sorted(set(algorithms)):
@@ -154,6 +160,7 @@ class SearchIndex:
             options=options,
             review_provider=review_provider,
             hashset_resolver=hashset_resolver,
+            zone_undetermined=self.zone_undetermined,
         )
         ctx.warnings.extend(parsed.warnings)
         compiler = Compiler(ctx)

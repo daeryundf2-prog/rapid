@@ -38,6 +38,7 @@ from .row_values import (
     VALUE_MAX_CHARS,
     BuildContext,
     Doc,
+    DocTime,
     _usable_text,
     is_noise_key,
     ts_family,
@@ -57,7 +58,7 @@ SMALL_TYPE_LIST_MAX_ITEMS = 1000
 
 DOC_COLUMNS = (
     "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
-    "ext, size, ts, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
     "sig_mismatch, in_archive, pii_count, truncated"
 )
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
@@ -102,13 +103,14 @@ class IndexWriter:
         name = fold_path.rsplit("/", 1)[-1]
         ext = name.rsplit(".", 1)[-1] if "." in name and not name.startswith("!") else ""
         hashes = {alg: value for alg, value in doc.hashes}
-        times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
+        # WHY: a time that names no UTC instant sorts after the instants, by the digits the evidence holds.
+        times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
         fields = doc.fields
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
-        for position, (millis, label, labels) in enumerate(times):
+        for position, (millis, label, labels, wall) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
             extra = [item for item in labels if item != label]
@@ -130,6 +132,7 @@ class IndexWriter:
                     ext[:16],
                     doc.size,
                     millis,
+                    wall[:64],
                     label,
                     ts_family(label) if label else "",
                     ",".join(extra),

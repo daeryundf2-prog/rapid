@@ -57,8 +57,8 @@ def epoch_ms(moment: dt.datetime) -> int:
     return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
-def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) -> int | None:
-    """ISO 8601 text -> epoch milliseconds (UTC). Naive values use ``default_offset`` (UTC when None)."""
+def parse_ts_ms(value: object) -> int | None:
+    """ISO 8601 text -> epoch milliseconds (UTC). Naive values are read as UTC."""
     if value is None or isinstance(value, bool):
         return None
     text = str(value).strip()
@@ -72,7 +72,7 @@ def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) ->
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone(default_offset or dt.timedelta(0)))
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
     try:
         millis = epoch_ms(parsed)
     except (OverflowError, ValueError):

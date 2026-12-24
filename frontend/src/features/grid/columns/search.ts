@@ -119,9 +119,12 @@ function indexRow(raw: RawRow): GridRow {
     source: collection,
     keywords: matched.filter(Boolean).join(", "),
     preview: isRecord(raw.snippet) ? str(raw.snippet.text) : "",
+    ...(strOrNull(raw.ts_wall) ? { tsZone: "local-unknown" } : {}),
   };
   const title = strOrNull(raw.title) ?? (baseName(path) || locator);
-  const timestamp = strOrNull(raw.ts);
+  // WHY: the index keeps a timestamp that names no UTC instant (unknown zone, a day only) as the evidence writes it.
+  const wall = strOrNull(raw.ts_wall);
+  const timestamp = strOrNull(raw.ts) ?? wall;
   const provider = domainLabel(str(raw.domain) || collection);
   const recordIndex = /^\/artifacts\/(\d+)$/.exec(locator)?.[1];
   if (collection === "artifacts" && kind && recordIndex !== undefined) {

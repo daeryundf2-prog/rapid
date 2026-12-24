@@ -5,6 +5,7 @@ Expected values are worked out by hand from the format documents named in each t
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import unittest
@@ -15,9 +16,14 @@ from rapidtriage.artifacts.windows.system.setupapi_usb import (
     setupapi_usb_device_rows,
 )
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
+from rapidtriage.core.search_index.build import build_search_index, index_meta
+from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+from rapidtriage.core.search_index.query import QueryError
+from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.timeline import TIMELINE_FIELD_MAP
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.user_activity import classify_row
+from tests.search_index_fixture import build_fixture_run, write_kind
 
 REPO = Path(__file__).resolve().parents[1]
 WALL = "2024-03-05T08:00:00.000"
@@ -40,7 +46,7 @@ class SetupApiZoneTests(unittest.TestCase):
         self.assertEqual((row.details["timestamp"], row.details["timestamp_timezone"]), (WALL, "local-unknown"))
 
     def test_time_conditions_do_not_read_it_as_utc(self) -> None:
-        # 08:00 on an unknown clock is neither 08:00 KST nor 17:00 KST; the row has no label in outputs written earlier.
+        # WHY: 08:00 on an unknown clock is neither 08:00 nor 17:00 KST; a source record of an earlier output has no zone label.
         old = {"artifact_type": "usb-setupapi-device", "details": {"timestamp": WALL, "first_install_at": WALL}}
         self.assertTrue(row_reading(old, "artifacts")[1])
         window = parse_row_conditions(time_from="2024-03-05T16:55:00+09:00", time_to="2024-03-05T17:05:00+09:00")
@@ -68,8 +74,59 @@ class FieldZoneTests(unittest.TestCase):
             for field in fields
             if (field.timezone in LOCAL_TIMEZONE_LABELS or not field.timezone) and re.fullmatch(r"\w+", field.path)
         }
-        # ``timestamp`` and ``sent_at`` take the row's own label: other types of the same key are UTC.
+        # WHY: ``timestamp`` and ``sent_at`` take the row's own label, because other types keep UTC timestamps under these keys.
         self.assertEqual(declared - {"timestamp", "sent_at"}, listed)
+
+
+class SearchIndexZoneTests(unittest.TestCase):
+    """14:00 on a clock of unknown zone is not 14:00Z (23:00 KST), and RFC 3339 4.4 leaves its instant open."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory()
+        fixture = build_fixture_run(Path(cls.temp.name))
+        summary, run_dir = fixture["summary"], fixture["run_dir"]
+        rows = [{"artifact_type": "usb-setupapi-device", "path": "setupapi.dev.log", "details": {"product": "WALLSTICK"}}]
+        summary["outputs"]["artifacts_windows-system"] = str(write_kind(run_dir, "windows-system", rows))
+        timeline = Path(summary["outputs"]["timeline"])
+        payload = json.loads(timeline.read_text(encoding="utf-8"))
+        source = {"source_record": {"output": "artifacts_windows-system", "row_index": 0}}
+        payload["events"] += [
+            {"timestamp": "2025-05-28T14:00:00", "timezone": "local-unknown", "timestamp_kind": "first-install", "details": source},
+            {"timestamp": "2025-05-02T00:00:00", "timezone": "local-unknown", "timestamp_kind": "installed", "details": {**source, "time_precision": "date"}},
+        ]
+        timeline.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        files = Path(summary["outputs"]["files"])
+        listing = json.loads(files.read_text(encoding="utf-8"))
+        listing["candidates"].append({"path": "USBFAT.txt", "name": "USBFAT.txt", "size": 1, "fs_modified_at": "2025-05-28T14:00:00", "fs_accessed_at": "2025-05-28", "fs_timezone": "local-unknown"})
+        files.write_text(json.dumps(listing, ensure_ascii=False), encoding="utf-8")
+        build_search_index(run_dir, summary, run_id="r")
+        cls.index = run_dir / INDEX_FILE_NAME
+        cls.meta = index_meta(cls.index)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def query(self, q: str) -> dict[str, object]:
+        return run_query(self.index, self.meta, QueryRequest(q=q, collapse=False), budget=Budget(15))
+
+    def test_the_time_is_returned_as_the_evidence_writes_it(self) -> None:
+        found = {(row["ts"], row["ts_local"], row["ts_wall"]) for q in ("WALLSTICK", "USBFAT") for row in self.query(q)["rows"]}
+        self.assertEqual(found, {(None, None, "2025-05-28T14:00:00"), (None, None, "2025-05-02"), (None, None, "2025-05-28")})
+
+    def test_time_conditions_do_not_decide_it_and_say_so(self) -> None:
+        for condition in ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", "time:[2025-05-28T13:55 .. 2025-05-28T14:05]", "afterhours:true", "afterhours:false"):
+            with self.subTest(condition=condition):
+                result = self.query(f"WALLSTICK {condition}")
+                self.assertEqual(result["rows"], [])
+                warnings = result["query"]["parsed"]["warnings"]
+                self.assertTrue(any("시간대를 알 수 없는" in warning and "4건" in warning for warning in warnings), warnings)
+
+    def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
+        old = {**self.meta, "index_version": "search-index-v2"}
+        with self.assertRaisesRegex(QueryError, "다시 만드세요"):
+            run_query(self.index, old, QueryRequest(q="WALLSTICK"), budget=Budget(15))
 
 
 class DateOnlyTests(unittest.TestCase):
@@ -79,7 +136,7 @@ class DateOnlyTests(unittest.TestCase):
         (event,) = events("windows-installed-program", {"install_date": "20240501", "display_name": "x"})
         self.assertEqual((event["timestamp"], event["details"]["time_precision"]), ("2024-05-01T00:00:00", "date"))
         self.assertIn("날짜만 기록됨", event["summary"])
-        # 2024-05-01 is a Wednesday: a weekday, and no hour that could be outside office hours.
+        # WHY: 2024-05-01 is a Wednesday, and the evidence holds no hour that could be outside office hours.
         self.assertFalse(parse_row_conditions(offhours=True, tz="Asia/Seoul").matches(event, "timeline"))
         self.assertFalse(parse_row_conditions(hours="00-01").matches(event, "timeline"))
         self.assertTrue(parse_row_conditions(weekday=["wed"], tz="America/New_York").matches(event, "timeline"))
