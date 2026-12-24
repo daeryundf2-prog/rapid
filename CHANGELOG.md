@@ -845,6 +845,9 @@
 
 ### Fixed
 
+- The HTML viewer of `kakaotalk-macos-report` shows at most 5,000 messages and 20 cut tables, and now says so with the
+  totals and the file that holds the rest.
+
 - Security: `scripts/kakaotalk_zip_to_report.py` wrote chat text such as `=HYPERLINK(…)` as a live formula into its
   workbook. Its XLSX and CSV files, and the hash list of a KakaoTalk collection, now follow the rules of the other exports.
   The workbook also keeps every digit of long log IDs, and one control character in a message no longer stops the report:
