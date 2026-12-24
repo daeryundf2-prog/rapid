@@ -164,12 +164,12 @@ def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
         )
     if recycle:
         lines.append(
-            f"- 휴지통($I) 항목: {sum(recycle.values())}건 — 대응 $R 본문 있음 {recycle['present']}건,"
+            f"- 휴지통 항목: {sum(recycle.values())}건 — 대응 본문 있음 {recycle['present']}건,"
             f" 대응 본문 없음 {recycle['missing']}건"
-            + (f", $R이 비었음 {recycle['empty']}건" if recycle["empty"] else "")
-            + (f", $R 내용이 전부 0 {recycle['zero-filled']}건" if recycle["zero-filled"] else "")
-            + (f", $R 크기가 기록과 다름 {recycle['size-mismatch']}건" if recycle["size-mismatch"] else "")
-            + (f", $R 저장 자리를 다른 파일이 씀 {recycle['reused']}건" if recycle["reused"] else "")
+            + (f", 본문이 비었음 {recycle['empty']}건" if recycle["empty"] else "")
+            + (f", 본문 내용이 전부 0 {recycle['zero-filled']}건" if recycle["zero-filled"] else "")
+            + (f", 본문 크기가 기록과 다름 {recycle['size-mismatch']}건" if recycle["size-mismatch"] else "")
+            + (f", 본문 저장 자리를 다른 파일이 씀 {recycle['reused']}건" if recycle["reused"] else "")
             + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
         )
     if len(lines) == 2:

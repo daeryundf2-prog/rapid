@@ -11,7 +11,6 @@ from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
 from ....core.ntfs_volume import volume_folder
 from ....core.provider_progress import report_provider_progress
 from ..._walk import sorted_evidence_files
-from ..legacy_formats import RECYCLE_BIN, unread_legacy_notes
 from ..system_extras import collect_ntfs_volume_information
 from ..vss import collect_vss_shadow_copies
 from .ads import collect_ads_stream_artifacts, collect_recovered_ads_artifacts
@@ -24,6 +23,7 @@ from .mft_records import parse_mft_record_headers
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
 from .mft_timestamps import mft_file_key, set_back_mft_records
 from .recycle_bin import collect_recycle_bin_artifacts
+from .recycler_info2 import collect_recycler_index_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import file_hashes, read_prefix
 from .usn_records import scan_usn_journal
@@ -43,7 +43,7 @@ class WindowsFilesystemProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = unread_legacy_notes(root, RECYCLE_BIN)
+        self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
@@ -54,8 +54,9 @@ class WindowsFilesystemProvider:
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
         yield from collect_ntfs_indx_artifacts(root)
-        report_provider_progress("휴지통($Recycle.Bin) 검사 중")
+        report_provider_progress("휴지통 검사 중")
         yield from collect_recycle_bin_artifacts(root)
+        yield from collect_recycler_index_artifacts(root)
         report_provider_progress("대체 데이터 스트림(ADS) 검사 중")
         yield from collect_ads_stream_artifacts(root)
         yield from collect_recovered_ads_artifacts(root)

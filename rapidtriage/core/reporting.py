@@ -626,6 +626,8 @@ def artifact_reading_label(details: object) -> str:
     body = str(details.get("recycle_body_status") or "")
     if body:
         text = RECYCLE_BODY_LABELS.get(body, body)
+        if details.get("source_format") == "recycler-info2":
+            text = text.replace("$R", "휴지통").replace("$I", "INFO2")
         payload = str(details.get("paired_payload_path") or "")
         bits.append(f"{text}: {Path(payload).name}" if body == "present" and payload else text)
     return ", ".join(bits)

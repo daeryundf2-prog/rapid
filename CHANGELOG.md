@@ -4,6 +4,8 @@
 
 ### Added
 
+- Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
+  the item was restored or removed.
 - Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet
   Explorer 3 caches, Windows 95-Me registries and `.pwl`), and Chrome or Thunderbird folders at their Windows XP place.
   Outlook Express folders are listed with their mail folders and newsgroups, not reported as a missing mail client.

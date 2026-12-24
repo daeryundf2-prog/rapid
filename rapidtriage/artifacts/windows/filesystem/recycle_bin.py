@@ -113,10 +113,11 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
+def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0) -> str:
     """``present``, ``missing``, ``zero-filled``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
-    WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
+    WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content.
+    ``size_rounding``: how far the recorded size of an older index may be above the file size."""
     if payload is None:
         return "missing"
     if kind == "directory":
@@ -127,7 +128,7 @@ def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, obj
         return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
     if storage_reuse(payload):
         return "reused"
-    if size_known and size != index["deleted_file_size"]:
+    if size_known and not 0 <= index["deleted_file_size"] - size <= size_rounding:
         return "size-mismatch"
     with payload.open("rb") as handle:
         while chunk := handle.read(1 << 20):
