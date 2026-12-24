@@ -19,6 +19,7 @@ try:
     from ._rename_impl import (
         VENDOR_PROFILES,
         best_guess_time,
+        detect_overlay_start_time,
         get_file_times,
         get_duration_ffprobe,
     )
@@ -36,6 +37,8 @@ except Exception as exc:
             return (None, None)
     def get_duration_ffprobe(path):
         return 0.0
+    def detect_overlay_start_time(path, profile):
+        return None
 
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
@@ -45,8 +48,9 @@ def iter_videos(root: Path) -> Iterable[Path]:
         if root.suffix.lower() in VIDEO_EXTS:
             yield root
         return
-    for dirpath, _, files in os.walk(root):
-        for name in files:
+    for dirpath, dirnames, files in os.walk(root):
+        dirnames.sort()
+        for name in sorted(files):
             p = Path(dirpath) / name
             if p.suffix.lower() in VIDEO_EXTS:
                 yield p
@@ -90,10 +94,10 @@ def video_events(
     ) if profile else (None, "none")
     overlay = None
     if not args.no_ocr and profile:
-        # Derive overlay start by forcing OCR path only
-        ocr_decided, mth = best_guess_time(p, profile, use_metadata_first=False, prefer_start_from_filetime=False)
-        if mth == "ocr":
-            overlay = ocr_decided
+        try:
+            overlay = detect_overlay_start_time(p, profile)
+        except Exception as exc:
+            errors.append({"path": str(p), "stage": "overlay", "error": f"{type(exc).__name__}: {exc}"})
     # Hash
     hval = None
     if args.hash:
@@ -126,7 +130,7 @@ def video_events(
 
 def write_bodyfile(bf_path: Path, rows: List[Dict[str, object]], errors: List[Dict[str, str]]) -> None:
     """Sleuth Kit bodyfile (MACB) of the file-time rows; unknown fields are left as 0/-."""
-    with open(bf_path, "w", newline="") as bf:
+    with open(bf_path, "w", encoding="utf-8", newline="") as bf:
         for r in rows:
             if r["event"] not in ("file_mtime", "file_birth"):
                 continue
@@ -140,6 +144,12 @@ def write_bodyfile(bf_path: Path, rows: List[Dict[str, object]], errors: List[Di
                 ts = 0
             mtime, crtime = (ts, 0) if r["event"] == "file_mtime" else (0, ts)
             bf.write(f"{md5}|{r['path']}|0|---------|0|0|{r.get('size') or 0}|0|{mtime}|0|{crtime}\n")
+
+
+def local_instant(value: str) -> dt.datetime:
+    """Sort key: container times carry a zone (usually UTC), file and overlay times are local wall clock."""
+    moment = dt.datetime.fromisoformat(value)
+    return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
 
 
 def main(argv=None) -> int:
@@ -177,10 +187,10 @@ def main(argv=None) -> int:
         rows.extend(video_events(p, profile, args, errors))
 
     # Sort by time
-    rows.sort(key=lambda r: r.get("time", ""))
+    rows.sort(key=lambda r: local_instant(str(r["time"])))
 
     # Write CSV
-    with open(out_csv, "w", newline="") as fp:
+    with open(out_csv, "w", encoding="utf-8", newline="") as fp:
         wr = csv.DictWriter(fp, fieldnames=["time","event","source","path","size","hash_algo","hash"])
         wr.writeheader()
         wr.writerows(rows)
@@ -206,7 +216,7 @@ def main(argv=None) -> int:
         "helper_import_error": RENAME_HELPER_IMPORT_ERROR,
         "degraded": bool(RENAME_HELPER_IMPORT_ERROR or errors),
     }
-    with open(out_json, "w") as jf:
+    with open(out_json, "w", encoding="utf-8") as jf:
         json.dump({"summary": summary, "timeline": rows, "errors": errors}, jf, ensure_ascii=False, indent=2)
 
     print(f"Timeline CSV: {out_csv}")

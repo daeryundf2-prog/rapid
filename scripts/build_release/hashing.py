@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 WINDOWS_BUNDLE_NAME = "rapidtriage-<version>-windows-x64.zip"
+# WHY: sign-release.py writes its manifest over SHA256SUMS afterwards, so the two formats cannot hold each other's digest.
+NOT_IN_SHA256SUMS = frozenset({"SHA256SUMS", "release-signature-manifest.json"})
 
 
 def is_windows_bundle(name: object) -> bool:
@@ -19,7 +21,7 @@ def write_sha256s(output_dir: Path) -> None:
     checksum_path = output_dir / "SHA256SUMS"
     rows: list[str] = []
     for path in sorted(output_dir.iterdir()):
-        if not path.is_file() or path.name == checksum_path.name:
+        if not path.is_file() or path.name in NOT_IN_SHA256SUMS:
             continue
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         rows.append(f"{digest}  {path.name}")
@@ -33,7 +35,7 @@ def verify_sha256s(output_dir: Path) -> int:
         return 1
 
     failures: list[str] = []
-    checked = 0
+    listed: set[str] = set()
     for raw_line in checksum_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -43,18 +45,27 @@ def verify_sha256s(output_dir: Path) -> int:
         except ValueError:
             failures.append(f"Malformed checksum row: {raw_line}")
             continue
-        path = output_dir / name.strip()
+        name = name.strip()
+        listed.add(name)
+        path = output_dir / name
         if not path.is_file():
-            failures.append(f"Missing artifact: {name.strip()}")
+            failures.append(f"Missing artifact: {name}")
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        checked += 1
         if actual.lower() != expected.lower():
-            failures.append(f"Checksum mismatch: {name.strip()}")
+            failures.append(f"Checksum mismatch: {name}")
+    failures.extend(f"Artifact not listed in SHA256SUMS: {name}" for name in unlisted_artifacts(output_dir, listed))
+    if not listed:
+        failures.append("SHA256SUMS lists no artifacts")
 
     if failures:
         for failure in failures:
             print(failure, file=sys.stderr)
         return 1
-    print(f"Verified {checked} SHA256 checksums in {checksum_path}")
+    print(f"Verified {len(listed)} SHA256 checksums in {checksum_path}")
     return 0
+
+
+def unlisted_artifacts(output_dir: Path, listed: set[str]) -> list[str]:
+    """Files of a release directory that its ``SHA256SUMS`` does not name."""
+    return sorted({path.name for path in output_dir.iterdir() if path.is_file()} - listed - NOT_IN_SHA256SUMS)

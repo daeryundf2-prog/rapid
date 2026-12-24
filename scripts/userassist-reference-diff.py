@@ -113,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     common = set(rapid_rows) & set(trusted_rows)
 
     field_mismatches: list[dict[str, object]] = []
+    matched = 0
     for key in sorted(common):
         rapid_row = rapid_rows[key]
         trusted_row = trusted_rows[key]
@@ -121,11 +122,10 @@ def main(argv: list[str] | None = None) -> int:
             for field in ("ts", "run_counter", "focus_count", "focus_ms", "session_id")
             if rapid_row.get(field) != trusted_row.get(field)
         }
-        if diffs and len(field_mismatches) < 25:
+        if not diffs:
+            matched += 1
+        elif len(field_mismatches) < 25:
             field_mismatches.append({"name": key, "fields": diffs})
-    matched = len(common) - len(field_mismatches) - sum(
-        1 for m in field_mismatches if not m["fields"]
-    )
 
     report = {
         "schema_version": "userassist-reference-diff-v1",
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             f"precision={report['row_precision']} field_matched={matched}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             f"precision={report['path_precision']} sha1_common={len(common_sha1)}/{len(rapid['sha1s'])}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

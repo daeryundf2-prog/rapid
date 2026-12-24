@@ -98,7 +98,11 @@ checked_python() {
     shift 2
   fi
   if [ -n "$output_file" ]; then
-    "$VENV_PYTHON" "$@" | tee "$output_file"
+    # A pipe into tee would return tee's status and hide a failing step.
+    status=0
+    "$VENV_PYTHON" "$@" > "$output_file" || status=$?
+    cat "$output_file"
+    [ "$status" -eq 0 ] || exit "$status"
   else
     "$VENV_PYTHON" "$@"
   fi
@@ -106,6 +110,10 @@ checked_python() {
 
 cd "$REPO_ROOT"
 mkdir -p "$SMOKE_DIR"
+# A rerun that stops early must not leave the previous run's PASS behind.
+for name in smoke-summary.json smoke-summary.md web-index.html workbench-smoke-contract.json; do
+  rm -f "$SMOKE_DIR/$name"
+done
 
 if [ "$REINSTALL" -eq 1 ] && [ -d "$VENV_ROOT" ]; then
   step "Removing existing smoke-test virtual environment"

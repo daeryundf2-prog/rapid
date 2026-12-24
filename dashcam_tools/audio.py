@@ -53,8 +53,15 @@ def probe_media_streams(path: Path) -> dict[str, Any] | None:
 
 def audio_streams(path: Path) -> list[dict[str, Any]]:
     """Audio streams in the container, with forensic-relevant fields."""
+    return probe_audio_streams(path) or []
+
+
+def probe_audio_streams(path: Path) -> list[dict[str, Any]] | None:
+    """Like :func:`audio_streams`, but None when ffprobe is missing or could not read the file."""
     info = probe_media_streams(path)
-    streams = (info or {}).get("streams") or []
+    if info is None:
+        return None
+    streams = info.get("streams") or []
     rows: list[dict[str, Any]] = []
     for st in streams:
         if not isinstance(st, dict) or st.get("codec_type") != "audio":

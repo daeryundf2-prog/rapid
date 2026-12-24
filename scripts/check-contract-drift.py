@@ -47,9 +47,11 @@ def check_drift(contracts_dir: Path, pin_path: Path) -> dict:
             )
 
     unpinned = sorted(
-        child.name
-        for child in contracts_dir.iterdir()
-        if child.is_file() and child.name != PIN_FILENAME and child.name not in pinned
+        name
+        for child in contracts_dir.rglob("*")
+        if not child.is_dir() and "__pycache__" not in child.parts
+        and (name := child.relative_to(contracts_dir).as_posix()) != PIN_FILENAME
+        and name not in pinned
     )
 
     return {"missing": missing, "mismatched": mismatched, "unpinned": unpinned}

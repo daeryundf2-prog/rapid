@@ -155,10 +155,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    files = sorted(
+    found = sorted(
         (p for p in args.evtx_root.rglob("*.evtx") if p.is_file() and p.stat().st_size > 0),
         key=lambda p: -p.stat().st_size,
-    )[: args.max_files]
+    )
+    files = found[: args.max_files]
 
     per_file: list[dict[str, object]] = []
     totals = {
@@ -239,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "evtx_root": str(args.evtx_root),
         "evtx_root_sha256_dir_listing": listing_hash(files),
+        "files_found": len(found),
+        "files_beyond_max_files": len(found) - len(files),
         "totals": totals,
         "record_coverage": {
             "records_compared": compared,
@@ -287,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
             f"missing={t['missing_in_trusted']} extra={t['extra_in_trusted']}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if totals["errors"] or not totals["files"] else 0
 
 
 if __name__ == "__main__":

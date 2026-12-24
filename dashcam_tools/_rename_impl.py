@@ -47,7 +47,8 @@ DATE_PATTERNS = [
     re.compile(r"(?P<d>\d{1,2})[./-](?P<m>\d{1,2})[./-](?P<y>20\d{2})[ T_\-]*(?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2}))?\s*(?P<ampm>(?:AM|PM|am|pm)?)"),
     re.compile(r"(?P<y>20\d{2})[./-](?P<m>\d{1,2})[./-](?P<d>\d{1,2})[ _T-]+(?P<H>\d{1,2})[-:](?P<M>\d{2})[-:](?P<S>\d{2})\s*(?P<ampm>(?:AM|PM|am|pm)?)"),
     re.compile(r"(?P<y>20\d{2})(?P<m>\d{2})(?P<d>\d{2})[ _-]?(?P<H>\d{2})(?P<M>\d{2})(?P<S>\d{2})"),
-    re.compile(r"(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})[ _-]?(?P<H>\d{2})(?P<M>\d{2})(?P<S>\d{2})"),
+    # WHY: the digit guards keep a 14-digit timestamp or a 13-digit epoch from being read from its middle.
+    re.compile(r"(?<!\d)(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})[ _-]?(?P<H>\d{2})(?P<M>\d{2})(?P<S>\d{2})(?!\d)"),
     re.compile(r"(?P<y>20\d{2})\s*년\s*(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일\s*(?P<H>\d{1,2})\s*(?:시|:)\s*(?P<M>\d{2})\s*(?::|분)\s*(?P<S>\d{2})?"),
 ]
 
@@ -110,7 +111,11 @@ def ffprobe_creation_time(path: Path) -> Optional[dt.datetime]:
             iso = raw.replace("Z","+00:00").replace(" ","T")
             if re.match(r".*[+-]\d{4}$", iso):
                 iso = iso[:-5] + iso[-5:-2] + ":" + iso[-2:]
-            return dt.datetime.fromisoformat(iso)
+            parsed = dt.datetime.fromisoformat(iso)
+            # WHY: the MP4 format counts from 1904 and FFmpeg from 1970; a camera with an unset clock writes that origin.
+            if parsed.year < 2000:
+                continue
+            return parsed
         except Exception:
             continue
     return None
@@ -300,19 +305,23 @@ def parse_offset_spec(spec: str) -> dt.timedelta:
     if m:
         h = int(m.group(1)); mi = int(m.group(2)); s = int(m.group(3) or 0)
         return sign * dt.timedelta(hours=h, minutes=mi, seconds=s)
-    total = 0
-    for tok in re.finditer(r"(\d+)([hms])", spec):
-        val = int(tok.group(1)); unit = tok.group(2)
-        if unit == "h": total += val * 3600
-        elif unit == "m": total += val * 60
-        elif unit == "s": total += val
-    if total:
-        return sign * dt.timedelta(seconds=total)
     if spec.isdigit():
         return sign * dt.timedelta(seconds=int(spec))
+    if re.fullmatch(r"(?:\d+\s*[hms]\s*)+", spec):
+        seconds = {"h": 3600, "m": 60, "s": 1}
+        total = sum(int(tok.group(1)) * seconds[tok.group(2)] for tok in re.finditer(r"(\d+)\s*([hms])", spec))
+        return sign * dt.timedelta(seconds=total)
     raise ValueError(f"Invalid offset spec: {spec}")
 
 # ---------- Guess strategies ----------
+
+FILE_TIME_METHODS = {"birthtime", "mtime", "birth_minus_duration", "mtime_minus_duration"}
+
+
+def wall_clock(value: dt.datetime) -> dt.datetime:
+    """The date and time digits that go into a file name (container metadata carries a zone, the other sources do not)."""
+    return value.replace(tzinfo=None)
+
 
 def best_guess_time(path: Path, profile: OCRSettings, use_metadata_first: bool = True,
                      prefer_start_from_filetime: bool = False, allow_ocr: bool = True) -> Tuple[Optional[dt.datetime], str]:
@@ -365,24 +374,25 @@ def build_new_name(base_dt: dt.datetime, orig: Path, pattern: str = "{Y}{m}{d}_{
     return orig.with_name(stem + orig.suffix.lower())
 
 
-def unique_path(p: Path) -> Path:
-    if not p.exists():
-        return p
-    parent = p.parent
-    stem = p.stem
-    suffix = p.suffix
-    i = 1
-    while True:
-        cand = parent / f"{stem}-{i}{suffix}"
-        if not cand.exists():
-            return cand
+def unique_path(p: Path, current: Optional[Path] = None) -> Path:
+    """``p``, or ``p-<n>`` when another file has that name; the clip being renamed never counts as another file."""
+    def free(candidate: Path) -> bool:
+        return not candidate.exists() or (current is not None and current.exists() and candidate.samefile(current))
+
+    candidate = p
+    i = 0
+    while not free(candidate):
         i += 1
+        candidate = p.with_name(f"{p.stem}-{i}{p.suffix}")
+    return candidate
 
 # ---------- Iteration & cache ----------
 
 def iter_videos(root: Path) -> Iterable[Path]:
-    for dirpath, _, filenames in os.walk(root):
-        for name in filenames:
+    # WHY: of two clips with the same timestamp the second gets "-1"; disk order would make that differ per run.
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
             p = Path(dirpath) / name
             if p.suffix.lower() in VIDEO_EXTS:
                 yield p
@@ -449,7 +459,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--limit", type=int, default=0, help="Limit number of files processed (0=all)")
     ap.add_argument("--only-unnamed", action="store_true", help="Rename only when current filename has no date-time pattern")
     ap.add_argument("--prefer-start", action="store_true", help="When using file times, subtract duration to estimate clip start time")
-    ap.add_argument("--audit", default="", help="Optional CSV to append audit rows (src,new,method)")
+    ap.add_argument("--audit", default="", help="Optional CSV to append audit rows (src,new,method,time basis)")
     ap.add_argument("--offset", default="", help="Manual time offset like +9h, -5m30s, +01:00:00")
     ap.add_argument("--auto-offset", choices=["mtime", "birth"], default=None, help="Estimate constant offset by aligning to file times")
     ap.add_argument("--auto-offset-apply", default="ocr,filename", help="Comma list of methods to apply auto/anchor offset to")
@@ -501,7 +511,9 @@ def detect_times(
         # In strict OCR mode, attempt OCR for all candidates regardless of fast-pass results
         unresolved = list(to_process)
     else:
-        unresolved = [p for p, (dtv, _method) in results.items() if dtv is None and not args.no_ocr]
+        # WHY: every file has a birth or modification timestamp, usually of the copy, so it "resolves" every clip;
+        # the overlay is tried before that date is accepted.
+        unresolved = [p for p, (dtv, method) in results.items() if (dtv is None or method in FILE_TIME_METHODS) and not args.no_ocr]
     attempted = unresolved[:max(0, args.max_ocr_per_run)]
     for p in attempted:
         results[p] = guess(p, True)
@@ -523,7 +535,7 @@ def estimate_auto_offset(results: Dict[Path, TimeGuess], apply_methods: Set[str]
         dur = get_duration_ffprobe(sp)
         if args.prefer_start:
             ref = ref - dt.timedelta(seconds=dur or 0)
-        diffs.append((ref - dtv).total_seconds())
+        diffs.append((ref - wall_clock(dtv)).total_seconds())
     if len(diffs) < 3:
         print("[auto-offset] skipped (insufficient samples)")
         return dt.timedelta(0)
@@ -553,7 +565,7 @@ def resolve_anchor_offset(
     if true_dt is None:
         print("Invalid --anchor-time format", file=sys.stderr)
         return None
-    offset = true_dt - guessed
+    offset = true_dt - wall_clock(guessed)
     print(f"[anchor-offset] {offset} applied to {sorted(apply_methods)} (anchor method={mth})")
     return offset
 
@@ -578,13 +590,13 @@ def rename_videos(
         if dtv is None or (args.strict_ocr and method != "ocr"):
             print(f"[skip] {p.name} -> could not detect time (no budget/unsupported)")
             if audit_writer:
-                audit_writer.writerow([str(p), "", "none"])
+                audit_writer.writerow([str(p), "", "none", ""])
             continue
         out_dt = dtv + manual_offset
         if method in apply_methods:
             out_dt = out_dt + calibrate_offset + anchor_offset
         newp = build_new_name(out_dt, p, args.pattern)
-        newp = unique_path(newp)
+        newp = unique_path(newp, p)
         if args.dry_run:
             print(f"[plan:{method}] {p.name} -> {newp.name}")
             ok += 1
@@ -598,7 +610,8 @@ def rename_videos(
             upsert_record(conn, p, newp, method)
             conn.commit()
             if audit_writer:
-                audit_writer.writerow([str(p), str(newp), method])
+                basis = f"container-zone {dtv.tzname()}" if dtv.tzinfo else "local-wall-clock"
+                audit_writer.writerow([str(p), str(newp), method, basis])
             ok += 1
         except Exception as e:
             fail += 1
@@ -624,14 +637,15 @@ def main(argv: Sequence[str]) -> int:
         return 2
 
     state_path = Path(args.state) if args.state else (root / ".dashcam_rename_state.sqlite")
-    conn = open_state(state_path)
+    # WHY: a dry run on evidence must not leave a cache file beside the clips.
+    conn = open_state(state_path if state_path.exists() or not args.dry_run else Path(":memory:"))
 
     audit_fp = None
     audit_writer = None
     if args.audit:
         audit_path = Path(args.audit).expanduser()
         audit_path.parent.mkdir(parents=True, exist_ok=True)
-        audit_fp = open(audit_path, "a", newline="")
+        audit_fp = open(audit_path, "a", encoding="utf-8", newline="")
         audit_writer = csv.writer(audit_fp)
 
     manual_offset = dt.timedelta(0)

@@ -74,12 +74,16 @@ def parse_ils(path: Path) -> dict[int, dict[str, object]]:
 
 
 def parse_fls(path: Path) -> dict[int, dict[str, object]]:
-    # TSK Windows builds write filenames in the console codepage (cp949 on
-    # Korean Windows); decoding as UTF-8 turns Hangul names into '?' runs.
+    # WHY: filename encoding: TSK Windows builds write the console codepage (cp949 on Korean
+    # Windows) and POSIX builds in UTF-8; cp949 Hangul is not valid UTF-8.
     rows: dict[int, dict[str, object]] = {}
-    with path.open("r", encoding="cp949", errors="replace") as handle:
-        for line in handle:
-            line = line.rstrip("\n")
+    with path.open("rb") as handle:
+        for raw in handle:
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                line = raw.decode("cp949", errors="replace")
+            line = line.rstrip("\r\n")
             if ":" not in line:
                 continue
             meta, _, name = line.partition(":\t")
@@ -357,6 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "path_agreement": {
             "compared": path_both,
+            "fls_inodes_without_rapid_path": len(fls) - path_both,
             "matched": path_match,
             "match_rate": round(path_match / path_both, 6) if path_both else None,
             "mismatch_samples": path_mismatch_samples,
@@ -382,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"path match: {report['path_agreement']['match_rate']}  size match: {report['size_agreement']['match_rate']}")
         print(f"-> {args.output}")
-    return 0
+    return 0 if common else 1
 
 
 if __name__ == "__main__":

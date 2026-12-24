@@ -99,6 +99,11 @@ if (!(Test-Path $VenvPython)) {
     }
 }
 
+# A rerun that stops early must not leave the previous run's PASS behind.
+foreach ($name in @("smoke-summary.json", "smoke-summary.md", "web-index.html", "workbench-smoke-contract.json")) {
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $SmokeDir $name)
+}
+
 Invoke-CheckedPython "Installing RapidTriage web/test dependencies" @("-m", "pip", "install", "-U", "pip")
 Invoke-CheckedPython "Installing editable package" @("-m", "pip", "install", "-e", ".[web,test]")
 Invoke-CheckedPython "Checking CLI entrypoint" @("-m", "rapidtriage", "--help") (Join-Path $SmokeDir "rapidtriage-help.txt")

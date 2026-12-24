@@ -24,6 +24,16 @@ def run_pip_module(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def parse_pip_audit_rows(stdout: str) -> list[dict[str, object]] | None:
+    """Dependency rows of a pip-audit JSON report; ``None`` when the scan produced no report."""
+    try:
+        report = json.loads(stdout)
+    except ValueError:
+        return None
+    rows = report.get("dependencies") if isinstance(report, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record the installed packages and their known vulnerabilities")
     parser.add_argument("--output", default="dependency-monitoring.json", help="JSON output path")
@@ -32,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     output = Path(args.output).expanduser().resolve()
     pip_list = run_pip_module("pip", "list", "--format=json")
     pip_audit = run_pip_module("pip_audit", "--format=json")
+    audited = parse_pip_audit_rows(pip_audit.stdout)
     payload = {
         "command": "dependency-monitoring",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -43,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "vulnerability_scan": {
             "tool": "pip-audit",
-            "available": pip_audit.returncode != 1 or bool(pip_audit.stdout.strip()),
+            "available": audited is not None,
+            "vulnerability_count": None if audited is None else sum(len(row.get("vulns") or ()) for row in audited),
             "return_code": pip_audit.returncode,
             "raw_output": pip_audit.stdout[:20000],
             "error": pip_audit.stderr[:4000],

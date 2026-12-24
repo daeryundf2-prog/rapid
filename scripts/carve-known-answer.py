@@ -188,7 +188,11 @@ def measure(truth: list[dict[str, object]], entries: list[dict[str, object]]) ->
             continue
         offset_ok = True
         boundary_ok = True
-        if expected == "present" and str(entry.get("status")) in ("footer-validated", "length-field"):
+        claims_complete = status in ("footer-validated", "length-field")
+        if expected == "partial":
+            # WHY: a truncated plant has no end of its own; a "complete" row carries bytes of the data after it.
+            boundary_ok = not claims_complete
+        elif claims_complete:
             offset_ok = int(entry.get("end_offset") or -1) == int(item["offset"]) + int(item["size_bytes"])
             boundary_ok = str(entry.get("sha256") or "") == str(item["sha256"])
         correct = offset_ok and boundary_ok

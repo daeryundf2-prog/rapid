@@ -37,6 +37,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+from rapidtriage.core.artifact_profiles import (
+    read_artifact_output_head,
+    resolve_records_path,
+)
 from rapidtriage.core.audit import write_audit_record
 from rapidtriage.core.disk_image import DiskImageExtractionResult
 from rapidtriage.core.docs import write_result
@@ -161,12 +165,11 @@ def load_artifact_summaries(artifacts_dir: Path) -> dict[str, dict[str, object]]
 
 
 def artifact_streaming_payload(path: Path, kind: str) -> dict[str, object]:
-    """Timeline input payload whose ``artifacts`` member is a generator."""
-    return {
-        "command": "artifacts",
-        "kind": kind,
-        "artifacts": iter_array_items(path, "artifacts"),
-    }
+    """Timeline input payload without the row preview; the rows stream from its ``records_path``."""
+    payload = {"kind": kind, **read_artifact_output_head(path)}
+    if resolve_records_path(payload, path) is None:
+        payload["artifacts"] = list(iter_array_items(path, "artifacts"))
+    return payload
 
 
 def disk_image_result(

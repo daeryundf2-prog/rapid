@@ -129,6 +129,10 @@ def verify_manifest(args: argparse.Namespace) -> int:
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual.lower() != str(entry.get("sha256") or "").lower():
             failures.append(f"Checksum mismatch: {name}")
+    for name in sorted(set(artifact_digests(release_dir, manifest_path)) - set(files)):
+        failures.append(f"Artifact not listed in the manifest: {name}")
+    if not files:
+        failures.append("Signature manifest lists no artifacts")
 
     signature = manifest.get("signature") if isinstance(manifest.get("signature"), dict) else None
     signature_status = "unsigned"

@@ -47,6 +47,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hive", required=True)
     parser.add_argument("--fs-root", required=True)
+    parser.add_argument("--output", type=Path, help="also write the JSON report to this file")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
@@ -95,10 +96,10 @@ def main() -> int:
             f"existence_ratio={report['existence_ratio']}"
         )
         print(f"methods: {report['decode_methods']}")
-    out = Path(__file__).resolve().parents[2] / "trusted-ref" / "shellbags-known-answer.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"-> {out}")
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"-> {args.output}", file=sys.stderr)
     return 0
 
 

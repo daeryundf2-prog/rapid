@@ -95,11 +95,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    files = sorted(
+    found = sorted(
         p
         for p in args.pf_root.rglob("*.pf")
         if p.is_file() and p.stat().st_size > 0x100
-    )[: args.max_files]
+    )
+    files = found[: args.max_files]
 
     per_file: list[dict[str, object]] = []
     totals = {
@@ -212,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "pf_root": str(args.pf_root),
         "pf_root_sha256_dir_listing": listing_hash(files),
+        "files_found": len(found),
+        "files_beyond_max_files": len(found) - len(files),
         "totals": totals,
         "field_match_rate": round(totals["matched"] / compared, 6) if compared else None,
         "last_run_at_match": last_run_match,
@@ -231,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
             f"trusted_fail={totals['trusted_failures']}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if totals["errors"] or not totals["files"] else 0
 
 
 if __name__ == "__main__":

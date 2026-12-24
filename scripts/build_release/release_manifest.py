@@ -10,6 +10,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .hashing import NOT_IN_SHA256SUMS
+
 
 def write_release_manifest(output_dir: Path, repo: Path) -> None:
     artifacts = [
@@ -19,7 +21,7 @@ def write_release_manifest(output_dir: Path, repo: Path) -> None:
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
         for path in sorted(output_dir.iterdir())
-        if path.is_file() and path.name not in {"SHA256SUMS", "release-manifest.json"}
+        if path.is_file() and path.name not in {*NOT_IN_SHA256SUMS, "release-manifest.json"}
     ]
     manifest = {
         "name": "rapidtriage-release",

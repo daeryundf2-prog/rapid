@@ -193,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         nonzero = {key: value for key, value in field_diffs.items() if value}
         print("field diffs:", nonzero or "none")
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

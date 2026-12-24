@@ -21,6 +21,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scripts.build_release.hashing import unlisted_artifacts
 from scripts.build_release.windows import build_windows_portable_mode_manifest
 
 
@@ -225,7 +226,7 @@ def check_smoke_outputs(
     checks: list[dict[str, Any]] = []
     passing = 0
     passing_platforms: set[str] = set()
-    for index, smoke_dir in enumerate(smoke_dirs, start=1):
+    for index, smoke_dir in enumerate(dict.fromkeys(smoke_dirs), start=1):
         label = smoke_dir.name or f"smoke-{index}"
         json_path = smoke_dir / "smoke-summary.json"
         markdown_path = smoke_dir / "smoke-summary.md"
@@ -233,7 +234,7 @@ def check_smoke_outputs(
         checks.append(check_path(f"smoke-{label}-json", json_path))
         checks.append(check_path(f"smoke-{label}-markdown", markdown_path))
         payload = read_json(json_path)
-        passed = bool(payload.get("passed")) if isinstance(payload, dict) else False
+        passed = payload.get("passed") is True if isinstance(payload, dict) else False
         platform_label = infer_smoke_platform(smoke_dir, payload)
         if passed:
             passing += 1
@@ -271,7 +272,7 @@ def check_sha256s(release_dir: Path) -> dict[str, Any]:
         return make_check("release-sha256-verification", False, "SHA256SUMS missing", path=checksum_path)
 
     failures: list[str] = []
-    checked = 0
+    listed: set[str] = set()
     for raw_line in checksum_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -281,21 +282,28 @@ def check_sha256s(release_dir: Path) -> dict[str, Any]:
         except ValueError:
             failures.append(f"malformed row: {raw_line}")
             continue
-        artifact_path = release_dir / name.strip()
+        name = name.strip()
+        listed.add(name)
+        artifact_path = release_dir / name
         if not artifact_path.is_file():
-            failures.append(f"missing artifact: {name.strip()}")
+            failures.append(f"missing artifact: {name}")
             continue
         actual = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
-        checked += 1
         if actual.lower() != expected.lower():
-            failures.append(f"checksum mismatch: {name.strip()}")
+            failures.append(f"checksum mismatch: {name}")
+    failures.extend(f"artifact not listed in SHA256SUMS: {name}" for name in unlisted_artifacts(release_dir, listed))
 
     return make_check(
         "release-sha256-verification",
-        not failures and checked > 0,
-        f"checked={checked}" if not failures else "; ".join(failures),
+        not failures and bool(listed),
+        f"checked={len(listed)}" if not failures else "; ".join(failures),
         path=checksum_path,
     )
+
+
+def manifest_row_matches_file(release_dir: Path, item: dict[str, Any]) -> bool:
+    path = release_dir / str(item.get("name") or "")
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == item.get("sha256")
 
 
 def check_release_manifest(release_dir: Path) -> dict[str, Any]:
@@ -305,10 +313,15 @@ def check_release_manifest(release_dir: Path) -> dict[str, Any]:
     names = {str(item.get("name")) for item in artifacts if isinstance(item, dict)} if isinstance(artifacts, list) else set()
     required_names = {"dependency-inventory.txt"}
     missing = sorted(required_names - names)
+    stale = sorted(
+        str(item.get("name"))
+        for item in (artifacts if isinstance(artifacts, list) else [])
+        if isinstance(item, dict) and not manifest_row_matches_file(release_dir, item)
+    )
     return make_check(
         "release-manifest-artifacts",
-        isinstance(artifacts, list) and not missing,
-        f"artifacts={len(artifacts) if isinstance(artifacts, list) else 0}, missing={missing}",
+        isinstance(artifacts, list) and not missing and not stale,
+        f"artifacts={len(artifacts) if isinstance(artifacts, list) else 0}, missing={missing}, different_from_manifest={stale}",
         path=manifest_path,
     )
 

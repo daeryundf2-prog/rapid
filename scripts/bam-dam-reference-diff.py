@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
             f"ts_agreement={report['timestamp_agreement']}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
