@@ -3,14 +3,11 @@ import { shownRunStatus } from "../../api/runs";
 import { runDisplayName } from "../../app/collections";
 import { StatusBadge, statusLabel } from "../../components/Badge";
 import { RunIssues } from "../../components/RunFailure";
-import { chipToneOf, ToneChip } from "../../components/ToneChip";
 import { serializeRoute } from "../../router";
 import { formatElapsed } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
-import { ANALYSIS_NODES, isAllFailed, latestForNode, nodeStateLabel } from "../analysis/kinds";
-import { useAnalyses } from "../analysis/store";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "./useNow";
 
@@ -76,7 +73,6 @@ export function ProcessPanel() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses } = useAnalyses(runId);
   const now = useNow(runs.some(isRunActive));
   const [showAll, setShowAll] = useState(false);
   const names = runNameParts(runs, timezone);
@@ -86,38 +82,6 @@ export function ProcessPanel() {
   const hidden = runs.length - shown.length;
   return (
     <div className="stage-panel" data-testid="process-panel">
-      <h2 id="process-analyses-title">추가 분석</h2>
-      <ul aria-labelledby="process-analyses-title">
-        {runId
-          ? ANALYSIS_NODES.map((node) => {
-              const last = latestForNode(analyses, node);
-              const current = route.collection === "process" && route.kind === node.id;
-              const state = nodeStateLabel(last?.status ?? null);
-              const failed = last ? isAllFailed(last) : false;
-              return (
-                <li
-                  key={node.id}
-                  data-testid={`process-analysis-${node.id}`}
-                  data-state={failed ? "failed" : (last?.status ?? "none")}
-                >
-                  <a
-                    className="stage-link"
-                    href={serializeRoute({ runId, collection: "process", kind: node.id })}
-                    aria-current={current ? "page" : undefined}
-                    aria-label={`${node.label}, ${state}`}
-                  >
-                    <span className="stage-link-title">{node.label}</span>
-                    {last ? (
-                      <ToneChip tone={chipToneOf(failed ? "failed" : last.status)}>{state}</ToneChip>
-                    ) : (
-                      <span className="stage-link-state">{state}</span>
-                    )}
-                  </a>
-                </li>
-              );
-            })
-          : null}
-      </ul>
       <h2 id="process-runs-title">처리 작업</h2>
       <ul id="process-run-list" aria-labelledby="process-runs-title" data-testid="process-run-list">
         {shown.map((run) => {
@@ -132,7 +96,7 @@ export function ProcessPanel() {
           const label = [
             parts.detail ? `${parts.name} · ${parts.detail}` : parts.name,
             statusLabel(shownRunStatus(run)),
-            `소요 ${elapsed}`,
+            elapsed === "—" ? "" : `소요 ${elapsed}`,
             errors > 0 ? `오류 ${errors}` : "",
           ]
             .filter(Boolean)
@@ -157,7 +121,7 @@ export function ProcessPanel() {
                   ) : null}
                 </span>
                 <StatusBadge status={shownRunStatus(run)} />
-                <span className="badge muted">{elapsed}</span>
+                {elapsed === "—" ? null : <span className="badge muted">{elapsed}</span>}
                 {errors > 0 ? <span className="badge muted">오류 {errors}</span> : null}
               </a>
               {/* The open run's page lists its failure and, once it stopped, its problems. */}

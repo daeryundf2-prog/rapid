@@ -477,7 +477,7 @@ describe("처리 page with a plan", () => {
     });
     renderWithClient(<ProcessPage />);
     await screen.findByTestId("run-plan");
-    const lead = screen.getByTestId("process-run-status").closest("dl") as HTMLElement;
+    const lead = screen.getByTestId("process-run-status").closest("section") as HTMLElement;
     expect([...lead.querySelectorAll("dt")].some((dt) => dt.textContent === "소요")).toBe(shown);
   });
 

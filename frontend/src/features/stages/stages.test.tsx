@@ -188,7 +188,7 @@ describe("stage rail (Q-IA-1)", () => {
 });
 
 describe("처리 stage (Q-IA-3)", () => {
-  it("lists runs and 추가 분석 in the panel; cards run, show progress and link 결과 보기 → to 탐색", async () => {
+  it("lists runs in the panel; an analysis row shows progress, stops its job and links its result to 탐색", async () => {
     setRoute(`#/case/${RUN}/process/carve`);
     installFetch({
       "/summary": () => jsonResponse({ steps: [{ step: "files", status: "completed", record_count: 30 }] }),
@@ -212,12 +212,6 @@ describe("처리 stage (Q-IA-3)", () => {
     expect(within(runs).getAllByRole("link")).toHaveLength(2);
     expect(within(runs).getByRole("link", { current: "page" }).textContent).toContain("case1");
     expect(within(runs).getAllByRole("link")[1]?.textContent).toContain("오류 2");
-    const extra = within(panel).getByRole("list", { name: "추가 분석" });
-    expect(
-      within(extra)
-        .getAllByRole("link")
-        .map((a) => a.textContent?.split("미실행")[0]),
-    ).toHaveLength(7);
 
     const card = await screen.findByTestId("analysis-card-carve");
     await waitFor(() => expect(card.className).toContain("is-selected"));
@@ -225,7 +219,8 @@ describe("처리 stage (Q-IA-3)", () => {
     const results = within(card).getByTestId("analysis-results-link");
     expect(results.getAttribute("href")).toBe(`#/case/${RUN}/explore/analysis/carve?id=c1`);
     expect(results.textContent).toContain("7건");
-    expect(within(card).getByRole("button", { name: "카빙 실행…" })).toBeTruthy();
+    // A running row offers 분석 취소 in place of 실행….
+    expect(within(card).queryByRole("button", { name: "카빙 실행…" })).toBeNull();
     expect(within(card).getByRole("button", { name: "분석 취소" }).getAttribute("aria-disabled")).toBeNull();
     expect(within(card).getByRole("progressbar", { name: "카빙 진행률" })).toBeTruthy();
     expect(within(card).getByRole("table", { name: "실행 이력" })).toBeTruthy();
@@ -240,11 +235,11 @@ describe("처리 stage (Q-IA-3)", () => {
     );
     // Step ids read in Korean (files → 파일 목록).
     expect(screen.getByTestId("process-quiet-steps").textContent).toContain("파일 목록");
-    // Every analysis kind has its card.
+    // Every analysis has its row.
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 
-  it("the panel lists each analysis with its state; the page has the last run; the plan table reads counts and notes (S8)", async () => {
+  it("the analysis table has each state and its run button; the plan table reads counts and notes (S8)", async () => {
     setRoute(`#/case/${RUN}/process`);
     installFetch({
       "/summary": () =>
@@ -280,24 +275,11 @@ describe("처리 stage (Q-IA-3)", () => {
         }),
     });
     off.push(registerAnalysisCommands(new QueryClient()));
-    renderWithClient(
-      <>
-        <ProcessPanel />
-        <ProcessPage />
-      </>,
-    );
-    const panel = screen.getByTestId("process-panel");
-    const line = await within(panel).findByTestId("process-analysis-carve");
-    await waitFor(() => expect(within(line).getByRole("link").getAttribute("aria-label")).toBe("카빙, 완료"));
-    expect(
-      within(screen.getByTestId("analysis-card-carve")).getByTestId("analysis-last").textContent,
-    ).toContain("35건");
-    const idle = within(panel).getByTestId("process-analysis-ocr-batch");
-    expect(idle.textContent).toContain("미실행");
-    const order = within(panel)
-      .getAllByRole("heading")
-      .map((h) => h.textContent);
-    expect(order).toEqual(["추가 분석", "처리 작업"]);
+    renderWithClient(<ProcessPage />);
+    const state = within(screen.getByTestId("analysis-card-carve")).getByTestId("analysis-last");
+    await waitFor(() => expect(state.textContent).toMatch(/^완료결과 35건 보기/));
+    const idle = within(screen.getByTestId("analysis-card-ocr-batch")).getByTestId("analysis-last");
+    expect(idle.textContent).toBe("미실행");
     fireEvent.click(
       within(screen.getByTestId("analysis-card-carve")).getByRole("button", { name: "카빙 실행…" }),
     );

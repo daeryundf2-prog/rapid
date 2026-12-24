@@ -177,16 +177,10 @@
   display: none;
 }
 
-/* 처리 panel: the state of an analysis that never ran is plain text (a chip once it has run). */
-.stage-link > .status-chip,
-.stage-link-state {
+/* Run list: the state sits at the right end of the row. */
+.stage-link > .status-chip {
   flex: none;
   margin-left: auto;
-}
-
-.stage-link-state {
-  color: var(--text-muted);
-  font-weight: 400;
 }
 
 /* 특이사항 grade links: one line saying what the grade means. */
@@ -303,52 +297,88 @@ summary.process-plan-head {
   margin: 0;
 }
 
-.analysis-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-4) var(--space-5);
-}
-
-.analysis-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.analysis-card.is-selected {
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  background: var(--bg-selected);
-  /* The selected card shows its history table: give it the whole row. */
-  grid-column: 1 / -1;
-}
-
-/* Grid items default to min-width:auto and grew past the page; the history table then
-   lost 소요/건수 on the right. Keep the card in its track and scroll the table instead. */
-.analysis-card {
-  min-width: 0;
-}
-
-.analysis-result-links {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* The run's name, state and start on one line. */
+.process-run-head,
+.process-run-head > .stage-dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px var(--space-2);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 
-.analysis-card .analysis-history-wrap {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.analysis-card h3 {
+.process-run-head > h2 {
   margin: 0;
-  font-size: var(--fs-body);
+}
+
+/* 추가 분석: one line per step that can run; an opened row has its explanation and history below. */
+.analysis-list > tbody > tr > * {
+  vertical-align: baseline;
+}
+
+.analysis-list > tbody > tr > td:last-child:not(.analysis-detail) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* Names and phrases break between words; a wide page keeps them on one line. */
+.analysis-list > tbody > tr > :is(th, .process-plan-note) {
+  word-break: keep-all;
+}
+
+@media (min-width: 1200px) {
+  .analysis-list > tbody > tr > :is(th, .process-plan-note) {
+    white-space: nowrap;
+  }
+}
+
+/* Phones: the opened row still explains the analysis. */
+@media (max-width: 599.98px) {
+  .analysis-list > thead th:nth-child(2),
+  .analysis-list > tbody > tr > .process-plan-note {
+    display: none;
+  }
+}
+
+.analysis-list > tbody.is-selected {
+  background: var(--bg-selected);
+}
+
+.analysis-name {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.analysis-name > svg {
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+
+.analysis-result-link {
+  color: var(--accent);
+}
+
+.analysis-name:focus-visible,
+.analysis-result-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.analysis-state {
   display: flex;
-  align-items: center;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-3);
+}
+
+/* Limits and failure reasons read on their own line. */
+.analysis-state > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* max-width: a long history scrolls inside its cell instead of widening the table. */
+.analysis-list .analysis-detail {
+  max-width: 0;
 }
 
 /* 보고 page (design review F16): checklist → items in the report → exports → the run's files

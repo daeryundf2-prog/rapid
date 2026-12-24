@@ -113,7 +113,7 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
     .toBe("completed");
   test.info().annotations.push({ type: "progress-seen", description: String(sawProgress) });
   await expect(page.getByTestId("analysis-progress-chip")).toBeHidden();
-  await expect(card.getByTestId("analysis-last")).toContainText("마지막 실행: 완료", { timeout: 10_000 });
+  await expect(card.getByTestId("analysis-last")).toContainText(/완료.*마지막 실행/, { timeout: 10_000 });
   const jobs = (await listAnalyses(request)) ?? [];
   const rowCount = Number(jobs.find((j) => j.analysis_id === analysisId)?.row_count ?? 0);
   test.skip(rowCount === 0, "the sample case has no carving signatures to show");

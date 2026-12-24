@@ -1,8 +1,8 @@
 /**
  * Analysis results in the 탐색 stage (plan analysis-workbench-p1 §4, console-ia §3): header
- * (label, description, last state, a link to the 처리 card that runs it), run history
+ * (label, description, last state, a link to the 처리 row that runs it), run history
  * (select a job to load its rows) and the result rows in the one DataGrid
- * (`collection: analysis`). Running / cancelling lives on the 처리 stage cards.
+ * (`collection: analysis`). Running / cancelling lives on the 처리 stage.
  */
 
 import { useMemo } from "react";
@@ -215,7 +215,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="pane-empty" data-testid="analysis-empty">
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다."
-            : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석 카드에서 시작하세요."}
+            : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석에서 시작하세요."}
         </p>
       )}
     </section>

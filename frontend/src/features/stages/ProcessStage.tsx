@@ -17,8 +17,6 @@ import { progressText as runProgressText, staleText } from "../../shell/runProgr
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
-import { ANALYSIS_NODES } from "../analysis/kinds";
-import { useAnalyses } from "../analysis/store";
 import { LEVEL_LABEL } from "../case/CaseDialogs";
 import { useRunCaseLink } from "../case/caseLink";
 import { CardError, CardLoading } from "../dashboard/Card";
@@ -27,7 +25,7 @@ import { problemCount } from "../dashboard/overviewModel";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model/evidence";
 import { ErrorState } from "../views/ViewState";
-import { AnalysisCard } from "./AnalysisCard";
+import { AnalysisTable } from "./AnalysisTable";
 import { elapsedOf } from "./ProcessPanel";
 import { RunPlanTable } from "./RunPlanTable";
 import { StepList } from "./StepList";
@@ -107,7 +105,6 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses, unavailable } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
@@ -125,46 +122,50 @@ export function ProcessPage() {
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
       <section className="stage-section is-lead" aria-labelledby="process-run-title">
-        <h2 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h2>
-        {run ? (
-          <dl className="stage-dl">
-            <dt>상태</dt>
-            <dd data-testid="process-run-status">
+        <div className="process-run-head">
+          <h2 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h2>
+          {run ? (
+            <span data-testid="process-run-status">
               <StatusBadge status={shownRunStatus(run)} />
               {runStatus === "interrupted" ? <span className="process-run-note"> · 서버 재시작</span> : null}
               {staleText(run, now) ? (
                 <span className="process-run-note is-warn"> · {staleText(run, now)}</span>
               ) : null}
-            </dd>
-            <dt>모드</dt>
-            <dd>{RUN_MODE_LABEL[String(run.request?.mode ?? "")] ?? run.request?.mode ?? "—"}</dd>
-            <dt>시작</dt>
-            <dd>{run.created_at ? formatTimestamp(run.created_at, timezone) : "—"}</dd>
-            {elapsed === "—" ? null : (
-              <>
-                <dt>소요</dt>
-                <dd>{elapsed}</dd>
-              </>
-            )}
-            {progress ? (
-              <>
-                <dt>진행</dt>
-                <dd>{progress}</dd>
-              </>
-            ) : null}
-            {errors === undefined ? null : (
-              <>
-                <dt>오류</dt>
-                <dd>{formatCount(errors)}</dd>
-              </>
-            )}
-          </dl>
-        ) : null}
+            </span>
+          ) : null}
+          {run ? (
+            <dl className="stage-dl">
+              <dt>시작</dt>
+              <dd>{run.created_at ? formatTimestamp(run.created_at, timezone) : "—"}</dd>
+              {elapsed === "—" ? null : (
+                <>
+                  <dt>소요</dt>
+                  <dd>{elapsed}</dd>
+                </>
+              )}
+              {/* The 처리 계획 line below counts the steps. */}
+              {plan.data || !progress ? null : (
+                <>
+                  <dt>진행</dt>
+                  <dd>{progress}</dd>
+                </>
+              )}
+              {errors === undefined ? null : (
+                <>
+                  <dt>오류</dt>
+                  <dd>{formatCount(errors)}</dd>
+                </>
+              )}
+            </dl>
+          ) : null}
+        </div>
         {run ? <RunFailureNote run={run} /> : null}
         {run ? (
           <details className="stage-details" data-testid="process-run-more">
             <summary>자세히</summary>
             <dl className="stage-dl">
+              <dt>모드</dt>
+              <dd>{RUN_MODE_LABEL[String(run.request?.mode ?? "")] ?? run.request?.mode ?? "—"}</dd>
               <dt>처리 ID</dt>
               <dd className="mono" data-testid="process-run-id">
                 {run.run_id}
@@ -227,21 +228,7 @@ export function ProcessPage() {
         </p>
       ) : null}
       {plan.data || plan.isLoading ? null : <StepList runId={runId} />}
-      <section aria-labelledby="process-analyses-heading">
-        <h3 id="process-analyses-heading">추가 분석</h3>
-        {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
-        <div className="analysis-cards">
-          {ANALYSIS_NODES.map((node) => (
-            <AnalysisCard
-              key={node.id}
-              runId={runId}
-              node={node}
-              jobs={analyses.filter((job) => (node.kinds as string[]).includes(job.kind))}
-              selected={route.kind === node.id}
-            />
-          ))}
-        </div>
-      </section>
+      <AnalysisTable runId={runId} selectedId={route.kind} />
       <RunSettingsSection runId={runId} plan={plan.data} />
     </section>
   );

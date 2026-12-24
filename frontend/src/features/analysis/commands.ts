@@ -79,7 +79,7 @@ export function cancelTarget(runId: string | null) {
   return jobs[0];
 }
 
-/** Cancel one specific job (the 처리 card's own job; `analysis.cancel` uses `cancelTarget`). */
+/** Cancel one specific job (the 처리 row's own job; `analysis.cancel` uses `cancelTarget`). */
 export async function cancelAnalysisJob(
   queryClient: QueryClient,
   runId: string,
