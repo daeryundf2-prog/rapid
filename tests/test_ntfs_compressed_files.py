@@ -28,7 +28,13 @@ from rapidtriage.core.e01_extract_engine import (
 from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from rapidtriage.core.run.summary import earlier_extraction_warnings
-from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs, lznt1_compress
+from tests.ntfs_volume_gen import (
+    CLUSTER,
+    VolumeBuilder,
+    encode_runs,
+    lznt1_compress,
+    nonresident_attr,
+)
 
 UNIT = 16 * CLUSTER
 
@@ -168,6 +174,66 @@ class CompressedFileTests(unittest.TestCase):
                 self.assertEqual((row["status"], copy), ("size-mismatch", data[:4096]) if damaged else ("recovered", data))
                 self.assertEqual(any("앞부분만" in text for text in payload["warnings"]), damaged)
 
+    def damaged_runs(self, runs: list[tuple[int | None, int]], layout: str) -> dict:
+        """What every engine leaves of a file and an alternate stream with these runs, next to whole ones."""
+        builder = VolumeBuilder()
+        builder.alloc(40)
+        data = text(2 * UNIT)
+        builder.add_file(builder.root, "damaged.txt", data, layout="damaged", ads={"bad": data, "good": b"g" * 700})
+        builder.add_file(builder.root, "whole.txt", data, layout="compressed")
+        original = builder._stream_attrs
+        unit = {"compression_unit": 4, "flags": 1} if layout == "compressed" else {}
+        builder._stream_attrs = lambda entry, name, body, kind, instance: (
+            [nonresident_attr(0x80, runs, len(data), name=name, instance=instance, allocated=2 * UNIT, **unit)]
+            if name == "bad" or kind == "damaged" else original(entry, name, body, kind, instance)
+        )
+        self.image.write_bytes(builder.build_volume())
+        outcomes = []
+        for number, (result, tree) in enumerate(self.runs()):
+            self.assertEqual((tree / "whole.txt").read_bytes(), data)
+            streams = {row["stream_name"]: row for row in json.loads((tree.parent / "ads-map.json").read_text(encoding="utf-8"))["streams"]}
+            self.assertEqual(streams["good"]["status"], "recovered")
+            copy = tree / "damaged.txt"
+            outcomes.append(
+                {
+                    "file": copy.read_bytes() if copy.exists() else None,
+                    "stats": {key: value for key, value in result["stats"].items() if key != "free_bytes_at_start"},
+                    "undecoded": result["undecoded_compressed"], "stream": streams["bad"]["status"],
+                }
+            )
+            self.assertEqual(outcomes[0], outcomes[-1], number)
+        return outcomes[0]
+
+    def test_damaged_runs_cost_one_stream_and_never_read_the_rest_of_the_volume(self) -> None:
+        cases = {
+            "cluster before the volume": [(-5, 4), (None, 12), (20, 4), (None, 12)],
+            "negative length": [(20, 4), (29, -2), (None, 14), (22, 4), (None, 12)],
+            "negative length first": [(20, -2), (22, 6), (None, 28)],
+            "no length": [(20, 4), (21, 0), (None, 28)],
+        }
+        for layout in ("compressed", "plain"):
+            for name, runs in cases.items():
+                with self.subTest(name, layout=layout), patch.object(
+                    e01_native.EwfSectorReader, "readall", side_effect=AssertionError("unbounded read")
+                ) as unbounded:
+                    outcome = self.damaged_runs(runs, layout)
+                    unbounded.assert_not_called()
+                    self.assertIn(outcome["stream"], {"read-failed", "size-mismatch"} | ({"recovered"} if "length" in name else set()))
+                    if layout == "compressed" or name == "cluster before the volume":
+                        self.assertIsNone(outcome["file"])
+
+    def test_overwritten_data_is_no_chunk_without_the_whole_signature(self) -> None:
+        builder = VolumeBuilder()
+        data = text(UNIT)
+        builder.add_file(builder.root, "f.txt", data, layout="compressed")
+        volume = bytearray(builder.build_volume())
+        at = volume.index(lznt1_compress(data))
+        volume[at : at + 2] = b"\x67\x7e"
+        self.image.write_bytes(bytes(volume))
+        for result, tree in self.runs():
+            self.assertEqual((tree / "f.txt").read_bytes(), bytes(UNIT))
+            self.assertEqual([row["undecoded_bytes"] for row in result["undecoded_compressed"]], [UNIT])
+
     def test_random_damage_never_stops_the_extraction_or_moves_the_rest(self) -> None:
         rng = random.Random(5)
         builder = VolumeBuilder()
@@ -199,6 +265,11 @@ class EarlierResultTests(unittest.TestCase):
     def test_only_results_of_the_old_reader_are_marked(self) -> None:
         old, new = {"files": 3}, {"files": 3, "undecoded_compressed_files": 0}
         stages = lambda missing: {"stages": [{"id": "dependency-preflight", "evidence": {"missing_tools": missing}}]}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        fat_root = Path(temp.name) / "filesystem"
+        (fat_root.parent / "_system").mkdir()
+        (fat_root.parent / "_system" / "fat_entries.jsonl").touch()
         raw = {"type": "raw-image", "raw_split_workflow_manifest": stages(["mmls", "tsk_recover"])}
         for name, summary, marked in (
             ("old rust", self.e01("pyewf+rapid-extract(rust)", old), True),
@@ -208,6 +279,9 @@ class EarlierResultTests(unittest.TestCase):
             ("sleuth kit", self.e01("", None), False),
             ("old raw", {"source": raw}, True),
             ("new raw", {"source": {**raw, "native_extraction_stats": new}}, False),
+            ("old raw fat", {"source": {**raw, "analysis_root": str(fat_root)}}, False),
+            ("old raw fat, moved", {"source": {**raw, "extraction_notes": ["목록은 fat_entries.jsonl에 있습니다."]}}, False),
+            ("old raw ntfs", {"source": {**raw, "analysis_root": str(fat_root.parent / "other" / "filesystem"), "extraction_notes": []}}, True),
             ("raw by sleuth kit", {"source": {**raw, "raw_split_workflow_manifest": stages([])}}, False),
             ("folder", {"source": {"type": "directory"}}, False),
             ("no source", {}, False),
