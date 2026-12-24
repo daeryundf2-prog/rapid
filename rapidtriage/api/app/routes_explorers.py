@@ -78,6 +78,7 @@ from .registry_tree import (
     require_key,
 )
 from .registry_tree import index_info as registry_index_info
+from .unread_outputs import recorded_rows
 
 
 def _newest_completed(output_dir: object, kind: str) -> Mapping[str, object] | None:
@@ -191,6 +192,13 @@ def _described_hives(index: RegistryIndex) -> list[dict[str, object]]:
     return described
 
 
+def _no_registry_reason(store: RunJobStore, run_id: str) -> str:
+    """Why the run has no key tree: no such rows, or an output that cannot be read."""
+    unread: dict[str, str] = {}
+    next(recorded_rows(store, run_id, REGISTRY_KIND, unread), None)
+    return f"레지스트리 산출물을 읽지 못해 확인할 수 없습니다: {unread[REGISTRY_KIND]}" if unread else NO_REGISTRY_REASON
+
+
 def registry_level(
     store: RunJobStore, run_id: str, hive: str | None, key: str | None, limit: str | None, after: str | None
 ) -> dict[str, object]:
@@ -203,10 +211,10 @@ def registry_level(
         if key:
             raise HTTPException(status_code=422, detail="key를 쓰려면 hive(하이브 id)를 함께 지정하세요")
         if index is None:
-            return {"run_id": run_id, "hives": [], "reason": NO_REGISTRY_REASON, "index": None}
+            return {"run_id": run_id, "hives": [], "reason": _no_registry_reason(store, run_id), "index": None}
         return {"run_id": run_id, "hives": _described_hives(index), "index": registry_index_info(index)}
     if index is None:
-        raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
+        raise HTTPException(status_code=404, detail=_no_registry_reason(store, run_id))
     hive_info = require_hive(index, hive)
     node = require_key(index, hive_info, key)
     children, next_after, child_total = key_children(index, hive_info, node, limit=page_limit, after=cursor)
@@ -250,7 +258,7 @@ def registry_key_values(
     page_limit = parse_limit(limit, default=REGISTRY_VALUES_DEFAULT_LIMIT, maximum=REGISTRY_VALUES_MAX_LIMIT)
     index = load_registry_index(store, run_id)
     if index is None:
-        raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
+        raise HTTPException(status_code=404, detail=_no_registry_reason(store, run_id))
     hive_info = require_hive(index, hive)
     node = require_key(index, hive_info, key)
     summary = key_summary(index, hive_info, node)

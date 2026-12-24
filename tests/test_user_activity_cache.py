@@ -39,15 +39,13 @@ class ActivityRowsCacheTests(unittest.TestCase):
         ]
         with (
             mock.patch.object(routes, "get_job", return_value=SimpleNamespace(summary=summary)),
-            mock.patch.object(routes, "get_named_output", side_effect=lambda _store, _run, name: name),
-            mock.patch.object(routes, "get_output_path", return_value=""),
             mock.patch.object(
                 routes,
-                "iter_artifact_records",
-                side_effect=lambda name, **_: enumerate(rows if name == "artifacts_windows-execution" else []),
+                "recorded_rows",
+                side_effect=lambda _store, _run, kind, _unread: iter(rows if kind == "windows-execution" else []),
             ),
         ):
-            activity, _names = routes._scan_activity_rows(object(), "run-a")
+            activity, _names = routes._scan_activity_rows(object(), "run-a", {})
         self.assertEqual([row.user_raw for row in activity], ["alice", "bob", ""])
 
     def test_the_cache_keeps_a_bounded_number_of_runs(self) -> None:

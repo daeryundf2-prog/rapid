@@ -8,14 +8,16 @@ judged by its first and last bytes, not parsed.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException
 
+from ...core.artifact_profiles import payload_record_count
 from ...core.jobs import RunJobStore, read_output_json
 from .helpers import get_output_path
-from .jsonl_records import jsonl_records_path
+from .jsonl_records import iter_artifact_records, jsonl_records_path
 
 ROW_OUTPUTS = ("files", "docs", "timeline", "indicators")
 MISSING = "파일이 없습니다"
@@ -71,6 +73,49 @@ def unread_outputs(store: RunJobStore, run_id: str, outputs: Mapping[str, object
         if name.startswith("artifacts_") or name in ROW_OUTPUTS
     }
     return {name: reason for name, reason in problems.items() if reason is not None}
+
+
+def recorded_rows(store: RunJobStore, run_id: str, kind: str, unread: dict[str, str]) -> Iterator[dict[str, object]]:
+    """The expanded rows of one artifact kind, for a view that joins several kinds.
+
+    A kind the run did not record yields nothing. When recorded rows cannot be read, ``unread[kind]``
+    says why: what they held is unknown, not absent.
+    """
+    name = f"artifacts_{kind}"
+    count = 0
+    try:
+        payload = store.read_output(run_id, name)
+        if not isinstance(payload, Mapping):
+            raise ValueError(CUT_OFF)
+        for _index, row in iter_artifact_records(payload, payload_path=store.output_path(run_id, name)):
+            count += 1
+            yield row
+    except (HTTPException, OSError, ValueError, RecursionError):
+        unread[kind] = unread_output(store, run_id, name) or CUT_OFF
+        return
+    except (KeyError, RuntimeError):
+        return
+    recorded = payload_record_count(payload)
+    if count < recorded:
+        unread[kind] = f"기록된 {recorded:,}행 중 {recorded - count:,}행을 읽지 못했습니다"
+
+
+def unread_list(unread: Mapping[str, str]) -> list[dict[str, str]]:
+    """``unreadable_outputs`` of an answer: ``[{kind, reason}]``."""
+    return [{"kind": kind, "reason": reason} for kind, reason in sorted(unread.items())]
+
+
+def mark_unread_node(node: dict[str, Any], unread: Mapping[str, str]) -> dict[str, Any]:
+    """A tree node joined from several kinds, with the kinds that could not be read.
+
+    Without a row its ``count`` is left out: the console greys out a 0 as "no such evidence".
+    """
+    if unread:
+        node["unreadable_outputs"] = unread_list(unread)
+        node["reason"] = "확인 못 함: " + "; ".join(f"{kind} {reason}" for kind, reason in sorted(unread.items()))
+        if not node["count"]:
+            del node["count"]
+    return node
 
 
 def unread_output_step(name: str) -> str:
