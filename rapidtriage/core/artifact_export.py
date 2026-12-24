@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import math
 import os
 import re
@@ -44,6 +45,7 @@ __all__ = [
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
+    "flatten_artifact_row",
     "infer_header_pairs",
     "unique_sheet_title",
     "write_artifact_export_manifest",
@@ -157,7 +159,12 @@ def xlsx_cell_value(
     ``altered`` and ``cut`` count, by sheet title, the cells that lost control characters or the end of a long text."""
     if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
-    text = value if isinstance(value, str) else str(value)
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (Mapping, list, tuple)):
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    else:
+        text = str(value)
     # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string); each altered cell is counted so the cover discloses the changed evidence text.
     text, removed = ILLEGAL_CHARACTERS_RE.subn("", text)
     if removed:
@@ -353,6 +360,19 @@ FIELD_LABELS: Mapping[str, str] = {
     "type": "유형",
     "source": "출처",
 }
+
+
+def flatten_artifact_row(row: Mapping[str, object]) -> dict[str, object]:
+    """``row`` with its ``details`` mapping lifted into one column per key, so each recorded
+    field gets its own cell; a key naming a top-level field becomes ``details.<key>``."""
+    details = row.get("details")
+    if not isinstance(details, Mapping):
+        return dict(row)
+    flat = {key: value for key, value in row.items() if key != "details"}
+    for key, value in details.items():
+        name = str(key)
+        flat[f"details.{name}" if name in row else name] = value
+    return flat
 
 
 def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]]:

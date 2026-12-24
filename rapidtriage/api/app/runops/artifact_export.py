@@ -37,6 +37,16 @@ def _run_evidence_identity(
     return evidence_name, f"원본 SHA-256 기록 {computed}/{len(hashes)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
 
 
+def _time_basis_label(summary: Mapping[str, object]) -> str:
+    """표지 time basis: each row keeps the zone its own time column records, and the evidence
+    system's zone is named as the run recorded it (``disclosures.timezone``)."""
+    evidence = mapping(mapping(mapping(summary.get("disclosures")).get("timezone")).get("evidence_timezone"))
+    name = evidence.get("name") or evidence.get("label")
+    offset = evidence.get("utc_offset")
+    zone = f"{name} ({offset})" if name and offset else str(name or offset or UNKNOWN)
+    return f"행마다 다름(각 행의 시각 열에 적힌 시간대, 열 이름에 UTC가 있으면 UTC). 증거 시스템 시간대: {zone}"
+
+
 def build_run_artifact_export(
     store: RunJobStore,
     run_id: str,
@@ -56,6 +66,7 @@ def build_run_artifact_export(
         ArtifactTypeSource,
         build_artifact_export_workbook,
         build_cover_fields,
+        flatten_artifact_row,
         infer_header_pairs,
         write_artifact_export_manifest,
     )
@@ -100,7 +111,7 @@ def build_run_artifact_export(
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
-                fields.update(row)
+                fields.update(flatten_artifact_row(row))
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
         except MissingRecordsError as exc:
@@ -112,7 +123,7 @@ def build_run_artifact_export(
             continue
         type_id = str(head.get("kind") or kind)
         header_pairs = infer_header_pairs(dict.fromkeys(fields))
-        rows = iter_artifact_output_rows(path)
+        rows = map(flatten_artifact_row, iter_artifact_output_rows(path))
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 
@@ -126,7 +137,7 @@ def build_run_artifact_export(
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
-        time_zone_label=str(job.summary.get("time_zone") or "UTC"),
+        time_zone_label=_time_basis_label(job.summary),
         evidence_name=evidence_name,
         evidence_integrity_state=evidence_integrity_state,
     )

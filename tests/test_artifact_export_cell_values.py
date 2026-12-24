@@ -7,11 +7,16 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+from openpyxl import load_workbook
+
 from rapidtriage.core.artifact_export import (
     ArtifactTypeSource,
     build_artifact_export_workbook,
     build_cover_fields,
+    flatten_artifact_row,
+    infer_header_pairs,
 )
+from rapidtriage.core.models import ArtifactRecord
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -118,3 +123,42 @@ def test_cover_does_not_promise_a_utc_column_the_sheets_lack() -> None:
 
     assert cover["시간 기준"].startswith("UTC. ")
     assert "UTC 열" not in cover["시간 기준"]
+
+
+def test_record_details_get_one_column_each_with_json_for_nested_values(tmp_path: Path) -> None:
+    record = ArtifactRecord(
+        provider="windows-registry",
+        artifact_type="usb-device",
+        path="C:\\Windows\\System32\\config\\SYSTEM",
+        supported=True,
+        details={
+            "timestamp_utc": "2026-01-02T03:04:05Z",
+            "path": "HKLM\\SYSTEM\\USBSTOR",
+            "serial": "0123456789ABCDEF",
+            "volume": {"label": "증거", "letter": "E:\\"},
+            "flags": [True, None],
+            "last_removed": None,
+        },
+    ).to_dict()
+    rows = [flatten_artifact_row(record)]
+    header_pairs = infer_header_pairs(dict.fromkeys(rows[0]))
+    output = tmp_path / "export.xlsx"
+    build_artifact_export_workbook(
+        output, cover={}, type_sources=[ArtifactTypeSource("usb-device", iter(rows), 1, header_pairs)]
+    )
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        _, headers, values = workbook.worksheets[1].values
+    finally:
+        workbook.close()
+    cells = dict(zip(headers, values, strict=True))
+    assert headers[0] == "시각(UTC)"
+    assert "details" not in headers
+    assert cells["경로"] == "C:\\Windows\\System32\\config\\SYSTEM"
+    assert cells["details.path"] == "HKLM\\SYSTEM\\USBSTOR"
+    assert cells["serial"] == "0123456789ABCDEF"
+    assert cells["volume"] == '{"label": "증거", "letter": "E:\\\\"}'
+    assert cells["flags"] == "[true, null]"
+    assert cells["last_removed"] is None
+    assert cells["supported"] is True
