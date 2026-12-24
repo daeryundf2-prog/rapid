@@ -410,6 +410,8 @@ done
 
 The first PC run used commit `e0630d4d9` and the second `cd169aebf`. Questions 22, 30, 31 and 50 were answered later, from the SOFTWARE and SYSTEM hives and the log exported with `icat`. The Python engines ran in both. To keep disk space free on this Mac, the extracted copies were stored with APFS compression and hard-linked files as clones. Each compressed copy was read back and compared before it replaced the original.
 
+The table was checked again on commit `ec3bd008e`, and none of the 57 results changed. That was not a full run of the image. The normal command read it, but a wrapper let the extraction write only the files the questions need: the user profiles, `ProgramData`, the Recycle Bin, the registry hives, event logs, Prefetch, `Windows\inf`, scheduled tasks, NTFS metadata files and the deleted records. More than 70,000 other files, mostly programs, were left out for lack of disk space. The full run was on `cd169aebf`. Between the two commits the extraction code changed only in one comment and in a limit for damaged cluster runs, which has its own test. RM#2 and RM#3 were run in full.
+
 ### Question by question
 
 *Right* means that the default run has the answer, checked in UTC against the raw source. *Stated* means that the run has no answer and says so, or names the analysis that has it. *Missing* means that all or part of the answer is absent without a word. *Wrong* means that the run says something untrue. A question with parts gets its worst part. Questions 58 to 60 ask for a narrative and are not scored.
@@ -463,7 +465,7 @@ Each reference was read from streams exported with `icat`. The readers were pyth
 | Security and System events, by record ID, event ID and second | 2,833 | 2,833 | 2,833 |
 | Prefetch files named in the answers, by run count and last run | 17 | 17 | 17 |
 | Execution times in answer 11, all sources | 41 | 41 | 41 |
-| Visited pages in answer 15, by address and time | 74 | 74 | 74 |
+| Visited pages in answer 15, by address and time | 74 | 73 | 73 |
 | Search terms in answer 16 | 28 | 15 | 28 |
 | Shortcuts in the Office Recent folder | 7 | 0 | 7 |
 | Windows.edb property rows | 464 | 0 | 464 |
@@ -498,7 +500,7 @@ The `$UsnJrnl` check used the separate NTFS analysis on the same image. All 317,
 
 ### Differences that are not defects
 
-The answer sheet itself differs from the raw data in places. Answers 6 and 10 leave out daylight saving time, so their times are an hour earlier than the same events in answer 12. Answer 2 marks the second partition as active, but the partition table marks the first. Answer 11 gives one download 15:56:33 where Shimcache holds 15:56:53. Answer 12 has event 4637 for 4634. Answers 32 and 33 name event 113 where the log has 133. Answer 19 names the wrong folder for the OST, answer 38 a `thumbcache_64.db` where the disk has `thumbcache_96.db`, and answer 30 swaps the modification times of two files against its own log extract.
+The answer sheet itself differs from the raw data in places. Answers 6 and 10 leave out daylight saving time, so their times are an hour earlier than the same events in answer 12. Answer 2 marks the second partition as active, but the partition table marks the first. Answer 11 gives one download 15:56:33 where Shimcache holds 15:56:53. Answer 12 has event 4637 for 4634. Answer 15 gives one page the time of the redirect to it, 11:09:01, where the history has 11:09:21 and answer 44 has 11:09:22. That page is the one of 74 without a match. Answers 32 and 33 name event 113 where the log has 133. Answer 19 names the wrong folder for the OST, answer 38 a `thumbcache_64.db` where the disk has `thumbcache_96.db`, and answer 30 swaps the modification times of two files against its own log extract.
 
 ### Not covered
 
