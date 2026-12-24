@@ -16,9 +16,10 @@ from pathlib import Path
 from unittest import mock
 
 try:
+    from fastapi import HTTPException
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import create_app, routes_actions
+    from rapidtriage.api.app import actions, create_app, routes_actions
     from rapidtriage.core.case_db.run_locator import parse_ordinal
     from rapidtriage.core.jobs import RunJobStore
     from tests.test_rapidtriage_api import api_test_client
@@ -138,6 +139,28 @@ class ActionApiTests(unittest.TestCase):
                      {"selection": {"timeline": {}}, "mark": {"status": "relevant"}, "dryrun": True}):
             with self.subTest(body=body):
                 self.assertEqual(self.client.post(f"/api/runs/{self.run_id}/actions/mark", json=body).status_code, 422)
+
+    def test_a_time_without_a_known_zone_anchors_no_window(self) -> None:
+        events = [
+            {"event_type": "a", "timestamp": "2025-05-28T10:00:00+00:00", "timezone": "UTC"},
+            {"event_type": "b", "timestamp": "2025-05-28 10:00:30", "timezone": "local-unknown"},
+            {"event_type": "c", "timestamp": "2025-05-28T10:01:00", "timezone": "UTC"},
+        ]
+
+        def related(**fields: object) -> list[int]:
+            selection = actions.ActionSelection.model_validate({"related": {"relation": "time_window", "window_s": 300, **fields}})
+            return [index for index, _ in actions.resolve_selection(selection, lambda: events).events]
+
+        for fields in ({"anchor": {"collection": "timeline", "locator": "/events/1"}}, {"at": "2025-05-28 10:00:30"}):
+            with self.subTest(fields=fields), self.assertRaises(HTTPException) as refused:
+                related(**fields)
+            self.assertEqual(refused.exception.status_code, 422)
+            self.assertIn("시간대를 알 수 없어", refused.exception.detail)
+        self.assertEqual(related(anchor={"collection": "timeline", "locator": "/events/2"}), [0, 2])
+        self.assertEqual(related(at="2025-05-28T19:00:30+09:00"), [0, 2])
+        whole = actions.resolve_selection(actions.ActionSelection.model_validate({"timeline": {}}), lambda: events)
+        self.assertEqual(actions.profile(whole, sample=0)["time_range"],
+                         {"first": "2025-05-28T10:00:00+00:00", "last": "2025-05-28T10:01:00+00:00"})
 
     def test_row_numbers_are_ascii_decimal_and_bounded(self) -> None:
         self.assertEqual(parse_ordinal("007"), 7)

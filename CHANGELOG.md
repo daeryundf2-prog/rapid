@@ -847,6 +847,8 @@
 
 - `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
   (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
+- 관련 항목 표시 around a row whose time zone is unknown read its clock as UTC and marked rows of another hour.
+  It is refused now; send `at` with an offset.
 - `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
   It stops there now and records the reason.
 - `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.
