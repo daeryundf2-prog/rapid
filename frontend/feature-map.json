@@ -2819,18 +2819,6 @@
       "api": ["GET /api/runs/{runId}/timeline-histogram"],
       "context": "features/views/TimelineStrip.tsx#TimelineStrip"
     },
-    "TimezoneControl.combobox.표시 시간대": {
-      "label": "표시 시간대",
-      "kind": "action",
-      "selector": {
-        "role": "combobox",
-        "name": "표시 시간대"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/StatusBar.tsx#TimezoneControl"
-    },
     "ToastView.button.알림 닫기 (Esc)": {
       "label": "알림 닫기 (Esc)",
       "kind": "action",
@@ -10499,17 +10487,6 @@
       "api": [],
       "context": "shell/StatusBar.tsx#RunProgress"
     },
-    "status-run-count": {
-      "label": "status-run-count",
-      "kind": "panel",
-      "selector": {
-        "testId": "status-run-count"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/StatusBar.tsx#StatusBar"
-    },
     "status-stale": {
       "label": "status-stale",
       "kind": "panel",
@@ -10520,17 +10497,6 @@
       "shortcut": null,
       "api": [],
       "context": "shell/StatusBar.tsx#RunProgress"
-    },
-    "status-tz": {
-      "label": "status-tz",
-      "kind": "panel",
-      "selector": {
-        "testId": "status-tz"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/StatusBar.tsx#TimezoneControl"
     },
     "status-tz-menu": {
       "label": "status-tz-menu",
