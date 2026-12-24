@@ -628,14 +628,15 @@ kbd {
 }
 
 /* Narrow windows: the 48px row overflowed (search over the help button, Ctrl K clipped).
-   The palette stays on Ctrl K and in the help overlay; the brand keeps its mark. */
+   The palette stays on Ctrl K and in the help overlay; the brand keeps its mark
+   (and its word on the start screen, which has no search field). */
 @media (max-width: 720px) {
   .topbar {
     gap: var(--space-2);
   }
 
   .topbar-palette,
-  .brand-word {
+  .topbar:has(.global-search) .brand-word {
     display: none;
   }
 

@@ -1,8 +1,8 @@
 /**
- * First screen (visual-polish S10 / U-V6, F29): the brand, one primary start (케이스 만들기) with
+ * First screen (visual-polish S10 / U-V6, F29): one primary start (케이스 만들기) with
  * the other ways to start grouped beside it as quieter buttons, then the recent cases — each row
  * leads with the case number and name (never cut), the last activity under it and the evidence
- * path last. Without an API token the same panel asks for the token instead.
+ * path last. Without an API token the same panel shows the brand and asks for the token instead.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -232,19 +232,25 @@ export function Landing({
   return (
     <div className="landing" data-testid="landing">
       <section className="landing-panel" aria-labelledby="landing-title">
-        <div className="landing-head">
-          <BrandMark size={40} />
-          <div>
-            <h1 id="landing-title" className="landing-title">
-              Rapid
-            </h1>
-            <p className="landing-sub">디지털 증거 선별·분석 콘솔</p>
-          </div>
-        </div>
         {tokenRequired ? (
-          <TokenForm onSaved={() => onTokenSaved?.()} />
+          <>
+            <div className="landing-head">
+              <BrandMark size={40} />
+              <div>
+                <h1 id="landing-title" className="landing-title">
+                  Rapid
+                </h1>
+                <p className="landing-sub">디지털 증거 선별·분석 콘솔</p>
+              </div>
+            </div>
+            <TokenForm onSaved={() => onTokenSaved?.()} />
+          </>
         ) : (
           <>
+            {/* The top bar shows the brand; the page keeps its heading for screen readers. */}
+            <h1 id="landing-title" className="visually-hidden">
+              Rapid
+            </h1>
             {/* One primary start; the other ways to start are grouped, quieter (F29). */}
             <div className="landing-actions">
               <CommandButton
