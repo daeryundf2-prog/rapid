@@ -13,7 +13,7 @@ afterEach(() => {
 
 const tab = (name: string) => screen.getByRole("tab", { name });
 
-/** The 메타 tab of a row with a source offset, chosen by hand; the preview answers after `gate`. */
+/** WHY: a row's source offset must reach the hex view even when 메타 is chosen by hand; the preview answers after `gate`. */
 function openMeta(gate?: Promise<void>) {
   const calls = installFetch({
     "source-preview": async () => {
@@ -55,7 +55,7 @@ async function expectHexAtOffset({ calls, selected }: ReturnType<typeof openMeta
 
 it("opens hex at the byte offset of the evidence section, although 메타 was chosen by hand", async () => {
   const opened = openMeta();
-  // The 헥스 tab exists only once the preview has loaded.
+  // WHY: the 헥스 (byte) tab exists only once the preview has loaded.
   await screen.findByRole("tab", { name: "헥스" });
   const offset = await screen.findByRole("button", { name: "0x2025 (8,229)" });
   offset.focus();
