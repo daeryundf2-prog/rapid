@@ -282,6 +282,47 @@ def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state)
     assert reader.get("/api/runs").json()["runs"] == []
 
 
+def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path):
+    """A run that is let into a folder can be opened afterwards; one that could not is refused before it reads evidence."""
+    runs, raw, _, local, app, grants = fixture
+    store = app.state.case_workspace._store
+    intake = app.state.case_workspace.intake
+    folder = tmp_path / "shared-output"
+    damaged = tmp_path / "damaged.E01"
+    damaged.write_bytes(b"EVF\x09\x0d\x0a\xff\x00 cut off")
+    good = raw[OWN].parent
+
+    def evidence_of(case_id, path):
+        found = intake.find_evidence_by_path(case_id, str(path))
+        return found or intake.add_evidence(
+            case_id, evidence_number=f"n-{path.name}", display_name=path.name, source_type="folder", path=str(path), size_bytes=None,
+            hash_verify=False, hash_expected="", hash_status="not-requested", hash_message="", actor="fixture-admin")
+
+    def start(case_id, path, output=folder):
+        return local.post(f"/api/cases/{case_id}/runs", json={
+            "evidence_citation_id": evidence_of(case_id, path)["citation_id"], "mode": "fraud", "output_dir": str(output), "wait": True})
+
+    first = start(OWN, damaged)
+    assert first.status_code == 202 and first.json()["run"]["status"] == "failed", first.text
+    assert store.get(first.json()["run"]["run_id"]).error_type != "OutputFolderRefused"
+    count = len(store.list())
+    for refused in (start(OTHER, raw[OTHER].parent),
+                    local.post("/api/runs", json={"root": str(raw[OTHER].parent), "mode": "fraud", "output_dir": str(folder), "wait": True})):
+        assert refused.status_code == 409 and "다른 출력 폴더" in refused.json()["detail"], refused.text
+    assert len(store.list()) == count
+
+    second = start(OWN, good)
+    assert second.status_code == 202 and second.json()["run"]["status"] == "completed", second.text
+    run_id = second.json()["run"]["run_id"]
+    reader = client_for(app, "reader")
+    assert reader.get(f"/api/runs/{run_id}/summary").status_code == 200
+    assert run_id in {row["run_id"] for row in reader.get("/api/runs").json()["runs"]}
+    # WHY: a link that names other evidence than the run read does not vouch for what is in the folder.
+    with intake.connect() as connection:
+        connection.execute("UPDATE processing_snapshot SET snapshot_json = replace(snapshot_json, 'damaged.E01', 'forced.E01')")
+    assert reader.get(f"/api/runs/{run_id}/summary").status_code == 403
+
+
 def test_the_run_list_resolves_each_folder_once(fixture, monkeypatch, tmp_path):
     runs, raw, _, _, app, _ = fixture
     store = app.state.case_workspace._store

@@ -24,7 +24,7 @@ from ....core.jobs import (
     default_output_parent,
 )
 from ....core.run.profiles import RUN_PROFILES
-from ..case_access import request_case_access
+from ..case_access import refuse_folder_of_another_case, request_case_access
 from ..case_workspace import (
     SNAPSHOT_FILE_NAME,
     CaseWorkspace,
@@ -114,6 +114,7 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
                     status_code=409,
                     detail=f"같은 출력 폴더를 쓰는 처리 작업({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
                 )
+            refuse_folder_of_another_case(store, workspace, output_dir, processed_root, case_id)
         try:
             job = store.submit(run_request, owner=server_actor())
         except RunOutputDirBusy as exc:
