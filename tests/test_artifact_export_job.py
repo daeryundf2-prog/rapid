@@ -123,6 +123,40 @@ class ArtifactExportJobTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def _cover(self, source: dict[str, object]) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source}),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
+            workbook = load_workbook(result["output"])
+            try:
+                return {row[0]: row[1] for row in workbook["표지"].values if len(row) > 1}
+            finally:
+                workbook.close()
+
+    def test_cover_names_the_image_and_the_hash_the_run_recorded(self) -> None:
+        image = "D:\\ev\\BSH.E01"
+        integrity = {"path": image, "hash_status": "computed", "sha256": "ab" * 32}
+        cover = self._cover({"type": "e01", "source_path": image, "source_integrity": integrity})
+        self.assertEqual(cover["증거명"], "BSH.E01")
+        self.assertEqual(
+            cover["무결성 상태"], f"원본 SHA-256 기록 1/1개 파일(취득 해시와의 대조 여부는 기록 없음): BSH.E01 {'ab' * 32}"
+        )
+
+        parts = [{"path": "/ev/a.001", "hash_status": "computed", "sha256": "cd" * 32}, {"path": "/ev/a.002", "hash_status": "deferred-large-source"}]
+        cover = self._cover({"type": "raw-image", "source_path": "/ev/a.001", "source_integrity": parts})
+        self.assertEqual(cover["증거명"], "a.001")
+        self.assertIn("기록 1/2개 파일", cover["무결성 상태"])
+        self.assertIn("a.002 계산하지 않음", cover["무결성 상태"])
+
+    def test_cover_of_a_folder_claims_no_hash(self) -> None:
+        cover = self._cover({"type": "folder", "source_path": "/cases/out/stage/fs"})
+        self.assertEqual((cover["증거명"], cover["무결성 상태"]), ("fs", "미확인"))
+
     def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

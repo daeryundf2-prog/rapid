@@ -845,6 +845,9 @@
 
 ### Fixed
 
+- The cover of the artifact workbook names the examined image instead of its extraction folder, and states the SHA-256
+  the run recorded for it. It always said `미확인` before. It does not call the hash verified.
+
 - Security: a line break or markup in evidence text (a PowerShell script, a mail subject) added rows to the timeline
   report or an image link to it. Paths and summaries are encoded as in the run report, and so are collection notes that
   name an evidence path.

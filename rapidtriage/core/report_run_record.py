@@ -118,6 +118,27 @@ def tool_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[st
     ]
 
 
+def source_image_hashes(
+    run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None
+) -> list[tuple[object, object]]:
+    """``(path, SHA-256)`` of every source image file on record; a :data:`HASH_STATUS_TEXT` or ``None`` when not hashed."""
+    provenance = mapping(run_audit.get("provenance")) if run_audit else {}
+    hashed = [
+        (item.get("path"), item.get("sha256"))
+        for item in rows(provenance.get("input_files"))
+        if item.get("label") == "image-source" and item.get("sha256")
+    ]
+    known = {str(path).casefold() for path, _digest in hashed}
+    integrity = mapping(run_summary.get("source")).get("source_integrity")
+    for part in rows(integrity if isinstance(integrity, list) else [integrity]):
+        if str(part.get("path")).casefold() not in known:
+            hashed.append((part.get("path"), part.get("sha256") or HASH_STATUS_TEXT.get(str(part.get("hash_status")))))
+    recorded_image = mapping(mapping(provenance.get("options")).get("source_image"))
+    if recorded_image:
+        hashed.append((recorded_image.get("path"), recorded_image.get("sha256")))
+    return hashed
+
+
 def source_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> list[str]:
     source = mapping(run_summary.get("source"))
     provenance = mapping(run_audit.get("provenance")) if run_audit else {}
@@ -126,19 +147,7 @@ def source_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[
         f"- 분석 입력 종류: {SOURCE_KIND_LABELS.get(kind) or recorded(kind)}",
         f"- 분석 입력 경로: {recorded(source.get('source_path') or run_summary.get('root'))}",
     ]
-    hashed = [
-        (item.get("path"), item.get("sha256"))
-        for item in rows(provenance.get("input_files"))
-        if item.get("label") == "image-source" and item.get("sha256")
-    ]
-    known = {str(path).casefold() for path, _digest in hashed}
-    integrity = source.get("source_integrity")
-    for part in rows(integrity if isinstance(integrity, list) else [integrity]):
-        if str(part.get("path")).casefold() not in known:
-            hashed.append((part.get("path"), part.get("sha256") or HASH_STATUS_TEXT.get(str(part.get("hash_status")))))
-    recorded_image = mapping(mapping(provenance.get("options")).get("source_image"))
-    if recorded_image:
-        hashed.append((recorded_image.get("path"), recorded_image.get("sha256")))
+    hashed = source_image_hashes(run_summary, run_audit)
     for path, digest in hashed:
         lines.append(
             f"- 원본 이미지 SHA-256 ({recorded(path)}): {digest if digest in HASH_STATUS_TEXT.values() else recorded(digest)}"
