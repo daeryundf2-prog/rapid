@@ -323,8 +323,17 @@ class CloudSyncOtherClientTests(unittest.TestCase):
             head.format("42:17,026", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(DELETE, path=u'" + folder
             + r"\\\uacc4\ud68d.jpg', time=1427143336.964, ino=45L, parent_ino=84L, affects_gdoc=False) None",
             head.format("42:18,000", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed [ImmutableChange(Direction.UPLOAD, Action.RENAME, ino=45, name=u'x')]",
+            head.format("42:20,072", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed ["
+            + change.format("DELETE", r"\uacc4\ud68d.jpg") + "affects_gdoc=False, hash=1)]",
+            head.format("43:00,000", 1224, "MainThread     ", "common.contextmenu_action_controller:187") + r"Share Google document: C:\Users\kim\Google Drive\it, too.mp3",
+            head.format("43:05,000", 608, "Worker-2       ", "common.workers:199")
+            + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=it, too.mp3, rid=0Bz1, shared=True, hash=1)]",
+            head.format("44:00,000", 608, "Worker-2       ", "common.workers:199")
+            + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=it, too.mp3, rid=0Bz1, shared=False, hash=1)]",
             "FeatureSwitchSettings(",
             head.format("50:47,053", 1528, "MainThread     ", "common.sync_app:1630") + "Signing Out",
+            head.format("51:00,000", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(DELETE, path=u'" + folder
+            + r"\\left.txt', time=1427143336.964, ino=47L) None",
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -341,12 +350,24 @@ class CloudSyncOtherClientTests(unittest.TestCase):
                 ("upload", "2015-03-23T20:32:45.415000+00:00", local + "it, too.mp3"),
                 ("share", "2015-03-23T20:34:35.655000+00:00", "plan, final.jpg"),
                 ("delete", "2015-03-23T20:42:17.026000+00:00", local + "계획.jpg"),
+                ("share", "2015-03-23T20:43:00+00:00", local + "it, too.mp3"),
+                ("unshare", "2015-03-23T20:44:00+00:00", "it, too.mp3"),
+                ("delete", "2015-03-23T20:51:00+00:00", local + "left.txt"),
+            ],
+        )
+        self.assertEqual(
+            [(row.get("completed_at"), row["operation_label"], row.get("account")) for row in events[3:]],
+            [
+                ("2015-03-23T20:42:20.072000+00:00", "PC에서 삭제하고 드라이브에 반영", "kim@example.com"),
+                ("2015-03-23T20:43:05+00:00", "공유", "kim@example.com"),
+                (None, "공유 해제", "kim@example.com"),
+                (None, "PC에서 삭제(드라이브에 반영한 기록 없음)", None),
             ],
         )
         self.assertEqual((events[1]["size"], events[3]["modified_at"], events[2]["shared"]), (6844294, "2015-01-29T20:35:14.525606+00:00", True))
         [account] = [row.details for row in of(rows, "cloud-sync-account", "google-drive")]
         self.assertEqual(
-            (account["account"], account["signed_in_at"], account["signed_out_at"]),
+            (account["account"], account["account_first_loaded_at"], account["signed_out_at"]),
             ("kim@example.com", "2015-03-23T20:05:32.279000+00:00", "2015-03-23T20:50:47.053000+00:00"),
         )
         [inventory] = of(rows, "cloud-sync-inventory", "google-drive")
