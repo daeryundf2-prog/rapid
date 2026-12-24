@@ -18,6 +18,7 @@ import { useRunCaseLink } from "../case/caseLink";
 import { CardError, CardLoading } from "../dashboard/Card";
 import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCards";
 import { problemCount } from "../dashboard/overviewModel";
+import { getRunDetail } from "../dashboard/useDashboardData";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model/evidence";
 import { ErrorState } from "../views/ViewState";
@@ -108,6 +109,14 @@ export function ProcessPage() {
   const { analyses, unavailable } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
+  const detailNeeded = Boolean(
+    runId && currentRun && currentRun.progress == null && !isRunActive(currentRun),
+  );
+  const detail = useQuery({
+    queryKey: ["run-detail", runId],
+    queryFn: () => getRunDetail(runId as string),
+    enabled: detailNeeded,
+  });
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;
   const progress = run ? runProgressText(run) : "";
@@ -115,6 +124,8 @@ export function ProcessPage() {
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
+  const errorCount =
+    run?.progress?.error_count ?? (detailNeeded ? detail.data?.progress?.error_count : undefined);
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
       <section className="stage-section is-lead" aria-labelledby="process-run-title">
@@ -146,7 +157,7 @@ export function ProcessPage() {
               </>
             ) : null}
             <dt>오류</dt>
-            <dd>{run.progress?.error_count ?? 0}</dd>
+            <dd data-testid="process-run-errors">{errorCount == null ? "—" : formatCount(errorCount)}</dd>
           </dl>
         ) : null}
         {run ? (
