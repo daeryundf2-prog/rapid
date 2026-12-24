@@ -310,14 +310,3 @@
 .drawer-back {
   gap: var(--space-1);
 }
-
-/* The drawers slide / fade in; without motion they simply appear. */
-@media (prefers-reduced-motion: reduce) {
-  .viewer-drawer {
-    transition: none;
-  }
-
-  .tree-drawer {
-    animation: none;
-  }
-}

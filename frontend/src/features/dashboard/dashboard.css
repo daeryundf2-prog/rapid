@@ -290,12 +290,6 @@ button.dash-figure:disabled {
   outline-offset: var(--focus-offset);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.dash-figure {
-    transition: none;
-  }
-}
-
 /* --- detail cards: balanced columns, no empty cell under a short card (F6) ------------- */
 
 .dash-grid {

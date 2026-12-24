@@ -118,12 +118,6 @@
   color: var(--text-muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .grid-colnote-item {
-    transition: none;
-  }
-}
-
 /* Search 일치 문맥 (F11): the hit inside plain context text. Weight + the selection wash, so it
    reads without colour alone; text stays --text over --bg-selected (checked by check:contrast). */
 .search-hit {

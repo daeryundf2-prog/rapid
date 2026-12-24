@@ -221,9 +221,3 @@ fieldset.analysis-field {
     transform: rotate(360deg);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .status-analysis .spin {
-    animation: none;
-  }
-}
