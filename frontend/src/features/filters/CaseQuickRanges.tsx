@@ -34,6 +34,8 @@ function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason:
       ms: null,
       reason: "커서 행의 시각은 시간대가 정해지지 않은 현지 시각이라 범위를 만들 수 없습니다",
     };
+  if (reading?.zoneStatus === "date-only")
+    return { ms: null, reason: "커서 행에는 날짜만 있고 시각이 없어 범위를 만들 수 없습니다" };
   const ms = parseInstant(row.timestamp)?.getTime() ?? null;
   return ms === null ? { ms, reason: "커서 행에 시각이 없습니다" } : { ms, reason: "" };
 }

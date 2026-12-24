@@ -11,6 +11,9 @@ from pathlib import Path
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.generic.provider import GenericDocumentArtifactProvider
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
+from rapidtriage.artifacts.windows.remote_access import (
+    collect_third_party_remote_control_artifacts,
+)
 from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
 )
@@ -97,6 +100,24 @@ class DocumentClockTests(unittest.TestCase):
         self.assertFalse(parse_row_conditions(time_from="2024-05-01T09:00:00Z", time_to="2024-05-01T11:00:00Z").matches(row, "artifacts"))
         self.assertTrue(parse_row_conditions(hours="10-11", tz="Asia/Seoul").matches(row, "artifacts"))
         self.assertEqual(field_time_zone(row["artifact_type"], row["details"], "created_at"), None)
+
+
+class LogClockTests(unittest.TestCase):
+    def test_a_remote_control_log_line_is_a_clock_of_unknown_zone(self) -> None:
+        """TeamViewer writes ``YYYY/MM/DD`` in its log file, and no offset."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "TeamViewer" / "TeamViewer15_Logfile.log"
+            log.parent.mkdir()
+            log.write_text("2026/05/14 10:15:20.123  4242  4300 S0   TeamViewer session connected to 123456789\n", encoding="utf-8")
+            (record,) = collect_third_party_remote_control_artifacts(Path(folder))
+        (event,) = events(record.artifact_type, dict(record.details))
+        self.assertEqual((event["timestamp"], event["timezone"]), ("2026-05-14T10:15:20.123000", "local-unknown"))
+        self.assertEqual(field_time_zone(record.artifact_type, record.details, "timestamp"), "local-unknown")
+
+    def test_the_local_visit_time_of_internet_explorer_is_local(self) -> None:
+        # WHY: a daily history row holds both the UTC and the local time of one visit; the row's own time is the UTC one.
+        details = {"timestamp": "2024-05-01T01:00:00+00:00", "timestamp_timezone": "UTC", "last_visited_local_at": "2024-05-01T10:00:00"}
+        self.assertEqual(field_time_zone("browser-history", details, "last_visited_local_at"), "local-unknown")
 
 
 class CounterTests(unittest.TestCase):

@@ -31,7 +31,8 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     if isinstance(named, str) and named.strip():
         return named.strip()
     without_zone = details.get("timestamps_without_zone")
-    if isinstance(without_zone, list) and key in without_zone:
+    # WHY: a ``*_local_at`` field (the local visit time of an Internet Explorer history row) is a local clock by its name.
+    if (isinstance(without_zone, list) and key in without_zone) or key.endswith("_local_at"):
         return UNDECLARED_WALL_CLOCK_TIMEZONE
     if key.startswith("fs_"):
         zone = details.get("fs_timezone")

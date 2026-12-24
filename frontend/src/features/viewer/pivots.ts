@@ -11,7 +11,7 @@ import type { GridRow } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import type { Route } from "../../router";
 import { flatValue } from "../../utils/flatValue";
-import { shiftIso, wallClockOf } from "../../utils/time";
+import { dateOnlyOf, shiftIso, wallClockOf } from "../../utils/time";
 import { eventHeaderTime } from "./eventMeaning";
 import { fieldTimeZone, isRecord, layoutFields, recordLayout } from "./fieldSheets";
 
@@ -72,6 +72,8 @@ const REASONS: Record<PivotId, string> = {
 
 export const UNZONED_TIME_REASON =
   "이 레코드의 시각은 시간대가 확인되지 않은 현지 시각이라 타임라인 전후 구간을 정할 수 없습니다.";
+
+export const DAY_ONLY_REASON = "이 레코드에는 날짜만 있고 시각이 없어 타임라인 전후 구간을 정할 수 없습니다.";
 
 /** ±5 minutes, the window of "타임라인 ±5분". */
 export const TIMELINE_WINDOW_MS = 5 * 60_000;
@@ -301,6 +303,7 @@ export function recordPivots(
   const windowTime = timeValue ?? row.timestamp;
   // WHY: a wall clock whose zone the evidence does not establish has no UTC instant, and the timeline API's from/to never matches one.
   const unzoned = wallClockOf(windowTime, fieldTimeZone(fields, timeKey ?? "timestamp", windowTime)) !== null;
+  const dayOnly = dateOnlyOf(windowTime) !== null;
   const windowRoute = unzoned ? null : timelineWindowRoute(runId, windowTime, TIMELINE_WINDOW_MS, tz);
   const timeline = windowRoute
     ? { key: timeKey ?? "timestamp", value: scalar(timeValue), route: windowRoute }
@@ -320,8 +323,12 @@ export function recordPivots(
     make("same-target", target),
     make("same-key", regKey),
     make("same-source", source),
-    unzoned
-      ? { id: "timeline-window", label: PIVOT_LABELS["timeline-window"], reason: UNZONED_TIME_REASON }
+    unzoned || dayOnly
+      ? {
+          id: "timeline-window",
+          label: PIVOT_LABELS["timeline-window"],
+          reason: dayOnly ? DAY_ONLY_REASON : UNZONED_TIME_REASON,
+        }
       : make("timeline-window", timeline),
     make("matched-event", matched ? { key: "matched_event", value: "", route: matched } : null),
     make(

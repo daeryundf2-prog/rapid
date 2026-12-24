@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
+import { relatedSelection, relationReason } from "../features/actions/actionApi";
 import { rowMatchesFilters } from "../features/filters/filterModel";
 import { EMPTY_FILTERS } from "../features/filters/filterModel/state";
 import { rowMatchesConditions } from "../features/filters/rowConditions";
 import { artifactsCollection } from "../features/grid/columns/artifacts";
+import { timelineCollection } from "../features/grid/columns/timeline";
+import { DAY_ONLY_REASON, recordPivots } from "../features/viewer/pivots";
 import { groupConversations } from "../features/views/chat";
 import { sortThumbs } from "../features/views/thumbnails";
 import { detailTimeZone, rowTimeZone } from "./evidenceZone";
@@ -35,6 +38,7 @@ describe("the zone of a document's own times", () => {
   it("a field label names the zone of the row time taken from that field", () => {
     const row = artifact("x", { modified_at: "2024-05-01T10:00:00", modified_at_timezone: "local-unknown" });
     expect(rowTimeZone(row)).toBe("local-unknown");
+    expect(detailTimeZone({}, "last_visited_local_at", "2024-05-01T10:00:00")).toBe("local-unknown");
   });
 
   it("the filters judge it by that clock too", () => {
@@ -48,6 +52,21 @@ describe("the zone of a document's own times", () => {
       first_install_at: "2024-03-05T08:00:00",
     });
     expect(rowMatchesConditions(usb, { hours: "08-09" }, KST)).toBe(true);
+  });
+});
+
+describe("a recorded day has no minutes before and after it", () => {
+  const day = timelineCollection.mapRow(
+    { timestamp: "2024-03-18T00:00:00+00:00", timezone: "UTC", details: { time_precision: "date" } },
+    0,
+    { ref: { id: "timeline" } },
+  );
+
+  it("no window is opened around its midnight", () => {
+    const pivot = recordPivots(day, "r").find((item) => item.id === "timeline-window");
+    expect([pivot?.route, pivot?.reason]).toEqual([undefined, DAY_ONLY_REASON]);
+    expect(relatedSelection(day, "time_window", 300)).toBeNull();
+    expect(relationReason(day, "time_window")).toContain("날짜만");
   });
 });
 

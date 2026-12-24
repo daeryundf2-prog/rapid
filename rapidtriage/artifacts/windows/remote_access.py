@@ -7,6 +7,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.evidence_volumes import windows_root_notes
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
 from .._shared import hashed_source_or_refusal, regex_candidates
@@ -248,10 +249,12 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "url_candidates": urls,
                     "ip_candidates": ips,
                     # WHY: evidence: log text times carry no offset, so the zone is unknown; TeamViewer lists are UTC.
-                    "timestamp": log_times[0] if log_times else "",
+                    # WHY: format: TeamViewer log lines write 2026/05/14, which no reader of ISO times takes for a date.
+                    "timestamp": log_times[0].replace("/", "-") if log_times else "",
                     "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",
                     "timezone": time_zone if log_times else "",
+                    **({"timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if time_zone == "unknown" else time_zone} if log_times else {}),
                 }
             )
         details.update(

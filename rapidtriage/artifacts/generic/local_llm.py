@@ -14,6 +14,7 @@ from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import (
     JSON_READ_ERRORS,
     normalize_key,
+    open_zone_labels,
     read_prefix,
     sha256_text,
     sqlite_table_names,
@@ -206,6 +207,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                     continue
                 role_hint = optional_text(row[role_column]) if role_column else ""
                 direction = local_llm_prompt_direction(role_hint or content_column)
+                created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
                 emitted += 1
                 yield ArtifactRecord(
                     provider=PROVIDER_NAME,
@@ -224,7 +226,8 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "source_kind": "sqlite-row",
                         "role_hint": role_hint,
                         "direction": direction,
-                        "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
+                        "created_at": created_at,
+                        **open_zone_labels({"created_at": created_at}, ("created_at",)),
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),

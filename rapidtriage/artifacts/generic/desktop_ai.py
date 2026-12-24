@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._shared import normalize_key, sha256_text, sqlite_table_names
+from .._shared import normalize_key, open_zone_labels, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
     DESKTOP_AI_APP_PATH_TERMS,
@@ -160,6 +160,7 @@ def collect_desktop_ai_conversation_candidates(
                         "direction": direction,
                         "conversation_id_hint": conversation_hint,
                         "created_at": created_at,
+                        **open_zone_labels({"created_at": created_at}, ("created_at",)),
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),

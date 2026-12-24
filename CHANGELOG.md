@@ -864,6 +864,9 @@
   `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
   of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
   the others out of order.
+  Times without an offset in remote-control logs, local AI app databases and mailboxes inside a ZIP export, and the local
+  visit time of Internet Explorer, are shown as local instead of UTC; TeamViewer log times (`2026/05/14`) reach the
+  timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

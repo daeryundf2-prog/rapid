@@ -39,7 +39,8 @@ function ownZone(details: Details, key: string): string | null {
   if (own) return own;
   // WHY: LibreOffice and some PDF writers store the author's local clock without an offset; document rows list those fields.
   const open = details.timestamps_without_zone;
-  return Array.isArray(open) && open.includes(key) ? "local-unknown" : null;
+  // `*_local_at` (the local visit time of an Internet Explorer history row) is a local clock by its name.
+  return (Array.isArray(open) && open.includes(key)) || key.endsWith("_local_at") ? "local-unknown" : null;
 }
 
 /** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */

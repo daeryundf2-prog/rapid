@@ -181,9 +181,9 @@ export function formatTimestamp(
   return `${second}.${String(((date.getTime() % 1000) + 1000) % 1000).padStart(3, "0")}`;
 }
 
-/** ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable. */
+/** ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable or a day without a time of day. */
 export function shiftIso(value: string | number | Date | null | undefined, ms: number): string | null {
-  const date = parseInstant(value);
+  const date = dateOnlyOf(value) ? null : parseInstant(value);
   return date ? new Date(date.getTime() + ms).toISOString() : null;
 }
 
