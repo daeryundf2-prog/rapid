@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
@@ -15,97 +17,114 @@ from .source_files import file_hashes, read_prefix
 from .values import filetime_to_iso
 
 
+# WHY: emptying the bin deletes its $I files, and image extraction recovers those as "<record>-$IXXXXXX.ext" in one
+# folder for the whole volume; six characters keep an ordinary file such as "$Info.txt" out.
+SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
+
+
+def _index_files(root: Path) -> Iterator[tuple[Path, str, str]]:
+    """Every ``$I`` file as (path, name in the bin, SID folder); the SID is empty for one recovered after the bin was emptied."""
+    for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
+        for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
+            yield path, path.name, path.parent.name
+    for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
+        for path in sorted(iter_evidence_paths(folder, "*-$I*")):
+            if swept := SWEPT_INDEX_NAME.fullmatch(path.name):
+                yield path, swept[1], ""
+
+
 def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    recycle_roots = [path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()]
-    for recycle_root in sorted(recycle_roots, key=lambda item: str(item).lower()):
-        sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
-        for metadata_path in sorted(iter_evidence_paths(recycle_root, "$I*"), key=lambda item: str(item).lower()):
-            if not metadata_path.is_file():
-                continue
-            parsed = parse_recycle_bin_i_file(metadata_path)
-            metadata_status = str(parsed["metadata_status"])
-            metadata_complete = metadata_status == "parsed"
-            suffix = metadata_path.name[2:]
-            if metadata_path.parent not in sibling_indexes:
-                sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
-            paired_payload = recycle_bin_payload_for(metadata_path, sibling_indexes[metadata_path.parent])
-            # A recycled folder's $R is a directory: it is the payload (its tree),
-            # not a missing file, and it has no file hash of its own.
-            payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
-            stat_result = metadata_path.stat()
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type="recycle-bin-entry",
-                path=str(metadata_path.resolve()),
-                supported=True,
-                details={
-                    "parser": "windows-recycle-bin",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None),
-                    "reportability": "triage",
-                    "source_path": str(metadata_path.resolve()),
-                    "source_format": "recycle-bin-i-file",
-                    "source_hashes": file_hashes(metadata_path),
-                    "source_size": stat_result.st_size,
-                    "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-                    "recycle_id": suffix,
-                    "sid_hint": metadata_path.parent.name,
-                    "original_path": parsed["original_path"],
-                    "deleted_at": parsed["deleted_at"],
-                    # ``deleted_at`` stops at microseconds; the 7-digit text
-                    # and the raw ticks keep 100 ns for timelines and sorting.
-                    "deleted_at_100ns": parsed["deleted_at_100ns"],
-                    "deleted_at_filetime": parsed["deleted_at_filetime"],
-                    "deleted_file_size": parsed["deleted_file_size"],
-                    "format_version": parsed["format_version"],
-                    "metadata_status": metadata_status,
-                    "metadata_issue": parsed["metadata_issue"],
-                    "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
-                    # Body present (matching $R) or missing: $I alone proves the move to the
-                    # Recycle Bin, never that the content is still recoverable.
-                    "recycle_body_status": "present" if paired_payload is not None else "missing",
-                    "paired_payload_kind": payload_kind,
-                    "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" else {},
-                    **(
-                        {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
-                        if payload_kind == "directory" and paired_payload is not None
-                        else {}
-                    ),
-                    "validation_required": True,
-                    "validation_guidance": "Recycle Bin $I metadata is mapped to the sibling $R payload when present; validate high-value deletion timelines with MFT/USN and shell activity.",
-                    "recovery": build_recovery_record(
-                        CANDIDATE_KIND_DELETED_ENTRY,
-                        subtype="recycle-bin-i-file",
-                        confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
-                        validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
-                        deletion_state="recycled" if metadata_complete else "unknown",
-                        source_path=str(metadata_path.resolve()),
-                        source_record_id=suffix,
-                        limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind),
-                    ),
-                    "risk_flags": ["deleted-file-recycle-bin"],
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "recycle-bin-known-answer-fixture-required",
-                        "mft-usn-delete-correlation-required",
-                    ],
-                },
-            )
+    sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
+    for metadata_path, index_name, sid in _index_files(root):
+        if not metadata_path.is_file():
+            continue
+        parsed = parse_recycle_bin_i_file(metadata_path)
+        metadata_status = str(parsed["metadata_status"])
+        metadata_complete = metadata_status == "parsed"
+        suffix = index_name[2:]
+        if metadata_path.parent not in sibling_indexes:
+            sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
+        paired_payload = recycle_bin_payload_for(index_name, sibling_indexes[metadata_path.parent])
+        # A recycled folder's $R is a directory: it is the payload (its tree),
+        # not a missing file, and it has no file hash of its own.
+        payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
+        stat_result = metadata_path.stat()
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="recycle-bin-entry",
+            path=str(metadata_path.resolve()),
+            supported=True,
+            details={
+                "parser": "windows-recycle-bin",
+                "parser_version": PARSER_VERSION,
+                "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None),
+                "reportability": "triage",
+                "source_path": str(metadata_path.resolve()),
+                "source_format": "recycle-bin-i-file",
+                "source_hashes": file_hashes(metadata_path),
+                "source_size": stat_result.st_size,
+                "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                "recycle_id": suffix,
+                "sid_hint": sid,
+                "emptied_from_bin": not sid,
+                "original_path": parsed["original_path"],
+                "deleted_at": parsed["deleted_at"],
+                # ``deleted_at`` stops at microseconds; the 7-digit text
+                # and the raw ticks keep 100 ns for timelines and sorting.
+                "deleted_at_100ns": parsed["deleted_at_100ns"],
+                "deleted_at_filetime": parsed["deleted_at_filetime"],
+                "deleted_file_size": parsed["deleted_file_size"],
+                "format_version": parsed["format_version"],
+                "metadata_status": metadata_status,
+                "metadata_issue": parsed["metadata_issue"],
+                "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
+                # Body present (matching $R) or missing: $I alone proves the move to the
+                # Recycle Bin, never that the content is still recoverable.
+                "recycle_body_status": "present" if paired_payload is not None else "missing",
+                "paired_payload_kind": payload_kind,
+                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" else {},
+                **(
+                    {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
+                    if payload_kind == "directory" and paired_payload is not None
+                    else {}
+                ),
+                "validation_required": True,
+                "validation_guidance": "Recycle Bin $I metadata is mapped to the sibling $R payload when present; validate high-value deletion timelines with MFT/USN and shell activity.",
+                "recovery": build_recovery_record(
+                    CANDIDATE_KIND_DELETED_ENTRY,
+                    subtype="recycle-bin-i-file",
+                    confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
+                    validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
+                    deletion_state=("recycled" if sid else "deleted") if metadata_complete else "unknown",
+                    source_path=str(metadata_path.resolve()),
+                    source_record_id=suffix,
+                    limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind),
+                ),
+                "risk_flags": ["deleted-file-recycle-bin"],
+                "commercial_grade_ready": False,
+                "commercial_grade_blockers": [
+                    "recycle-bin-known-answer-fixture-required",
+                    "mft-usn-delete-correlation-required",
+                ],
+            },
+        )
 
 
 def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
-    """Entries of one SID directory by case-folded name, each list in name order."""
+    """Entries of one SID directory (or of the deleted-record folder, without their record number) by case-folded name, each list in name order."""
+    swept = directory.name == DELETED_SWEEP_DIR
     index: dict[str, list[Path]] = {}
     try:
         entries = sorted(directory.iterdir(), key=lambda item: item.name)
     except OSError:
         return index
     for entry in entries:
-        index.setdefault(entry.name.casefold(), []).append(entry)
+        name = entry.name.partition("-")[2] if swept else entry.name
+        index.setdefault(name.casefold(), []).append(entry)
     return index
 
 
-def recycle_bin_payload_for(metadata_path: Path, siblings: Mapping[str, list[Path]]) -> Path | None:
+def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> Path | None:
     """Return the ``$R`` file or directory whose name matches the ``$I`` suffix exactly.
 
     ``$IXXXXXX.ext`` pairs only with ``$RXXXXXX.ext`` in the same SID
@@ -116,7 +135,7 @@ def recycle_bin_payload_for(metadata_path: Path, siblings: Mapping[str, list[Pat
     case-insensitive) still pairs, the identical spelling first. A recycled
     folder's ``$R`` is a directory.
     """
-    expected = f"$R{metadata_path.name[2:]}"
+    expected = f"$R{index_name[2:]}"
     candidates = siblings.get(expected.casefold(), [])
     ordered = sorted(candidates, key=lambda item: item.name != expected)
     return next((item for item in ordered if item.is_file() or item.is_dir()), None)

@@ -210,6 +210,29 @@ class FilesystemRecoveryTests(unittest.TestCase):
             self.assertEqual(recovery["candidate_kind"], "deleted-entry")
             self.assertTrue(any("$R" in item for item in recovery["limitations"]))
 
+    def test_index_files_of_an_emptied_bin_are_entries(self) -> None:
+        """Emptying the bin deletes every $I; image extraction gives them back as "<record>-$IXXXXXX.ext"."""
+        def index_file(original: str) -> bytes:  # Windows 7: version 1, a fixed 260-character path field
+            header = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
+            return header + original.encode("utf-16le").ljust(520, b"\x00")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            swept = Path(tmp_dir) / "_deleted_mft"
+            swept.mkdir()
+            (swept / "74757-$IKXD1U3.jpg").write_bytes(index_file("C:\\Users\\kim\\Burn\\flower.jpg"))
+            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"picture")
+            (swept / "74311-$I55Z163").write_bytes(index_file("C:\\Users\\kim\\Burn\\pd"))
+            (swept / "80000-$Info.txt").write_bytes(index_file("not an index file"))
+            rows = {str(row.details["original_path"]): row.details for row in collect_recycle_bin_artifacts(Path(tmp_dir))}
+
+        self.assertEqual(set(rows), {"C:\\Users\\kim\\Burn\\flower.jpg", "C:\\Users\\kim\\Burn\\pd"})
+        picture = rows["C:\\Users\\kim\\Burn\\flower.jpg"]
+        self.assertEqual(picture["deleted_at"], "2015-03-24T20:11:42+00:00")
+        self.assertEqual(picture["recycle_id"], "KXD1U3.jpg")
+        self.assertEqual(picture["recycle_body_status"], "present")
+        self.assertEqual(picture["recovery"]["deletion_state"], "deleted")
+        self.assertEqual(rows["C:\\Users\\kim\\Burn\\pd"]["recycle_body_status"], "missing")
+
     def test_mft_not_in_use_is_deleted_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             mft = Path(tmp_dir) / "$MFT"
