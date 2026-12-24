@@ -20,8 +20,14 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._export_rows import export_text_encoding
 from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, file_hashes, local_name
+from ..._text_encoding import (
+    UNCERTAIN_UTF8,
+    codec_and_errors,
+    detect_stream_encoding,
+    encoding_fields,
+    is_damaged,
+)
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -344,12 +350,15 @@ def collect_csv_events(
 
 
 def _export_encoding(stream: BinaryIO, stats: dict[str, object]) -> str:
-    """Encoding of an exported text file; one other than UTF-8 is recorded in ``stats``, and a damaged file is read as UTF-8."""
-    encoding = export_text_encoding(stream)
-    if encoding in ("", "utf-8", "utf-8-sig"):
-        return "utf-8-sig"
-    stats["source_encoding"] = encoding
-    return encoding
+    """Codec of an exported text file; what it is, if not certainly UTF-8, is recorded in ``stats``.
+
+    A damaged file is read up to the damage, which the strict codec reports.
+    """
+    encoding = detect_stream_encoding(stream)
+    codec, _errors = codec_and_errors(encoding)
+    if codec != "utf-8-sig" or encoding == UNCERTAIN_UTF8:
+        stats["source_encoding"] = codec if is_damaged(encoding) else encoding
+    return codec
 
 
 def record_export_read_error(stats: dict[str, object], exc: BaseException) -> None:
@@ -406,7 +415,7 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "export_missing_row_count_status": "unknown-read-error" if error_type else "exact",
     }
     if stats.get("source_encoding"):
-        details["source_encoding"] = stats["source_encoding"]
+        details.update(encoding_fields(str(stats["source_encoding"])))
     xml_shape = str(stats.get("xml_shape") or "")
     # An .xml that is not an event log at all stays apart from an event log
     # export that is damaged (ParseError): both are reported, for different

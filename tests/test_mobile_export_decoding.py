@@ -27,6 +27,7 @@ from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
     collect_ios_plist_metadata,
 )
+from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
 from rapidtriage.artifacts.mobile.correlation.media_timeline import (
     build_message_media_links,
 )
@@ -529,6 +530,28 @@ class ExportEncodingTests(_Temp):
         """The UTF-8 octets of "안녕" are also three valid CP949 letters."""
         data = "Timestamp,Sender,Recipient,Message\r\n2024-01-02 03:04:05,a,b,안녕하".encode()[:-1]
         self.assertEqual(self.messages(data), ([("a", "안녕\ufffd")], "utf-8-replace"))
+
+    def test_export_cut_inside_a_letter_keeps_its_rows_and_the_files_behind_it(self) -> None:
+        for encoding in ("cp949", "utf-16"):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "a.ufd").write_text("[General]\nVendor=Cellebrite\n", encoding="utf-8")
+                cut = (self.TEXT + "2024-01-02 03:04:06,김민수,이영희,안녕").encode(encoding)[:-1]
+                for name, data in (("a", self.TEXT.encode()), ("m", cut), ("z", self.TEXT.encode())):
+                    (root / f"{name}_messages.csv").write_bytes(data)
+                texts: dict[str, list[str]] = {}
+                for row in MobileExportProvider().collect(root):
+                    if row.artifact_type == "mobile-message":
+                        texts.setdefault(Path(row.path).name[0], []).append(str(row.details["message_text"]))
+                self.assertEqual(texts, {"a": ["내일 만나요"], "m": ["내일 만나요", "안\ufffd"], "z": ["내일 만나요"]})
+
+    def test_text_of_two_encodings_is_marked_as_uncertain(self) -> None:
+        """The cp949 octets of "청천" are also the UTF-8 octets of two Latin letters."""
+        data = "Timestamp,Sender,Recipient,Message\r\n2024-01-02 03:04:05,a,b,청천\r\n".encode("cp949")
+        *rows, _summary = collect_mobile_export(self.write("messages.csv", data))
+        source = next(row.details for row in rows if row.artifact_type == "mobile-export-source")
+        self.assertEqual(source["source_encoding"], "utf-8-or-cp949")
+        self.assertIn("인코딩 불확실", source["source_encoding_note_ko"])
 
 
 if __name__ == "__main__":

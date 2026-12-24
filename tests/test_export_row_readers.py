@@ -75,6 +75,12 @@ class CsvEventTests(TemporaryRoot):
         self.assertGreater(len(rows), 0)
         self.assertEqual([row["record_id"] for row in rows], [str(number) for number in range(len(rows))])
 
+    def test_utf8_cut_inside_its_last_letter_is_not_read_as_cp949(self) -> None:
+        rows, stats = self.collect("EventID,TargetUserName\r\n4624,문서\r\n4624,총무부".encode()[:-1])
+        self.assertEqual(rows[0]["user_name"], "문서")
+        self.assertEqual(stats["error_type"], "UnicodeDecodeError")
+        self.assertNotIn("source_encoding", stats)
+
     def test_table_without_an_event_identity_column_is_not_an_event_log(self) -> None:
         rows, stats = self.collect(b"name,version,license\r\nevents,1.0,MIT\r\n")
         self.assertEqual((rows, stats["skipped_reason"]), ([], "no-event-identity-in-header"))

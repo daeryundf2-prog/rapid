@@ -13,6 +13,7 @@ from ..._shared import (
     hashed_source_or_refusal,
     normalize_key,
 )
+from ..._text_encoding import encoding_fields
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from ..row_values import first_value
@@ -229,7 +230,7 @@ def build_srum_record(
         "reportability": "triage",
         "source_path": source_path,
         "source_format": source_format,
-        "source_encoding": source_encoding,
+        **encoding_fields(source_encoding),
         "source_hashes": source_hashes,
         "source_index": index,
         "app_id": app_id,

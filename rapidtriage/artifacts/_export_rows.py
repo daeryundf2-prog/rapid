@@ -12,26 +12,9 @@ from typing import BinaryIO
 from ..core.evidence_json import evidence_json
 from ..core.models import ArtifactRecord
 from ._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from ._text_encoding import codec_and_errors, detect_stream_encoding, is_damaged
 
 EXPORT_JSON_LINES_SUFFIXES = frozenset({".jsonl", ".ndjson"})
-_READ_SIZE = 1 << 20
-_BYTE_ORDER_MARKS = (
-    (codecs.BOM_UTF8, "utf-8-sig"),
-    (codecs.BOM_UTF16_LE, "utf-16"),
-    (codecs.BOM_UTF16_BE, "utf-16"),
-)
-
-
-def _decodes(stream: BinaryIO, encoding: str) -> bool:
-    decoder = codecs.getincrementaldecoder(encoding)("strict")
-    stream.seek(0)
-    try:
-        while block := stream.read(_READ_SIZE):
-            decoder.decode(block)
-        decoder.decode(b"", final=True)
-    except UnicodeError:
-        return False
-    return True
 
 
 def export_text_encoding(stream: BinaryIO) -> str:
@@ -40,16 +23,11 @@ def export_text_encoding(stream: BinaryIO) -> str:
     PowerShell 5.1 (``>``, ``Export-Csv -Encoding Unicode``) and regedit write UTF-16, Excel "CSV" the ANSI code page.
     cp949 is the ANSI code page RapidTriage assumes everywhere; a file that is not valid cp949 is not guessed at.
     """
+    encoding = detect_stream_encoding(stream)
+    if is_damaged(encoding):
+        return ""
     stream.seek(0)
-    head = stream.read(4)
-    candidates = [encoding for mark, encoding in _BYTE_ORDER_MARKS if head.startswith(mark)]
-    if not candidates:
-        # WHY: format detection: UTF-16 text without a mark is valid UTF-8 with NUL characters; exports start with ASCII.
-        if len(head) >= 2 and 0 in head[:2]:
-            candidates = ["utf-16-le" if head[1] == 0 else "utf-16-be"]
-        else:
-            candidates = ["utf-8", "cp949"]
-    return next((encoding for encoding in candidates if _decodes(stream, encoding)), "")
+    return "utf-8" if encoding == "utf-8-sig" and stream.read(3) != codecs.BOM_UTF8 else encoding
 
 
 class ExportRows:
@@ -68,7 +46,7 @@ class ExportRows:
             return
         self._stream.seek(0)
         # WHY: file format: csv needs line breaks untouched; in JSON Lines only "\n" ends a line (jsonlines.org).
-        text = io.TextIOWrapper(self._stream, encoding=self.encoding, newline="" if self._suffix == ".csv" else "\n")
+        text = io.TextIOWrapper(self._stream, encoding=codec_and_errors(self.encoding)[0], newline="" if self._suffix == ".csv" else "\n")
         try:
             if self._suffix == ".csv":
                 yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
