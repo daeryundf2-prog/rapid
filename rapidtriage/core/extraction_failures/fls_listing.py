@@ -8,7 +8,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .stage_files import extended_length_path
@@ -216,13 +216,54 @@ def parse_fls_line(line: bytes, legacy_encoding: str | None = None) -> FlsEntry 
     )
 
 
+FAT_CLOCK, ISO_CLOCK = "fat", "iso9660"
+_CLOCK_SAMPLE_ROWS = 100
+
+
+def listing_clock(path: Path) -> str:
+    """``FAT_CLOCK`` or ``ISO_CLOCK`` when the listing is of a volume that stores wall-clock times, else ``""``.
+
+    ``fls -z UTC`` calls every time UTC, also those of FAT, which records no zone, and of exFAT and ISO 9660,
+    whose recorded offset it ignores. The listing itself tells the volume: Sleuth Kit adds a virtual ``$FAT1``
+    to FAT and exFAT, and gives an ISO 9660 file a creation time only.
+    """
+    sampled = creation_only = 0
+    with open(extended_length_path(path), "rb") as handle:
+        for line in handle:
+            if line.startswith(b"v/v ") and b":\t$FAT1\t" in line:
+                return FAT_CLOCK
+            if sampled < _CLOCK_SAMPLE_ROWS and (entry := parse_fls_line(line, "cp1252")) is not None:
+                if any(entry.timestamps().values()):
+                    sampled += 1
+                    creation_only += entry.attr_type is None and not (entry.mtime or entry.atime or entry.ctime)
+    return ISO_CLOCK if sampled and creation_only == sampled else ""
+
+
+def _as_stored(entry: FlsEntry, clock: str) -> FlsEntry:
+    """``entry`` with its times as the volume stores them: without a zone, and the FAT access time as a day."""
+
+    def wall(text: str | None) -> str | None:
+        return None if text is None else text.removesuffix("+00:00")
+
+    accessed = wall(entry.atime)
+    return replace(
+        entry,
+        mtime=wall(entry.mtime),
+        ctime=wall(entry.ctime),
+        crtime=wall(entry.crtime),
+        # WHY: FAT format: the last access has no time of day, and Sleuth Kit leaves out the one exFAT stores.
+        atime=accessed[:10] if accessed and clock == FAT_CLOCK else accessed,
+    )
+
+
 def iter_fls_listing(path: Path, legacy_encoding: str | None = None) -> Iterator[FlsEntry]:
     encoding = legacy_encoding or legacy_listing_encoding()
+    clock = listing_clock(path)
     with open(extended_length_path(path), "rb") as handle:
         for line in handle:
             entry = parse_fls_line(line, encoding)
             if entry is not None:
-                yield entry
+                yield _as_stored(entry, clock) if clock else entry
 
 
 def parse_fls_listing_bytes(data: bytes, legacy_encoding: str | None = None) -> list[FlsEntry]:

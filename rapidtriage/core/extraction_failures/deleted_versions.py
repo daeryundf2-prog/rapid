@@ -14,12 +14,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .deleted_listing import (
     CONTENT_REUSED,
     CONTENT_UNKNOWN,
     PATH_COMPLETE,
     PATH_PARENT_GONE,
 )
+from .fat_listing import has_wall_clock
 from .fls_listing import FlsEntry
 from .listing_match import ExtractedFile, is_deleted_file, lossy_name_pattern
 from .stage_files import (
@@ -165,6 +167,8 @@ def _log_row(relative_path: str, entry: FlsEntry) -> dict[str, object]:
         path = f"(상위 폴더 기록 없음)/{path.partition('/')[2]}"
     # WHY: fls reads timestamps and size from the record, which another file uses now; they are not the deleted file's.
     own = not entry.realloc
+    # WHY: FAT, exFAT and ISO 9660 rows carry the wall clock the evidence volume stores, without its zone.
+    wall_clock = own and has_wall_clock({key: text for key, text in entry.timestamps().items() if text})
     return {
         "output_path": relative_path,
         "source_path": path,
@@ -176,5 +180,6 @@ def _log_row(relative_path: str, entry: FlsEntry) -> dict[str, object]:
         "modified": entry.mtime if own else None,
         "changed": entry.ctime if own else None,
         "accessed": entry.atime if own else None,
+        **({"timezone": UNDECLARED_WALL_CLOCK_TIMEZONE} if wall_clock else {}),
         "time_source": "fls",
     }

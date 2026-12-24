@@ -33,6 +33,7 @@ from ..e01 import (
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.external_extraction import run_e01_extraction_gap_stage
+from ..e01.fat_times import complete_fat_times
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import ExtractProgress, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
@@ -358,6 +359,7 @@ def extract_raw_image_to_directory(
         partition_start_sector is None
         or checkpoint.get("partition_start_sector") == partition_start_sector
     ):
+        complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
         return DiskImageExtractionResult(
             source_path=source_path,
             stage_dir=stage,
