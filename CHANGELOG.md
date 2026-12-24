@@ -845,6 +845,11 @@
 
 ### Fixed
 
+- Security: a direction control in a file name (U+202E) reversed what a report shows after it, up to the SHA-256 on the
+  same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is.
+- A line of an analyst note that starts with a no-break or ideographic space, or follows a bare CR, no longer becomes a
+  heading or list entry of the report. A name with U+FFFE or U+FFFF no longer makes the DOCX report unreadable.
+
 - The HTML viewer of `kakaotalk-macos-report` shows at most 5,000 messages and 20 cut tables, and now says so with the
   totals and the file that holds the rest.
 

@@ -53,6 +53,17 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"파일명: {name}", docx_document_xml(document))
                 self.assertIn(f"- 파일명: {name}", [block.text for block in markdown_to_pdf_blocks(document) if isinstance(block, PdfLine)])
 
+    def test_noncharacters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
+        # WHY: NTFS allows U+FFFE and U+FFFF in a name; XML 1.0 forbids both, so Word refuses the document.
+        name = "a\ufffeb\uffff.txt"
+        document = docx_document_xml(
+            build_case_report_markdown(
+                run_summary={}, case_payload={}, submission_manifest={"items": [{"evidence": {"name": name, "path": name}}]}
+            )
+        )
+        texts = [node.text or "" for node in ET.fromstring(document).iter() if node.tag.endswith("}t")]
+        self.assertIn("• 파일명: a%ufffeb%uffff.txt", texts)
+
     def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
         # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the
         # evidence file, they must not reach document.xml raw: XML 1.0 forbids them and Word refuses it.

@@ -15,6 +15,8 @@ differently in every format. Values are therefore encoded, never pasted:
 * :func:`markdown_note` keeps the lines of an analyst note and escapes what
   would make one of them a heading, a list entry or a quote.
 
+All of them show a direction control such as U+202E as ``[U+202E]``.
+
 :func:`inline_segments` is the matching reader the exporters use. Tables are written with
 :func:`markdown_table` and read back by :func:`markdown_blocks`, so every export lays out the
 same rows.
@@ -28,7 +30,12 @@ import string
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from .evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, plain_text
+from .evidence_text import (
+    INVALID_UNICODE_FIELD,
+    is_invalid_unicode,
+    plain_text,
+    visible_direction,
+)
 
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # Code spans are one line; control characters are shown as Unicode control
@@ -40,12 +47,13 @@ _INLINE_MARKUP = re.compile(
     r"|_(?![^\W_])|(?<![^\W_])_|~(?=~)|(?<=~)~"
 )
 _LINK_CLOSE = re.compile(r"\][(\[:]")
-_BLOCK_MARKUP = re.compile(r"(\n[ \t]*\d*)([#>|=~.)+-])")
+# WHY: the exporters end a line at CR too and strip every Unicode space before they look for a marker.
+_BLOCK_MARKUP = re.compile(r"([\r\n][^\S\r\n]*\d*)([#>|=~.)+-])")
 CONTROL_PICTURES = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421}
 
 
 def markdown_code(value: object) -> str:
-    text = str(value).translate(CONTROL_PICTURES)
+    text = visible_direction(str(value).translate(CONTROL_PICTURES))
     if not text:
         return ""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -59,7 +67,7 @@ def markdown_code(value: object) -> str:
 
 
 def markdown_text(value: object) -> str:
-    text = _INLINE_MARKUP.sub(r"\\\g<0>", str(value))
+    text = _INLINE_MARKUP.sub(r"\\\g<0>", visible_direction(str(value)))
     return text.replace("[", "\\[") if _LINK_CLOSE.search(text) else text
 
 

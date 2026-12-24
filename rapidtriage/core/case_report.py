@@ -616,7 +616,7 @@ def render_case_report_html(markdown: str) -> str:
             "main{max-width:980px;margin:32px auto;padding:36px;background:#fff;border:1px solid #dccfbd;border-radius:16px;box-shadow:0 18px 48px rgba(32,28,20,.08)}",
             "h1,h2,h3{line-height:1.25;color:#162326}h1{font-size:2rem;margin-top:0}h2{margin-top:2rem;border-bottom:1px solid #eadfce;padding-bottom:.35rem}",
             "blockquote{margin:1rem 0;padding:.75rem 1rem;border-left:4px solid #9f7b4d;background:#faf6ef}",
-            "code{background:#f4efe6;padding:.1rem .3rem;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#162326;color:#f6efe1;padding:1rem;border-radius:10px}",
+            "code{unicode-bidi:isolate;background:#f4efe6;padding:.1rem .3rem;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#162326;color:#f6efe1;padding:1rem;border-radius:10px}",
             "li{margin:.25rem 0;overflow-wrap:anywhere}ul{padding-left:1.35rem}",
             "table{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.92rem}th,td{border:1px solid #cfc3b1;padding:.4rem .55rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f4efe6;overflow-wrap:normal;word-break:keep-all}",
             ".meta{margin-bottom:1.5rem;color:#5b645f;font-size:.92rem}",
@@ -721,7 +721,10 @@ def docx_document_xml(markdown: str) -> str:
 
 # WHY: XML 1.0 forbids C0 controls other than tab, LF and CR, and Word refuses a document.xml that carries
 # one. Evidence names keep them visible as control pictures, as markdown_code does, instead of dropping them.
-DOCX_CONTROL_PICTURES = {code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)}
+# It also forbids U+FFFE and U+FFFF, which NTFS names can hold: shown like a lone surrogate (plain_text).
+DOCX_CONTROL_PICTURES: dict[int, int | str] = {
+    code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)
+} | {0xFFFE: "%ufffe", 0xFFFF: "%uffff"}
 
 
 DOCX_TEXT_WIDTH = 9026
