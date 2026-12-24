@@ -81,7 +81,7 @@ def _history_count(path: Path) -> int:
 
 class ReviewConflictCoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        # Two writes have two times here, also when they fall into one tick of the Windows clock.
+        # WHY: measured on Windows, two writes within one 15.6 ms clock tick got one timestamp and hid the conflict evidence.
         ticks = itertools.count()
         clock = mock.patch(
             "rapidtriage.core.case_db.database.review_marks.now_iso",

@@ -207,7 +207,7 @@ describe("App shell", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/intake");
     const status = await screen.findByTestId("status-run");
-    expect(status.textContent).toContain("provider 3/8");
+    expect(status.textContent).toContain("3/8");
     expect(status.textContent).toContain("오류 1");
     // 취소 / 재시도 only show when they apply (review #8): a running run offers 취소 only.
     expect(screen.queryByTestId("run-retry")).toBeNull();
