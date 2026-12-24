@@ -456,8 +456,8 @@ class RapidTriageDocsTests(unittest.TestCase):
             "worksheet without the sheet prefix declaring a DTD": (
                 "worksheets/data.xml", '<?xml version="1.0"?><!DOCTYPE w [<!ENTITY a "b">]><worksheet/>', None,
             ),
-            "worksheet without the sheet prefix in a multi-byte legacy encoding": (
-                "worksheets/data.xml", '<?xml version="1.0" encoding="euc-kr"?><worksheet/>', None,
+            "worksheet without the sheet prefix in an unknown encoding": (
+                "worksheets/data.xml", '<?xml version="1.0" encoding="x-unknown"?><worksheet/>', None,
             ),
             "worksheet without the sheet prefix flagged as encrypted": (
                 "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", flags=1),

@@ -228,10 +228,14 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
 
             collected_roots: list[str] = []
+            collected_whole: set[str] = set()
             original = run_module.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set, **kwargs):
-                collected_roots.append(str(input_root.root_path))
+                if input_root.root_path.resolve() == root.resolve():
+                    collected_whole.add(kind)
+                else:
+                    collected_roots.append(str(input_root.root_path))
                 return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
             with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
@@ -276,6 +280,8 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             # so only the changed file was reprocessed.
             self.assertTrue(collected_roots)
             self.assertEqual(set(collected_roots), {str(scope_root)})
+            # WHY: its summary row counts every media file of the evidence, so one changed file changes that row.
+            self.assertEqual(collected_whole, {"synthetic-media"})
 
             checkpoints = json.loads(
                 (output_dir / "rapidtriage-run-checkpoints.json").read_text(encoding="utf-8")
@@ -286,6 +292,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 if item["stage"].startswith("artifacts-")
             }
             self.assertTrue(artifact_rows)
+            self.assertEqual(artifact_rows.pop("artifacts-synthetic-media")["status"], "completed")
             self.assertTrue(all(item["delta_merged"] for item in artifact_rows.values()))
             self.assertEqual(
                 {item["status"] for item in artifact_rows.values()},

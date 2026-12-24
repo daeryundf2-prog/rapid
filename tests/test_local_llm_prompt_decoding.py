@@ -71,7 +71,9 @@ class DatabaseRowTests(unittest.TestCase):
                 "CREATE TABLE a (content TEXT)", ("INSERT INTO a VALUES (?)", [("a1",), ("a2",)]),
                 "CREATE TABLE b (content TEXT)", ("INSERT INTO b VALUES (?)", [("b1",), ("b2",)]),
             )  # fmt: skip
-        self.assertEqual([(row["source_table"], row["content_preview"], row["source_index"]) for row in rows], [("a", "a1", 0), ("a", "a2", 1), ("b", "b1", 2)])
+        *prompts, limit = rows
+        self.assertEqual([(row["source_table"], row["content_preview"], row["source_index"]) for row in prompts], [("a", "a1", 0), ("a", "a2", 1), ("b", "b1", 2)])
+        self.assertEqual((limit["truncated"], limit["rows_read"]), (True, 3))
 
     def test_damaged_database_yields_no_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

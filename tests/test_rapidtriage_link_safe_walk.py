@@ -103,13 +103,16 @@ class LinkSafeWalkTests(unittest.TestCase):
     def test_vsc_walks_skip_links_only_when_asked(self) -> None:
         self.link(self.outside, self.root / "esc")
         default = vsc.build_file_index(self.root, compute_hashes=False, case_sensitive=False)
-        self.assertIn("esc/secret.txt", default, "the CLI walk keeps following links as before")
+        self.assertEqual(sorted(default), ["a.txt", "sub/b.txt"], "a link out of the root never adds outside files")
         stats = WalkStats()
         safe = vsc.build_file_index(self.root, compute_hashes=False, case_sensitive=False, skip_links=True, stats=stats)
         self.assertEqual(sorted(safe), ["a.txt", "sub/b.txt"])
         self.assertEqual(stats.skipped_links, 1)
         self.assertEqual(vsc.count_files_bounded(self.root, limit=10, skip_links=True), 2)
-        self.assertEqual(vsc.count_files_bounded(self.root, limit=10), 3)
+        self.assertEqual(vsc.count_files_bounded(self.root, limit=10), 2)
+        self.link(self.root / "sub", self.root / "inner")
+        followed = vsc.build_file_index(self.root, compute_hashes=False, case_sensitive=False)
+        self.assertEqual(sorted(followed), ["a.txt", "inner/b.txt", "sub/b.txt"], "a link inside the root is followed")
 
     def test_vsc_discover_skips_run_output_folders_and_excluded_dirs(self) -> None:
         current = self.base / "current"

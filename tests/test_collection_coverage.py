@@ -184,7 +184,8 @@ class TakeoutMailTests(EvidenceCase):
         long_line = b"y" * 70_000
         data = (
             b"preamble\n\nFrom a\nS: 1\n\nFrom \nnot a delimiter\n From b\nmid From c\n"
-            + long_line + b"From d\nFrom e\r\nS: 2\r\n\r\nbody\r\nFrom f\n\n\nFrom g\nS: 3\n\nno newline at end"
+            + long_line + b"From d\nFrom e@x.test Thu Jan  4 00:00:00 2024\r\nS: 2\r\n\r\nbody\r\n"
+            b"From f Fri Jan  5 10:00:00 2024\n\n\nFrom g\nS: 3\n\nno newline at end"
         )
         expected = []
         for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):

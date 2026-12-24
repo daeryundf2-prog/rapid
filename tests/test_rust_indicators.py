@@ -479,6 +479,43 @@ def _checkpoint(offset, line_number, index, scalars=0):
     return bytes([2]) + struct.pack("<QQQQ", offset, line_number, index, scalars)
 
 
+@unittest.skipIf(os.name == "nt", "the stand-in worker is a script")
+class OldWorkerTests(unittest.TestCase):
+    """A worker of an earlier protocol misses list items and long values, so it must not be believed."""
+
+    def test_an_old_protocol_reply_falls_back_to_python_with_a_reason(self):
+        import sys
+
+        with tempfile.TemporaryDirectory() as directory:
+            worker = Path(directory) / "rapid-indicators"
+            # WHY: protocol format: well-formed replies without a hit, apart from the magic of the earlier version.
+            worker.write_text(
+                f"#!{sys.executable}\nimport struct, sys\n"
+                "request = sys.stdin.buffer.read()\n"
+                "if 'jsonl' in sys.argv:\n"
+                "    size = len(open(sys.argv[2], 'rb').read())\n"
+                "    frames = [b'\\x02' + struct.pack('<QQQQ', size, 1, 1, 1), b'\\x03' + struct.pack('<IQ', 0, size)]\n"
+                "    reply = b'RINDJ3\\n' + b''.join(struct.pack('<I', len(frame)) + frame for frame in frames)\n"
+                "else:\n"
+                "    reply = b'RIND3\\n' + struct.pack('<IIII', *struct.unpack_from('<I', request, 6), 3, 0, 0)\n"
+                "sys.stdout.buffer.write(reply)\n",
+                encoding="utf-8",
+            )
+            worker.chmod(0o755)
+            docs = Path(directory) / "docs.json"
+            docs.write_text(json.dumps({"results": [{"links": [_URL], "body": _IP}]}), encoding="utf-8")
+            for outputs in ({"docs": docs}, write_jsonl(directory, [json.dumps({"links": [_URL], "m": _IP})])):
+                with self.subTest(outputs=sorted(outputs)):
+                    reference = summary(outputs, False)
+                    with mock.patch.object(indicator_kernel, "worker_path", return_value=worker):
+                        actual = summary(outputs, True)
+                    metadata = actual.pop("indicator_kernel")
+                    self.assertEqual((metadata["fallback_reason"], metadata["native_rows"]), ("invalid-worker-response", 0))
+                    self.assertGreater(metadata["python_rows"], 0)
+                    self.assertEqual(reference, actual)
+                    self.assertIn(_URL, json.dumps(actual))
+
+
 class RustJsonlProtocolTests(unittest.TestCase):
     def decode(self, frame, file_size=1000):
         from rapidtriage.core.indicators import NATIVE_FIELD_POLICY
@@ -544,7 +581,7 @@ class RustJsonlProtocolTests(unittest.TestCase):
         self.assertEqual(
             PROVENANCE_LEAF_RE.pattern, r"(_sha256|_sha1|_md5|_hash|_hashes|_fingerprint|_digest|_row_hash|_id_hash)$",
         )
-        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ3\n"))
+        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ4\n"))
 
 
 class RustCandidateFuzzTests(unittest.TestCase):

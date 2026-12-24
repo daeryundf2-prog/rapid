@@ -51,6 +51,8 @@ class SqliteFreelistDeletedRecordTests(unittest.TestCase):
 
             rows = list(collect_sqlite_deleted_record_rows(provider="windows-browser", source_path=db_path))
 
+        self.assertEqual([row.details["truncated"] for row in rows if row.artifact_type == "collection-error"], [True])
+        rows = [row for row in rows if row.artifact_type != "collection-error"]
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(row.artifact_type, "sqlite-deleted-record")
