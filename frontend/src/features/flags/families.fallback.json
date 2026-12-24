@@ -1,5 +1,5 @@
 {
- "version": "d415ea6e95b220c7",
+ "version": "b955ad9eaa3c03fa",
  "families": [
   {
    "id": "sam-account",
@@ -1342,6 +1342,14 @@
    ],
    "aux_columns": [
     {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
+    {
      "key": "tab_url",
      "semantic": "url",
      "label": "탭 URL",
@@ -1443,6 +1451,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -1564,6 +1580,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "value_encrypted",
      "label": "값 암호화"
@@ -1713,6 +1737,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -2042,6 +2074,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "content_length",
      "label": "콘텐츠 길이 (Content-Length)",
@@ -15624,6 +15664,42 @@
    "rules": []
   },
   {
+   "id": "network-card",
+   "label": "네트워크 카드(랜카드)",
+   "types": [
+    "registry-network-card"
+   ],
+   "core_columns": [
+    {
+     "key": "card_description",
+     "semantic": "device",
+     "label": "카드 이름"
+    },
+    {
+     "key": "interface_guid",
+     "label": "인터페이스 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "network-share",
    "label": "네트워크 공유·매핑 드라이브",
    "types": [
@@ -17566,6 +17642,46 @@
       "inventory-only": "목록만(사건 사실 근거 아님)",
       "triage": "선별용"
      }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "msiecf",
+   "label": "IE 기록 파일(index.dat)",
+   "types": [
+    "msiecf-file"
+   ],
+   "core_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    },
+    {
+     "key": "record_counts",
+     "label": "기록 종류별 개수"
+    },
+    {
+     "key": "url_list",
+     "label": "리디렉션 주소(시각 없음)"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "format_version",
+     "label": "형식 버전"
     }
    ],
    "rules": []

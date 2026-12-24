@@ -231,12 +231,15 @@ def hash_content_file(path: Path) -> dict[str, object]:
     }
 
 
+# (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
+MappedRow = tuple[str, str | None, str, dict[str, object], str, object]
+
+
 class WebCacheDecode:
     __slots__ = ("containers", "errors", "limitations", "rows", "truncated", "unreadable_pages")
 
     def __init__(self) -> None:
-        # (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
-        self.rows: list[tuple[str, str | None, str, dict[str, object], str, object]] = []
+        self.rows: list[MappedRow] = []
         self.containers: list[dict[str, object]] = []
         self.errors: list[str] = []
         self.limitations: list[str] = []

@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
-from ..browser_webcache import WEBCACHE_PARSER, decode_webcache
+from ..browser_webcache import WEBCACHE_PARSER, MappedRow, decode_webcache
 from ..common import isoformat_from_timestamp
 from ..ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
 from .constants import (
@@ -104,40 +104,54 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             browser="ie-edge-legacy",
             profile="WebCacheV01",
         )
-        searches: dict[str, tuple[str | None, dict[str, object], str, object]] = {}
-        for artifact_type, timestamp, timestamp_kind, fields, table, row_id in decoded.rows:
-            url = str(fields.get("url") or "")
-            # WHY: format: the main container has the last visit in UTC; the daily and weekly ones repeat its addresses.
-            if artifact_type == "browser-history" and (url not in searches or fields["row_kind"] == "webcache-history"):
-                searches[url] = timestamp, fields, table, row_id
-            yield browser_row_record(
-                context,
-                artifact_type,
-                path,
-                timestamp=timestamp,
-                timestamp_kind=timestamp_kind,
-                fields=fields,
-                source_table=table,
-                source_row_id=row_id,
-            )
-        for url, (timestamp, fields, table, row_id) in searches.items():
-            if term := search_term(url):
-                yield browser_row_record(
-                    context,
-                    "browser-search",
-                    path,
-                    timestamp=timestamp,
-                    timestamp_kind="search-url-last-visited",
-                    timestamp_basis=str(fields.get("timestamp_timezone") or "UTC"),
-                    fields={"term": term, "normalized_term": term.lower(), "url": url, "search_engine_host": fields["domain"]},
-                    source_table=table,
-                    source_row_id=row_id,
-                )
+        yield from history_row_records(context, path, decoded.rows)
         if decoded.errors or decoded.truncated or decoded.unreadable_pages:
             reason = "webcache-ese-rows-incomplete" if decoded.rows else "webcache-ese-rows-not-decoded"
             record = browser_parse_error_record(context, path, reason=reason)
             record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})
             yield record
+
+
+def history_row_records(context: BrowserRowContext, path: Path, rows: Iterable[MappedRow]) -> Iterable[ArtifactRecord]:
+    """The rows of an Internet Explorer store, then a search row per result page address among its history rows."""
+    searches: dict[str, tuple[tuple[bool, bool, str], str | None, dict[str, object], str, object]] = {}
+    for artifact_type, timestamp, timestamp_kind, fields, table, row_id in rows:
+        url = str(fields.get("url") or "")
+        if artifact_type == "browser-history":
+            # WHY: format: the main container has the last visit in UTC; the daily and weekly ones repeat its addresses.
+            main = fields["row_kind"] == "webcache-history"
+            rank = (not fields.get("record_deleted_flag"), main, str(timestamp or "") if main else "")
+            if url not in searches or rank > searches[url][0]:
+                searches[url] = rank, timestamp, fields, table, row_id
+        yield browser_row_record(
+            context,
+            artifact_type,
+            path,
+            timestamp=timestamp,
+            timestamp_kind=timestamp_kind,
+            fields=fields,
+            source_table=table,
+            source_row_id=row_id,
+        )
+    for url, (_rank, timestamp, fields, table, row_id) in searches.items():
+        if term := search_term(url):
+            yield browser_row_record(
+                context,
+                "browser-search",
+                path,
+                timestamp=timestamp,
+                timestamp_kind="search-url-last-visited",
+                timestamp_basis=str(fields.get("timestamp_timezone") or "UTC"),
+                fields={
+                    "term": term,
+                    "normalized_term": term.lower(),
+                    "url": url,
+                    "search_engine_host": fields["domain"],
+                    "record_deleted_flag": bool(fields.get("record_deleted_flag")),
+                },
+                source_table=table,
+                source_row_id=row_id,
+            )
 
 
 def webcachev01_review_profile(

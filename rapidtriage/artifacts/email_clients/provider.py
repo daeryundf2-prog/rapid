@@ -1,4 +1,4 @@
-"""Collector of Thunderbird, Windows Mail and Windows Live Mail profiles."""
+"""Collector of Thunderbird, Windows Mail and Windows Live Mail profiles; Outlook Express folders are only listed."""
 
 from __future__ import annotations
 
@@ -20,7 +20,18 @@ from ..email_pst import (
     mbox_message,
     message_records,
 )
-from ..windows.common import collect_user_homes, open_sqlite_snapshot
+from ..windows.common import (
+    collect_user_homes,
+    evidence_profile_folder,
+    open_sqlite_snapshot,
+)
+from ..windows.legacy_formats import (
+    MAIL,
+    OUTLOOK_EXPRESS_STORE,
+    legacy_files,
+    unread_legacy_notes,
+    unread_xp_folder_notes,
+)
 from .constants import (
     _SECRET_MARKERS,
     CALENDAR_ALL_DAY,
@@ -29,6 +40,7 @@ from .constants import (
     CLIENT_LABELS_KO,
     CREDENTIAL_STORE_FILES,
     ESE_SIGNATURE,
+    LIVE_MAIL_PARTS,
     LIVECOMM_PARTS,
     MAIL_STORE_DIRS,
     MAX_EML_BYTES,
@@ -46,9 +58,11 @@ from .constants import (
     MOZ_REPLIED,
     OEACCOUNT_TAG_ALLOW,
     OEACCOUNT_TAG_RE,
+    OUTLOOK_EXPRESS,
     PARSER,
     PARSER_VERSION,
     THUNDERBIRD,
+    THUNDERBIRD_PARTS,
     WINDOWS_LIVE_MAIL,
     WINDOWS_MAIL,
 )
@@ -119,13 +133,44 @@ class EmailClientsProvider:
         for record in collect_user_homes(self.name, root, self._collect_user):
             found = True
             yield record
-        if not found:
-            self.collection_notes.append("메일 클라이언트(Thunderbird·Windows 메일·Windows Live Mail) 폴더가 사용자 프로필에서 발견되지 않았습니다.")
+        for record in self._outlook_express(root):
+            found = True
+            yield record
+        unread = [
+            *unread_legacy_notes(root, MAIL),
+            *unread_xp_folder_notes(root, ((THUNDERBIRD, THUNDERBIRD_PARTS), (WINDOWS_LIVE_MAIL, LIVE_MAIL_PARTS))),
+        ]
+        self.collection_notes.extend(unread)
+        if not found and not unread:
+            self.collection_notes.append(
+                "메일 클라이언트(Thunderbird·Windows 메일·Windows Live Mail·Outlook Express) 폴더가 사용자 프로필에서 발견되지 않았습니다."
+            )
+
+    def _outlook_express(self, root: Path) -> Iterator[ArtifactRecord]:
+        """A profile row per Outlook Express folder: the names of its ``.dbx`` files are the mail folders and newsgroups."""
+        folders: dict[Path, list[Path]] = {}
+        for path in legacy_files(root, OUTLOOK_EXPRESS_STORE):
+            folders.setdefault(path.parent, []).append(path)
+        for folder, stores in folders.items():
+            yield from isolated_rows(
+                self.name,
+                folder,
+                lambda folder=folder, stores=stores: [self._outlook_express_profile(root, folder, stores)],
+                subject_ko="Outlook Express 폴더를",
+            )
+
+    def _outlook_express_profile(self, root: Path, folder: Path, stores: list[Path]) -> ArtifactRecord:
+        profile = evidence_profile_folder(stores[0], root)
+        run = _ClientRun(OUTLOOK_EXPRESS, profile.name if profile is not None else "", folder)
+        for path in stores:
+            run.folders.append({"folder": path.stem, "path": str(path), "bytes": path.stat().st_size, "status": "not-read"})
+            run.sources.append({"path": str(path), "format": "outlook-express-dbx", "status": "not-read"})
+        return self._profile_row(run)
 
     def _collect_user(self, user_home: Path) -> Iterator[ArtifactRecord]:
-        profiles_dir = user_home / "AppData" / "Roaming" / "Thunderbird" / "Profiles"
+        profiles_dir = user_home.joinpath(*THUNDERBIRD_PARTS)
         livecomm = user_home.joinpath(*LIVECOMM_PARTS)
-        live_mail = user_home / "AppData" / "Local" / "Microsoft" / "Windows Live Mail"
+        live_mail = user_home.joinpath(*LIVE_MAIL_PARTS)
         for client, folder, list_roots, read in (
             (THUNDERBIRD, profiles_dir, _child_dirs, self._thunderbird),
             (WINDOWS_MAIL, livecomm, _existing_dir, self._windows_mail),
@@ -688,7 +733,8 @@ class EmailClientsProvider:
             "gloda_matched_mbox": run.extra.get("gloda_matched_mbox"),
             "gloda_index_only_rows": run.extra.get("gloda_index_only_rows"),
             "caps_hit": list(run.capped),
-            "reason_ko": "" if data_rows else f"{CLIENT_LABELS_KO[run.client]} 폴더는 있으나 메일·연락처·일정 행으로 해석된 원본이 없습니다.",
+            "reason_ko": "" if data_rows else "Outlook Express 저장소(.dbx)는 이름과 크기만 적고 본문은 읽지 않습니다."
+            if run.client == OUTLOOK_EXPRESS else f"{CLIENT_LABELS_KO[run.client]} 폴더는 있으나 메일·연락처·일정 행으로 해석된 원본이 없습니다.",
             "coverage_status": "rows-recovered" if data_rows else "inventory-only",
             "validation_required": True,
             "timestamp": "",

@@ -14993,7 +14993,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v9",
+            "parser_version": "windows-filesystem-v10",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",

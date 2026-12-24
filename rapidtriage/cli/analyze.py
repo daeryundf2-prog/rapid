@@ -210,6 +210,8 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         print(f"Saved search JSON: {output}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Matches: {payload['summary']['match_count']}")
+        for warning in payload["warnings"]:
+            print(f"경고: {warning}")
         return 0
 
 

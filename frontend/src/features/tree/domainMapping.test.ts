@@ -46,6 +46,8 @@ const EVIDENCE: Record<string, string[]> = {
     "windows-os-version",
     "windows-control-set",
     "windows-network-interface",
+    "registry-network-card",
+    "email-client-account",
     "windows-profile-list-entry",
     "windows-installed-program",
     "registry-persistence-entry",
@@ -454,12 +456,13 @@ describe("domain mapping table (parser-quality r1)", () => {
       "문서/메일 색인",
       "이메일",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
-      "이메일 클라이언트(Thunderbird·Windows 메일)",
+      "이메일 클라이언트(Thunderbird·Windows 메일·Outlook Express)",
       // kakaotalk-memory 종류를 받는 노드가 없어 그 행들이 트리로 도달되지 않았다.
       "카카오톡 메모리 분석",
       "카카오톡(macOS)",
       "카카오톡(Windows)",
       "휴대폰과 연결 문자(Phone Link)",
+      "Outlook Express 계정(레지스트리)",
       // R3 O3: a server-filtered (rank 3) view of the carve analysis, after the evidence nodes.
       "이메일(EML) 복구됨(카빙)",
     ]);

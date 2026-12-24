@@ -108,3 +108,13 @@ def decode_export_text(data: bytes) -> tuple[str, str]:
     """``(text, encoding)`` of ``data``; see :func:`detect_text_encoding`."""
     encoding = detect_text_encoding(lambda: io.BytesIO(data))
     return data.decode(*codec_and_errors(encoding)), encoding
+
+
+def decode_ansi_text(raw: bytes) -> tuple[str, str]:
+    """``(text, encoding)`` in the code page of the computer, which an old format does not name: Korean when it fits, else Western."""
+    if raw.isascii():
+        return raw.decode("ascii"), "ascii"
+    try:
+        return raw.decode("cp949"), "cp949"
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace"), "cp1252"

@@ -700,6 +700,30 @@ families:
       inventory-only: 목록만(사건 사실 근거 아님)
       triage: 선별용
   rules: []
+# IE 4~9 의 방문·쿠키·캐시 목록 파일. 기록 하나하나는 browser-history 등의 행으로 나온다.
+- id: msiecf
+  label: IE 기록 파일(index.dat)
+  types:
+  - msiecf-file
+  core_columns:
+  - key: source_path
+    semantic: path
+    label: 파일 경로
+    format: path
+  - key: user
+    semantic: account
+    label: 사용자 프로필
+  - key: record_counts
+    label: 기록 종류별 개수
+  - key: url_list
+    label: 리디렉션 주소(시각 없음)
+  - key: size
+    label: 크기
+    format: bytes
+  aux_columns:
+  - key: format_version
+    label: 형식 버전
+  rules: []
 # IE/Edge 계열 기록이 모여 있는 ESE DB. 전용 디코더 전 단계라 후보 열만 쓴다.
 - id: webcachev01-ese
   label: 웹 캐시 DB (WebCacheV01.dat)

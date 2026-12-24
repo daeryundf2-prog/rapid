@@ -6,7 +6,13 @@ from collections.abc import Callable, Iterable, Sequence
 
 from .constants import MAX_DEPTH_ROWS_PER_TYPE
 from .desktop import default_browser_rows, wallpaper_rows
-from .network import network_profile_rows, network_share_rows, wlan_profile_rows
+from .mail_accounts import outlook_express_account_rows
+from .network import (
+    network_card_rows,
+    network_profile_rows,
+    network_share_rows,
+    wlan_profile_rows,
+)
 from .office import office_identity_rows, office_mru_rows
 from .programs import (
     feature_usage_rows,
@@ -43,7 +49,7 @@ def iter_depth_rows(source: KeySource, stats: DepthStats) -> Iterable[DepthRow]:
 
 
 DECODERS_BY_HIVE: dict[str, tuple[Callable[[KeySource], Iterable[DepthRow]], ...]] = {
-    "SOFTWARE": (network_profile_rows, wlan_profile_rows, install_state_rows, startup_approved_rows, logon_banner_rows),
+    "SOFTWARE": (network_profile_rows, network_card_rows, wlan_profile_rows, install_state_rows, startup_approved_rows, logon_banner_rows),
     "SYSTEM": (known_dll_rows,),
     "NTUSER": (
         network_share_rows,
@@ -58,5 +64,6 @@ DECODERS_BY_HIVE: dict[str, tuple[Callable[[KeySource], Iterable[DepthRow]], ...
         ssh_client_rows,
         office_identity_rows,
         wallpaper_rows,
+        outlook_express_account_rows,
     ),
 }

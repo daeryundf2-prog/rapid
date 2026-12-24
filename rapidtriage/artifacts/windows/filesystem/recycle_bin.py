@@ -12,9 +12,10 @@ from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
+from ..._coverage import isolated_files, unreadable_path_record
 from ..._walk import iter_evidence_paths
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .source_files import file_hashes, read_prefix
+from .source_files import hashes_or_refusal, read_prefix
 from .values import filetime_to_iso
 
 # WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
@@ -35,88 +36,118 @@ def _index_files(root: Path) -> Iterator[tuple[Path, str, str]]:
 
 def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
-    for metadata_path, index_name, sid in _index_files(root):
-        if not metadata_path.is_file():
-            continue
+    names = {path: (index_name, sid) for path, index_name, sid in _index_files(root)}
+    yield from isolated_files(
+        PROVIDER_NAME, names, lambda path: _index_file_rows(path, *names[path], sibling_indexes), subject_ko="휴지통 색인($I)을"
+    )
+
+
+def _index_file_rows(
+    metadata_path: Path, index_name: str, sid: str, sibling_indexes: dict[Path, dict[str, list[Path]]]
+) -> Iterator[ArtifactRecord]:
+    if not metadata_path.is_file():
+        return
+    source_hashes, refusals = hashes_or_refusal(metadata_path)
+    try:
         parsed = parse_recycle_bin_i_file(metadata_path)
-        metadata_status = str(parsed["metadata_status"])
-        metadata_complete = metadata_status == "parsed"
-        suffix = index_name[2:]
-        if metadata_path.parent not in sibling_indexes:
-            sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
-        paired_payload = recycle_bin_payload_for(index_name, sibling_indexes[metadata_path.parent])
-        # A recycled folder's $R is a directory: it is the payload (its tree),
-        # not a missing file, and it has no file hash of its own.
-        payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
-        body_status = recycle_body_status(paired_payload, payload_kind, parsed)
-        original_present = not sid and original_path_in_evidence(metadata_path.parent.parent, str(parsed["original_path"]))
-        stat_result = metadata_path.stat()
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="recycle-bin-entry",
-            path=str(metadata_path.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-recycle-bin",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None),
-                "reportability": "triage",
-                "source_path": str(metadata_path.resolve()),
-                "source_format": "recycle-bin-i-file",
-                "source_hashes": file_hashes(metadata_path),
-                "source_size": stat_result.st_size,
-                "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-                "recycle_id": suffix,
-                "sid_hint": sid,
-                "index_file_state": "live" if sid else "deleted",
-                **({} if sid else {"original_path_in_evidence": original_present}),
-                "original_path": parsed["original_path"],
-                "deleted_at": parsed["deleted_at"],
-                # ``deleted_at`` stops at microseconds; the 7-digit text
-                # and the raw ticks keep 100 ns for timelines and sorting.
-                "deleted_at_100ns": parsed["deleted_at_100ns"],
-                "deleted_at_filetime": parsed["deleted_at_filetime"],
-                "deleted_file_size": parsed["deleted_file_size"],
-                "format_version": parsed["format_version"],
-                "metadata_status": metadata_status,
-                "metadata_issue": parsed["metadata_issue"],
-                "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
-                # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
-                "recycle_body_status": body_status,
-                "paired_payload_kind": payload_kind,
-                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in ("empty", "reused") else {},
-                **(
-                    {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
-                    if payload_kind == "directory" and paired_payload is not None
-                    else {}
-                ),
-                "validation_required": True,
-                "validation_guidance": "Recycle Bin $I metadata is mapped to the sibling $R payload when present; validate high-value deletion timelines with MFT/USN and shell activity.",
-                "recovery": build_recovery_record(
-                    CANDIDATE_KIND_DELETED_ENTRY,
-                    subtype="recycle-bin-i-file",
-                    confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
-                    validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
-                    deletion_state="unknown" if not metadata_complete or original_present else "recycled" if sid else "deleted",
-                    source_path=str(metadata_path.resolve()),
-                    source_record_id=suffix,
-                    limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind, body_status)
-                    + (" The original path exists in the evidence: the item was restored, or a file of that name was made again." if original_present else ""),
-                ),
-                "risk_flags": ["deleted-file-recycle-bin"],
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "recycle-bin-known-answer-fixture-required",
-                    "mft-usn-delete-correlation-required",
-                ],
-            },
-        )
+    except OSError as exc:
+        # WHY: the $R file of an index that cannot be opened is still evidence of a deletion.
+        parsed = parse_recycle_bin_i_data(b"")
+        refusals = [unreadable_path_record(PROVIDER_NAME, metadata_path, exc, subject_ko="휴지통 색인($I)을")]
+    metadata_status = str(parsed["metadata_status"])
+    metadata_complete = metadata_status == "parsed"
+    suffix = index_name[2:]
+    if metadata_path.parent not in sibling_indexes:
+        sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
+    paired_payload = recycle_bin_payload_for(index_name, sibling_indexes[metadata_path.parent])
+    # A recycled folder's $R is a directory: it is the payload (its tree),
+    # not a missing file, and it has no file hash of its own.
+    payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
+    body_status, payload_hashes, payload_refusals = recycle_payload(paired_payload, payload_kind, parsed)
+    original_present = not sid and original_path_in_evidence(metadata_path.parent.parent, str(parsed["original_path"]))
+    stat_result = metadata_path.stat()
+    yield ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="recycle-bin-entry",
+        path=str(metadata_path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-recycle-bin",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None),
+            "reportability": "triage",
+            "source_path": str(metadata_path.resolve()),
+            "source_format": "recycle-bin-i-file",
+            "source_hashes": source_hashes,
+            "source_size": stat_result.st_size,
+            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            "recycle_id": suffix,
+            "sid_hint": sid,
+            "index_file_state": "live" if sid else "deleted",
+            **({} if sid else {"original_path_in_evidence": original_present}),
+            "original_path": parsed["original_path"],
+            "deleted_at": parsed["deleted_at"],
+            # ``deleted_at`` stops at microseconds; the 7-digit text
+            # and the raw ticks keep 100 ns for timelines and sorting.
+            "deleted_at_100ns": parsed["deleted_at_100ns"],
+            "deleted_at_filetime": parsed["deleted_at_filetime"],
+            "deleted_file_size": parsed["deleted_file_size"],
+            "format_version": parsed["format_version"],
+            "metadata_status": metadata_status,
+            "metadata_issue": parsed["metadata_issue"],
+            "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
+            # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
+            "recycle_body_status": body_status,
+            "paired_payload_kind": payload_kind,
+            "paired_payload_hashes": payload_hashes,
+            **(
+                {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
+                if payload_kind == "directory" and paired_payload is not None
+                else {}
+            ),
+            "validation_required": True,
+            "validation_guidance": "Recycle Bin $I metadata is mapped to the sibling $R payload when present; validate high-value deletion timelines with MFT/USN and shell activity.",
+            "recovery": build_recovery_record(
+                CANDIDATE_KIND_DELETED_ENTRY,
+                subtype="recycle-bin-i-file",
+                confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
+                validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
+                deletion_state="unknown" if not metadata_complete or original_present else "recycled" if sid else "deleted",
+                source_path=str(metadata_path.resolve()),
+                source_record_id=suffix,
+                limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind, body_status)
+                + (" The original path exists in the evidence: the item was restored, or a file of that name was made again." if original_present else ""),
+            ),
+            "risk_flags": ["deleted-file-recycle-bin"],
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "recycle-bin-known-answer-fixture-required",
+                "mft-usn-delete-correlation-required",
+            ],
+        },
+    )
+    yield from refusals
+    yield from payload_refusals
 
 
-def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
+def recycle_payload(
+    payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0
+) -> tuple[str, dict[str, str], list[ArtifactRecord]]:
+    """``(body status, hashes, error rows)`` of a deleted file; the status is ``unknown`` when it cannot be opened."""
+    try:
+        status = recycle_body_status(payload, kind, index, size_rounding=size_rounding)
+    except OSError as exc:
+        return "unknown", {}, [unreadable_path_record(PROVIDER_NAME, payload, exc, subject_ko="휴지통에 있는 파일을")]
+    if payload is None or kind != "file" or status in ("empty", "reused"):
+        return status, {}, []
+    return status, *hashes_or_refusal(payload)
+
+
+def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0) -> str:
     """``present``, ``missing``, ``zero-filled``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
-    WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
+    WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content.
+    ``size_rounding``: how far the recorded size of an older index may be above the file size."""
     if payload is None:
         return "missing"
     if kind == "directory":
@@ -127,7 +158,7 @@ def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, obj
         return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
     if storage_reuse(payload):
         return "reused"
-    if size_known and size != index["deleted_file_size"]:
+    if size_known and not 0 <= index["deleted_file_size"] - size <= size_rounding:
         return "size-mismatch"
     with payload.open("rb") as handle:
         while chunk := handle.read(1 << 20):
@@ -138,7 +169,13 @@ def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, obj
 
 def original_path_in_evidence(volume_root: Path, original_path: str) -> bool:
     drive, separator, below = original_path.partition(":\\")
-    return bool(separator and len(drive) == 1 and below) and volume_root.joinpath(*below.split("\\")).exists()
+    if not (separator and len(drive) == 1 and below):
+        return False
+    try:
+        return volume_root.joinpath(*below.split("\\")).exists()
+    except OSError:
+        # WHY: a damaged record can hold a name that this file system does not take, so no file here has it.
+        return False
 
 
 def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
@@ -221,7 +258,10 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
     is present; ``partial`` keeps the fixed header but withholds the path;
     ``unreadable`` keeps nothing.
     """
-    blob = read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2)
+    return parse_recycle_bin_i_data(read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2))
+
+
+def parse_recycle_bin_i_data(blob: bytes) -> dict[str, object]:
     empty: dict[str, object] = {
         "format_version": 0,
         "deleted_file_size": 0,

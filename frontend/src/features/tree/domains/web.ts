@@ -57,7 +57,15 @@ export const WEB_DOMAIN: DomainDef = {
       detail: true,
       typeLabels: { "browser-acquisition-anomaly": "취득 이상", "browser-parse-error": "파싱 오류" },
     },
-    { id: "web-cache", label: "캐시(WebCache)", target: a("browser", ["webcachev01-ese-file"]) },
+    {
+      id: "web-cache",
+      label: "IE 기록 파일(WebCache·index.dat)",
+      target: a("browser", ["webcachev01-ese-file", "msiecf-file"]),
+      typeLabels: {
+        "webcachev01-ese-file": "WebCacheV01.dat 파일",
+        "msiecf-file": "index.dat 파일(IE 4~9)",
+      },
+    },
     // r2 M3: decoded Chromium Simple Cache / blockfile / CacheStorage entries and WebCache Content rows.
     { id: "web-cache-entries", label: "캐시 항목", target: a("browser", ["browser-cache-entry"]) },
     // Local Storage / Session Storage / IndexedDB key-value candidates: where a web app
@@ -77,7 +85,7 @@ export const WEB_DOMAIN: DomainDef = {
       // WebCacheV01 container rows reuse the browser row types: a server-filtered view
       // (`browser=ie-edge-legacy`), counted from `/tree` field_type_counts.browser.
       id: "web-legacy-ie",
-      label: "레거시 Edge/IE(WebCache)",
+      label: "레거시 Edge/IE(WebCache·index.dat)",
       target: {
         ...a("browser", ["browser-history", "browser-cache-entry", "browser-cookie", "browser-download"]),
         cols: ["details.webcache_container"],

@@ -16,6 +16,7 @@ from .values import registry_filetime_from_bytes, registry_text, registry_unix_t
 # Semantic plugins over the native reader.
 # ---------------------------------------------------------------------------
 
+NETWORK_ADAPTER_CLASS = "{4D36E972-E325-11CE-BFC1-08002BE10318}"
 SERVICE_START_LABELS = {0: "부팅(Boot)", 1: "시스템(System)", 2: "자동(Auto)", 3: "수동(Manual)", 4: "사용 안 함(Disabled)"}
 SERVICE_TYPE_LABELS = {
     0x1: "커널 드라이버",
@@ -190,17 +191,24 @@ def network_interface_records(context: NativeHiveRowContext, ccs: str) -> Iterab
     if interfaces is None:
         return
     connection_names: dict[str, str] = {}
-    network = hive.open_key(f"{ccs}\\Control\\Network\\{{4D36E972-E325-11CE-BFC1-08002BE10318}}")
+    network = hive.open_key(f"{ccs}\\Control\\Network\\{NETWORK_ADAPTER_CLASS}")
     for adapter in hive.subkeys(network) if network is not None else []:
         connection = hive.subkey(adapter, "Connection")
         if connection is not None:
             connection_names[str(adapter.name).lower()] = registry_text(hive.values_dict(connection).get("Name"))
+    descriptions: dict[str, str] = {}
+    adapters = hive.open_key(f"{ccs}\\Control\\Class\\{NETWORK_ADAPTER_CLASS}")
+    for adapter in hive.subkeys(adapters) if adapters is not None else []:
+        adapter_values = hive.values_dict(adapter)
+        if guid := registry_text(adapter_values.get("NetCfgInstanceId")):
+            descriptions[guid.lower()] = registry_text(adapter_values.get("DriverDesc"))
     for interface in hive.subkeys(interfaces):
         values = hive.values_dict(interface)
         name = str(interface.name)
         fields = {
             "interface_guid": name,
             "connection_name": connection_names.get(name.lower(), ""),
+            "adapter_description": descriptions.get(name.lower(), ""),
             "dhcp_enabled": bool(values.get("EnableDHCP")) if isinstance(values.get("EnableDHCP"), int) else None,
             "ip_address": registry_text(values.get("IPAddress")),
             "subnet_mask": registry_text(values.get("SubnetMask")),
@@ -225,5 +233,5 @@ def network_interface_records(context: NativeHiveRowContext, ccs: str) -> Iterab
             fields=fields,
             timestamp=str(fields["lease_obtained_at"] or ""),
             timestamp_label="dhcp_lease_obtained",
-            raw_preview=f"{name} {address}".strip(),
+            raw_preview=" ".join(filter(None, (name, address, str(fields["adapter_description"])))),
         )

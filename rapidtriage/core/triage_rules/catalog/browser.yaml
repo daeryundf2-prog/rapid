@@ -97,6 +97,11 @@ families:
     aliases:
     - danger_type
   aux_columns:
+  - key: record_deleted_flag
+    label: 지워진 기록
+    value_labels:
+      'true': 지워진 기록
+      'false': 산 기록
   - key: tab_url
     semantic: url
     label: 탭 URL
@@ -161,6 +166,11 @@ families:
     semantic: url
     label: 주소 (URL)
     format: url
+  - key: record_deleted_flag
+    label: 지워진 기록
+    value_labels:
+      'true': 지워진 기록
+      'false': 산 기록
   - key: title
     label: 제목
   - key: visit_count
@@ -229,6 +239,11 @@ families:
   - key: value_present
     label: 값 있음
   aux_columns:
+  - key: record_deleted_flag
+    label: 지워진 기록
+    value_labels:
+      'true': 지워진 기록
+      'false': 산 기록
   - key: value_encrypted
     label: 값 암호화
   - key: top_frame_site_key
@@ -321,6 +336,11 @@ families:
     semantic: url
     label: 주소 (URL)
     format: url
+  - key: record_deleted_flag
+    label: 지워진 기록
+    value_labels:
+      'true': 지워진 기록
+      'false': 산 기록
   - key: title
     label: 제목
   - key: search_engine_host
@@ -520,6 +540,11 @@ families:
   - key: profile
     label: 프로필
   aux_columns:
+  - key: record_deleted_flag
+    label: 지워진 기록
+    value_labels:
+      'true': 지워진 기록
+      'false': 산 기록
   - key: content_length
     label: 콘텐츠 길이 (Content-Length)
     format: bytes
