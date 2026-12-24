@@ -5,6 +5,7 @@ import { preciseTimeOf } from "../../utils/time";
 import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
+import { recycleBodyLabel } from "../viewer/fieldFormat";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, sha256Of } from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
@@ -161,7 +162,7 @@ const profiles: Record<string, Profile> = {
     name: "삭제 흔적",
     time: "deleted_at",
     who: "sid_hint",
-    what: "original_path deleted_file_size paired_payload_path",
+    what: "original_path deleted_file_size paired_payload_path recycle_body_status",
   },
   mft: {
     name: "파일 시스템",
@@ -263,6 +264,7 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
     .map((key) => {
       const c = field(family, key);
       const value = scalar(reportValue(d, family, key, omitted)?.value);
+      if (key === "recycle_body_status") return pair("본문 상태", recycleBodyLabel(value));
       return pair(c?.label || key, value.length > 300 ? `${value.slice(0, 300)}… [발췌]` : value);
     })
     .filter(Boolean)

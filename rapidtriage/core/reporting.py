@@ -610,6 +610,7 @@ RECYCLE_BODY_LABELS = {
     "zero-filled": "대응 $R 파일의 내용이 전부 0",
     "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
     "reused": "대응 $R 파일의 저장 자리를 다른 파일이 씀(원래 내용 아님)",
+    "possibly-reused": "대응 $R 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)",
 }
 
 

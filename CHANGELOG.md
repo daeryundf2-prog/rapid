@@ -4,6 +4,24 @@
 
 ### Added
 
+- A `$MFT`, `$LogFile`, `$I30`, change journal, Recycle Bin or exported stream file that cannot be opened is an error row, no
+  longer an empty result; files the signature check could not open are counted and named.
+- Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
+  activity and the browser tables; a search is dated by a live record when there is one. Missing or damaged `index.dat`
+  records are reported, and one damaged file no longer ends the file system collection.
+- Image extraction recovers the Recycle Bin, user registries, Internet Explorer history and Outlook Express stores of Windows XP
+  before the file limit is spent, as it does for later versions.
+- Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a
+  result is not complete (time limit, unread documents) next to the number of matches.
+- Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the
+  installation time of Windows XP to 8.1 in the timeline.
+- Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
+  of the computer only and is shown without a time zone.
+- Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
+  the item was restored or removed.
+- Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet
+  Explorer 3 caches, Windows 95-Me registries and `.pwl`), and Chrome or Thunderbird folders at their Windows XP place.
+  Outlook Express folders are listed with their mail folders and newsgroups, not reported as a missing mail client.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
@@ -865,6 +883,59 @@
   file. The console says so in the 공개 사항 of runs made before. A part that cannot be decoded (damage, or a deleted file
   that was overwritten) no longer drops the file or shifts what follows: it reads as zeros, and the report and
   `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too.
+- Windows event logs: group and account management events (4729, 4733, 4799, 4767 and others) name who acted, not the
+  group or account that was changed; lock and unlock (4800, 4801), task registration (106) and Defender detection (1116)
+  rows name their account, 4697 the account the service runs as, and 4740 the calling computer as the workstation instead
+  of as a domain. Event exports in UTF-16 or the Korean code page (CSV, JSON, JSONL) are read.
+- Suspicious commands are found as Windows records them: encoded PowerShell with `.exe`, a path or other options
+  before `-enc` (also `-e`, `-ec`), `IEX(` and `vssadmin.exe`, in event detections and in the typed PowerShell
+  history; the encoded text has to decode. A member added to a universal group (4756, for example Enterprise Admins)
+  is a detection like the other groups.
+- Registry: USB disks that use UASP (most external SSDs) are listed as USB devices with their serial number, and their
+  drive letter where the registry records the device path. A `.reg` string cut at a line break is marked. Autostart
+  commands stored as expandable text in a `.reg` file are shown as text and scored; commands below `RunOnceEx`
+  sections are listed. Windows XP hives give the drive letter of a USB stick, the user of a hive below `Documents and
+  Settings`, the file dialog history and the Search Assistant terms. UserAssist paths of 32-bit Windows show
+  `%PROGRAMFILES%`.
+- Remote Desktop: the computers a user connected to are read from `NTUSER.DAT`, and `.reg` files also give the typed
+  computers and the user name of each server. Older `setupapi.dev.<date>.log` files are read as well.
+- Browsers: WebCache rows lost to damage or limits are reported beside the rows that were read; host entries of the
+  Internet Explorer history name their site; search terms keep `+`, `%` and Korean letters.
+- Mobile exports in the Korean code page or UTF-16 keep their letters, and a mobile, cloud or event export cut inside
+  its last letter is read up to there. Exports that read as UTF-8 and as Korean code page text are marked as
+  uncertain. Use `--resume` to correct the rows of an earlier run.
+- Times that name less than an instant. A document time stored without an offset (LibreOffice, some PDF writers) was shown
+  as UTC, nine hours off in Korea; it now stays the clock the document wrote, also in earlier results. A slash date in an
+  imported event log or Windows Search export (`03/05/2024 10:00:00`) became 5 March UTC in the timeline: an open
+  day/month order is now counted as unreadable, a certain one (`05/25/2024`, `25/05/2024`) is a local time. An offset written as `+09` is applied once.
+  `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
+  of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
+  the others out of order.
+  Times without an offset in remote-control logs, local AI app databases and mailboxes inside a ZIP export, and the local
+  visit time of Internet Explorer, are shown as local instead of UTC; an offset in a log line is applied, and the AnyDesk
+  trace files and columns SQLite fills with `CURRENT_TIMESTAMP` are UTC; TeamViewer log times (`2026/05/14`) reach the
+  timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
+  A recorded day now means the same everywhere: a time range that overlaps the day includes it (also `time:` in the
+  search, when the zone of the day is known), it sorts first among the times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
+  zone of a time from the same declarations, also in earlier results. A timeline made by an earlier version keeps its old
+  times: the run's problem list and `timeline-export` say so, and processing the evidence again applies the new rules. A
+  search index made by an earlier version asks to be rebuilt.
+- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
+  viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash) is said instead. A verdict from the separate viewer window marks
+  only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
+  rows after a filter or sort change. Marks from the viewer menu show in the list at once.
+- Console: messages that name only the other party (Android SMS) are one conversation per person and
+  phone, however the number is written, no longer one conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
+  A known account is no longer matched to a SID of another domain by its last number, and the rebuilt event XML
+  shows the process and account that wrote the record. GPS coordinates keep all their digits, a stored NT hash
+  is not hidden behind a missing LM hash, and an uninstall command is not shown as the install location.
+- Console: changing the case closes the analysis dialog and clears the viewer history of the case before.
+  Unsaved viewer notes are kept when the row changes, a saved search opens its results from the tree, and
+  rebuilding the combined view updates its counts, citation and graph.
+- Console: lists that cannot be read say so, with a retry, where they said "not run", "no steps", "not
+  reviewed" or kept searching: analysis history, processing steps, notable items, pictures, chats, folder and
+  registry branches, hex blocks. File extensions the carving dialog cannot use are named instead of dropped.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
@@ -898,7 +969,20 @@
 - A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
   recovered deleted files whose space other files use now, and names a file system it cannot read instead of
   reporting that `ewfmount` failed. A `$R` file of the Recycle Bin among those files is no longer called its content, and
-  a header that belongs to the newer file is not a sign of a disguise.
+  a header that belongs to the newer file is marked as such.
+  This now also covers deleted files that were stored compressed, and space of an NTFS volume that a later file used and was then
+  deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
+  Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
+  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of another kind is marked so and stays a sign of a disguise.
+  The file list, the Recycle Bin rows and the picture, sound and video rows say so on each such file. Deleted files that the built-in reader recovered
+  from NTFS are now listed as deleted; the list called them allocated files of unknown state.
+- A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
+  a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
+  wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
+  A picture whose camera wrote zeros for lack of a position is no longer put on the map at 0, 0.
+- A carved ZIP or 7z archive ends where its own directory or header says. It ran on to the carving limit, so its size and hash were
+  not those of the archive and most programs could not open the ZIP.
+- A photo recovered without its end has a thumbnail of the part that is there, and a 16-bit grey picture no longer has a white one.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.

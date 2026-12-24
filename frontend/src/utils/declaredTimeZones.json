@@ -314,7 +314,7 @@
     "key_last_written_at": "UTC"
   },
   "windows-os-version": {
-    "install_time": "UTC"
+    "installed_at": "UTC"
   },
   "windows-account-lifecycle": {
     "last_logon_at": "UTC",
@@ -641,5 +641,11 @@
   "phone-link-photo": {
     "taken_at": "UTC",
     "updated_at": "UTC"
+  },
+  "registry-network-card": {
+    "key_last_written_at": "UTC"
+  },
+  "email-client-account": {
+    "key_last_written_at": "UTC"
   }
 }

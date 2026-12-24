@@ -31,6 +31,7 @@ describe("riskFlagLabel", () => {
   it("keeps the value after a prefixed flag", () => {
     expect(riskFlagLabel("etl-family:execution")).toBe("ETL 계열: execution");
     expect(riskFlagLabel("signature-mismatch-class:cross-category")).toBe("불일치 갈래: cross-category");
+    expect(riskFlagLabel("deleted-storage-possibly-reused")).toBe("삭제 파일이 덮였을 가능성");
   });
 
   it("leaves an unknown flag to the caller", () => {

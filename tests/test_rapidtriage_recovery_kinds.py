@@ -24,6 +24,8 @@ from rapidtriage.core.recovery import (
     recovery_record_from_payload,
 )
 from rapidtriage.core.reporting import artifact_reading_label
+from rapidtriage.core.timeline.artifact_events import build_artifact_summary
+from rapidtriage.core.timeline.report import activity_count_lines
 
 
 class RecoveryModelUnitTests(unittest.TestCase):
@@ -266,6 +268,28 @@ class FilesystemRecoveryTests(unittest.TestCase):
             [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
         self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("reused", {}))
         self.assertIn("원래 내용 아님", artifact_reading_label(row))
+
+    def test_a_body_that_another_deleted_file_may_have_overwritten_says_so_everywhere(self) -> None:
+        original = "C:\\Users\\kim\\flower.jpg"
+        for body, status in ((b"twelve bytes", "possibly-reused"), (bytes(12), "zero-filled"), (b"short", "size-mismatch")):
+            with self.subTest(status), tempfile.TemporaryDirectory() as tmp_dir:
+                index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
+                swept = Path(tmp_dir) / "fs" / "_deleted_mft"
+                swept.mkdir(parents=True)
+                (swept / "74757-$IKXD1U3.jpg").write_bytes(index + original.encode("utf-16le").ljust(520, b"\x00"))
+                (swept / "74700-$RKXD1U3.jpg").write_bytes(body)
+                (Path(tmp_dir) / "ads-map.json").write_text("{}", encoding="utf-8")
+                (Path(tmp_dir) / "deleted-reused.json").write_text('{"files": [], "possible": [{"name": "74700-$RKXD1U3.jpg"}]}', encoding="utf-8")
+                [record] = collect_recycle_bin_artifacts(swept.parent)
+                row = record.details
+                self.assertEqual(row["recycle_body_status"], status)
+                texts = (
+                    artifact_reading_label(row),
+                    build_artifact_summary("recycle-bin-entry", record.path, row),
+                    "\n".join(activity_count_lines([{"details": {**row, "artifact_type": "recycle-bin-entry"}}])),
+                )
+                self.assertEqual(["덮였을 가능성" in text for text in texts], [status == "possibly-reused"] * 3)
+                self.assertEqual("may have written it last" in row["recovery"]["limitations"][0], status == "possibly-reused")
 
     def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
         for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):

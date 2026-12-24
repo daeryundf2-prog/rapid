@@ -17,7 +17,7 @@ import {
   zoneName,
 } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
-import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
+import { inGeoBox, parseGeo, parseHours } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
 
 export { inGeoBox, parseGeo, parseHours };

@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
-from ....core.deleted_storage import storage_reuse
+from ....core.deleted_storage import possibly_reused, storage_reuse
 from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
@@ -144,7 +144,8 @@ def recycle_payload(
 
 
 def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0) -> str:
-    """``present``, ``missing``, ``zero-filled``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
+    """``present``, ``missing``, ``zero-filled``, ``reused`` when other files have taken its storage since, ``possibly-reused`` when
+    another deleted file had the same storage and the order is not known, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
     WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content.
     ``size_rounding``: how far the recorded size of an older index may be above the file size."""
@@ -163,7 +164,7 @@ def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, obj
     with payload.open("rb") as handle:
         while chunk := handle.read(1 << 20):
             if chunk.count(0) != len(chunk):
-                return "present"
+                return "possibly-reused" if possibly_reused(payload) else "present"
     return "zero-filled"
 
 
@@ -239,7 +240,9 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, 
     if body_status in ("empty", "size-mismatch"):
         return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
     if body_status == "reused":
-        return "$I metadata confirms the file was recycled; other files use the storage of the paired $R file now, so its bytes are not, or not all, the content."
+        return "$I metadata confirms the file was recycled; other files have taken the storage of the paired $R file since, so its bytes are not, or not all, the content."
+    if body_status == "possibly-reused":
+        return "$I metadata confirms the file was recycled; another deleted file had the storage of the paired $R file and may have written it last, so its bytes and hash may not be those of the content."
     if body_status == "zero-filled":
         return "$I metadata confirms the file was recycled; the paired $R file holds nothing but zeros."
     if payload_kind:

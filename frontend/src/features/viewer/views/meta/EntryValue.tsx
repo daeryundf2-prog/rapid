@@ -18,6 +18,7 @@ import {
   hexLabel,
   logonTypeLabel,
   numberLabel,
+  recycleBodyLabel,
   severityLabel,
 } from "../../fieldFormat";
 import { fieldTimeZone, isRecord, type SheetEntry } from "../../fieldSheets";
@@ -259,6 +260,8 @@ export function EntryValue({
         return coded(eventLevelLabel(raw));
       case "logonType":
         return coded(logonTypeLabel(raw));
+      case "recycleBody":
+        return coded(recycleBodyLabel(raw));
       case "detectionSeverity":
         return coded(severityLabel(raw));
       case "bytes":

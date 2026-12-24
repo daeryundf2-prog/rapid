@@ -215,6 +215,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             body = f"대응 {bin_file} 파일의 크기가 {index} 기록과 다름: {Path(payload).name or payload}"
         elif context.get("recycle_body_status") == "reused":
             body = f"대응 {bin_file} 파일의 저장 자리를 다른 파일이 씀(원래 내용 아님): {Path(payload).name or payload}"
+        elif context.get("recycle_body_status") == "possibly-reused":
+            body = f"대응 {bin_file} 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨): {Path(payload).name or payload}"
         else:
             body = ""
         bits = [name, original, f"— {body}" if body else ""]
