@@ -296,6 +296,20 @@ class ComputedColumnTests(DamagedEvidenceTest):
 
         self.assertEqual((kept["browser-history"], summary["collection_status"], self.unread(rows)), (20, "completed", []))
 
+    def test_a_caller_that_allows_recursive_views_keeps_them_in_a_collection(self) -> None:
+        view = "CREATE VIEW three AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n"
+        chrome_history(self.root, "ALTER TABLE urls ADD COLUMN host TEXT AS (substr(url, 8))", view)
+        damaged = self.root / "main.db"
+        database(damaged, "CREATE TABLE Messages(id INTEGER PRIMARY KEY, body)", view,
+                 *(f"INSERT INTO Messages VALUES({n}, '{'x' * 400}')" for n in range(1, 101)))  # fmt: skip
+        damage_leaf_pages(damaged, "Messages", 1)
+        for path in (self.root / CHROME, damaged):
+            with self.subTest(path=path.name), source_damage_sink(lambda _source, _reason: None):
+                with open_sqlite_snapshot(path, recursive_views=True) as connection:
+                    self.assertEqual(connection.execute("SELECT count(*) FROM three").fetchone()[0], 3)
+                with open_sqlite_snapshot(path) as connection, self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
+                    connection.execute("SELECT count(*) FROM three").fetchone()
+
     def test_a_small_database_cannot_compute_large_rows(self) -> None:
         database(
             self.root / CHROME,

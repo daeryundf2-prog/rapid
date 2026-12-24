@@ -930,7 +930,8 @@
   pictures. Lists, the record view, the selection CSV, citations, the map and 사용자 행위 now show them as written,
   marked 현지(미확정), and time conditions do not decide them as UTC.
 - The search index stored such times as UTC, so an afternoon entry was found by a night search. They are kept as
-  written (`ts_wall`), time conditions leave them out and the search says how many. An index built earlier has to be
+  written (`ts_wall`), time conditions leave them out and the search says how many. This includes times of the Windows
+  activity history (`ActivitiesCache.db`) that are stored as text without an offset. An index built earlier has to be
   rebuilt; the console asks for it.
 - 특이사항 read message times without an offset as UTC: afternoon messages were a night burst and night messages were
   not. Hours are read as written now, and `incident_window.zone_undetermined_times` counts times of unknown zone that

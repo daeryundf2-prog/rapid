@@ -8,13 +8,18 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
+from rapidtriage.artifacts.windows.system.app_activity import (
+    build_activity_style_records,
+)
 from rapidtriage.artifacts.windows.system.setupapi_usb import (
     collect_setupapi_usb_artifacts,
     setupapi_usb_device_rows,
@@ -24,11 +29,12 @@ from rapidtriage.core.case_db.time_analysis import with_labelled_offset
 from rapidtriage.core.case_export import _file_record_node
 from rapidtriage.core.case_report import bookmark_record_time_line
 from rapidtriage.core.derived.engine import _row_time
-from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
+from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS, is_date_only
 from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
 from rapidtriage.core.search_index.query import QueryError
+from rapidtriage.core.search_index.row_values import _detail_times
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.timeline import (
     TIMELINE_FIELD_MAP,
@@ -416,8 +422,31 @@ class RowZoneStatementTests(unittest.TestCase):
         self.assertEqual(normalize_cloud_audit(row, source_path="/x/other/a.json")["timestamp_timezone"], "local-unknown")
 
 
+class ActivityRowZoneTests(unittest.TestCase):
+    def test_an_activity_time_without_an_offset_is_no_utc_time(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Users/kim/AppData/Local/ConnectedDevicesPlatform/L.kim/ActivitiesCache.db"
+            path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(path)) as connection:
+                connection.execute("CREATE TABLE Activity(Id TEXT, AppId TEXT, StartTime)")
+                connection.executemany("INSERT INTO Activity VALUES(?, 'x', ?)", [("a", "2024-01-15 10:30:00"), ("b", 1705282200)])
+                connection.commit()
+            rows = build_activity_style_records(path, "activities-cache-db", "activities-cache-sqlite", Path(folder))
+            times = [_detail_times(row.artifact_type, row.details) for row in rows if row.artifact_type == "activities-cache-row-candidate"]
+        # WHY: timestamp 1705282200 is 2024-01-15T01:30:00Z; the text names no instant.
+        self.assertEqual([(time.millis, time.wall) for (time,) in times], [(None, "2024-01-15T10:30:00"), (1705282200000, "")])
+
+
 class DateOnlyTests(unittest.TestCase):
     """Uninstall ``InstallDate`` is ``YYYYMMDD`` and shadow(5) counts days: neither records a time of day."""
+
+    def test_eight_digits_that_are_no_calendar_day(self) -> None:
+        for text in ("20240131", "19991231", "2024-01-31", "2024-02-29"):
+            self.assertTrue(is_date_only(text), text)
+        for text in ("12345678", "99999999", "00000000", "20241345", "20230229", "2024-13-45", "2024-1-031", "2024-+1-01"):
+            with self.subTest(text=text):
+                self.assertFalse(is_date_only(text))
+                self.assertEqual(_detail_times("x", {"elapsed_time": text}), [])
 
     def test_an_install_day_is_not_an_event_at_midnight(self) -> None:
         (event,) = events("windows-installed-program", {"install_date": "20240501", "display_name": "x"})
