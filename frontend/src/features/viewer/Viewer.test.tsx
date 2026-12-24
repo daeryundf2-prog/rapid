@@ -650,15 +650,13 @@ describe("Viewer: history and navigation", () => {
     expect(getViewerTarget()?.ref.locator).toBe("/candidates/1");
   });
 
-  it("'같은 출처의 다른 행' emits navigate.rows-for-source when a handler is registered", async () => {
+  it("'같은 출처의 다른 행' runs navigate.rows-for-source when a handler is registered", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     // It lives in the one "⋯" 더보기 menu (review #6).
     fireEvent.click(screen.getByRole("button", { name: "더보기" }));
     const button = screen.getByRole("menuitem", { name: "같은 출처의 다른 행" });
     expect(button.getAttribute("aria-disabled")).toBe("true");
     const run = vi.fn();
-    const events: unknown[] = [];
-    window.addEventListener("rapidtriage:command", (event) => events.push((event as CustomEvent).detail));
     act(() => {
       registerCommand({ id: "navigate.rows-for-source", label: "같은 출처 행", group: "navigate", run });
     });
@@ -666,7 +664,6 @@ describe("Viewer: history and navigation", () => {
     expect(enabled.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(enabled);
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
-    expect(events).toEqual([{ id: "navigate.rows-for-source", target: getViewerTarget() }]);
   });
 });
 

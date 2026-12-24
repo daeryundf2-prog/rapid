@@ -30,8 +30,7 @@
  * Navigation the viewer cannot perform itself (e.g. "같은 출처의 다른 행")
  * goes through `dispatchCommand(id)`: it runs the registered command when
  * one exists (S3/S4 register `navigate.rows-for-source` and read the source
- * path from `useViewerTarget`), and always emits a `rapidtriage:command`
- * CustomEvent with `{ id, target }` for listeners outside the registry.
+ * path from `useViewerTarget`).
  */
 
 import { useMemo, useSyncExternalStore } from "react";
@@ -249,9 +248,6 @@ export function useRouteFilterKey(): string {
 
 export async function dispatchCommand(id: string, ctx: CommandContext): Promise<boolean> {
   const command = getCommand(id);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("rapidtriage:command", { detail: { id, target: state.target } }));
-  }
   if (!command) return false;
   if (command.disabledReason?.(ctx)) return false;
   await command.run(ctx);
