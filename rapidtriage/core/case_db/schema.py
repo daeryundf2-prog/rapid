@@ -406,6 +406,17 @@ def insert_document_trigram_row(connection: sqlite3.Connection, rowid: int, titl
         )
 
 
+def _names_a_case_database(path: Path) -> bool:
+    """Whether the stored bytes, read past the journal, are those of a case DB.
+
+    WHY: a user can name an evidence database here; undoing its unfinished write would change the evidence file."""
+    try:
+        with closing(sqlite3.connect(sqlite_file_uri(path, "mode=ro&immutable=1"), uri=True)) as connection:
+            return get_schema_version(connection) > 0
+    except (sqlite3.DatabaseError, CaseDatabaseError):
+        return False
+
+
 def _open_existing(path: Path) -> sqlite3.Connection:
     """A read-only connection to a DB of this program, after SQLite has undone a write that was cut short."""
     for options in ("mode=ro", "mode=rw", "mode=ro"):
@@ -418,6 +429,8 @@ def _open_existing(path: Path) -> sqlite3.Connection:
             # read-only connection must not apply it. Every later run in the folder then failed to build its case DB.
             if options != "mode=ro" or "readonly" not in str(exc) or not sidecar(path, "-journal").is_file():
                 raise
+            if not _names_a_case_database(path):
+                raise sqlite3.OperationalError("another program left an unfinished write in this file") from exc
             continue
         except sqlite3.DatabaseError:
             connection.close()

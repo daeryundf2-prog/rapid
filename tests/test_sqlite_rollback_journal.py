@@ -20,19 +20,24 @@ from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 ROWS = 300
 
 
-def _unfinished_write(folder: Path, name: str, *, table: str = "visits", rows: int = ROWS) -> Path:
-    """``name`` and its journal in ``folder`` as an image of a running computer holds them, during a write of 200 more rows."""
+def _unfinished_write(folder: Path, name: str, *, table: str = "visits", rows: int = ROWS, extra_table: bool = False) -> Path:
+    """``name`` and its journal in ``folder`` as an image of a running computer holds them.
+
+    The write is larger than the memory of SQLite: most of its pages are in the file already, the last ones are not."""
     folder.mkdir(parents=True, exist_ok=True)
     producer = folder.parent / f"producer-{name}.db"
     connection = sqlite3.connect(producer, isolation_level=None)
     connection.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, body TEXT)")
+    if extra_table:
+        connection.execute("CREATE TABLE other(body TEXT)")
+        connection.execute("INSERT INTO other VALUES ('x')")
     connection.execute("BEGIN")
     connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", ((index, "저장됨" * 60) for index in range(rows)))
     connection.execute("COMMIT")
-    connection.execute("PRAGMA cache_size=1")
+    connection.execute("PRAGMA cache_size=10")
     connection.execute("BEGIN")
-    connection.execute(f"UPDATE {table} SET body = 'unfinished'")
     connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", ((index, "끝나지 않음" * 40) for index in range(rows, rows + 200)))
+    connection.execute(f"UPDATE {table} SET body = 'unfinished' WHERE id < {rows}")
     target = folder / name
     shutil.copyfile(producer, target)
     shutil.copyfile(f"{producer}-journal", f"{target}-journal")
@@ -95,22 +100,80 @@ def test_pages_of_another_database_never_become_rows(tmp_path: Path, rows: int) 
     assert provenance["journal_outcome"] != "applied"
 
 
-@pytest.mark.parametrize("still_there", [True, False])
-def test_a_journal_that_names_another_file_never_reaches_that_file(tmp_path: Path, still_there: bool) -> None:
+def test_a_twin_of_the_database_never_gives_rows(tmp_path: Path) -> None:
+    """Two new profiles of one browser have the same tables, sizes and change counters, so their first pages are equal."""
+    folders = {}
+    for name in ("own", "twin"):
+        folder = folders[name] = tmp_path / name
+        folder.mkdir()
+        with closing(sqlite3.connect(folder / "History", isolation_level=None)) as connection:
+            connection.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY, body TEXT)")
+            connection.execute("BEGIN")
+            connection.executemany("INSERT INTO visits VALUES (?, ?)", ((index, f"{name:>8}{index:040}") for index in range(60)))
+            connection.execute("COMMIT")
+            if name == "twin":
+                connection.execute("BEGIN IMMEDIATE")
+                connection.executemany("INSERT INTO visits VALUES (?, ?)", ((index, "x" * 3000) for index in range(60, 90)))
+                connection.execute("PRAGMA cache_spill = 1")
+                connection.execute("PRAGMA cache_size = 1")
+                connection.executemany("INSERT INTO visits VALUES (?, ?)", ((index, "x" * 3000) for index in range(90, 99)))
+                shutil.copyfile(folder / "History-journal", folders["own"] / "History-journal")
+                connection.execute("ROLLBACK")
+
+    provenance: dict[str, object] = {}
+    with open_sqlite_snapshot(folders["own"] / "History", provenance=provenance) as connection:
+        bodies = {row[0].split("0")[0].strip() for row in connection.execute("SELECT body FROM visits")}
+
+    assert bodies == {"own"}
+    assert provenance["journal_outcome"] != "applied"
+
+
+@pytest.mark.parametrize(("folder", "leftover", "outcome"), [
+    ("evidence", True, "applied"),
+    ("evidence", False, "no-change"),
+    ("elsewhere", False, "not-applied"),
+])
+@pytest.mark.parametrize("magic_alone", [False, True])
+def test_a_file_named_in_the_journal_is_never_touched(
+    tmp_path: Path, folder: str, leftover: bool, outcome: str, magic_alone: bool
+) -> None:
     database = _unfinished_write(tmp_path / "evidence", "History")
-    victim = tmp_path / "분석관.txt"
-    victim.write_text("keep", encoding="utf-8")
-    if still_there:
-        (database.parent / victim.name).write_bytes(b"")
+    victim = tmp_path / folder / "분석관.txt"
+    victim.parent.mkdir(exist_ok=True)
+    if leftover or folder != "evidence":
+        victim.write_text("keep", encoding="utf-8")
     name = str(victim).encode()
-    record = bytes(4) + name + len(name).to_bytes(4, "big") + (sum(byte - 256 if byte > 127 else byte for byte in name) % 2**32).to_bytes(4, "big") + JOURNAL_MAGIC
-    with Path(f"{database}-journal").open("ab") as journal:
-        journal.write(record)
+    checksum = sum(byte - 256 if byte > 127 else byte for byte in name) % 2**32
+    record = bytes(4) + name + len(name).to_bytes(4, "big") + checksum.to_bytes(4, "big") + JOURNAL_MAGIC
+    journal = Path(f"{database}-journal")
+    if magic_alone:
+        journal.write_bytes(journal.read_bytes()[:28] + record[4:])
+    else:
+        with journal.open("ab") as handle:
+            handle.write(record)
 
     _rows, provenance, _notes = _read(database)
 
-    assert provenance["journal_outcome"] == ("applied" if still_there else "no-change")
-    assert victim.read_text(encoding="utf-8") == "keep"
+    if not magic_alone:
+        assert provenance["journal_outcome"] == outcome
+    if leftover or folder != "evidence":
+        assert victim.read_text(encoding="utf-8") == "keep"
+
+
+def test_damage_elsewhere_does_not_bring_back_unfinished_rows(tmp_path: Path) -> None:
+    folder = tmp_path / "evidence"
+    database = _unfinished_write(folder, "History", extra_table=True)
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro&immutable=1", uri=True)) as connection:
+        root = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'other'").fetchone()[0]
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+    with database.open("r+b") as handle:
+        handle.seek((root - 1) * page_size)
+        handle.write(b"\xee" * page_size)
+
+    rows, provenance, _notes = _read(database)
+
+    assert rows == (ROWS, 0)
+    assert provenance["journal_outcome"] == "applied"
 
 
 def test_browser_rows_say_how_the_journal_was_read(tmp_path: Path) -> None:

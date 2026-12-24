@@ -33,10 +33,12 @@ function WalBanner({
   runId,
   path,
   profile,
+  journalNote,
 }: {
   runId: string;
   path: string;
   profile: SqliteSidecarStateProfile;
+  journalNote?: string;
 }) {
   const [wal, setWal] = useState<{ busy: boolean; data: SqliteWalPreview | null; error: string | null }>({
     busy: false,
@@ -63,9 +65,12 @@ function WalBanner({
     >
       <p className="sqlite-wal-title">
         {requiresReview
-          ? "WAL/저널 사이드카가 있습니다. 아래 행은 체크포인트 전 변경을 포함하지 않을 수 있습니다."
+          ? journalNote
+            ? "이 DB 옆에 저널 파일이 있습니다."
+            : "WAL/저널 사이드카가 있습니다. 아래 행은 체크포인트 전 변경을 포함하지 않을 수 있습니다."
           : "WAL/SHM/저널 사이드카가 발견되지 않았습니다."}
       </p>
+      {journalNote ? <p>{journalNote}</p> : null}
       <p className="viewer-note">
         WAL {sidecars.wal?.exists ? "있음" : "없음"} · SHM {sidecars.shm?.exists ? "있음" : "없음"} · 롤백
         저널 {sidecars.rollback_journal?.exists ? "있음" : "없음"}
@@ -155,7 +160,12 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
   return (
     <div className="sqlite-view">
       {sidecar && Object.keys(sidecar).length ? (
-        <WalBanner runId={runId} path={preview.path} profile={sidecar} />
+        <WalBanner
+          runId={runId}
+          path={preview.path}
+          profile={sidecar}
+          journalNote={sqlite.database_metadata?.sqlite_snapshot?.journal_note_ko}
+        />
       ) : null}
       {!tables.length ? (
         <p className="viewer-empty">{sqlite.error || "사용자 테이블이 없는 SQLite 데이터베이스입니다."}</p>

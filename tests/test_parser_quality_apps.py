@@ -86,9 +86,10 @@ class SqliteJournalSnapshotTests(unittest.TestCase):
     def test_unfinished_write_is_undone_on_a_copy(self) -> None:
         producer = self.root / "producer.db"
         connection = self.make_db(producer, rows=400)
-        connection.execute("PRAGMA cache_size=1")
+        connection.execute("PRAGMA cache_size=10")
         connection.execute("BEGIN")
-        connection.execute("UPDATE t SET body = 'uncommitted'")
+        connection.executemany("INSERT INTO t VALUES (?, ?)", [(index, "새 행" * 200) for index in range(400, 500)])
+        connection.execute("UPDATE t SET body = 'uncommitted' WHERE id < 400")
         journal = Path(str(producer) + "-journal")
         target = self.evidence / "History"
         # Copy while the write transaction is open: the journal is hot.

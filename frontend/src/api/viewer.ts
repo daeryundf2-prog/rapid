@@ -72,7 +72,11 @@ export interface SqlitePreviewPayload {
   table_count?: number;
   tables?: SqlitePreviewTable[];
   sidecar_state_profile?: SqliteSidecarStateProfile;
-  database_metadata?: { page_size?: number | string; sidecar_state_profile?: SqliteSidecarStateProfile };
+  database_metadata?: {
+    page_size?: number | string;
+    sidecar_state_profile?: SqliteSidecarStateProfile;
+    sqlite_snapshot?: { journal_note_ko?: string };
+  };
   truncated?: boolean;
   error?: string;
 }

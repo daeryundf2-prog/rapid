@@ -64,6 +64,17 @@ describe("SqliteView", () => {
     expect(screen.getByRole("button", { name: /handles/ }).textContent).toBe("handles3행");
   });
 
+  it("says how a journal beside the database was read", () => {
+    installFetch({ "source-sqlite-table": tablePage });
+    const source = sqlitePreview({ requires_wal_review: true, sidecars: { rollback_journal: { exists: true } } });
+    const note = "SQLite DB 옆의 저널을 적용하지 않고 DB에 저장된 그대로 읽었습니다.";
+    if (source.sqlite) source.sqlite.database_metadata = { sqlite_snapshot: { journal_note_ko: note } };
+    render(<SqliteView runId="r1" preview={source} />);
+    const banner = screen.getByTestId("sqlite-wal-banner");
+    expect(banner.textContent).toContain(note);
+    expect(banner.textContent).not.toContain("체크포인트 전 변경을 포함하지 않을 수");
+  });
+
   it("lists tables and pages rows 200 at a time", async () => {
     const calls = installFetch({ "source-sqlite-table": tablePage });
     render(<SqliteView runId="r1" preview={sqlitePreview()} />);

@@ -235,7 +235,8 @@ def build_incremental_reuse_plan(
             "rebuild-all-stages-identity-unproven"
             if identity_blockers
             else "rebuild-affected-stages"
-            if added or removed or changed
+            # WHY: an image over the file limit lists only its first evidence files; the digest covers all of them.
+            if added or removed or changed or previous_fingerprint.get("fingerprint") != current_fingerprint.get("fingerprint")
             else "safe-to-reuse-stage-outputs"
         ),
         "ready_for_commercial_claim": False,
