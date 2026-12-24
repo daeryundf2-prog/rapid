@@ -10,13 +10,13 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
-  /** Sources that could not be read: their zeros are not counts. */
+  /** WHY: names each evidence source that could not be read; its zeros are not counts. */
   unreadable?: ("case_db" | "case_json")[];
 }
 
 const REVIEW_SOURCE_LABEL = { case_db: "케이스 DB(판정)", case_json: "북마크 파일" };
 
-/** Rejects when a source could not be read, so a page says 확인 못 함 instead of 0건. */
+/** WHY: rejects when an evidence source could not be read, so a page says 확인 못 함 instead of 0건. */
 export async function getReviewCounts(runId: string): Promise<ReviewCounts> {
   const counts = await api<ReviewCounts>(`/api/runs/${encodeURIComponent(runId)}/review-counts`);
   if (counts.unreadable?.length) {
