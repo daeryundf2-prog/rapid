@@ -98,7 +98,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   // Step 3: options + summary; the request the UI sends must match the summary 1:1.
   await expect(dialog.getByTestId("wizard-step-options")).toBeVisible();
   await dialog.getByLabel("모드").selectOption("fraud");
-  // Everything the request carries is on this step, with the value the examiner sees there.
+  // WHY: the evidence is processed with these options, so everything the request carries is on this step as the examiner sees it.
   await dialog.getByRole("button", { name: "고급 옵션 펼치기" }).click();
   await dialog.getByLabel("최대 파일 수 (0 = 제한 없음)").fill("5000");
   const value = (label: string) => dialog.getByLabel(label).inputValue();

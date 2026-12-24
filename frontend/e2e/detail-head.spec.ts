@@ -89,7 +89,7 @@ test("S3 history from another run cannot step the active grid at a matching row 
     await expect(nav).toContainText(/^1 \/ \d+/);
     const originalPath = (await title.getAttribute("title")) ?? "";
     expect(originalPath).not.toBe("");
-    // Both runs name the same place in the evidence; the location on this computer tells them apart.
+    // WHY: both runs name the same place in the evidence; only the location on this computer tells them apart.
     const meta = viewer.getByRole("tab", { name: /메타/ });
     const onThisPc = viewer.getByText(/rt-v2-e2e-detail-head-/).first();
     await meta.click();

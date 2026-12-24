@@ -403,7 +403,6 @@ test("opening the same artifact index after re-import shows the replacement reco
       JSON.stringify({ artifacts: [], records_file: "records.jsonl", record_count: count }),
     );
 
-    // The start screen has no palette button; the key works on every screen.
     if (count === 1) {
       await expect(page.getByTestId("landing")).toBeVisible();
       await page.keyboard.press("Control+K");
