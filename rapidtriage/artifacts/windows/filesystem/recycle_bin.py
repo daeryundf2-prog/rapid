@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import stat
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
-from ....core.deleted_storage import storage_reuse
+from ....core import collection_index
+from ....core.deleted_storage import deleted_record_of, storage_reuse
 from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
@@ -23,37 +26,68 @@ from .values import filetime_to_iso
 SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
 
 
-def _index_files(root: Path) -> Iterator[tuple[Path, str, str]]:
-    """Every ``$I`` file as (path, name in the bin, SID folder); the SID is empty for one recovered after the bin was emptied."""
+class _Index(NamedTuple):
+    """One ``$I`` file. ``volume`` is set for a deleted one: the folder of the volume it was recovered from."""
+
+    path: Path
+    name: str
+    sid: str
+    volume: Path | None
+
+
+class _Payload(NamedTuple):
+    """The ``$R`` of a ``$I``; ``candidates`` when several files fit and none can be named."""
+
+    path: Path | None = None
+    kind: str = ""
+    candidates: tuple[Path, ...] = ()
+
+
+def _index_files(root: Path) -> Iterator[_Index]:
+    """Every ``$I`` file once; the SID is empty for one that is only in the deleted-file folder."""
+    also_in_the_bin: set[tuple[Path, int]] = set()
     for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
-            yield path, path.name, path.parent.name
+            record = deleted_record_of(path)
+            if record is not None:
+                also_in_the_bin.add((folder.parent, record))
+            yield _Index(path, path.name, path.parent.name, None if record is None else folder.parent)
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
         for path in sorted(iter_evidence_paths(folder, "*-$I*")):
-            if swept := SWEPT_INDEX_NAME.fullmatch(path.name):
-                yield path, swept[1], ""
+            swept = SWEPT_INDEX_NAME.fullmatch(path.name)
+            if swept and (folder.parent, int(path.name.partition("-")[0])) not in also_in_the_bin:
+                yield _Index(path, swept[1], "", folder.parent)
 
 
-def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
     volumes: dict[Path, EvidenceTree] = {}
-    for metadata_path, index_name, sid in _index_files(root):
+    unreadable = 0
+
+    def siblings_in(directory: Path) -> dict[str, list[Path]]:
+        if directory not in sibling_indexes:
+            sibling_indexes[directory] = recycle_bin_sibling_index(directory)
+        return sibling_indexes[directory]
+
+    for metadata_path, index_name, sid, volume in _index_files(root):
         if not metadata_path.is_file():
             continue
         parsed = parse_recycle_bin_i_file(metadata_path)
         metadata_status = str(parsed["metadata_status"])
         metadata_complete = metadata_status == "parsed"
         suffix = index_name[2:]
-        if metadata_path.parent not in sibling_indexes:
-            sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
-        paired_payload = recycle_bin_payload_for(index_name, sibling_indexes[metadata_path.parent])
         # A recycled folder's $R is a directory: it is the payload (its tree),
         # not a missing file, and it has no file hash of its own.
-        payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
-        body_status = recycle_body_status(paired_payload, payload_kind, parsed)
+        payload = _Payload()
+        if sid:
+            payload = recycle_bin_payload_for(index_name, siblings_in(metadata_path.parent))
+        if volume is not None and payload.path is None:
+            payload = swept_payload_for(index_name, siblings_in(volume / DELETED_SWEEP_DIR))
+        paired_payload, payload_kind = payload.path, payload.kind
+        body_status = "ambiguous" if payload.candidates else recycle_body_status(paired_payload, payload_kind, parsed)
+        unreadable += body_status == "unreadable"
         presence = None
-        if not sid:
-            volume = metadata_path.parent.parent
+        if volume is not None:
             if volume not in volumes:
                 volumes[volume] = EvidenceTree(volume, system_volume=False)
             presence = volumes[volume].recorded_path(str(parsed["original_path"]))
@@ -75,7 +109,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                 "recycle_id": suffix,
                 "sid_hint": sid,
-                "index_file_state": "live" if sid else "deleted",
+                "index_file_state": "live" if volume is None else "deleted",
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 "original_path": parsed["original_path"],
                 "deleted_at": parsed["deleted_at"],
@@ -91,7 +125,8 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
                 "recycle_body_status": body_status,
                 "paired_payload_kind": payload_kind,
-                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in ("empty", "reused") else {},
+                **({"paired_payload_candidates": [str(item) for item in payload.candidates]} if payload.candidates else {}),
+                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in ("empty", "reused", "unreadable") else {},
                 **(
                     {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
                     if payload_kind == "directory" and paired_payload is not None
@@ -118,6 +153,8 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
+    if unreadable and notes is not None:
+        notes.append(f"휴지통의 $R 파일 {unreadable:,}개는 읽지 못해 본문이 남아 있는지 확인하지 못했습니다.")
 
 
 PRESENCE_LIMITATIONS = {
@@ -137,25 +174,28 @@ def recycle_deletion_state(metadata_complete: bool, presence: Presence | None) -
 
 
 def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
-    """``present``, ``missing``, ``zero-filled``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
+    """``present``, ``missing``, ``zero-filled``, ``unreadable``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
     WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
     if payload is None:
         return "missing"
     if kind == "directory":
         return "present"
-    size = payload.stat().st_size
-    size_known = index["metadata_status"] != "unreadable"
-    if not size:
-        return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
-    if storage_reuse(payload):
-        return "reused"
-    if size_known and size != index["deleted_file_size"]:
-        return "size-mismatch"
-    with payload.open("rb") as handle:
-        while chunk := handle.read(1 << 20):
-            if chunk.count(0) != len(chunk):
-                return "present"
+    try:
+        size = payload.stat().st_size
+        size_known = index["metadata_status"] != "unreadable"
+        if not size:
+            return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
+        if storage_reuse(payload):
+            return "reused"
+        if size_known and size != index["deleted_file_size"]:
+            return "size-mismatch"
+        with collection_index.open_content(payload) as handle:
+            while chunk := handle.read(1 << 20):
+                if chunk.count(0) != len(chunk):
+                    return "present"
+    except OSError:
+        return "unreadable"
     return "zero-filled"
 
 
@@ -173,8 +213,8 @@ def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
     return index
 
 
-def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> Path | None:
-    """Return the ``$R`` file or directory whose name matches the ``$I`` suffix exactly.
+def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> _Payload:
+    """The ``$R`` file or directory whose name matches the ``$I`` suffix exactly.
 
     ``$IXXXXXX.ext`` pairs only with ``$RXXXXXX.ext`` in the same SID
     directory. A sibling with a different suffix (e.g. a double extension) is
@@ -187,7 +227,24 @@ def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]])
     expected = f"$R{index_name[2:]}"
     candidates = siblings.get(expected.casefold(), [])
     ordered = sorted(candidates, key=lambda item: item.name != expected)
-    return next((item for item in ordered if item.is_file() or item.is_dir()), None)
+    return next((_Payload(item, kind) for item in ordered if (kind := _payload_kind(item))), _Payload())
+
+
+def swept_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> _Payload:
+    """The ``$R`` of a ``$I`` in the deleted-file folder of a volume, where two users or two deletions can have used one name."""
+    found = siblings.get(f"$R{index_name[2:]}".casefold(), [])
+    if len(found) > 1 or found and len(siblings.get(index_name.casefold(), [])) > 1:
+        return _Payload(candidates=tuple(found))
+    return _Payload(found[0], _payload_kind(found[0])) if found else _Payload()
+
+
+def _payload_kind(path: Path) -> str:
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        # WHY: the listing of the evidence folder names it; that it cannot be read is no reason to call it missing.
+        return "file"
+    return "directory" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else ""
 
 
 def recycle_bin_directory_entry_count(directory: Path) -> int | None:
@@ -217,6 +274,10 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, 
         )
     if payload_kind == "directory":
         return "$I metadata confirms the folder was recycled; its content is the paired $R directory tree."
+    if body_status == "ambiguous":
+        return "$I metadata confirms the file was recycled; more than one recovered $I or $R file has this name, so none of the $R files is named as its content."
+    if body_status == "unreadable":
+        return "$I metadata confirms the file was recycled; the paired $R file could not be read, so whether it holds the content is unknown."
     if body_status in ("empty", "size-mismatch"):
         return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
     if body_status == "reused":

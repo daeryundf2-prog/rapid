@@ -156,6 +156,8 @@ _OTHER_RECYCLE_BODIES = {
     "zero-filled": "$R 내용이 전부 0",
     "size-mismatch": "$R 크기가 기록과 다름",
     "reused": "$R 저장 자리를 다른 파일이 씀",
+    "unreadable": "$R을 읽지 못함",
+    "ambiguous": "$R이 어느 것인지 알 수 없음",
 }
 
 

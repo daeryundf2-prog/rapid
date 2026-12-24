@@ -233,6 +233,10 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             body = f"대응 $R 파일의 크기가 $I 기록과 다름: {Path(payload).name or payload}"
         elif context.get("recycle_body_status") == "reused":
             body = f"대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님): {Path(payload).name or payload}"
+        elif context.get("recycle_body_status") == "unreadable":
+            body = f"대응 $R 파일을 읽지 못함: {Path(payload).name or payload}"
+        elif context.get("recycle_body_status") == "ambiguous":
+            body = "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
         else:
             body = ""
         bits = [name, original, f"— {body}" if body else ""]

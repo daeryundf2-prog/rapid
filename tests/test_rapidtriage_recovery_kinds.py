@@ -8,10 +8,12 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows.filesystem import (
+    WindowsFilesystemProvider,
     build_native_mft_record,
     build_native_usn_record,
     collect_recycle_bin_artifacts,
 )
+from rapidtriage.core import collection_index
 from rapidtriage.core.carving import run_bounded_carving
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
@@ -326,6 +328,74 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 rows = {record.details["original_path"]: record.details for record in collect_recycle_bin_artifacts(root)}
         self.assertEqual(set(rows), set(hostile))
         self.assertEqual({(row["original_path_in_evidence"], row["recovery"]["deletion_state"]) for row in rows.values()}, {(None, "unknown")})
+
+    def test_a_body_that_cannot_be_read_keeps_its_row_and_the_rest_of_the_evidence(self) -> None:
+        """A $R file locked by another program raised out of the collector: no row of the volume was left."""
+        real = collection_index.open_content
+
+        def locked(path: Path):
+            if path.name == "$RLOCKED.txt":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            recycled = root / "$Recycle.Bin" / "S-1-5-21-1-2-3-1001"
+            recycled.mkdir(parents=True)
+            for name in ("LOCKED", "OPENED"):
+                original = f"C:\\{name}.txt"
+                header = (2).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
+                (recycled / f"$I{name}.txt").write_bytes(header + (len(original) + 1).to_bytes(4, "little") + (original + "\0").encode("utf-16le"))
+                (recycled / f"$R{name}.txt").write_bytes(b"twelve bytes")
+            (root / "holiday.jpg").write_bytes(b"MZ\x90\x00" + bytes(60))
+            provider = WindowsFilesystemProvider()
+            with mock.patch.object(collection_index, "open_content", locked):
+                rows = [record.details | {"type": record.artifact_type} for record in provider.collect(root)]
+        entries = {row["original_path"]: row for row in rows if row["type"] == "recycle-bin-entry"}
+        self.assertEqual({path: row["recycle_body_status"] for path, row in entries.items()}, {"C:\\LOCKED.txt": "unreadable", "C:\\OPENED.txt": "present"})
+        self.assertEqual((entries["C:\\LOCKED.txt"]["paired_payload_hashes"], bool(entries["C:\\LOCKED.txt"]["paired_payload_path"])), ({}, True))
+        self.assertIn("file-signature-mismatch", {row["type"] for row in rows})
+        self.assertTrue(any("$R 파일 1개는 읽지 못해" in note for note in provider.collection_notes), provider.collection_notes)
+
+    def test_a_deleted_index_file_that_the_folder_still_lists_is_one_entry(self) -> None:
+        """The extraction writes such a file twice: in the folder that lists it and among the deleted files."""
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + "C:\\a.jpg".encode("utf-16le").ljust(520, b"\x00")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            user = root / "$Recycle.Bin" / "S-1-5-21-1-2-3-1001"
+            user.mkdir(parents=True)
+            swept = root / "_deleted_mft"
+            swept.mkdir()
+            for path in (user / "$IKXD1U3.jpg", swept / "757-$IKXD1U3.jpg", swept / "758-$IAAAAAA.jpg"):
+                path.write_bytes(index)
+            (swept / "700-$RKXD1U3.jpg").write_bytes(b"twelve bytes")
+            write_deleted_log(Path(tmp_dir), "mft", [
+                {"output_path": "_deleted_mft/757-$IKXD1U3.jpg", "record": 757, "content": "resident"},
+                {"output_path": "_deleted_mft/758-$IAAAAAA.jpg", "record": 758, "content": "resident"},
+                {"output_path": "$Recycle.Bin/S-1-5-21-1-2-3-1001/$IKXD1U3.jpg", "record": 757, "content": "resident", "still_indexed": True},
+            ])
+            rows = {row["recycle_id"]: row for row in (record.details for record in collect_recycle_bin_artifacts(root))}
+            count = len(list(collect_recycle_bin_artifacts(root)))
+        self.assertEqual((count, set(rows)), (2, {"KXD1U3.jpg", "AAAAAA.jpg"}))
+        both = rows["KXD1U3.jpg"]
+        self.assertEqual((both["sid_hint"], both["index_file_state"], both["recycle_body_status"]), ("S-1-5-21-1-2-3-1001", "deleted", "present"))
+        self.assertEqual((rows["AAAAAA.jpg"]["sid_hint"], rows["AAAAAA.jpg"]["index_file_state"]), ("", "deleted"))
+
+    def test_recovered_files_of_one_name_are_not_paired_by_chance(self) -> None:
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + "C:\\a.jpg".encode("utf-16le").ljust(520, b"\x00")
+        for names in (("1-$IKXD1U3.jpg", "2-$IKXD1U3.jpg", "3-$RKXD1U3.jpg"), ("1-$IKXD1U3.jpg", "3-$RKXD1U3.jpg", "4-$RKXD1U3.jpg")):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp_dir:
+                swept = Path(tmp_dir) / "_deleted_mft"
+                swept.mkdir()
+                for name in names:
+                    (swept / name).write_bytes(index if "$I" in name else b"twelve bytes")
+                rows = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                bodies = [name for name in names if "$R" in name]
+                self.assertEqual(len(rows), 3 - len(bodies))
+                for row in rows:
+                    self.assertEqual((row["recycle_body_status"], row["paired_payload_path"], row["paired_payload_hashes"]), ("ambiguous", "", {}))
+                    self.assertEqual([Path(path).name for path in row["paired_payload_candidates"]], bodies)
+                    self.assertIn("more than one", " ".join(row["recovery"]["limitations"]))
 
     def test_mft_not_in_use_is_deleted_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

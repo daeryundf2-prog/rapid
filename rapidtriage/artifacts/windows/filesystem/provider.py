@@ -48,14 +48,12 @@ class WindowsFilesystemProvider:
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
         yield from collect_native_ntfs_artifacts(root, self.collection_notes)
-        if journal_absent(root):
-            self.collection_notes.append(JOURNAL_ABSENT_NOTE)
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
         yield from collect_ntfs_indx_artifacts(root)
         report_provider_progress("휴지통($Recycle.Bin) 검사 중")
-        yield from collect_recycle_bin_artifacts(root)
+        yield from collect_recycle_bin_artifacts(root, self.collection_notes)
         report_provider_progress("대체 데이터 스트림(ADS) 검사 중")
         yield from collect_ads_stream_artifacts(root)
         yield from collect_recovered_ads_artifacts(root)
@@ -68,19 +66,24 @@ class WindowsFilesystemProvider:
         # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
         yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
+        journal_exported = False
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
             family = artifact_family(path)
             if not family:
                 continue
-            yield from _collect_import_records(path, family, root)
+            for record in _collect_import_records(path, family, root):
+                journal_exported = journal_exported or record.artifact_type == "usn-record"
+                yield record
+        if not journal_exported and journal_absent(root):
+            self.collection_notes.append(JOURNAL_ABSENT_NOTE)
 
 
 # WHY: the journal is the $J stream of an evidence file without other data: a copy made by a tool other than our image extraction lacks it.
 JOURNAL_ABSENT_NOTE = (
-    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없음 — 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
-    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요"
+    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없습니다. 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
+    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요."
 )
 
 

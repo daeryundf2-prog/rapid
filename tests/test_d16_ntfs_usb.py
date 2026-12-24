@@ -196,6 +196,21 @@ class MftUsnLinkTests(unittest.TestCase):
                 names = {row.details["file_name"] for row in provider.collect(self.root) if row.artifact_type == "usn-record"}
                 (self.root / exported).unlink()
                 self.assertEqual((names, provider.collection_notes), ({"former.txt", "current.txt"}, []))
+        extracted = self.root / "$Extend" / "$UsnJrnl" / "$J"
+        extracted.parent.mkdir(parents=True)
+        extracted.write_bytes(journal)
+        list(provider.collect(self.root))
+        self.assertEqual(provider.collection_notes, [])
+        extracted.unlink()
+        # WHY: format: MFTECmd puts "MFT" into the name of every export, so only the columns tell a journal.
+        header = "Name,Extension,EntryNumber,SequenceNumber,ParentEntryNumber,ParentSequenceNumber,ParentPath,UpdateSequenceNumber,UpdateTimestamp,UpdateReasons,FileAttributes,OffsetToData,SourceFile"
+        mft_only = "EntryNumber,FullPath,Deleted,Created0x10\n42,Users/a.txt,false,2024-01-01 00:00:00\n"
+        for text, noted in ((f"{header}\nformer.txt,.txt,42,3,11,2,.\\,0,2024-01-01 00:00:00.0000000,FileDelete,Archive,0,$J\n", False), (mft_only, True)):
+            with self.subTest(journal_exported=not noted):
+                (self.root / "20240101_MFTECmd_Output.csv").write_text(text, encoding="utf-8")
+                list(provider.collect(self.root))
+                self.assertEqual([("$UsnJrnl" in note, "\u2014" in note) for note in provider.collection_notes], [(True, False)] if noted else [])
+        (self.root / "20240101_MFTECmd_Output.csv").unlink()
 
         former = rows["former.txt"]
         self.assertTrue(former["file_reference_link"]["file_sequence_match"])
