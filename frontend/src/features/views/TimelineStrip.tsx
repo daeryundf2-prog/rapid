@@ -4,7 +4,7 @@
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useCallback, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { runCommand } from "../../commands/registry";
 import { KEY_MAP } from "../../contracts/command";
@@ -21,27 +21,10 @@ import {
   useTimelineHistogramScope,
 } from "./timelineHistogramQuery";
 import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRange";
+import { useElementWidth } from "./useViewRows";
 
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
 const AXIS_LABEL_PX = 64;
-
-function useAxisWidth() {
-  const [axisWidth, setAxisWidth] = useState(960);
-  const axisObserver = useRef<ResizeObserver | null>(null);
-  const axisRef = useCallback((element: HTMLDivElement | null) => {
-    axisObserver.current?.disconnect();
-    axisObserver.current = null;
-    if (!element) return;
-    const measure = () => {
-      if (element.clientWidth > 0) setAxisWidth(element.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    axisObserver.current = new ResizeObserver(measure);
-    axisObserver.current.observe(element);
-  }, []);
-  return { axisWidth, axisRef };
-}
 
 export function TimelineStrip({ runId }: { runId: string }) {
   const { conditions, basis, clientFilters, timezone: tz, zone, openRows } = useTimelineHistogramScope();
@@ -90,7 +73,8 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const [folded, setFolded] = useState(true);
   const bodyId = useId();
   const barsRef = useRef<HTMLDivElement>(null);
-  const { axisWidth, axisRef } = useAxisWidth();
+  const [axis, setAxis] = useState<HTMLDivElement | null>(null);
+  const axisWidth = useElementWidth(axis, 960);
   // A label too close to the right edge would be cut: it stays off (the header names the end).
   const ticks = useMemo(
     () =>
@@ -315,7 +299,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           })}
         </div>
         {/* Day (or clock-aligned hour) labels under the bars, as many as fit, display zone. */}
-        <div ref={axisRef} className="tl-strip-axis" aria-hidden="true">
+        <div ref={setAxis} className="tl-strip-axis" aria-hidden="true">
           {ticks.map((tick) => (
             <span
               key={tick.index}

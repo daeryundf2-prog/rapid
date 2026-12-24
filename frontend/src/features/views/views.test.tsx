@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y: tests drive ARIA widgets through their DOM roles
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
@@ -450,6 +450,23 @@ describe("ThumbnailView", () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
     expect([...useGridLocalStore.getState().selectedKeys]).toEqual([state.focusedRow?.rowKey]);
     expect(await screen.findByText("1개 선택")).toBeTruthy();
+  });
+
+  it("fits the tiles to the pane width when the list arrives after the loading card", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600);
+    onTestFinished(() => void vi.restoreAllMocks());
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+    });
+    renderQ(<ThumbnailView />);
+    expect(screen.queryByRole("grid")).toBeNull();
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    // 1600 px / 152 px = 10 per row.
+    await waitFor(() => expect(grid.getAttribute("aria-colcount")).toBe("10"));
   });
 
   it("also draws media-image artifacts and loads tiles from source-thumbnail", async () => {
