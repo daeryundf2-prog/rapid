@@ -937,8 +937,8 @@
   first run listed the files of the second. A folder another run is writing into is refused too. A case DB that
   is already mixed is still readable; its search names the evidence sources. With case grants, a run whose folder
   another evidence source wrote into is not opened; a run that was cancelled or refused before it wrote does not count,
-  and evidence of the same case may share a folder. A run into a folder that holds evidence of another case is refused
-  at the start (409), where it finished before and could not be opened.
+  and evidence of the same case may share a folder. On a server with case grants, a run into a folder that holds
+  evidence of another case is refused at the start (409), where it finished before and could not be opened.
 - Report, reviewer bundle and submission manifest stop with the reason when the case DB cannot be read. They were
   written without the marked items before.
 - A run is imported into its case DB as a whole or not at all. An import that stopped was taken for a finished one:
