@@ -166,17 +166,20 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="analysis-desc">{node.description}</p>
         {/* The header describes the job whose rows are shown: an older selected job (a capped
             compare, say) gets its own summary / truncated reason, and the newest one a short line. */}
-        <p className="analysis-last" data-testid="analysis-last">
-          <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
-          {unavailable
-            ? "이 서버는 분석 작업을 지원하지 않습니다"
-            : viewingOlder
-              ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
-              : lastStateText(last, timezone, {
-                  // The selected failed job's reason has its own line below the history.
-                  withError: last?.analysis_id !== selected?.analysis_id,
-                })}
-        </p>
+        {/* With no result to show, the empty text below says why and what to do. */}
+        {collection ? (
+          <p className="analysis-last" data-testid="analysis-last">
+            <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
+            {unavailable
+              ? "이 서버는 분석 작업을 지원하지 않습니다"
+              : viewingOlder
+                ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
+                : lastStateText(last, timezone, {
+                    // The selected failed job's reason has its own line below the history.
+                    withError: last?.analysis_id !== selected?.analysis_id,
+                  })}
+          </p>
+        ) : null}
         {!unavailable && viewingOlder && last ? (
           <p className="analysis-desc" data-testid="analysis-latest">
             {lastStateText(last, timezone, { prefix: "최신 실행" })}

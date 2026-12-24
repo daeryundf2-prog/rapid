@@ -175,7 +175,6 @@ describe("analysis dialog form (validation + options body)", () => {
     expect(validateAnalysisForm("memory-import", defaultForm("memory-import")).volatility_output_dir).toMatch(
       /폴더를 고르세요/,
     );
-    expect(validateAnalysisForm("vsc-discover", { max_depth: "99" }).max_depth).toMatch(/0~1 사이/);
   });
 });
 
@@ -484,8 +483,11 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     offCommands = registerAnalysisCommands(new QueryClient());
     renderWithClient(<AnalysisPane />);
-    expect((await screen.findByTestId("analysis-last")).textContent).toContain("아직 실행하지 않았습니다");
-    expect(screen.getByTestId("analysis-empty").textContent).toMatch(/처리 단계/);
+    // Said once, with what to do next.
+    expect((await screen.findByTestId("analysis-empty")).textContent).toMatch(
+      /아직 실행하지 않았습니다.*처리 단계/,
+    );
+    expect(screen.queryByTestId("analysis-last")).toBeNull();
     expect(screen.getByTestId("analysis-process-link").getAttribute("href")).toBe(
       `#/case/${RUN}/process/ntfs-meta`,
     );

@@ -178,11 +178,6 @@ fieldset.analysis-field {
   text-align: right;
 }
 
-.analysis-unit {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
-}
-
 .analysis-input-row {
   display: flex;
   align-items: center;

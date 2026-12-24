@@ -145,16 +145,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       help: "끄면 서명 뒤 구조 검증에 실패한 후보는 개수(요약의 거부 건수)만 기록하고 결과 행에서 뺍니다.",
     },
   ],
-  "vsc-discover": [
-    {
-      key: "max_depth",
-      type: "int",
-      min: 0,
-      max: 1,
-      label: "최대 깊이",
-      help: "스캔 루트의 상위 폴더에서 몇 단계 아래까지 살펴볼지 정합니다(0~1, 서버는 한 단계까지만 탐색합니다).",
-    },
-  ],
+  "vsc-discover": [],
   "vsc-compare": [
     {
       key: "snapshot_root",
@@ -398,7 +389,7 @@ export function defaultForm(
         include_rejected: false,
       };
     case "vsc-discover":
-      return { max_depth: "1" };
+      return {};
     case "vsc-compare":
       return { snapshot_root: "", hash: false, case_sensitive: false, max_records: "10000" };
     case "vsc-extract":

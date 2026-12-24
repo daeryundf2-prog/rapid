@@ -202,14 +202,16 @@ describe("vsc-compare snapshot list loading (13)", () => {
         }),
     });
     renderWithClient(<AnalysisDialog kind="vsc-compare" runId={RUN} onClose={() => {}} />);
-    expect(await screen.findByTestId("snapshot-loading")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeTruthy();
+    // Said by the field and by the blocked button, not a third time under the field.
+    expect(document.body.textContent?.match(/스냅샷 목록을 불러오는 중/g)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("완료된 볼륨 섀도우 탐색이 없습니다");
     const submit = screen.getByTestId("analysis-submit");
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(document.body.textContent).toContain("스냅샷 목록을 불러오는 중입니다");
     release();
     expect(await screen.findByRole("option", { name: /C:\/snap1/ })).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId("snapshot-loading")).toBeNull());
+    expect(screen.queryByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeNull();
   });
 });
 
