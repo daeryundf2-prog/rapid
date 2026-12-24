@@ -91,7 +91,7 @@ class EventFieldMeaningTests(unittest.TestCase):
 
     def test_group_events_name_who_acted_not_the_group(self) -> None:
         """Security 4733 / 4799: TargetUserName is the group, SubjectUserName the account that changed or listed it."""
-        for event_id in (4729, 4733, 4735, 4757, 4798, 4799):
+        for event_id in (4703, 4729, 4733, 4735, 4757, 4765, 4766, 4780, 4782, 4793, 4798, 4799):
             with self.subTest(event_id=event_id):
                 row = native(SECURITY, event_id, "Security", data=[
                     ("TargetUserName", wstr("Administrators")), ("TargetSid", sid("S-1-5-32-544")),

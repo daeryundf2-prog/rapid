@@ -20,7 +20,6 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from ..command_terms import ENCODED_COMMAND
 from ..evidence_zone import field_time_zone
 from ..filetime import (
     LOCAL_TIMEZONE_LABELS,
@@ -680,6 +679,11 @@ LOLBINS = (
     "forfiles",
     "hh.exe",
     "cmstp",
+)
+# WHY: argument format of powershell.exe: "-e", "-ec", every prefix of "-encodedcommand", any dash or "/" ("/e" alone is a common switch of others).
+_ENCODED_NAMES = "|".join(["encodedcommand"[:length] for length in range(14, 1, -1)] + ["ec"])
+ENCODED_COMMAND = re.compile(
+    rf"(?:^|[\s\"'])(?:[-\u2013\u2014\u2015](?:{_ENCODED_NAMES}|e)|/(?:{_ENCODED_NAMES}))\s+[\"']?[A-Za-z0-9+/=]{{16,}}", re.IGNORECASE
 )
 ENCODED_POWERSHELL = re.compile(
     ENCODED_COMMAND.pattern + r"|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",
