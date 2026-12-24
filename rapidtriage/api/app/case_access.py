@@ -45,6 +45,10 @@ _RUN_EXPORT = frozenset(_RUN + suffix for suffix in (
     "/case-report/file", "/case-report/file/{format_name}", "/reviewer-bundle/file",
     "/artifact-export/status", "/artifact-export/file", "/artifact-export/manifest", "/export-permission",
 ))
+# WHY: these GET routes hand out evidence or files made from it; download_log records each one per person.
+RUN_DOWNLOADS = (_RUN_EXPORT - {_RUN + "/artifact-export/status"}) | {
+    _RUN + "/submission-manifest/file", _RUN + "/validation-package/file",
+}
 _RUN_EXPORT_POST = frozenset(_RUN + suffix for suffix in ("/extract", "/case-report", "/reviewer-bundle", "/artifact-export"))
 
 
@@ -153,6 +157,10 @@ def case_access_dependency(policy_file: Path, workspace: CaseWorkspace, store: R
         elif (method == "GET" and route in _RUN_EXPORT) or (method == "POST" and route in _RUN_EXPORT_POST):
             required = "export"
         else:
+            raise _deny()
+        if "analysis_id" in request.query_params:
+            # WHY: an analysis row opens a file under roots the analysis state in the output folder names,
+            # so it can be evidence of another case; analyses are not among the reviewed routes.
             raise _deny()
         try:
             snapshot = workspace.intake.get_snapshot(request.path_params["run_id"])

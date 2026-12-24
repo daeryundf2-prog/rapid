@@ -10,10 +10,11 @@ from pathlib import Path
 from ..approved_inputs import FileIdentity
 from ..failures import Failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-from ..run_summary_file import confine_imported_output_dir
+from ..run_summary_file import relocate_imported_outputs
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     default_run_output_dir,
+    imported_declared_output_dir,
     imported_summary_path,
     nested_run_output_dir,
     run_output_dir,
@@ -303,6 +304,6 @@ class RunJob:
             # crafted summary; the folder the summary file was read from is the only evidence-backed one.
             summary_path = imported_summary_path(job)
             if summary_path is not None:
-                confine_imported_output_dir(job.summary, summary_path.parent)
+                relocate_imported_outputs(job.summary, summary_path.parent, declared=imported_declared_output_dir(job))
                 job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
         return job

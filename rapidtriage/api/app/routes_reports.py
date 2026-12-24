@@ -17,7 +17,10 @@ from fastapi.responses import (
 )
 
 from ...core import telemetry
-from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
+from ...core.artifact_export import (
+    ARTIFACT_EXPORT_MANIFEST_NAME,
+    artifact_export_is_whole,
+)
 from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
@@ -91,6 +94,7 @@ CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
+EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
 
 
 def recorded_actor() -> str:
@@ -458,6 +462,8 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         output_path = default_artifact_export_path(store, run_id)
         if not output_path.is_file():
             raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
+        if not artifact_export_is_whole(output_path, output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)):
+            raise HTTPException(status_code=409, detail=EXPORT_CONFLICT_MESSAGE)
         return FileResponse(
             output_path,
             filename=output_path.name,

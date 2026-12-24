@@ -78,7 +78,7 @@ def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityR
         account_payload = get_named_output(store, run_id, f"artifacts_{ACCOUNT_KIND}")
         account_path = get_output_path(store, run_id, f"artifacts_{ACCOUNT_KIND}")
         account_rows = [row for _index, row in iter_artifact_records(account_payload, payload_path=account_path)]
-    except HTTPException:
+    except (HTTPException, OSError, ValueError):
         pass
     sid_name_map = build_sid_name_map(account_rows)
 
@@ -89,13 +89,13 @@ def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityR
         try:
             payload = get_named_output(store, run_id, output_name)
             path = get_output_path(store, run_id, output_name)
-        except HTTPException:
+            for _index, row in iter_artifact_records(payload, payload_path=path):
+                artifact_type = str(row.get("artifact_type") or "")
+                activity = classify_row(artifact_type, kind, row, evidence_roots)
+                if activity is not None:
+                    activity_rows.append(activity)
+        except (HTTPException, OSError, ValueError):
             continue
-        for _index, row in iter_artifact_records(payload, payload_path=path):
-            artifact_type = str(row.get("artifact_type") or "")
-            activity = classify_row(artifact_type, kind, row, evidence_roots)
-            if activity is not None:
-                activity_rows.append(activity)
     return activity_rows, sid_name_map
 
 

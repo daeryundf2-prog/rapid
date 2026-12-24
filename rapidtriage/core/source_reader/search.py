@@ -298,7 +298,7 @@ def search_sqlite_source(
         connection.text_factory = decode_sqlite_text
         try:
             table_rows = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
             ).fetchall()
         except sqlite3.Error as exc:
             return [], {

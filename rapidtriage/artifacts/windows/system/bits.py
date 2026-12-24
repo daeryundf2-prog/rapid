@@ -169,7 +169,7 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
             table_names = [
                 str(row[0])
                 for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
                 ).fetchall()
                 if safe_sqlite_identifier(str(row[0]))
             ][:BITS_QMGR_SQLITE_TABLE_LIMIT]

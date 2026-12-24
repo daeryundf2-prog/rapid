@@ -22,6 +22,7 @@ from .. import app_log
 from ..audit import write_text_atomic
 from ..failures import explain_failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..private_files import restrict_to_owner
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
     ControlFileError,
@@ -33,9 +34,9 @@ from ..run.plan import (
 )
 from ..run.progress import load_run_progress_view
 from ..run_summary_file import (
-    confine_imported_output_dir,
     imported_run_id,
     read_run_summary_bytes,
+    relocate_imported_outputs,
 )
 from .execution import (
     RunControlConflict,
@@ -45,6 +46,7 @@ from .execution import (
     poke_run_control,
     progress_belongs_to_job,
 )
+from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
     _invalidate_summary_outputs,
     invalidate_output_json_cache,
@@ -400,7 +402,7 @@ class RunJobStore:
         declared_output_dir = summary.get("output_dir")
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
-        output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
+        output_dir_replaced = relocate_imported_outputs(summary, summary_path.parent)
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)
@@ -553,23 +555,7 @@ class RunJobStore:
     ) -> builtins.list[dict[str, object]]:
         """Records of an append-only log beside ``runs.json`` (``memory`` for an in-memory store)."""
         with self._lock:
-            if log_path is None:
-                return [dict(record) for record in memory]
-            try:
-                # LF-framed bytes: a record keeps U+2028 / U+2029 inside its strings
-                # (ensure_ascii=False), and a torn record cannot hide the others.
-                lines = log_path.read_bytes().split(b"\n")
-            except FileNotFoundError:
-                return []
-        records: builtins.list[dict[str, object]] = []
-        for line in lines:
-            try:
-                record = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                continue  # a torn line (crash mid-append) is skipped, the rest stays readable
-            if isinstance(record, dict):
-                records.append(record)
-        return records
+            return [dict(record) for record in memory] if log_path is None else read_jsonl(log_path)
 
     @staticmethod
     def _append_jsonl_locked(
@@ -579,17 +565,8 @@ class RunJobStore:
     ) -> None:
         if log_path is None:
             memory.extend(records)
-            return
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8", "backslashreplace")
-        with log_path.open("a+b") as handle:
-            if handle.seek(0, os.SEEK_END) > 0:
-                handle.seek(-1, os.SEEK_END)
-                if handle.read(1) != b"\n":
-                    payload = b"\n" + payload  # end a torn line so the new record stays whole
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
+        else:
+            append_jsonl(log_path, records)
 
     def cancel(self, run_id: str, *, by: str | None = None) -> RunJob:
         """"모두 취소": a queued run never starts; a running one gets ``cancel_all`` (control file).
@@ -896,6 +873,8 @@ class RunJobStore:
     def _load_state(self) -> None:
         if self._state_path is None:
             return
+        for path in (self._state_path, self.removed_runs_log_path, self.import_revisions_log_path):
+            restrict_to_owner(path)
         try:
             data = self._read_state_bytes(self._state_path)
         except FileNotFoundError:
@@ -1015,7 +994,7 @@ class RunJobStore:
             "runs": [job.to_record() for job in self.list_locked()],
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        write_text_atomic(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", owner_only=True)
 
     def list_locked(self) -> builtins.list[RunJob]:
         return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)

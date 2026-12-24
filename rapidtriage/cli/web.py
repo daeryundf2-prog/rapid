@@ -22,7 +22,12 @@ from ..core.local_paths import (
     overlapping_roots,
     path_within,
 )
-from ..core.user_tokens import TOKENS_FILE_ENV, configured_tokens_file, load_user_tokens
+from ..core.user_tokens import (
+    TOKEN_MIN_LENGTH,
+    TOKENS_FILE_ENV,
+    configured_tokens_file,
+    load_user_tokens,
+)
 from .helpers import add_web_arguments, resolved_path
 from .instance import (
     ServerAlreadyRunning,
@@ -253,6 +258,14 @@ def run_web_server(
         raise RuntimeError(
             "Refusing to bind RapidTriage to a non-localhost interface without --auth-token. "
             "Use --auth-token, --remote with a token, or --allow-remote-without-auth if you understand the risk."
+        )
+    shared_token = auth_token or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or ""
+    if 0 < len(shared_token) < TOKEN_MIN_LENGTH:
+        print(
+            f"WARNING: the API token is shorter than {TOKEN_MIN_LENGTH} characters and easy to guess; "
+            "use a random one, for example: python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
+            file=sys.stderr,
+            flush=True,
         )
     if remote or host not in LOOPBACK_HOSTS:
         require_server_roots("--remote" if remote else f"binding to non-loopback host {host}")

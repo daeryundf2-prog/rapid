@@ -74,7 +74,7 @@ def _scan_installed_program_rows(store: RunJobStore, run_id: str) -> list[Instal
                 details = row.get("details")
                 if isinstance(details, dict):
                     registry_rows.append(details)
-    except HTTPException:
+    except (HTTPException, OSError, ValueError):
         pass
 
     execution_rows: list[dict[str, object]] = []
@@ -87,7 +87,7 @@ def _scan_installed_program_rows(store: RunJobStore, run_id: str) -> list[Instal
                 details = row.get("details")
                 if isinstance(details, dict):
                     execution_rows.append({**details, "artifact_type": artifact_type})
-    except HTTPException:
+    except (HTTPException, OSError, ValueError):
         pass
 
     return build_installed_program_rows(registry_rows, execution_rows)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from ....core import telemetry
 from ....core.app_log import log_failure
@@ -22,13 +23,16 @@ from ....core.user_tokens import (
     header_unsendable_token,
 )
 from ..constants import MUTATING_METHODS
+from ..download_log import DownloadLog, RefusedTokens
 from ..helpers import (
+    CASE_GRANTS_APPLY,
     REQUEST_TOKEN_ACTOR,
     allowed_api_hosts,
     request_host,
     server_actor,
     truthy_env,
 )
+from .middleware import routed_path
 
 
 @dataclass(frozen=True)
@@ -113,11 +117,13 @@ def _internal_error(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> None:
+def _install_auth(api: FastAPI, auth: ApiAuth, downloads: DownloadLog, *, case_grants: bool) -> None:
     """Host, origin and token checks, the request's actor, and a crash report for an unhandled error.
 
-    ``private_responses``: API answers depend on the caller, so no cache may keep them.
+    ``case_grants``: API answers depend on the caller, so no cache may keep them. ``downloads`` records
+    each file handed to a per-user token.
     """
+    refused_tokens = RefusedTokens()
     user_tokens = auth.user_tokens
     # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
     # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
@@ -133,12 +139,12 @@ def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> No
         # Console session of this request: the telemetry events it records carry it (F2 funnel).
         telemetry.SESSION_ID.set(request.headers.get("X-RapidTriage-Session"))
         try:
-            if request.url.path.startswith("/api"):
+            path = routed_path(request)
+            if path.startswith("/api"):
                 refused = _refused_host_or_origin(request)
                 if refused is not None:
                     return refused
             token_name: str | None = None
-            path = request.url.path
             if auth.required and (path.startswith("/api") or path in schema_paths):
                 if "token" in request.query_params:
                     return JSONResponse(
@@ -156,18 +162,24 @@ def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> No
                         hashlib.sha256(supplied.encode("latin-1")).digest(), expected_digest
                     )
                 if not authorized:
+                    if supplied is not None:
+                        refused_tokens.note(request.client.host if request.client else "")
                     return JSONResponse(status_code=401, content={"detail": "missing or invalid RapidTriage auth token"})
             # Who acts is the server's call (per-user token, else RAPIDTRIAGE_REVIEWER); every
             # write path reads it through helpers.resolve_request_reviewer / server_actor.
             actor_reset = REQUEST_TOKEN_ACTOR.set(token_name)
+            grants_reset = CASE_GRANTS_APPLY.set(case_grants)
             try:
                 request.state.actor = server_actor()
                 request.state.token_actor = token_name
                 response = await call_next(request)
-                if private_responses and path.startswith("/api/"):
+                if case_grants and path.startswith("/api/"):
                     response.headers["Cache-Control"] = "private, no-store"
+                if token_name is not None and downloads.covers(request, response.status_code):
+                    await run_in_threadpool(downloads.record, request, response.status_code, token_name)
                 return response
             finally:
+                CASE_GRANTS_APPLY.reset(grants_reset)
                 REQUEST_TOKEN_ACTOR.reset(actor_reset)
         except Exception as exc:
             return _internal_error(request, exc)

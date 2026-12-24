@@ -82,9 +82,9 @@ class FailedWriteTests(RunListTests):
         store = self.store()
         real, calls = store_module.write_text_atomic, []
 
-        def fail_after_the_first(path: Path, text: str) -> None:
+        def fail_after_the_first(path: Path, text: str, **options: object) -> None:
             calls.append(path)
-            disk_full() if len(calls) > 1 else real(path, text)
+            disk_full() if len(calls) > 1 else real(path, text, **options)
 
         with mock.patch(WRITE, fail_after_the_first), mock.patch(RUN) as run:
             job = store.submit(self.request())

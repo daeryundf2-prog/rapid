@@ -962,6 +962,27 @@
   the other. It opens the member that was listed.
 - An Android backup that states a huge name or attribute header is refused at 16 MB, with the members before it
   kept. One megabyte of backup could take gigabytes of memory.
+- A run folder copied or moved elsewhere opens with **불러오기** again. Its files, timeline and artifact rows were
+  refused (403) because the recorded output paths still named the old place. Copies already in the list open after a restart.
+- **전체 아티팩트 내보내기** could take rows from a file outside the run folder when an imported run named one.
+  Such an output, or one whose rows file lies outside, is left out and named on the cover.
+- An artifact export that failed while it was saved (full disk) was offered as the finished workbook. The earlier
+  workbook now stays, and a workbook that does not match its hash list is refused (409).
+- On a server with case grants, an imported run whose summary named the evidence of another case opened that
+  evidence, or rows of its outputs, to people without a grant for it. Only the linked evidence and the run's own
+  output folder are read there.
+- An output that is missing, cut off or outside the run folder is listed under 처리 문제 (`output-unreadable`) and
+  greyed out in the tree with the reason. It was shown as 0 rows without a problem, and a cut-off one broke the tree.
+- Tables of a SQLite file whose name starts with `sqlite` but not `sqlite_` (`sqlitebackup`) are listed and searched.
+- Security: an install now needs Starlette 1.11.2 or newer. With a version before 1.0.1 a crafted `Host` header
+  skipped the token check (CVE-2026-48710). The check itself no longer depends on that header. The Windows
+  bundle already had 1.11.2.
+- Security: with per-user tokens, every file taken from the server is recorded in `evidence-downloads.jsonl` beside
+  the run list (time, person, run, file). Wrong tokens are counted in the program log. A shared token shorter than
+  24 characters gets a warning at start.
+- Security: the run list, its logs and the workspace case database can be read by the server's account only (macOS,
+  Linux). Files of an earlier version are narrowed when they are opened.
+- The support bundle also removes secrets written with an encoded separator (`token%3D…`).
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

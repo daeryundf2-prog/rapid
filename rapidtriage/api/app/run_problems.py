@@ -12,15 +12,17 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
-from .helpers import get_job, get_output_path
+from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
+from .unread_outputs import unread_output_message, unread_output_step, unread_outputs
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -43,6 +45,7 @@ FIXED_REASONS = {
     "step-failed": "실패한 단계",
     "step-skipped": "건너뛴 단계",
     "silent-failure": "누락 위험",
+    "output-unreadable": "읽지 못한 산출물",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
     "other-warning": "기타 경고",
@@ -100,16 +103,18 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
     }
     outputs = summary.get("outputs")
     if isinstance(outputs, Mapping):
+        unread = unread_outputs(store, run_id, outputs)
+        items.extend(
+            {"reason_id": "output-unreadable", "source": "output", "step": unread_output_step(name),
+             "level": "error", "message": unread_output_message(reason)}
+            for name, reason in unread.items()
+        )
         for name in sorted(outputs):
-            if not str(name).startswith("artifacts_"):
+            if not str(name).startswith("artifacts_") or name in unread:
                 continue
             if recorded_errors.get(f"artifacts-{str(name).removeprefix('artifacts_')}") == 0:
                 continue
-            try:
-                path = get_output_path(store, run_id, str(name))
-            except HTTPException:
-                continue
-            errors = read_output_key(path, "parser_errors")
+            errors = read_output_key(get_output_path(store, run_id, str(name)), "parser_errors")
             if not isinstance(errors, list):
                 continue
             kind = str(name).removeprefix("artifacts_")
@@ -193,5 +198,17 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "limit": limit,
         "groups": groups,
         # WHY: reshapes this same groups schema instead of adding a parallel classification.
-        "unanalyzed": build_unanalyzed_summary(groups, run_summary=job.summary),
+        "unanalyzed": build_unanalyzed_summary(groups, run_summary=_readable_summary(job)),
     }
+
+
+def _readable_summary(job: RunJob) -> Mapping[str, object] | None:
+    """The run summary without evidence folders this request may not read (the app-data scan walks them)."""
+    if job.summary is None:
+        return None
+    roots = {str(root) for root in allowed_source_roots(job.summary, job=job)}
+    hidden = {
+        key for key in ("root", "scan_scope_root")
+        if job.summary.get(key) and str(Path(str(job.summary[key])).expanduser().resolve()) not in roots
+    }
+    return {key: value for key, value in job.summary.items() if key not in hidden}

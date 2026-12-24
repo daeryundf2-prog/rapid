@@ -70,6 +70,8 @@ class ScrubTextTests(unittest.TestCase):
             f"password: hunter2synthetic; X-RapidTriage-Token: {TOKEN}": ("hunter2synthetic", TOKEN),
             f"value {TOKEN} and {API_KEY}": (TOKEN, API_KEY),
             f"http://127.0.0.1:8765/#token={TOKEN}": (TOKEN,),
+            "next=a%26token%3Dhunter2synthetic": ("hunter2synthetic",),
+            "api_key%253Dhunter2synthetic password%3ahunter3synthetic": ("hunter2synthetic", "hunter3synthetic"),
             f"검토자: {PERSON}, 상태: 완료": (PERSON,),
             "KeyError: 'synthetic person'": ("synthetic person",),
         }.items():

@@ -13,7 +13,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
+import os
 import re
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -38,6 +40,7 @@ __all__ = [
     "CUT_TEXT_COVER_KEY",
     "MAX_SHEET_DATA_ROWS",
     "ArtifactTypeSource",
+    "artifact_export_is_whole",
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
@@ -320,7 +323,12 @@ def build_artifact_export_workbook(
     cover_sheet.append(
         [CUT_TEXT_COVER_KEY, _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")]
     )
-    workbook.save(output_path)
+    partial = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.part")
+    try:
+        workbook.save(partial)
+        os.replace(partial, output_path)
+    finally:
+        partial.unlink(missing_ok=True)
     if progress is not None:
         progress(total_rows)
     return {
@@ -355,6 +363,20 @@ def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]
     # WHY: a timestamp column is the report's time basis and reads left-most by forensic report convention.
     keys.sort(key=lambda key: (0 if "timestamp" in key or key.endswith("_utc") else 1, key))
     return [(key, FIELD_LABELS.get(key, key)) for key in keys]
+
+
+def artifact_export_is_whole(output_path: Path, manifest_path: Path) -> bool:
+    """Whether the workbook has the size and SHA-256 its manifest lists: both belong to one finished export."""
+    try:
+        with manifest_path.open(encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
+            listed = {row.get("파일명"): row for row in csv.DictReader(handle)}.get(output_path.name)
+    except (OSError, csv.Error):
+        return False
+    return (
+        listed is not None
+        and listed.get("크기(byte)") == str(output_path.stat().st_size)
+        and listed.get("SHA-256") == compute_hashes_fresh(output_path)["sha256"]
+    )
 
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:

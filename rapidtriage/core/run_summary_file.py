@@ -41,6 +41,42 @@ def confine_imported_output_dir(summary: dict[str, object], import_dir: Path) ->
     return True
 
 
+def _rebased_output(recorded: object, declared: str, run_dir: Path) -> Path | None:
+    """The file below ``run_dir`` that ``recorded`` was below ``declared``; ``None`` when it was not below it."""
+    if not isinstance(recorded, str) or not recorded:
+        return None
+    # WHY: a run made on Windows can be read on Linux and the reverse; the recorded text decides its path format.
+    flavour = PureWindowsPath if "\\" in declared or re.match(r"[A-Za-z]:", declared) else PurePosixPath
+    try:
+        return run_dir.joinpath(*flavour(recorded).relative_to(flavour(declared)).parts)
+    except ValueError:
+        return None
+
+
+def relocate_imported_outputs(summary: dict[str, object], import_dir: Path, *, declared: str | None = None) -> bool:
+    """Pin an imported summary to ``import_dir`` (resolved); ``True`` when it declared another folder.
+
+    The rule of :func:`localize_run_outputs` for a copied or moved run folder, without its refusal: an
+    output recorded outside the declared folder stays as written, and every reader refuses it by itself.
+    ``declared`` names the folder a run list saved before outputs were relocated had replaced already;
+    an output that lies in ``import_dir`` then has been relocated and stays.
+    """
+    folder = declared or summary.get("output_dir")
+    replaced = confine_imported_output_dir(summary, import_dir)
+    outputs = summary.get("outputs")
+    if not (replaced or declared) or not isinstance(folder, str) or not folder or not isinstance(outputs, dict):
+        return replaced
+    relocated = dict(outputs)
+    for name, recorded in outputs.items():
+        if declared and Path(str(recorded)).is_relative_to(import_dir):
+            continue
+        path = _rebased_output(recorded, folder, import_dir)
+        if path is not None:
+            relocated[name] = str(path)
+    summary["outputs"] = relocated
+    return replaced
+
+
 def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
     """Point the outputs of a run folder that was copied or moved at the files in ``run_dir`` (resolved).
 
@@ -55,16 +91,11 @@ def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
         return
     if not confine_imported_output_dir(summary, run_dir):
         return
-    # WHY: a run made on Windows can be read on Linux and the reverse; the recorded text decides its path format.
-    flavour = PureWindowsPath if "\\" in declared or re.match(r"[A-Za-z]:", declared) else PurePosixPath
     localized = dict(outputs)
     for name, recorded in outputs.items():
         if not isinstance(recorded, str) or not recorded:
             continue
-        try:
-            path = run_dir.joinpath(*flavour(recorded).relative_to(flavour(declared)).parts)
-        except ValueError:
-            path = Path(recorded)
+        path = _rebased_output(recorded, declared, run_dir) or Path(recorded)
         if not path.expanduser().resolve().is_relative_to(run_dir):
             raise RunSummaryFileError(f"run output {name} is outside the run folder {run_dir}: {recorded}")
         localized[name] = str(path)
