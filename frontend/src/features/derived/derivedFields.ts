@@ -429,9 +429,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   },
 ];
 
-/** IDs with a template (the plan's list of 60; 41 appears twice: Kernel-Power and LSM). */
-export const EVENT_TEMPLATE_IDS: readonly string[] = [...new Set(EVENT_TEMPLATES.map((t) => t.id))];
-
+/** Templates by event ID (41 appears twice: Kernel-Power and LSM). */
 const BY_ID = new Map<string, EventTemplate[]>();
 for (const template of EVENT_TEMPLATES) BY_ID.set(template.id, [...(BY_ID.get(template.id) ?? []), template]);
 

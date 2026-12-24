@@ -26,7 +26,7 @@ import { DerivedPane } from "./DerivedPane";
 import {
   AUTO_LOGON_REASON,
   deriveColumn,
-  EVENT_TEMPLATE_IDS,
+  EVENT_TEMPLATES,
   eventSummaryKo,
   exifStatus,
   RDP_INBOUND,
@@ -64,7 +64,8 @@ function security(id: string, extra: Record<string, unknown> = {}) {
 describe("event summary sentence (Q-X7)", () => {
   it("covers every event ID of the plan", () => {
     expect(PLAN_IDS).toHaveLength(60);
-    for (const id of PLAN_IDS) expect(EVENT_TEMPLATE_IDS).toContain(id);
+    const ids = EVENT_TEMPLATES.map((template) => template.id);
+    for (const id of PLAN_IDS) expect(ids).toContain(id);
   });
 
   it("fills 4624/4625/4672/4688 from the row's own fields (top-level and EventData)", () => {
