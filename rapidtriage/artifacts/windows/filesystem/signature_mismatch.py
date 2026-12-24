@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
-from ....core.content_signatures import WINDOWS_MEMORY_FILE_NAMES
+from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -100,7 +100,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:
     """The scan counter of a file that has no extension expectation to check, else ``""``."""
-    if name.startswith(("$I", "$R")):
+    if RECYCLE_BIN_NAME.match(name):
         return "skipped_recycle_bin_index_or_data"
     if not actual_extension:
         return "skipped_extensionless"

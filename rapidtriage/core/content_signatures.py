@@ -1,6 +1,10 @@
 """Content signatures shared by Windows filesystem collectors and triage rules."""
 
+import re
+
 WINDOWS_PE_KIND = "windows-pe"
+# WHY: the extension of a $I or $R name is that of the recycled file; an image's deleted-record folder puts "<record>-" before it.
+RECYCLE_BIN_NAME = re.compile(r"(?:\d+-)?\$[IR]")
 # WHY: these files hold memory pages or the hibernation image, a format of their own; .sys promises a driver only elsewhere.
 WINDOWS_MEMORY_FILE_NAMES = frozenset({"pagefile.sys", "swapfile.sys", "hiberfil.sys"})
 

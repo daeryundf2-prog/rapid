@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
-from ..content_signatures import WINDOWS_MEMORY_FILE_NAMES
+from ..content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from .categories import (
@@ -354,7 +354,7 @@ def apply_file_signature_profile(
 
 def _signature_skip_reason(name: str, extension: str) -> str:
     """Files the ``windows-filesystem`` signature scan skips (same population)."""
-    if name.startswith(("$I", "$R")):
+    if RECYCLE_BIN_NAME.match(name):
         return "recycle-bin-index-or-data"
     if not extension:
         return "extensionless"

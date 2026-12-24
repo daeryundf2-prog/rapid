@@ -49,6 +49,15 @@ class FileSignatureMismatchTests(unittest.TestCase):
         self.assertEqual({row["mismatch_class"] for row in rows.values()}, {"cross-category"})
         self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, set(disguised))
 
+    def test_recycle_bin_files_recovered_after_emptying_are_not_mismatches(self) -> None:
+        """An $I file has the recycled file's extension and its own format, also as "<record>-$IXXXXXX.jpg"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("$IKXD1U3.jpg", "74757-$IKXD1U3.jpg"):
+                (root / name).write_bytes((1).to_bytes(8, "little") + bytes(536))
+            self.assertEqual(list(collect_signature_mismatch_artifacts(root)), [])
+            self.assertEqual(run_files_scan(root)["summary"]["signature_mismatch_count"], 0)
+
     def test_unknown_header_for_known_extension_is_not_hidden_or_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
