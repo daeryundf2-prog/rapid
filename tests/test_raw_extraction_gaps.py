@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +18,10 @@ from rapidtriage.core.extraction_failures import parse_tsk_recover_stderr
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.input_root import InputRoot
 from rapidtriage.core.run.source import build_run_source_record
+from rapidtriage.core.virtual_disk import (
+    VirtualDiskExtractionError,
+    extract_virtual_disk_to_directory,
+)
 from tests.test_rapidtriage_extraction_gaps import fls_row, stream_runner_factory
 
 ZONE_LISTING = b"".join((
@@ -178,7 +183,53 @@ class IncompleteCopyTests(ImageCase):
                 self.assertEqual((row["relative_path"], row["reason"], row["inode"]), ("Users/a.log", "write-failed", 65))
 
 
-class ToolOutputTests(unittest.TestCase):
+def qcow2(backing: str = "", data_file: str = "") -> bytes:
+    """Header of docs/interop/qcow2.txt, version 3."""
+    name = backing.encode()
+    extension = struct.pack(">II", 0x44415441, len(data_file)) + data_file.encode().ljust(-(-len(data_file) // 8) * 8, b"\0") if data_file else b""
+    head = struct.pack(">4sIQI", b"QFI\xfb", 3, 512 if name else 0, len(name)).ljust(100, b"\0") + struct.pack(">I", 104)
+    return (head + extension + bytes(8)).ljust(512, b"\0") + name
+
+
+def vmdk(*extents: str, parent: str = "") -> bytes:
+    lines = ["# Disk DescriptorFile", "version=1", *(f'parentFileNameHint="{parent}"' for _ in range(bool(parent)))]
+    return "\n".join([*lines, *(f'RW 2048 FLAT "{name}" 0' for name in extents), ""]).encode()
+
+
+class VirtualDiskTests(ImageCase):
+    def convert(self, name: str, data: bytes):
+        disk = self.root / name
+        disk.write_bytes(data)
+        self.commands.clear()
+        return extract_virtual_disk_to_directory(disk, self.root / "vm", runner=self.tool, tool_resolver=self.resolve)
+
+    def test_a_disk_that_names_a_file_outside_the_evidence_is_not_opened(self) -> None:
+        for name, data, named in (
+            ("a.qcow2", qcow2("/etc/hosts"), "/etc/hosts"),
+            ("a.qcow2", qcow2("../other-case/base.qcow2"), "../other-case/base.qcow2"),
+            ("a.qcow2", qcow2("nbd://192.0.2.1:10809/disk"), "nbd://192.0.2.1:10809/disk"),
+            ("a.qcow2", qcow2("//192.0.2.1/share/base.qcow2"), "//192.0.2.1/share/base.qcow2"),
+            ("a.qcow2", qcow2('json:{"driver":"nbd"}'), "json:"),
+            ("a.qcow2", qcow2(data_file="/etc/hosts"), "/etc/hosts"),
+            ("a.vmdk", vmdk("/etc/hosts"), "/etc/hosts"),
+            ("a.vmdk", vmdk("a-flat.vmdk", parent="/vm/base.vmdk"), "/vm/base.vmdk"),
+            ("a.vhd", vmdk("/etc/hosts"), "/etc/hosts"),
+        ):
+            with self.subTest(named=named, name=name):
+                with self.assertRaisesRegex(VirtualDiskExtractionError, "변환하지 않았습니다") as raised:
+                    self.convert(name, data)
+                self.assertIn(named, str(raised.exception))
+                self.assertNotIn("qemu-img", self.workflow())
+
+    def test_a_chain_is_followed_inside_the_evidence_folder(self) -> None:
+        (self.root / "base.qcow2").write_bytes(qcow2("/etc/hosts"))
+        with self.assertRaisesRegex(VirtualDiskExtractionError, "/etc/hosts"):
+            self.convert("snapshot.qcow2", qcow2("base.qcow2"))
+        (self.root / "base.qcow2").write_bytes(qcow2())
+        result = self.convert("snapshot.qcow2", qcow2("base.qcow2"))
+        self.assertTrue([text for text in result.warnings if "base.qcow2" in text])
+        self.assertEqual(self.workflow()[:2], ["qemu-img", "qemu-img"])
+
     def test_output_that_is_not_utf8_does_not_stop_the_extraction(self) -> None:
         for module in (virtual_disk, disk_image, e01):
             with self.subTest(module=module.__name__):

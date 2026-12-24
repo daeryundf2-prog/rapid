@@ -42,6 +42,7 @@ from .e01.workflow_records import (
     validation_command,
 )
 from .failures import missing_tools_error
+from .virtual_disk_references import referenced_files
 
 VIRTUAL_DISK_SUFFIXES = (".vhd", ".vhdx", ".vmdk", ".vdi", ".xva", ".qcow", ".qcow2")
 QEMU_CONVERTIBLE_SUFFIXES = (".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow", ".qcow2")
@@ -882,6 +883,14 @@ def extract_virtual_disk_to_directory(
         raise missing_tools_error(error, missing)
 
     stage = stage_dir.expanduser().resolve()
+    # WHY: qemu-img opens every file an evidence disk names, on this PC or on a network, and puts its bytes into the result.
+    references, outside = referenced_files(source_path)
+    if outside:
+        raise VirtualDiskExtractionError(
+            f"이 가상 디스크는 증거 폴더 밖의 파일이나 네트워크 주소를 가리켜 변환하지 않았습니다: {', '.join(outside)}. "
+            "부모·조각 파일도 증거라면 이 디스크와 같은 폴더에 두고 상대 경로로 가리키는 사본을 만들거나, "
+            "신뢰하는 도구로 RAW로 변환해 넣으세요."
+        )
     convert_dir = stage / "converted"
     converted_raw = convert_dir / f"{source_path.stem}.raw"
     convert_dir.mkdir(parents=True, exist_ok=True)
@@ -923,6 +932,7 @@ def extract_virtual_disk_to_directory(
         qemu_img_info_profile=qemu_img_info_profile,
         warnings=(
             *(chain_profile["warnings"] if chain_profile.get("vhd_disk_type") == "differencing" else ()),
+            *([f"이 가상 디스크는 같은 증거 폴더의 다른 파일과 함께 읽었습니다: {', '.join(path.name for path in references)}"] if references else []),
             *(raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "Virtual disk direct handling converts to raw before Sleuth Kit recovery; validate conversion logs and source chain metadata.",
         ),

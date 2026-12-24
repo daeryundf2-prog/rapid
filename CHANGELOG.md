@@ -853,6 +853,8 @@
 - Large raw and virtual disks stopped after one hour. The time limit grows with the size, as for E01 images.
 - A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
   the same at a damaged table name.
+- A virtual disk could name any file of the analysis PC, or a network address, as its parent and have it read as evidence.
+  Such a disk is refused with the reason.
 - `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
   success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
   failed copy ends with an error code, and folder import in the window works again.
