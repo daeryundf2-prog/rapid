@@ -32,7 +32,7 @@ INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
 INDEX_VERSION = "search-index-v3"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v4"
+FLATTEN_VERSION = "flatten-v5"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"

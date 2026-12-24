@@ -343,6 +343,9 @@ export const WALL_CLOCK_ZONES: Readonly<Record<string, true>> = {
   "device-local": true,
 };
 
+/** Length of a recorded day. */
+export const DAY_MS = 86_400_000;
+
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,](\d+))?$/;
 
 export type ZoneStatus = "utc-instant" | "wall-clock-zone-undetermined" | "date-only";

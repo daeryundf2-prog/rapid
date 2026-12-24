@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sqlite3
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
+from rapidtriage.api.app.evidence_sort import timeline_order
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
+from rapidtriage.api.app.timeline_hist import build_timeline_histogram
+from rapidtriage.artifacts.generic.desktop_ai import (
+    collect_desktop_ai_conversation_candidates,
+)
+from rapidtriage.artifacts.generic.local_llm import (
+    collect_local_llm_sqlite_prompt_candidates,
+)
 from rapidtriage.artifacts.generic.provider import GenericDocumentArtifactProvider
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
 from rapidtriage.artifacts.windows.remote_access import (
@@ -18,12 +28,17 @@ from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
 )
 from rapidtriage.core.case_export import _event_node
-from rapidtriage.core.evidence_zone import field_time_zone
+from rapidtriage.core.evidence_zone import declared_time_zones, field_time_zone
+from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
 from rapidtriage.core.search_index.row_values import _detail_times
 from rapidtriage.core.timeline import TimelineStats
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline.times import normalize_event_time
+from rapidtriage.core.timeline.timezones import build_timezone_disclosure
 from rapidtriage.core.timeline_export import build_unified_timeline_export
+
+HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def events(artifact_type: str, details: dict[str, object], stats: TimelineStats | None = None) -> list[dict[str, object]]:
@@ -57,6 +72,7 @@ class SlashDateTests(unittest.TestCase):
 
     def test_a_certain_order_names_no_zone(self) -> None:
         self.assertEqual(self.event_log("05/25/2024 10:00:00")[0], [("2024-05-25T10:00:00", "local-unknown")])
+        self.assertEqual(self.event_log("25/05/2024 10:00:00")[0], [("2024-05-25T10:00:00", "local-unknown")])
         self.assertEqual(self.event_log("2024-05-03 10:00:00")[0], [("2024-05-03T10:00:00+00:00", "UTC")])
 
     def test_amcache_writes_the_month_first(self) -> None:
@@ -103,6 +119,60 @@ class DocumentClockTests(unittest.TestCase):
 
 
 class LogClockTests(unittest.TestCase):
+    def log_event(self, name: str, line: str) -> tuple[object, object]:
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / name
+            log.parent.mkdir()
+            log.write_text(line + "\n", encoding="utf-8")
+            (record,) = collect_third_party_remote_control_artifacts(Path(folder))
+        (event,) = events(record.artifact_type, dict(record.details))
+        reading = row_reading(record.to_dict(), "artifacts")
+        self.assertEqual(reading[1], event["timezone"] == "local-unknown", "the listing and the timeline agree")
+        return event["timestamp"], event["timezone"]
+
+    def test_an_offset_in_a_log_line_is_kept(self) -> None:
+        line = "2026-05-14T10:15:20.123Z TeamViewer session connected to 123456789"
+        self.assertEqual(self.log_event("TeamViewer/a.log", line), ("2026-05-14T10:15:20.123+00:00", "UTC"))
+        # WHY: 10:15:20 at UTC+09:00 is 01:15:20 UTC.
+        for offset in (" +09:00", "+0900"):
+            line = f"[2026-05-14 10:15:20.123456{offset}] INFO [src/server.rs] rustdesk session connected"
+            self.assertEqual(self.log_event("RustDesk/a.log", line), ("2026-05-14T01:15:20.123456+00:00", "UTC"))
+        line = "2026/05/14 10:15:20.123 -1234 TeamViewer session connected"
+        self.assertEqual(self.log_event("TeamViewer/a.log", line)[1], "UTC")
+        line = "2026/05/14 10:15:20.123 - 1234 TeamViewer session connected"
+        self.assertEqual(self.log_event("TeamViewer/a.log", line), ("2026-05-14T10:15:20.123000", "local-unknown"))
+
+    def test_an_anydesk_trace_is_in_utc(self) -> None:
+        line = "   info 2022-03-18 01:56:24.672      front   2428   7036 main - AnyDesk session connected"
+        self.assertEqual(self.log_event("AnyDesk/ad.trace", line), ("2022-03-18T01:56:24.672000+00:00", "UTC"))
+        self.assertEqual(self.log_event("AnyDesk/notes.log", line)[1], "local-unknown")
+
+    def test_a_time_sqlite_filled_in_itself_is_utc(self) -> None:
+        """SQLite, "CREATE TABLE" 3.2: CURRENT_TIMESTAMP is ``YYYY-MM-DD HH:MM:SS`` in UTC."""
+        cases = (
+            ("DEFAULT CURRENT_TIMESTAMP", "2024-05-01 10:00:00", "UTC"),
+            ("DEFAULT (datetime('now'))", "2024-05-01 10:00:00", "UTC"),
+            ("DEFAULT (datetime('now', 'localtime'))", "2024-05-01 10:00:00", "local-unknown"),
+            ("", "2024-05-01 10:00:00", "local-unknown"),
+            # Not the notation of CURRENT_TIMESTAMP: the app wrote it.
+            ("DEFAULT CURRENT_TIMESTAMP", "2024-05-01T10:00:00.5", "local-unknown"),
+        )
+        for collect, name in ((lambda path: collect_local_llm_sqlite_prompt_candidates(path=path, product="x"), "Library/Application Support/Jan/jan.db"), (lambda path: collect_desktop_ai_conversation_candidates(path=path, product="x", sqlite_profile={"message_table_candidates": [{"name": "messages", "columns": ["role", "content", "created_at"]}]}), "AppData/Roaming/Claude/chat.db")):
+            for default, written, zone in cases:
+                with self.subTest(name=name, default=default), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / name
+                    path.parent.mkdir(parents=True)
+                    connection = sqlite3.connect(path)
+                    connection.execute(f"CREATE TABLE messages (role TEXT, content TEXT, created_at DATETIME {default})")
+                    connection.execute("INSERT INTO messages VALUES ('user', 'hello', ?)", (written,))
+                    connection.commit()
+                    connection.close()
+                    rows = [record.to_dict() for record in collect(path) if record.details.get("created_at")]
+                    self.assertEqual([row["details"]["created_at_timezone"] for row in rows], [zone])
+                    self.assertEqual("created_at_timezone_basis" in rows[0]["details"], zone == "UTC")
+                    in_range = parse_row_conditions(time_from="2020-01-01", time_to="2030-01-01").matches(rows[0], "artifacts")
+                    self.assertEqual(in_range, zone == "UTC")
+
     def test_a_remote_control_log_line_is_a_clock_of_unknown_zone(self) -> None:
         """TeamViewer writes ``YYYY/MM/DD`` in its log file, and no offset."""
         with tempfile.TemporaryDirectory() as folder:
@@ -129,13 +199,16 @@ class CounterTests(unittest.TestCase):
 class RecordedDayTests(unittest.TestCase):
     """A recorded day has no time of day: it is no instant at its midnight."""
 
-    def exported(self, event: dict[str, object], **bounds: str) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    def payload(self, rows: list[dict[str, object]], summary: dict[str, object] | None = None, **bounds: str) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as folder:
             timeline = Path(folder) / "timeline.json"
-            timeline.write_text(json.dumps({"command": "timeline", "events": [event]}), encoding="utf-8")
+            timeline.write_text(json.dumps({"command": "timeline", "events": rows, "summary": summary or {}}), encoding="utf-8")
             run = {"command": "run", "outputs": {"timeline": str(timeline)}}
             (Path(folder) / "rapidtriage-run-summary.json").write_text(json.dumps(run), encoding="utf-8")
-            payload = build_unified_timeline_export(Path(folder), **bounds)
+            return build_unified_timeline_export(Path(folder), **bounds)
+
+    def exported(self, event: dict[str, object], **bounds: str) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+        payload = self.payload([event], **bounds)
         return payload["events"], payload["zone_undetermined_events"]
 
     def counts(self, event: dict[str, object], start: str, end: str, zone: str | None = None) -> tuple[int, int]:
@@ -155,14 +228,40 @@ class RecordedDayTests(unittest.TestCase):
         self.assertNotIn("assumed_utc", row)
         self.assertEqual((row["assumed_timezone"], row["assumed_utc_status"]), ("+09:00", "date-only-no-instant"))
         self.assertEqual(self.counts(event, "2024-04-30T15:00:00Z", "2024-05-01T14:59", "+09:00"), (1, 0))
-        self.assertEqual(self.counts(event, "2024-05-01T01:00:00Z", "2024-05-01T02:00:00Z", "+09:00"), (0, 1))
+        self.assertEqual(self.counts(event, "2024-05-01T01:00:00Z", "2024-05-01T02:00:00Z", "+09:00"), (1, 0))
         self.assertEqual(self.counts(event, "2024-05-01T15:00:00Z", "2024-05-02", "+09:00"), (0, 0))
 
     def test_a_day_in_utc_is_not_decided_by_its_midnight(self) -> None:
         (event,) = events("linux-user-profile", {"password_last_changed_on": "2024-03-18"})
         self.assertEqual(self.counts(event, "2024-03-18", "2024-03-18"), (1, 0))
-        self.assertEqual(self.counts(event, "2024-03-18T09:00:00Z", "2024-03-18T10:00:00Z"), (0, 1))
+        self.assertEqual(self.counts(event, "2024-03-18T09:00:00Z", "2024-03-18T10:00:00Z"), (1, 0))
         self.assertEqual(self.counts(event, "2024-03-19", "2024-03-20"), (0, 0))
+
+    def test_the_listing_and_the_export_give_a_day_the_same_range(self) -> None:
+        (event,) = events("linux-user-profile", {"password_last_changed_on": "2024-03-18"})
+        for start, end, inside in (
+            ("2024-03-18T00:00:00Z", "2024-03-18T01:00:00Z", True),
+            ("2024-03-18T04:00:00Z", "2024-03-18T06:00:00Z", True),
+            ("2024-03-17T22:00:00Z", "2024-03-17T23:00:00Z", False),
+            ("2024-03-19T00:00:00Z", "2024-03-19T01:00:00Z", False),
+        ):
+            with self.subTest(start=start):
+                self.assertEqual(self.counts(event, start, end), (int(inside), 0))
+                conditions = parse_row_conditions(time_from=start, time_to=end)
+                self.assertEqual(conditions.matches(event, "timeline"), inside)
+                chart = build_timeline_histogram({"events": [event]}, conditions=conditions)
+                self.assertEqual((chart["matched_events"], chart["parsed_events"], chart["out_of_range_count"]), (int(inside), int(inside), 0))
+
+    def test_a_day_is_exported_as_a_date_at_the_start_of_that_day(self) -> None:
+        (utc,) = events("linux-user-profile", {"password_last_changed_on": "2024-03-18"})
+        (local,) = events("windows-installed-program", {"install_date": "20240310"})
+        midnight = {"timestamp": "2024-03-18T00:00:00+00:00", "timezone": "UTC", "source": "a", "event_type": "x"}
+        ((row,), _listed) = self.exported(utc)
+        self.assertEqual((row["timestamp"], row["zone_status"], row["timezone"]), ("2024-03-18", "date-only", "UTC"))
+        payload = self.payload([midnight, utc, local], assume_local_timezone="+09:00")
+        self.assertEqual([item["timestamp"] for item in payload["events"]], ["2024-03-10", "2024-03-18", midnight["timestamp"]])
+        self.assertEqual((payload["summary"]["earliest_event_at"], payload["summary"]["latest_event_at"]), ("2024-03-10", midnight["timestamp"]))
+        self.assertEqual(list(timeline_order([midnight, utc], "asc")), [1, 0])
 
     def test_the_case_export_writes_a_date(self) -> None:
         """XML Schema 1.1 Part 2, 3.3.7: ``xsd:dateTime`` has a time of day."""
@@ -175,6 +274,47 @@ class RecordedDayTests(unittest.TestCase):
         self.assertEqual(node["rapidtriage:timezone"], "local-unknown")
         clock = _event_node({**row, "description": "x"})
         self.assertEqual(clock["uco-action:startTime"], {"@type": "xsd:dateTime", "@value": "2024-05-01T00:00:00"})
+
+    def test_a_timeline_of_older_rules_asks_for_a_new_run(self) -> None:
+        (event,) = events("linux-user-profile", {"password_last_changed_on": "2024-03-18"})
+        current = build_timezone_disclosure(None, [event])
+        self.assertEqual(self.payload([event], {"timezone": current})["summary"]["warnings"], [])
+        del current["time_reading_version"]
+        (warning,) = self.payload([event], {"timezone": current})["summary"]["warnings"]
+        self.assertIn("다시 처리", warning)
+
+
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
+    def test_the_problem_list_names_such_a_run(self) -> None:
+        from rapidtriage.api.app.run_problems import collect_problem_items
+        from rapidtriage.core.jobs import RunJob
+
+        def reasons(zone: dict[str, object]) -> list[object]:
+            job = RunJob.__new__(RunJob)
+            job.summary = {"disclosures": {"timezone": zone}}
+            return [item["reason_id"] for item in collect_problem_items(None, "r", job)]
+
+        self.assertEqual(reasons({"storage": "UTC"}), ["outdated-times"])
+        self.assertEqual((reasons(build_timezone_disclosure(None)), reasons({})), ([], []))
+
+
+class ZoneParityTests(unittest.TestCase):
+    """The console reads the zone of a record's time by the same rules and declarations (``evidenceZone.ts``)."""
+
+    def test_the_console_has_the_declarations_of_the_timeline(self) -> None:
+        table = ROOT / "frontend" / "src" / "utils" / "declaredTimeZones.json"
+        if not table.is_file():
+            self.skipTest("frontend sources are not part of this checkout")
+        self.assertEqual(json.loads(table.read_text(encoding="utf-8")), declared_time_zones(), "write declared_time_zones() to the file")
+
+    def test_both_sides_read_the_shared_records_alike(self) -> None:
+        for case in json.loads((ROOT / "tests" / "fixtures" / "evidence-zone-parity.json").read_text(encoding="utf-8")):
+            with self.subTest(case["name"]):
+                if "field" in case:
+                    local = field_time_zone(case["artifact_type"], case["details"], case["field"]) in LOCAL_TIMEZONE_LABELS
+                else:
+                    local = row_reading(case, "artifacts")[1]
+                self.assertEqual(local, case["local"])
 
 
 if __name__ == "__main__":

@@ -302,7 +302,9 @@ export function recordPivots(
   const timeValue = headerTime ?? timeEntry?.raw ?? (timeKey ? fields[timeKey] : row.timestamp);
   const windowTime = timeValue ?? row.timestamp;
   // WHY: a wall clock whose zone the evidence does not establish has no UTC instant, and the timeline API's from/to never matches one.
-  const unzoned = wallClockOf(windowTime, fieldTimeZone(fields, timeKey ?? "timestamp", windowTime)) !== null;
+  const unzoned =
+    wallClockOf(windowTime, fieldTimeZone(fields, row.artifactType, timeKey ?? "timestamp", windowTime)) !==
+    null;
   const dayOnly = dateOnlyOf(windowTime) !== null;
   const windowRoute = unzoned ? null : timelineWindowRoute(runId, windowTime, TIMELINE_WINDOW_MS, tz);
   const timeline = windowRoute

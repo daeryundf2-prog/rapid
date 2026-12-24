@@ -1,0 +1,22 @@
+[
+  {"name": "two fields with one text, only the other one is local", "artifact_type": "document-file", "details": {"created_at": "2024-03-05T08:00:00", "modified_at": "2024-03-05T08:00:00", "timestamps_without_zone": ["created_at"]}, "local": false},
+  {"name": "two fields with one text, the row's one is local", "artifact_type": "document-file", "details": {"created_at": "2024-03-05T08:00:00", "modified_at": "2024-03-05T08:00:00", "timestamps_without_zone": ["modified_at"]}, "local": true},
+  {"name": "label of another field with the same text", "artifact_type": "x", "details": {"created_at": "2024-03-05T08:00:00", "modified_at": "2024-03-05T08:00:00", "created_at_timezone": "local-unknown"}, "local": false},
+  {"name": "older cloud-mail row without a label", "artifact_type": "cloud-mail", "details": {"timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "older cloud-message row without a label", "artifact_type": "cloud-message", "details": {"timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "older mobile-call row without a label", "artifact_type": "mobile-call", "details": {"timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "older mobile-location row without a label", "artifact_type": "mobile-location", "details": {"timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "older linux-package-event row without a label", "artifact_type": "linux-package-event", "details": {"timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "sent_at of an older mail row", "artifact_type": "email-message", "details": {"sent_at": "2024-03-05T08:00:00"}, "field": "sent_at", "local": true},
+  {"name": "first install of a USB registry row", "artifact_type": "windows-usb-device", "details": {"first_install_at": "2024-03-05T08:00:00"}, "field": "first_install_at", "local": false},
+  {"name": "first install of a SetupAPI row", "artifact_type": "usb-setupapi-device", "details": {"first_install_at": "2024-03-05T08:00:00", "timestamp": "2024-03-05T08:00:00"}, "local": true},
+  {"name": "floating calendar start", "artifact_type": "email-calendar-event", "details": {"start": "2024-03-05T08:00:00", "timezone_status": "floating"}, "field": "start", "local": true},
+  {"name": "converted calendar start", "artifact_type": "email-calendar-event", "details": {"start": "2024-03-05T08:00:00", "timezone_status": "converted"}, "field": "start", "local": false},
+  {"name": "file system time of the copy", "artifact_type": "document-file", "details": {"fs_modified_at": "2024-03-05T08:00:00", "fs_timezone": "local-unknown"}, "field": "fs_modified_at", "local": true},
+  {"name": "row label UTC beside a field label", "artifact_type": "document-file", "details": {"timestamp": "", "modified_at": "2024-03-05T08:00:00", "modified_at_timezone": "local-unknown", "timestamp_timezone": "UTC"}, "local": true},
+  {"name": "declared UTC beside a local row label", "artifact_type": "windows-usb-device", "details": {"timestamp": "2024-03-06T08:00:00", "timestamp_timezone": "local-unknown", "last_removal_at": "2024-03-05T08:00:00"}, "field": "last_removal_at", "local": false},
+  {"name": "undeclared field beside a local row label", "artifact_type": "x", "details": {"timestamp": "2024-03-06T08:00:00", "timestamp_timezone": "local-unknown", "other_at": "2024-03-05T08:00:00"}, "field": "other_at", "local": true},
+  {"name": "row label replaces the declaration", "artifact_type": "browser-history", "details": {"last_visited_at": "2024-03-05T08:00:00", "timestamp_timezone": "local-unknown"}, "field": "last_visited_at", "local": true},
+  {"name": "nested member time does not name the flat field", "artifact_type": "cloud-export-archive", "details": {"modified_at": "2024-03-05T08:00:00"}, "local": false},
+  {"name": "UTC column default", "artifact_type": "local-llm-prompt-candidate", "details": {"created_at": "2024-03-05 08:00:00", "created_at_timezone": "UTC"}, "local": false}
+]

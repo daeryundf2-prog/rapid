@@ -14,7 +14,6 @@ from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import (
     JSON_READ_ERRORS,
     normalize_key,
-    open_zone_labels,
     read_prefix,
     sha256_text,
     sqlite_table_names,
@@ -35,6 +34,7 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    created_at_zone,
     database_citation,
     first_matching_column,
     first_regex_match,
@@ -45,6 +45,7 @@ from .values import (
     safe_stat,
     sqlite_rows_query,
     sqlite_table_columns,
+    sqlite_utc_default_columns,
 )
 
 
@@ -198,6 +199,7 @@ def collect_local_llm_sqlite_prompt_candidates(
             )
             sql = sqlite_rows_query(table_name, (content_column, role_column, created_column))
             try:
+                utc_columns = sqlite_utc_default_columns(connection, table_name)
                 rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted,)).fetchall()
             except sqlite3.Error:
                 continue
@@ -227,7 +229,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "role_hint": role_hint,
                         "direction": direction,
                         "created_at": created_at,
-                        **open_zone_labels({"created_at": created_at}, ("created_at",)),
+                        **created_at_zone(created_at, utc_default=created_column in utc_columns),
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),

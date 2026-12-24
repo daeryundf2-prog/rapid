@@ -1,6 +1,9 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { relatedSelection, relationReason } from "../features/actions/actionApi";
+import { matchesColumnFilter } from "../features/filters/columnFilters";
 import { rowMatchesFilters } from "../features/filters/filterModel";
 import { EMPTY_FILTERS } from "../features/filters/filterModel/state";
 import { rowMatchesConditions } from "../features/filters/rowConditions";
@@ -10,7 +13,7 @@ import { DAY_ONLY_REASON, recordPivots } from "../features/viewer/pivots";
 import { groupConversations } from "../features/views/chat";
 import { sortThumbs } from "../features/views/thumbnails";
 import { detailTimeZone, rowTimeZone } from "./evidenceZone";
-import { evidenceTime, formatGridTime } from "./time";
+import { evidenceTime, formatGridTime, WALL_CLOCK_ZONES } from "./time";
 
 const KST = "Asia/Seoul";
 const artifact = (type: string, details: Record<string, unknown>, path = "x") =>
@@ -32,13 +35,15 @@ describe("the zone of a document's own times", () => {
       "2024-05-01 10:00:00 현지(미확정)",
     );
     const details = { created_at: written, modified_at: "x", timestamps_without_zone: ["modified_at"] };
-    expect(detailTimeZone(details, "created_at", written)).toBeNull();
+    expect(detailTimeZone(details, "document-file", "created_at", written)).toBeNull();
   });
 
   it("a field label names the zone of the row time taken from that field", () => {
     const row = artifact("x", { modified_at: "2024-05-01T10:00:00", modified_at_timezone: "local-unknown" });
     expect(rowTimeZone(row)).toBe("local-unknown");
-    expect(detailTimeZone({}, "last_visited_local_at", "2024-05-01T10:00:00")).toBe("local-unknown");
+    expect(detailTimeZone({}, "browser-history", "last_visited_local_at", "2024-05-01T10:00:00")).toBe(
+      "local-unknown",
+    );
   });
 
   it("the filters judge it by that clock too", () => {
@@ -68,6 +73,42 @@ describe("a recorded day has no minutes before and after it", () => {
     expect(relatedSelection(day, "time_window", 300)).toBeNull();
     expect(relationReason(day, "time_window")).toContain("날짜만");
   });
+});
+
+it("a recorded day is in every range that overlaps it", () => {
+  const event = {
+    timestamp: "2024-03-18T00:00:00+00:00",
+    timezone: "UTC",
+    details: { time_precision: "date" },
+  };
+  const day = timelineCollection.mapRow(event, 0, { ref: { id: "timeline" } });
+  const inside = (from: string, to: string) => rowMatchesFilters(day, { ...EMPTY_FILTERS, from, to }, KST);
+  expect(inside("2024-03-18T04:00:00Z", "2024-03-18T06:00:00Z")).toBe(true);
+  expect(inside("2024-03-17T22:00:00Z", "2024-03-17T23:59:00Z")).toBe(false);
+  expect(inside("2024-03-19T00:00:00Z", "2024-03-19T01:00:00Z")).toBe(false);
+  const column = timelineCollection.columns.find((spec) => spec.id === "timestamp");
+  if (!column) throw new Error("no time column");
+  const filter = { col: "timestamp", op: ":" as const, value: "2024-03-18T04:00..2024-03-18T06:00" };
+  expect(matchesColumnFilter(column, day, filter, "utc")).toBe(true);
+  expect(matchesColumnFilter(column, day, { ...filter, value: "2024-03-19..2024-03-20" }, "utc")).toBe(false);
+});
+
+it("the console and the server read the same zone from a record", () => {
+  // Shared with tests/test_time_readings.py ZoneParityTests.
+  const cases = JSON.parse(
+    readFileSync(join(process.cwd(), "..", "tests", "fixtures", "evidence-zone-parity.json"), "utf8"),
+  ) as {
+    name: string;
+    artifact_type: string;
+    details: Record<string, unknown>;
+    field?: string;
+    local: boolean;
+  }[];
+  for (const { name, artifact_type, details, field, local } of cases) {
+    const row = artifact(artifact_type, details);
+    const zone = field ? detailTimeZone(details, artifact_type, field, details[field]) : rowTimeZone(row);
+    expect(zone !== null && Object.hasOwn(WALL_CLOCK_ZONES, zone), name).toBe(local);
+  }
 });
 
 describe("time order that does not depend on the examiner's PC", () => {

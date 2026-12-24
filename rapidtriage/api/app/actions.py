@@ -184,9 +184,11 @@ def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> C
         case "time_window":
             at = _anchor_time(related, anchor)
             window = dt.timedelta(seconds=related.window_s)
-            return _timeline_predicate(
+            inside = _timeline_predicate(
                 TimelineSelection(time_from=(at - window).isoformat(), time_to=(at + window).isoformat())
             )
+            # WHY: a time range includes the days it overlaps, but nothing says that a recorded day is minutes from the anchor.
+            return lambda event: not _records_a_day(event) and inside(event)
         case "same_path" | "same_name":
             key = _norm_path if related.relation == "same_path" else _name_of
             wanted = key(related.path or anchor.get("path"))

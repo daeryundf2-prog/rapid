@@ -860,13 +860,19 @@
 - Times that name less than an instant. A document time stored without an offset (LibreOffice, some PDF writers) was shown
   as UTC, nine hours off in Korea; it now stays the clock the document wrote, also in earlier results. A slash date in an
   imported event log or Windows Search export (`03/05/2024 10:00:00`) became 5 March UTC in the timeline: an open
-  day/month order is now counted as unreadable, a certain one is a local time. An offset written as `+09` is applied once.
+  day/month order is now counted as unreadable, a certain one (`05/25/2024`, `25/05/2024`) is a local time. An offset written as `+09` is applied once.
   `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
   of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
   the others out of order.
   Times without an offset in remote-control logs, local AI app databases and mailboxes inside a ZIP export, and the local
-  visit time of Internet Explorer, are shown as local instead of UTC; TeamViewer log times (`2026/05/14`) reach the
+  visit time of Internet Explorer, are shown as local instead of UTC; an offset in a log line is applied, and the AnyDesk
+  trace files and columns SQLite fills with `CURRENT_TIMESTAMP` are UTC; TeamViewer log times (`2026/05/14`) reach the
   timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
+  A recorded day now means the same everywhere: a time range that overlaps the day includes it, it sorts first among the
+  times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
+  zone of a time from the same declarations, also in earlier results. A timeline made by an earlier version keeps its old
+  times: the run's problem list and `timeline-export` say so, and processing the evidence again applies the new rules. A
+  search index made by an earlier version asks to be rebuilt.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

@@ -74,7 +74,7 @@ export function recordTime(
   const layout = recordLayout(row);
   const entry = layout.core.find((e) => e.format === "time" && evidenceTime(scalarOf(e.raw), tz) !== null);
   const value = entry ? scalarOf(entry.raw) : row.timestamp;
-  const sourceZone = entry ? fieldTimeZone(fields, entry.key, entry.raw) : rowTimeZone(row);
+  const sourceZone = entry ? fieldTimeZone(fields, row.artifactType, entry.key, entry.raw) : rowTimeZone(row);
   const reading = exactEvidenceTime(value, tz, { sourceZone });
   if (!reading) return null;
   const own =

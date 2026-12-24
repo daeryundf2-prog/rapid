@@ -851,7 +851,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `triage-flags` summary `incident_window.zone_undetermined_times`: times of unknown zone that some UTC offsets put inside the incident window; no flag rests on them. The run tree gives the number as `flags.zone_undetermined_times`.
 - Case bookmarks: `snapshot.time_zone` is what the source row says about the zone of a time without an offset (`UTC`, `local-unknown`); it is absent when the row says nothing.
 - `timeline-export --end` covers the unit it is written to: a date the whole UTC day, `HH:MM` the whole minute.
-- `timeline-export` summary: `matched_event_count`, `omitted_by_limit_count`, `unreadable_event_count`, `zone_undetermined_event_count`. A time bound that cannot be read, or a negative limit, is an error.
+- `timeline-export` summary: `matched_event_count`, `omitted_by_limit_count`, `unreadable_event_count`, `zone_undetermined_event_count`, `warnings` (a timeline made by an older version). A time bound that cannot be read, or a negative limit, is an error. A recorded day has its date as `timestamp` and `zone_status: "date-only"`; a range that overlaps the day includes it.
+- `timeline` summary `timezone.time_reading_version`: the version of the rules that read source times. A timeline without the current one was made by an older version and needs a new run.
 - Correlated timeline (`/analysis`): `original_event_count` is the count before the limit.
 - Case DB time analysis: assumption `wall-clock-zone-undetermined-not-converted` (`normalized_utc` is empty) or `timestamp-offset-applied`; `summary.warning_count` counts all clock warnings, `exported_warning_count` the listed ones.
 

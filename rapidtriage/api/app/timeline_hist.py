@@ -11,7 +11,14 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
-from .row_conditions import RowConditions, event_family, parse_moment, row_is_partial
+from .row_conditions import (
+    DAY,
+    RowConditions,
+    event_family,
+    parse_moment,
+    records_day_only,
+    row_is_partial,
+)
 
 HISTOGRAM_VERSION = "timeline-histogram-v1"
 MIN_BUCKETS = 24
@@ -102,6 +109,15 @@ def _time_exclusion(
     return None
 
 
+def _event_time(event: Mapping[str, object], conditions: RowConditions | None) -> dt.datetime | None:
+    """Where the event is drawn. A recorded day that began before the requested range is drawn at the range's start."""
+    timestamp = parse_event_timestamp(event.get("timestamp"))
+    start = conditions.time_from if conditions is not None else None
+    if timestamp is not None and start is not None and timestamp < start and records_day_only(event, "timeline"):
+        return start if start - timestamp < DAY else timestamp
+    return timestamp
+
+
 def histogram_page_rows(events: list[object], conditions: RowConditions | None) -> list[dict[str, object]]:
     """Aligned with the grid page. Client predicates can count rows using the server's UTC bins."""
     start, end = _plot_bounds(conditions, DEFAULT_WINDOW_START, DEFAULT_WINDOW_END)
@@ -110,7 +126,7 @@ def histogram_page_rows(events: list[object], conditions: RowConditions | None) 
         if not isinstance(event, Mapping):
             facts.append({"time": "unparsed", "partial": False})
             continue
-        timestamp = parse_event_timestamp(event.get("timestamp"))
+        timestamp = _event_time(event, conditions)
         exclusion = _time_exclusion(event, timestamp, start, end)
         time = (timestamp - EPOCH) // SECOND if timestamp is not None and exclusion is None else exclusion
         facts.append({"time": time, "partial": row_is_partial(event)})
@@ -216,7 +232,7 @@ def build_timeline_histogram(
             continue
         if (conditions is not None and conditions.partial) or row_is_partial(event):
             partial += 1
-        timestamp = parse_event_timestamp(event.get("timestamp"))
+        timestamp = _event_time(event, conditions)
         exclusion = _time_exclusion(event, timestamp, plot_start, plot_end, exclude_unconfirmed=exclude_unconfirmed)
         if timestamp is None:
             unparsed += 1

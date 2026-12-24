@@ -26,6 +26,7 @@ from .system import (
     extract_ascii_strings,
     extract_utf16_strings,
     read_prefix,
+    remote_control_log_time,
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,
@@ -224,7 +225,8 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             is_text = suffix in REMOTE_CONTROL_TEXT_SUFFIXES
             session_profile = remote_control_session_profile(product, strings, urls, ips) if is_text else empty_profile
             log_times = list(session_profile.get("timestamp_candidates") or [])
-            time_source, time_zone = "remote_control_log_text", "unknown"
+            time_source = "remote_control_log_text"
+            timestamp, time_zone = remote_control_log_time(product, path, log_times[0]) if log_times else ("", "")
             sessions = teamviewer_connection_sessions(path, blob)
             if sessions:
                 session_profile = {
@@ -235,7 +237,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "file_transfer_indicators": [session for session in sessions if session["has_transfer_terms"]],
                 }
                 log_times = [session["timestamp"] for session in sessions]
-                time_source, time_zone = "teamviewer_connection_start", "UTC"
+                time_source, timestamp, time_zone = "teamviewer_connection_start", log_times[0], "UTC"
             details.update(
                 {
                     "artifact_role": "log" if is_text else "binary-file",
@@ -248,13 +250,11 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "string_samples": strings[:40],
                     "url_candidates": urls,
                     "ip_candidates": ips,
-                    # WHY: evidence: log text times carry no offset, so the zone is unknown; TeamViewer lists are UTC.
-                    # WHY: format: TeamViewer log lines write 2026/05/14, which no reader of ISO times takes for a date.
-                    "timestamp": log_times[0].replace("/", "-") if log_times else "",
+                    "timestamp": timestamp,
                     "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",
-                    "timezone": time_zone if log_times else "",
-                    **({"timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if time_zone == "unknown" else time_zone} if log_times else {}),
+                    "timezone": (time_zone or "unknown") if log_times else "",
+                    **({"timestamp_timezone": time_zone or UNDECLARED_WALL_CLOCK_TIMEZONE} if log_times else {}),
                 }
             )
         details.update(

@@ -12,7 +12,8 @@ from .values import unique_preserve_order
 
 REMOTE_CONTROL_SCAN_LIMIT = 2 * 1024 * 1024
 REMOTE_CONTROL_TIMESTAMP_RE = re.compile(
-    r"(?P<timestamp>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)"
+    r"(?P<timestamp>(?P<clock>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)"
+    r"(?:\s?(?:(?P<utc>Z|UTC|GMT)\b|(?P<hours>[+-](?:0\d|1[0-4])):?(?P<minutes>[0-5]\d)(?!\d)))?)"
 )
 REMOTE_CONTROL_ID_RE = re.compile(
     r"(?i)(?:remote\s*id|client\s*id|peer\s*id|desk\s*id|alias|id)\s*[:=#-]?\s*([A-Z0-9][A-Z0-9 _.-]{4,40})"
@@ -71,6 +72,27 @@ def teamviewer_connection_sessions(path: Path, blob: bytes) -> list[dict[str, ob
             }
         )
     return sessions
+
+
+def remote_control_log_time(product: str, path: Path, text: str) -> tuple[str, str]:
+    """``(ISO time, zone label)`` of a time found in log text (:data:`REMOTE_CONTROL_TIMESTAMP_RE`); ``""`` when nothing states the zone."""
+    match = REMOTE_CONTROL_TIMESTAMP_RE.fullmatch(text)
+    if match is None:
+        return text, ""
+    # WHY: format: TeamViewer log lines write 2026/05/14, which no reader of ISO times takes for a date.
+    clock = match["clock"].replace("/", "-")
+    if match["utc"]:
+        return f"{clock}+00:00", "UTC"
+    if match["hours"]:
+        offset = f"{match['hours']}:{match['minutes']}"
+        return clock + offset, offset
+    # WHY: AnyDesk writes the times of ad.trace and ad_svc.trace in UTC without saying so. Four readers of the format
+    # agree and none was found that says local time: Dissect (anydesk.py: "do not carry a time zone designator but are
+    # in fact UTC"), Velociraptor (Windows.Applications.RemoteAccessTools), the RULER project ("Log Timezone: UTC") and
+    # sootmark-winlogs. A test of AnyDesk 9.8.0 on a UTC+09:00 machine (zenn.dev/attack_anatomy) found the log 9 h behind.
+    if product == "anydesk" and path.suffix.lower() == ".trace":
+        return clock, "UTC"
+    return clock, ""
 
 
 def remote_control_session_profile(

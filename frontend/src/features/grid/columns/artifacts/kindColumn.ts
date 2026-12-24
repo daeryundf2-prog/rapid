@@ -1,3 +1,4 @@
+import type { GridRow } from "../../../../contracts/collection";
 import { detailTimeZone } from "../../../../utils/evidenceZone";
 import { clipValue, flatValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
@@ -59,9 +60,14 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
   const sortable = !def.unsortable && !def.list;
   const first = def.keys[0] as string;
   const named = sortable && (def.keys.length > 1 || def.get !== undefined);
-  const zoneOf = (row: { fields: Record<string, unknown> }, value: unknown) => {
+  const zoneOf = (row: GridRow, value: unknown) => {
     const details = detailsOf(row);
-    return detailTimeZone(details, def.keys.find((key) => details[key] === value) ?? first, value);
+    return detailTimeZone(
+      details,
+      row.artifactType,
+      def.keys.find((key) => details[key] === value) ?? first,
+      value,
+    );
   };
   return {
     id: `d:${def.keys[0]}`,

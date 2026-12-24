@@ -22,7 +22,7 @@ from .stats import TimelineStats
 DATE_ONLY_NOTE = " (날짜만 기록됨)"
 _OFFSET_LABEL_RE = re.compile(r"^[+-]\d{2}:?\d{2}$")
 _NON_ISO_FORMATS = ("%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
-_MONTH_FIRST_FORMAT = "%m/%d/%Y %H:%M:%S"
+_SLASH_FORMATS = ("%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S")
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 
 
@@ -70,13 +70,14 @@ def parse_event_timestamp(value: object, *, month_first: bool = False) -> dt.dat
         except ValueError:
             continue
         return moment.replace(tzinfo=dt.timezone.utc)
-    try:
-        moment = dt.datetime.strptime(text, _MONTH_FIRST_FORMAT)
-    except ValueError:
-        return None
     # WHY: 03/05/2024 is 5 March or 3 May; an export of another tool does not say which it writes.
-    settled = month_first or moment.day > 12 or moment.day == moment.month
-    return moment.replace(tzinfo=dt.timezone.utc) if settled else None
+    readings: set[dt.datetime] = set()
+    for pattern in _SLASH_FORMATS[:1] if month_first else _SLASH_FORMATS:
+        try:
+            readings.add(dt.datetime.strptime(text, pattern))
+        except ValueError:
+            continue
+    return readings.pop().replace(tzinfo=dt.timezone.utc) if len(readings) == 1 else None
 
 
 def normalize_event_time(
@@ -223,13 +224,18 @@ def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str
     them (the console's server sort groups them the same way). Events without
     a time sort first."""
     group = 1
+    details = event.get("details")
+    timestamp = str(event.get("timestamp", ""))
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        # A recorded day comes before the times of that day, also before its midnight.
+        timestamp = timestamp[:10]
     ticks = event_utc_ticks(event)
     if ticks is None and _is_zone_undetermined(event):
         group, ticks = 2, _text_ticks(event.get("timestamp"))
     return (
         0 if ticks is None else group,
         ticks or 0,
-        str(event.get("timestamp", "")),
+        timestamp,
         str(event.get("source", "")),
         str(event.get("path", "")),
     )

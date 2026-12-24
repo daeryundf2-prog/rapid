@@ -59,6 +59,7 @@ describe("a time whose zone the source never records", () => {
       <EntryValue
         entry={{ ...entry, format: "time", aliases: [], fromDetails: true }}
         fields={fields}
+        artifactType="registry-network-profile"
         runId="r"
       />,
     );

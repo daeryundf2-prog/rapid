@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
+from ...core.timeline.timezones import outdated_times_notice
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
@@ -46,6 +47,7 @@ FIXED_REASONS = {
     "step-skipped": "건너뛴 단계",
     "silent-failure": "누락 위험",
     "output-unreadable": "읽지 못한 산출물",
+    "outdated-times": "이전 규칙으로 읽은 시각",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
     "other-warning": "기타 경고",
@@ -124,6 +126,11 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
                 reason_id = PARSER_ERROR_REASON_IDS.get(str(reason), "parser-error")
                 items.append({"reason_id": reason_id, "source": "parser_error", "step": f"artifacts-{kind}",
                               "level": "error", "message": message})
+    disclosures = summary.get("disclosures")
+    # Empty when the run made no timeline.
+    timezone = disclosures.get("timezone") if isinstance(disclosures, Mapping) else None
+    if isinstance(timezone, Mapping) and timezone and (notice := outdated_times_notice(timezone)):
+        items.append({"reason_id": "outdated-times", "source": "output", "step": "timeline", "level": "warning", "message": notice})
     silent = summary.get("silent_failure_detection")
     if isinstance(silent, Mapping) and isinstance(silent.get("checks"), list):
         for check in silent["checks"]:

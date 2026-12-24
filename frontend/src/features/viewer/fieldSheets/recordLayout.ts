@@ -98,8 +98,13 @@ function sameFact(def: FieldDef, shown: unknown, key: string, value: unknown): b
 }
 
 /** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */
-export function fieldTimeZone(fields: Record<string, unknown>, key: string, value: unknown): string | null {
-  const own = detailTimeZone(fields, key.split(".").at(-1) ?? key, value);
+export function fieldTimeZone(
+  fields: Record<string, unknown>,
+  type: string | null | undefined,
+  key: string,
+  value: unknown,
+): string | null {
+  const own = detailTimeZone(fields, type, key, value);
   if (own) return own;
   return value === fields.timestamp && typeof fields.tsZone === "string" && fields.tsZone
     ? fields.tsZone

@@ -110,6 +110,8 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
             print(f"Events: {payload['summary']['event_count']}")
             if payload["summary"]["omitted_by_limit_count"]:
                 print(f"Left out by --limit: {payload['summary']['omitted_by_limit_count']}")
+            for warning in payload["summary"]["warnings"]:
+                print(f"Warning: {warning}")
         return 0
 
 
