@@ -23,9 +23,9 @@ UNPARSED = "unparsed"
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
 _MERIDIEMS = {"am": 0, "a.m.": 0, "오전": 0, "pm": 12, "p.m.": 12, "오후": 12}
 _MERIDIEM = "|".join(map(re.escape, _MERIDIEMS))
-# WHY: RFC 5322 4.3 defines the North American zone names; KST and JST each name one offset. Any other name (CST in a
-# Chinese export, IST, BST) is used for several offsets, so the timestamp keeps its wall clock.
-_AMERICAN_ZONES = {"EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7}
+# WHY: KST and JST each name one offset. Any other name is used for several (CST: China and US Central, EST: Australia and US
+# Eastern, PST: Philippines and US Pacific, IST, BST), so the timestamp keeps its wall clock. RFC 5322 4.3 settles the
+# American names for the Date header of a mail only, which core.mail_decoding reads; an export cell is no such header.
 _FIXED_ZONES = {"KST": 9, "JST": 9}
 _WEEKDAY = r"(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?"
 _NAME = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -41,7 +41,7 @@ _CLOCK = (
     rf"(?:\s*(?P<after>{_MERIDIEM}))?"
 )
 _ZONE = (
-    r"(?P<zone>\s*\(?\s*(?:UTC|GMT|UT|Z)\s*(?P<offset>[+-]\d{1,2}(?::?\d{2})?)?\s*\)?|\s*(?P<bare>[+-]\d{2}(?::?\d{2})?)"
+    r"(?P<zone>\s*\(?\s*(?:UTC|GMT|UT|Z)\s*(?P<offset>[+-]\d{1,2}(?::?\d{2})?)?\s*\)?|\s*(?P<bare>[+-]\d{2}(?::?\d{2})?)(?:\s+(?-i:[A-Z]{2,5}))?"
     r"|\s+\(?(?P<zone_name>(?-i:[A-Z]{2,5}))\)?)(?:\s+\([^()]*\))?"
 )
 _WRITTEN = re.compile(rf"{_DATE}(?:,?\s+(?:at\s+)?|T){_CLOCK}(?:{_ZONE})?", re.IGNORECASE)
@@ -149,8 +149,6 @@ def _zone(fields: Mapping[str, str | None]) -> dt.timezone | None:
     if name is None:
         return _offset(fields["offset"] or fields["bare"] or "+0")
     hours = _FIXED_ZONES.get(name)
-    if hours is None and not fields.get("year"):
-        hours = _AMERICAN_ZONES.get(name)
     return dt.timezone(dt.timedelta(hours=hours)) if hours is not None else None
 
 

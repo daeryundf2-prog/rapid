@@ -14,8 +14,8 @@ from rapidtriage.artifacts.windows.browser import cloud_sync
 
 class MobileHelperTests(unittest.TestCase):
     def test_participant_names_with_commas_stay_whole(self) -> None:
-        self.assertEqual(helpers.split_participants("Kim, Minsu; Lee, Young"), ["Kim, Minsu", "Lee, Young"])
-        self.assertEqual(helpers.split_participants("a,b"), ["a", "b"])
+        self.assertEqual(helpers.split_participants("Kim, Minsu; Lee, Young"), (["Kim, Minsu", "Lee, Young"], True))
+        self.assertEqual(helpers.split_participants("a,b"), (["a", "b"], False))
 
 
 class CloudSyncTests(unittest.TestCase):

@@ -54,7 +54,9 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "Jan 15, 2024, 1:30:00 AM UTC": (INSTANT, ""),
     "January 15, 2024 at 1:30 AM UTC": (INSTANT, ""),
     "Jan 15, 2024, 10:30:00\u202fAM KST": (INSTANT, ""),
-    "Jan 14, 2024 8:30:00 PM EST": (INSTANT, ""),
+    "2024-01-15 09:30:00 +0800 CST": (INSTANT, ""),
+    "Mon Jan 15 09:30:00 +0800 CST 2024": (INSTANT, ""),
+    "Mon, 15 Jan 2024 09:30:00 +0800 (CST)": (INSTANT, ""),
     "2024. 1. 15. 오전 10:30:00 KST": (INSTANT, ""),
     # WHY: timestamp format: twelve-hour clock without a zone
     "Jan 15, 2024 10:30:00 AM": (MORNING, "zone-unrecorded"),
@@ -77,6 +79,10 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     # WHY: timestamp format: a zone name with several meanings
     "2024-01-15 10:30:00 CST": (MORNING, "zone-name-unresolved"),
     "15 Jan 2024 10:30:00 IST": (MORNING, "zone-name-unresolved"),
+    "Mon Jan 15 10:30:00 CST 2024": (MORNING, "zone-name-unresolved"),
+    "Mon, 15 Jan 2024 10:30:00 CST": (MORNING, "zone-name-unresolved"),
+    "Jan 15, 2024 10:30:00 PM EST": (EVENING, "zone-name-unresolved"),
+    "15 Jan 2024 10:30:00 PDT": (MORNING, "zone-name-unresolved"),
     # WHY: timestamp format: a day
     "2024-01-15": ("2024-01-15", "date-only"),
     "15 Jan 2024": ("2024-01-15", "date-only"),
@@ -143,6 +149,13 @@ class MailDateTests(unittest.TestCase):
             with self.subTest(text=text):
                 message = message_from_bytes(f"Date: {text}\r\nSubject: s\r\n\r\nx".encode(), policy=MAIL_POLICY)
                 self.assertEqual((str(message["Date"]), email_date_to_utc(str(message["Date"]))), (text, expected))
+
+    def test_a_mail_header_with_an_american_zone_name_is_an_instant(self) -> None:
+        """RFC 5322 4.3 gives CST in a Date header one meaning, -0600; the same text in an export cell has none."""
+        header = "Mon, 15 Jan 2024 10:30:00 CST"
+        message = message_from_bytes(f"Date: {header}\r\nSubject: s\r\n\r\nx".encode(), policy=MAIL_POLICY)
+        self.assertEqual(email_date_to_utc(str(message["Date"])), "2024-01-15T16:30:00+00:00")
+        self.assertEqual(cloud_time_fields(header)["timestamp"], MORNING)
 
 
 class FileNotationTests(unittest.TestCase):
