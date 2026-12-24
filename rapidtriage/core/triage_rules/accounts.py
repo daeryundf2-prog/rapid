@@ -41,7 +41,7 @@ class NewAccount(Rule):
             if row.event_id() != "4720" or row.is_duplicate():
                 return None
             moment = row.time("timestamp", "time_created")
-            if ctx.has_incident_window and not ctx.in_incident(moment):
+            if ctx.has_incident_window and not ctx.in_incident(moment, row.ref):
                 return None
             return RuleResult(
                 evidence(event_id="4720", account=target_user(row), sid=row.ev_text("TargetSid"), created_by=row.ev_text("SubjectUserName"))

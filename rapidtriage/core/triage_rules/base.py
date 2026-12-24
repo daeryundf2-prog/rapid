@@ -146,8 +146,6 @@ class RowView:
         """The first readable time among ``keys``; one whose zone the record leaves open is a wall clock (:data:`WALL_CLOCK`)."""
         for key in keys:
             value = self.get(key)
-            if key == "timestamp" and self.details.get("timestamp_status") == "date-only":
-                value = str(value)[:10]
             moment = parse_time(value, self.time_zone(key))
             if moment is not None:
                 return moment
@@ -313,8 +311,18 @@ class FlagContext:
     shared: dict[str, Any] = field(default_factory=dict)
     # WHY: a wall clock that only some UTC offsets put inside the incident window is counted, not decided.
     incident_undetermined: int = 0
+    _undetermined: tuple[RowRef | None, set[dt.datetime]] = field(default_factory=lambda: (None, set()))
 
-    def in_incident(self, moment: dt.datetime | None) -> bool:
+    def _count_undetermined(self, moment: dt.datetime, ref: RowRef | None) -> None:
+        # WHY: several rules ask about one timestamp of a row, one row after the other; it is one time.
+        if ref is None or ref != self._undetermined[0]:
+            self._undetermined = (ref, set())
+        if moment not in self._undetermined[1]:
+            self._undetermined[1].add(moment)
+            self.incident_undetermined += 1
+
+    def in_incident(self, moment: dt.datetime | None, ref: RowRef | None = None) -> bool:
+        """Whether ``moment``, a time of the row ``ref``, lies in the incident window."""
         if moment is None or (self.incident_start is None and self.incident_end is None):
             return False
         if is_wall_clock(moment):
@@ -324,7 +332,7 @@ class FlagContext:
                 return True
             start, end = self.incident_start, self.incident_end
             if (end is None or first <= end) and (start is None or last >= start):
-                self.incident_undetermined += 1
+                self._count_undetermined(moment, ref)
             return False
         return self._in_window(moment)
 

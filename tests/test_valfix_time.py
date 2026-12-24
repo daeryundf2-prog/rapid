@@ -365,6 +365,17 @@ class RecordedDayRuleTests(unittest.TestCase):
         partly = FlagContext(incident_start=at("2024-01-14T10:00:00+00:00"), incident_end=at("2024-01-16T11:00:00+00:00"))
         self.assertEqual((partly.in_incident(day), partly.incident_undetermined), (False, 1))
 
+    def test_a_time_that_several_rules_ask_about_is_one_time(self) -> None:
+        at = dt.datetime.fromisoformat
+        ctx = FlagContext(incident_start=at("2024-01-15T08:00:00+00:00"), incident_end=at("2024-01-15T10:00:00+00:00"))
+        details = {"device_class": "Keyboard", "friendly_name": "HID Keyboard", "timestamp_timezone": "local-unknown"}
+        rows = [{"artifact_type": "usb-setupapi-device", "path": "s.log", "details": {**details, "first_install_at": "2024-01-15T09:00:00"}}] * 2
+        for index, row in enumerate(rows):
+            view = RowView(kind="windows-system", collection="artifacts", source_kind="windows-system", index=index, row=row)
+            for rule_id in ("usb.new_device", "usb.non_storage_hid"):
+                RULE_CLASSES[rule_id]().apply(view, ctx)
+        self.assertEqual(ctx.incident_undetermined, 2)
+
     def test_the_undetermined_count_is_reported(self) -> None:
         self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 20}}), ["시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각: 20건"])
         self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 0}}), [])
