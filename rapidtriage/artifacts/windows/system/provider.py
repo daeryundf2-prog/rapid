@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows
 from ..antiforensics import collect_bitlocker_recovery_key_files
 from ..system_extras import collect_system_extras
 from .app_activity import collect_activity_notification_uwp_artifacts
@@ -41,32 +43,33 @@ class WindowsSystemArtifactsProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = windows_root_notes(root)
         volumes = [volume.path for volume in windows_volumes(root)]
-        for volume in volumes:
-            yield from collect_task_scheduler(volume)
-        yield from collect_defender_policy_artifacts(root)
-        for volume in volumes:
-            yield from collect_defender_support(volume)
-        for volume in volumes:
-            yield from collect_firewall_logs(volume)
-        for volume in volumes:
-            yield from collect_wer_reports(volume)
-        for volume in volumes:
-            yield from collect_wmi_repository(volume)
-        yield from collect_print_spooler_artifacts(root)
-        yield from collect_bits_qmgr_artifacts(root)
-        yield from collect_setupapi_usb_artifacts(root)
-        yield from collect_wifi_profile_artifacts(root)
+
+        def per_volume(collector: Callable[[Path], Iterable[ArtifactRecord]]) -> list[tuple[Path, Callable[[], Iterable[ArtifactRecord]]]]:
+            return [(volume, partial(collector, volume)) for volume in volumes]
+
         # Third-party remote-control rows are owned by the windows-remote-access
         # provider (remote_access.py); emitting them here too duplicated every row.
-        yield from collect_windows_recall_artifacts(root)
-        yield from collect_zone_identifier_ads(root)
-        yield from collect_explorer_cache_artifacts(root)
-        yield from collect_activity_notification_uwp_artifacts(root)
-        yield from collect_webshell_and_server_log_artifacts(root)
-        yield from collect_bitlocker_recovery_key_files(root, self.name)
-        # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
-        yield from collect_system_extras(root, self.name)
-        # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
-        # 어느 수집기도 읽지 않았다.
-        for volume in volumes:
-            yield from collect_hosts_file(volume)
+        for path, collect in (
+            *per_volume(collect_task_scheduler),
+            (root, partial(collect_defender_policy_artifacts, root)),
+            *per_volume(collect_defender_support),
+            *per_volume(collect_firewall_logs),
+            *per_volume(collect_wer_reports),
+            *per_volume(collect_wmi_repository),
+            (root, partial(collect_print_spooler_artifacts, root)),
+            (root, partial(collect_bits_qmgr_artifacts, root)),
+            (root, partial(collect_setupapi_usb_artifacts, root)),
+            (root, partial(collect_wifi_profile_artifacts, root)),
+            (root, partial(collect_windows_recall_artifacts, root)),
+            (root, partial(collect_zone_identifier_ads, root)),
+            (root, partial(collect_explorer_cache_artifacts, root)),
+            (root, partial(collect_activity_notification_uwp_artifacts, root)),
+            (root, partial(collect_webshell_and_server_log_artifacts, root)),
+            (root, partial(collect_bitlocker_recovery_key_files, root, self.name)),
+            # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
+            (root, partial(collect_system_extras, root, self.name)),
+            # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
+            # 어느 수집기도 읽지 않았다.
+            *per_volume(collect_hosts_file),
+        ):
+            yield from isolated_rows(self.name, path, collect, subject_ko="Windows 시스템 흔적을")

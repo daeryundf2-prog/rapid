@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
+from functools import partial
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
 from ....core.ntfs_volume import volume_folder
 from ....core.provider_progress import report_provider_progress
+from ..._coverage import isolated_rows
 from ..._walk import sorted_evidence_files
 from ..system_extras import collect_ntfs_volume_information
 from ..vss import collect_vss_shadow_copies
@@ -70,7 +72,7 @@ class WindowsFilesystemProvider:
             family = artifact_family(path, root)
             if not family:
                 continue
-            yield from _collect_import_records(path, family, root)
+            yield from isolated_rows(self.name, path, partial(_collect_import_records, path, family, root), subject_ko="NTFS 내보내기를")
 
 
 def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:

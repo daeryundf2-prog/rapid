@@ -60,7 +60,7 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
             run.bytes_read += stats.decompressed_bytes
             if stats.budget_exhausted:
                 run.cap("app-byte-cap")
-        if stats.corrupt_fragments or stats.corrupt_blocks:
+        if stats.corrupt_fragments or stats.corrupt_blocks or stats.checksum_mismatches:
             store_entry.setdefault("damaged_files", []).append(  # type: ignore[union-attr]
                 {"file": path.name, **{key: value for key, value in stats.as_dict().items() if key != "errors"}}
             )

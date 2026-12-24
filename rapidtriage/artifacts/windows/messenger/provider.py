@@ -104,7 +104,13 @@ def _inventory_row(run: AppRun, user_home: Path, inventory: Mapping[str, object]
     message_rows = run.counts.get("chat-message", 0)
     encrypted_stores = [store for store in run.stores if str(store.get("status")) == "inventory-only"]
     inventory_only = message_rows == 0
-    if inventory_only and spec.inventory_reason_ko:
+    damaged_stores = sum(1 for store in run.stores if store.get("damaged_files"))
+    if inventory_only and (damaged_stores or run.parse_errors):
+        reason = (
+            f"{spec.label_ko}: 저장소가 손상돼 메시지를 읽지 못했습니다(손상된 저장소 {damaged_stores}개, 읽기 오류 {run.parse_errors}건). "
+            "메시지가 없다는 뜻이 아닙니다. 원본 저장소를 직접 확인하세요."
+        )
+    elif inventory_only and spec.inventory_reason_ko:
         reason = spec.inventory_reason_ko
     elif inventory_only:
         reason = f"{spec.label_ko}: 앱 폴더는 있으나 읽을 수 있는 메시지 후보가 없습니다(저장소 없음·비어 있음·미지원 구조)."

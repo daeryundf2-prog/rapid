@@ -196,7 +196,7 @@ def role_to_direction(role: str) -> str:
 def clean_recovered_text(value: str) -> str:
     try:
         decoded = json.loads(f'"{value}"')
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         decoded = value
     normalized = re.sub(r"\s+", " ", str(decoded)).strip()
     return normalized[:1500]

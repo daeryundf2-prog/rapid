@@ -8,6 +8,7 @@ import json
 import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import TextIO
 
@@ -15,6 +16,7 @@ from ....core import collection_index
 from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import warn_fallback_notice
+from ..._coverage import isolated_rows
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
@@ -213,7 +215,8 @@ class WindowsEventLogProvider:
                         if suffix == ".csv"
                         else collect_json_like_events
                     )
-                    for record in collector(path, message_catalog=message_catalog, stats=export_stats):
+                    collect = partial(collector, path, message_catalog=message_catalog, stats=export_stats)
+                    for record in isolated_rows(self.name, path, collect, subject_ko="이벤트 로그 내보내기를"):
                         yield emit(record)
                     shape = export_stats.get("xml_shape")
                     if shape not in (None, "event-log") and not strong_eventlog_location(path, root):
@@ -225,14 +228,16 @@ class WindowsEventLogProvider:
                     yield emit(build_eventlog_export_file_record(path, stats=export_stats))
                 elif suffix == ".evtx":
                     native_stats: dict[str, int] = {}
-                    for record in collect_native_evtx_events(
+                    collect = partial(
+                        collect_native_evtx_events,
                         path,
                         message_catalog=message_catalog,
                         structure_rows=self.structure_rows,
                         record_detail=self.record_detail,
                         stats=native_stats,
                         native_decoder=engine.native_module,
-                    ):
+                    )
+                    for record in isolated_rows(self.name, path, collect, subject_ko="이벤트 로그를"):
                         yield emit(record)
                     yield emit(
                         build_eventlog_file_record(
@@ -250,7 +255,7 @@ class WindowsEventLogProvider:
                     or path.stem.lower() in LEGACY_EVT_CHANNELS
                     or strong_eventlog_location(path, root)
                 ):
-                    for record in collect_legacy_evt(path):
+                    for record in isolated_rows(self.name, path, partial(collect_legacy_evt, path), subject_ko="이벤트 로그를"):
                         yield emit(record)
                 elif suffix in ETL_SUFFIXES:
                     yield emit(build_etl_trace_inventory_record(path))
@@ -259,7 +264,7 @@ class WindowsEventLogProvider:
                 if resolved in seen or not mplog_path.is_file():
                     continue
                 seen.add(resolved)
-                for record in collect_mplog_events(mplog_path):
+                for record in isolated_rows(self.name, mplog_path, partial(collect_mplog_events, mplog_path), subject_ko="Defender 로그를"):
                     yield emit(record)
             for record in build_logon_session_records(root, logon_inputs):
                 summary.add(record)

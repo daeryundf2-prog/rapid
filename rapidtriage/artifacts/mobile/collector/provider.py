@@ -8,6 +8,8 @@ from pathlib import Path
 from ....core import collection_index
 from ....core.files import inner_dir_pruned_below, path_is_within
 from ....core.models import ArtifactRecord
+from ....core.provider_progress import StageCancelled
+from ..._coverage import failed_source_record
 from ..._walk import sorted_evidence_files
 from ..adb_backup import (
     InnerBudget,
@@ -116,6 +118,19 @@ class MobileExportProvider:
                         "errno": exc.errno,
                         "collection_status": "unreadable-partial",
                     },
+                )
+            except StageCancelled:
+                raise
+            except Exception as exc:
+                # WHY: evidence completeness: one export the parser stops on is reported and the other files are still read.
+                yield failed_source_record(
+                    self.name,
+                    path,
+                    f"모바일 내보내기를 읽는 중 오류가 나 남은 항목이 빠졌습니다({type(exc).__name__}: {str(exc)[:200]}). "
+                    "해당 항목은 원본에서 직접 확인하세요.",
+                    reason="collector-stopped",
+                    error_type=type(exc).__name__,
+                    **root_details,
                 )
         if inner_dir is not None and inner_copies:
             try:

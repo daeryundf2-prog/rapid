@@ -101,6 +101,7 @@ def normalized_wer_report(
     event_time = wer_time_to_iso(event_time_raw)
     report_id = first_field(fields, "ReportIdentifier", "ReportId", "CabId") or path.parent.name
     bucket = first_field(fields, "Bucket", "Response.BucketId", "BucketId")
+    upload_time = wer_time_to_iso(first_field(fields, "UploadTime"))
     validation_checks = {
         "has_event_type": bool(first_field(fields, "EventType")),
         "has_application": bool(app_name),
@@ -127,11 +128,14 @@ def normalized_wer_report(
         "exception_code": exception_code,
         "event_time": event_time,
         "event_time_raw": event_time_raw,
-        "event_time_encoding": "filetime-utc" if event_time_raw.strip().isdigit() and int(event_time_raw.strip()) > 10_000_000_000 else "text",
+        # WHY: file format: a FILETIME of any date after 1601 has more than 10 digits, epoch seconds have 10.
+        "event_time_encoding": "filetime-utc" if event_time_raw.strip().isdigit() and len(event_time_raw.strip().lstrip("0")) > 10 else "text",
         "timestamp": event_time or "",
+        "timestamp_timezone": wer_time_zone(event_time),
         "timestamp_source": "wer_event_time" if event_time else "missing_wer_event_time",
         "timestamp_kind": "event" if event_time else "",
-        "upload_time": wer_time_to_iso(first_field(fields, "UploadTime")),
+        "upload_time": upload_time,
+        "upload_time_timezone": wer_time_zone(upload_time),
         "event_type_name": first_field(fields, "EventType"),
         "friendly_event_name": first_field(fields, "FriendlyEventName"),
         "signature_application_name": signature.get("application_name", ""),
@@ -222,6 +226,11 @@ def wer_time_to_iso(value: str) -> str:
         return parsed.astimezone(dt.timezone.utc).isoformat()
     except OverflowError:
         return ""
+
+
+def wer_time_zone(iso: str) -> str:
+    """``local-unknown`` for a :func:`wer_time_to_iso` time the report wrote without an offset."""
+    return "" if not iso else "UTC" if iso.endswith("+00:00") else "local-unknown"
 
 
 MINIDUMP_SIGNATURE = b"MDMP"

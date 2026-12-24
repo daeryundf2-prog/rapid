@@ -64,7 +64,7 @@ class _Window:
         while True:
             try:
                 value, end = self._decode(self._text, self._pos)
-            except json.JSONDecodeError as exc:
+            except ValueError as exc:
                 if self._more():
                     continue
                 raise NotStreamable from exc

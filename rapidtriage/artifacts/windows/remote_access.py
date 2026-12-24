@@ -226,7 +226,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             is_text = suffix in REMOTE_CONTROL_TEXT_SUFFIXES
             session_profile = remote_control_session_profile(product, strings, urls, ips) if is_text else empty_profile
             log_times = list(session_profile.get("timestamp_candidates") or [])
-            time_source, time_zone = "remote_control_log_text", "unknown"
+            time_source, time_zone = "remote_control_log_text", "local-unknown"
             sessions = teamviewer_connection_sessions(path, blob)
             if sessions:
                 session_profile = {
@@ -255,6 +255,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",
                     "timezone": time_zone if log_times else "",
+                    "timestamp_timezone": time_zone if log_times else "",
                 }
             )
         details.update(

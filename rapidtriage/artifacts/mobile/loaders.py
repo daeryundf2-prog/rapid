@@ -51,7 +51,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                     value = json.loads(line)
                     if isinstance(value, Mapping):
                         rows.append(flatten_mapping(value))
-                except (json.JSONDecodeError, RecursionError):
+                except (ValueError, RecursionError):
                     damaged.append(number)
             if damaged:
                 errors.append(f"jsonl: {len(damaged)} unreadable line(s), first at line {damaged[0]}")

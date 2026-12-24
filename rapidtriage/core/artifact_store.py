@@ -29,6 +29,8 @@ REQUIRED_ARTIFACT_RECORD_FIELDS = {
 REQUIRED_SOURCE_FIELDS = {"case_id", "source_id", "source_path", "offset", "length", "hashes"}
 LEGACY_ADAPTER_VERSION = "legacy-artifact-contract-adapter-v1"
 ARTIFACT_RECORD_FIELDS_SOURCE = "details"
+# WHY: file format: 2**63-1, the largest offset or length a file can have, has 19 digits.
+MAX_INT_TEXT_DIGITS = 19
 # artifact_id = "artifact-" + sha256(content)[:24] (+ "-N" for the N-th
 # identical sibling in one output). Content = family, type, parser, source
 # path/offset and the row's details without position/run-volatile keys, so
@@ -597,7 +599,8 @@ def normalized_optional_int(value: object) -> int | None:
         return value if value >= 0 else None
     if isinstance(value, float) and value >= 0 and value.is_integer():
         return int(value)
-    if isinstance(value, str) and value.strip().isdigit():
+    # WHY: an evidence row can hold any text as its size; int() refuses "²" and numbers past 4,300 digits, which ended the collector.
+    if isinstance(value, str) and value.strip().isdecimal() and len(value.strip()) <= MAX_INT_TEXT_DIGITS:
         return int(value.strip())
     return None
 

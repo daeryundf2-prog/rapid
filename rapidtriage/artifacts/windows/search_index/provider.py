@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows
 from ..._export_rows import ExportRows
 from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from ..._walk import iter_evidence_paths
@@ -37,18 +39,18 @@ class WindowsSearchIndexProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         records: list[ArtifactRecord] = []
         seen: set[Path] = set()
+
+        def read(path: Path, rows: Callable[[], Iterable[ArtifactRecord]]) -> None:
+            records.extend(isolated_rows(self.name, path, rows, subject_ko="Windows 검색 색인 원본을"))
+
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
-            inventory = build_edb_inventory_record(edb_path)
-            records.append(inventory)
-            records.extend(build_edb_candidate_records(edb_path, inventory.details))
+            read(edb_path, partial(_edb_records, edb_path))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
         if db_path.is_file():
-            inventory = build_windows_db_inventory_record(db_path, root=root)
-            records.append(inventory)
-            records.extend(build_activity_style_row_records(inventory))
+            read(db_path, partial(_windows_db_records, db_path, root))
             seen.add(db_path.resolve())
 
         for path in sorted(iter_search_index_candidates(root), key=lambda item: str(item).lower()):
@@ -59,37 +61,44 @@ class WindowsSearchIndexProvider:
                 continue
             lowered = str(path.relative_to(root)).lower()
             if path.name.lower() == "windows.edb":
-                inventory = build_edb_inventory_record(path)
-                records.append(inventory)
-                records.extend(build_edb_candidate_records(path, inventory.details))
+                read(path, partial(_edb_records, path))
                 seen.add(resolved)
-                continue
-            if path.name.lower() == "windows.db":
-                inventory = build_windows_db_inventory_record(path, root=root)
-                records.append(inventory)
-                records.extend(build_activity_style_row_records(inventory))
+            elif path.name.lower() == "windows.db":
+                read(path, partial(_windows_db_records, path, root))
                 seen.add(resolved)
-                continue
-            if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
-                continue
-            snapshot = hashed_source_or_refusal(
-                self.name, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
-            )
-            if isinstance(snapshot, ArtifactRecord):
-                records.append(snapshot)
-                continue
-            with snapshot:
-                rows = ExportRows(snapshot.open(), path.suffix)
-                for index, row in enumerate(rows):
-                    records.append(build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding))
-                error = rows.error_record(self.name, path)
-                if error is not None:
-                    records.append(error)
+            elif path.suffix.lower() in SUPPORTED_EXPORT_SUFFIXES and any(hint in lowered for hint in EXPORT_HINTS):
+                read(path, partial(_export_records, path))
 
         yield from records
         summary = build_search_index_summary(root, records)
         if summary is not None:
             yield summary
+
+
+def _edb_records(path: Path) -> Iterable[ArtifactRecord]:
+    inventory = build_edb_inventory_record(path)
+    yield inventory
+    yield from build_edb_candidate_records(path, inventory.details)
+
+
+def _windows_db_records(path: Path, root: Path) -> Iterable[ArtifactRecord]:
+    inventory = build_windows_db_inventory_record(path, root=root)
+    yield inventory
+    yield from build_activity_style_row_records(inventory)
+
+
+def _export_records(path: Path) -> Iterable[ArtifactRecord]:
+    snapshot = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(snapshot, ArtifactRecord):
+        yield snapshot
+        return
+    with snapshot:
+        rows = ExportRows(snapshot.open(), path.suffix)
+        for index, row in enumerate(rows):
+            yield build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding)
+        error = rows.error_record(PROVIDER_NAME, path)
+        if error is not None:
+            yield error
 
 
 def iter_search_index_candidates(root: Path) -> Iterable[Path]:
