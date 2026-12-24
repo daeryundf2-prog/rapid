@@ -855,6 +855,9 @@
     media, KakaoTalk for Mac, cloud, event logs, memory). It is named as unread now. A collector that still
     stops early keeps the rows it found: `collection_status` is `unreadable-partial`, no longer `failed-isolated`.
   - A web log line with a very long address took minutes.
+- A database of a few kilobytes can no longer fill memory and disk: columns that SQLite computes from an
+  expression are left empty and named in a `collection-error` row, and one value is limited to four times the
+  size of its file. Stored values are read as before.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

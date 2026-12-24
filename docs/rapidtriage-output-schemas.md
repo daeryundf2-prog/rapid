@@ -884,7 +884,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 - Image unpacked with 7-Zip or bsdtar: `extraction_status` `complete`, `partial` or `empty`.
 - NTFS metadata extraction: `extraction_status` `partial`, `outputs.<name>.incomplete_reason`, `partition.not_examined_start_sectors[]` (further NTFS partitions), `partition.selection_method` (`volume-image` for an image without a partition table).
 - Carved entries: `recovery.deletion_state` is `allocated` (inside a live file), `deleted`, `unallocated-candidate` (dump of free space) or `unknown`.
-- SQLite sources read only in part: a `collection-error` row with `reason` `sqlite-read-in-part`. `reason_ko` names each damaged table and the rows read.
+- SQLite sources read only in part: a `collection-error` row with `reason` `sqlite-read-in-part`. `reason_ko` names each damaged table and the rows read, or the computed columns left empty.
 - URL carving in unallocated space: `image_unallocated_status` `partial` with `image_damaged_sector_count` when damaged image sectors read as zeros.
 - SQLite WAL: `checksum_valid` per frame and for the header; status `invalid-page-size`; anomaly `payload-continues-on-overflow-pages`; trusted-diff reason `rowid-mismatch`.
 

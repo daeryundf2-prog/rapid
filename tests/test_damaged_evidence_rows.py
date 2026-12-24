@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from collections import Counter
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from rapidtriage.artifacts import clear_collect_cache
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.sqlite_salvage import readable_copy
+from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
 DEEP_JSON = "[" * 200_000
 DEEP_OBJECT = '{"a":' * 200_000
@@ -164,6 +166,48 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
 
         self.assertGreater(kept["browser-visit"], 1700)
         self.assertEqual(len(self.unread(rows)), 1)
+
+
+class ComputedColumnTests(DamagedEvidenceTest):
+    def test_a_small_database_cannot_compute_large_rows(self) -> None:
+        database(
+            self.root / CHROME,
+            "CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title TEXT AS (hex(zeroblob(200000))), visit_count, typed_count, "
+            "last_visit_time, hidden)",
+            *(f"INSERT INTO urls(id, url, visit_count) VALUES({n}, 'http://site{n}.kr/', 1)" for n in range(1, 21)),
+        )
+
+        kept, _summary, rows = self.collect("browser")
+
+        self.assertEqual(kept["browser-history"], 20)
+        self.assertLess((self.base / "browser.jsonl").stat().st_size, 2_000_000)
+        [notice] = self.unread(rows)
+        self.assertIn("urls.title", notice)
+
+    def test_a_damaged_database_does_not_compute_them_either(self) -> None:
+        database(
+            self.root / CHROME,
+            "CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title TEXT AS (hex(zeroblob(200000))), visit_count, typed_count, "
+            "last_visit_time, hidden)",
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) "
+            "INSERT INTO urls(id, url, visit_count) SELECT i, 'http://site' || i || '.kr/', 1 FROM n",
+        )
+        damage_leaf_pages(self.root / CHROME, "urls", 2)
+
+        kept, _summary, rows = self.collect("browser")
+
+        self.assertGreater(kept["browser-history"], 700)
+        self.assertLess((self.base / "browser.jsonl").stat().st_size, 20_000_000)
+        self.assertEqual(len(self.unread(rows)), 2)
+
+    def test_a_stored_value_close_to_the_file_size_is_read(self) -> None:
+        path = self.base / "large.sqlite"
+        database(path, "CREATE TABLE t(v)", "INSERT INTO t VALUES(hex(zeroblob(3000000)))")
+        with open_sqlite_snapshot(path) as connection:
+            self.assertEqual(connection.execute("SELECT length(v), length(hex(v)) FROM t").fetchone()[:], (6_000_000, 12_000_000))
+            if sys.version_info >= (3, 11):
+                with self.assertRaises(sqlite3.Error):
+                    connection.execute("SELECT zeroblob(500000000)").fetchone()
 
 
 class DamagedFileTests(DamagedEvidenceTest):
