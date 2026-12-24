@@ -4,10 +4,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from rapidtriage.api.app import create_app
-from rapidtriage.api.app.case_workspace import build_processing_snapshot
+from rapidtriage.api.app import case_access, create_app
+from rapidtriage.api.app.case_workspace import build_processing_snapshot, path_keys
 from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
-from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
+from rapidtriage.core.run import RunModeError
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
@@ -211,11 +212,85 @@ def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
     summary = job.summary
     job.summary = {**summary, "outputs": {**summary["outputs"], "artifacts_browser": str(output)}}
     reader = client_for(app, "reader")
-    for query in ("kind=browser", "kind=browser&q=other", "path_contains=other", "kind=browser&sort=timestamp"):
+    for query in ("kind=browser", "kind=browser&q=other", "kind=browser&sort=timestamp"):
         response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
-        assert response.status_code != 200 and "other-case-row" not in response.text, query
+        assert response.status_code == 403 and "other-case-row" not in response.text, query
+    for query in ("path_contains=other", "q=other"):
+        response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
+        assert response.status_code == 200 and "other-case-row" not in response.text, query
+        found = response.json()["cross_kind"]
+        assert (found["matched"], found["unreadable_rows"], found["truncated"]) == (None, 1, True), query
+    for view in ("tree", "dashboard", "briefing", "columnar-artifacts", "capabilities", "report"):
+        response = TestClient(app, headers=reader.headers, raise_server_exceptions=False).get(f"/api/runs/{runs[OWN]}/{view}")
+        assert response.status_code < 500 and "other-case-row" not in response.text, view
     problems = reader.get(f"/api/runs/{runs[OWN]}/problems").json()
     assert "output-unreadable" in [group["reason_id"] for group in problems["groups"]]
+
+
+def _same_folder_job(store, run_id, *, root, output, **state):
+    job = RunJob(run_id=run_id, request=RunRequest(root=str(root), mode="fraud", output_dir=str(output)), **state)
+    store._jobs[run_id] = job
+    return job
+
+
+def test_a_run_that_never_wrote_does_not_close_the_folder_of_a_case(fixture):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    own = store.get(runs[OWN])
+    reader = client_for(app, "reader")
+
+    def visible():
+        listed = {row["run_id"] for row in reader.get("/api/runs").json()["runs"]}
+        return reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200 and runs[OWN] in listed
+
+    where = {"root": raw[OTHER].parent, "output": own.output_dir()}
+    _same_folder_job(store, "queued", **where, status="queued")
+    store.cancel("queued")
+    assert store.get("queued").status == "cancelled"
+    assert visible()
+    _same_folder_job(store, "waiting", **where, status="queued")
+    assert visible()
+    # WHY: a cancel that arrives after a worker took the run still ends it before any evidence is read.
+    _same_folder_job(store, "taken", **where, status="queued", cancellation_requested=True)
+    store._execute("taken")
+    assert store.get("taken").started_at and visible()
+
+    # WHY: the pipeline itself refuses the folder, so nothing of the second evidence is in it.
+    (own.output_dir() / "rapidtriage-run-fingerprint.json").write_text(
+        json.dumps({"evidence_identity": {"source_path": str(raw[OWN].parent)}}), encoding="utf-8")
+    _same_folder_job(store, "refused", **where, status="queued")
+    before = sorted(path.name for path in own.output_dir().iterdir())
+    with pytest.raises(RunModeError):
+        store._execute("refused")
+    assert sorted(path.name for path in own.output_dir().iterdir()) == before
+    assert store.get("refused").status == "failed" and visible()
+
+
+@pytest.mark.parametrize("state", [
+    {"status": "running", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "failed", "started_at": "2026-01-01T00:00:00+00:00", "error_type": "RunModeError"},
+    {"status": "interrupted", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "cancelled", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "completed"},
+])
+def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    _same_folder_job(store, "other", root=raw[OTHER].parent, output=store.get(runs[OWN]).output_dir(), **state)
+    reader = client_for(app, "reader")
+    assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 403
+    assert reader.get("/api/runs").json()["runs"] == []
+
+
+def test_the_run_list_resolves_each_folder_once(fixture, monkeypatch, tmp_path):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    for number in range(40):
+        _same_folder_job(store, f"extra-{number}", root=raw[OTHER].parent, output=tmp_path / f"extra-{number}", status="completed")
+    resolved = []
+    monkeypatch.setattr(case_access, "path_keys", lambda value: resolved.append(value) or path_keys(value))
+    assert client_for(app, "reader").get("/api/runs").status_code == 200
+    assert len(resolved) == len(set(resolved)) <= 2 * (40 + len(runs))
 
 
 def test_an_analysis_row_never_opens_the_evidence_of_another_case(fixture, monkeypatch):

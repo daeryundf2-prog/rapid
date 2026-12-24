@@ -151,6 +151,10 @@ class RunModeError(ValueError):
     """Raised when the requested run mode is invalid or unsupported."""
 
 
+class OutputFolderRefused(RunModeError):
+    """The run may not use its output folder; nothing was written into it."""
+
+
 def resolve_scan_root(root: Path, profile: RunProfile) -> Path:
     if not profile.scan_root_parts:
         return root

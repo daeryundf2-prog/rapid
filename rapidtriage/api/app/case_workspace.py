@@ -152,22 +152,22 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     return None
 
 
-def same_output_path(left: str, right: str) -> bool:
-    """Compare output folders even before a queued job creates them.
+def path_keys(value: str) -> frozenset[str]:
+    """The spellings of a path, also of one that does not exist yet: two paths that share one name the same place.
 
     CI runners spell the temp folder with an 8.3 short name on Windows or under /private on
     macOS; a resolved request path must still match a job's unresolved output folder.
     """
-    def keys(value: str) -> set[str]:
-        absolute = os.path.normcase(os.path.abspath(value))
-        out = {absolute}
-        try:
-            out.add(os.path.normcase(os.path.realpath(value)))
-        except OSError:
-            pass
-        return out
+    absolute = os.path.normcase(os.path.abspath(value))
+    try:
+        return frozenset({absolute, os.path.normcase(os.path.realpath(value))})
+    except OSError:
+        return frozenset({absolute})
 
-    return bool(keys(left) & keys(right))
+
+def same_output_path(left: str, right: str) -> bool:
+    """Compare output folders even before a queued job creates them (:func:`path_keys`)."""
+    return not path_keys(left).isdisjoint(path_keys(right))
 
 
 def expected_hash_algorithm(value: str) -> str | None:
