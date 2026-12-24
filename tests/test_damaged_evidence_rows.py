@@ -16,7 +16,7 @@ from unittest.mock import patch
 from rapidtriage.artifacts import clear_collect_cache
 from rapidtriage.artifacts.kakaotalk_messages import message_details
 from rapidtriage.core.artifacts import run_artifact_collection
-from rapidtriage.core.sqlite_salvage import readable_copy
+from rapidtriage.core.sqlite_salvage import readable_copy, source_damage_sink
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
 DEEP_JSON = "[" * 200_000
@@ -209,7 +209,68 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
         self.assertEqual(len(self.unread(rows)), 1)
 
 
+    def change_row_number(self, path: Path, cell: int, *, leaf: int) -> None:
+        """Change one byte of the row number of a cell in the first (0) or last (-1) leaf page of ``Messages``."""
+        with closing(sqlite3.connect(path)) as connection:
+            size = connection.execute("PRAGMA page_size").fetchone()[0]
+            root = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'Messages'").fetchone()[0]
+        data = bytearray(path.read_bytes())
+        start = (root - 1) * size
+        child = start + (8 if leaf else int.from_bytes(data[start + 12 : start + 14], "big"))
+        page = int.from_bytes(data[child : child + 4], "big")
+        start = (page - 1) * size
+        cells = int.from_bytes(data[start + 3 : start + 5], "big")
+        pointer = start + 8 + 2 * (cell % cells)
+        at = start + int.from_bytes(data[pointer : pointer + 2], "big")
+        at += 2 if data[at] & 0x80 else 1
+        data[at + (1 if data[at] & 0x80 else 0)] ^= 0x40
+        path.write_bytes(data)
+
+    def test_a_damaged_row_number_costs_no_message(self) -> None:
+        for leaf, cell in ((0, 0), (-1, -1)):
+            with self.subTest(leaf=leaf):
+                path = self.skype()
+                self.change_row_number(path, cell, leaf=leaf)
+
+                kept, summary, rows = self.collect("windows-messenger")
+
+                self.assertEqual((kept["chat-message"], summary["collection_status"]), (1000, "unreadable-partial"))
+                [notice] = self.unread(rows)
+                self.assertIn("행 번호의 순서가 맞지 않아", notice)
+                path.unlink()
+
+    def test_the_copy_keeps_the_version_that_firefox_reads_times_by(self) -> None:
+        path = self.skype()
+        database(path, "PRAGMA user_version = 16", "CREATE VIEW recent AS SELECT id FROM Messages WHERE id > 990")
+        damage_leaf_pages(path, "Messages", 5)
+        with source_damage_sink(lambda _source, _reason: None), open_sqlite_snapshot(path) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 16)
+            self.assertEqual(connection.execute("SELECT count(*) FROM recent").fetchone()[0], 10)
+
+    def test_rows_that_no_table_holds_any_more_are_named(self) -> None:
+        path = self.skype()
+        with closing(sqlite3.connect(path)) as connection:
+            size = connection.execute("PRAGMA page_size").fetchone()[0]
+            root = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'Messages'").fetchone()[0]
+        data = bytearray(path.read_bytes())
+        start = (root - 1) * size
+        data[start : start + 8] = b"\x0d\0\0\0\0" + size.to_bytes(2, "big") + b"\0"
+        path.write_bytes(data)
+
+        kept, summary, rows = self.collect("windows-messenger")
+
+        self.assertEqual((kept["chat-message"], summary["collection_status"]), (0, "unreadable-partial"))
+        self.assertTrue(any("어느 표에도 속하지 않는" in notice for notice in self.unread(rows)))
+
+
 class ComputedColumnTests(DamagedEvidenceTest):
+    def test_a_computed_column_nobody_reads_is_no_gap(self) -> None:
+        chrome_history(self.root, "ALTER TABLE urls ADD COLUMN host TEXT AS (substr(url, 8))")
+
+        kept, summary, rows = self.collect("browser")
+
+        self.assertEqual((kept["browser-history"], summary["collection_status"], self.unread(rows)), (20, "completed", []))
+
     def test_a_small_database_cannot_compute_large_rows(self) -> None:
         database(
             self.root / CHROME,

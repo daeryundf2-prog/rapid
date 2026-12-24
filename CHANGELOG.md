@@ -849,6 +849,10 @@
 
 ### Fixed
 
+- One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
+  Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
+  and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.
+- A healthy database with a computed column was reported as read in part although no collector reads that column.
 - `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
   (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
 - 관련 항목 표시 around a row whose time zone is unknown read its clock as UTC and marked rows of another hour.
