@@ -849,6 +849,27 @@
 
 ### Fixed
 
+- Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again to
+  correct them (`parser_version` `eventlog-normalized-v22` or later).
+  - Print jobs (PrintService 307) showed the job number as the document and the document as the printer.
+  - A cleared log (104) was always named "System".
+  - USB driver events (DriverFrameworks 2004, 2101, 2105) that are written when a device is plugged in were worded as
+    stopped or removed. The wording follows the request codes of the event now.
+  - Logons of exported JSON, CSV and EvtxECmd logs named the computer account, so logon and logoff did not meet.
+  - The user SID could be the empty `S-1-0-0` or that of the service writing the log, and the process ID that of the
+    writing service. `record_user_sid` and `record_process_id` keep the writer's.
+- PCA records of failed installers were labelled "실행", and those of blocked drivers "설치 관련".
+- Windows 11 was reported as "Windows 10 Pro", the name Windows itself keeps in the registry. `os_name` goes by the
+  build number; `product_name` stays as stored.
+- UserAssist run counts of Windows XP and 2003 were 5 too high. `run_counter_raw` keeps the stored number.
+- Korean wireless network names stored in CP949 were garbled. `ssid_hex` keeps the stored bytes.
+- The registration time of a scheduled task was missing from the timeline.
+- Compressed IndexedDB values of Chromium browsers lost part of their text without a word about it.
+- A jump list of a 32-bit program could name the 64-bit folder, or the reverse. Without proof of the folder the path is
+  shown as `application_path_candidate`.
+- Shortcuts without LinkInfo showed a relative target path although the link holds the absolute one.
+- Firefox history showed 0 for typed counts and visit durations it does not record.
+- The administrators group was not recognised on Windows versions that translate its name.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
   Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
   and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.
