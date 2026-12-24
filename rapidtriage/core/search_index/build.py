@@ -529,12 +529,14 @@ def _build_incremental(
             "tokenizer": meta.get("tokenizer") or "",
         }
         build_summary["row_count"] = int(connection.execute("SELECT COUNT(*) FROM search_doc").fetchone()[0])
+        generation = uuid.uuid4().hex[:16]
         write_meta(
             connection,
             {
                 "analyses_indexed": indexed,
                 "summary": build_summary,
                 "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "generation": generation,
             },
         )
         connection.commit()
@@ -548,6 +550,7 @@ def _build_incremental(
             "db_bytes": target.stat().st_size,
             "elapsed_s": round(time.monotonic() - started, 3),
             "build_id": meta.get("build_id") or "",
+            "generation": generation,
             "mode": "incremental",
             "analysis_ids": wanted,
             "unrefreshed_analysis_ids": unrefreshed,

@@ -857,6 +857,18 @@
 
 ### Fixed
 
+- Search: counting several queries in one `search/count` request no longer adds the regex hits of an
+  earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
+  An incremental index update changes `index.generation` in query and count answers, so result pages,
+  cursors and counts from before the update are no longer mixed with newer ones (the console asks to search
+  again). `around:` uses every time of the reference row (and warns past 256 separate windows), `gap:` says
+  when more than 500 gaps were cut (`histogram.gaps_truncated`), and `data.<field>:` warns that letters
+  outside A-Z keep their case.
+- Case search: every page of a search is cut from the candidates of its first page (the same scanned rows
+  and the same number of matches per source, kept in the cursor), so a page no longer repeats or skips rows
+  of the page before, also past the first 500 rows; the last page says when a source had more matches than
+  can be paged. A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
+  documents source as partially searched.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   the rows of `Windows.edb` (indexed files, Internet Explorer pages, and messages that are gone from the
   mailbox), what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
