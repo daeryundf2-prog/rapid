@@ -36,6 +36,7 @@ from .projfs import (
     new_instance_id,
     projfs_available,
 )
+from .source_paths import recorded_path
 from .sqlite_files import sqlite_file_uri
 
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
@@ -435,7 +436,7 @@ def ensure_lazy_tree(extract_dir: Path) -> bool:
 
 def _served_beside(plan: Path) -> Path:
     """The tree a plan describes: it stays beside its plan when the run folder is moved or renamed."""
-    return plan.parent / Path(str(read_plan_meta(plan)["extract_dir"])).name
+    return plan.parent / recorded_path(str(read_plan_meta(plan)["extract_dir"])).name
 
 
 def _planned(plan: Path, relpath: str) -> bool:

@@ -289,9 +289,18 @@ def _seconds(duration: object) -> str:
     return f"{duration / 1000:.1f}초" if duration >= 100 else "0.1초 미만"
 
 
+def _carving_step(run_summary: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """Carving that ran, as a step row: the run summary keeps its result beside the steps, not among them."""
+    carving = mapping(run_summary.get("carving"))
+    if not carving:
+        return []
+    status = "completed" if carving.get("status") == "complete" else carving.get("status")
+    return [{"name": "carve", "status": status, "artifact_count": mapping(carving.get("summary")).get("candidate_count")}]
+
+
 def step_table(run_summary: Mapping[str, object], disclosures: RunDisclosures) -> list[str]:
     """The steps that ran and produced something or need a look; :func:`absent_section` names the rest."""
-    steps = rows(run_summary.get("steps"))
+    steps = [*rows(run_summary.get("steps")), *_carving_step(run_summary)]
     if not steps:
         return [f"단계별 처리 기록: {UNKNOWN}", ""]
     left_out = {step_kind(finding.step) for finding in disclosures.left_out}

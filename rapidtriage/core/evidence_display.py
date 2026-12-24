@@ -93,7 +93,7 @@ class EvidenceDisplay:
         if recovered:
             leaf, colon, stream = inside.removeprefix(_DELETED_PREFIX).partition(":")
             inside = self._before_deletion(leaf) + colon + stream
-        separator = "\\" if "\\" in container else "/"
+        separator = "\\" if "\\" in container or container.startswith("/") and self._recorded_on_windows else "/"
         path = separator + inside.replace("/", separator) if inside else ""
         return EvidencePath(self.evidence, path, member, recovered)
 
@@ -122,6 +122,11 @@ class EvidenceDisplay:
             "extracted": bool(self.stage),
             "recovered": folders,
         }
+
+    @cached_property
+    def _recorded_on_windows(self) -> bool:
+        """A run made on Windows and opened on Linux or macOS names the evidence as the PC it was made on does."""
+        return any(PureWindowsPath(root).drive for root in self.roots)
 
     def _inside(self, container: str) -> str | None:
         text = container.replace("\\", "/")

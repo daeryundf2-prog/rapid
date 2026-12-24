@@ -67,6 +67,14 @@ def test_windows_spelling_and_paths_of_the_search_index(tmp_path: Path) -> None:
     assert display.show(r"\_deleted_mft\30-퇴사 전 정리.docx") == r"kim.dd › \Users\kim\Documents\퇴사 전 정리.docx"
 
 
+def test_a_windows_run_opened_on_another_system_keeps_windows_paths() -> None:
+    summary = {"root": r"D:\case\run\_e01\fs", "recorded_output_dir": r"D:\case\run", "output_dir": "/srv/run"}
+    display = EvidenceDisplay(evidence="kim.dd", roots=(str(summary["root"]), "/srv/run/_e01/fs"))
+    assert display.show("/srv/run/_e01/fs/Users/kim/a.txt") == r"kim.dd › \Users\kim\a.txt"
+    linux = EvidenceDisplay(evidence="srv.dd", roots=("/srv/run/_e01/fs",))
+    assert linux.show("/srv/run/_e01/fs/home/kim/a.txt") == "srv.dd › /home/kim/a.txt"
+
+
 def test_folder_evidence_and_paths_outside_it() -> None:
     display = EvidenceDisplay.for_run({"root": r"D:\수집\PC01", "output_dir": r"E:\out"})
     assert display.show(r"d:\수집\pc01\Users\a.txt") == r"PC01 › \Users\a.txt"

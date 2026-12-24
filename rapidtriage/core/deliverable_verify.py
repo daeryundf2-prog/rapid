@@ -29,12 +29,12 @@ from .deliverable_files import (
     DeliverableFiles,
     FolderFiles,
     ZipFiles,
-    recorded_path,
     safe_relative,
 )
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
 from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
+from .source_paths import recorded_path
 
 BUNDLE_MANIFEST_NAME = "rapidtriage-bundle-manifest.json"
 TAMPER_AUDIT_NAME = "rapidtriage-tamper-evident-audit-bundle.json"

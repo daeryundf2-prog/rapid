@@ -68,6 +68,11 @@ class RunReportCountTests(unittest.TestCase):
     def test_extract_counts_stay_with_their_step(self) -> None:
         self.assertEqual(section(run_report(), "## 4. 추출한 파일")[2:], ["| 문서 | 37개 | 5개 | 32개 |", "| 파일 | 41개 | 11개 | 30개 |"])
 
+    def test_carving_is_listed_with_its_result_whether_or_not_it_finished(self) -> None:
+        for status, shown in (("partial", "일부 완료"), ("complete", "완료")):
+            report = run_report(carving={"status": status, "skipped": [], "summary": {"candidate_count": 4}})
+            self.assertIn(f"| 카빙 | {shown} | 4 | - |", section(report, "## 3. 찾은 자료"))
+
     def test_skipped_carving_paths_are_listed_unambiguously(self) -> None:
         report = run_report(carving={"skipped": [{"path": '/x/한글 "x"\n## 요약'}, {"path": "/x/two"}]})
         self.assertEqual(section(report, "### 카빙에서 건너뛴 파일"), ['- `/x/한글 "x"␊## 요약`', "- `/x/two`"])

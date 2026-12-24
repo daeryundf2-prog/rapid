@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -47,6 +48,11 @@ class RowFileTests(unittest.TestCase):
         (evidence / "renamed.exe").write_bytes(b"\xff\xd8\xff\xe0 not a program")
         (evidence / "program.dll").write_bytes(b"MZ" + bytes(80))
         (evidence / "memo.txt").write_text("memo", encoding="utf-8")
+        # WHY: measured on Linux (relatime), the first read after a write moves the access time of the evidence file, and
+        # every row reports the time from before the read. One read ahead, a clock tick later, leaves both scans the same.
+        time.sleep(0.02)
+        for path in evidence.iterdir():
+            path.read_bytes()
         listed = run_files_scan(evidence, categories=["documents"], inventory_all_files=True)
         with RowSpool(self.root / "inventory.jsonl") as inventory:
             spooled = run_files_scan(evidence, categories=["documents"], inventory_all_files=True, inventory_spool=inventory)

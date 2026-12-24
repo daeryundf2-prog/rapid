@@ -81,7 +81,11 @@ export function locateInEvidence(
     inside =
       colon < 0 ? beforeDeletion(leaf, view) : beforeDeletion(leaf.slice(0, colon), view) + leaf.slice(colon);
   }
-  const separator = container.includes("\\") ? "\\" : "/";
+  // WHY: a run made on Windows and served from Linux or macOS names the evidence as the PC it was made on does (core/evidence_display.py).
+  const windows =
+    container.includes("\\") ||
+    (container.startsWith("/") && view.roots.some((root) => /^([a-z]:|\/\/)/.test(root)));
+  const separator = windows ? "\\" : "/";
   return {
     path: inside ? separator + inside.replaceAll("/", separator) : "",
     member: cut < 0 ? "" : stored.slice(cut + MEMBER.length),

@@ -182,7 +182,7 @@ class RunCarvePermissionTests(unittest.TestCase):
         self.assertEqual(summary["summary"]["candidate_count"], 1)
         self.assertEqual(summary["skipped"], carve["skipped"])
         markdown = (self.out / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        row = next(line for line in markdown.splitlines() if "| 카빙(선택) |" in line)
+        row = next(line for line in markdown.splitlines() if "| 카빙 |" in line)
         self.assertIn("| 일부 완료 | 1 |", row)
         self.assertIn(str(denied), markdown)
 

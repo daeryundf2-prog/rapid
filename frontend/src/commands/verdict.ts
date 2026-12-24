@@ -1,5 +1,5 @@
 /**
- * The verdict key flow (design-viewer-keys F17): which rows R / I / X / B act on, what happens
+ * WHY: the verdict key flow of the evidence list (design-viewer-keys F17): which rows R / I / X / B act on, what happens
  * after a verdict, and Z.
  *
  * One function, `reviewScope()`, answers "which rows": two or more selected rows → the selected
@@ -8,8 +8,8 @@
  * The status-bar hint, the announcement and the write all read it, so a key never marks rows other
  * than the ones the screen named.
  *
- * After a verdict the list moves on (setting: 다음 행 (default) · 다음 미판정 행 · 그대로,
- * persisted), the result is announced politely ("관련 있음 3건 · Z 되돌리기"), and Z puts the
+ * After a verdict the cursor stays (setting: 그대로 (default) · 다음 행 · 다음 미판정 행,
+ * persisted) and a judged selection is let go with the next cursor move, the result is announced politely ("관련 있음 3건 · Z 되돌리기"), and Z puts the
  * last batch back to its previous status / report flag / tags exactly.
  */
 
@@ -20,6 +20,7 @@ import type { ReviewConflict } from "../api/caseDb";
 import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
+import { useGridLocalStore } from "../features/grid/adapter";
 import { baseName, currentTimezone } from "../features/grid/columns/common";
 import { isMailMessage } from "../features/grid/columns/mail";
 import {
@@ -229,6 +230,30 @@ function advanceAfter(
   });
 }
 
+let keepSelection: (() => void) | null = null;
+
+/**
+ * WHY: a verdict on the wrong evidence row reached a report (console walk 2026-12-24). "그대로" with a judged selection: the next key still means the same rows (R, then Shift+R) until the
+ * cursor goes to another row. From then on a key acts on the row on screen, not on the judged batch.
+ */
+function releaseWhenCursorMoves(judged: ReadonlySet<string>): void {
+  keepSelection?.();
+  const selection = useGridLocalStore.getState().selectedKeys;
+  const stop = useGridLocalStore.subscribe((now, before) => {
+    if (now.selectedKeys !== selection) stop();
+    else if (now.focusedRowKey !== before.focusedRowKey && now.focusedRowKey !== null) {
+      stop();
+      // WHY: Shift+arrow over evidence rows moves the cursor and then extends the selection: only an untouched one is released.
+      queueMicrotask(() => {
+        const current = useGridLocalStore.getState();
+        if (current.selectedKeys === selection)
+          current.select([...selection].filter((key) => !judged.has(key)));
+      });
+    }
+  });
+  keepSelection = stop;
+}
+
 /** Said when the list stopped at its loaded end (more rows exist below). */
 export const UNLOADED_END = "불러온 마지막 행: 아래로 스크롤해 더 불러오기";
 
@@ -410,6 +435,7 @@ export async function runVerdict(
   const moves = options.advance !== false && ADVANCING.has(action);
   // Pick the next row by key before the patch can take judged rows out of the list (P1-2).
   const moved: RowFocusResult = moves ? advanceAfter(scope, mode, selectedKeys) : "moved";
+  if (moves && mode === "stay" && scope.kind === "selection") releaseWhenCursorMoves(new Set(keys));
   const rollback = scope.restorable
     ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
     : () => {};
@@ -420,6 +446,7 @@ export async function runVerdict(
     );
   } catch (error) {
     rollback();
+    keepSelection?.();
     // The write failed: the selection and the cursor go back too, so the analyst retries the same
     // rows (review P3-3).
     if (moves && mode !== "stay") {
