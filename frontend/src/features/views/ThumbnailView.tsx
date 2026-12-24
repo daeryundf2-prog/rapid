@@ -127,9 +127,16 @@ export function ThumbnailView() {
   const [activeIndex, setActive] = useItemCursor(sorted, rowKeyOf);
   const pendingFocus = useRef<number | null>(null);
   // A page that sorts in before the focused tile re-creates it in another grid row: focus follows it.
+  // A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
   const focusInside = scrollRef.current?.contains(document.activeElement) ?? false;
+  const drawn = useRef(sorted);
+  const followsTile = useRef(false);
   useLayoutEffect(() => {
-    if (focusInside && document.activeElement === document.body) pendingFocus.current = activeIndex;
+    if (drawn.current === sorted) return;
+    drawn.current = sorted;
+    if (!focusInside || document.activeElement !== document.body) return;
+    pendingFocus.current = activeIndex;
+    followsTile.current = true;
   });
 
   const wantMore = sorted.length < (lastVisibleRow + 3) * columns;
@@ -143,9 +150,16 @@ export function ThumbnailView() {
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
     if (pendingFocus.current === null) return;
+    // Focus went elsewhere before the tile came back: it is never pulled out of there.
+    if (followsTile.current && document.activeElement !== document.body) {
+      followsTile.current = false;
+      pendingFocus.current = null;
+      return;
+    }
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
     if (el) {
       pendingFocus.current = null;
+      followsTile.current = false;
       el.focus();
     }
   });

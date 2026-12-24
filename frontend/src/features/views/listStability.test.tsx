@@ -91,6 +91,45 @@ it("the picture under the cursor stays under it when later pages sort in before 
   expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/z2.jpg");
 });
 
+it("scrolling a focused picture away and back never pulls focus out of a text box", async () => {
+  installFetch({
+    "/files": () =>
+      jsonResponse({
+        candidates: Array.from({ length: 200 }, (_, i) => {
+          const name = `p${String(i).padStart(3, "0")}.jpg`;
+          return { path: `C:/case/${name}`, name, extension: "jpg" };
+        }),
+        total: 200,
+      }),
+    "/artifacts": () => jsonResponse({ artifacts: { "media-image": { artifacts: [], total: 0 } } }),
+    "/source-thumbnail": thumb,
+  });
+  show(
+    <>
+      <ThumbnailView />
+      <textarea aria-label="메모" />
+    </>,
+  );
+  const grid = await screen.findByRole("grid", { name: /이미지 200개/ });
+  const tile = () => grid.querySelector<HTMLElement>('[data-thumb-index="1"]');
+  await waitFor(() => expect(tile()).not.toBeNull());
+  act(() => tile()?.focus());
+  const scrollTo = async (top: number) => {
+    for (let el: HTMLElement | null = grid; el; el = el.parentElement) {
+      el.scrollTop = top;
+      fireEvent.scroll(el);
+    }
+    await act(async () => {});
+  };
+  await scrollTo(4000);
+  await waitFor(() => expect(tile()).toBeNull());
+  const note = screen.getByRole("textbox", { name: "메모" });
+  act(() => note.focus());
+  await scrollTo(0);
+  await waitFor(() => expect(tile()).not.toBeNull());
+  expect(document.activeElement).toBe(note);
+});
+
 it("a page that fails while no picture is found yet ends the search with an error and a retry", async () => {
   let failing = true;
   installFetch({
