@@ -128,6 +128,62 @@ it("a note being written survives a look at another row", async () => {
   expect(openNote().value).toBe("");
 });
 
+function noteTools() {
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /메모…/ }));
+    return screen.getByRole("textbox", { name: "메모" }) as HTMLTextAreaElement;
+  };
+  const show = (n: number) => act(() => setViewerTarget(at(`/candidates/${n}`), files(`/candidates/${n}`)));
+  return { open, show };
+}
+
+it("a restored note draft stays when a letter is typed and taken back", async () => {
+  bin();
+  render(<Viewer />);
+  const { open, show } = noteTools();
+  show(17);
+  fireEvent.change(open(), { target: { value: "송금 정황" } });
+  show(18);
+  show(17);
+  const box = open();
+  fireEvent.change(box, { target: { value: "송금 정황!" } });
+  fireEvent.change(box, { target: { value: "송금 정황" } });
+  show(18);
+  show(17);
+  expect(open().value).toBe("송금 정황");
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+});
+
+it("the answer to one row's note leaves the note form of the next row open", async () => {
+  let answer = () => {};
+  const saved = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  bin({
+    ensure: () => ({ database: "/d.db", case_id: "c" }),
+    "review-batch": async () => {
+      await saved;
+      return { updated_count: 1, targets: [], marks: [] };
+    },
+  });
+  render(<Viewer />);
+  const { open, show } = noteTools();
+  show(27);
+  fireEvent.change(open(), { target: { value: "A 메모" } });
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  show(28);
+  fireEvent.change(open(), { target: { value: "B 메모" } });
+  await act(async () => {
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect((screen.getByRole("textbox", { name: "메모" }) as HTMLTextAreaElement).value).toBe("B 메모");
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  show(27);
+  expect(open().value).toBe("A 메모");
+});
+
 it("the review state of a row the list has not given is unknown, not 미검토", async () => {
   bin();
   render(<Viewer />);

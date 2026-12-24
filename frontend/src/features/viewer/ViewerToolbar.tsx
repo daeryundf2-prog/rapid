@@ -81,7 +81,14 @@ export function ViewerToolbar({
   const reopening = useRef(false);
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
-  const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
+  const [noteForm, setNoteForm] = useState<{
+    pin: ExpectedVersions;
+    initial: string;
+    /** The stored note: text equal to it is no draft. */
+    stored: string;
+  } | null>(null);
+  const openForm = useRef(noteForm);
+  openForm.current = noteForm;
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
@@ -124,13 +131,14 @@ export function ViewerToolbar({
   const openNote = () => {
     const current = noteRow();
     if (!target || !current) return;
+    const stored =
+      getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
     const draft = getNoteDraft(key);
-    if (draft) {
-      setNoteForm({ pin: draft.pin, initial: draft.text });
-      return;
-    }
-    const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
-    setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
+    setNoteForm({
+      pin: draft?.pin ?? pinExpected(target.runId, [current]),
+      initial: draft?.text ?? stored,
+      stored,
+    });
   };
 
   const saveNote = async (text: string) => {
@@ -138,9 +146,12 @@ export function ViewerToolbar({
     if (!target || !current || !noteForm) return;
     const saved = (notice: string) => {
       setSessionNote(key, text.trim());
-      setNoteDraft(key, null);
-      setNoteForm(null);
+      const typedSince = getNoteDraft(key);
+      if (typedSince?.text === text) setNoteDraft(key, null);
       announce(`메모를 저장했습니다.${notice}`);
+      // The answer can come after the viewer moved on: another row's form stays as it is.
+      if (openForm.current !== noteForm) return;
+      setNoteForm(null);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     };
     try {
@@ -359,7 +370,7 @@ export function ViewerToolbar({
         <NoteForm
           initial={noteForm.initial}
           onSave={(text) => void saveNote(text)}
-          onEdit={(text) => setNoteDraft(key, text === noteForm.initial ? null : { text, pin: noteForm.pin })}
+          onEdit={(text) => setNoteDraft(key, text === noteForm.stored ? null : { text, pin: noteForm.pin })}
           onCancel={() => {
             setNoteDraft(key, null);
             setNoteForm(null);
