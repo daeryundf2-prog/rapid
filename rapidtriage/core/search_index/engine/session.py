@@ -29,6 +29,7 @@ from .compiler import (
 )
 from .sql_functions import register_functions
 from .values import ascii_lower, resolve_time
+from .wall_clocks import undecided_count_sql
 
 # The aggregate pass materialises at most this many matching rows (memory guard).
 TOTAL_CAP = 1_000_000
@@ -36,6 +37,8 @@ GRACE_SECONDS = QUERY_GRACE_SECONDS
 PROGRESS_OPCODES = 20_000
 REGEX_FETCH = 256
 REGEX_CHECK_ROWS = 64
+UNDECIDED_COUNT_MAX = 10_000
+UNDECIDED_COUNT_SECONDS = 0.5
 
 
 @dataclass
@@ -91,6 +94,30 @@ class SearchIndex:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+    def warn_undecided_times(self, ctx: CompileContext) -> None:
+        """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
+
+        Called with the result at hand: the count has its own short budget and takes nothing from the search."""
+        if not ctx.undecided_windows or self.budget.cancelled:
+            return
+        search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
+        try:
+            sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
+            count = int(self.connection.execute(sql, params).fetchone()[0])
+        except sqlite3.OperationalError:
+            if not self.budget.expired():
+                raise
+            ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
+            return
+        finally:
+            self.budget = search
+        if count:
+            number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
+            ctx.warn(
+                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
+                "(다른 검색 조건은 따지지 않은 수)"
+            )
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""

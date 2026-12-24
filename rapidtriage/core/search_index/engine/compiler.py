@@ -27,6 +27,7 @@ from .values import (
     parse_size,
     resolve_time,
 )
+from .wall_clocks import Window, inside_sql
 
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
@@ -123,28 +124,14 @@ class CompileContext:
     temp_tables: int = 0
     uses_review: bool = False
     zone_undetermined: int = 0
+    # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
+    undecided_windows: list[Window] = field(default_factory=list)
     fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
     def warn(self, message: str) -> None:
         if message not in self.warnings:
             self.warnings.append(message)
-
-    def warn_undecided_range(self, windows: Sequence[int | None]) -> None:
-        """Say how many indexed times of unknown zone cross a limit of ``windows`` (``sx_wall``), whatever else is asked."""
-        if self.fixed_offset_note:
-            self.warn(self.fixed_offset_note)
-        if not self.zone_undetermined:
-            return
-        marks = ", ".join("?" for _ in windows)
-        count = self.connection.execute(
-            f"SELECT COUNT(*) FROM search_doc WHERE ts_wall > '' AND sx_wall(ts_wall, {marks}) IS NULL", windows
-        ).fetchone()[0]
-        if count:
-            self.warn(
-                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {count:,}건은 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
-                "(다른 검색 조건은 따지지 않은 수)"
-            )
 
     def warn_undetermined_times(self) -> None:
         """The hour of the evidence clock and gaps need UTC instants; say how many indexed times are none."""
@@ -373,14 +360,16 @@ class Compiler:
         self, instants: str, params: list[object], windows: list[int | None], negated: bool
     ) -> tuple[str, list[object]]:
         """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
-        if self.mode == "set":
-            self.ctx.warn_undecided_range(windows)
+        if self.ctx.fixed_offset_note:
+            self.ctx.warn(self.ctx.fixed_offset_note)
         if not self.ctx.zone_undetermined:
             return instants, params
-        marks = ", ".join("?" for _ in windows)
+        asked = [Window(low, high) for low, high in zip(windows[::2], windows[1::2], strict=True)]
+        if self.mode == "set":
+            self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
         # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
-        wall = f"d.ts_wall > '' AND COALESCE(sx_wall(d.ts_wall, {marks}), {int(negated)})"
-        return f"(({instants}) OR ({wall}))", [*params, *windows]
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        return f"(({instants}) OR {walls})", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         items = _items(value)
