@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
 from ..run_summary_file import RECORDED_OUTPUT_DIR_KEY, recorded_path
 
 RUN_IMPORTED_ACTION = "run.imported"
+RUN_OUTPUTS_MOVED_ACTION = "run.outputs-moved"
+"""A resumed run in a moved folder kept its earlier import: the outputs now lie at the paths this event records."""
 RUN_CASE_DB_NAME = "rapidtriage-case.db"
 
 # Not row sources: the index itself and the summary that names it.
@@ -169,7 +171,7 @@ def _run_sources(connection: sqlite3.Connection, summary: Mapping[str, object]) 
         if (shared := run_outputs.keys() & wanted.keys()) and all(run_outputs[key] == wanted[key] for key in shared)
     ]
     output_dir = str(summary.get("output_dir") or "")
-    if same or not output_dir:
+    if not output_dir:
         return same, True
     folders = {
         source_id: folder
@@ -178,9 +180,11 @@ def _run_sources(connection: sqlite3.Connection, summary: Mapping[str, object]) 
     }
     made_in = summary.get(RECORDED_OUTPUT_DIR_KEY)
     if isinstance(made_in, str) and made_in:
-        moved = [source_id for source_id, folder in folders.items() if folder == recorded_path(made_in)]
-        if moved:
-            return moved, True
+        # WHY: versions before moved folders were recognised imported a renamed folder again, so its own case DB can
+        # name the evidence rows of this run at both places.
+        same = sorted({*same, *(source_id for source_id, folder in folders.items() if folder == recorded_path(made_in))})
+    if same:
+        return same, True
     if not folders or not _is_own_database(connection, summary):
         return [], True
     evidence = _source_roots(summary)[0]
@@ -189,11 +193,17 @@ def _run_sources(connection: sqlite3.Connection, summary: Mapping[str, object]) 
     return moved, len({folders[source_id] for source_id in moved}) <= 1
 
 
+def outputs_moved(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> bool:
+    """Whether the import recorded its output files at other paths than ``outputs``."""
+    recorded, now = _recorded_outputs(connection).get(evidence_source_id, {}), run_output_identity(outputs)
+    return any(recorded[key] != now[key] for key in recorded.keys() & now.keys())
+
+
 def _recorded_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
-    """``{evidence source id: run outputs}`` of every import that recorded both."""
+    """``{evidence source id: run outputs}`` of every import that recorded both, at the last place recorded."""
     recorded: dict[int, dict[str, str]] = {}
     for (params_json,) in connection.execute(
-        "SELECT params_json FROM audit_event WHERE action = ?", (RUN_IMPORTED_ACTION,)
+        "SELECT params_json FROM audit_event WHERE action IN (?, ?) ORDER BY id", (RUN_IMPORTED_ACTION, RUN_OUTPUTS_MOVED_ACTION)
     ):
         try:
             params = json.loads(params_json or "{}")
@@ -231,10 +241,82 @@ def attributed_evidence_source_id(
     return int(source_id)
 
 
-def attributed_case_id(connection: sqlite3.Connection, summary: Mapping[str, object]) -> str | None:
-    """The case that holds the run's rows, whatever its id was made from."""
-    source_id = attributed_evidence_source_id(connection, summary)
-    return _case_of(connection, source_id) if source_id is not None else None
+def existing_run_case(connection: sqlite3.Connection, summary: Mapping[str, object], names: Sequence[str]) -> str | None:
+    """The case of the run in its own case DB: the first of ``names`` that exists, else the one holding its rows.
+
+    A case without verdicts and notes gives way to another case of the same run with verdicts, or with notes when
+    that one has none of the ``names`` (the folder was renamed since). A DB without the import tables names no other case.
+    """
+    existing = {str(row[0]) for row in connection.execute("SELECT case_id FROM case_record")}
+    found = [name for name in names if name in existing]
+    try:
+        sources, certain = _run_sources(connection, summary)
+        if not found:
+            source_id = attributed_evidence_source_id(connection, summary)
+            found = [str(_case_of(connection, source_id))] if source_id is not None else []
+        if certain:
+            found += [case_id for source_id in sorted(sources) if (case_id := _case_of(connection, source_id)) is not None]
+    except sqlite3.OperationalError:
+        return found[0] if found else None
+    if not found or _has_rows(connection, found[0], "review_mark") or _has_rows(connection, found[0], "case_memory_entry"):
+        return found[0] if found else None
+    for case_id in found:
+        if _has_rows(connection, case_id, "review_mark") or (case_id not in names and _has_rows(connection, case_id, "case_memory_entry")):
+            return case_id
+    return found[0]
+
+
+def _has_rows(connection: sqlite3.Connection, case_id: str, table: str) -> bool:
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is None:
+        return False
+    return connection.execute(f"SELECT 1 FROM {table} WHERE case_id = ? LIMIT 1", (case_id,)).fetchone() is not None
+
+
+def superseded_rows(connection: sqlite3.Connection, case_id: str) -> dict[str, list[str]]:
+    """``{table: earlier imports}`` whose rows a later import of the same evidence into the case holds again.
+
+    A resumed run whose outputs changed (another program version, another output folder) is imported next to its
+    earlier import. An import is named ``<evidence source id>``, for ``artifact`` ``<id>:<artifact type>``, and only
+    where the later import holds at least as many rows, so that a cut or cancelled run hides nothing.
+    """
+    paths = {
+        int(row[0]): str(row[1])
+        for row in connection.execute("SELECT id, original_path FROM evidence_source WHERE case_id = ?", (case_id,))
+    }
+    groups: dict[tuple[str, str], list[int]] = {}
+    whole: set[int] = set()
+    for _summary, params in _import_records(connection, case_id):
+        source_id, fingerprint = params.get("evidence_source_id"), params.get("input_fingerprint")
+        if isinstance(source_id, int) and source_id in paths and fingerprint:
+            groups.setdefault((paths[source_id], str(fingerprint)), []).append(source_id)
+            if not params.get("unread_outputs"):
+                whole.add(source_id)
+    found: dict[str, list[str]] = {}
+    for sources in groups.values():
+        if len(sources) < 2:
+            continue
+        held = _rows_by_import(connection, case_id, sources)
+        for (table, source_id, artifact_type), rows in held.items():
+            if any(later > source_id and held.get((table, later, artifact_type), 0) >= rows for later in whole.intersection(sources)):
+                found.setdefault(table, []).append(f"{source_id}:{artifact_type}" if table == "artifact" else str(source_id))
+    return found
+
+
+def _rows_by_import(connection: sqlite3.Connection, case_id: str, sources: Sequence[int]) -> dict[tuple[str, int, str], int]:
+    """``{(table, evidence source id, artifact type): rows}``; of the documents only those with a text count."""
+    held: dict[tuple[str, int, str], int] = {}
+    wanted = f"case_id = ? AND evidence_source_id IN ({', '.join('?' for _ in sources)})"
+    for table, group, rows in (
+        ("file_record", "''", "COUNT(*)"),
+        ("event", "''", "COUNT(*)"),
+        ("indexed_document", "''", "SUM(body <> '')"),
+        ("artifact", "artifact_type", "COUNT(*)"),
+    ):
+        for source_id, name, count in connection.execute(
+            f"SELECT evidence_source_id, {group}, {rows} FROM {table} WHERE {wanted} GROUP BY 1, 2", (case_id, *sources)
+        ):
+            held[(table, int(source_id), str(name))] = int(count)
+    return held
 
 
 def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_id: int | None = None) -> str:

@@ -17,10 +17,11 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
 from rapidtriage.core.case_db import CaseDatabase, open_case_database
+from rapidtriage.core.case_db.schema import register_case_db_functions
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run_summary_file import RUN_SUMMARY_NAME
-from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search import load_run_summary, run_unified_search
 from tests import no_browser  # noqa: F401
 
 WORD = "계약서"
@@ -141,6 +142,87 @@ class MovedRunSearchTests(MovedRunCase):
 
         self.assertEqual((backend, count), ("scan", 0))
         self.assertIn("문서 3건은 원본을 읽지 못해", " ".join(warnings))
+
+
+class OneRunInTwoImportsTests(MovedRunCase):
+    """Earlier versions imported a moved run again, and a resume whose outputs changed is imported next to the first."""
+
+    def locators(self, url: str) -> list[str]:
+        return [mark["locator"] for mark in self.client.get(f"{url}/review-map").json()["marks"]]
+
+    def renamed_and_opened_by_an_earlier_version(self) -> tuple[Path, str]:
+        """The marked run under a new name, with the empty case an earlier version made for that name."""
+        self.mark(self.open(self.output))
+        folder = self.base / "renamed"
+        self.output.rename(folder)
+        url = self.open(folder)
+        empty = f"run-{url.rpartition('/')[2]}"
+        open_case_database(folder / "rapidtriage-case.db").import_run_output(load_run_summary(folder), case_id=empty, hash_files=False)
+        return folder, url
+
+    def test_the_case_with_the_verdicts_comes_before_an_empty_one(self) -> None:
+        folder, url = self.renamed_and_opened_by_an_earlier_version()
+
+        self.assertEqual(self.locators(url), ["/candidates/1"])
+        self.assertFalse(self.client.post(f"{url}/case-db/ensure", json={}).json()["imported"])
+        self.assertEqual(self.sources(folder), 2)
+        self.mark(url)
+        self.assertIn("판정 메모", self.client.post(f"{url}/case-report", json={}).json()["markdown"])
+
+        run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True)
+
+        self.assertEqual(self.locators(self.open(folder)), ["/candidates/1"])
+
+    def test_verdicts_made_in_the_second_case_are_not_hidden(self) -> None:
+        folder = self.base / "renamed"
+        self.output.rename(folder)
+        url = self.open(folder)
+        second = f"run-{url.rpartition('/')[2]}"
+        database = open_case_database(folder / "rapidtriage-case.db")
+        database.import_run_output(load_run_summary(folder), case_id=second, hash_files=False)
+        row = 3 + 2
+        database.mark_review(case_id=second, target_type="file_record", target_id=str(row), status="relevant")
+
+        self.assertEqual(self.locators(url), ["/candidates/1"])
+
+    def resume_with_other_rows(self, folder: Path) -> tuple[CaseDatabase, str]:
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", return_value=False):
+            record = run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True)["case_db"]
+        self.assertEqual((record["status"], self.sources(folder)), ("completed", 2), record)
+        return open_case_database(folder / "rapidtriage-case.db"), str(record["case_id"])
+
+    def found(self, database: CaseDatabase, case_id: str, **conditions: object) -> list[tuple[str, str]]:
+        matches = database.search_case(case_id=case_id, keywords=[WORD, "memo"], **conditions)["matches"]
+        return sorted((str(match["source"]), str(match["review"]["status"])) for match in matches)
+
+    def test_a_resume_with_other_rows_shows_each_row_once(self) -> None:
+        self.mark(self.open(self.output))
+        before = self.found(open_case_database(self.output / "rapidtriage-case.db"), "run-case-7")
+        folder = self.base / "renamed"
+        self.output.rename(folder)
+
+        database, case_id = self.resume_with_other_rows(folder)
+
+        self.assertEqual(self.found(database, case_id), before)
+        self.assertEqual(self.found(database, case_id, review_status="relevant"), [("files", "relevant")])
+        with closing(sqlite3.connect(database.path)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM file_record").fetchone()[0], 6)
+            connection.execute("DELETE FROM evidence_row_link")
+            connection.commit()
+        self.assertEqual(self.found(database, case_id, review_status="relevant"), [("files", "relevant")])
+
+    def test_a_later_import_with_fewer_rows_hides_nothing(self) -> None:
+        database, case_id = self.resume_with_other_rows(self.output)
+        with closing(sqlite3.connect(database.path)) as connection:
+            register_case_db_functions(connection)
+            newest = connection.execute("SELECT MAX(id) FROM indexed_document").fetchone()[0]
+            connection.execute("UPDATE indexed_document SET body = '' WHERE id = ?", (newest,))
+            connection.commit()
+
+        found = [source for source, _status in self.found(database, case_id)]
+
+        self.assertGreaterEqual(found.count("documents"), 6)
+        self.assertEqual(found.count("files"), 3)
 
 
 class MovedSearchIndexTests(MovedRunCase):

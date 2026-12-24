@@ -26,8 +26,11 @@ from ..case_db.row_links import link_marked_rows
 from ..case_db.run_attribution import (
     RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
-    attributed_case_id,
+    RUN_OUTPUTS_MOVED_ACTION,
     attributed_evidence_source_id,
+    existing_run_case,
+    outputs_moved,
+    run_import_attribution,
 )
 from ..case_db.run_search_rows import (
     index_run_rows,
@@ -37,6 +40,8 @@ from ..case_db.run_search_rows import (
 from ..docs import extract_document_text
 from ..docs.archive_members import ZipDocuments
 from ..evidence_text import json_text
+from ..json_stream import read_member
+from ..run_summary_file import RECORDED_OUTPUT_DIR_KEY, RUN_SUMMARY_NAME
 
 CASE_DB_FILE_NAME = RUN_CASE_DB_NAME
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -202,7 +207,7 @@ def _last_completed_source(
     connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str, fingerprint: str | None,
 ) -> int | None:
     latest = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
-    if latest is None or attributed_evidence_source_id(connection, summary) != latest:
+    if latest is None or attributed_evidence_source_id(connection, summary, case_id=case_id) != latest:
         return None
     receipt = connection.execute(
         "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
@@ -219,6 +224,19 @@ def _last_completed_source(
     if params.get("input_fingerprint", fingerprint) != fingerprint:
         return None
     return latest
+
+
+def _folder_before_resume(output_dir: Path) -> dict[str, str]:
+    """Where the run was made, by the summary the resumed run has not replaced yet, when its folder was moved since."""
+    path = output_dir / RUN_SUMMARY_NAME
+    for member in (RECORDED_OUTPUT_DIR_KEY, "output_dir"):
+        try:
+            made_in = read_member(path, member)
+        except (OSError, ValueError):
+            continue
+        if isinstance(made_in, str) and made_in and made_in != str(output_dir):
+            return {RECORDED_OUTPUT_DIR_KEY: made_in}
+    return {}
 
 
 def _relink_bookmarks(
@@ -270,6 +288,7 @@ def build_run_case_db(
         "output_dir": str(output_dir),
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
+        **_folder_before_resume(output_dir),
     }
     document_texts = None
     # The import allocates millions of short-lived rows; in a run process
@@ -290,13 +309,10 @@ def build_run_case_db(
             case_ids = [run_case_id(output_dir), *legacy_run_case_ids(output_dir)]
             if run_id:
                 case_ids.insert(0, f"run-{run_id}")
-            cases = {row[0] for row in connection.execute("SELECT case_id FROM case_record")}
-            case_id = next((candidate for candidate in case_ids if candidate in cases), None)
-            if case_id is None:
-                case_id = attributed_case_id(connection, summary) or run_case_id(output_dir)
+            case_id = existing_run_case(connection, summary, case_ids) or run_case_id(output_dir)
             record["case_id"] = case_id
             previous = _last_completed_source(connection, summary, case_id, input_fingerprint) if same_evidence else None
-            earlier = attributed_evidence_source_id(connection, summary)
+            earlier = attributed_evidence_source_id(connection, summary, case_id=case_id)
             if previous is not None:
                 try:
                     record["search_index_upgraded"] = upgrade_run_import(connection, previous, outputs)
@@ -329,6 +345,11 @@ def build_run_case_db(
                 if not same_rows:
                     index_run_rows(connection, previous, outputs)
                 record["reused"] = True
+                if outputs_moved(connection, previous, outputs):
+                    importer.add_audit_event(
+                        case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
+                        params_json=json_text(run_import_attribution(previous, outputs), sort_keys=True),
+                    )
             elif earlier is not None:
                 marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=same_evidence, linked_at=now_iso())
                 if marks["linked"] or marks["not_linked"]:
