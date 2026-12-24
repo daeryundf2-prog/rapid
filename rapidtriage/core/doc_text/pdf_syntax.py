@@ -8,10 +8,20 @@ from dataclasses import dataclass
 
 # --- PDF --------------------------------------------------------------------------------
 
-_PDF_OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj", re.DOTALL)
-_PDF_REF_RE = re.compile(rb"(\d+)\s+(\d+)\s+R\b")
+# WHY: PDF format: a number starts where its first digit is; trying every digit of a long run made hexadecimal data slow.
+_PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
+_PDF_OBJ_END_RE = re.compile(rb"\bendobj")
+_PDF_REF_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
+
+
+def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
+    """``(number, generation, body, offset)`` of every ``n g obj … endobj``, each object up to the next ``endobj``."""
+    position = 0
+    while (start := _PDF_OBJ_START_RE.search(data, position)) and (end := _PDF_OBJ_END_RE.search(data, start.end())):
+        yield int(start[1]), int(start[2]), data[start.end() : end.start()], start.start()
+        position = end.end()
 
 
 @dataclass

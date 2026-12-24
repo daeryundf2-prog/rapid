@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import parse_qs, unquote_plus, urlparse
 
+from ..._shared import carried_numbers
 from .constants import (
     AI_SERVICE_DOMAIN_PATTERNS,
     AI_SERVICE_DOMAINS,
@@ -44,6 +45,7 @@ def summarize_internet_usage(history_rows: Sequence[Mapping[str, object]]) -> li
             continue
         title = str(row.get("title") or "")
         service = detect_ai_service(url, title)
+        numbers, unread = carried_numbers(row, "visit_count")
         usage_rows.append(
             {
                 "source_index": index,
@@ -51,10 +53,11 @@ def summarize_internet_usage(history_rows: Sequence[Mapping[str, object]]) -> li
                 "title": title,
                 "domain": normalize_host(parsed.netloc),
                 "category": classify_url(parsed, title, service),
-                "visit_count": int(row.get("visit_count") or 0),
+                **numbers,
                 "last_visited_at": row.get("last_visited_at"),
                 "ai_service": service,
                 "query_hint": extract_query_hint(url),
+                **unread,
             }
         )
     return usage_rows
@@ -70,6 +73,7 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
             continue
         parsed = safe_parse_url(url)
         query_hint = extract_query_hint(url)
+        numbers, unread = carried_numbers(row, "visit_count")
         ai_rows.append(
             {
                 "source_index": index,
@@ -77,12 +81,13 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
                 "url": url,
                 "domain": normalize_host(parsed.netloc),
                 "title": title,
-                "visit_count": int(row.get("visit_count") or 0),
+                **numbers,
                 "last_visited_at": row.get("last_visited_at"),
                 "query_hint": query_hint,
                 "prompt_hint": query_hint,
                 "confidence": ai_usage_confidence(service, url, title, query_hint),
                 "evidence_note": "AI service visit detected from browser history; prompt contents may be absent from history.",
+                **unread,
             }
         )
     return ai_rows

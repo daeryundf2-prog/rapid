@@ -13,6 +13,7 @@ from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ..._shared import JSON_READ_ERRORS
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
@@ -130,8 +131,10 @@ def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str]
     return None, ""
 
 
+# WHY: format: each field is a whole token, so a match starts where a token does; trying every byte of a long URL
+# took minutes per line.
 APACHE_COMBINED_RE = re.compile(
-    r'(?P<remote>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)")?'
+    r'(?<!\S)(?P<remote>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)")?'
 )
 
 
@@ -148,7 +151,7 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
         return None
     try:
         payload = json.loads(stripped)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return None
     if not isinstance(payload, dict):
         return None

@@ -34,6 +34,7 @@ def read_sqlite_store(run: AppRun, path: Path) -> None:
         read_encrypted_store(run, path)
         return
     provenance: dict[str, object] = {}
+    run.store_path = path
     run.owner = ""  # the account owner is per database (one Skype main.db per account)
     snapshot_bytes = _snapshot_size(path)
     if not run.can_read(snapshot_bytes):
@@ -62,12 +63,12 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
                     provenance: Mapping[str, object]) -> int:
     """Emit the rows of every table that looks like messages, contacts or files; returns how many were read."""
     if "accounts" in lowered:
-        owner_row = _select(connection, lowered["accounts"], ("skypename", "fullname"), 1)
+        owner_row = _select(run, connection, lowered["accounts"], ("skypename", "fullname"), 1)
         if owner_row:
             run.owner = str(owner_row[0].get("skypename") or "")
     conversations: dict[str, str] = {}
     if "conversations" in lowered:
-        for item in _select(connection, lowered["conversations"], ("id", "displayname", "identity"), run.limits.max_sqlite_rows):
+        for item in _select(run, connection, lowered["conversations"], ("id", "displayname", "identity"), run.limits.max_sqlite_rows):
             conversations[str(item.get("id"))] = str(item.get("displayname") or item.get("identity") or "")
     profile = chat_app_profile(run.spec.profile_service) or {}
     profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))  # type: ignore[union-attr]
@@ -265,14 +266,16 @@ def _lowered_rows(run: AppRun, connection: sqlite3.Connection, table: str, colum
 
 
 def _capped_select(run: AppRun, connection: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
-    rows = _select(connection, table, columns, run.limits.max_sqlite_rows + 1)
+    rows = _select(run, connection, table, columns, run.limits.max_sqlite_rows + 1)
     if len(rows) > run.limits.max_sqlite_rows:
         run.cap("sqlite-row-cap")
         rows = rows[: run.limits.max_sqlite_rows]
     return rows
 
 
-def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, object]]:
+def _select(
+    run: AppRun, connection: sqlite3.Connection, table: str, columns: tuple[str, ...], limit: int
+) -> list[dict[str, object]]:
     if not safe_sqlite_identifier(table):
         return []
     available = {column.lower(): column for column in sqlite_columns(connection, table)}
@@ -280,11 +283,18 @@ def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...]
     if not chosen:
         return []
     quoted = ", ".join(f'"{column}"' for column in chosen)
+    rows: list[sqlite3.Row] = []
     try:
-        cursor = connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),))
-        rows = cursor.fetchall()
-    except sqlite3.Error:
-        return []
+        for row in connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),)):
+            rows.append(row)
+    except sqlite3.Error as exc:
+        run.parse_error(
+            run.store_path,
+            "sqlite",
+            exc,
+            reason_ko=f"{run.spec.label_ko} DB의 {table} 표를 {len(rows):,}행까지 읽고 멈췄습니다({exc}). "
+            "그 뒤의 기록은 확인하지 못했습니다.",
+        )
     out: list[dict[str, object]] = []
     for row in rows:
         record: dict[str, object] = {}

@@ -29,15 +29,17 @@ _SECRET_STORE_BY_FIRST: dict[str, list[tuple[str, ...]]] = {}
 for _sequence in SECRET_STORE_SEQUENCES:
     _SECRET_STORE_BY_FIRST.setdefault(_sequence[0], []).append(_sequence)
 
-SECRET_INI_LINE = re.compile(r"(?im)^(\s*(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)\s*=).*$")
+# WHY: file format: leading blanks are matched within one line; across lines, a file of blank lines took hours.
+SECRET_INI_LINE = re.compile(r"(?im)^([^\S\n]*(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)\s*=).*$")
 # A .reg saved-password value, including ``hex(1):`` data continued over ``\``-terminated lines.
 SECRET_REG_LINE = re.compile(
-    r'(?im)^(\s*"(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)"\s*=)(?:[^\r\n]*\\\r?\n)*[^\r\n]*'
+    r'(?im)^([^\S\n]*"(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)"\s*=)(?:[^\r\n]*\\\r?\n)*[^\r\n]*'
 )
 # WinSCP session sections (``[Sessions\name]`` / ``[Sessions]``) mark a WinSCP INI whatever the file is called (portable copies).
-WINSCP_SESSION_SECTION = re.compile(r"(?im)^\s*\[Sessions[\\\]]")
+WINSCP_SESSION_SECTION = re.compile(r"(?im)^[^\S\n]*\[Sessions[\\\]]")
 # FileZilla saved passwords (``<Pass encoding="base64">…</Pass>``) in site manager / recent-server exports.
 FILEZILLA_PASS_ELEMENT = re.compile(r"(?is)(<Pass\b[^>]*>).*?(</Pass\s*>)")
+FILEZILLA_PASS_END = re.compile(r"(?i)</Pass\s*>")
 # Any PEM/OpenSSH/PGP private key armour: RSA, EC, OPENSSH, ENCRYPTED, PGP … ``PRIVATE KEY( BLOCK)``.
 PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN (?P<kind>[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?)-----.*?(?:-----END (?P=kind)-----|\Z)", re.DOTALL
@@ -96,7 +98,8 @@ def redact_secret_store_text(path: Path, text: str) -> str:
         redacted = SECRET_INI_LINE.sub(r"\1(비밀번호 값 — 저장하지 않음)", redacted)
     if name.endswith(".reg"):
         redacted = SECRET_REG_LINE.sub(r"\1(비밀번호 값 — 저장하지 않음)", redacted)
-    redacted = FILEZILLA_PASS_ELEMENT.sub(r"\1(비밀번호 값 — 저장하지 않음)\2", redacted)
+    last = max((match.end() for match in FILEZILLA_PASS_END.finditer(redacted)), default=0)
+    redacted = FILEZILLA_PASS_ELEMENT.sub(r"\1(비밀번호 값 — 저장하지 않음)\2", redacted[:last]) + redacted[last:]
     redacted = PRIVATE_KEY_BLOCK.sub(lambda match: f"[{match.group('kind')} — 본문 저장하지 않음]", redacted)
     return PPK_PRIVATE_LINES.sub("Private-Lines: (본문 저장하지 않음)\n", redacted)
 

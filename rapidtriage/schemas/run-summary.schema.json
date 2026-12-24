@@ -142,6 +142,8 @@
         "status": {"type": "string", "enum": ["complete", "partial"]},
         "output": {"type": "string"},
         "skipped": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+        "search_coverage": {"type": "string", "enum": ["complete", "partial"]},
+        "partly_searched": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
         "summary": {"type": "object", "additionalProperties": true},
         "limitation": {"type": "string"}
       }

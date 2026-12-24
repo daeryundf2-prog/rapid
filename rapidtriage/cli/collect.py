@@ -379,6 +379,8 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
                 print("Candidate cap prevents retry. Use a higher --max-candidates in a new output directory.")
             elif payload["status"] == "partial":
                 print("Carve incomplete. See skipped files and retry with --resume.")
+            if payload["partly_searched"]:
+                print(f"Searched only in part: {len(payload['partly_searched'])} file(s). See partly_searched for the range of each.")
         return 1 if payload["status"] == "partial" else 0
 
 

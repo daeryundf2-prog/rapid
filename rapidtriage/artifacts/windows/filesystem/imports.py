@@ -14,7 +14,8 @@ from typing import BinaryIO
 from ....core import collection_index
 from ....core.models import ArtifactRecord
 from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED, ARTIFACT_TYPE_SLACK
-from ..._shared import CSV_EXTRA_FIELDS_KEY
+from ..._coverage import failed_source_record
+from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .mftecmd_exports import (
@@ -72,27 +73,31 @@ def _json_layout(path: Path, text: str) -> Path:
     """``path``, named as JSON Lines when a ``.json`` file holds one object per line, as MFTECmd ``--json`` writes it."""
     try:
         first = json.loads(text.lstrip().split("\n", 1)[0])
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return path
     return path.with_suffix(".jsonl") if isinstance(first, Mapping) and "rows" not in first else path
 
 
-def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
+def _json_rows(path: Path, text: str, problems: list[str] | None = None) -> Iterable[Mapping[str, object]]:
+    """Rows of a JSON or JSON Lines export; what could not be read is added to ``problems``."""
+    problems = [] if problems is None else problems
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        for line in text.split("\n"):
+        for number, line in enumerate(text.split("\n"), 1):
             line = line.strip()
             if not line:
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except JSON_READ_ERRORS as exc:
+                problems.append(f"{number}번째 줄, {type(exc).__name__}")
                 continue
             if isinstance(row, Mapping):
                 yield row
         return
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS as exc:
+        problems.append(f"파일 전체, {type(exc).__name__}")
         return
     rows = payload.get("rows") if isinstance(payload, Mapping) else payload
     for row in rows if isinstance(rows, list) else []:
@@ -100,7 +105,9 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
             yield row
 
 
-def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object], None, None]:
+def _import_rows(
+    path: Path, stream: BinaryIO, problems: list[str] | None = None
+) -> Generator[Mapping[str, object], None, None]:
     stream.seek(0)
     csv_input = path.suffix.lower() == ".csv"
     text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
@@ -109,10 +116,20 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
             yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
         else:
             content = text.read()
-            yield from _json_rows(_json_layout(path, content), content)
+            yield from _json_rows(_json_layout(path, content), content, problems)
     finally:
         # WHY: The caller owns the snapshot bytes and can read them again after decoding.
         text.detach()
+
+
+def _unread_import_record(path: Path, problems: list[str], rows_read: int) -> ArtifactRecord:
+    return failed_source_record(
+        PROVIDER_NAME,
+        path,
+        f"MFT·USN 내보내기 파일 {path.name}에서 {len(problems):,}곳을 해석하지 못했습니다(첫 번째: {problems[0]}). "
+        f"{rows_read:,}행은 읽었고, 해석하지 못한 부분의 기록은 확인하지 못했습니다. 원본 파일을 다시 내보내세요.",
+        rows_read=rows_read,
+    )
 
 
 def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[ArtifactRecord]:
@@ -135,7 +152,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     with collection_index.open_content(path) as raw:
                         snapshot.capture(raw)
                 start = next_index
-                with closing(_import_rows(path, snapshot.content)) as rows:
+                problems: list[str] = []
+                with closing(_import_rows(path, snapshot.content, problems)) as rows:
                     for index, row in enumerate(rows):
                         if index < next_index:
                             continue
@@ -157,6 +175,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                         if _import_paths_match(path, source_path, version):
                             if next_index < minimum_rows:
                                 break
+                            if problems and artifact_family(Path(path.name)):
+                                yield _unread_import_record(path, problems, next_index)
                             return
                 if collection_index.index_for(path) is not None:
                     collection_index.note_changed(path)
@@ -171,9 +191,11 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     return
         except collection_index.ChangedDuringCollectionError:
             pass
-        except (UnicodeError, csv.Error):
+        except (UnicodeError, csv.Error) as exc:
             if minimum_rows or stalled_at is not None:
                 break
+            if artifact_family(Path(path.name)):
+                yield _unread_import_record(path, [f"{next_index:,}행 다음, {type(exc).__name__}"], next_index)
             return
         except (FileNotFoundError, NotADirectoryError):
             if not observed_source:

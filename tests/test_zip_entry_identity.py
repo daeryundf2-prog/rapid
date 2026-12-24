@@ -1,5 +1,6 @@
 """A ZIP locator must identify the same member for preview, hashing and byte reads."""
 
+import hashlib
 import tempfile
 import unittest
 import zipfile
@@ -12,7 +13,9 @@ from rapidtriage.artifacts.windows.browser.ai_exports import (
 )
 from rapidtriage.core.archive_entry import (
     ArchiveEntryError,
+    hash_source,
     list_archive_entries,
+    open_source,
     resolve_archive_entry,
 )
 from rapidtriage.core.doc_text.hwp import extract_hwpx_text
@@ -36,6 +39,24 @@ class ZipEntryIdentityTests(unittest.TestCase):
             )
             self.assertEqual(preview["text"], "reviewed")
             self.assertEqual(metadata["archive_entry_index"], 1)
+
+    def test_a_name_that_equals_another_undecoded_name_opens_its_own_bytes(self):
+        name = "가a.txt"
+        stored = name.encode("cp949")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "notes.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("A" * len(stored), b"reviewed")
+                archive.writestr(stored.decode("cp437"), b"decoy")
+            path.write_bytes(path.read_bytes().replace(b"A" * len(stored), stored))
+            [row] = [entry for entry in list_archive_entries(path, offset=0, limit=10)["entries"] if entry["name"] == name]
+            self.assertTrue(row["openable"])
+
+            entry = resolve_archive_entry(path, name)
+
+            with open_source(entry) as handle:
+                self.assertEqual(handle.read(), b"reviewed")
+            self.assertEqual(hash_source(entry)["sha256"], hashlib.sha256(b"reviewed").hexdigest())
 
     def test_duplicate_names_are_ambiguous_even_on_separate_pages(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,353 @@
+"""One damaged cell, page or file must not hide the readable evidence around it, and what was not read is named."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from rapidtriage.artifacts import clear_collect_cache
+from rapidtriage.artifacts.kakaotalk_messages import message_details
+from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.sqlite_salvage import readable_copy
+from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
+
+DEEP_JSON = "[" * 200_000
+DEEP_OBJECT = '{"a":' * 200_000
+CHROME = "Users/kim/AppData/Local/Google/Chrome/User Data/Default/History"
+SKYPE = "Users/kim/AppData/Roaming/Skype/live#3akim/main.db"
+
+
+def write(path: Path, content: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+
+
+def database(path: Path, *statements: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection:
+        for statement in statements:
+            connection.execute(statement)
+        connection.commit()
+
+
+def chrome_history(root: Path, *extra: str) -> None:
+    database(
+        root / CHROME,
+        "CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title, visit_count, typed_count, last_visit_time, hidden)",
+        "CREATE TABLE visits(id INTEGER PRIMARY KEY, url, visit_time, from_visit, transition, visit_duration)",
+        *(f"INSERT INTO urls VALUES({n}, 'http://site{n}.kr/', 't', 1, 0, 13300000000000000, 0)" for n in range(1, 21)),
+        *(f"INSERT INTO visits VALUES({n}, {n}, 13300000000000000, 0, 0, 0)" for n in range(1, 21)),
+        *extra,
+    )
+
+
+def damage_leaf_pages(path: Path, table: str, *positions: int) -> None:
+    """Overwrite the header of the ``positions``-th leaf pages of ``table``, in key order."""
+    with closing(sqlite3.connect(path)) as connection:
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+        root = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+    data = bytearray(path.read_bytes())
+    start = (root - 1) * page_size
+    cells = int.from_bytes(data[start + 3 : start + 5], "big")
+    offsets = [int.from_bytes(data[start + 12 + 2 * n : start + 14 + 2 * n], "big") for n in range(cells)]
+    leaves = [int.from_bytes(data[start + offset : start + offset + 4], "big") for offset in offsets]
+    for position in positions:
+        page = (leaves[position] - 1) * page_size
+        data[page : page + 16] = b"\xff" * 16
+    path.write_bytes(data)
+
+
+class DamagedEvidenceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.addCleanup(clear_collect_cache)
+        self.base = Path(temporary.name)
+        self.root = self.base / "evidence"
+        self.root.mkdir()
+
+    def collect(self, kind: str, **options: object) -> tuple[Counter[str], dict, list[dict]]:
+        records = self.base / f"{kind}.jsonl"
+        payload = run_artifact_collection(self.root, kind=kind, records_path=records, **options)
+        rows = [json.loads(line) for line in records.read_text(encoding="utf-8").splitlines()]
+        return Counter(row["artifact_type"] for row in rows), payload["summary"], rows
+
+    def unread(self, rows: list[dict]) -> list[str]:
+        return [f"{row['path']} {row['details'].get('reason_ko')}" for row in rows if row["artifact_type"] == "collection-error"]
+
+
+class DamagedDatabaseTests(DamagedEvidenceTest):
+    def skype(self) -> Path:
+        path = self.root / SKYPE
+        database(
+            path,
+            "CREATE TABLE Accounts(id INTEGER PRIMARY KEY, skypename, fullname)",
+            "INSERT INTO Accounts VALUES(1, 'live:kim', 'Kim')",
+            "CREATE TABLE Messages(id INTEGER PRIMARY KEY, convo_id, chatname, author, timestamp INTEGER, body_xml TEXT)",
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) "
+            "INSERT INTO Messages SELECT i, 1, 'c', 'live:lee', 1700000000 + i, 'message ' || i || ' end' || hex(zeroblob(40)) FROM n",
+        )
+        return path
+
+    def test_one_damaged_page_keeps_the_messages_before_and_after_it(self) -> None:
+        path = self.skype()
+        whole, summary, _rows = self.collect("windows-messenger")
+        self.assertEqual((whole["chat-message"], summary["collection_status"]), (1000, "completed"))
+
+        damage_leaf_pages(path, "Messages", 5)
+        kept, summary, rows = self.collect("windows-messenger")
+
+        self.assertGreater(kept["chat-message"], 900)
+        self.assertLess(kept["chat-message"], 1000)
+        text = json.dumps(rows)
+        self.assertIn("message 1 end", text)
+        self.assertIn("message 1000 end", text)
+        self.assertEqual(summary["collection_status"], "unreadable-partial")
+        [notice] = self.unread(rows)
+        self.assertIn("main.db", notice)
+        self.assertIn(f"표 Messages: 손상된 부분을 건너뛰고 {kept['chat-message']:,}행을 읽음", notice)
+        self.assertIn("확인하지 못했습니다", notice)
+
+    def test_undecodable_text_changes_only_its_own_cell(self) -> None:
+        path = self.skype()
+        database(path, "UPDATE Messages SET body_xml = CAST(x'eab0ff' AS TEXT) WHERE id = 7")
+
+        kept, summary, _rows = self.collect("windows-messenger")
+
+        self.assertEqual((kept["chat-message"], summary["collection_status"]), (1000, "completed"))
+
+    def test_rows_between_two_damaged_pages_are_read(self) -> None:
+        path = self.skype()
+        damage_leaf_pages(path, "Messages", 4, 20)
+        target = self.base / "readable.sqlite"
+
+        notes = readable_copy(path, "mode=ro", target)
+
+        with closing(sqlite3.connect(target)) as connection:
+            ids = [row[0] for row in connection.execute("SELECT id FROM Messages ORDER BY id")]
+        self.assertEqual(len(notes), 1)
+        self.assertEqual((ids[0], ids[-1], len(ids)), (1, 1000, len(set(ids))))
+        gaps = [(low, high) for low, high in zip(ids, ids[1:]) if high != low + 1]
+        self.assertEqual(len(gaps), 2)
+
+    def test_a_damaged_history_cell_costs_no_other_visit(self) -> None:
+        chrome_history(self.root)
+        whole, _summary, _rows = self.collect("browser")
+        for label, url, count in (
+            ("undecodable text", "CAST(x'ff80' AS TEXT)", "1"),
+            ("text in a number", "'http://last.kr/'", "'abc'"),
+            ("infinity in a number", "'http://last.kr/'", "9e999"),
+        ):
+            with self.subTest(label):
+                database(
+                    self.root / CHROME,
+                    f"INSERT OR REPLACE INTO urls VALUES(99, {url}, 't', {count}, 0, 13300000000000000, 0)",
+                )
+                kept, summary, _rows = self.collect("browser")
+                self.assertEqual(kept["browser-history"], whole["browser-history"] + 1)
+                self.assertEqual(kept["browser-visit"], whole["browser-visit"])
+                self.assertEqual(summary["parser_error_count"], 0)
+
+    def test_a_number_nobody_could_read_is_not_a_zero(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)",
+            "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 'abc', 1, 13300000000000000, 5)",
+            "UPDATE urls SET visit_count = 'abc' WHERE id = 3",
+            "UPDATE urls SET visit_count = 0 WHERE id = 4",
+            "UPDATE visits SET visit_duration = 9e999 WHERE id = 5",
+        )
+
+        rows = run_artifact_collection(self.root, kind="browser", use_cache=False)["artifacts"]
+
+        def row(kind: str, number: int) -> dict:
+            [found] = [item["details"] for item in rows if item["artifact_type"] == kind and item["details"]["source_row_id"] == number]
+            return found
+
+        damaged = row("browser-history", 3)
+        self.assertIsNone(damaged["visit_count"])
+        self.assertEqual((damaged["typed_count"], damaged["unread_fields"]), (0, ["visit_count"]))
+        self.assertIn("확인 못 함", damaged["unread_note_ko"])
+        zero = row("browser-history", 4)
+        self.assertEqual(zero["visit_count"], 0)
+        self.assertNotIn("unread_fields", zero)
+        visit = row("browser-visit", 5)
+        self.assertEqual((visit["visit_duration_micros"], visit["visit_duration_seconds"]), (None, None))
+        self.assertEqual(visit["unread_fields"], ["visit_duration_micros"])
+        download = row("browser-download", 1)
+        self.assertEqual((download["total_bytes"], download["received_bytes"], download["unread_fields"]), (None, 5, ["total_bytes"]))
+        [profile] = [item["details"] for item in rows if item["artifact_type"] == "browser-history-downloads"]
+        [copied] = [item for item in profile["unified_timeline"] if item["url"] == "http://site3.kr/"]
+        self.assertEqual((copied["visit_count"], copied["unread_fields"]), (None, ["visit_count"]))
+
+    def test_an_unread_kakaotalk_message_type_is_not_called_undeleted(self) -> None:
+        result = SimpleNamespace(matched=None, path=self.base / "chatLogs_1.edb", decrypted_sha256="")
+        for kind, expected in (("abc", (None, "확인 못 함(메시지 종류 값 손상)")), (1, (1, "")), (None, (0, ""))):
+            with self.subTest(kind):
+                details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
+                self.assertEqual((details["message_type"], details["deleted_state"]), expected)
+
+    def test_a_damaged_history_page_keeps_the_other_visits(self) -> None:
+        chrome_history(
+            self.root,
+            "WITH RECURSIVE n(i) AS (SELECT 21 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) "
+            "INSERT INTO visits SELECT i, 1, 13300000000000000 + i, 0, 0, 0 FROM n",
+        )
+        damage_leaf_pages(self.root / CHROME, "visits", 3)
+
+        kept, _summary, rows = self.collect("browser")
+
+        self.assertGreater(kept["browser-visit"], 1700)
+        self.assertEqual(len(self.unread(rows)), 1)
+
+
+class ComputedColumnTests(DamagedEvidenceTest):
+    def test_a_small_database_cannot_compute_large_rows(self) -> None:
+        database(
+            self.root / CHROME,
+            "CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title TEXT AS (hex(zeroblob(200000))), visit_count, typed_count, "
+            "last_visit_time, hidden)",
+            *(f"INSERT INTO urls(id, url, visit_count) VALUES({n}, 'http://site{n}.kr/', 1)" for n in range(1, 21)),
+        )
+
+        kept, _summary, rows = self.collect("browser")
+
+        self.assertEqual(kept["browser-history"], 20)
+        self.assertLess((self.base / "browser.jsonl").stat().st_size, 2_000_000)
+        [notice] = self.unread(rows)
+        self.assertIn("urls.title", notice)
+
+    def test_a_damaged_database_does_not_compute_them_either(self) -> None:
+        database(
+            self.root / CHROME,
+            "CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title TEXT AS (hex(zeroblob(200000))), visit_count, typed_count, "
+            "last_visit_time, hidden)",
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) "
+            "INSERT INTO urls(id, url, visit_count) SELECT i, 'http://site' || i || '.kr/', 1 FROM n",
+        )
+        damage_leaf_pages(self.root / CHROME, "urls", 2)
+
+        kept, _summary, rows = self.collect("browser")
+
+        self.assertGreater(kept["browser-history"], 700)
+        self.assertLess((self.base / "browser.jsonl").stat().st_size, 20_000_000)
+        self.assertEqual(len(self.unread(rows)), 2)
+
+    def test_a_stored_value_close_to_the_file_size_is_read(self) -> None:
+        path = self.base / "large.sqlite"
+        database(path, "CREATE TABLE t(v)", "INSERT INTO t VALUES(hex(zeroblob(3000000)))")
+        with open_sqlite_snapshot(path) as connection:
+            self.assertEqual(connection.execute("SELECT length(v), length(hex(v)) FROM t").fetchone()[:], (6_000_000, 12_000_000))
+            if sys.version_info >= (3, 11):
+                with self.assertRaises(sqlite3.Error):
+                    connection.execute("SELECT zeroblob(500000000)").fetchone()
+
+
+class DamagedFileTests(DamagedEvidenceTest):
+    def assert_rows_survive(self, kind: str, bad: str, content: str | bytes, *, named: bool = True) -> None:
+        whole, _summary, _rows = self.collect(kind)
+        self.assertTrue(whole)
+        write(self.root / bad, content)
+        clear_collect_cache()
+        kept, summary, rows = self.collect(kind)
+        self.assertEqual(whole - kept, Counter())
+        self.assertNotEqual(summary["collection_status"], "failed-isolated")
+        if named:
+            self.assertTrue(any(Path(bad).name in notice or "Docker" in notice for notice in self.unread(rows)), rows)
+
+    def test_filesystem_export(self) -> None:
+        write(self.root / "mft.csv", "EntryNumber,SequenceNumber,FileName,ParentPath,InUse\n5,1,a.txt,.,True\n")
+        self.assert_rows_survive("windows-filesystem", "mft_export.json", DEEP_JSON)
+
+    def test_web_log_line(self) -> None:
+        write(self.root / "Windows/System32/drivers/etc/hosts", "127.0.0.1 x\n")
+        self.assert_rows_survive(
+            "windows-system", "inetpub/logs/LogFiles/W3SVC1/access.log", DEEP_OBJECT + "\n", named=False
+        )
+
+    def test_media_sidecar(self) -> None:
+        write(self.root / "voice.mp4", b"\0\0\0\x18ftypisom\0\0\0\0isomisom" + bytes(50))
+        self.assert_rows_survive("media-image", "voice.mp4.ffprobe.json", DEEP_JSON, named=False)
+
+    def test_kakaotalk_preferences(self) -> None:
+        library = "Users/kim/Library/Containers/com.kakao.KakaoTalkMac/Data/Library"
+        write(self.root / library / "Application Support/com.kakao.KakaoTalkMac" / ("a" * 78), bytes(range(256)) * 16)
+        self.assert_rows_survive(
+            "kakaotalk-macos",
+            "Users/kim/Library/Preferences/com.kakao.KakaoTalkMac.plist",
+            '<?xml version="1.0"?><plist version="1.0"><dict><key>a</key>',
+            named=False,
+        )
+        _kept, _summary, rows = self.collect("kakaotalk-macos")
+        self.assertIn("unreadable_plist_paths", json.dumps(rows))
+
+    def test_ai_export(self) -> None:
+        write(
+            self.root / "chatgpt/conversations.json",
+            json.dumps([{"title": "t", "messages": [{"role": "user", "content": "question about files"}]}]),
+        )
+        self.assert_rows_survive("cloud-export", "chatgpt/z-conversations.json", DEEP_JSON)
+
+    def test_event_message_catalog(self) -> None:
+        write(
+            self.root / "logs/security-events.jsonl",
+            json.dumps({"EventID": 4624, "Channel": "Security", "TimeCreated": "2026-01-01T00:00:00Z", "Computer": "PC"}),
+        )
+        self.assert_rows_survive("eventlog", "message-catalog.json", DEEP_JSON, named=False)
+
+    def test_volatility_output(self) -> None:
+        write(self.root / "windows.pslist.json", json.dumps([{"PID": 4, "ImageFileName": "System"}]))
+        self.assert_rows_survive("memory-volatility", "windows.netscan.json", DEEP_JSON)
+
+    def test_docker_container_config(self) -> None:
+        containers = "var/lib/docker/containers"
+        write(self.root / containers / "bbb/config.v2.json", json.dumps({"ID": "bbb", "Config": {"Image": "nginx"}}))
+        self.assert_rows_survive("linux-system", f"{containers}/aaa/config.v2.json", DEEP_JSON)
+
+
+class StoppingCollector:
+    collector_kind = "stopping"
+    name = "stopping"
+    description = "yields rows, then meets a file it cannot parse"
+    target_platform = "any"
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path):
+        from rapidtriage.core.models import ArtifactRecord
+
+        for number in range(3):
+            yield ArtifactRecord(provider=self.name, artifact_type="row", path=str(root / str(number)), supported=True, details={})
+        raise RecursionError("nested too deeply")
+
+
+class StoppedCollectorTests(DamagedEvidenceTest):
+    def test_rows_before_a_parse_failure_are_kept_on_every_path(self) -> None:
+        for mode in ("inline", "cached", "stream", "pump"):
+            with self.subTest(mode), patch(
+                "rapidtriage.core.artifacts.collection.get_artifact_collector", return_value=StoppingCollector()
+            ):
+                payload = run_artifact_collection(
+                    self.root,
+                    kind="stopping",
+                    use_cache=mode == "cached",
+                    records_path=self.base / f"{mode}.jsonl" if mode in {"stream", "pump"} else None,
+                    check_cancel=(lambda: False) if mode == "pump" else None,
+                )
+                self.assertEqual(payload["summary"]["artifact_count"], 3)
+                self.assertEqual(payload["summary"]["artifact_type_counts"], {"row": 3})
+                self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
+                self.assertEqual(payload["parser_errors"][0]["error_type"], "RecursionError")
+
+
+if __name__ == "__main__":
+    unittest.main()

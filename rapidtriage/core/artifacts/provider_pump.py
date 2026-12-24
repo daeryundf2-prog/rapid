@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from ...artifacts import collect_rows
 from ..collection_scope import evidence_scratch, provider_decoders
 from ..collection_scope import scopes as collection_scopes
 from ..provider_progress import ProviderMessageSink, provider_progress_sink
@@ -66,7 +67,7 @@ class _ProviderPump:
     def _produce_rows(self) -> None:
         generator = None
         try:
-            generator = iter(self._collector.collect(self._root))  # type: ignore[attr-defined]
+            generator = collect_rows(self._collector, self._root)
             for item in generator:
                 if self._stop.is_set():
                     break  # cancelled while the provider was inside its call: drop the row

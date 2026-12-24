@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from .._shared import (
+    JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
     normalize_key,
     normalize_timestamp,
@@ -301,7 +302,7 @@ def split_participants(value: object) -> list[str]:
     if text.startswith("[") or text.startswith("{"):
         try:
             parsed = json.loads(text)
-        except json.JSONDecodeError:
+        except JSON_READ_ERRORS:
             parsed = None
         if isinstance(parsed, list):
             return [optional_text(item) for item in parsed if optional_text(item)]

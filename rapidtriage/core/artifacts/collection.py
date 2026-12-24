@@ -11,6 +11,7 @@ from ...artifacts import (
     PARTIAL_ROWS_ATTR,
     artifact_collectors,
     collect_cached,
+    collect_rows,
     get_artifact_collector,
 )
 from .. import collection_index
@@ -135,7 +136,7 @@ def run_artifact_collection(
     try:
         root = guarded_evidence_root(input_root.root_path)
         with collection_index.scratch_outside(input_root.root_path):
-            items = collect_cached(collector, root) if use_cache else collector.collect(root)
+            items = collect_cached(collector, root) if use_cache else collect_rows(collector, root)
             for item in items:
                 append_item(item)
             del items
@@ -144,10 +145,7 @@ def run_artifact_collection(
             kept = getattr(exc, PARTIAL_ROWS_ATTR, None)
             for item in kept or ():
                 append_item(item)
-        collection_status = UNREADABLE_PARTIAL_STATUS if isinstance(exc, OSError) and artifacts else "failed-isolated"
-        if collection_status == "failed-isolated":
-            artifacts = []
-            media_refs.clear()
+        collection_status = UNREADABLE_PARTIAL_STATUS if artifacts else "failed-isolated"
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )

@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
 from ..core.models import ArtifactRecord
@@ -35,6 +36,12 @@ SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 _SNAPSHOT_CHUNK = 1024 * 1024
+# WHY: the JSON format limits neither nesting nor number length; Python answers the first with RecursionError and a
+# number over 4,300 digits with a plain ValueError, and one such file must not end the read of the other evidence.
+JSON_READ_ERRORS = (ValueError, RecursionError)
+# WHY: plistlib raises all of these for a damaged property list (ExpatError for cut XML, AttributeError for a bad
+# <date>, LookupError for an unknown encoding), and one damaged evidence file must not end the collection.
+PLIST_READ_ERRORS = (OSError, ValueError, LookupError, AttributeError, RecursionError, ExpatError)
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
 CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"
@@ -373,6 +380,31 @@ def plist_date_text(value: dt.datetime) -> str:
     """A property-list date as ISO text."""
     # WHY: a property list stores UTC, but plistlib returns a naive date that evidence readers would take for local time.
     return value.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
+def read_numbers(**cells: object) -> tuple[dict[str, int | None], dict[str, object]]:
+    """``(values, note)`` of number cells: an absent value is 0, one that holds no number is None and named in ``note``.
+
+    SQLite keeps text, bytes or infinity in any column. ``note`` is empty or goes into the row as it is."""
+    values: dict[str, int | None] = {}
+    for name, cell in cells.items():
+        try:
+            values[name] = int(cell or 0)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            values[name] = None
+    return values, unread_note(name for name, value in values.items() if value is None)
+
+
+def unread_note(names: Iterable[str]) -> dict[str, object]:
+    """Row fields that say which values the evidence holds but nobody could read."""
+    unread = list(names)
+    return {"unread_fields": unread, "unread_note_ko": f"확인 못 함(원본 값 손상): {', '.join(unread)}"} if unread else {}
+
+
+def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, int | None], dict[str, object]]:
+    """Numbers and note of a row made with :func:`read_numbers`, for a row derived from it."""
+    unread = [name for name in names if name in (row.get("unread_fields") or ())]  # type: ignore[operator]
+    return {name: None if name in unread else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
 
 
 def normalize_key(value: object) -> str:

@@ -932,6 +932,36 @@
   (`2026/1`, `2026-1`) are not joined.
 - A run that could not be recorded in its case is cancelled, and the answer names it.
 - The input inventory of an audit receipt leaves out files that a link reaches outside the evidence, and counts such links.
+- One damaged value, page or file no longer hides the readable evidence around it.
+  - A SQLite database with damaged pages lost every row of the table, for Skype and other messengers without
+    any notice. The rows before, between and after the damage are read now, and a `collection-error` row names
+    the table, the number of rows read, and that the rest could not be checked.
+  - A web address that is not valid UTF-8, or text in a number column, emptied the whole Chrome, Firefox or
+    Safari history. Only that value is affected now (undecodable bytes show as `�`).
+  - A number that cannot be read (visit count, size, duration, state, KakaoTalk message type) is empty with
+    `unread_fields` and 확인 못 함, no longer 0.
+  - A JSON file nested too deeply or a cut property list emptied all rows of its kind (file system, system,
+    media, KakaoTalk for Mac, cloud, event logs, memory). It is named as unread now. A collector that still
+    stops early keeps the rows it found: `collection_status` is `unreadable-partial`, no longer `failed-isolated`.
+  - A web log line with a very long address took minutes.
+- A database of a few kilobytes can no longer fill memory and disk: columns that SQLite computes from an
+  expression are left empty and named in a `collection-error` row, and one value is limited to four times the
+  size of its file. Stored values are read as before.
+- A second ISO, DMG or WIM image processed into the same output folder showed files of the first one as its
+  own. The folder holds only the files of the current image now. Tool messages with file names in another
+  encoding no longer end the extraction, and a stopped tool keeps what it had printed.
+- Carving says what it did not search. A file longer than the scan cap (256 MB), or one in which the candidate
+  cap was reached, is listed in `partly_searched` with the searched range; `search_coverage` is `partial`, and
+  the run report names the files. The carving of the console reports the same. `status` keeps its meaning (read or write failures).
+- Carving no longer follows links that lead out of the evidence folder. They are listed in `skipped_links`.
+- An ordinary ZIP counts as one carving candidate, not one per file inside, and no longer uses up the candidate
+  cap. Documents stored inside a ZIP are still found. Archives with thousands of files are searched in seconds.
+- HTML, PDF, INI, `.reg`, McAfee and `apt` files with long repetitive content are read in one pass. Files of
+  some 100 KB took from ten seconds to hours. The extracted text is the same.
+- The viewer could open the bytes of another ZIP member when the raw name of one equalled the unreadable form of
+  the other. It opens the member that was listed.
+- An Android backup that states a huge name or attribute header is refused at 16 MB, with the members before it
+  kept. One megabyte of backup could take gigabytes of memory.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

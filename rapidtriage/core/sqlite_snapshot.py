@@ -6,6 +6,7 @@ import json
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import warnings
 from collections.abc import Iterator, Mapping
@@ -16,6 +17,7 @@ from pathlib import Path
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+from .sqlite_salvage import current_damage_sink, has_damaged_pages, readable_copy
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -154,6 +156,94 @@ def _scratch(path: Path) -> Path | None:
     return scratch
 
 
+def _decode_text(raw: bytes) -> str:
+    return raw.decode("utf-8", "replace")
+
+
+_MIN_VALUE_BYTES = 1_000_000
+_MAX_VALUE_BYTES = 1_000_000_000
+
+
+def _open_copy(working: Path, options: str, *, recursive_views: bool) -> sqlite3.Connection:
+    connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+    try:
+        if sys.version_info >= (3, 11):
+            # WHY: a value stored in the evidence is never larger than its file; an expression in the schema can make one
+            # of a gigabyte from a few bytes. Four times leaves room for hex() and joined text.
+            stored = sum(path.stat().st_size for path in (working, working.with_name(working.name + "-wal")) if path.exists())
+            connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, min(max(4 * stored, _MIN_VALUE_BYTES), _MAX_VALUE_BYTES))
+        connection.row_factory = sqlite3.Row
+        # WHY: SQLite stores text without checking its encoding; one undecodable value ended the read of every other row.
+        connection.text_factory = _decode_text
+        connection.execute("PRAGMA query_only=ON")
+        if not recursive_views:
+            # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
+            connection.set_authorizer(_refuse_recursion)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def _without_damage(
+    connection: sqlite3.Connection, source: Path, working: Path, options: str, provenance: dict[str, object]
+) -> sqlite3.Connection:
+    """``connection``, or one to a copy of the readable rows when the database has damaged pages.
+
+    Only for a collection that reports the damage: without a damage sink nothing would say that rows are missing."""
+    sink = current_damage_sink()
+    if sink is None or not has_damaged_pages(connection):
+        return connection
+    readable = working.with_name("readable.sqlite")
+    try:
+        notes = readable_copy(working, options, readable)
+    except (sqlite3.DatabaseError, OSError):
+        return connection
+    connection.close()
+    provenance["damaged_pages"] = notes or ["색인만 손상됨"]
+    if notes:
+        sink(
+            source,
+            f"SQLite DB가 일부 손상됐습니다. {' '.join(notes)} 건너뛴 부분에 있던 기록은 확인하지 못했습니다. "
+            "원본을 다시 확보할 수 있는지 확인하세요.",
+        )
+    return _open_copy(readable, "mode=ro&immutable=1", recursive_views=False)
+
+
+def _leave_out_computed_columns(connection: sqlite3.Connection, source: Path) -> None:
+    """Let a collection read the virtual generated columns of ``source`` as NULL, and report them."""
+    sink = current_damage_sink()
+    if sink is None:
+        return
+    try:
+        # WHY: SQLite schema format: hidden 2 is a virtual generated column. Its value is not stored in the evidence but
+        # computed per row, so an 8 KB file could fill the memory and the disk of the analysis PC.
+        computed = {
+            (table, column)
+            for table, column in connection.execute(
+                "SELECT m.name, c.name FROM sqlite_master AS m, pragma_table_xinfo(m.name) AS c "
+                "WHERE m.type = 'table' AND c.hidden = 2"
+            )
+        }
+    except sqlite3.DatabaseError:
+        return
+    if not computed:
+        return
+
+    def authorize(action: int, *details: str | None) -> int:
+        if action == sqlite3.SQLITE_READ and (details[0], details[1]) in computed:
+            return sqlite3.SQLITE_IGNORE
+        return _refuse_recursion(action)
+
+    connection.set_authorizer(authorize)
+    names = ", ".join(sorted(f"{table}.{column}" for table, column in computed)[:10])
+    sink(
+        source,
+        f"SQLite DB의 계산 열 {len(computed):,}개({names})는 읽지 않아 빈 값으로 두었습니다. "
+        "파일에 저장된 값이 아니라 읽을 때 식으로 만드는 값입니다. 식은 원본 DB의 표 정의에서 확인하세요.",
+    )
+
+
 def _refuse_recursion(action: int, *_details: str | None) -> int:
     return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_RECURSIVE else sqlite3.SQLITE_OK
 
@@ -227,13 +317,10 @@ def open_sqlite_snapshot(
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.
             options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
-            connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+            connection = _open_copy(working, options, recursive_views=recursive_views)
             try:
-                connection.row_factory = sqlite3.Row
-                connection.execute("PRAGMA query_only=ON")
-                if not recursive_views:
-                    # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
-                    connection.set_authorizer(_refuse_recursion)
+                _leave_out_computed_columns(connection, path)
+                connection = _without_damage(connection, path, working, options, provenance)
                 yield connection
             finally:
                 connection.close()

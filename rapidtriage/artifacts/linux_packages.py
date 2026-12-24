@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator, Sequence
 
 APT_ACTIONS = ("Install", "Reinstall", "Upgrade", "Downgrade", "Remove", "Purge")
-APT_PACKAGE = re.compile(r"(?P<name>[^\s:,()]+)(?::(?P<architecture>[^\s,()]+))? \((?P<versions>[^()]*)\)")
+APT_PACKAGE = re.compile(r"(?<![^\s,()])(?P<package>[^\s,()]+) \((?P<versions>[^()]*)\)")
 RPM_LINE = re.compile(
     r"(?:(?P<iso>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<offset>Z|[+-]\d\d:?\d\d) +\S+|(?P<bsd>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d))"
     r" +(?P<action>[A-Z][a-z]+): (?P<package>\S+)$"
@@ -33,6 +33,14 @@ RPM_ACTIONS = {
 RPM_ARCHITECTURES = frozenset({"x86_64", "i386", "i486", "i586", "i686", "noarch", "aarch64", "armv7hl", "ppc64le", "s390x", "src"})
 
 
+def apt_packages(text: str) -> Iterator[tuple[str, str, str]]:
+    """``(name, architecture, versions)`` of each ``name:architecture (versions)``."""
+    for match in APT_PACKAGE.finditer(text):
+        name, separator, architecture = match["package"].lstrip(":").partition(":")
+        if name and bool(separator) == bool(architecture):
+            yield name, architecture, match["versions"]
+
+
 def apt_transactions(lines: Sequence[str]) -> Iterator[tuple[int, dict[str, object]]]:
     """``(line index of the action, row)``: one row per package of each transaction."""
     block: dict[str, tuple[int, str]] = {}
@@ -53,19 +61,19 @@ def apt_transactions(lines: Sequence[str]) -> Iterator[tuple[int, dict[str, obje
         }
         for action in APT_ACTIONS:
             position, packages = block.get(action, (0, ""))
-            for match in APT_PACKAGE.finditer(packages):
-                versions = [part.strip() for part in match["versions"].split(",")]
+            for name, architecture, version_list in apt_packages(packages):
+                versions = [part.strip() for part in version_list.split(",")]
                 automatic = "automatic" in versions
                 versions = [part for part in versions if part != "automatic"]
                 yield position, {
                     **shared,
                     "action": action.lower(),
-                    "package": match["name"],
-                    "architecture": match["architecture"] or "",
+                    "package": name,
+                    "architecture": architecture,
                     "version": versions[-1] if versions else "",
                     "previous_version": versions[0] if len(versions) > 1 else "",
                     "installed_automatically": automatic,
-                    "raw_preview": f"{action}: {match[0]}",
+                    "raw_preview": f"{action}: {name}{':' if architecture else ''}{architecture} ({version_list})",
                 }
         block = {}
 
