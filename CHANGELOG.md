@@ -898,7 +898,8 @@
   name an evidence path.
 
 - Security: a direction control in a file name (U+202E) reversed what a report shows after it, up to the SHA-256 on the
-  same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is.
+  same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is. The carving lists, the computer
+  name and time zone read from the registry, and the image extraction notes of the run report follow the same rule.
 - A line of an analyst note that starts with a no-break or ideographic space, or follows a bare CR, no longer becomes a
   heading or list entry of the report. A name with U+FFFE or U+FFFF no longer makes the DOCX report unreadable.
 
@@ -914,7 +915,7 @@
   DB before: the case search and the review board of the second run showed rows and verdicts of the first, and the
   first run listed the files of the second. A folder another run is writing into is refused too. A case DB that
   is already mixed is still readable; its search names the evidence sources. With case grants, a run whose folder
-  another evidence source wrote into is not opened.
+  another evidence source wrote into is not opened; a run that was cancelled or refused before it wrote does not count.
 - Report, reviewer bundle and submission manifest stop with the reason when the case DB cannot be read. They were
   written without the marked items before.
 - A run is imported into its case DB as a whole or not at all. An import that stopped was taken for a finished one:
@@ -973,12 +974,19 @@
   output folder are read there.
 - An output that is missing, cut off or outside the run folder is listed under 처리 문제 (`output-unreadable`) and
   greyed out in the tree with the reason. It was shown as 0 rows without a problem, and a cut-off one broke the tree.
+- 설치 프로그램 and 사용자 행위 leave the count open when an output they join cannot be read in full. Their answers name
+  it (`unreadable_outputs`), and the registry explorer no longer says that such a run has no registry keys.
+- Lists over several artifact kinds, and 같은 원본 파일 in the viewer, no longer show an exact count when rows of a
+  result file could not be read. One kind without its rows file no longer stops the list of the others.
+- The console's search sends every option to the source scan, stays with the index or the scan it started on, and names
+  a damaged index. Operators and field conditions (`review:`, `near:`, `AND`) are refused with a reason where only the
+  scan is available. An index of an earlier version shows the request to rebuild it.
 - Tables of a SQLite file whose name starts with `sqlite` but not `sqlite_` (`sqlitebackup`) are listed and searched.
-- Security: an install now needs Starlette 1.11.2 or newer. With a version before 1.0.1 a crafted `Host` header
-  skipped the token check (CVE-2026-48710). The check itself no longer depends on that header. The Windows
-  bundle already had 1.11.2.
+- Security: an install now needs Starlette 1.11.2 or newer (1.7.0, the last one, on Python 3.10). With a version
+  before 1.0.1 a crafted `Host` header skipped the token check (CVE-2026-48710). The check itself no longer depends
+  on that header. The Windows bundle already had 1.11.2.
 - Security: with per-user tokens, every file taken from the server is recorded in `evidence-downloads.jsonl` beside
-  the run list (time, person, run, file). Wrong tokens are counted in the program log. A shared token shorter than
+  the run list (time, person, run, file, and which attachment of a mail). Wrong tokens are counted in the program log. A shared token shorter than
   24 characters gets a warning at start.
 - Security: the run list, its logs and the workspace case database can be read by the server's account only (macOS,
   Linux). Files of an earlier version are narrowed when they are opened.
