@@ -1071,18 +1071,6 @@
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"
     },
-    "FilterBar.button.초기화": {
-      "label": "초기화",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "초기화"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "features/filters/FilterBar.tsx#FilterBar"
-    },
     "FilterBar.dialog.조건": {
       "label": "조건",
       "kind": "dialog",

@@ -359,8 +359,6 @@ export interface GridFooterProps {
   canLoadMore: boolean;
   onLoadMore: () => void;
   loading: boolean;
-  /** Sentence shown while the first page loads (the grid itself shows skeleton rows). */
-  loadingText?: string;
   /** Scope line for category nodes ("범주: 운영 체제 (5 유형)"). */
   scope?: string;
 }
@@ -376,20 +374,29 @@ export const unreadableRowsNotice = (rows: number) =>
 export const timeUndecidedNotice = (rows: number, atLeast = false) =>
   `시간대가 기록되지 않아 시간 범위 안인지 정할 수 없는 ${formatCount(rows)}행${atLeast ? " 이상" : ""}을 목록과 건수에서 뺐습니다.`;
 
+/** Limits and partial counts. An exact total is the toolbar's; with nothing else to say there is no strip. */
 export function GridFooter(props: GridFooterProps) {
+  if (
+    props.total !== null &&
+    !props.scope &&
+    !props.filtering &&
+    !props.sorting &&
+    !props.truncated &&
+    !props.timeUndecidedRows &&
+    !props.canLoadMore
+  )
+    return null;
   return (
     <div className="grid-footer">
       {props.scope ? <span className="grid-scope">{props.scope}</span> : null}
-      <span data-testid="grid-footer-total">
-        {props.total !== null
-          ? `총 ${formatCount(props.total)}건`
-          : props.loading
-            ? "총 세는 중…"
-            : `불러온 ${formatCount(props.loadedCount)}건`}
-      </span>
+      {props.total === null ? (
+        <span data-testid="grid-footer-total">
+          {props.loading ? "총 세는 중…" : `불러온 ${formatCount(props.loadedCount)}건`}
+        </span>
+      ) : null}
       {props.loading ? (
         <span className="grid-note" data-testid="grid-footer-loading">
-          {props.loadingText ?? "불러오는 중…"}
+          불러오는 중…
         </span>
       ) : null}
       {props.filtering ? (

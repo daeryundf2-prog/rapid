@@ -14,6 +14,7 @@ import { useGridLocalStore } from "./adapter";
 import { COLUMN_FILTER_DEBOUNCE_MS } from "./ColumnFilterRow";
 import { NTFS_EMPTY_HINT } from "./columns/files";
 import { DataGrid } from "./DataGrid";
+import { gridStatusLines } from "./gridStatus";
 import {
   fileCandidates,
   installFetch,
@@ -23,6 +24,7 @@ import {
   resetGridStore,
   sortedArtifactsHandler,
 } from "./testSupport";
+import type { CollectionQueryResult } from "./useCollectionQuery";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -220,7 +222,7 @@ describe("column header filters (plan analysis-workbench-p1 U-P1-4)", () => {
     expect((within(row).getByRole("textbox", { name: "수정 필터 (끝)" }) as HTMLInputElement).value).toBe("");
   });
 
-  it("artifacts: 경로 → path_contains and 유형 → artifact_type on the request; server count in the status line", async () => {
+  it("artifacts: 경로 → path_contains and 유형 → artifact_type on the request; the server count once, on the toolbar", async () => {
     setRoute(`#/case/${RUN}/explore/artifacts/windows-prefetch?cf=path:APP1,type:prefetch-file`);
     gridOn({ id: "artifacts", kind: "windows-prefetch" });
     const calls = installFetch({ "/artifacts": sortedArtifactsHandler({ total: 5 }) });
@@ -230,8 +232,22 @@ describe("column header filters (plan analysis-workbench-p1 U-P1-4)", () => {
     const params = new URL(request.url, "http://x").searchParams;
     expect(params.get("path_contains")).toBe("APP1");
     expect(params.getAll("artifact_type")).toEqual(["prefetch-file"]);
-    // Server-side column filters: the server count, never "불러온 m행 기준".
-    expect(screen.getByTestId("grid-colfilter-status").textContent).toBe("열 필터: 5건 (서버 필터)");
+    // Server-side column filters: the server count, never "불러온 m행 기준", and not a second time below.
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("5건"));
+    expect(screen.queryByTestId("grid-colfilter-status")).toBeNull();
+  });
+
+  it("the column filter line stays while its count is open or differs from the toolbar's", () => {
+    const lines = (serverMatched: number | null, shown: number | null) =>
+      gridStatusLines(
+        { serverColumnFilters: true, serverMatched, loadedCount: 250 } as CollectionQueryResult,
+        null,
+        shown,
+      ).map((line) => line.text);
+    expect(lines(5, 5)).toEqual([]);
+    expect(lines(5, 3)).toEqual(["열 필터: 5건 (서버 필터)"]);
+    expect(lines(5, null)).toEqual(["열 필터: 5건 (서버 필터)"]);
+    expect(lines(null, null)).toEqual(["열 필터: 250건 이상 (서버 필터, 계속 불러오는 중)"]);
   });
 
   it("the web log node's types= go to the server as repeated artifact_type and show as a 유형 chip", async () => {

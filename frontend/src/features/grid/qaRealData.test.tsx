@@ -115,11 +115,11 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
     expect((await fetchIndicatorsPage(RUN, 0, 250)).total).toBe(900);
   });
 
-  it("the files grid footer says 총 4,770건 and the next page loads on scroll", async () => {
+  it("the files toolbar says 4,770건 and the next page loads on scroll", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
     const calls = installFetch({ "/files": paginatedFiles(4770) });
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 4,770건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("4,770건"));
     const grid = screen.getByRole("grid");
     expect(grid.getAttribute("aria-rowcount")).toBe(String(4770 + 1));
     // Scroll to the end of page 1: page 2 (offset=250) is requested.
@@ -148,13 +148,14 @@ describe("loading state while a server filter scans (16)", () => {
       8,
     );
     expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 세는 중…");
-    expect(screen.getByTestId("grid-footer-loading").textContent).toContain("불러오는 중");
+    expect(screen.getByTestId("grid-footer-loading").textContent).toBe("불러오는 중…");
     // Once the load is no longer instant: what is loading and for how long, over the skeleton.
     expect((await screen.findByTestId("grid-wait")).querySelector(".wait-panel-elapsed")).toBeTruthy();
     release();
     await waitFor(() => expect(screen.queryByTestId("grid-loading")).toBeNull());
     expect(screen.queryByTestId("grid-wait")).toBeNull();
-    expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 3건");
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("3건");
+    expect(document.querySelector(".grid-footer")).toBeNull();
   });
 });
 

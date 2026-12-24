@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect } from "react";
-import { DisabledReason } from "../a11y";
 import { effectiveView, VIEW_DEFS, viewAvailability } from "../features/views/availability";
 import { registerViewCommands, switchView } from "../features/views/commands";
 import { ToolbarLeadContext } from "../features/views/toolbarSlot";
@@ -42,9 +41,10 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
   const scope = { id: route.collection, kind: route.kind };
   const availability = viewAvailability(scope);
   const active = effectiveView(route.view, scope);
-  // A node that can only show the column view (리뷰보드, 산출물) gets no switch at all (S2).
-  const onlyColumns = VIEW_DEFS.every((def) => def.id === "columns" || Boolean(availability[def.id]));
-  const showBar = Boolean(route.runId && route.collection && route.collection !== "intake") && !onlyColumns;
+  // Only the views this list can show; a list with the column view alone (리뷰보드, 산출물) gets no switch (S2).
+  const views = VIEW_DEFS.filter((def) => !availability[def.id]);
+  const showBar =
+    Boolean(route.runId && route.collection && route.collection !== "intake") && views.length > 1;
 
   useEffect(() => registerViewCommands(), []);
 
@@ -56,23 +56,22 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
   const activeLabel = VIEW_DEFS.find((def) => def.id === active)?.label ?? "";
   const bar = showBar ? (
     <div className="view-switch segmented" role="toolbar" aria-label="보기 전환">
-      {VIEW_DEFS.map((def) => (
-        <DisabledReason key={def.id} reason={availability[def.id]}>
-          <button
-            type="button"
-            className="view-switch-button"
-            aria-label={def.label}
-            aria-pressed={active === def.id}
-            aria-keyshortcuts={def.shortcut}
-            title={`${def.label} (${keyLabel(def.shortcut)})`}
-            onPointerEnter={availability[def.id] ? undefined : preloadView[def.id]}
-            onFocus={availability[def.id] ? undefined : preloadView[def.id]}
-            onClick={() => switchView(def.id)}
-          >
-            <Icon name={VIEW_ICONS[def.id]} />
-            {active === def.id ? <span className="view-switch-active">{activeLabel}</span> : null}
-          </button>
-        </DisabledReason>
+      {views.map((def) => (
+        <button
+          key={def.id}
+          type="button"
+          className="view-switch-button"
+          aria-label={def.label}
+          aria-pressed={active === def.id}
+          aria-keyshortcuts={def.shortcut}
+          title={`${def.label} (${keyLabel(def.shortcut)})`}
+          onPointerEnter={preloadView[def.id]}
+          onFocus={preloadView[def.id]}
+          onClick={() => switchView(def.id)}
+        >
+          <Icon name={VIEW_ICONS[def.id]} />
+          {active === def.id ? <span className="view-switch-active">{activeLabel}</span> : null}
+        </button>
       ))}
     </div>
   ) : null;

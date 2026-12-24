@@ -349,37 +349,8 @@ export function FilterBar(props: FilterBarProps) {
             {display ? <DisplaySection display={display} /> : null}
             {statusText ? <p className="filter-status">{statusText}</p> : null}
             {/* Sticky footer (review #10): conditions apply as they change (URL stays the
-                source of truth); 적용 (N) closes with the count, 초기화 clears them. */}
+                source of truth); 닫기 (적용 N) closes with the count, 조건 지우기 on the bar clears them. */}
             <div className="popover-actions filter-popover-footer">
-              {variant === "explore" ? (
-                <button
-                  type="button"
-                  className="button ghost"
-                  onClick={() => {
-                    setFilters({
-                      ...filters,
-                      from: undefined,
-                      to: undefined,
-                      statuses: [],
-                      types: own.types.length ? [] : filters.types,
-                      tags: [],
-                      ext: [],
-                      path: "",
-                      flags: [],
-                      flagGrade: undefined,
-                      weekdays: undefined,
-                      hours: undefined,
-                      offhours: undefined,
-                      partial: undefined,
-                      content: undefined,
-                      geo: undefined,
-                    });
-                    emit(filterApplied("clear", filterReportScope(report), 0));
-                  }}
-                >
-                  초기화
-                </button>
-              ) : null}
               <button
                 type="button"
                 className="button primary"

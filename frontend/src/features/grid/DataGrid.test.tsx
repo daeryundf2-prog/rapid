@@ -891,7 +891,7 @@ describe("DataGrid scale", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
     expect(calls.length).toBeLessThanOrEqual(2);
     expect(calls.every((c) => /offset=(0|250)&limit=250/.test(c.url))).toBe(true);
-    await waitFor(() => expect(screen.getByText(/총 281,595건/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("281,595건")).toBeTruthy());
   });
 });
 

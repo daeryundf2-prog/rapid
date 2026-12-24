@@ -49,7 +49,7 @@ describe("DataGrid next-page error recovery", () => {
 
     renderWithClient(<DataGrid />);
 
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 500건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("500건"));
     expect(screen.getAllByText("file-0.txt").length).toBeGreaterThan(0);
 
     const grid = screen.getByRole("grid");

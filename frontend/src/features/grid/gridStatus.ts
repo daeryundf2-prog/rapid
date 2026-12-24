@@ -30,6 +30,8 @@ export function hiddenColumnNotes(
 export function gridStatusLines(
   cq: CollectionQueryResult,
   ntfsJoin: ReturnType<typeof ntfsJoinOf>,
+  /** The exact count the toolbar shows (null = not settled): a line with the same number says nothing new. */
+  shownCount: number | null,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];
   if (cq.clientColumnFilters) {
@@ -37,7 +39,11 @@ export function gridStatusLines(
       id: "colfilter",
       text: `열 필터: ${formatCount(cq.total ?? 0)}건 / 불러온 ${formatCount(cq.loadedCount)}행 기준`,
     });
-  } else if (cq.serverColumnFilters && cq.serverMatched !== undefined) {
+  } else if (
+    cq.serverColumnFilters &&
+    cq.serverMatched !== undefined &&
+    (cq.serverMatched === null || cq.serverMatched !== shownCount)
+  ) {
     statusLines.push({
       id: "colfilter",
       text:

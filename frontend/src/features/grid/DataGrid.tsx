@@ -681,7 +681,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
         ?.emptyHint
     : undefined;
-  const statusLines = gridStatusLines(cq, ntfsJoin);
+  const statusLines = gridStatusLines(cq, ntfsJoin, exactResultCount);
   const emptyState = gridEmptyState({
     runId,
     ref,
@@ -701,9 +701,6 @@ export function DataGrid(props: DataGridProps = {}) {
 
   const serverFiltering =
     cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
-  const loadingMessage = serverFiltering
-    ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
-    : "목록을 불러오는 중입니다 …";
 
   // Stage toolbar (visual-polish S2): 검토 = review status + tag, 보고 = output kind; 탐색 = filter popover.
   const toolbarVariant: FilterBarVariant =
@@ -1015,7 +1012,6 @@ export function DataGrid(props: DataGridProps = {}) {
         scanned={cq.scanned}
         onLoadMore={loadMore}
         loading={cq.isFetching}
-        loadingText={displayCount === 0 && cq.isLoading ? loadingMessage : undefined}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}
       />
       {extractResult ? (

@@ -203,7 +203,7 @@ test("Q-F9: flag_grade=B goes to the server; the grid total equals the tree's B 
   const sent = page.waitForRequest((req) => /\/artifacts\?.*flag_grade=B/.test(req.url()));
   await openList(page, `#/case/${runId}/explore/artifacts?flag_grade=B`);
   await sent;
-  await expect(page.getByTestId("grid-footer-total")).toHaveText(`총 ${expected.toLocaleString("ko-KR")}건`);
+  await expect(page.getByTestId("filter-result-count")).toHaveText(`${expected.toLocaleString("ko-KR")}건`);
   // Every loaded row carries an A or B flag.
   const cells = await page
     .locator('[role="grid"] [role="row"][data-index] [data-col="flags"] button')

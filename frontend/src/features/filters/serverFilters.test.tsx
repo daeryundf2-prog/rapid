@@ -110,7 +110,7 @@ describe("server-side type and quick filters (console gap #1)", () => {
     useGridLocalStore.getState().setRoute({ runId: "r1", collection: { id: "files" } });
     renderWithClient(<DataGrid runId="r1" collection={{ id: "files" }} />);
     await waitFor(
-      () => expect(screen.getByTestId("grid-footer-total").textContent).toContain("600건"),
+      () => expect(screen.getByTestId("filter-result-count").textContent).toContain("600건"),
       WAIT_FOR,
     );
 
@@ -125,7 +125,7 @@ describe("server-side type and quick filters (console gap #1)", () => {
       () => expect(document.querySelector('[data-row-key="files:/candidates/512"]')).toBeTruthy(),
       WAIT_FOR,
     );
-    expect(screen.getByTestId("grid-footer-total").textContent).toContain("1건");
+    expect(screen.getByTestId("filter-result-count").textContent).toContain("1건");
     expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
     expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
   });

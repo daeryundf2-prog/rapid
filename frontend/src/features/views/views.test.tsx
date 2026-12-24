@@ -171,7 +171,7 @@ describe("ViewSwitch", () => {
     act(() => useAppStore.getState().navigate({ runId: "run-1", collection, ...(view ? { view } : {}) }));
   }
 
-  it("disables unavailable views with a reason and writes view= on switch", () => {
+  it("leaves out views the list cannot show and writes view= on switch", () => {
     installFetch({ "/timeline-histogram": () => jsonResponse({ parsed_events: 0, buckets: [] }) });
     useGridLocalStore.setState((s) => ({ route: { ...s.route, collection: { id: "timeline" } } }));
     routeTo("timeline");
@@ -184,11 +184,7 @@ describe("ViewSwitch", () => {
     // Column view: the switch rides the grid's toolbar line (visual-polish S1), not a row of its own.
     const bar = screen.getByRole("toolbar", { name: "보기 전환" });
     expect(bar.closest('[data-testid="grid-stub-toolbar"]')).toBeTruthy();
-    const thumbs = screen.getByRole("button", { name: "썸네일 보기" });
-    expect(thumbs.getAttribute("aria-disabled")).toBe("true");
-    expect(thumbs.getAttribute("data-disabled-reason")).toMatch(/파일 노드/);
-    fireEvent.click(thumbs);
-    expect(useAppStore.getState().route.view).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "썸네일 보기" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "히스토그램 보기" }));
     expect(useAppStore.getState().route.view).toBe("histogram");
     expect(window.location.hash).toContain("view=histogram");

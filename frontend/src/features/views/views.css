@@ -54,7 +54,7 @@
   white-space: nowrap;
 }
 
-.view-switch-button:hover:not([aria-disabled="true"]) {
+.view-switch-button:hover {
   color: var(--text);
 }
 
@@ -75,7 +75,6 @@
   color: var(--on-accent);
 }
 
-.view-switch-button[aria-disabled="true"],
 .view-pane button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
