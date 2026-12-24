@@ -869,6 +869,8 @@
   cap. Documents stored inside a ZIP are still found. Archives with thousands of files are searched in seconds.
 - HTML, PDF, INI, `.reg`, McAfee and `apt` files with long repetitive content are read in one pass. Files of
   some 100 KB took from ten seconds to hours. The extracted text is the same.
+- The viewer could open the bytes of another ZIP member when the raw name of one equalled the unreadable form of
+  the other. It opens the member that was listed.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

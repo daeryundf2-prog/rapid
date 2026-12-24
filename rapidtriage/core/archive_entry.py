@@ -89,6 +89,7 @@ class ArchiveEntry:
     size: int
     compressed_size: int
     modified_at: str
+    member_index: int | None = None
 
     @property
     def entry_path(self) -> Path:
@@ -191,7 +192,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         raise ArchiveEntryError(UNSAFE_NAME_MESSAGE, status=400)
     with open_zip_archive(archive_path) as archive:
         try:
-            _, info = find_zip_entry(archive, entry_name, exact_only=True)
+            index, info = find_zip_entry(archive, entry_name, exact_only=True)
         except KeyError as exc:
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
         except SourceReadError as exc:
@@ -205,11 +206,22 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         size=info.file_size,
         compressed_size=info.compress_size,
         modified_at=zip_datetime_iso(info),
+        member_index=index,
     )
 
 
 def source_size(source: SourceFile) -> int:
     return source.size if isinstance(source, ArchiveEntry) else source.stat().st_size
+
+
+def _member(archive: zipfile.ZipFile, entry: ArchiveEntry) -> zipfile.ZipInfo:
+    """The member the guards approved. Its name is not enough: another member can hold the same undecoded name."""
+    members = archive.infolist()
+    index = entry.member_index
+    info = archive.getinfo(entry.entry_name) if index is None else members[index] if index < len(members) else None
+    if info is None or (info.filename, info.file_size) != (entry.entry_name, entry.size):
+        raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404)
+    return info
 
 
 @contextlib.contextmanager
@@ -220,7 +232,7 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
     than the size the guards approved.
     """
     if isinstance(source, ArchiveEntry):
-        with open_zip_archive(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
+        with open_zip_archive(source.archive_path) as archive, archive.open(_member(archive, source), "r") as handle:
             yield handle
     else:
         with source.open("rb") as handle:
