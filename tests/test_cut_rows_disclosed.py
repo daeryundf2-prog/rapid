@@ -22,7 +22,7 @@ MAILS = 6
 
 class CutRowsTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         base = Path(temp.name).resolve()
         source = base / "source"
