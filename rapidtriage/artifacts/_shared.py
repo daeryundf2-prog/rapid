@@ -29,6 +29,7 @@ from typing import BinaryIO
 from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
+from ..core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..core.models import ArtifactRecord
 
 SNAPSHOT_HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -380,6 +381,15 @@ def plist_date_text(value: dt.datetime) -> str:
     """A property-list date as ISO text."""
     # WHY: a property list stores UTC, but plistlib returns a naive date that evidence readers would take for local time.
     return value.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
+def open_zone_labels(details: Mapping[str, object], names: Iterable[str]) -> dict[str, str]:
+    """``<name>_timezone`` = ``local-unknown`` for each ISO time in ``details`` that names no offset."""
+    return {
+        f"{name}_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE
+        for name in names
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", str(details.get(name) or ""))
+    }
 
 
 def read_numbers(**cells: object) -> tuple[dict[str, int | None], dict[str, object]]:

@@ -878,6 +878,25 @@
 - Shortcuts without LinkInfo showed a relative target path although the link holds the absolute one.
 - Firefox history showed 0 for typed counts and visit durations it does not record.
 - The administrators group was not recognised on Windows versions that translate its name.
+- Attachments inside an alternative, a signed mail or a mail that is only a file were missing from Thunderbird, Windows
+  Mail, Live Mail and `readpst` rows, and a forwarded message had size 0. Such rows now list what the `.eml` rows list.
+- A phone call, location or other mobile row whose time names no offset was shown as UTC, nine hours late in Korea. It
+  is marked as a local time of unknown zone now. Cellebrite times such as `1/15/2024 1:30:00 AM(UTC+0)` are converted;
+  day and month are read only when a date in the same file settles their order. A date and a time in two columns are one
+  time, and a zero, a nine-digit number or unreadable text is no time (`timestamp_raw`, `timestamp_status`).
+- Telegram exports use the exact UTC times beside the local ones, also for edits.
+- A Microsoft Graph mail with `hasAttachments` ended the read of its export file. Graph mail rows show the sent time,
+  addresses and body as text. Azure rows name the account, not the caller's IP address, and what was done. A cell
+  `False` is no deletion, and a Teams message with a reaction is not an edited one. Mail of a Takeout ZIP is on the
+  timeline.
+- Two messenger messages with the same text, sender and second, or of a store without time zones, became one row.
+- Calendar events without a time zone were stored as UTC times, all-day events by guess, and events before 2000 without
+  a time.
+- Character references in HTML mail and HTML documents (`&#50504;`) are read, and style sheets and scripts are no text.
+- MP4 times written on the Unix epoch were read as 1958. The duration of a streamed or cut WAV file is that of the
+  sound in the file.
+- A resumed run collects the mail, mobile, cloud export and messenger rows of an earlier version again. Rows and search
+  indexes of finished runs keep the old values until the evidence is analysed again.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
   Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
   and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.

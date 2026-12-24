@@ -128,11 +128,20 @@ def iter_bmff_boxes(buf: bytes, start: int, end: int, *, limit: int) -> list[dic
     return boxes
 
 
+def mp4_time_epoch(seconds: int) -> dt.datetime:
+    """The start of the clock of a movie time: 1904 by the format, 1970 for a value that would lie before 1970.
+
+    Some writers store Unix time, and no MP4 file is older than 1970 (ExifTool reads such a value the same way).
+    """
+    unix_epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+    return unix_epoch if seconds < (unix_epoch - MP4_EPOCH).total_seconds() else MP4_EPOCH
+
+
 def mp4_time_iso(seconds: int) -> str:
     if seconds <= 0:
         return ""
     try:
-        value = MP4_EPOCH + dt.timedelta(seconds=seconds)
+        value = mp4_time_epoch(seconds) + dt.timedelta(seconds=seconds)
     except OverflowError:
         return ""
     if value > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1):
@@ -164,7 +173,9 @@ def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dic
         "modification_time_raw": modification,
         "creation_time": mp4_time_iso(creation),
         "modification_time": mp4_time_iso(modification),
-        "time_basis": "mp4-1904-epoch-utc-by-spec",
+        "time_basis": "mp4-1904-epoch-utc-by-spec"
+        if not creation or mp4_time_epoch(creation) == MP4_EPOCH
+        else "unix-1970-epoch-assumed-from-value",
         "timescale": timescale,
         "duration_units": duration,
         "estimated_duration_seconds": seconds,

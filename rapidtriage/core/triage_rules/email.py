@@ -488,12 +488,15 @@ def mailbox_time(row: RowView, now: dt.datetime) -> dt.datetime | None:
 
 
 def attachment_inline(item: Mapping[str, object]) -> bool:
-    """Inline body part (signature / embedded image): ``inline`` flag, ``Content-Disposition: inline`` or an image with a Content-ID."""
+    """Image shown in the body (signature, pasted picture): ``inline`` flag, ``Content-Disposition: inline`` or a Content-ID.
+
+    Another file type marked ``inline`` (Apple Mail sends PDFs so) is a sent file."""
     if as_bool(item.get("inline")) is True:
         return True
+    content_type = str(item.get("content_type") or "").lower()
     if str(item.get("content_disposition") or "").strip().lower() == "inline":
-        return True
-    return bool(item.get("content_id")) and str(item.get("content_type") or "").lower().startswith("image/")
+        return not content_type or content_type.startswith("image/")
+    return bool(item.get("content_id")) and content_type.startswith("image/")
 
 
 def attachment_total(row: RowView) -> int:

@@ -11,6 +11,7 @@ from pathlib import Path
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._markup import strip_html_tags
+from .._shared import open_zone_labels
 from .constants import (
     ATTACHMENT_HASH_LIMIT,
     BODY_PREVIEW_CHARS,
@@ -65,6 +66,11 @@ def calendar_record(event: Mapping[str, object], *, base: Mapping[str, object], 
         "folder": folder,
         "export_item": item,
     }
+    for key, name in (("dtstart", "start"), ("dtend", "end"), ("created", "created"), ("last_modified", "last_modified")):
+        if event.get(f"{key}_timezone"):
+            details[f"{name}_timezone"] = event[f"{key}_timezone"]
+    if event.get("deleted_state"):
+        details["deleted_state"] = event["deleted_state"]
     if "source_char_offset" in event:
         details["source_char_offset"] = event["source_char_offset"]
     return ArtifactRecord(
@@ -112,10 +118,12 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "size": attachment.get("size"),
             "sha256": attachment.get("sha256", ""),
             "content_type": attachment.get("content_type", ""),
+            **({"hash_basis": attachment["hash_basis"]} if attachment.get("hash_basis") else {}),
             "inline": bool(attachment.get("inline")),
             "message_id": message.get("message_id", ""),
             "message_subject": message.get("subject", ""),
             "message_date": message.get("date", ""),
+            **open_zone_labels({"message_date": message.get("date")}, ("message_date",)),
             "from": message.get("from", ""),
             "to": message.get("to", ""),
             "folder": message.get("folder", ""),
@@ -128,6 +136,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
 
 def message_records(message: Mapping[str, object], *, base: Mapping[str, object]) -> list[ArtifactRecord]:
     details = {**base, **message, "sent_at": message.get("date", "")}
+    details.update(open_zone_labels(details, ("date", "submit_time", "delivery_time", "sent_at")))
     records = [
         ArtifactRecord(
             provider=PROVIDER_NAME,

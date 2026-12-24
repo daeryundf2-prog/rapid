@@ -8,8 +8,10 @@ import hashlib
 import json
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from ...core.evidence_volumes import windows_volumes
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..windows.common import iter_windows_user_homes
 from .constants import (
     _SECRET_MARKERS,
@@ -244,9 +246,30 @@ def prtime_iso(value: object) -> str:
         number /= PRTIME_DIVISOR
     elif number > 1e11:
         number /= 1000
-    if not 946_684_800 <= number <= 4_102_444_800:
+    if not 315_532_800 <= number <= 4_102_444_800:
         return ""
     return dt.datetime.fromtimestamp(number, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def calendar_time(value: object, zone: object, *, all_day: bool) -> dict[str, str]:
+    """``time`` and ``zone`` label of a calendar column (µs since 1970) as Thunderbird reads it (calStorageHelpers ``newDateTime``).
+
+    A time without a zone, or in the zone ``floating``, is a wall clock. ``zone`` ``None``: the table has no zone column.
+    """
+    if not isinstance(value, int) or not value:
+        return {"time": ""}
+    try:
+        moment = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(microseconds=value)
+        if zone in ("", "floating"):
+            wall = moment.replace(tzinfo=None)
+            return {"time": wall.date().isoformat()} if all_day else {"time": wall.isoformat(), "zone": UNDECLARED_WALL_CLOCK_TIMEZONE}
+        if all_day:
+            return {"time": moment.astimezone(ZoneInfo(str(zone or "UTC"))).date().isoformat()}
+    except OverflowError:
+        return {"time": ""}
+    except (OSError, ValueError, KeyError):
+        pass
+    return {"time": moment.isoformat().replace("+00:00", "Z")}
 
 
 def normalize_message_id(value: object) -> str:

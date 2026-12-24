@@ -11,7 +11,7 @@ from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
-from .._shared import mapping_field
+from .._shared import mapping_field, open_zone_labels
 from .accuracy import (
     media_core_accuracy_gates,
     media_image_commercial_uplift_evidence,
@@ -265,6 +265,15 @@ def _decoded_image_fields(image, decoder: str) -> dict[str, object]:
     }
 
 
+def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, object]) -> dict[str, object]:
+    """Size of a TIFF as stored, as every other format gives it, when the decoder turned the picture upright."""
+    fields = mapping_field(mapping_field(structure, "exif"), "fields") if structure.get("content_format") == "tiff" else {}
+    width, height = fields.get("image_width"), fields.get("image_length")
+    if width == height or (width, height) != (details.get("height"), details.get("width")):
+        return {}
+    return {"width": width, "height": height, "dimension_source": "tiff-tags"}
+
+
 def build_image_record(
     path: Path, *, hashes: dict[str, str] | None = None, media_hash_profile: str = "full"
 ) -> ArtifactRecord:
@@ -311,6 +320,8 @@ def build_image_record(
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     if isinstance(structure.get("embedded_dates"), Mapping):
         details.update(structure["embedded_dates"])  # type: ignore[arg-type]
+    # WHY: format rule (XMP date): the offset is optional, and a date without one is no UTC timestamp.
+    details.update(open_zone_labels(details, ("xmp_create_date", "xmp_modify_date", "xmp_metadata_date")))
     content_format = str(structure.get("content_format") or "")
     header: dict[str, object] = {}
     if media_hash_profile == "evidence" and (
@@ -338,6 +349,7 @@ def build_image_record(
         details.update(undecoded)
     else:
         details.update(_decoded_image_fields(image, decoder))
+        details.update(_stored_tiff_size(structure, details))
     classification = mapping_field(details, "visual_classification")
     scan_provenance: dict[str, object] = {}
     steganography_profile, authenticity_profile = image_byte_profiles(

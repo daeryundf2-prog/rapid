@@ -19,6 +19,7 @@ from ..helpers import (
     source_validation_checks,
 )
 from ..normalize import normalize_mobile_row
+from ..times import ExportTimes
 from ..vendor import (
     build_mobile_vendor_export_report_grade_validation_plan,
     build_mobile_vendor_schema_mapper_manifest,
@@ -52,6 +53,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
+    times = ExportTimes(hint_path, rows)
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
             break
@@ -62,7 +64,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
         detected_types.add(artifact_type)
         detected_type_counts[artifact_type] = detected_type_counts.get(artifact_type, 0) + 1
         emitted += 1
-        details = normalize_mobile_row(artifact_type, normalized, hint_path)
+        details = normalize_mobile_row(artifact_type, normalized, hint_path, times)
         normalized_details.append(
             {
                 "artifact_type": artifact_type,
