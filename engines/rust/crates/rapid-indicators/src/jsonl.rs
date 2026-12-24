@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::Path;
 
-pub const MAGIC: &[u8; 7] = b"RINDJ1\n";
+pub const MAGIC: &[u8; 7] = b"RINDJ2\n";
 const HIT: u8 = 0;
 const LINE: u8 = 1;
 const CHECKPOINT: u8 = 2;
@@ -168,6 +168,8 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ()> {
     Ok(())
 }
 
+type Members<'v> = [(Cow<'v, [u8]>, Value<'v>)];
+
 /// One row's traversal. `Err(())` means "send the raw line to Python".
 struct Walker<'p> {
     policy: &'p Policy,
@@ -227,7 +229,8 @@ impl Walker<'_> {
                 }
                 Value::Array(items) => {
                     if !self.policy.subtree(key) {
-                        self.array(items)?;
+                        let scope = (!self.policy.leaf(key)).then_some(members);
+                        self.array(items, scope, &mut context)?;
                     }
                 }
                 Value::Null => {}
@@ -243,7 +246,14 @@ impl Walker<'_> {
         Ok(())
     }
 
-    fn array(&mut self, items: &[Value]) -> Result<(), ()> {
+    /// Plain items belong to the field that holds the list: `scope` is that
+    /// field's mapping, or `None` when the field is not scanned.
+    fn array(
+        &mut self,
+        items: &[Value],
+        scope: Option<&Members>,
+        context: &mut Option<Vec<u8>>,
+    ) -> Result<(), ()> {
         for (index, item) in items.iter().enumerate() {
             let depth = self.pointer.len();
             match item {
@@ -255,10 +265,17 @@ impl Walker<'_> {
                 Value::Array(nested) => {
                     self.pointer
                         .extend_from_slice(format!("/{index}").as_bytes());
-                    self.array(nested)?;
+                    self.array(nested, scope, context)?;
                 }
-                // `iter_scalar_contexts` ignores list scalars.
-                _ => {}
+                Value::Null => {}
+                scalar => {
+                    let text = scalar_text(scalar).ok_or(())?;
+                    if let Some(members) = scope.filter(|_| !text.is_empty()) {
+                        self.pointer
+                            .extend_from_slice(format!("/{index}").as_bytes());
+                        self.scalar(text, members, context)?;
+                    }
+                }
             }
             self.pointer.truncate(depth);
         }
@@ -707,6 +724,13 @@ mod tests {
                 ),
                 Record::Hit(
                     0,
+                    "/artifacts/0/l/0".into(),
+                    "10.0.0.5".into(),
+                    context.clone(),
+                    vec![[1, 0, 8]]
+                ),
+                Record::Hit(
+                    0,
                     "/artifacts/0/l/1/v".into(),
                     "10.0.0.6".into(),
                     vec![],
@@ -717,7 +741,7 @@ mod tests {
                 Record::Line(7, 5, 1, "{\"path\":{\"x\":1},\"u\":\"10.0.0.9\"}".into()),
                 Record::Line(10, 7, 1, "{bad".into()),
                 Record::PyScalar(7, "/artifacts/7/t".into(), "\u{e9} 1.2.3.4".into(), vec![]),
-                Record::Checkpoint([input.len() as u64, 11, 8, 9]),
+                Record::Checkpoint([input.len() as u64, 11, 8, 10]),
                 Record::End(END_COMPLETE, input.len() as u64),
             ]
         );
@@ -811,7 +835,7 @@ mod tests {
         let mut config = policy_bytes();
         config.push(0);
         assert!(Policy::read(config.as_slice()).is_err());
-        assert!(Policy::read(&b"RINDJ1\n"[..]).is_err());
+        assert!(Policy::read(&b"RINDJ2\n"[..]).is_err());
         assert!(Policy::read(&b"BADHDR!"[..]).is_err());
     }
 

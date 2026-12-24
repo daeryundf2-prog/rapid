@@ -1,7 +1,8 @@
+use rapidcore::evtx_binxml::ChunkDecoder;
 use rapidcore::ArtifactRecordV1;
 use std::env;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::UNIX_EPOCH;
@@ -154,6 +155,29 @@ impl ParseOptions {
     }
 }
 
+/// Sorted entries of a folder; one that cannot be listed is named on stderr (kept in the run result).
+fn sorted_children(path: &Path) -> Vec<PathBuf> {
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            children.sort();
+            children
+        }
+        Err(err) => {
+            warn_unreadable(path, &err);
+            Vec::new()
+        }
+    }
+}
+
+fn warn_unreadable(path: &Path, err: &std::io::Error) {
+    eprintln!("unreadable, not listed: {}: {err}", path.display());
+}
+
+fn warn_record_limit(max_records: usize) {
+    eprintln!("record limit reached (--max-records {max_records}): later records may be missing");
+}
+
 fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
     let root = PathBuf::from(&options.source);
     let root_metadata = fs::symlink_metadata(&root)
@@ -169,17 +193,13 @@ fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
     while let Some(path) = stack.pop() {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(err) => {
+                warn_unreadable(&path, &err);
+                continue;
+            }
         };
         if metadata.is_dir() {
-            if let Ok(entries) = fs::read_dir(&path) {
-                let mut children: Vec<PathBuf> =
-                    entries.flatten().map(|entry| entry.path()).collect();
-                children.sort();
-                for child in children.into_iter().rev() {
-                    stack.push(child);
-                }
-            }
+            stack.extend(sorted_children(&path).into_iter().rev());
             continue;
         }
         if !metadata.is_file() {
@@ -201,6 +221,7 @@ fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
         );
         println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
         if emitted >= options.max_records {
+            warn_record_limit(options.max_records);
             break;
         }
     }
@@ -230,7 +251,7 @@ fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
         if !metadata.is_file() {
             continue;
         }
-        let header = read_evtx_header(&path)?;
+        let header = rapidcore::evtx::read_evtx_file_header(&path)?;
         let record = ArtifactRecordV1::evtx_inventory(
             options.case_id.clone(),
             options.source_id.clone(),
@@ -245,6 +266,7 @@ fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
         println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
         emitted += 1;
         if emitted >= options.max_records {
+            warn_record_limit(options.max_records);
             break;
         }
     }
@@ -303,6 +325,7 @@ fn emit_evtx_records(options: ParseOptions) -> Result<(), String> {
             }
             emitted += 1;
             if emitted >= options.max_records {
+                warn_record_limit(options.max_records);
                 return Ok(());
             }
         }
@@ -341,17 +364,13 @@ fn collect_evtx_paths(
         }
         let metadata = match fs::symlink_metadata(&path) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(err) => {
+                warn_unreadable(&path, &err);
+                continue;
+            }
         };
         if metadata.is_dir() {
-            let mut children: Vec<PathBuf> = match fs::read_dir(&path) {
-                Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-                Err(_) => continue,
-            };
-            children.sort();
-            for child in children.into_iter().rev() {
-                stack.push(child);
-            }
+            stack.extend(sorted_children(&path).into_iter().rev());
             continue;
         }
         if metadata.is_file()
@@ -365,29 +384,6 @@ fn collect_evtx_paths(
         }
     }
     Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct EvtxHeader {
-    signature_valid: bool,
-    major_version: u16,
-    minor_version: u16,
-    next_record_identifier: u64,
-}
-
-fn read_evtx_header(path: &Path) -> Result<EvtxHeader, String> {
-    let mut file =
-        fs::File::open(path).map_err(|err| format!("failed to open {}: {err}", path.display()))?;
-    let mut header = [0u8; 4096];
-    let bytes_read = file
-        .read(&mut header)
-        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
-    Ok(EvtxHeader {
-        signature_valid: bytes_read >= 8 && &header[0..8] == b"ElfFile\0",
-        minor_version: read_u16_le(&header, 38),
-        major_version: read_u16_le(&header, 40),
-        next_record_identifier: read_u64_le(&header, 24),
-    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -494,14 +490,12 @@ fn parse_evtx_file_streaming(path: &Path, max_items: usize) -> Result<Vec<EvtxPa
     let mut chunk_index = 0u64;
     let mut absolute_offset = FILE_HEADER_SIZE;
     loop {
-        let mut chunk_blob = vec![0u8; CHUNK_SIZE];
-        let bytes_read = file
-            .read(&mut chunk_blob)
+        let chunk_blob = rapidcore::evtx::read_block(&mut file, CHUNK_SIZE)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        let bytes_read = chunk_blob.len();
         if bytes_read == 0 {
             break;
         }
-        chunk_blob.truncate(bytes_read);
         if let Some(chunk) = parse_evtx_chunk_header_at(&chunk_blob, absolute_offset, chunk_index) {
             items.push(EvtxParsedItem::Chunk(chunk.clone()));
             if items.len() >= max_items {
@@ -558,6 +552,7 @@ fn parse_evtx_record_headers_in_chunk(
     const MAX_RECORD_SIZE: u32 = 16 * 1024 * 1024;
     let mut output = Vec::new();
     let mut offset = 0usize;
+    let mut decoder = ChunkDecoder::new(blob.to_vec());
     while offset + RECORD_HEADER_SIZE <= blob.len() {
         let relative = match find_bytes(&blob[offset..], RECORD_MAGIC) {
             Some(value) => value,
@@ -582,7 +577,8 @@ fn parse_evtx_record_headers_in_chunk(
         } else {
             &[]
         };
-        let binxml_model = parse_binxml_object_model(payload);
+        let binxml_model = decode_chunk_record(&mut decoder, offset, declared_size)
+            .unwrap_or_else(|| parse_binxml_object_model(payload));
         let message_rendering = render_evtx_message_preview(&binxml_model);
         let absolute_record_offset = chunk.offset as usize + offset;
         let allocation_status = evtx_allocation_status(absolute_record_offset, Some(chunk));
@@ -1021,24 +1017,31 @@ fn read_binxml_value(blob: &[u8], offset: usize) -> BinXmlDecodedValue {
                 end,
             )
         }
-        0x02 => decode_fixed_string(blob, offset, 1, value_type_name, |bytes| {
-            serde_json::Value::from(i8::from_le_bytes([bytes[0]]) as i64)
+        0x02 => decode_length_prefixed_bytes(blob, offset, value_type_name, |bytes| {
+            serde_json::Value::String(
+                String::from_utf8_lossy(bytes)
+                    .trim_end_matches('\0')
+                    .to_string(),
+            )
         }),
         0x03 => decode_fixed_string(blob, offset, 1, value_type_name, |bytes| {
+            serde_json::Value::from(i8::from_le_bytes([bytes[0]]) as i64)
+        }),
+        0x04 => decode_fixed_string(blob, offset, 1, value_type_name, |bytes| {
             serde_json::Value::from(bytes[0] as u64)
         }),
-        0x04 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
+        0x05 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
             serde_json::Value::from(i16::from_le_bytes([bytes[0], bytes[1]]) as i64)
         }),
-        0x05 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
+        0x06 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
             serde_json::Value::from(u16::from_le_bytes([bytes[0], bytes[1]]) as u64)
         }),
-        0x06 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
+        0x07 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
             serde_json::Value::from(
                 i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i64
             )
         }),
-        0x07 | 0x08 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
+        0x08 | 0x14 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
             serde_json::Value::from(
                 u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64
             )
@@ -1048,7 +1051,7 @@ fn read_binxml_value(blob: &[u8], offset: usize) -> BinXmlDecodedValue {
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ]))
         }),
-        0x0a => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
+        0x0a | 0x15 => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
             serde_json::Value::from(u64::from_le_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ]))
@@ -1125,13 +1128,13 @@ fn read_binxml_value(blob: &[u8], offset: usize) -> BinXmlDecodedValue {
 fn binxml_value_type_name(value_type: u8) -> &'static str {
     match value_type {
         0x01 => "StringType",
-        0x02 => "Int8Type",
-        0x03 => "UInt8Type",
-        0x04 => "Int16Type",
-        0x05 => "UInt16Type",
-        0x06 => "Int32Type",
-        0x07 => "UInt32Type",
-        0x08 => "HexInt32Type",
+        0x02 => "AnsiStringType",
+        0x03 => "Int8Type",
+        0x04 => "UInt8Type",
+        0x05 => "Int16Type",
+        0x06 => "UInt16Type",
+        0x07 => "Int32Type",
+        0x08 => "UInt32Type",
         0x09 => "Int64Type",
         0x0a => "UInt64Type",
         0x0b => "Real32Type",
@@ -1142,6 +1145,8 @@ fn binxml_value_type_name(value_type: u8) -> &'static str {
         0x11 => "FileTimeType",
         0x12 => "SysTimeType",
         0x13 => "SidType",
+        0x14 => "HexInt32Type",
+        0x15 => "HexInt64Type",
         _ => "UnsupportedType",
     }
 }
@@ -1402,7 +1407,7 @@ fn read_binxml_template_instance(blob: &[u8], offset: usize) -> (Option<serde_js
 fn decode_template_value(bytes: &[u8], value_type: u8) -> BinXmlDecodedValue {
     let mut wrapped = vec![0x05, value_type];
     match value_type {
-        0x01 | 0x0e => {
+        0x01 | 0x02 | 0x0e => {
             wrapped.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
             wrapped.extend_from_slice(bytes);
         }
@@ -1498,6 +1503,53 @@ fn promote_binxml_field(
     }
 }
 
+/// Field model of one record from the chunk BinXML decoder (`rapidcore::evtx_binxml`): template
+/// bodies and names are referenced by chunk offset, so a record cannot be decoded on its own.
+fn decode_chunk_record(
+    decoder: &mut ChunkDecoder,
+    offset: usize,
+    declared_size: u32,
+) -> Option<serde_json::Value> {
+    let decoded = decoder
+        .decode_record(offset as i64, i64::from(declared_size), false)
+        .ok()?;
+    let mut fields = serde_json::Map::new();
+    for (name, value) in decoded.system_fields {
+        let key = match name {
+            "ProviderName" => "provider_name",
+            "EventID" => "event_id",
+            "Level" => "level",
+            "Channel" => "channel",
+            "Computer" => "computer",
+            "TimeCreated" => "system_time",
+            "ProcessID" => "process_id",
+            "ThreadID" => "thread_id",
+            "UserID" => "user_sid",
+            _ => continue,
+        };
+        fields.insert(key.to_string(), serde_json::Value::String(value));
+    }
+    let event_data: serde_json::Map<String, serde_json::Value> = decoded
+        .event_data_sequence
+        .into_iter()
+        .map(|item| (item.name, serde_json::Value::String(item.value)))
+        .collect();
+    if !event_data.is_empty() {
+        fields.insert(
+            "event_data".to_string(),
+            serde_json::Value::Object(event_data),
+        );
+    }
+    Some(serde_json::json!({
+        "status": "decoded",
+        "token_count": 0,
+        "extracted_fields": fields,
+        "tokens": [],
+        "nodes": [],
+        "warnings": []
+    }))
+}
+
 fn render_evtx_message_preview(binxml_model: &serde_json::Value) -> serde_json::Value {
     if let Some(rendered) = render_builtin_event_message(binxml_model) {
         return rendered;
@@ -1568,53 +1620,25 @@ fn render_builtin_event_message(binxml_model: &serde_json::Value) -> Option<serd
     let message = match event_id.as_str() {
         "4104" => format!(
             "PowerShell script block was recorded. Script={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ScriptBlockText", "CommandLine", "Payload"]
-            )
+            first_event_value(&event_data, &["ScriptBlockText", "CommandLine", "Payload"])
         ),
         "4624" => format!(
             "An account successfully logged on. User={}; logon_type={}; source={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["TargetUserName", "SubjectUserName", "User"]
-            ),
-            first_event_value(&event_data, &substitutions, &["LogonType"]),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["IpAddress", "SourceAddress", "SourceIp"]
-            )
+            first_event_value(&event_data, &["TargetUserName", "SubjectUserName", "User"]),
+            first_event_value(&event_data, &["LogonType"]),
+            first_event_value(&event_data, &["IpAddress", "SourceAddress", "SourceIp"])
         ),
         "4688" => format!(
             "A process was created. Process={}; command={}; parent={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["NewProcessName", "ProcessName", "Image"]
-            ),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["CommandLine", "ProcessCommandLine"]
-            ),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ParentProcessName", "CreatorProcessName"]
-            )
+            first_event_value(&event_data, &["NewProcessName", "ProcessName", "Image"]),
+            first_event_value(&event_data, &["CommandLine", "ProcessCommandLine"]),
+            first_event_value(&event_data, &["ParentProcessName", "CreatorProcessName"])
         ),
         "7045" => format!(
             "A service was installed. Service={}; image={}; account={}.",
-            first_event_value(&event_data, &substitutions, &["ServiceName"]),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ServiceFileName", "ImagePath"]
-            ),
-            first_event_value(&event_data, &substitutions, &["AccountName", "User"])
+            first_event_value(&event_data, &["ServiceName"]),
+            first_event_value(&event_data, &["ServiceFileName", "ImagePath"]),
+            first_event_value(&event_data, &["AccountName", "User"])
         ),
         "1102" => "The audit log was cleared.".to_string(),
         _ => return None,
@@ -1646,25 +1670,12 @@ fn render_builtin_event_message(binxml_model: &serde_json::Value) -> Option<serd
 
 fn first_event_value(
     event_data: &serde_json::Map<String, serde_json::Value>,
-    substitutions: &[serde_json::Value],
     keys: &[&str],
 ) -> String {
-    for key in keys {
-        if let Some(value) = event_data.get(*key) {
-            let text = json_scalar_to_text(value);
-            if !text.is_empty() {
-                return text;
-            }
-        }
-    }
-    for substitution in substitutions {
-        if let Some(text) = substitution.get("text").and_then(|value| value.as_str()) {
-            if !text.is_empty() {
-                return text.to_string();
-            }
-        }
-    }
-    String::new()
+    keys.iter()
+        .filter_map(|key| event_data.get(*key).map(json_scalar_to_text))
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
 }
 
 fn collect_binxml_preview_values(model: &serde_json::Value, output: &mut Vec<String>) {
@@ -1848,11 +1859,12 @@ mod tests {
         let mut header = vec![0u8; 4096];
         header[0..8].copy_from_slice(b"ElfFile\0");
         header[24..32].copy_from_slice(&42u64.to_le_bytes());
-        header[38..40].copy_from_slice(&1u16.to_le_bytes());
-        header[40..42].copy_from_slice(&3u16.to_le_bytes());
+        header[36..38].copy_from_slice(&1u16.to_le_bytes());
+        header[38..40].copy_from_slice(&3u16.to_le_bytes());
+        header[40..42].copy_from_slice(&4096u16.to_le_bytes());
         fs::write(&path, header).unwrap();
 
-        let parsed = read_evtx_header(&path).unwrap();
+        let parsed = rapidcore::evtx::read_evtx_file_header(&path).unwrap();
 
         assert!(parsed.signature_valid);
         assert_eq!(parsed.major_version, 3);

@@ -408,7 +408,13 @@ impl<'a> Hive<'a> {
                     break;
                 }
             }
+            if remaining != 0 {
+                errors.push("value-data-truncated");
+            }
             return joined;
+        }
+        if size > length {
+            errors.push("value-data-truncated");
         }
         slice(self.data, start, start + size.min(length)).to_vec()
     }

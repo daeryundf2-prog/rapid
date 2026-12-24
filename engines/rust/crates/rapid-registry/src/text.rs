@@ -119,6 +119,12 @@ pub fn is_plausible_cell_name(name: &str) -> bool {
             || matches!(
                 ch,
                 '_' | '.' | '$' | '%' | '{' | '}' | '(' | ')' | ' ' | '-'
+                    | '\u{C0}'..='\u{24F}'
+                    | '\u{400}'..='\u{4FF}'
+                    | '\u{3040}'..='\u{30FF}'
+                    | '\u{3131}'..='\u{318E}'
+                    | '\u{4E00}'..='\u{9FFF}'
+                    | '\u{AC00}'..='\u{D7A3}'
             )
     });
     has_word && !name.chars().any(|ch| (ch as u32) < 32)
@@ -295,7 +301,8 @@ mod tests {
     #[test]
     fn cell_names_follow_python_plausibility() {
         assert!(is_plausible_cell_name("Run"));
-        assert!(!is_plausible_cell_name("한글"));
+        assert!(is_plausible_cell_name("보안프로그램"));
+        assert!(!is_plausible_cell_name("\u{FFFD}\u{E000}"));
         assert!(!is_plausible_cell_name("bad\u{1}name"));
         assert!(!is_plausible_cell_name(&"a".repeat(261)));
         assert_eq!(

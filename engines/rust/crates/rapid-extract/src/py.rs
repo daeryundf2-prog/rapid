@@ -268,6 +268,7 @@ fn extract_tree(
             Outcome {
                 stats,
                 collisions,
+                unavailable,
                 walk_seconds,
                 copy_seconds,
                 rerun_reason,
@@ -278,6 +279,16 @@ fn extract_tree(
             let dict = PyDict::new_bound(py);
             dict.set_item("stats", stats_dict(py, &stats)?)?;
             dict.set_item("output_name_collisions", collisions_list(py, &collisions)?)?;
+            let listed = PyList::empty_bound(py);
+            for file in &unavailable {
+                let row = PyDict::new_bound(py);
+                row.set_item("output_path", &file.output_path)?;
+                row.set_item("source_path", &file.source_path)?;
+                row.set_item("mft_segment", file.mft_segment)?;
+                row.set_item("reparse_tag", format!("0x{:08X}", file.reparse_tag))?;
+                listed.append(row)?;
+            }
+            dict.set_item("content_unavailable", listed)?;
             dict.set_item("walk_seconds", walk_seconds)?;
             dict.set_item("copy_seconds", copy_seconds)?;
             dict.set_item("rerun_reason", rerun_reason)?;
@@ -396,6 +407,14 @@ fn catalog(
     dict.set_item("files", i64::try_from(stats.files).unwrap_or(i64::MAX))?;
     dict.set_item("bytes", i64::try_from(stats.bytes).unwrap_or(i64::MAX))?;
     dict.set_item("errors", i64::try_from(stats.errors).unwrap_or(i64::MAX))?;
+    dict.set_item(
+        "short_files",
+        i64::try_from(stats.short_files).unwrap_or(i64::MAX),
+    )?;
+    dict.set_item(
+        "content_unavailable_files",
+        i64::try_from(stats.content_unavailable_files).unwrap_or(i64::MAX),
+    )?;
     dict.set_item("seconds", stats.seconds)?;
     Ok(dict.unbind())
 }

@@ -167,6 +167,15 @@ pub struct Collision {
     pub mft_sequence: Option<u16>,
 }
 
+/// One file written as zeros because Windows keeps its content elsewhere (`content_unavailable`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unavailable {
+    pub output_path: String,
+    pub source_path: Option<String>,
+    pub mft_segment: Option<u64>,
+    pub reparse_tag: u32,
+}
+
 /// `_OutputEntry`: one recovered file or directory.
 struct Entry {
     parent: Option<usize>,
@@ -192,6 +201,7 @@ pub struct OutputNames {
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
     pub report: Vec<Collision>,
+    pub unavailable: Vec<Unavailable>,
 }
 
 impl OutputNames {
@@ -217,6 +227,7 @@ impl OutputNames {
             live: HashMap::new(),
             dirs: Vec::new(),
             report: Vec::new(),
+            unavailable: Vec::new(),
         };
         if reserve_deleted_dir {
             names
@@ -268,6 +279,29 @@ impl OutputNames {
 
     pub fn base(&self, id: usize) -> &str {
         &self.entries[id].base
+    }
+
+    pub fn source_name(&self, id: usize) -> &str {
+        &self.entries[id].source_name
+    }
+
+    pub fn record_unavailable(&mut self, id: usize, reparse_tag: u32) {
+        let (Some(root), Some(path)) = (&self.entries[ROOT].path, &self.entries[id].path) else {
+            return;
+        };
+        if self.unavailable.len() >= REPORT_LIMIT {
+            return;
+        }
+        self.unavailable.push(Unavailable {
+            output_path: path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/"),
+            source_path: self.entries[id].source_path.clone(),
+            mft_segment: self.entries[id].segment,
+            reparse_tag,
+        });
     }
 
     fn taken(&mut self, path: &Path, id: usize) -> bool {

@@ -121,13 +121,34 @@ fn parse_nk(blob: &[u8], cell_size: usize) -> Option<FreeKeyCell> {
     })
 }
 
+/// `is_plausible_default_value_cell`: an unnamed vk cell whose type and data reference fit.
+fn is_plausible_default_value(value_type: u32, raw_size: u32, data_offset: u32) -> bool {
+    let size = raw_size & 0x7FFF_FFFF;
+    if value_type > 11 || size == 0 {
+        return false;
+    }
+    if raw_size & 0x8000_0000 != 0 {
+        return size <= 4;
+    }
+    data_offset != 0 && data_offset != u32::MAX && data_offset.is_multiple_of(8)
+}
+
 fn parse_vk(blob: &[u8], cell_size: usize) -> Option<FreeValueCell> {
     let name_length = field(blob, 6, 2) as usize;
     let flags = field(blob, 20, 2) as u16;
-    let (name, name_encoding) = text::decode_cell_name(
-        name_bytes(blob, 24, name_length, cell_size),
-        flags & VALUE_COMP_NAME != 0,
-    );
+    let value_type = field(blob, 16, 4) as u32;
+    let data_raw_size = field(blob, 8, 4) as u32;
+    let data_relative_offset = field(blob, 12, 4) as u32;
+    let (name, name_encoding) = if name_length == 0
+        && is_plausible_default_value(value_type, data_raw_size, data_relative_offset)
+    {
+        ("(default)".to_string(), "")
+    } else {
+        text::decode_cell_name(
+            name_bytes(blob, 24, name_length, cell_size),
+            flags & VALUE_COMP_NAME != 0,
+        )
+    };
     if !text::is_plausible_cell_name(&name) {
         return None;
     }
@@ -135,9 +156,9 @@ fn parse_vk(blob: &[u8], cell_size: usize) -> Option<FreeValueCell> {
         flags,
         name,
         name_encoding,
-        value_type: field(blob, 16, 4) as u32,
-        data_raw_size: field(blob, 8, 4) as u32,
-        data_relative_offset: field(blob, 12, 4) as u32,
+        value_type,
+        data_raw_size,
+        data_relative_offset,
     })
 }
 

@@ -193,6 +193,9 @@ enum Kind {
 pub struct Stream {
     kind: Kind,
     pub size: i128,
+    /// NTFS initialized size: bytes past it were never written, and read as zeros whatever the
+    /// clusters there still hold. Equal to `size` unless [`Ntfs::data_stream`] found a smaller one.
+    pub valid: i128,
     align: i128,
     block_size: i128,
     metadata: bool,
@@ -216,6 +219,7 @@ impl Stream {
         Stream {
             kind: Kind::Resident(Arc::new(bytes)),
             size,
+            valid: size,
             align: 8192,
             block_size: 1,
             metadata: false,
@@ -234,6 +238,7 @@ impl Stream {
         Stream {
             kind: Kind::Runlist { runs, offsets },
             size,
+            valid: size,
             align: cluster,
             block_size: cluster,
             metadata: false,
@@ -270,6 +275,7 @@ impl Stream {
                 classify_full_unit: false,
             },
             size,
+            valid: size,
             align: cu_size,
             block_size: cluster,
             metadata: false,
@@ -428,8 +434,27 @@ impl Stream {
         }
     }
 
-    /// `AlignedStream.read(n)` after `seek(pos)`.
+    /// `AlignedStream.read(n)` after `seek(pos)`, except that bytes past [`Stream::valid`] are
+    /// zeros (dissect returns what the clusters there hold).
     pub fn read<V: VolRead>(&self, vol: &mut V, pos: i128, n: i128) -> Res<Vec<u8>> {
+        let n = n.min(self.size - pos);
+        let written = n.min(self.valid - pos).max(0);
+        if written >= n {
+            return self.read_written(vol, pos, n);
+        }
+        if n > MAX_READ {
+            return Err(vol.refuse(format!(
+                "{REFUSED_READ}: a {n}-byte read exceeds the {MAX_READ}-byte limit"
+            )));
+        }
+        let mut out = self.read_written(vol, pos, written)?;
+        if out.len() as i128 == written {
+            out.resize(n as usize, 0);
+        }
+        Ok(out)
+    }
+
+    fn read_written<V: VolRead>(&self, vol: &mut V, pos: i128, n: i128) -> Res<Vec<u8>> {
         let mut n = n.min(self.size - pos);
         if n <= 0 || self.size <= pos {
             return Ok(Vec::new());
@@ -1279,7 +1304,29 @@ impl<M: Media> Ntfs<M> {
 
     pub fn data_stream(&self, record: &Record) -> Res<Stream> {
         let attrs = self.attributes(record)?.find("", 0x80)?;
-        collection_open(self, &attrs)
+        let mut stream = collection_open(self, &attrs)?;
+        if attrs.first().is_some_and(|first| !first.resident) {
+            let lead = &sorted_nonresident(&attrs)[0];
+            if lead.lowest_vcn == 0 {
+                let valid = u64_at(&lead.data, lead.offset + 0x38) as i64 as i128;
+                if (0..=stream.size).contains(&valid) {
+                    stream.valid = valid;
+                }
+            }
+        }
+        Ok(stream)
+    }
+
+    /// The reparse tag of a file whose unnamed stream has holes because the content is elsewhere: a
+    /// WOF (CompactOS) or deduplicated file, an online-only cloud file. A link (name-surrogate tag)
+    /// is none of these.
+    pub fn content_unavailable_tag(&self, record: &Record, stream: &Stream) -> Option<u32> {
+        const NAME_SURROGATE: u32 = 0x2000_0000;
+        let tag = self.reparse_tag(record).ok()??;
+        let holes = stream
+            .runlist_runs()
+            .is_some_and(|runs| runs.iter().any(|(lcn, _)| lcn.is_none()));
+        (tag & NAME_SURROGATE == 0 && holes).then_some(tag)
     }
 
     fn reparse(&self, record: &Record) -> Res<Option<Rc<Attr>>> {

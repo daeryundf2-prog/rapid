@@ -46,6 +46,8 @@ pub struct Row {
     pub times: Option<RecordTimes>,
     /// The file is larger than the pass's hash limit: only its head was read, the digests are empty.
     pub hash_skipped: bool,
+    /// Fewer bytes were read than the record declares.
+    pub short: bool,
 }
 
 impl Row {
@@ -95,6 +97,9 @@ pub struct Stats {
     pub files: i128,
     pub bytes: i128,
     pub errors: i128,
+    /// Files whose runs end outside the image, so fewer bytes than declared were read.
+    pub short_files: i128,
+    pub content_unavailable_files: i128,
     pub seconds: f64,
 }
 
@@ -286,17 +291,27 @@ fn stream_chunks<V: VolRead>(
     vol: &mut V,
     sink: &mut dyn FnMut(&[u8]),
 ) -> Result<(), String> {
-    let mut remaining = size;
+    let written = stream.valid.min(size);
+    let mut produced: i128 = 0;
     let mut pos: i128 = 0;
-    while remaining > 0 {
-        let want = STREAM_CHUNK.min(remaining);
+    while pos < written {
+        let want = STREAM_CHUNK.min(written - pos);
         let chunk = stream.read(vol, pos, want)?;
-        pos += want.min(size - pos).max(0);
+        pos += want;
         if chunk.is_empty() {
             break;
         }
         sink(&chunk);
-        remaining -= chunk.len() as i128;
+        produced += chunk.len() as i128;
+    }
+    if produced >= written && written < size {
+        let zeros = vec![0u8; STREAM_CHUNK.min(size - written) as usize];
+        let mut left = size - written;
+        while left > 0 {
+            let take = left.min(zeros.len() as i128) as usize;
+            sink(&zeros[..take]);
+            left -= take as i128;
+        }
     }
     Ok(())
 }
@@ -386,6 +401,7 @@ fn finish_row(
                 error: None,
                 times: job.times,
                 hash_skipped: true,
+                short: false,
             }
         }
         Ok(()) => {
@@ -402,6 +418,7 @@ fn finish_row(
                 error: None,
                 times: job.times,
                 hash_skipped: false,
+                short: produced < job.size,
             }
         }
         Err(message) => Row {
@@ -414,6 +431,7 @@ fn finish_row(
             error: Some(message),
             times: job.times,
             hash_skipped: false,
+            short: false,
         },
     }
 }
@@ -503,8 +521,21 @@ pub(crate) fn read_job_bytes<M: Media>(
     if requested <= 0 {
         return Ok(Vec::new());
     }
-    job.stream
-        .read(&mut *ntfs.vol.borrow_mut(), offset, requested)
+    // In copy-sized reads: one read of a whole large file is refused (`crate::ntfs::MAX_READ`).
+    let mut out = Vec::new();
+    let mut done: i128 = 0;
+    while done < requested {
+        let want = STREAM_CHUNK.min(requested - done);
+        let chunk = job
+            .stream
+            .read(&mut *ntfs.vol.borrow_mut(), offset + done, want)?;
+        done += want;
+        if chunk.is_empty() {
+            break;
+        }
+        out.extend(chunk);
+    }
+    Ok(out)
 }
 
 /// How many bytes a `length`-byte read at `offset` of a `size`-byte file actually gets: 0 at or
@@ -531,7 +562,7 @@ pub fn run<M: Media>(
     hash_limit: Option<i128>,
 ) -> Result<Stats, String> {
     let started = Instant::now();
-    let (mut jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let (mut jobs, _dirs, walk_stats, _collisions) = extract::plan(ntfs, options)?;
     jobs.sort_by_key(|job| job.stream.first_lcn());
 
     let cluster = ntfs.cluster_size;
@@ -550,6 +581,7 @@ pub fn run<M: Media>(
                 if row.error.is_none() {
                     stats.files += 1;
                     stats.bytes += row.size;
+                    stats.short_files += i128::from(row.short);
                 } else {
                     stats.errors += 1;
                 }
@@ -600,6 +632,7 @@ pub fn run<M: Media>(
 
     let mut stats = written?;
     stats.seconds = started.elapsed().as_secs_f64();
+    stats.content_unavailable_files = walk_stats.content_unavailable_files;
     Ok(stats)
 }
 

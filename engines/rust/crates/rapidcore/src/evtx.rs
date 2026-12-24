@@ -89,17 +89,24 @@ fn read_u64_le(blob: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
+/// Up to `size` bytes; shorter only at end of file (`Read::read` alone may return early).
+pub fn read_block(reader: &mut impl Read, size: usize) -> std::io::Result<Vec<u8>> {
+    let mut block = Vec::with_capacity(size);
+    reader.take(size as u64).read_to_end(&mut block)?;
+    Ok(block)
+}
+
 pub fn read_evtx_file_header(path: &Path) -> Result<EvtxFileHeader, String> {
     let mut file =
         fs::File::open(path).map_err(|err| format!("failed to open {}: {err}", path.display()))?;
-    let mut header = [0u8; 4096];
-    let bytes_read = file
-        .read(&mut header)
+    let header = read_block(&mut file, FILE_HEADER_SIZE as usize)
         .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    // libevtx "File header": 32 header size (4), 36 minor version, 38 major version,
+    // 40 header block size (4096), 42 chunk count.
     Ok(EvtxFileHeader {
-        signature_valid: bytes_read >= 8 && &header[0..8] == EVTX_FILE_SIGNATURE,
-        minor_version: read_u16_le(&header, 38),
-        major_version: read_u16_le(&header, 40),
+        signature_valid: header.starts_with(EVTX_FILE_SIGNATURE),
+        minor_version: read_u16_le(&header, 36),
+        major_version: read_u16_le(&header, 38),
         next_record_identifier: read_u64_le(&header, 24),
     })
 }
@@ -209,14 +216,12 @@ pub fn scan_evtx(path: &Path, max_records: usize) -> Result<EvtxScanResult, Stri
     let mut chunk_index = 0u64;
     let mut absolute_offset = FILE_HEADER_SIZE;
     loop {
-        let mut chunk_blob = vec![0u8; CHUNK_SIZE];
-        let bytes_read = file
-            .read(&mut chunk_blob)
+        let chunk_blob = read_block(&mut file, CHUNK_SIZE)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        let bytes_read = chunk_blob.len();
         if bytes_read == 0 {
             break;
         }
-        chunk_blob.truncate(bytes_read);
         if let Some(chunk) = scan_chunk_header(&chunk_blob, absolute_offset, chunk_index) {
             result.chunks.push(chunk.clone());
             let budget = max_records.saturating_sub(result.records.len());
@@ -246,6 +251,9 @@ mod tests {
         let mut blob = vec![0u8; FILE_HEADER_SIZE as usize + CHUNK_SIZE];
         blob[0..8].copy_from_slice(EVTX_FILE_SIGNATURE);
         blob[24..32].copy_from_slice(&3u64.to_le_bytes());
+        blob[36..38].copy_from_slice(&1u16.to_le_bytes());
+        blob[38..40].copy_from_slice(&3u16.to_le_bytes());
+        blob[40..42].copy_from_slice(&4096u16.to_le_bytes());
         let chunk = FILE_HEADER_SIZE as usize;
         blob[chunk..chunk + 8].copy_from_slice(EVTX_CHUNK_SIGNATURE);
         blob[chunk + 8..chunk + 16].copy_from_slice(&1u64.to_le_bytes());
@@ -270,6 +278,8 @@ mod tests {
         let result = scan_evtx(&dir, 1024).unwrap();
         assert!(result.file_header.signature_valid);
         assert_eq!(result.file_header.next_record_identifier, next_id);
+        assert_eq!(result.file_header.major_version, 3);
+        assert_eq!(result.file_header.minor_version, 1);
         assert_eq!(result.chunks.len(), 1);
         assert_eq!(result.records.len(), 1);
         assert_eq!(result.records[0].record_id, record_id);

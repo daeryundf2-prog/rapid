@@ -11,16 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::names::{
-    opened_id, path_id, target_id, Collision, FileId, OutputNames, DELETED_DIR, ROOT,
+    opened_id, path_id, target_id, Collision, FileId, OutputNames, Unavailable, DELETED_DIR, ROOT,
 };
 use crate::ntfs::{DirectReader, Media, Ntfs, Record, RecordTimes, Stream, VolRead};
 
 const CHUNK: i128 = 8 << 20;
 const MAX_DEPTH: u32 = 64;
 const MAX_CONSECUTIVE_MISSING: u64 = 100_000;
-// `_mft_record_count` asks the boot sector for `clusters_per_file_record`, which dissect's
-// BOOT_SECTOR does not have; the AttributeError leaves its divisor at 1024 on every volume.
-const RECORD_COUNT_DIVISOR: i128 = 1024;
 // `ExtractSpaceGuard`: free space is re-read after this many files or bytes.
 const SPACE_CHECK_EVERY_FILES: u64 = 256;
 const SPACE_CHECK_EVERY_BYTES: i128 = 1 << 30;
@@ -50,6 +47,14 @@ pub struct Stats {
     pub name_collision_renames: i128,
     pub name_collisions_unresolved: i128,
     pub time_restore_skips: i128,
+    /// Written files that hold fewer bytes than the record declares (their runs end outside the
+    /// image).
+    pub short_files: i128,
+    /// Written files that hold zeros because Windows keeps their content elsewhere
+    /// ([`Ntfs::content_unavailable_tag`]).
+    pub content_unavailable_files: i128,
+    /// MFT records left when the deleted sweep stopped after [`MAX_CONSECUTIVE_MISSING`].
+    pub deleted_sweep_unread_records: i128,
     pub file_limit: i128,
     /// Files `Options::skip_extensions` kept out of the output tree (never written, never
     /// counted as an error): selective extraction's catalog-only files.
@@ -58,7 +63,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 14] {
+    pub fn pairs(&self) -> [(&'static str, i128); 17] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -74,6 +79,12 @@ impl Stats {
                 self.name_collisions_unresolved,
             ),
             ("time_restore_skips", self.time_restore_skips),
+            ("short_files", self.short_files),
+            ("content_unavailable_files", self.content_unavailable_files),
+            (
+                "deleted_sweep_unread_records",
+                self.deleted_sweep_unread_records,
+            ),
             ("file_limit", self.file_limit),
             ("skipped_files", self.skipped_files),
             ("skipped_bytes", self.skipped_bytes),
@@ -305,13 +316,21 @@ impl<'a, M: Media> Walker<'a, M> {
             check_output_path(&parent.join(self.names.base(entry))).map_err(|_| Raised::Counted)?;
         }
         let stream = match self.ntfs.data_stream(record) {
-            Ok(stream) => stream,
+            Ok(mut stream) => {
+                // Paging files are written past the length NTFS records as initialized.
+                let source_name = self.names.source_name(entry).to_lowercase();
+                if NEVER_SKIP_NAMES.contains(&source_name.as_str()) {
+                    stream.valid = stream.size;
+                }
+                stream
+            }
             Err(_) => {
                 self.stats.errors += 1;
                 return Ok(());
             }
         };
         let times = self.ntfs.record_times(record);
+        let unavailable = self.ntfs.content_unavailable_tag(record, &stream);
         if self.plan.is_some() {
             let planned =
                 self.names
@@ -328,11 +347,14 @@ impl<'a, M: Media> Walker<'a, M> {
                 None => {
                     self.stats.files += 1;
                     self.stats.time_restore_skips += i128::from(times.is_none());
+                    self.note_unavailable(entry, unavailable);
                 }
                 Some(JobOutcome::Copied(bytes, restored)) => {
                     self.stats.files += 1;
                     self.stats.bytes += bytes;
+                    self.stats.short_files += i128::from(bytes < size);
                     self.stats.time_restore_skips += i128::from(!restored);
+                    self.note_unavailable(entry, unavailable);
                 }
                 Some(JobOutcome::ReadFailed) => self.stats.errors += 1,
             }
@@ -367,6 +389,8 @@ impl<'a, M: Media> Walker<'a, M> {
                 self.stats.time_restore_skips += i128::from(!restored);
                 self.stats.files += 1;
                 self.stats.bytes += copied;
+                self.stats.short_files += i128::from(copied < size);
+                self.note_unavailable(entry, unavailable);
             }
             Err(_) => {
                 self.stats.errors += 1;
@@ -374,6 +398,13 @@ impl<'a, M: Media> Walker<'a, M> {
             }
         }
         Ok(())
+    }
+
+    fn note_unavailable(&mut self, entry: usize, tag: Option<u32>) {
+        if let Some(tag) = tag {
+            self.stats.content_unavailable_files += 1;
+            self.names.record_unavailable(entry, tag);
+        }
     }
 
     /// `_walk_ntfs_dir`. `done` holds the segments the priority pass recovered; only that pass
@@ -537,7 +568,12 @@ impl<'a, M: Media> Walker<'a, M> {
 
     /// `_sweep_deleted_mft_records`.
     fn sweep_deleted(&mut self, extract_dir: &Path) -> Result<(), String> {
-        let total = self.ntfs.mft_size().div_euclid(RECORD_COUNT_DIVISOR).max(0) as u64;
+        let total = self
+            .ntfs
+            .mft_size()
+            .checked_div_euclid(self.ntfs.record_size)
+            .unwrap_or(0)
+            .max(0) as u64;
         let deleted_dir = extract_dir.join(crate::names::DELETED_SWEEP_DIR);
         let mut consecutive_missing: u64 = 0;
         for index in 0..total {
@@ -547,6 +583,7 @@ impl<'a, M: Media> Walker<'a, M> {
                 Err(_) => {
                     consecutive_missing += 1;
                     if consecutive_missing > MAX_CONSECUTIVE_MISSING && index > 16 {
+                        self.stats.deleted_sweep_unread_records = (total - index - 1) as i128;
                         break;
                     }
                     continue;
@@ -617,28 +654,33 @@ fn fatal_message(raised: Raised) -> String {
     }
 }
 
-/// The read/write loop of `_dump_ntfs_record` into the opened target: bytes counted as
-/// `size - max(remaining, 0)`.
+/// The read/write loop of `_dump_ntfs_record` into the opened target: the written part of the
+/// stream, then zeros up to `size` (a file length, not written blocks); returns the bytes counted.
 fn copy_into<V: VolRead>(
     stream: &Stream,
     size: i128,
     file: &mut fs::File,
     vol: &mut V,
 ) -> Result<i128, String> {
-    let mut remaining = size;
+    let written = stream.valid.min(size);
+    let mut produced: i128 = 0;
     let mut pos: i128 = 0;
-    while remaining > 0 {
-        let want = CHUNK.min(remaining);
+    while pos < written {
+        let want = CHUNK.min(written - pos);
         let chunk = stream.read(vol, pos, want)?;
-        pos += want.min(stream.size - pos).max(0);
+        pos += want;
         if chunk.is_empty() {
             break;
         }
         file.write_all(&chunk).map_err(|e| e.to_string())?;
-        remaining -= chunk.len() as i128;
+        produced += chunk.len() as i128;
+    }
+    if produced >= written && written < size {
+        file.set_len(size as u64).map_err(|e| e.to_string())?;
+        produced = size;
     }
     file.flush().map_err(|e| e.to_string())?;
-    Ok(size - remaining.max(0))
+    Ok(produced)
 }
 
 /// `_restore_record_times` on the written file: false (counted in `time_restore_skips`) when the
@@ -1062,6 +1104,8 @@ pub struct Outcome {
     /// Records written under a tagged name or not at all because their name was taken
     /// (`output_name_collisions`, the first [`crate::names::REPORT_LIMIT`]).
     pub collisions: Vec<Collision>,
+    /// Files written as zeros because their content is outside the unnamed stream.
+    pub unavailable: Vec<Unavailable>,
     pub walk_seconds: f64,
     pub copy_seconds: f64,
     /// Why the parallel plan could not be used, which made the walk run again sequentially (exact
@@ -1138,6 +1182,11 @@ pub fn extract<'a, M: Media>(
                             }
                         })
                         .sum();
+                    planner.stats.short_files = jobs
+                        .iter()
+                        .zip(&outcomes)
+                        .filter(|(job, o)| matches!(o, JobOutcome::Copied(n, _) if *n < job.size))
+                        .count() as i128;
                     // Every planned file was written: the skips are the copies that kept their
                     // extraction time (the plan only counted records without times).
                     planner.stats.time_restore_skips = outcomes
@@ -1150,6 +1199,7 @@ pub fn extract<'a, M: Media>(
                     return Ok(Outcome {
                         stats: planner.stats,
                         collisions: planner.names.report,
+                        unavailable: planner.names.unavailable,
                         walk_seconds,
                         copy_seconds: copying.elapsed().as_secs_f64(),
                         rerun_reason: None,
@@ -1179,6 +1229,7 @@ pub fn extract<'a, M: Media>(
                     return Ok(Outcome {
                         stats: replay.stats,
                         collisions: replay.names.report,
+                        unavailable: replay.names.unavailable,
                         walk_seconds,
                         copy_seconds: copying.elapsed().as_secs_f64(),
                         rerun_reason: None,
@@ -1202,6 +1253,7 @@ pub fn extract<'a, M: Media>(
     Ok(Outcome {
         stats: walker.stats,
         collisions: walker.names.report,
+        unavailable: walker.names.unavailable,
         walk_seconds: sequential.elapsed().as_secs_f64(),
         copy_seconds: 0.0,
         rerun_reason,

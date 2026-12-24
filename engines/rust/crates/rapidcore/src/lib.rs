@@ -362,6 +362,7 @@ impl ArtifactRecordV1 {
         if let Some(value) = chunk_index {
             fields.insert("chunk_index".to_string(), serde_json::Value::from(value));
         }
+        let binxml_decoded = binxml_status == "decoded";
         fields.insert(
             "binxml_status".to_string(),
             serde_json::Value::String(binxml_status),
@@ -414,7 +415,11 @@ impl ArtifactRecordV1 {
             validation_required: true,
             commercial_grade_ready: false,
             commercial_grade_blockers: vec![
-                "record-header-only-no-binxml-decoding".to_string(),
+                if binxml_decoded {
+                    "native-binxml-decode-not-cross-validated".to_string()
+                } else {
+                    "record-header-only-no-binxml-decoding".to_string()
+                },
                 "full-binxml-object-model-validation-required".to_string(),
                 "provider-message-resource-rendering-not-implemented".to_string(),
                 "cross-tool-validation-required".to_string(),
