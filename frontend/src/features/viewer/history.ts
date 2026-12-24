@@ -14,17 +14,8 @@ export class TargetHistory {
 
   constructor(private readonly limit = HISTORY_LIMIT) {}
 
-  /** WHY: a back step into another run would show one case's evidence under another case's name and write its `row=` there. */
-  enterRun(runId: string): void {
-    const current = this.entries[this.index];
-    if (!current || current.runId === runId) return;
-    this.entries = [];
-    this.index = -1;
-  }
-
   /** Record a newly shown target. Re-showing the current entry is a no-op. */
   visit(target: ViewerTarget): void {
-    this.enterRun(target.runId);
     const current = this.entries[this.index];
     if (current && targetKey(current) === targetKey(target)) {
       this.entries[this.index] = target;

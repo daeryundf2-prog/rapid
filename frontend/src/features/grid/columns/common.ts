@@ -140,6 +140,12 @@ export function strOrNull(value: unknown): string | null {
   return text ? text : null;
 }
 
+/** WHY: a SQLite rowid past 53 bits arrives as text (`parseEvidenceJson`); it still names its evidence row. */
+export function sqliteRowid(value: unknown): number | string | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  return typeof value === "string" && /^-?\d+$/.test(value) ? value : undefined;
+}
+
 export function baseName(path: string | null | undefined): string {
   if (!path) return "";
   const trimmed = path.replace(/[\\/]+$/, "");

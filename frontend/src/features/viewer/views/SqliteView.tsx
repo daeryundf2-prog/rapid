@@ -130,7 +130,7 @@ function WalBanner({
 interface SqliteViewProps {
   runId: string;
   preview: SourcePreview;
-  highlight?: { table?: string; rowid?: number };
+  highlight?: { table?: string; rowid?: number | string };
   /** A record row: say when its own row cannot be located instead of implying the shown rows are it. */
   record?: boolean;
 }

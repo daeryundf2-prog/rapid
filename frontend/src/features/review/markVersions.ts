@@ -64,6 +64,22 @@ export function markWriteSeq(): number {
   return writeSeq;
 }
 
+let writesInFlight = 0;
+
+/** WHY: until `write` has stored or lost its verdict, every review map that arrives is older than it. */
+export async function duringMarkWrite<T>(write: Promise<T>): Promise<T> {
+  writesInFlight += 1;
+  try {
+    return await write;
+  } finally {
+    writesInFlight -= 1;
+  }
+}
+
+export function marksBeingWritten(): boolean {
+  return writesInFlight > 0;
+}
+
 /**
  * A review-map load: every mark it lists, active (`marks`) and hidden (`hidden`: cleared or
  * assignment-only), each with its version. `since`: the write sequence when the load started; a

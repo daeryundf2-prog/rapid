@@ -11,7 +11,7 @@ import type { Route } from "../../router";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { artifactTypeLabel } from "../filters/typeLabels";
-import { isRecord } from "../grid/columns/common";
+import { isRecord, sqliteRowid } from "../grid/columns/common";
 import { eventTypeLabel } from "../grid/columns/timeline";
 import { recordCitationParts, recordTime } from "./citation";
 import { layoutFields } from "./fieldSheets";
@@ -24,7 +24,7 @@ export const FILE_LEVEL_ONLY = "파일 단위까지 추적";
 
 export type RecordOpen =
   | { kind: "hex"; offset: number; length?: number }
-  | { kind: "sqlite"; table: string; rowid?: number }
+  | { kind: "sqlite"; table: string; rowid?: number | string }
   | { kind: "route"; route: Route };
 
 export interface RecordHeadModel {
@@ -113,7 +113,7 @@ export function recordHeadModel(
   const source = sourceRecordRef(row, target.runId);
   if (source) locator.push(`원본 레코드=${source.output} #${source.index}`);
   const table = typeof fields.source_table === "string" && fields.source_table ? fields.source_table : null;
-  const rowid = typeof fields.source_row_id === "number" ? fields.source_row_id : undefined;
+  const rowid = sqliteRowid(fields.source_row_id);
   if (table) locator.push(`SQLite ${table} 테이블${rowid !== undefined ? ` 행 id ${rowid}` : ""}`);
   const range = recordByteRange(record) ?? (target.highlight?.offset !== undefined ? target.highlight : null);
   if (range?.offset !== undefined) {

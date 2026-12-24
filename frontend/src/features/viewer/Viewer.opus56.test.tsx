@@ -223,7 +223,7 @@ describe("메모", () => {
 });
 
 describe("navigation", () => {
-  it("Alt+← never brings another case's evidence into the open case", async () => {
+  it("Alt+← to another run's row says it is not this run's evidence", async () => {
     window.location.hash = "#/case/run-A/explore/files";
     useAppStore.getState().syncRouteFromLocation(parseHash(window.location.hash));
     open();
@@ -239,8 +239,10 @@ describe("navigation", () => {
         key: "ArrowLeft",
         altKey: true,
       });
-      expect(getViewerTarget()?.runId).toBe("run-B");
-      expect(useAppStore.getState().route.row?.locator).toBe("/candidates/2");
+      expect(getViewerTarget()?.runId).toBe("run-A");
+      expect(screen.getByText(/앞서 연 다른 처리 작업의 행입니다/)).toBeTruthy();
+      act(() => useAppStore.getState().setViewerTarget(targetOf(b, "run-B"), { row: b }));
+      expect(screen.queryByText(/앞서 연 다른 처리 작업의 행입니다/)).toBeNull();
     } finally {
       off();
     }

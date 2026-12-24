@@ -5,16 +5,11 @@ import { setViewerTarget } from "./adapter";
 import { targetKey } from "./history";
 import { viewerSession } from "./session";
 
-export function useViewerHistory(target: ViewerTarget | null, row: GridRow | null, runId: string | null) {
+export function useViewerHistory(target: ViewerTarget | null, row: GridRow | null) {
   // Alt+←/→ history survives a remount of the viewer (review B2-3): it lives in the session.
   const history = useRef(viewerSession().history);
   const historyRows = useRef(viewerSession().rows);
   const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
-  useEffect(() => {
-    if (!runId) return;
-    history.current.enterRun(runId);
-    bumpHistory();
-  }, [runId]);
   useEffect(() => {
     if (!target) return;
     history.current.visit(target);

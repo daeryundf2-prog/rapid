@@ -1,4 +1,3 @@
-import { REPORT_MAX_ITEMS } from "../contracts/report";
 import { api, downloadFile } from "./client";
 
 const run = (runId: string) => `/api/runs/${encodeURIComponent(runId)}`;
@@ -39,12 +38,6 @@ export function createReviewerBundle(
 }
 
 export const reviewerBundleFile = (runId: string) => `${run(runId)}/reviewer-bundle/file`;
-
-export function getSubmissionManifest(runId: string, includeAll = false, maxItems = REPORT_MAX_ITEMS) {
-  return api<Record<string, unknown>>(
-    `${run(runId)}/submission-manifest?include_all=${includeAll}&max_items=${maxItems}`,
-  );
-}
 
 export const submissionManifestFile = (runId: string) => `${run(runId)}/submission-manifest/file`;
 

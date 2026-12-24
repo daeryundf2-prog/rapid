@@ -4,7 +4,7 @@ import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPack
 import { DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
-import { NO_CANDIDATES_REASON } from "./exports";
+import { CANDIDATES_UNKNOWN_REASON, NO_CANDIDATES_REASON } from "./exports";
 import { ImportDialog } from "./ImportDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
@@ -222,10 +222,18 @@ describe("ReportDialog / export commands", () => {
     expect(screen.getAllByTestId("disabled-reason")).toHaveLength(1);
   });
 
-  it("says the count could not be read instead of 0건", async () => {
-    mockFetch({ "GET /api/runs/r1/review-counts": { ...review(0), unreadable: ["case_db"] } });
+  it("does not export while the count could not be read, and reads it again on request", async () => {
+    let answer: Record<string, unknown> = { ...review(0), unreadable: ["case_db"] };
+    mockFetch({ "GET /api/runs/r1/review-counts": () => answer });
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText(/확인 못 함: .*케이스 DB/);
+    const submit = screen.getByRole("button", { name: "내보내기" });
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    expect(submit.getAttribute("title")).toBe(CANDIDATES_UNKNOWN_REASON);
+    answer = review(3);
+    fireEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await screen.findByText("보고서 포함 3건");
+    expect(submit.getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("creates the case report then downloads the chosen format", async () => {
@@ -271,6 +279,11 @@ describe("ReportDialog / export commands", () => {
         .find((c) => c.id === "export.open")
         ?.disabledReason?.(ctx),
     ).toBeUndefined();
+    const unread = buildCaseCommands({ reportCandidates: undefined });
+    const unreadReason = (id: string) => unread.find((c) => c.id === id)?.disabledReason?.(ctx);
+    expect(unreadReason("export.open")).toBeUndefined();
+    expect(unreadReason("export.reviewer-bundle")).toBe(CANDIDATES_UNKNOWN_REASON);
+    expect(unreadReason("export.submission-manifest")).toBe(CANDIDATES_UNKNOWN_REASON);
   });
 });
 

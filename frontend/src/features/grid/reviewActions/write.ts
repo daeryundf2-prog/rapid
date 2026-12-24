@@ -15,6 +15,7 @@ import type { GridRow } from "../../../contracts/collection";
 import { currentReviewer } from "../../review/author";
 import {
   currentVersion,
+  duringMarkWrite,
   noteSeenVersion,
   noteWrittenMarks,
   resolvePin,
@@ -238,7 +239,11 @@ function openConflictPrompt(
   return choice;
 }
 
-export async function applyBody(
+export function applyBody(...args: Parameters<typeof writeBody>): Promise<ApplyResult> {
+  return duringMarkWrite(writeBody(...args));
+}
+
+async function writeBody(
   runId: string,
   rows: GridRow[],
   body: MarkPayload,

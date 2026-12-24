@@ -8,6 +8,7 @@ import {
   downloadFile,
   downloadNameFromDisposition,
   errorMessageFromDetail,
+  parseEvidenceJson,
   setAuthToken,
 } from "./client";
 
@@ -314,6 +315,33 @@ describe("64-bit integers in evidence JSON", () => {
     expect(await api("/api/runs/r1/source-sqlite-table")).toEqual({
       rows: [{ t: "13300000000000001", id: "-1234567890123456789", n: 42, r: 1.5 }],
       s: "1,2",
+    });
+  });
+
+  it("keep them in a browser whose JSON reviver gets no source text", () => {
+    const parse = JSON.parse;
+    vi.spyOn(JSON, "parse").mockImplementation((text, reviver) =>
+      parse(text, reviver && ((key: string, value: unknown) => reviver.call({}, key, value))),
+    );
+    expect(
+      parseEvidenceJson('{"values":[18446744073709551615, 7],"q":"\\": 99999999999999999999,"}'),
+    ).toEqual({
+      values: ["18446744073709551615", 7],
+      q: '": 99999999999999999999,',
+    });
+  });
+
+  it("an id field has one type in every row, and a quantity stays a number", () => {
+    expect(
+      parseEvidenceJson('[{"rowid":7,"size":10},{"rowid":9007199254740993,"size":9223372036854775807}]'),
+    ).toEqual([
+      { rowid: "7", size: 10 },
+      { rowid: "9007199254740993", size: "9223372036854775807" },
+    ]);
+    expect(parseEvidenceJson('{"rowid":7,"chat_id":7,"message_id":"x"}')).toEqual({
+      rowid: 7,
+      chat_id: "7",
+      message_id: "x",
     });
   });
 });

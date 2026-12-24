@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getReviewCounts } from "../../api/caseDb";
 import { pushToast } from "../../components/toastStore";
 import { caseLinkOf } from "./caseLink";
@@ -37,11 +37,20 @@ export function ReportDialog({
     enabled: Boolean(runId),
     retry: false,
   });
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const exportMutation = useMutation({
     mutationFn: () =>
       performExport("case-report", runId as string, { format, meta: { title, caseNumber, investigator } }),
     onSuccess: (name) => onNotice?.(`${name} 내려받기를 요청했습니다.`),
     onError: (error) => {
+      // WHY: the open dialog shows the failure itself; an evidence report that fails after the dialog was closed has only the toast.
+      if (shown.current) return;
       pushToast(`내보내기 실패: ${error instanceof Error ? error.message : "알 수 없는 오류"}`, "error");
     },
   });
@@ -49,7 +58,7 @@ export function ReportDialog({
     exportDisabledReason(REPORT_ACTION, {
       runId,
       runIsActive,
-      reportCandidates: counts.data?.report_candidates,
+      reportCandidates: counts.isError ? undefined : counts.data?.report_candidates,
     }) ?? (exportMutation.isPending ? "내보내는 중입니다" : undefined);
 
   return (
@@ -74,11 +83,24 @@ export function ReportDialog({
     >
       <p className="case-help">
         보고서 포함{" "}
-        {counts.data
-          ? `${counts.data.report_candidates.toLocaleString("ko-KR")}건`
-          : counts.isError
-            ? `확인 못 함: ${counts.error.message}`
+        {counts.isError
+          ? `확인 못 함: ${counts.error.message}`
+          : counts.data
+            ? `${counts.data.report_candidates.toLocaleString("ko-KR")}건`
             : "확인 중"}
+        {counts.isError ? (
+          <>
+            {" "}
+            <button
+              type="button"
+              className="button"
+              disabled={counts.isFetching}
+              onClick={() => void counts.refetch()}
+            >
+              다시 확인
+            </button>
+          </>
+        ) : null}
       </p>
       <div className="case-field">
         <label className="case-label" htmlFor="report-format">

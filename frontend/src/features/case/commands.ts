@@ -175,7 +175,9 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       id: REPORT_ACTION.commandId,
       label: "보고서 내보내기…",
       group: "export",
-      disabledReason: exportReason(REPORT_ACTION),
+      disabledReason: (ctx) =>
+        // WHY: an unread verdict count blocks the export, not the dialog: the dialog says why and reads the counts again.
+        exportReason({ ...REPORT_ACTION, needsCandidates: facts.reportCandidates !== undefined })(ctx),
       run: () => dialogs().openDialog("report"),
     },
   ];

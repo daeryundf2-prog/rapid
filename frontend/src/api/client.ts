@@ -142,20 +142,47 @@ export function errorMessageFromDetail(detail: unknown, status?: number): string
 /** WHY: evidence values are 64-bit (FILETIME, file ids, byte offsets); an integer of 16 digits or more may not fit a JS number. */
 const LONG_INTEGER = /[[:,]\s*-?\d{16,}\s*[,\]}]/;
 
+/** WHY: messenger ids are 64-bit keys of an evidence database, never quantities; one that fits a JS number must still equal and sort like its neighbours. */
+const MESSENGER_ID_FIELDS = [
+  "chat_id",
+  "log_id",
+  "message_id",
+  "user_id",
+  "author_id",
+  "sender_id",
+  "contact_id",
+];
+const NUMERIC_MESSENGER_ID = new RegExp(`"(?:${MESSENGER_ID_FIELDS.join("|")})"\\s*:\\s*-?\\d`);
+const ID_FIELD = /(?:^|_)(?:row)?id$|[a-z]I[dD]$/;
+const JSON_STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
 /**
  * WHY: SQLite rowids, Chrome microsecond times, FILETIME ticks and messenger ids are 64-bit JSON integers; a
- * JS number holds 53 bits, so an evidence value past that was shown rounded. Such an integer keeps its source text.
+ * JS number holds 53 bits, so an evidence value past that was shown rounded. Such an integer keeps its source
+ * text, taken from the body itself because older browsers give a JSON reviver no source text. An id field
+ * that holds one such value is text in every row of the answer.
  */
 export function parseEvidenceJson(text: string): unknown {
-  if (!LONG_INTEGER.test(text)) return JSON.parse(text);
-  const keepLongIntegers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
-    typeof value === "number" &&
-    !Number.isSafeInteger(value) &&
-    context?.source !== undefined &&
-    /^-?\d+$/.test(context.source)
-      ? context.source
-      : value;
-  return JSON.parse(text, keepLongIntegers);
+  if (!LONG_INTEGER.test(text) && !NUMERIC_MESSENGER_ID.test(text)) return JSON.parse(text);
+  const textFields = new Set(MESSENGER_ID_FIELDS);
+  let name = "";
+  let nameEnd = 0;
+  const kept = text.replace(JSON_STRING_OR_NUMBER, (token: string, at: number) => {
+    if (token.startsWith('"')) {
+      name = token;
+      nameEnd = at + token.length;
+      return token;
+    }
+    if (!/^-?\d+$/.test(token) || Number.isSafeInteger(Number(token))) return token;
+    if (/^\s*:\s*$/.test(text.slice(nameEnd, Math.min(at, nameEnd + 32)))) {
+      const field = JSON.parse(name) as string;
+      if (ID_FIELD.test(field)) textFields.add(field);
+    }
+    return `"${token}"`;
+  });
+  return JSON.parse(kept, (key: string, value: unknown) =>
+    typeof value === "number" && Number.isInteger(value) && textFields.has(key) ? String(value) : value,
+  );
 }
 
 export const NO_SERVER_REASON = "서버에 연결하지 못했습니다. 서버가 실행 중인지 확인한 뒤 다시 시도하세요.";

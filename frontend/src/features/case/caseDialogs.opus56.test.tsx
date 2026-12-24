@@ -14,6 +14,7 @@ import { useCaseDialogs } from "./dialogs";
 import { EvidenceHashButton, SealDetails } from "./IntegritySeal";
 import { caseQueryKey, sealState } from "./integrity";
 import { Modal } from "./Modal";
+import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { SearchOptionsButton } from "./SearchOptionsPopover";
 import { useSearchState } from "./searchState";
@@ -316,6 +317,26 @@ describe("CaseFeature dialogs", () => {
     view.rerender(ui("r2"));
     const field = () => screen.queryByLabelText("사건 번호 (선택)") as HTMLInputElement | null;
     expect(field()?.value ?? "").not.toBe("2026-A");
+  });
+
+  it("shows a failed report export once: in the open dialog, or as a toast after it was closed", async () => {
+    useToastStore.getState().clear();
+    const late = deferred<Response>();
+    const answers: Array<Response | Promise<Response>> = [fail("디스크가 가득 찼습니다"), late.promise];
+    const { calls } = mockFetch({
+      "GET /api/runs/r1/review-counts": { report_candidates: 3 },
+      "POST /api/runs/r1/case-report": () => answers.shift(),
+    });
+    const view = renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    await screen.findByText("보고서 포함 3건");
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await screen.findByText(/디스크가 가득 찼습니다/);
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await waitFor(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(2));
+    view.unmount();
+    late.resolve(fail("디스크가 가득 찼습니다"));
+    await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1));
   });
 
   it("a save that answers after its dialog was closed leaves the next dialog open", async () => {

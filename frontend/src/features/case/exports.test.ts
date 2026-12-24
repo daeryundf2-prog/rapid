@@ -93,7 +93,6 @@ describe("report item cap", () => {
       "GET /api/runs/run-1/case-report/file/html": file,
       "POST /api/runs/run-1/reviewer-bundle": {},
       "GET /api/runs/run-1/reviewer-bundle/file": file,
-      "GET /api/runs/run-1/submission-manifest": {},
       "GET /api/runs/run-1/submission-manifest/file": file,
     });
     const { performExport } = await import("./exports");
@@ -103,14 +102,13 @@ describe("report item cap", () => {
     await performExport("submission-manifest", "run-1");
     const report = calls.find((call) => call.method === "POST" && call.url.endsWith("/case-report"));
     const bundle = calls.find((call) => call.method === "POST" && call.url.endsWith("/reviewer-bundle"));
-    const manifest = calls.find((call) => call.url.includes("/submission-manifest?"));
     expect(report?.body).toMatchObject({ max_items: 5000 });
     expect(bundle?.body).toMatchObject({ max_items: 5000 });
-    expect(manifest?.url).toContain("max_items=5000");
     const bundleFile = calls.find((call) => call.url.includes("/reviewer-bundle/file"));
     const manifestFile = calls.find((call) => call.url.includes("/submission-manifest/file"));
     expect(bundleFile?.url).toContain("max_items=5000");
     expect(manifestFile?.url).toContain("max_items=5000");
+    expect(calls.filter((call) => call.url.includes("/submission-manifest"))).toHaveLength(1);
   });
 
   it("refuses before export above the cap, naming how many fit and how many to remove", async () => {

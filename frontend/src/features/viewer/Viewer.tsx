@@ -127,7 +127,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     if (!metaShown) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
   }, [fileKey, metaSize, metaShown]);
-  const history = useViewerHistory(target, row, ctx.runId);
+  const history = useViewerHistory(target, row);
 
   // ---- session marks ------------------------------------------------------
   const [marks, setMarks] = useState<Record<string, string[]>>({});
@@ -327,6 +327,12 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </button>
         )}
       </div>
+      {target && ctx.runId && target.runId !== ctx.runId ? (
+        <p className="viewer-warning">
+          앞서 연 다른 처리 작업의 행입니다. 지금 연 처리 작업의 증거가 아니며, 판정은 그 처리 작업에
+          저장됩니다.
+        </p>
+      ) : null}
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}

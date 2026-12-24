@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CollectionId, GridRow } from "../../contracts/collection";
+import { marksBeingWritten } from "../review/markVersions";
 import type { ReviewMap } from "./reviewMap";
 
 interface OverlayEntry {
@@ -13,17 +14,24 @@ interface OverlayEntry {
 
 const EMPTY_OVERLAY: ReadonlyMap<string, (row: GridRow) => GridRow> = new Map();
 
+/**
+ * WHY: a review map that arrives while a mark is being written was read before that write; dropping the
+ * optimistic verdict for it put rows the examiner had already judged back into the list. The write's own
+ * reload follows and replaces the entry.
+ */
 function stillApplies(
   entry: OverlayEntry,
   runId: string | null,
   reviewMap: ReviewMap | undefined,
   collectionId: CollectionId,
   signature: string,
+  writing: boolean,
 ): boolean {
   return (
     entry.runId === runId &&
-    entry.baseReviewMap === reviewMap &&
-    !(collectionId === "review" && entry.baseSignature !== signature)
+    (writing ||
+      (entry.baseReviewMap === reviewMap &&
+        !(collectionId === "review" && entry.baseSignature !== signature)))
   );
 }
 
@@ -36,9 +44,10 @@ export function useRowOverlay(
   const [overlayEntries, setOverlayEntries] = useState<OverlayEntry[]>([]);
   const overlayContextRef = useRef({ runId, reviewMap, signature });
   overlayContextRef.current = { runId, reviewMap, signature };
+  const writing = marksBeingWritten();
   const overlay = useMemo(() => {
     const active = overlayEntries.filter((entry) =>
-      stillApplies(entry, runId, reviewMap, collectionId, signature),
+      stillApplies(entry, runId, reviewMap, collectionId, signature, writing),
     );
     if (active.length === 0) return EMPTY_OVERLAY;
     const map = new Map<string, (row: GridRow) => GridRow>();
@@ -49,14 +58,20 @@ export function useRowOverlay(
       }
     }
     return map;
-  }, [overlayEntries, runId, reviewMap, collectionId, signature]);
+  }, [overlayEntries, runId, reviewMap, collectionId, signature, writing]);
   useEffect(() => {
     setOverlayEntries((prev) => {
-      if (prev.length === 0) return prev;
-      const kept = prev.filter((entry) => stillApplies(entry, runId, reviewMap, collectionId, signature));
+      const kept = prev.filter((entry) =>
+        stillApplies(entry, runId, reviewMap, collectionId, signature, writing),
+      );
+      const moved = kept.some(
+        (entry) => entry.baseReviewMap !== reviewMap || entry.baseSignature !== signature,
+      );
+      if (moved)
+        return kept.map((entry) => ({ ...entry, baseReviewMap: reviewMap, baseSignature: signature }));
       return kept.length === prev.length ? prev : kept;
     });
-  }, [runId, reviewMap, collectionId, signature]);
+  }, [runId, reviewMap, collectionId, signature, writing]);
   // Patched rows are memoised per (base row, patch) so row identity is stable across renders.
   const patched = useMemo(() => new WeakMap<GridRow, { fn: (row: GridRow) => GridRow; out: GridRow }>(), []);
   const applyOverlay = useCallback(

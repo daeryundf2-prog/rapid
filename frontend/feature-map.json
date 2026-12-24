@@ -2121,6 +2121,18 @@
       "api": [],
       "context": "features/explorers/RegistryExplorer.tsx#RegistryExplorer"
     },
+    "ReportDialog.button.다시 확인": {
+      "label": "다시 확인",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 확인"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ReportDialog.tsx#ReportDialog"
+    },
     "ReportDialog.button.취소": {
       "label": "취소",
       "kind": "action",
