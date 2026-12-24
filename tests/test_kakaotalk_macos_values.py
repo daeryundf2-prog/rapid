@@ -19,7 +19,7 @@ UUID = "12345678-ABCD-4EF0-9123-456789ABCDEF"
 USER_ID = 424242
 STORE = Path("Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac")
 SQLCIPHER = shutil.which("sqlcipher")
-# Column names: https://github.com/hyoseop1231/talkdrive-backup-custom/blob/main/research/decryption/macos_sqlcipher.md
+# WHY: column names of the evidence schema: https://github.com/hyoseop1231/talkdrive-backup-custom/blob/main/research/decryption/macos_sqlcipher.md
 SCHEMA = """
 CREATE TABLE NTChatMessage(chatId INTEGER, logId INTEGER, msgId INTEGER, authorId INTEGER, type INTEGER,
     message TEXT, attachment TEXT, sentAt INTEGER, localFilePath TEXT);
