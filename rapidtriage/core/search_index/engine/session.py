@@ -72,6 +72,7 @@ class SearchIndex:
         self.meta = meta
         self.budget = budget
         self.connection = open_read_only(index_path)
+        self.hashset_aliases: dict[str, str] = {}
         try:
             register_functions(self.connection)
             self.connection.set_progress_handler(self._progress, PROGRESS_OPCODES)
@@ -134,6 +135,17 @@ class SearchIndex:
         return str(row[0]) if row else ""
 
     @functools.cached_property
+    def generation(self) -> str:
+        """Changes with every incremental commit (the build keeps its id while its rows are replaced)."""
+        row = self.connection.execute("SELECT value FROM search_meta WHERE key = 'generation'").fetchone()
+        return str(row[0]) if row else ""
+
+    @property
+    def revision(self) -> str:
+        """The build and its incremental generation: what cursors and cached pages belong to."""
+        return f"{self.build_id}:{self.generation}" if self.generation else self.build_id
+
+    @functools.cached_property
     def missing_media_hashes(self) -> Mapping[str, int]:
         summary = self.meta.get("summary")
         if isinstance(summary, Mapping) and isinstance(summary.get("media_missing_hash_counts"), Mapping):
@@ -170,6 +182,15 @@ class SearchIndex:
         row = self.connection.execute("SELECT MAX(ts) FROM search_doc").fetchone()
         return int(row[0]) if row and row[0] is not None else None
 
+    def reset_query_state(self) -> None:
+        """Drop an earlier query's temp tables before preparing another on this connection.
+
+        Hash sets stay attached (``hashset_aliases``) and are reused: SQLite refuses DETACH inside the read
+        transaction that keeps every term of a request on one index snapshot."""
+        connection = self.connection
+        for (name,) in connection.execute("SELECT name FROM temp.sqlite_master WHERE type = 'table'").fetchall():
+            connection.execute(f'DROP TABLE temp."{name}"')
+
     def prepare(
         self,
         parsed: ParsedQuery,
@@ -190,6 +211,7 @@ class SearchIndex:
             hashset_resolver=hashset_resolver,
             zone_undetermined=self.zone_undetermined,
             fixed_offset_note="" if options.tz else str(self.meta.get("tz_note") or ""),
+            connection_aliases=self.hashset_aliases,
         )
         ctx.warnings.extend(parsed.warnings)
         compiler = Compiler(ctx)

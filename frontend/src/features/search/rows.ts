@@ -38,7 +38,7 @@ export function resetSearchCursors(): void {
 }
 
 /** One index page and the server's notes on the query. */
-async function indexPage(
+async function cursorPage(
   runId: string,
   q: string,
   query: SearchPageQuery,
@@ -46,7 +46,8 @@ async function indexPage(
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   const indexRequestedAt = Date.now();
   const key = `${runId}\u0000${q}`;
-  const known = cursors.get(key) ?? new Map<number, string>();
+  // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
+  const known = (query.offset === 0 ? undefined : cursors.get(key)) ?? new Map<number, string>();
   cursors.set(key, known);
   let position = 0;
   let cursor: string | undefined;
@@ -107,6 +108,26 @@ async function indexPage(
     },
     warnings: page.warnings,
   };
+}
+
+const INDEX_CHANGED = "검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.";
+
+async function indexPage(
+  runId: string,
+  q: string,
+  query: SearchPageQuery,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
+  try {
+    return await cursorPage(runId, q, query, signal);
+  } catch (error) {
+    const refused =
+      error instanceof ApiError &&
+      error.status === 400 &&
+      error.message.startsWith("커서가 이 질의에 맞지 않습니다");
+    if (!refused) throw error;
+    throw new Error(INDEX_CHANGED);
+  }
 }
 
 interface ScanResult {
@@ -217,7 +238,7 @@ async function searchPage(
         // No usable index (none yet, or unreadable): the bounded scan still answers.
         if (!isMissingIndex(error)) throw error;
         if (first === "index") {
-          throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
+          throw new Error(INDEX_CHANGED);
         }
         activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
       }

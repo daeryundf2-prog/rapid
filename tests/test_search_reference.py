@@ -169,6 +169,17 @@ class CaseSearchReferenceTests(unittest.TestCase):
             with self.subTest(keyword=keyword):
                 self.assertEqual(self.search(keyword)["summary"]["source_counts"], {"documents": count})
 
+    def test_a_short_keyword_past_the_document_scan_budget_is_reported_as_partial(self) -> None:
+        self.import_documents(["무관", "무관", "계약 AB"])
+        with mock.patch("rapidtriage.core.case_db.search.documents.DOCUMENT_SUBSTRING_SCAN_BUDGET", 2):
+            for keywords, partial in ((["계약"], True), (["계약 AB"], False)):
+                with self.subTest(keywords=keywords):
+                    result = self.search(*keywords)
+                    plan = {row["source"]: row for row in result["large_case_search_plan"]["sources"]}
+                    self.assertEqual(plan["documents"]["partial_coverage_warning"], partial)
+                    self.assertEqual("일부 행만 검색했습니다: 문서" in " ".join(result["warnings"]), partial)
+                    self.assertEqual("documents" in result["reportability_decision"]["partial_sources"], partial)
+
     def test_a_source_filter_is_applied_before_the_window_is_cut(self) -> None:
         self.import_texts(["evil evil evil"] * 20, indicators=["https://long.example/" + "a/" * 40 + "evil"])
         with mock.patch("rapidtriage.core.case_db.database.case_database.CASE_SEARCH_STABLE_WINDOW", 5):
@@ -205,6 +216,46 @@ class CaseSearchReferenceTests(unittest.TestCase):
         self.assertEqual(self.search("★")["summary"]["source_counts"], {"artifacts": 1, "files": 1, "timeline": 1})
         self.assertIsNotNone(plan["artifacts"]["scan_candidate_limit"])
         self.assertTrue(any("★" in note for note in plan["artifacts"]["notes"]))
+
+    def test_every_page_of_a_bounded_scan_is_cut_from_the_rows_of_the_first_page(self) -> None:
+        self.import_texts(["★ 가", "★ 나", "★ 다", "무관", "★ 라", "★ 마", "★ 바"])
+        cursors = "rapidtriage.core.case_db.search.cursors"
+        with mock.patch(f"{cursors}.CASE_DB_SEARCH_MIN_SCAN_ROWS", 1), mock.patch(f"{cursors}.CASE_DB_SEARCH_SCAN_OVERSAMPLE", 1):
+            shown: list[tuple[str, str]] = []
+            limits: list[int] = []
+            pools: list[int] = []
+            cursor = ""
+            while len(limits) < 20:
+                result = self.search("★", limit=2, cursor=cursor)
+                shown.extend((match["source"], match["target_id"]) for match in result["matches"])
+                limits.append(result["options"]["scan_candidate_limit"])
+                pools.append(result["summary"]["total_returnable_count"])
+                cursor = result["summary"]["next_cursor"]
+                if not cursor:
+                    break
+        self.assertEqual(set(limits), {3})
+        self.assertEqual(len(set(pools)), 1)
+        self.assertEqual(len(shown), len(set(shown)))
+        self.assertEqual(len(shown), pools[0])
+        self.assertGreater(len(limits), 2)
+
+    def test_pages_past_the_stable_window_are_cut_from_the_first_page_pool(self) -> None:
+        self.import_texts([f"evil {index}" for index in range(12)])
+        with mock.patch("rapidtriage.core.case_db.database.case_database.CASE_SEARCH_STABLE_WINDOW", 5):
+            shown: list[tuple[str, str]] = []
+            pools: list[int] = []
+            cursor = ""
+            while len(pools) < 30:
+                result = self.search("evil", limit=2, cursor=cursor)
+                shown.extend((match["source"], match["target_id"]) for match in result["matches"])
+                pools.append(result["summary"]["total_returnable_count"])
+                cursor = result["summary"]["next_cursor"]
+                if not cursor:
+                    break
+        self.assertEqual(set(pools), {15})
+        self.assertEqual(len(shown), len(set(shown)))
+        self.assertEqual(len(shown), 15)
+        self.assertIn("출처마다 앞 5건까지만 페이지로 넘겨 볼 수 있어", " ".join(result["warnings"]))
 
 
 class ScanLimitTests(unittest.TestCase):

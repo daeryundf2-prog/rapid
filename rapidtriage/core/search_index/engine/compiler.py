@@ -32,6 +32,8 @@ from .wall_clocks import Window, inside_sql
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
 AFTER_HOURS_END = 6
+AROUND_MAX_SPANS = 256
+AROUND_REFERENCE_ROWS = 4096
 AROUND_REF_RE = re.compile(
     r"^(?:(?P<collection>[a-z]+)(?::(?P<kind>[A-Za-z0-9_.-]{1,64}))?)?(?P<locator>/(?:artifacts|candidates|inventory|events|indicators|results|rows|entries)/\d{1,12})$"
 )
@@ -121,6 +123,7 @@ class CompileContext:
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
     attached: dict[str, str] = field(default_factory=dict)
+    connection_aliases: dict[str, str] = field(default_factory=dict)
     temp_tables: int = 0
     uses_review: bool = False
     zone_undetermined: int = 0
@@ -323,6 +326,7 @@ class Compiler:
             prefix = raw.endswith("*")
             wanted = raw[:-1] if prefix else raw
             literal = nfc(f"{data_name}={wanted}")
+            self.warn_letter_case(literal)
             if len(items) == 1:
                 self.add_driver(literal, negated, top)
             sql, sql_params = self.text_check(literal, "sx_data({text}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
@@ -382,13 +386,22 @@ class Compiler:
         if window == 0:
             self.ctx.warn("around: 기간이 0이라 기준 행과 같은 시각만 찾습니다")
         times = self.reference_times(reference, items[0].pos or term.pos)
-        clauses = []
-        params: list[object] = []
-        for millis in times[:16]:
-            clauses.append("(d.ts BETWEEN ? AND ?)")
-            params.extend([millis - window * 1000, millis + window * 1000])
+        spans: list[list[int]] = []
+        for millis in times:
+            low, high = millis - window * 1000, millis + window * 1000
+            if spans and low <= spans[-1][1]:
+                spans[-1][1] = high
+            else:
+                spans.append([low, high])
+        if len(spans) > AROUND_MAX_SPANS:
+            self.ctx.warn(
+                f"around: 기준 시각 {len(times):,}개의 주변 구간 {len(spans):,}개 중 이른 {AROUND_MAX_SPANS}개 구간만 찾습니다"
+            )
+            spans = spans[:AROUND_MAX_SPANS]
         if not negated and top and self.ctx.time_range is None:
-            self.ctx.time_range = (min(times) - window * 1000, max(times) + window * 1000)
+            self.ctx.time_range = (spans[0][0], spans[-1][1])
+        params: list[object] = [bound for span in spans for bound in span]
+        clauses = ["(d.ts BETWEEN ? AND ?)" for _ in spans]
         return self._with_wall_clocks(" OR ".join(clauses), params, list(params), negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
@@ -412,7 +425,10 @@ class Compiler:
             if match.group("kind"):
                 sql += " AND kind = ?"
                 params.append(match.group("kind"))
-            rows = connection.execute(sql + " LIMIT 64", params).fetchall()
+            rows = connection.execute(sql + " LIMIT ?", [*params, AROUND_REFERENCE_ROWS + 1]).fetchall()
+            if len(rows) > AROUND_REFERENCE_ROWS:
+                rows = rows[:AROUND_REFERENCE_ROWS]
+                self.ctx.warn(f"around: 기준 로케이터의 행이 많아 앞 {AROUND_REFERENCE_ROWS:,}개 행의 시각만 씁니다")
             owners = {(row[1], row[2]) for row in rows}
             if len(owners) > 1:
                 raise QueryError("around: 기준 로케이터가 여러 컬렉션에 있습니다. <컬렉션>:<종류>를 붙이세요", position)
@@ -524,16 +540,23 @@ class Compiler:
             raise QueryError(f"해시 세트 id 형식이 아닙니다: {hashset_id}", position)
         if hashset_id in self.ctx.attached:
             return self.ctx.attached[hashset_id]
-        path = self.ctx.hashset_resolver(hashset_id) if self.ctx.hashset_resolver is not None else None
-        if path is None or not path.is_file():
-            if missing_ok:
-                self.ctx.warn(f"숨길 해시 세트를 찾을 수 없어 무시했습니다(삭제됨?): {hashset_id}")
-                return None
-            raise QueryError(f"해시 세트를 찾을 수 없습니다: {hashset_id}", position, status=404)
-        if len(self.ctx.attached) >= MAX_HASHSETS:
+        alias = self.ctx.connection_aliases.get(hashset_id)
+        if alias is None:
+            path = self.ctx.hashset_resolver(hashset_id) if self.ctx.hashset_resolver is not None else None
+            if path is None or not path.is_file():
+                if missing_ok:
+                    self.ctx.warn(f"숨길 해시 세트를 찾을 수 없어 무시했습니다(삭제됨?): {hashset_id}")
+                    return None
+                raise QueryError(f"해시 세트를 찾을 수 없습니다: {hashset_id}", position, status=404)
+            if len(self.ctx.attached) >= MAX_HASHSETS:
+                raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
+            if len(self.ctx.connection_aliases) >= MAX_HASHSETS:
+                raise QueryError(f"해시 세트는 한 요청에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
+            alias = f"hs{len(self.ctx.connection_aliases)}"
+            self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
+            self.ctx.connection_aliases[hashset_id] = alias
+        elif len(self.ctx.attached) >= MAX_HASHSETS:
             raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
-        alias = f"hs{len(self.ctx.attached)}"
-        self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
         # WHY: SQLite primary-key prefix probes find digest algorithms without
         # scanning large sets or requiring newer set metadata.
         for algorithm in HASH_LENGTHS.values():
