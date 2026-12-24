@@ -177,9 +177,11 @@ class EsePage:
         tag_reserved = (itag_state >> 12) or 1
         self.tag_count = itag_state & 0x0FFF
         self.node_count = self.tag_count - tag_reserved
-        if not self.tag_count or self.data_start + ib_mic_free + 4 * self.tag_count > len(buf):
+        data_end = len(buf) - 4 * self.tag_count
+        if not self.tag_count or data_end < self.data_start:
             raise IndexError("page header and tag array do not fit the page")
-        self.data = buf[self.data_start : self.data_start + ib_mic_free]
+        # WHY: evidence: a damaged free-space offset says nothing about the records; the checksum mark covers such a page.
+        self.data = buf[self.data_start : min(self.data_start + ib_mic_free, data_end)]
         self.key_prefix = b"" if self.is_root else self._tag_data(0)
 
     def _tag_data(self, num: int) -> bytes:

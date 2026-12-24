@@ -28,6 +28,7 @@ from rapidtriage.core.recovery import (
     normalize_candidate_kind,
     recovery_record_from_payload,
 )
+from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.triage_rules.catalog import load_catalog
 
 RECYCLE_BODY_LABELS = next(
@@ -35,6 +36,21 @@ RECYCLE_BODY_LABELS = next(
     for family in load_catalog().families if family["id"] == "recycle"
     for column in family["core_columns"] if column["key"] == "recycle_body_status"
 )
+
+
+USER, OTHER_USER = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
+
+
+def index_file(original: str, size: int = 12) -> bytes:
+    """A Windows 7 $I file: version, size, deletion time, and a path field of 260 characters."""
+    header = b"".join(value.to_bytes(8, "little") for value in (1, size, 130_717_015_020_000_000))
+    return header + original.encode("utf-16le").ljust(520, b"\x00")
+
+
+def logged(name: str, *, folder: str = f"$Recycle.Bin/{USER}", content: str = "resident", **facts: object) -> dict[str, object]:
+    """The row the image extraction logs for the deleted file ``_deleted_mft/<record>-<name>``."""
+    record, _dash, leaf = name.partition("-")
+    return {"output_path": f"_deleted_mft/{name}", "source_path": f"{folder}/{leaf}", "record": int(record), "written": True, "content": content, **facts}
 
 
 class RecoveryModelUnitTests(unittest.TestCase):
@@ -242,7 +258,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
         picture = rows["C:\\Users\\kim\\Burn\\flower.jpg"]
         self.assertEqual(picture["deleted_at"], "2015-03-24T20:11:42+00:00")
         self.assertEqual(picture["recycle_id"], "KXD1U3.jpg")
-        self.assertEqual(picture["recycle_body_status"], "present")
+        self.assertEqual(picture["recycle_body_status"], "unconfirmed", "nothing in a bare folder says whether other files wrote there")
         self.assertEqual(picture["recovery"]["deletion_state"], "unknown", "a folder that is not a whole volume cannot rule out a restored file")
         self.assertEqual(rows["C:\\Users\\kim\\Burn\\pd"]["recycle_body_status"], "missing")
 
@@ -255,11 +271,12 @@ class FilesystemRecoveryTests(unittest.TestCase):
             (b"", "empty"), (b"longer than twelve", "size-mismatch"), (bytes(12), "zero-filled"), (b"twelve bytes", "present"),
         ):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
-                swept = Path(tmp_dir) / "_deleted_mft"
-                swept.mkdir()
+                swept = Path(tmp_dir) / "fs" / "_deleted_mft"
+                swept.mkdir(parents=True)
+                write_deleted_log(Path(tmp_dir), "mft", [logged("74700-$RKXD1U3.jpg")])
                 (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
                 (swept / "74700-$RKXD1U3.jpg").write_bytes(body)
-                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
                 self.assertEqual(row["recycle_body_status"], status)
                 self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
                 self.assertNotIn("본문 있음", RECYCLE_BODY_LABELS[status] if status != "present" else "")
@@ -272,10 +289,18 @@ class FilesystemRecoveryTests(unittest.TestCase):
             swept.mkdir(parents=True)
             (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
             (swept / "74700-$RKXD1U3.jpg").write_bytes(b"other bytes!")
-            write_deleted_log(Path(tmp_dir), "mft", [{"output_path": "_deleted_mft/74700-$RKXD1U3.jpg", "content": "partly-reused", "start_reused": False}])
+            write_deleted_log(Path(tmp_dir), "mft", [logged("74700-$RKXD1U3.jpg", content="reused")])
             [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
+            write_deleted_log(Path(tmp_dir), "mft", [logged("74700-$RKXD1U3.jpg", content="partly-reused", start_reused=False)])
+            [partly] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
+            write_deleted_log(Path(tmp_dir), "mft", [logged("74700-$RKXD1U3.jpg", content="unknown")])
+            [unsure] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
         self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("reused", {}))
-        self.assertIn("원래 내용 아님", RECYCLE_BODY_LABELS[row["recycle_body_status"]])
+        self.assertIn("(원래 내용 아님)", RECYCLE_BODY_LABELS["reused"])
+        for details, status, said in ((partly, "partly-reused", "일부"), (unsure, "unconfirmed", "확인하지 못")):
+            self.assertEqual((details["recycle_body_status"], len(details["paired_payload_hashes"]["sha256"])), (status, 64))
+            self.assertIn(said, details["paired_payload_hash_note_ko"])
+            self.assertIn(said, RECYCLE_BODY_LABELS[status])
 
     def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
         for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):
@@ -377,9 +402,10 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 path.write_bytes(index)
             (swept / "700-$RKXD1U3.jpg").write_bytes(b"twelve bytes")
             write_deleted_log(Path(tmp_dir), "mft", [
-                {"output_path": "_deleted_mft/757-$IKXD1U3.jpg", "record": 757, "content": "resident"},
-                {"output_path": "_deleted_mft/758-$IAAAAAA.jpg", "record": 758, "content": "resident"},
-                {"output_path": "$Recycle.Bin/S-1-5-21-1-2-3-1001/$IKXD1U3.jpg", "record": 757, "content": "resident", "still_indexed": True},
+                logged("757-$IKXD1U3.jpg"),
+                logged("758-$IAAAAAA.jpg", folder="(상위 폴더 12번 기록 없음)"),
+                logged("700-$RKXD1U3.jpg", content="free"),
+                {**logged("757-$IKXD1U3.jpg"), "output_path": "$Recycle.Bin/S-1-5-21-1-2-3-1001/$IKXD1U3.jpg", "still_indexed": True},
             ])
             rows = {row["recycle_id"]: row for row in (record.details for record in collect_recycle_bin_artifacts(root))}
             count = len(list(collect_recycle_bin_artifacts(root)))
@@ -387,6 +413,89 @@ class FilesystemRecoveryTests(unittest.TestCase):
         both = rows["KXD1U3.jpg"]
         self.assertEqual((both["sid_hint"], both["index_file_state"], both["recycle_body_status"]), ("S-1-5-21-1-2-3-1001", "deleted", "present"))
         self.assertEqual((rows["AAAAAA.jpg"]["sid_hint"], rows["AAAAAA.jpg"]["index_file_state"]), ("", "deleted"))
+
+    def emptied(self, files: dict[str, bytes], rows: list[dict[str, object]], *, prepare=None) -> dict[str, dict]:
+        """Rows by the name of their $I file of an extracted image whose deleted-file folder holds ``files``."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            (root / "_deleted_mft").mkdir(parents=True)
+            for name, body in files.items():
+                (root / "_deleted_mft" / name).write_bytes(body)
+            write_deleted_log(Path(tmp_dir), "mft", rows)
+            manifest = {"recovered_root_manifest": {"native_extraction_stats": {"files": 1, "errors": 0}}}
+            (Path(tmp_dir) / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+            if prepare is not None:
+                prepare(root)
+            records = list(collect_recycle_bin_artifacts(root))
+            payload = {"kind": "windows-filesystem", "artifacts": [record.to_dict() for record in records]}
+            said = {event["path"]: event["summary"] for event in extract_artifact_events(payload, Path("a.json"))}
+        return {Path(record.path).name: {**record.details, "said": said[record.path]} for record in records}
+
+    def test_an_emptied_folder_is_named_by_its_recovered_files(self) -> None:
+        folder = f"$Recycle.Bin/{USER}/$RAAAAAA"
+        files = {"10-$IAAAAAA": index_file("C:\\plans", 0), "12-plan.docx": b"plan", "13-cost.xlsx": b"cost", "14-other.txt": b"x"}
+        rows = [
+            logged("10-$IAAAAAA"), logged("12-plan.docx", folder=folder), logged("13-cost.xlsx", folder=f"{folder}/2024"),
+            logged("14-other.txt", folder=f"$Recycle.Bin/{USER}/$RBBBBBB"), {**logged("15-lost.txt", folder=folder), "written": False},
+        ]
+        row = self.emptied(files, rows)["10-$IAAAAAA"]
+        self.assertEqual((row["recycle_body_status"], row["recovered_folder_file_count"]), ("folder-files", 2))
+        self.assertEqual([Path(path).name for path in row["recovered_folder_files"]], ["12-plan.docx", "13-cost.xlsx"])
+        self.assertIn("파일 2개를 복구함", row["said"])
+        self.assertNotIn("본문 없음", row["said"])
+
+    def test_an_item_with_a_file_at_its_original_path_is_not_called_lost(self) -> None:
+        def put_back(root: Path) -> None:
+            (root / "a.txt").write_bytes(b"twelve bytes")
+
+        files, rows = {"10-$IAAAAAA.txt": index_file("C:\\a.txt")}, [logged("10-$IAAAAAA.txt")]
+        there = self.emptied(files, rows, prepare=put_back)["10-$IAAAAAA.txt"]
+        gone = self.emptied(files, rows)["10-$IAAAAAA.txt"]
+        self.assertIn("원래 위치에 파일이 있음", there["said"])
+        self.assertNotIn("원래 위치", gone["said"])
+        for row in (there, gone):
+            self.assertNotIn("복원 불가", row["said"])
+            self.assertNotIn("not recoverable", " ".join(row["recovery"]["limitations"]))
+        self.assertIn("restored and then moved, renamed or deleted", " ".join(gone["recovery"]["limitations"]))
+
+    def test_a_deleted_copy_at_the_original_path_is_no_restored_item(self) -> None:
+        def still_listed(root: Path) -> None:
+            (root / "a.txt").write_bytes(b"twelve bytes")
+
+        rows = [logged("10-$IAAAAAA.txt"), {**logged("20-a.txt", folder=""), "output_path": "a.txt", "source_path": "a.txt", "still_indexed": True}]
+        row = self.emptied({"10-$IAAAAAA.txt": index_file("C:\\a.txt")}, rows, prepare=still_listed)["10-$IAAAAAA.txt"]
+        self.assertEqual((row["original_path_in_evidence"], row["recovery"]["deletion_state"]), (False, "deleted"))
+        self.assertIn("지워진 파일을 복구한 사본", row["presence_note_ko"])
+
+    def test_the_folder_of_each_user_tells_two_files_of_one_name_apart(self) -> None:
+        files = {
+            "1-$IBBBBBB.txt": index_file("C:\\one.txt"), "2-$IBBBBBB.txt": index_file("C:\\two.txt"),
+            "3-$RBBBBBB.txt": b"first  user.", "4-$RBBBBBB.txt": b"second user.",
+        }
+        first, second = f"$Recycle.Bin/{USER}", f"$Recycle.Bin/{OTHER_USER}"
+        rows = [logged("1-$IBBBBBB.txt", folder=first), logged("2-$IBBBBBB.txt", folder=second), logged("3-$RBBBBBB.txt", folder=second), logged("4-$RBBBBBB.txt", folder=first)]
+        found = self.emptied(files, rows)
+        self.assertEqual(
+            {name: (row["sid_hint"], row["recycle_body_status"], Path(row["paired_payload_path"]).name) for name, row in found.items()},
+            {"1-$IBBBBBB.txt": (USER, "present", "4-$RBBBBBB.txt"), "2-$IBBBBBB.txt": (OTHER_USER, "present", "3-$RBBBBBB.txt")},
+        )
+        same_user = [logged(name, folder=first) for name in files]
+        self.assertEqual({row["recycle_body_status"] for row in self.emptied(files, same_user).values()}, {"ambiguous"})
+
+    def test_a_body_the_extraction_cut_is_an_incomplete_copy(self) -> None:
+        for size in (0, 4):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp_dir:
+                recycled = Path(tmp_dir) / "fs" / "$Recycle.Bin" / USER
+                recycled.mkdir(parents=True)
+                (recycled / "$IAAAAAA.txt").write_bytes(index_file("C:\\a.txt"))
+                (recycled / "$RAAAAAA.txt").write_bytes(b"twelve bytes"[:size])
+                failure = {"relative_path": f"$Recycle.Bin/{USER}/$RAAAAAA.txt", "reason": "write-failed", "inode": 40, "size": size, "listing_size": 12}
+                (Path(tmp_dir) / "extraction-failures.json").write_text(json.dumps({"failures": [failure]}), encoding="utf-8")
+                (Path(tmp_dir) / "ads-map.json").write_text("{}", encoding="utf-8")
+                [row] = [record.details for record in collect_recycle_bin_artifacts(recycled.parents[1])]
+                self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("incomplete-copy", {}))
+                self.assertIn("could not copy its $R file of 12 bytes in full", " ".join(row["recovery"]["limitations"]))
+                self.assertNotIn("비어", RECYCLE_BODY_LABELS["incomplete-copy"])
 
     def test_recovered_files_of_one_name_are_not_paired_by_chance(self) -> None:
         index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + "C:\\a.jpg".encode("utf-16le").ljust(520, b"\x00")

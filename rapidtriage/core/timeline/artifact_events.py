@@ -26,6 +26,20 @@ from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, normalize_event_time
 from .timezones import detect_evidence_timezone
 
+_RECYCLE_BODY_TEXTS = {
+    "present": "대응 $R 본문 있음",
+    "missing": "대응 본문 없음($R 없음)",
+    "empty": "대응 $R 파일이 비어 있음",
+    "zero-filled": "대응 $R 파일의 내용이 전부 0",
+    "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
+    "reused": "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)",
+    "partly-reused": "대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)",
+    "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
+    "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
+    "unreadable": "대응 $R 파일을 읽지 못함",
+    "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
+}
+
 # What names one row under a shared key LastWrite (value, entry path, ...), first present wins.
 KEY_ROW_VALUE_FIELDS: tuple[str, ...] = ("application", "value_name", "name", "path", "raw_preview")
 
@@ -221,24 +235,14 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         name = Path(artifact_path).name or artifact_path
         original = str(context.get("original_path") or "")
         payload = str(context.get("paired_payload_path") or "")
-        if context.get("recycle_body_status") == "missing":
-            body = "대응 본문 없음($R 없음, 내용 복원 불가)"
-        elif context.get("recycle_body_status") == "present":
-            body = f"대응 $R 본문 있음: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "empty":
-            body = "대응 $R 파일이 비어 있음(내용 복원 불가)"
-        elif context.get("recycle_body_status") == "zero-filled":
-            body = f"대응 $R 파일의 내용이 전부 0: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "size-mismatch":
-            body = f"대응 $R 파일의 크기가 $I 기록과 다름: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "reused":
-            body = f"대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님): {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "unreadable":
-            body = f"대응 $R 파일을 읽지 못함: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "ambiguous":
-            body = "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
-        else:
-            body = ""
+        status = str(context.get("recycle_body_status") or "")
+        body = _RECYCLE_BODY_TEXTS.get(status, "")
+        if body and payload:
+            body = f"{body}: {Path(payload).name or payload}"
+        if status == "folder-files":
+            body = f"지워진 폴더 안에 있던 파일 {context.get('recovered_folder_file_count')}개를 복구함"
+        if status != "present" and context.get("original_path_in_evidence") is True:
+            body = f"{body}. 원래 위치에 파일이 있음(되돌렸거나 다시 만든 파일)"
         bits = [name, original, f"— {body}" if body else ""]
         return f"Artifact event: {artifact_type} {' '.join(bit for bit in bits if bit)}"
     if artifact_type == "usb-setupapi-device-install-candidate":

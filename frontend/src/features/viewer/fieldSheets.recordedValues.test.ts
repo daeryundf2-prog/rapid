@@ -29,7 +29,16 @@ function shown(type: string, details: Record<string, unknown>): Record<string, u
 const ALICE = "S-1-5-21-1-2-3-1001";
 
 it.each([
-  ["recycle-bin-entry", ["original_path_in_evidence", "presence_note_ko", "paired_payload_candidates"]],
+  [
+    "recycle-bin-entry",
+    [
+      "original_path_in_evidence",
+      "presence_note_ko",
+      "paired_payload_candidates",
+      "recovered_folder_files",
+      "paired_payload_hash_note_ko",
+    ],
+  ],
   ["email-message", ["index_note_ko", "page_checksum", "page_checksum_note_ko"]],
 ])("the record of a %s names its extra fields as the list does", (type, keys) => {
   const family = FALLBACK_CATALOG.families.find(({ types }) => types.includes(type));
@@ -44,6 +53,8 @@ it.each([
 
 it.each([
   ["reused", "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)"],
+  ["partly-reused", "대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)"],
+  ["incomplete-copy", "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)"],
   ["unreadable", "대응 $R 파일을 읽지 못함"],
   ["ambiguous", "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"],
 ])("says in the list and the record that a recycled file is %s", (status, said) => {

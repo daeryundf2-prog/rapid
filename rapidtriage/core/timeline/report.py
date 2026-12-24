@@ -156,6 +156,10 @@ _OTHER_RECYCLE_BODIES = {
     "zero-filled": "$R 내용이 전부 0",
     "size-mismatch": "$R 크기가 기록과 다름",
     "reused": "$R 저장 자리를 다른 파일이 씀",
+    "partly-reused": "$R 저장 자리 일부를 다른 파일이 씀",
+    "unconfirmed": "복구한 $R이 원래 내용인지 확인 못 함",
+    "incomplete-copy": "$R을 이미지에서 끝까지 꺼내지 못함",
+    "folder-files": "지워진 폴더 안의 파일을 복구함",
     "unreadable": "$R을 읽지 못함",
     "ambiguous": "$R이 어느 것인지 알 수 없음",
 }

@@ -189,6 +189,23 @@ class WindowsEdbRowTests(unittest.TestCase):
         [(_node, _row, markers)] = EseDatabase(bytes(data)).iter_table_rows(EseDatabase(bytes(data)).tables[0])
         self.assertEqual(markers, ["page-checksum-mismatch"])
 
+    def test_a_damaged_free_space_offset_does_not_cost_the_records(self) -> None:
+        """One flipped bit in ibMicFree (page offset 32, ese.h PGHDR) leaves the records and the tag array as they were."""
+        items = [{"DocID": number, "System_ItemUrl": f"file:C:/{number}.txt"} for number in range(1, 4)]
+        whole = sealed(clean(ese_database([("SystemIndex_0A", columns(), items)])))
+        for page, name in ((6, "table"), (5, "catalog")):
+            with self.subTest(page=name):
+                data = bytearray(whole)
+                data[page * PAGE_SIZE + 33] ^= 0x40
+                rows, summary, _notes = self.collect(bytes(data))
+                self.assertEqual([row["item_path"] for row in rows], ["C:\\1.txt", "C:\\2.txt", "C:\\3.txt"])
+                self.assertEqual({row.get("page_checksum") for row in rows}, {"page-checksum-mismatch" if name == "table" else None})
+                self.assertEqual(summary["unreadable_pages"], 0)
+        no_room = bytearray(whole)
+        no_room[6 * PAGE_SIZE + 34 : 6 * PAGE_SIZE + 36] = b"\xff\x1f"
+        rows, summary, _notes = self.collect(bytes(no_room))
+        self.assertEqual((rows, summary["unreadable_pages"]), ([], 1))
+
     def test_a_damaged_catalog_page_was_read_but_is_not_a_complete_catalog(self) -> None:
         data = bytearray(sealed(clean(ese_database([("SystemIndex_0A", columns(), [])]))))
         data[5 * PAGE_SIZE + 24] ^= 1

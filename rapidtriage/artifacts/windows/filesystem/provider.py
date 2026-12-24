@@ -47,7 +47,11 @@ class WindowsFilesystemProvider:
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
-        yield from collect_native_ntfs_artifacts(root, self.collection_notes)
+        table_read = journal_read = False
+        for record in collect_native_ntfs_artifacts(root, self.collection_notes):
+            table_read = table_read or record.artifact_type == "mft-file"
+            journal_read = journal_read or record.artifact_type == "usn-record"
+            yield record
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
@@ -66,7 +70,6 @@ class WindowsFilesystemProvider:
         # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
         yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
-        journal_exported = False
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
@@ -74,27 +77,22 @@ class WindowsFilesystemProvider:
             if not family:
                 continue
             for record in _collect_import_records(path, family, root):
-                journal_exported = journal_exported or record.artifact_type == "usn-record"
+                journal_read = journal_read or record.artifact_type == "usn-record"
                 yield record
-        if not journal_exported and journal_absent(root):
+        if table_read and not journal_read:
             self.collection_notes.append(JOURNAL_ABSENT_NOTE)
 
 
 # WHY: the journal is the $J stream of an evidence file without other data: a copy made by a tool other than our image extraction lacks it.
 JOURNAL_ABSENT_NOTE = (
-    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없습니다. 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
+    "$MFT는 있지만 변경 저널($UsnJrnl:$J)에서 읽은 기록이 없습니다(증거 폴더에 없거나, 비었거나, 읽지 못함). "
+    "파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
     "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요."
 )
 
 
 # WHY: evidence tools that export the $J stream write its name into a file name: "$UsnJrnl_$J", "$UsnJrnl%3A$J", "$UsnJrnl.$J.bin".
 JOURNAL_NAME = re.compile(r"\$j|\$?usnjrnl(?:(?:%3a|[^0-9a-z])*j)?(?:\.bin)?")
-
-
-def journal_absent(root: Path) -> bool:
-    """Whether the evidence has a volume's $MFT and no change journal at all."""
-    names = [path for path in sorted_evidence_files(root) if is_native_mft_path(path) or is_native_usn_path(path)]
-    return any(map(is_native_mft_path, names)) and not any(map(is_native_usn_path, names))
 
 
 def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:

@@ -82,6 +82,17 @@ class FileSignatureMismatchTests(unittest.TestCase):
             self.assertEqual(list(collect_signature_mismatch_artifacts(root)), [])
             self.assertEqual(run_files_scan(root)["summary"]["signature_mismatch_count"], 0)
 
+    def test_a_name_like_that_of_a_recovered_index_file_hides_nothing(self) -> None:
+        """A $I file starts with its version, 1 or 2; a program of such a name does not."""
+        names = {"2024-$Item.pdf", "2024-$IABCDEF.pdf"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in names:
+                (Path(tmp) / name).write_bytes(b"MZ\x90\x00" + bytes(60))
+            rows = {Path(row.path).name: row.details["mismatch_class"] for row in collect_signature_mismatch_artifacts(Path(tmp))}
+            payload = run_files_scan(Path(tmp))
+        self.assertEqual(rows, dict.fromkeys(names, "cross-category"))
+        self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, names)
+
     def test_a_disguised_file_recovered_from_an_emptied_bin_is_a_mismatch(self) -> None:
         """A $R file is the recycled file itself: only the $I file has a format of its own."""
         disguised = {"100-$RABC123.jpg": b"PK\x03\x04" + b"\x01" * 60, "101-$RABC124.pdf": b"MZ\x90\x00" + bytes(60)}

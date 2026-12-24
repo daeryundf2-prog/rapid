@@ -201,6 +201,10 @@ class MftUsnLinkTests(unittest.TestCase):
         extracted.write_bytes(journal)
         list(provider.collect(self.root))
         self.assertEqual(provider.collection_notes, [])
+        for unread in (b"", bytes(4096)):
+            extracted.write_bytes(unread)
+            list(provider.collect(self.root))
+            self.assertEqual(["읽은 기록이 없습니다" in note for note in provider.collection_notes], [True], f"{len(unread)} bytes")
         extracted.unlink()
         # WHY: format: MFTECmd puts "MFT" into the name of every export, so only the columns tell a journal.
         header = "Name,Extension,EntryNumber,SequenceNumber,ParentEntryNumber,ParentSequenceNumber,ParentPath,UpdateSequenceNumber,UpdateTimestamp,UpdateReasons,FileAttributes,OffsetToData,SourceFile"

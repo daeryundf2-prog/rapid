@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from ...core.collection_index import scandir
 from ...core.collection_index.listing import _data_reparse_directory
+from ...core.deleted_storage import deleted_record_of
 from ...core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ...core.e01_native.output_names import _safe_component
 from ...core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
@@ -35,6 +36,7 @@ UNCOUNTED_EXTRACTION_KO = "이미지 추출 기록에 빠진 파일 수가 없�
 NO_EMPTY_FOLDERS_KO = "추출한 증거에는 빈 폴더가 남지 않음"
 NO_PROFILE_KO = "사용자 폴더나 최상위 폴더 전체가 복사되지 않은 증거"
 BAD_PATH_KO = "기록된 경로가 Windows 경로 형식이 아니라 확인하지 않음"
+DELETED_COPY_KO = "이 경로에 있는 것은 지워진 파일을 복구한 사본뿐입니다."
 LINK_KO = "상위 폴더가 다른 위치를 가리키는 링크"
 UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
 
@@ -42,6 +44,7 @@ UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
 class Presence(NamedTuple):
     state: bool | None
     note_ko: str = ""
+    path: str = ""
 
 
 class EvidenceTree:
@@ -96,6 +99,8 @@ class EvidenceTree:
         if len(drive) != 1 or any(not part.strip(" .") or "/" in part or ":" in part for part in parts):
             return Presence(None, BAD_PATH_KO)
         found = self._find(parts, folder=False)
+        if found.state and deleted_record_of(Path(found.path)) is not None:
+            found = Presence(False, DELETED_COPY_KO)
         return found if found.state or not self.unknown_ko else Presence(None, self.unknown_ko)
 
     def _find(self, parts: tuple[str, ...], *, folder: bool) -> Presence:
@@ -118,7 +123,7 @@ class EvidenceTree:
                 if info_is_link(info) and not _data_reparse_directory(info):
                     return Presence(None, LINK_KO)
                 directory = entry.path
-        return Presence(True)
+        return Presence(True, path=os.path.join(directory, entry.name))
 
 
 def _folder_entries(directory: str) -> dict[str, os.DirEntry] | None:

@@ -7,7 +7,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
-from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
+from ....core.content_signatures import (
+    RECYCLE_BIN_NAME,
+    WINDOWS_MEMORY_FILE_NAMES,
+    is_swept_recycle_index,
+)
 from ....core.deleted_storage import storage_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
@@ -73,6 +77,9 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
         if not blob:
             stats["skipped_empty"] += 1
+            continue
+        if is_swept_recycle_index(path.name, blob):
+            stats["skipped_recycle_bin_index_or_data"] += 1
             continue
         stats["files_scanned"] += 1
         content = sniff_content_kind(blob)

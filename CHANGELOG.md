@@ -1062,7 +1062,9 @@
   leave out.
 - A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
   zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
-  the case report say which of these it is. A header that belongs to the newer file is not a sign of a disguise.
+  the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
+  named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
+  A header that belongs to the newer file is not a sign of a disguise.
 - A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
   it cannot read instead of reporting that `ewfmount` failed.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;

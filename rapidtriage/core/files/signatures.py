@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
-from ..content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
+from ..content_signatures import (
+    RECYCLE_BIN_NAME,
+    WINDOWS_MEMORY_FILE_NAMES,
+    is_swept_recycle_index,
+)
 from ..deleted_storage import storage_reuse
 from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
@@ -86,6 +90,8 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
         return SignatureScan({**signature, "status": "read-error", "error": read_error}, read_error=True)
     if not header:
         return SignatureScan(signature, empty=True)
+    if is_swept_recycle_index(name, header):
+        return SignatureScan(signature, skipped="recycle-bin-index-or-data")
     detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
     direction = ""
     checked = False
