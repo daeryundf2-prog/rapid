@@ -132,6 +132,7 @@ class ImageAndScanContract(unittest.TestCase):
             patch("rapidtriage.core.docs.manifest.all_providers", return_value=[provider]),
             patch.object(artifacts.collection, "get_artifact_collector", {provider.name: provider}.__getitem__),
             patch.object(e01.extraction, "native_e01_available", return_value=True),
+            patch.object(e01.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native.extraction, "NtfsMetadataStreams", return_value=volume),
             patch.object(run.input_preparation, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),

@@ -60,7 +60,7 @@ class DownloadLogTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(client.get(f"{url}/source-file", params={"path": str(self.source)}).status_code, 200)
         self.assertEqual(client.get(f"{url}/outputs/summary/file").status_code, 200)
-        self.assertEqual(client.get(f"{url}/source-file", params={"path": "/no/such/file"}).status_code, 403)
+        self.assertEqual(client.get(f"{url}/source-file", params={"path": str(self.base / "elsewhere.txt")}).status_code, 403)
         self.assertEqual(client.get(f"{url}/summary").status_code, 200)
         lee = client.get(f"{url}/source-file", params={"path": str(self.source)}, headers={"X-RapidTriage-Token": LEE})
         self.assertEqual(lee.status_code, 200)

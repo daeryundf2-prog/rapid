@@ -15,6 +15,7 @@ from unittest import mock
 from rapidtriage.artifacts.windows.filesystem import collect_recovered_ads_artifacts
 from rapidtriage.core import disk_image, e01, e01_native, virtual_disk
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.e01.native_extraction import native_start_sector
 from rapidtriage.core.extraction_failures import parse_tsk_recover_stderr
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.input_root import InputRoot
@@ -349,6 +350,10 @@ class OneImagePerFolderTests(ImageCase):
                 run(None)
             self.assertEqual(self.tree(), before)
             self.assertEqual(self.names(run(second).extract_dir), ["P2_only.txt"])
+
+
+    def test_a_result_of_a_machine_with_pyewf_is_resumed_without_it(self) -> None:
+        self.assertIsNone(native_start_sector(mock.Mock(side_effect=RuntimeError("pyewf is not importable")), None))
 
 
 def qcow2(backing: str = "", data_file: str = "") -> bytes:

@@ -61,7 +61,8 @@ def native_start_sector(open_image: Callable[[], Any], requested: int | None) ->
             partitions, _sector_size = e01_native.native_partition_table(handle)
             e01_native.identify_partition_filesystems(handle, partitions)
             return select_native_partition(partitions, preferred_start_sector=requested)
-    except (OSError, ValueError, e01_native.NativeImageError):
+    except (OSError, ValueError, RuntimeError, e01_native.NativeImageError):
+        # WHY: evidence extracted where pyewf is installed can be resumed on a machine without it (RuntimeError).
         return None
 
 
