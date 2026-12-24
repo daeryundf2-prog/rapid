@@ -82,6 +82,18 @@ def _review_count(connection: sqlite3.Connection, table: str, where: str, case_i
         return 0
 
 
+def _latest_imports(connection: sqlite3.Connection) -> dict[str, int]:
+    """The audit row id of each case's latest run import or outputs move; empty in a DB without the audit table."""
+    try:
+        rows = connection.execute(
+            "SELECT case_id, MAX(id) FROM audit_event WHERE action IN (?, ?) GROUP BY case_id",
+            (RUN_IMPORTED_ACTION, RUN_OUTPUTS_MOVED_ACTION),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(case_id): int(latest) for case_id, latest in rows if latest is not None}
+
+
 def _numbers(value: object) -> dict[str, int]:
     return {str(key): item for key, item in value.items() if isinstance(item, int)} if isinstance(value, Mapping) else {}
 
@@ -159,15 +171,22 @@ def find_run_case(summary: Mapping[str, object], run_id: str) -> RunCase:
             )
             for case_id in stored
         }
+        imported = _latest_imports(connection)
     except sqlite3.Error:
         return RunCase(database, served)
     finally:
         connection.close()
     chosen = owned[0] if owned else served
-    # WHY: a case without verdicts or notes (one an earlier version made for the new folder name) gives way to a
-    # case of the same run that holds them, also once a resume has made the moved folder the run's own again.
-    if chosen not in here or identity.moved or not any(reviewed.get(chosen, (0, 0))):
+    # WHY: an empty case (one an earlier version made for a new folder name) gives way to a case of the same run that
+    # holds verdicts or notes once a later import of the run went there, as a resume of a moved run does; a case the
+    # run was imported into last keeps its source record even while empty.
+    later = [
+        case_id for case_id in owned if any(reviewed[case_id]) and imported.get(case_id, 0) > imported.get(chosen, 0)
+    ]
+    if chosen not in here or identity.moved:
         chosen = next((case_id for case_id in owned if any(reviewed[case_id])), chosen)
+    elif not any(reviewed.get(chosen, (0, 0))) and later:
+        chosen = later[0]
     return RunCase(
         database,
         chosen,
