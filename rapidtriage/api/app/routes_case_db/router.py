@@ -24,7 +24,8 @@ def build_case_db_router(
     def open_existing_case_database(raw_path: str | Path) -> CaseDatabase:
         """The case DB a request names; 409 when there is no file, since opening it would create an empty case."""
         if not Path(raw_path).expanduser().is_file():
-            resolve_case_db_path(store, raw_path)  # a path outside the allowed folders is refused before saying whether a file is there
+            # WHY: a path outside the allowed folders is refused first, so the answer does not tell which evidence files exist there.
+            resolve_case_db_path(store, raw_path)
             raise missing_case_database()
         return open_request_case_database(raw_path)
 
