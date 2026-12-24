@@ -2325,6 +2325,18 @@
       "api": [],
       "context": "components/RunFailure.tsx#RunFailureNote"
     },
+    "RunOptionsFields.group.고급 옵션": {
+      "label": "고급 옵션",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "고급 옵션"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
+    },
     "RunPlanGroupsField.button.전부 선택": {
       "label": "전부 선택",
       "kind": "action",

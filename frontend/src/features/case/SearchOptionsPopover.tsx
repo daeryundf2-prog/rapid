@@ -245,7 +245,7 @@ export function SearchOptionsPopover({
           checked={options.hideKnownGood}
           onChange={(e) => patch({ hideKnownGood: e.target.checked })}
         />{" "}
-        known-good 숨기기
+        알려진 정상 항목 숨기기
       </label>
       <fieldset className="case-field">
         <legend>키워드 팩</legend>

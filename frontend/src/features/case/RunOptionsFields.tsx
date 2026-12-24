@@ -78,8 +78,7 @@ export function RunOptionsFields({
         고급 옵션 {advanced ? "접기" : "펼치기"}
       </button>
       {advanced && (
-        <fieldset id={id("advanced")} className="case-field">
-          <legend>고급 옵션</legend>
+        <fieldset id={id("advanced")} className="case-field" aria-label="고급 옵션">
           <div className="case-field">
             <label htmlFor={id("input-kind")}>입력 종류</label>
             <select
@@ -121,7 +120,7 @@ export function RunOptionsFields({
             onChange={(e) => onChange("partitionSector", e.target.value)}
           />
           {errors.partitionSector && <p className="case-error">{errors.partitionSector}</p>}
-          <label htmlFor={id("feeds")}>알려진 정상(known-good) 해시 목록 경로 (한 줄에 하나)</label>
+          <label htmlFor={id("feeds")}>알려진 정상 해시 목록 경로 (한 줄에 하나)</label>
           <textarea
             id={id("feeds")}
             rows={2}

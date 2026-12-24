@@ -112,7 +112,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
     max_extract_size_bytes: Number(await value("최대 추출 크기 (MB, 0 = 제한 없음)")) * 1024 * 1024,
     max_file_count: Number(await value("최대 파일 수 (0 = 제한 없음)")),
     e01_partition_start_sector: partition ? Number(partition) : null,
-    known_good_hash_feeds: (await value("알려진 정상(known-good) 해시 목록 경로 (한 줄에 하나)"))
+    known_good_hash_feeds: (await value("알려진 정상 해시 목록 경로 (한 줄에 하나)"))
       .split("\n")
       .filter(Boolean),
     hide_known_good: await checked("알려진 정상 항목 숨기기"),
