@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
+from .ntfs_compressed import CompressedStream
 from .ntfs_volume_facts import (
     _ATTR_ATTRIBUTE_LIST,
     _ATTR_DATA,
@@ -46,6 +47,8 @@ class NtfsStream:
     valid_size: int
     content: bytes | None
     runs: tuple[tuple[int | None, int], ...]
+    unit_clusters: int = 0
+    """Clusters per compression unit; 0 for a stream that is not compressed."""
 
 
 def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
@@ -85,8 +88,6 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             return None
         parts.sort(key=lambda part: part.first_cluster())
         first, runs, next_vcn = parts[0], [], 0
-        if first.raw[0x0C] & 1:
-            raise NativeImageError(f"MFT 레코드 #{number}의 스트림이 압축되어 있어 읽지 못합니다")
         for part in parts:
             if part.first_cluster() != next_vcn:
                 raise NativeImageError(f"MFT 레코드 #{number}의 스트림 조각이 이어지지 않습니다(확장 레코드 손상)")
@@ -94,7 +95,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             runs += pieces
             next_vcn += sum(count for _lcn, count in pieces)
         valid = self._mft_valid if number == MFT_RECORD and not name else first.valid_data_length()
-        return NtfsStream(first.data_size(), valid, None, tuple(runs))
+        unit_clusters = 1 << first.raw[0x22] if first.raw[0x0C] else 0
+        return NtfsStream(first.data_size(), valid, None, tuple(runs), unit_clusters)
 
     def cluster_bytes(self, stream: NtfsStream, limit: int) -> bytes:
         """The first ``limit`` bytes the clusters of ``stream`` hold, also behind its valid data length."""
@@ -197,6 +199,9 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         if stream.content is not None:
             yield 0, stream.content
             return
+        if stream.unit_clusters:
+            yield from self._decoded_pieces(stream)
+            return
         offset = 0
         for lcn, count in stream.runs:
             end = min(offset + count * self.cluster_size, stream.size)
@@ -220,3 +225,18 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                 offset += size
         if offset < stream.size:
             yield offset, "데이터 런이 스트림 크기보다 짧습니다"
+
+    def _decoded_pieces(self, stream: NtfsStream) -> Iterator[tuple[int, bytes | str]]:
+        """``_pieces`` of a compressed stream."""
+        source = CompressedStream(
+            self._reader, stream.runs, size=stream.size, valid=min(stream.valid_size, stream.size),
+            cluster_size=self.cluster_size, unit_clusters=stream.unit_clusters,
+        )
+        for offset in range(0, stream.size, _COPY_BYTES):
+            data = source.read(_COPY_BYTES)
+            damaged = source.first_undecoded_offset
+            if damaged is not None:
+                yield offset, data[: damaged - offset]
+                yield damaged, "압축 자료를 풀지 못했습니다(손상되었거나 이미지에 없음)"
+                return
+            yield offset, data

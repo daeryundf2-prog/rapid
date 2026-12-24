@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
+from ...core.run.summary import earlier_extraction_warnings
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
@@ -89,7 +90,7 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
             items.append({"reason_id": reason, "source": "run", "step": "", "level": "error",
                           "message": job.error or ("처리 작업이 실패했습니다" if reason == "run-failed" else "처리 작업이 취소되었습니다")})
         return items
-    for warning in _warnings(summary):
+    for warning in (*_warnings(summary), *earlier_extraction_warnings(summary)):
         message = str(warning.get("message") or "")
         level = str(warning.get("level") or "warning")
         items.append({"reason_id": classify_warning(message, level), "source": "warning",

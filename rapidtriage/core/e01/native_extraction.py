@@ -211,6 +211,9 @@ def native_recovered_manifest(
     reused = dict(result.get("deleted_reused") or {})
     if reused:
         notes.append(reused_deleted_files_note(reused))
+    undecoded = [dict(row) for row in result.get("undecoded_compressed") or ()]
+    if stats.get("undecoded_compressed_files"):
+        notes.append(undecoded_compressed_note(int(stats["undecoded_compressed_files"]), undecoded))
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -223,6 +226,7 @@ def native_recovered_manifest(
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
         **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
+        "native_undecoded_compressed": undecoded,
         **({"deleted_reused": reused} if reused else {}),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         "extraction_notes_ko": notes,
@@ -236,6 +240,19 @@ def reused_deleted_files_note(reused: Mapping[str, object]) -> str:
         f"삭제 파일 {reused['count']:,}개는 저장 자리를 지금 다른 파일이 쓰고 있습니다(전부 {reused['wholly_reused']:,}개). "
         "복구한 사본에는 나중에 쓰인 다른 파일의 내용이 들어 있으니 원래 내용으로 보지 마십시오. 이름과 시각은 삭제 기록 그대로입니다. "
         f"목록은 rapidtriage-e01.json의 deleted_reused에 있습니다: {named}{' 등' if len(rows) > 5 else ''}"
+    )
+
+
+def undecoded_compressed_note(count: int, rows: Sequence[Mapping[str, object]]) -> str:
+    named = ", ".join(str(row["source_path"] or f"(삭제됨) {row['source_name']}") for row in rows[:5])
+    where = (
+        f"파일별 바이트 수와 첫 위치는 rapidtriage-e01.json의 native_undecoded_compressed에 있습니다(앞 1,000개): {named}{' 등' if count > 5 else ''}"
+        if rows
+        else f"{E01_CATALOG_FILE_NAME}의 undecoded_compressed_bytes가 있는 행이 그 파일입니다."
+    )
+    return (
+        f"NTFS 압축 파일 {count:,}개는 일부를 풀지 못했습니다(압축 자료 손상, 이미지에 없는 자리, 또는 삭제 뒤 덮어쓴 자리). "
+        f"못 푼 부분은 사본에 0으로 채웠으므로 그 부분의 내용과 파일 해시는 원본의 값이 아닙니다. {where}"
     )
 
 

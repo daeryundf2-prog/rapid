@@ -84,6 +84,7 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "time_restore_skips": 0,
         "short_files": 0,
         "uninitialized_tail_files": 0,
+        "undecoded_compressed_files": 0,
         # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
         # saves NTFS tree space through the Rust engine); both report these keys so
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
@@ -138,6 +139,7 @@ def _plan_on_demand_tree(
         bytes=int(planned["bytes"]),
         deleted_files=int(planned["deleted_files"]),
         errors=stats["errors"] + int(catalog["errors"]),
+        undecoded_compressed_files=int(catalog["undecoded_compressed_files"]),
     )
     return {**planned, "reason": reason, "catalog": catalog}
 
@@ -296,6 +298,7 @@ def extract_e01_native(
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
+        undecoded: list[dict[str, object]] = []
         # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
         # E01 image source; a raw image registers none, so its files are all copied.
         lazy, lazy_reason = (False, "raw image") if raw else lazy_materialization_choice(extract_dir)
@@ -324,6 +327,7 @@ def extract_e01_native(
                 extract_dir=extract_dir,
                 collisions=collisions,
                 uninitialized=uninitialized,
+                undecoded=undecoded,
                 include_deleted=include_deleted,
                 priority_paths=PRIORITY_RECOVERY_PATHS,
                 on_progress=on_progress,
@@ -339,7 +343,7 @@ def extract_e01_native(
             names = _extract_with_python_walk(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
-            collisions, uninitialized = names.report, names.uninitialized
+            collisions, uninitialized, undecoded = names.report, names.uninitialized, names.undecoded
         system_artifacts: dict[str, str] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
@@ -368,6 +372,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
+            "undecoded_compressed": undecoded,
             "deleted_reused": reused_deleted_files(volume, extract_dir / DELETED_SWEEP_DIR, extract_dir.parent) if include_deleted else {},
             "system_artifacts": system_artifacts,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},

@@ -62,7 +62,7 @@ E01_EXTRACT_READER_ENV = "RAPIDTRIAGE_E01_EXTRACT_READER"
 E01_EXTRACT_ENGINES = ENGINE_CHOICES
 E01_EXTRACT_NATIVE_MODULE = "rapid_extract_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-extract/src/lib.rs.
-E01_EXTRACT_NATIVE_ABI_VERSION = 8
+E01_EXTRACT_NATIVE_ABI_VERSION = 9
 # engines/rust/crates/rapid-extract version this package was checked against
 # (tests/test_e01_extract_rust_parity.py). A build reporting another version is stale and refused:
 # bump the crate version and this constant together.
@@ -295,6 +295,7 @@ def run_rust_extraction(
     stats: dict[str, int],
     collisions: list[dict[str, object]],
     uninitialized: list[dict[str, object]],
+    undecoded: list[dict[str, object]],
     include_deleted: bool,
     priority_paths: tuple[str, ...],
     on_progress: Callable[[Mapping[str, int]], None] | None,
@@ -304,9 +305,9 @@ def run_rust_extraction(
     skip_extensions: frozenset[str] = frozenset(),
     reference_engine: bool = True,
 ) -> bool:
-    """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``) and
-    ``uninitialized`` (``uninitialized_tails``); False (``status`` switched to the Python fallback,
-    any files it wrote removed, the three untouched) when the extension fails on this image. Without a
+    """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``), ``uninitialized``
+    (``uninitialized_tails``) and ``undecoded`` (``undecoded_compressed``); False (``status`` switched to
+    the Python fallback, any files it wrote removed, the four untouched) when the extension fails on this image. Without a
     ``reference_engine`` to redo the image that failure is an ``E01ExtractEngineError``, and a read refused
     for its size (corrupt metadata) costs its record only (``stats["refused_reads"]``)."""
     module, _problem = load_extract_extension()
@@ -373,6 +374,7 @@ def run_rust_extraction(
     stats.update({key: int(value) for key, value in dict(result["stats"]).items()})
     collisions.extend(dict(entry) for entry in result["output_name_collisions"])
     uninitialized.extend(dict(entry) for entry in result["uninitialized_tails"])
+    undecoded.extend(dict(entry) for entry in result["undecoded_compressed"])
     status["media_reader"] = str(result["media_reader"])
     status["python_reads"] = int(result["python_reads"])
     status["rerun_reason"] = result["rerun_reason"]
@@ -448,7 +450,7 @@ def run_e01_catalog(
 
     Returns ``{"written": False, "reason": ...}`` when the flag is off, the extension is
     unavailable, or the pass itself fails (any partial ``out_path`` is removed); otherwise
-    ``{"written": True, "files", "bytes", "errors", "seconds"}`` (the module's own stats).
+    ``{"written": True, "files", "bytes", "errors", "undecoded_compressed_files", "seconds"}`` (the module's own stats).
     """
     if not e01_catalog_enabled():
         return {"written": False, "reason": "disabled"}
@@ -479,5 +481,6 @@ def run_e01_catalog(
         "files": int(stats["files"]),
         "bytes": int(stats["bytes"]),
         "errors": int(stats["errors"]),
+        "undecoded_compressed_files": int(stats["undecoded_compressed_files"]),
         "seconds": round(float(stats["seconds"]), 3),
     }

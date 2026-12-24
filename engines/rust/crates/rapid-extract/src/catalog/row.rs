@@ -30,6 +30,8 @@ pub struct Row {
     pub times: Option<RecordTimes>,
     /// The file is larger than the pass's hash limit: only its head was read, the digests are empty.
     pub hash_skipped: bool,
+    /// Bytes of a compressed file that could not be decoded: hashed and read back as zeros.
+    pub undecoded_bytes: i128,
 }
 
 impl Row {
@@ -55,6 +57,12 @@ impl Row {
         out.push_str(",\"pe_head\":true");
         if self.hash_skipped {
             out.push_str(",\"hash_skipped\":true");
+        }
+        if self.undecoded_bytes != 0 {
+            out.push_str(&format!(
+                ",\"undecoded_compressed_bytes\":{}",
+                self.undecoded_bytes
+            ));
         }
         out.push_str(",\"error\":");
         match &self.error {
@@ -161,7 +169,7 @@ pub(super) fn finish_row(
     job: &Job,
     hashers: Hashers,
     produced: i128,
-    outcome: Result<(), String>,
+    outcome: Result<i128, String>,
     skipped: bool,
 ) -> Row {
     let row = Row {
@@ -174,13 +182,17 @@ pub(super) fn finish_row(
         error: None,
         times: job.times,
         hash_skipped: false,
+        undecoded_bytes: 0,
     };
-    if let Err(message) = outcome {
-        return Row {
-            error: Some(message),
-            ..row
-        };
-    }
+    let undecoded_bytes = match outcome {
+        Ok(bytes) => bytes,
+        Err(message) => {
+            return Row {
+                error: Some(message),
+                ..row
+            }
+        }
+    };
     let (md5, sha1, sha256, head_hex) = hashers.finish();
     // A head read that stopped short read the record's every byte (its runs end there, past the
     // volume): its digests are complete, so it is an ordinary row of the bytes produced.
@@ -199,6 +211,7 @@ pub(super) fn finish_row(
         sha1,
         sha256,
         head_hex,
+        undecoded_bytes,
         ..row
     }
 }

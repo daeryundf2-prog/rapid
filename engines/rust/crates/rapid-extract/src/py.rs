@@ -13,7 +13,7 @@ use crate::pypath::{paths, PyPath};
 
 use crate::ewf::EwfImage;
 use crate::extract::{catch_panic, extract, Options, Outcome, SpaceReserve, Stats};
-use crate::names::{Collision, UninitializedTail};
+use crate::names::{Collision, UndecodedFile, UninitializedTail};
 use crate::ntfs::{Ntfs, Volume};
 use catalog::CatalogImage;
 use image::NtfsImageIndex;
@@ -60,6 +60,24 @@ fn tails_list<'py>(py: Python<'py>, tails: &[UninitializedTail]) -> PyResult<Bou
         dict.set_item("size", i64::try_from(entry.size).unwrap_or(i64::MAX))?;
         let valid = i64::try_from(entry.valid_data_length).unwrap_or(i64::MAX);
         dict.set_item("valid_data_length", valid)?;
+        list.append(dict)?;
+    }
+    Ok(list)
+}
+
+/// `undecoded_compressed` entries, keys in the order `e01_native._OutputNames` writes them.
+fn undecoded_list<'py>(py: Python<'py>, files: &[UndecodedFile]) -> PyResult<Bound<'py, PyList>> {
+    let list = PyList::empty_bound(py);
+    let number = |value: i128| i64::try_from(value).unwrap_or(i64::MAX);
+    for entry in files {
+        let dict = PyDict::new_bound(py);
+        dict.set_item("source_name", &entry.source_name)?;
+        dict.set_item("source_path", &entry.source_path)?;
+        dict.set_item("mft_segment", entry.mft_segment)?;
+        dict.set_item("mft_sequence", entry.mft_sequence)?;
+        dict.set_item("size", number(entry.size))?;
+        dict.set_item("undecoded_bytes", number(entry.undecoded.bytes))?;
+        dict.set_item("first_undecoded_offset", number(entry.undecoded.first))?;
         list.append(dict)?;
     }
     Ok(list)
@@ -169,6 +187,7 @@ fn extract_tree(
                 stats,
                 collisions,
                 uninitialized,
+                undecoded,
                 walk_seconds,
                 copy_seconds,
                 rerun_reason,
@@ -180,6 +199,7 @@ fn extract_tree(
             dict.set_item("stats", stats_dict(py, &stats)?)?;
             dict.set_item("output_name_collisions", collisions_list(py, &collisions)?)?;
             dict.set_item("uninitialized_tails", tails_list(py, &uninitialized)?)?;
+            dict.set_item("undecoded_compressed", undecoded_list(py, &undecoded)?)?;
             dict.set_item("walk_seconds", walk_seconds)?;
             dict.set_item("copy_seconds", copy_seconds)?;
             dict.set_item("rerun_reason", rerun_reason)?;

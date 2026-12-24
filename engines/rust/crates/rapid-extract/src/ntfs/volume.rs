@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Media, Res, VolRead};
+use super::{Media, Res, Undecoded, VolRead};
 
 fn clamp_read<M: Media>(media: &M, base: u64, size: u64, offset: i128, len: i128) -> Res<Vec<u8>> {
     if offset < 0 {
@@ -24,6 +24,7 @@ pub struct DirectReader<'a, M: Media> {
     pub size: u64,
     /// The first refused read (the copy must fail over to the Python engine).
     pub refused: Option<String>,
+    pub undecoded: Undecoded,
 }
 
 impl<M: Media> VolRead for DirectReader<'_, M> {
@@ -33,6 +34,9 @@ impl<M: Media> VolRead for DirectReader<'_, M> {
     fn refuse(&mut self, message: String) -> String {
         self.refused.get_or_insert_with(|| message.clone());
         message
+    }
+    fn undecoded(&mut self) -> &mut Undecoded {
+        &mut self.undecoded
     }
 }
 
@@ -48,6 +52,7 @@ pub struct Volume<M: Media> {
     order: Vec<u64>,
     refused: Option<String>,
     refused_count: u64,
+    undecoded: Undecoded,
 }
 
 impl<M: Media> Volume<M> {
@@ -60,6 +65,7 @@ impl<M: Media> Volume<M> {
             order: Vec::new(),
             refused: None,
             refused_count: 0,
+            undecoded: Undecoded::default(),
         }
     }
 
@@ -90,6 +96,7 @@ impl<M: Media> Volume<M> {
             base: self.base,
             size: self.size,
             refused: None,
+            undecoded: Undecoded::default(),
         }
     }
 
@@ -142,5 +149,8 @@ impl<M: Media> VolRead for Volume<M> {
         self.refused_count += 1;
         self.refused.get_or_insert_with(|| message.clone());
         message
+    }
+    fn undecoded(&mut self) -> &mut Undecoded {
+        &mut self.undecoded
     }
 }
