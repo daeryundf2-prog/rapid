@@ -36,6 +36,8 @@ async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<
 export interface ApplyResult {
   applied: number;
   extract?: RunExtractResult;
+  /** WHY: rows that name no source file cannot be extracted, so the evidence ZIP lacks them and the result must say so. */
+  withoutPath?: number;
   store?: ReviewStore;
   /**
    * WHY: Undo needs the version each verdict wrote to detect subsequent edits. Versions follow the request

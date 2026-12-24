@@ -30,6 +30,7 @@ import {
   STATUS_LABEL,
   selectedForNode,
   summaryNotes,
+  UNKNOWN_STATE_LABEL,
 } from "./kinds";
 import { useAnalyses } from "./store";
 import "./analysis.css";
@@ -170,12 +171,14 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
           <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다"
-            : viewingOlder
-              ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
-              : lastStateText(last, timezone, {
-                  // The selected failed job's reason has its own line below the history.
-                  withError: last?.analysis_id !== selected?.analysis_id,
-                })}
+            : error && !last
+              ? UNKNOWN_STATE_LABEL
+              : viewingOlder
+                ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
+                : lastStateText(last, timezone, {
+                    // The selected failed job's reason has its own line below the history.
+                    withError: last?.analysis_id !== selected?.analysis_id,
+                  })}
         </p>
         {!unavailable && viewingOlder && last ? (
           <p className="analysis-desc" data-testid="analysis-latest">
@@ -208,7 +211,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <div className="analysis-grid">
           <DataGrid collection={collection} />
         </div>
-      ) : (
+      ) : error ? null : (
         <p className="pane-empty" data-testid="analysis-empty">
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다."

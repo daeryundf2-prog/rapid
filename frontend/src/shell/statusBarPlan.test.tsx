@@ -2,9 +2,9 @@
 // 건너뜀 3", "응답 없음 · 마지막 신호 n분 전" when the heartbeat stops, and resume for interrupted runs.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunWithProgress } from "../api/runsProgress";
+import { RUNS_QUERY_KEY, type RunWithProgress, useRunsPoll } from "../api/runsProgress";
 import { caseCommands } from "../commands/builtin";
 import { registerCommands, resetCommandRegistry } from "../commands/registry";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -166,5 +166,59 @@ describe("status bar plan progress (R4 V1)", () => {
     renderBar(run({ status: "canceled", progress: null }));
     expect(screen.getByTestId("status-run").textContent).toContain("취소됨");
     expect(screen.getByTestId("run-resume").getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("run list state", () => {
+  const renderPlain = () => {
+    resetAppStore({ route: { runId: null, collection: null } });
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusBar />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("an unread case list shows no count instead of 0건", () => {
+    renderPlain();
+    act(() => useAppStore.setState({ runs: [], runsStatus: "error" }));
+    expect(screen.getByTestId("status-run-count").textContent).toBe("케이스 —");
+    act(() => useAppStore.getState().setRuns([]));
+    expect(screen.getByTestId("status-run-count").textContent).toBe("케이스 0건");
+  });
+
+  it("reads connected again after a failed poll even when the run list did not change", async () => {
+    let fail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        fail
+          ? new Response(JSON.stringify({ detail: "x" }), { status: 503 })
+          : new Response(JSON.stringify({ runs: [{ run_id: "r1", status: "completed" }] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+      ),
+    );
+    resetAppStore({ route: { runId: null, collection: null } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Poll = () => {
+      useRunsPoll();
+      return null;
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <Poll />
+      </QueryClientProvider>,
+    );
+    const status = () => useAppStore.getState().runsStatus;
+    await waitFor(() => expect(status()).toBe("ok"));
+    fail = true;
+    await act(() => client.refetchQueries({ queryKey: RUNS_QUERY_KEY }));
+    await waitFor(() => expect(status()).toBe("error"));
+    fail = false;
+    await act(() => client.refetchQueries({ queryKey: RUNS_QUERY_KEY }));
+    await waitFor(() => expect(status()).toBe("ok"));
+    vi.unstubAllGlobals();
   });
 });

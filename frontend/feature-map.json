@@ -1965,6 +1965,18 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
+    "PageErrorNote.button.다시 불러오기": {
+      "label": "다시 불러오기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 불러오기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ViewState.tsx#PageErrorNote"
+    },
     "PaletteDialog.combobox.명령 또는 검색어": {
       "label": "명령 또는 검색어",
       "kind": "action",
@@ -3661,6 +3673,17 @@
       "kind": "panel",
       "selector": {
         "testId": "case-picker.region.case-tree-loose"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CasePicker.tsx#CasePicker"
+    },
+    "case-picker.searchbox.case-picker-filter": {
+      "label": "case-picker-filter",
+      "kind": "action",
+      "selector": {
+        "testId": "case-picker.searchbox.case-picker-filter"
       },
       "route": "/v2/",
       "shortcut": null,
@@ -7362,6 +7385,17 @@
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
     },
+    "landing-cases-error": {
+      "label": "landing-cases-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "landing-cases-error"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
     "landing-create": {
       "label": "케이스 만들기",
       "kind": "action",
@@ -8194,6 +8228,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
+    "paged-rows-note.button.button": {
+      "label": "button",
+      "kind": "action",
+      "selector": {
+        "testId": "paged-rows-note.button.button"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/pagedRows.tsx#PagedRowsNote"
     },
     "palette-button": {
       "label": "명령 팔레트",
@@ -9773,7 +9818,7 @@
       "context": "shell/StatusBar.tsx#RunProgress"
     },
     "run-row.button.confirm-delete": {
-      "label": "{label} 삭제",
+      "label": "{label} ({id}) 삭제",
       "kind": "action",
       "selector": {
         "testId": "run-row.button.confirm-delete"
@@ -10209,7 +10254,7 @@
       "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
     },
     "search-options-popover.textbox.so-ext": {
-      "label": "so-ext",
+      "label": "search-options-popover.textbox.so-ext",
       "kind": "action",
       "selector": {
         "testId": "search-options-popover.textbox.so-ext"
@@ -10217,7 +10262,7 @@
       "route": "/v2/#/case/{runId}/explore/search",
       "shortcut": null,
       "api": [],
-      "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
+      "context": "features/case/SearchOptionsPopover.tsx#ExtensionsInput"
     },
     "search-options-popover.textbox.so-path": {
       "label": "so-path",
@@ -11401,17 +11446,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
-    },
-    "user-activity-cut": {
-      "label": "user-activity-cut",
-      "kind": "panel",
-      "selector": {
-        "testId": "user-activity-cut"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
     },
     "user-activity-error": {
       "label": "user-activity-error",

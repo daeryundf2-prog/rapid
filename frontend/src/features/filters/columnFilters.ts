@@ -1,19 +1,25 @@
 /**
- * Column header filters (plan analysis-workbench-p1 §4, U-P1-4): pure predicates and
- * helpers. The URL grammar (`cf=`) lives in router.ts; which filters the API applies is
- * decided in filterModel.partitionFilters. Everything here runs on loaded rows only.
+ * WHY: column header filters run on the loaded artifact rows only. The URL grammar (`cf=`) lives in router.ts;
+ * filterModel.partitionFilters decides which filters the API applies.
  *
  *  - text   (`col:foo`)          → the cell's display text contains "foo" (case-insensitive);
  *                                  a `filterExact` column (and 유형) matches the whole value only
  *  - number (`col>10`, `col<20`) → numeric cell value ≥ 10 / ≤ 20 (both may be set)
- *  - time   (`col:a..b`)         → the cell instant lies in [a, b]; either side may be empty;
- *                                  a date-only bound covers the whole (UTC) day
+ *  - time   (`col:a..b`)         → the cell instant lies in [a, b], read in the display zone; either
+ *                                  side may be empty; `to` covers the whole day / minute / second written
  */
 
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
-import { parseInstant } from "../../utils/time";
+import {
+  parseInstant,
+  type TimezoneChoice,
+  tzOffsetMinutes,
+  wallClockOf,
+  wallClockToMs,
+} from "../../utils/time";
 import { displayText } from "../grid/gridUtils";
 import type { ColumnSpec } from "../grid/types";
+import { boundUnitMs } from "./rowConditions";
 
 export type ColumnFilterKind = "text" | "time" | "number" | "none";
 
@@ -24,17 +30,53 @@ export function filterKindOf(spec: Pick<ColumnSpec, "id" | "align" | "filterKind
   return "text";
 }
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 86_400_000;
+const NAIVE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)?$/;
 
-/** `a..b` → bounds in ms (null = open side / unparseable). */
-export function timeBounds(value: string): { from: number | null; to: number | null; valid: boolean } {
+export interface TimeBounds {
+  from: number | null;
+  to: number | null;
+  valid: boolean;
+}
+
+/** WHY: a bound without a UTC offset is a clock in `tz`, the zone the column header names; `to` covers the whole day, minute or second it writes. */
+export function timeBounds(value: string, tz: TimezoneChoice = "utc"): TimeBounds {
   const [rawFrom = "", rawTo = ""] = value.includes("..") ? value.split("..", 2) : [value, value];
-  const from = rawFrom.trim() ? (parseInstant(rawFrom.trim())?.getTime() ?? Number.NaN) : null;
-  let to = rawTo.trim() ? (parseInstant(rawTo.trim())?.getTime() ?? Number.NaN) : null;
-  if (to !== null && !Number.isNaN(to) && DATE_ONLY.test(rawTo.trim())) to += DAY_MS - 1;
+  const bound = (text: string, covered: number): number | null => {
+    if (!text) return null;
+    const read = parseInstant(text)?.getTime() ?? Number.NaN;
+    if (Number.isNaN(read)) return read;
+    if (tz === "utc" || !NAIVE.test(text)) return read + covered - 1;
+    const digits = new Date(read + covered);
+    const ms = wallClockToMs(
+      tz,
+      digits.getUTCFullYear(),
+      digits.getUTCMonth() + 1,
+      digits.getUTCDate(),
+      digits.getUTCHours(),
+      digits.getUTCMinutes(),
+      digits.getUTCSeconds(),
+    );
+    // WHY: a clock a daylight-saving change skips names no evidence instant; the UTC offset in force there places it.
+    const start = ms ?? Math.floor(digits.getTime() / 1000) * 1000 - tzOffsetMinutes(tz, digits) * 60_000;
+    return start + digits.getUTCMilliseconds() - 1;
+  };
+  const from = bound(rawFrom.trim(), 1);
+  const to = bound(rawTo.trim(), boundUnitMs(rawTo));
   const valid = !Number.isNaN(from ?? 0) && !Number.isNaN(to ?? 0) && (from !== null || to !== null);
   return { from: valid ? from : null, to: valid ? to : null, valid };
+}
+
+const boundsOf = new WeakMap<ColumnFilter, Map<TimezoneChoice, TimeBounds>>();
+
+function zonedBounds(filter: ColumnFilter, tz: TimezoneChoice): TimeBounds {
+  const known = boundsOf.get(filter) ?? new Map<TimezoneChoice, TimeBounds>();
+  boundsOf.set(filter, known);
+  let bounds = known.get(tz);
+  if (!bounds) {
+    bounds = timeBounds(filter.value, tz);
+    known.set(tz, bounds);
+  }
+  return bounds;
 }
 
 export function isValidBound(kind: ColumnFilterKind, op: ColumnFilter["op"], value: string): boolean {
@@ -56,7 +98,12 @@ function numericValue(raw: unknown): number | null {
 }
 
 /** True when the row passes one column filter of `spec`. */
-export function matchesColumnFilter(spec: ColumnSpec, row: GridRow, filter: ColumnFilter): boolean {
+export function matchesColumnFilter(
+  spec: ColumnSpec,
+  row: GridRow,
+  filter: ColumnFilter,
+  tz: TimezoneChoice = "utc",
+): boolean {
   const kind = filterKindOf(spec);
   if (kind === "none") return true;
   if (kind === "number" && filter.op !== ":") {
@@ -67,9 +114,10 @@ export function matchesColumnFilter(spec: ColumnSpec, row: GridRow, filter: Colu
     return filter.op === ">" ? value >= limit : value <= limit;
   }
   if (kind === "time" && filter.op === ":" && filter.value.includes("..")) {
-    const bounds = timeBounds(filter.value);
-    if (!bounds.valid) return true;
     const raw = spec.value(row);
+    // WHY: a wall clock of undetermined zone is shown as written, so its digits meet the bound's digits; no zone is applied to either timestamp.
+    const bounds = zonedBounds(filter, wallClockOf(raw, spec.sourceZone?.(row)) ? "utc" : tz);
+    if (!bounds.valid) return true;
     const at = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null)?.getTime();
     if (at === undefined) return false;
     if (bounds.from !== null && at < bounds.from) return false;
@@ -91,12 +139,13 @@ export function applyColumnFilters(
   rows: GridRow[],
   filters: readonly ColumnFilter[],
   resolve: (col: string) => ColumnSpec | undefined,
+  tz: TimezoneChoice = "utc",
 ): GridRow[] {
   const active = filters
     .map((filter) => ({ filter, spec: resolve(filter.col) }))
     .filter((entry): entry is { filter: ColumnFilter; spec: ColumnSpec } => entry.spec !== undefined);
   if (active.length === 0) return rows;
-  return rows.filter((row) => active.every(({ filter, spec }) => matchesColumnFilter(spec, row, filter)));
+  return rows.filter((row) => active.every(({ filter, spec }) => matchesColumnFilter(spec, row, filter, tz)));
 }
 
 /** Replace the filters of one column (by op) with `next` (empty values removed). */

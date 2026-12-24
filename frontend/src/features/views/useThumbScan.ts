@@ -31,10 +31,10 @@ export function useThumbScan(
   // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
   const fetching = cq.isFetching || (withArtifacts && media.isFetching);
   const paging =
-    cq.isFetching ||
-    (withArtifacts && media.isFetching) ||
-    (cq.canLoadMore && !filesCapped) ||
-    (withArtifacts && media.canLoadMore && !mediaCapped);
+    fetching ||
+    (cq.canLoadMore && !filesCapped && !cq.error) ||
+    (withArtifacts && media.canLoadMore && !mediaCapped && !media.error);
+  const moreRows = cq.canLoadMore || (withArtifacts && media.canLoadMore);
   // Raise the ceiling AND fetch now: the scan otherwise waits for the viewport to reach the end, so
   // a click while looking at the top showed "불러오는 중…" and fetched nothing until a scroll.
   const loadMoreAll = () => {
@@ -42,5 +42,5 @@ export function useThumbScan(
     if (filesCapped) cq.loadMore();
     if (mediaCapped) media.loadMore();
   };
-  return { capped, scanned, fetching, paging, loadMoreAll };
+  return { capped, scanned, fetching, paging, moreRows, loadMoreAll };
 }

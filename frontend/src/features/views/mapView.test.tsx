@@ -163,7 +163,7 @@ describe("MapView", () => {
     fireEvent.click(clusters[0] as HTMLElement);
     const route = useAppStore.getState().route;
     expect(route.geo).toBe("37.48,126.94,37.49,126.95");
-    expect(route.view).toBeUndefined();
+    expect(route.view).toBe("columns");
   });
 
   it("says why it is empty and that no map service is called", async () => {

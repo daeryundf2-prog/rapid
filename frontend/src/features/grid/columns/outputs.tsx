@@ -1,7 +1,7 @@
 import { fetchOutputRows } from "../../../api/collections";
 import { ToneChip } from "../../../components/ToneChip";
 import type { CollectionDef } from "../types";
-import { col, formatBytes, makeRef, makeRow, strOrNull } from "./common";
+import { col, exactBytes, formatBytes, makeRef, makeRow, strOrNull } from "./common";
 
 const LIST_OUTPUTS = new Set(["manifest", "docs", "docs_index", "files", "timeline", "indicators"]);
 const REPORT_OUTPUTS = new Set(["report", "summary", "timeline_report"]);
@@ -86,6 +86,7 @@ export const outputsCollection: CollectionDef = {
     col.field("size", "크기", 100, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
       align: "right",
       format: (r) => formatBytes(r.fields.size),
+      exportFormat: (r) => exactBytes(r.fields.size),
     }),
     col.path(520, ["analysis", "source"]),
   ],

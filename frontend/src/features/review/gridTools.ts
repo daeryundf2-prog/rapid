@@ -45,11 +45,26 @@ export function viewerGridRow(): GridRow | null {
   return state.viewerRow ?? targetAsGridRow(target);
 }
 
+/** WHY: artifact pages load on demand, so a selection can hold rows whose tags, path and locator are not known yet. */
+export function unloadedSelection(): number {
+  const source = currentRowSource();
+  if (!source) return 0;
+  return Math.max(0, useAppStore.getState().selectedRowKeys.length - source.getSelectedRows().length);
+}
+
+export function unloadedReason(): string | undefined {
+  const unloaded = unloadedSelection();
+  return unloaded > 0
+    ? `선택한 ${unloaded.toLocaleString("ko-KR")}행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 다시 실행하세요.`
+    : undefined;
+}
+
 /** Rows the propagation acts on. */
 export function propagationRows(from: PropagateFrom): GridRow[] {
   if (from === "selection") {
     const selected = currentRowSource()?.getSelectedRows() ?? [];
     if (selected.length) return selected;
+    if (unloadedSelection() > 0) return [];
   }
   const row = viewerGridRow();
   return row ? [row] : [];
@@ -131,11 +146,14 @@ export async function runPropagation(
   runId: string | null,
   rows: readonly GridRow[],
   names?: readonly string[],
+  unloaded = 0,
 ): Promise<void> {
   let text: string;
   let tone: "info" | "error" = "info";
   try {
     text = await propagateTagsByHash(runId, rows, names);
+    if (unloaded > 0)
+      text += `. 선택한 행 중 아직 불러오지 않은 ${unloaded.toLocaleString("ko-KR")}행은 포함하지 않았습니다`;
   } catch (error) {
     text = `태그 전파 실패: ${error instanceof Error ? error.message : String(error)}`;
     tone = "error";
@@ -156,8 +174,12 @@ export function propagateCommand(): Command {
     label: "같은 해시 행에 태그 전파",
     group: "review",
     icon: "tag",
-    disabledReason: (ctx) => propagateReason(ctx.runId, propagationRows("selection")) ?? loadingReason(),
-    run: (ctx) => runPropagation(ctx.runId, propagationRows("selection")),
+    disabledReason: (ctx) => {
+      const rows = propagationRows("selection");
+      if (ctx.runId && rows.length === 0) return unloadedReason() ?? NO_PROPAGATE_ROW;
+      return propagateReason(ctx.runId, rows) ?? loadingReason();
+    },
+    run: (ctx) => runPropagation(ctx.runId, propagationRows("selection"), undefined, unloadedSelection()),
   };
 }
 

@@ -2,14 +2,14 @@ import { announce } from "../../a11y";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { registerCommands } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
-import type { ExplorerView } from "../../router";
+import { defaultExplorerView, type ExplorerView } from "../../router";
 import { useAppStore } from "../../state/store";
 import { VIEW_DEFS, viewDisabledReason } from "./availability";
 
 export function switchView(view: ExplorerView): void {
   const state = useAppStore.getState();
-  const next = view === "columns" ? undefined : view;
-  if ((state.route.view ?? undefined) === next) return;
+  const next = view === defaultExplorerView(state.route.collection, state.route.kind) ? undefined : view;
+  if (state.route.view === next) return;
   state.patchRoute({ view: next });
 }
 

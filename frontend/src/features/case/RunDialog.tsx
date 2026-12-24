@@ -28,8 +28,6 @@ export function RunDialog({
     setForm((f) => ({ ...f, [key]: value }));
 
   const errors = validateRunForm(form);
-  const invalidReason = firstRunFormError(errors);
-  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
 
   const start = useMutation({
     mutationFn: () => createRun(buildRunBody(form)),
@@ -40,6 +38,12 @@ export function RunDialog({
       onClose();
     },
   });
+  // WHY: every accepted POST processes the evidence again in its own output folder, so a second press must not send one.
+  const submitReason = start.isPending
+    ? "처리 중입니다"
+    : runIsActive
+      ? "실행 중 처리 작업이 있습니다"
+      : firstRunFormError(errors);
 
   return (
     <Modal title="케이스 없이 빠른 처리 작업" onClose={onClose} wide>

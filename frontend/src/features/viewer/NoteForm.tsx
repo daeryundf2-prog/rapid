@@ -30,6 +30,7 @@ export function NoteForm({
           placeholder="이 항목에 대한 메모"
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();

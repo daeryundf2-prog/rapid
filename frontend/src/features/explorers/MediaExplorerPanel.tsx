@@ -267,6 +267,12 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
           <p className="explorer-note">이미지 아티팩트가 없어 묶을 그룹이 없습니다.</p>
         ) : null}
         {members.error ? <p className="explorer-note is-error">{errorText(members.error)}</p> : null}
+        {members.data?.paths_truncated ? (
+          <p className="explorer-note">
+            이 그룹 {n(members.data.path_total ?? 0)}건 중 앞 {n(members.data.paths?.length ?? 0)}건만 묶음에
+            들어갑니다.
+          </p>
+        ) : null}
         {memberSet ? (
           <SetActions set={memberSet} loadedKeys={loadedKeys} onNarrow={onNarrow} onSelect={onSelect} />
         ) : null}
@@ -311,7 +317,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
         {mode === "related" ? (
           <section aria-label="같은 해시">
             <h4 className="media-panel-row">
-              같은 해시 {sameHash.data ? n(sameHash.data.count) : "…"}
+              같은 해시 {sameHash.data ? n(sameHash.data.count) : sameHash.error ? "—" : "…"}
               {sameHash.data?.source === "case-db" ? (
                 <span className="explorer-muted">(케이스 DB 해시)</span>
               ) : null}
@@ -337,13 +343,19 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
           {mode === "related" ? (
             <h4 className="media-panel-row">
               pHash 근접(≤ {RELATED_PHASH_DISTANCE}){" "}
-              {similar.data ? n(near.length) : similar.error ? "—" : "…"}
+              {similar.data ? n(similar.data.counts.near) : similar.error ? "—" : "…"}
             </h4>
           ) : null}
           {similar.isLoading ? <p className="explorer-note">pHash를 비교하는 중…</p> : null}
           {similar.error ? <p className="explorer-note">{similarError()}</p> : null}
           {similar.data && near.length === 0 ? (
             <p className="explorer-note">거리 {wantedDistance} 이내의 다른 이미지가 없습니다.</p>
+          ) : null}
+          {similar.data && similar.data.counts.returned < similar.data.counts.matched ? (
+            <p className="explorer-note">
+              가까운 순서로 앞 {n(similar.data.counts.returned)}건만 받았습니다 (거리 {wantedDistance} 이내{" "}
+              {n(similar.data.counts.matched)}건).
+            </p>
           ) : null}
           <ItemList
             label={mode === "related" ? "pHash 근접 이미지" : "유사 사진"}

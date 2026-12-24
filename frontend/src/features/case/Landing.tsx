@@ -137,6 +137,14 @@ function RecentCases() {
       <h2 id="landing-recent-title" className="landing-section-title">
         최근 케이스
       </h2>
+      {cases.isError && !cases.data && recent.length ? (
+        <div data-testid="landing-cases-error">
+          <ErrorState
+            message="케이스 목록을 불러오지 못해 사건 번호와 사건명 대신 증거 폴더 이름을 표시합니다."
+            onRetry={() => void cases.refetch()}
+          />
+        </div>
+      ) : null}
       {recent[0]?.run.status === "completed" ? (
         <ProcessingSummary runId={recent[0].run.run_id} name={recent[0].row.name} />
       ) : null}

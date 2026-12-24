@@ -7,14 +7,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { getCase } from "../../api/cases";
+import { getCase, getProcessingSnapshot } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
 import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
-import { useCaseLinks } from "../case/caseLink";
+import { linkFromSnapshot, snapshotQueryKey, useCaseLinks } from "../case/caseLink";
 import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
@@ -31,7 +31,14 @@ import "./stages.css";
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
-  const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
+  const linkedCase = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
+  const snapshot = useQuery({
+    queryKey: snapshotQueryKey(runId),
+    queryFn: () => getProcessingSnapshot(runId),
+    enabled: linkedCase === null,
+    retry: false,
+  });
+  const caseId = linkedCase ?? linkFromSnapshot(snapshot.data)?.caseId ?? null;
   const caseQuery = useQuery({
     queryKey: ["case", caseId],
     queryFn: () => getCase(caseId as string),
@@ -68,7 +75,11 @@ function ReportEvidenceHashCheck({ runId }: { runId: string }) {
               ? caseQuery.isError
                 ? "케이스 증거 정보를 읽지 못했습니다."
                 : "확인 중…"
-              : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
+              : snapshot.isError
+                ? "케이스 연결 정보를 읽지 못했습니다."
+                : snapshot.data
+                  ? "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."
+                  : "확인 중…"}
           </span>
         )}
       </li>

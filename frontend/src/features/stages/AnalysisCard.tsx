@@ -17,6 +17,7 @@ import {
   nodeStateIcon,
   progressText,
   STATUS_LABEL,
+  UNKNOWN_STATE_LABEL,
 } from "../analysis/kinds";
 import { formatCount } from "../grid/gridUtils";
 
@@ -24,11 +25,13 @@ export function AnalysisCard({
   runId,
   node,
   jobs,
+  unread,
   selected,
 }: {
   runId: string;
   node: AnalysisNodeDef;
   jobs: AnalysisState[];
+  unread: boolean;
   selected: boolean;
 }) {
   const { timezone } = useTimezone();
@@ -66,7 +69,7 @@ export function AnalysisCard({
       <p className="analysis-desc">{node.description}</p>
       <p className="analysis-last" data-testid="analysis-last">
         {last ? <Icon name={nodeStateIcon(isAllFailed(last) ? "failed" : last.status)} /> : null}
-        {lastStateText(last, timezone)}
+        {unread && !last ? UNKNOWN_STATE_LABEL : lastStateText(last, timezone)}
       </p>
       {active ? (
         <p className="analysis-desc">

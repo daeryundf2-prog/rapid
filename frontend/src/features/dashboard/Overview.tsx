@@ -95,6 +95,7 @@ export function Briefing({
   lines,
   processLines,
   ready,
+  error,
   onOpen,
 }: {
   lines: BriefingLine[];
@@ -102,13 +103,16 @@ export function Briefing({
   processLines: number;
   // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
   ready: boolean;
+  error: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {
   const headingId = useId();
   return (
     <section className="dash-briefing" aria-labelledby={headingId} data-testid="dash-briefing">
       <h2 id={headingId}>브리핑</h2>
-      {!ready ? (
+      {error ? (
+        <p className="error-banner">브리핑을 불러오지 못했습니다: {error}</p>
+      ) : !ready ? (
         <p className="dash-note">처리가 끝나면 브리핑이 표시됩니다.</p>
       ) : lines.length ? (
         <ul className="dash-briefing-list">
@@ -149,6 +153,7 @@ const TODO_ICON: Record<TodoItem["severity"], IconName> = { danger: "error", war
 export function TodoList({
   items,
   ready,
+  failed,
   waiting,
   completed,
   seal,
@@ -158,6 +163,7 @@ export function TodoList({
   items: TodoItem[];
   /** Every input is known: an empty list really means nothing to do. */
   ready: boolean;
+  failed: readonly string[];
   /** The run is still processing (counts come later). */
   waiting: boolean;
   /** The run finished completely (cancelled / failed runs count no indicators or marks). */
@@ -195,6 +201,8 @@ export function TodoList({
       ) : null}
       {waiting ? (
         <p className="dash-note">처리가 끝나면 처리 문제, 지표 후보, 판정을 세어 할 일을 보여 줍니다.</p>
+      ) : failed.length ? (
+        <p className="error-banner">할 일을 다 확인하지 못했습니다. 조회 실패: {failed.join(", ")}</p>
       ) : !items.length ? (
         <p className="dash-todo-none">
           {ready ? todoNoneSentence(seal, completed) : "할 일을 확인하는 중입니다…"}

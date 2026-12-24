@@ -12,7 +12,8 @@ import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
 import { viewerTargetKey } from "../../../app/viewerBridge";
-import { runCommand } from "../../../commands/registry";
+import { getCommandContext, runCommand } from "../../../commands/registry";
+import type { GridRow } from "../../../contracts/collection";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
@@ -60,6 +61,7 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let offStore: (() => void) | null = null;
 let queryClient: QueryClient | null = null;
 let lastSentKey = "";
+let lastSentRow: GridRow | null = null;
 /** This page load's host id (see protocol HOST_PARAM). */
 const HOST_ID = newHostId();
 /** A `closed` from the window waits this long: a reload of the window is not a close. */
@@ -103,8 +105,10 @@ export function sendState(force = false): void {
   if (!channel || usePopoutHost.getState().status !== "open") return;
   const message = stateMessage();
   const key = stateKey(message);
-  if (!force && key === lastSentKey) return;
+  // WHY: the grid replaces a row object when its verdict, tags or mark version changes, so a new object is evidence state the window lacks.
+  if (!force && key === lastSentKey && message.row === lastSentRow) return;
   lastSentKey = key;
+  lastSentRow = message.row;
   try {
     channel.postMessage({ ...cloneable(message), host: HOST_ID });
   } catch {
@@ -168,7 +172,8 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      void runCommand(message.id);
+      // WHY: the window shows one evidence row; rows checked in the main grid are not on that screen, so its verdict must not reach them.
+      void runCommand(message.id, { ctx: { ...getCommandContext(), selectedRowKeys: [] } });
       return;
     case "invalidate":
       void queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(message.runId) });

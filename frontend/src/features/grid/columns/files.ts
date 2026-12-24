@@ -1,12 +1,13 @@
 import { fetchFilesPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
-import { formatGridTime } from "../../../utils/time";
+import { exactEvidenceTime, formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
 import {
   baseName,
   col,
   currentTimezone,
+  exactBytes,
   fieldStr,
   formatBytes,
   isRecord,
@@ -84,15 +85,22 @@ function ntfsOf(row: { fields: Record<string, unknown> }): Record<string, unknow
   return isRecord(row.fields.ntfs) ? row.fields.ntfs : {};
 }
 
+/** WHY: the zero fraction of a set $SI timestamp is itself evidence, so the CSV text keeps every digit the cell drops. */
+function exactTimeText(value: unknown, sourceZone: string | null = null): string {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  return exactEvidenceTime(value, currentTimezone(), { sourceZone })?.display ?? String(value);
+}
+
 /** WHY: evidence time as recorded: a FAT access time is a day, which no display zone may shift. */
 function fsTime(id: string, header: string, key: string): ColumnSpec {
+  const text = (r: GridRow, read: (value: string) => string) => {
+    const value = strOrNull(r.fields[key]);
+    if (!value) return "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} (날짜만 기록됨)` : read(value);
+  };
   return col.field(id, header, 170, ["source"], (r) => strOrNull(r.fields[key]), {
-    format: (r) => {
-      const value = strOrNull(r.fields[key]);
-      if (!value) return "";
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value} (날짜만 기록됨)`;
-      return formatGridTime(value, currentTimezone(), rowTimeZone(r));
-    },
+    format: (r) => text(r, (value) => formatGridTime(value, currentTimezone(), rowTimeZone(r))),
+    exportFormat: (r) => text(r, (value) => exactTimeText(value, rowTimeZone(r))),
     filterKind: "time",
     zoneInHeader: true,
   });
@@ -106,6 +114,7 @@ function ntfsTime(id: string, header: string, key: string): ColumnSpec {
         ? formatGridTime(value, currentTimezone())
         : "";
     },
+    exportFormat: (r) => exactTimeText(ntfsOf(r)[key]),
     filterKind: "time",
     zoneInHeader: true,
     emptyHint: ntfsHint,
@@ -420,6 +429,11 @@ export const filesCollection: CollectionDef = {
         return modifiedCell(r, value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "");
       },
       headerNote: copyTimeHeaderNote,
+      // WHY: the CSV has no "사본" mark or header note; without the words the copy's host time reads as the evidence file's own timestamp.
+      exportFormat: (r) => {
+        const text = exactTimeText(r.fields.modifiedAt, rowTimeZone(r));
+        return text && r.fields.modifiedOrigin === "acquisition-copy" ? `${text} — ${COPY_TIME_TITLE}` : text;
+      },
     },
     {
       ...ntfsTime("ntfsCreated", "NTFS 생성", "created_at"),
@@ -431,6 +445,7 @@ export const filesCollection: CollectionDef = {
       align: "right",
       minWidth: 80,
       format: (r) => formatBytes(r.fields.size),
+      exportFormat: (r) => exactBytes(r.fields.size),
     }),
     // The whole path, its end (two folders + file name) kept (F28); 이름 takes the slack first.
     col.path(280, ["analysis", "source"]),

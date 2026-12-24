@@ -25,7 +25,7 @@ import { STATUS_CHOICES, type StatusChoice, summarize } from "./summary";
 import "./actions.css";
 
 export type ActionDialogTarget =
-  | { mode: "analyze"; runId: string; rows: GridRow[] }
+  | { mode: "analyze"; runId: string; rows: GridRow[]; unloaded: number }
   | { mode: "related"; runId: string; row: GridRow };
 
 const RELATIONS: { id: Relation; label: string }[] = [
@@ -34,6 +34,14 @@ const RELATIONS: { id: Relation; label: string }[] = [
   { id: "same_name", label: "같은 파일 이름" },
 ];
 
+function leftOutText(unloaded: number, unlocated: number): string | undefined {
+  const parts = [
+    unloaded > 0 ? `아직 불러오지 않은 ${unloaded.toLocaleString("ko-KR")}행` : "",
+    unlocated > 0 ? `출처 위치가 없는 ${unlocated.toLocaleString("ko-KR")}행` : "",
+  ].filter(Boolean);
+  return parts.length ? `선택한 행 중 ${parts.join(", ")}은 포함하지 않았습니다.` : undefined;
+}
+
 export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; onClose: () => void }) {
   const [relation, setRelation] = useState<Relation>("time_window");
   const [minutes, setMinutes] = useState(5);
@@ -41,10 +49,17 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const baseId = useId();
+  const listed = target.mode === "analyze" ? rowsSelection(target.rows) : null;
   const selection: ActionSelection | null =
+    target.mode === "related"
+      ? relatedSelection(target.row, relation, Math.max(1, minutes) * 60)
+      : listed?.rows.length
+        ? listed
+        : null;
+  const left =
     target.mode === "analyze"
-      ? rowsSelection(target.rows)
-      : relatedSelection(target.row, relation, Math.max(1, minutes) * 60);
+      ? leftOutText(target.unloaded, target.rows.length - (listed?.rows.length ?? 0))
+      : undefined;
   const profile = useQuery({
     queryKey: ["actions.select", target.runId, selection],
     queryFn: ({ signal }) =>
@@ -172,6 +187,12 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
             <p className="action-note">건수를 세는 중…</p>
           )}
         </section>
+
+        {left ? (
+          <p className="action-note" role="note">
+            {left}
+          </p>
+        ) : null}
 
         <div className="action-mark">
           <label>

@@ -29,6 +29,7 @@ import {
   NO_FLAGS_REASON,
   treeFlagsSection,
 } from "../tree/model/flags";
+import { errorText } from "../viewer/useAsync";
 import { useReviewCounts } from "./useReviewCounts";
 
 const BOOKMARK_TAG = "북마크";
@@ -196,7 +197,9 @@ export function ReviewPanel() {
         <p className="stage-note" data-testid="review-flags-missing">
           {tree.isLoading
             ? "특이사항 요약을 불러오는 중…"
-            : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
+            : tree.isError && !tree.data
+              ? `특이사항 요약을 불러오지 못했습니다. ${errorText(tree.error)}`
+              : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
         </p>
       )}
       <h2 id="review-tags-title">태그·북마크</h2>

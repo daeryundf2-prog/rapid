@@ -35,12 +35,48 @@ export function cellTime(text: string): ReactNode {
   return createElement(ZoneTime, { text, zone: headerZone(currentTimezone()) });
 }
 
-/** Source zone label of a row's time (timeline `timezone`, else `details.timestamp_timezone`). */
+/**
+ * WHY: these parser fields hold a wall clock whose zone the source never records (SetupAPI log, NetworkList
+ * SYSTEMTIME, task XML, installer dates, saved-picture names); core/timeline.py TIMELINE_FIELD_MAP declares
+ * the same fields `local-unknown`. Offset-free text in them is not a UTC timestamp.
+ */
+const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
+  "first_install_at",
+  "install_at",
+  "install_date",
+  "first_connected_at",
+  "last_connected_at",
+  "detected_at",
+  "registration_date",
+  "download_time",
+]);
+
+/** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */
+const LOCAL_CALENDAR_STATUS: ReadonlySet<string> = new Set(["floating", "unconverted"]);
+
+/** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */
+export function detailTimeZone(details: Record<string, unknown>, key: string, value: unknown): string | null {
+  const own = strOrNull(details[`${key}_timezone`]);
+  if (own) return own;
+  if (value === details.timestamp) {
+    const zone = strOrNull(details.timestamp_timezone);
+    if (zone) return zone;
+  }
+  if (WALL_CLOCK_FIELDS.has(key)) return "local-unknown";
+  if ((key === "start" || key === "end") && LOCAL_CALENDAR_STATUS.has(str(details.timezone_status)))
+    return "local-unknown";
+  return null;
+}
+
+/** WHY: the timeline names its zone, other artifacts name `timestamp_timezone`, and some only show it by the wall-clock field the timestamp came from. */
 export function rowTimeZone(row: GridRow): string | null {
   const zone = str(row.fields.tsZone);
   if (zone) return zone;
   const details = isRecord(row.fields.details) ? row.fields.details : {};
-  return strOrNull(details.timestamp_timezone);
+  const declared = strOrNull(details.timestamp_timezone);
+  if (declared || !row.timestamp) return declared;
+  for (const key of WALL_CLOCK_FIELDS) if (details[key] === row.timestamp) return "local-unknown";
+  return null;
 }
 
 /** Source FILETIME ticks of a row's time: decimal text when the source kept it, else the raw value. */
@@ -121,6 +157,12 @@ export function formatBytes(value: unknown): string {
     unit += 1;
   }
   return `${size.toFixed(size >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+/** WHY: "1.2 MB" cannot be matched against another tool's record; the selection CSV adds the exact byte count of the evidence. */
+export function exactBytes(value: unknown): string {
+  const text = formatBytes(value);
+  return typeof value === "number" && value >= 1024 ? `${text} (${value} B)` : text;
 }
 
 export function joinList(value: unknown): string {
@@ -279,7 +321,7 @@ export interface EvidenceTimeCell {
 export function evidenceTimeColumnParts(
   read: (row: GridRow) => EvidenceTimeCell | null,
   headers: { utc: string; filetime: string; zone: string; assumed: string },
-): Required<Pick<ColumnSpec, "compare" | "tooltip" | "exportFormat" | "exportExtras">> {
+): Required<Pick<ColumnSpec, "compare" | "tooltip" | "exportFormat" | "exportExtras" | "sourceZone">> {
   const exact = (row: GridRow) => {
     const cell = read(row);
     return cell
@@ -298,6 +340,7 @@ export function evidenceTimeColumnParts(
     return keys.get(row) ?? null;
   };
   return {
+    sourceZone: (row) => read(row)?.sourceZone ?? null,
     compare: (a, b) => {
       const ka = keyOf(a);
       const kb = keyOf(b);

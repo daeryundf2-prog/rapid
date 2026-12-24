@@ -55,7 +55,7 @@ export interface FilterBarProps {
   /** 열 구성 / 밀도, set inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
   /** Result count at the row's end. */
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean; failed?: boolean };
   /** Overflow at the row's end (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run (`/tree` `channel_groups`) for the 채널 chip. */
@@ -174,7 +174,9 @@ export function FilterBar(props: FilterBarProps) {
     : result.count === null
       ? result.loading
         ? "세는 중…"
-        : ""
+        : result.failed
+          ? "불러오지 못함"
+          : ""
       : `${result.count.toLocaleString("ko-KR")}건${result.atLeast ? " 이상" : ""}`;
 
   const openPanel = () => setPopoverOpen(true);
@@ -211,6 +213,7 @@ export function FilterBar(props: FilterBarProps) {
               }
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 event.preventDefault();
                 if (text) setText("");

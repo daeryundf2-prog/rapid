@@ -161,6 +161,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               if (!saveReason) manager.save();
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 // Close the form, not the dialog.
                 event.stopPropagation();

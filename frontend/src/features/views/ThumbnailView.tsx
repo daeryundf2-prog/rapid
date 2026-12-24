@@ -40,6 +40,8 @@ import {
   mediaPathKey,
   NO_ACTIVE_IMAGE_REASON,
 } from "../explorers/MediaExplorerPanel";
+import { hasActiveFilters } from "../filters/filterModel";
+import { useFilterStore } from "../filters/filterStore";
 import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
@@ -54,7 +56,7 @@ import { gridMove, isTileRow, sortThumbs, THUMB_SORT_LABELS, type ThumbSort } fr
 import { useThumbRowSource } from "./useThumbRowSource";
 import { useThumbScan } from "./useThumbScan";
 import { useElementWidth, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PageErrorNote } from "./ViewState";
 
 /** Tile height for a tile edge: the frame is square, the caption line adds 20 px. */
 function tileHeightFor(tile: number): number {
@@ -66,11 +68,17 @@ const MEDIA_IMAGE_REF: CollectionRef = { id: "artifacts", kind: "media-image" };
 export function ThumbnailView() {
   const route = useRoute();
   // Films sit in the same grid as photographs: the server renders a poster frame for both.
-  const { cq, rows: routeRows, runId } = useViewRows({ predicate: isTileRow, textFilter: true });
+  const { cq, rows: routeRows, runId, q } = useViewRows({ predicate: isTileRow, textFilter: true });
   // The files listing can hold its images far past the first pages: also read the media-image artifacts.
-  // A folder of the file system explorer (or a special node) lists only its own files.
+  // WHY: a file system folder lists artifacts that pass none of the listing's conditions, so a filtered listing shows its own rows only.
+  const filtered = useFilterStore((s) => hasActiveFilters(s.filters)) || Boolean(q);
+  const { category } = route.collection;
   const withArtifacts =
-    route.collection.id === "files" && route.collection.dir === undefined && !route.collection.special;
+    route.collection.id === "files" &&
+    route.collection.dir === undefined &&
+    !route.collection.special &&
+    (category === undefined || category === "images") &&
+    !filtered;
   const media = useCollectionQuery(
     { ref: MEDIA_IMAGE_REF, offset: 0, limit: PAGE_SIZE },
     { runId: withArtifacts ? route.runId : null, passive: true },
@@ -98,10 +106,7 @@ export function ThumbnailView() {
     [allSorted, showUnreadable],
   );
   const sorted = useMemo(() => narrowRows(shown, narrow), [shown, narrow]);
-  const loadedKeys = useMemo(
-    () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
-    [allSorted],
-  );
+  const loadedKeys = useMemo(() => new Set(shown.map((row) => mediaPathKey(row.sourcePath ?? ""))), [shown]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const width = useElementWidth(scrollRef, 800);
   // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
@@ -125,7 +130,12 @@ export function ThumbnailView() {
   const pendingFocus = useRef<number | null>(null);
 
   const wantMore = sorted.length < (lastVisibleRow + 3) * columns;
-  const { capped, scanned, fetching, paging, loadMoreAll } = useThumbScan(cq, media, withArtifacts, wantMore);
+  const { capped, scanned, fetching, paging, moreRows, loadMoreAll } = useThumbScan(
+    cq,
+    media,
+    withArtifacts,
+    wantMore,
+  );
 
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
@@ -217,7 +227,7 @@ export function ThumbnailView() {
     sorted,
     activeIndex,
     // Unscanned rows remain: a stop at the loaded end must not announce "none left".
-    canLoadMore: cq.canLoadMore || (withArtifacts && media.canLoadMore),
+    canLoadMore: moreRows,
     select,
     moveTo: (index: number, domFocus: boolean) => {
       setActive(index);
@@ -240,9 +250,18 @@ export function ThumbnailView() {
     if (paging) {
       return <LoadingCard label={`이미지를 찾는 중… (${scanned.toLocaleString("ko-KR")}행 검사)`} />;
     }
+    if (cq.error) {
+      return (
+        <ErrorState message={`행을 더 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />
+      );
+    }
     return (
       <EmptyState
-        title="이 노드에는 썸네일로 표시할 이미지가 없습니다."
+        title={
+          moreRows
+            ? `검사한 ${scanned.toLocaleString("ko-KR")}행에는 썸네일로 표시할 이미지가 없습니다.`
+            : "이 노드에는 썸네일로 표시할 이미지가 없습니다."
+        }
         hint="열 보기에서 전체 행을 확인하거나 필터를 조정하세요."
       >
         {capped ? (
@@ -273,14 +292,14 @@ export function ThumbnailView() {
   const narrowTo = (set: MediaSet | null) => {
     setNarrow(set);
     // Keep the tile the examiner was on when it is part of the new set.
-    setActive(narrowedActiveIndex(allSorted, set, activeRow?.sourcePath));
+    setActive(narrowedActiveIndex(shown, set, activeRow?.sourcePath));
     announce(
       set ? `격자를 ${set.label} ${set.paths.length}건으로 좁혔습니다` : "격자에 모든 이미지를 표시합니다",
     );
   };
   const selectSet = (set: MediaSet) => {
     const wanted = new Set(set.paths.map(mediaPathKey));
-    const keys = allSorted
+    const keys = shown
       .filter((row) => wanted.has(mediaPathKey(row.sourcePath ?? "")))
       .map((row) => row.rowKey);
     select(keys);
@@ -324,7 +343,8 @@ export function ThumbnailView() {
     >
       <div className="view-toolbar">
         <span className="view-count" title={`${scanned.toLocaleString("ko-KR")}행 검사`}>
-          이미지 {sorted.length.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
+          이미지 {sorted.length.toLocaleString("ko-KR")}건{moreRows && !narrow ? " 이상" : ""}
+          {fetching ? " · 불러오는 중…" : ""}
         </span>
         {unreadable ? (
           <button
@@ -387,6 +407,7 @@ export function ThumbnailView() {
           }
         />
       </div>
+      <PageErrorNote error={cq.error} onRetry={cq.refetch} />
       {thumbsOff ? (
         <p className="explorer-note" role="status" data-testid="thumbs-off">
           {thumbsOff} 지금은 원본 이미지를 그대로 불러와 표시합니다.

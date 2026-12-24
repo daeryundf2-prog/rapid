@@ -19,6 +19,7 @@ import { STATUS_META } from "../../components/StatusChip";
 import "../../components/status.css";
 import type { GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
+import type { MarkAction } from "../../contracts/viewer";
 import { Icon, isIconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import {
@@ -34,7 +35,9 @@ import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
 import { NoteForm } from "./NoteForm";
+import { isPopoutWindow } from "./popout/protocol";
 import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
+import { rowNote } from "./rowNote";
 import { useRowVerdicts } from "./useRowVerdicts";
 
 /** The verdicts with a header button and a key (F20): 관련 있음 R · 재검토 I · 제외 X · 북마크 B. */
@@ -45,6 +48,7 @@ interface ViewerToolbarProps {
   markCommands: Command[];
   ctx: CommandContext;
   onRun: (command: Command) => void;
+  onMark: (action: MarkAction) => Promise<boolean>;
   /** "같은 출처의 다른 행": its reason when it cannot run, and the action. */
   rowsForSource: { reason?: string; run: () => void };
 }
@@ -70,6 +74,7 @@ export function ViewerToolbar({
   markCommands,
   ctx,
   onRun,
+  onMark,
   rowsForSource,
 }: ViewerToolbarProps) {
   const target = useViewerTarget();
@@ -82,6 +87,8 @@ export function ViewerToolbar({
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
   const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
+  const openNoteForm = useRef(noteForm);
+  openNoteForm.current = noteForm;
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
@@ -108,14 +115,20 @@ export function ViewerToolbar({
     setReopen((count) => count + 1);
   };
 
-  const run = (command: Command) => {
-    const markAction = command.id.startsWith(MARK_PREFIX) ? command.id.slice(MARK_PREFIX.length) : "";
-    if (markAction && !command.disabledReason?.(ctx) && unmarkActionOf(markAction) && isPressed(markAction)) {
-      void unmark(markAction);
+  const markOf = (command: Command) =>
+    command.id.startsWith(MARK_PREFIX) ? command.id.slice(MARK_PREFIX.length) : "";
+  const run = (command: Command, action = markOf(command)) => {
+    if (!action || command.disabledReason?.(ctx)) {
+      onRun(command);
       return;
     }
-    onRun(command);
-    if (markAction && !command.disabledReason?.(ctx)) markApplied(key, markAction);
+    if (unmarkActionOf(action) && isPressed(action)) {
+      void unmark(action);
+      return;
+    }
+    void onMark(action as MarkAction).then((stored) => {
+      if (stored) markApplied(key, action);
+    });
   };
 
   const noteRow = (): GridRow | null => (target ? (row ?? targetAsGridRow(target)) : null);
@@ -123,17 +136,19 @@ export function ViewerToolbar({
   const openNote = () => {
     const current = noteRow();
     if (!target || !current) return;
-    const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
+    const note = rowNote(target.runId, current, getSessionNote(key));
     setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
   };
 
   const saveNote = async (text: string) => {
     const current = noteRow();
     if (!target || !current || !noteForm) return;
+    const form = noteForm;
     const saved = (notice: string) => {
       setSessionNote(key, text.trim());
-      setNoteForm(null);
       announce(`메모를 저장했습니다.${notice}`);
+      if (openNoteForm.current !== form) return;
+      setNoteForm(null);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     };
     try {
@@ -149,7 +164,6 @@ export function ViewerToolbar({
     }
   };
 
-  const markOf = (command: Command) => command.id.slice(MARK_PREFIX.length);
   // 관련 있음 · 재검토 · 제외 · 북마크 are header buttons (F20); the menu keeps 보고서 포함.
   const others = markCommands.filter((command) => !HEADER_VERDICTS.includes(markOf(command)));
   // The keys' scope (F17): the header buttons are the same commands, so they act on the same rows.
@@ -171,14 +185,15 @@ export function ViewerToolbar({
     const shortcut = verdictShortcut(action);
     const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
     const onClick = () => {
-      if (!shell) {
-        run(command);
+      const clear = pressed && unmarkActionOf(action) === "clear-review";
+      if (!shell || (clear && !getCommand(CLEAR_VERDICT_COMMAND))) {
+        run(command, action);
         return;
       }
-      const clear = pressed && unmarkActionOf(action) === "clear-review";
       const judged = key; // the row the verdict is for (the list may move on right after)
       void runCommand(clear ? CLEAR_VERDICT_COMMAND : shellId).then((result) => {
-        if (!result.ok || scope.kind === "selection") return;
+        // WHY: the pop-out only forwards the key; whether the case DB took the verdict comes back as the row's review mark.
+        if (!result.ok || scope.kind === "selection" || isPopoutWindow()) return;
         if (clear) markCleared(judged);
         else markApplied(judged, action);
       });

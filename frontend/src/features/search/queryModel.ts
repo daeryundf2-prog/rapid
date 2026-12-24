@@ -24,6 +24,11 @@ type SearchSpec = NonNullable<CollectionQuery["search"]>;
 const OPERATORS: ReadonlySet<string> = new Set(["AND", "OR", "NOT"]);
 /** `field:value` of the query grammar (`in:eventlog`, `data.LogonType:10`); not a URL or a drive path. */
 const FIELD_CLAUSE = /^[a-z][a-z0-9_.]*:(?!\/\/|\\)/;
+/** WHY: the field names the index grammar knows (core/search_index/query.py KNOWN_FIELDS); any other `name:` is evidence text. */
+const INDEX_FIELD =
+  /^(?:kw|word|re|near|time|around|tskind|in|type|actor|sid|computer|afterhours|gap|hash|md5|sha1|sha256|hashset|path|ext|extset|size|deleted|mismatch|archive|under|author|savedby|template|review|tag|note|bookmark|analysis|eventid|provider|channel|list|ip|host|url|email|iocset|user|logon|phone|rrn|card|account|regkey|regval|regdata|regtype|geo|camera|taken|phash|similar|data\.[a-z0-9_.-]+):/i;
+const BARE_REGEX = /^\/(?:\\.|[^/\\\s])+\/i*$/;
+const QUOTED = /^"([^"]*)"$/;
 
 /** Pieces of a query text split at spaces and commas outside "…", (…), […] and /…/. */
 function topLevelTokens(text: string): string[] {
@@ -129,8 +134,17 @@ export function onlyQuery(search: string, others: readonly string[]): string {
  * keyword with quotes in it matches nothing.
  */
 function asKeyword(search: string): string {
-  const quoted = /^"([^"]*)"$/.exec(search);
+  const quoted = QUOTED.exec(search);
   return quoted?.[1] ?? search;
+}
+
+type RoutedSpec = SearchSpec & { readonly queries?: readonly string[] };
+
+const keywordQuery = (keyword: string) =>
+  /\s/.test(keyword) ? `"${keyword.replace(/[\\"]/g, "\\$&")}"` : keyword;
+
+function searchQueries(spec: RoutedSpec): readonly string[] {
+  return spec.queries ?? spec.keywords.map(keywordQuery);
 }
 
 /**
@@ -140,9 +154,14 @@ function asKeyword(search: string): string {
  * popover still shows it, the backend still accepts it, and the search quietly ignores it.
  * The `searchSpecOf` tests hold this against `SearchOptions` by name.
  */
-export function searchSpecOf(selection: SearchSelection, options: SearchOptions): SearchSpec {
+export function searchSpecOf(selection: SearchSelection, options: SearchOptions): RoutedSpec {
+  const keywords = selection.searches.map(asKeyword);
+  const written =
+    options.mode !== "regex" &&
+    selection.searches.some((search, index) => keywordQuery(keywords[index] ?? "") !== search);
   return {
-    keywords: selection.searches.map(asKeyword),
+    keywords,
+    ...(written ? { queries: [...selection.searches] } : {}),
     combine: selection.combine,
     mode: options.mode,
     ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
@@ -154,6 +173,21 @@ export function searchSpecOf(selection: SearchSelection, options: SearchOptions)
     keywordPacks: options.keywordPacks.length ? [...options.keywordPacks] : undefined,
     hideKnownGood: options.hideKnownGood,
   };
+}
+
+function usesGrammar(query: string): boolean {
+  if (QUOTED.test(query)) return false;
+  const tokens = topLevelTokens(query);
+  return (
+    tokens.length > 1 ||
+    tokens.some((token) => token.startsWith("-") || INDEX_FIELD.test(token) || BARE_REGEX.test(token))
+  );
+}
+
+export function scanLimitation(spec: RoutedSpec): string | null {
+  const all = spec.combine === "all" && spec.keywords.length > 1;
+  if (!all && (spec.mode === "regex" || !searchQueries(spec).some(usesGrammar))) return null;
+  return `원본 스캔에서는 ${all ? "'모두 일치'를" : "검색 연산자와 필드 조건을"} 적용할 수 없습니다. 검색 색인을 만들고, 색인에 없는 검색 옵션은 끄세요.`;
 }
 
 /** Scan-search sources the index can scope to (`in:`), by their index collection. */
@@ -169,12 +203,18 @@ export type SearchPlan =
   | { readonly kind: "index"; readonly q: string }
   | { readonly kind: "scan"; readonly reason: string };
 
-export function searchPlan(spec: SearchSpec, extensions: readonly string[] = []): SearchPlan {
+export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = []): SearchPlan {
   if (spec.mode !== "exact") {
     return { kind: "scan", reason: "유사 일치·정규식 방식은 색인 대신 원본을 스캔합니다." };
   }
   if (spec.hideKnownGood) {
     return { kind: "scan", reason: "known-good 숨기기는 원본 스캔에서만 적용됩니다." };
+  }
+  if (spec.pathContains || spec.proximityWindow || spec.ocr === false || spec.keywordPacks?.length) {
+    return {
+      kind: "scan",
+      reason: "경로 포함·근접·OCR 제외·키워드 팩 옵션은 원본 스캔에서만 적용됩니다.",
+    };
   }
   const collections: string[] = [];
   for (const source of spec.sources ?? []) {
@@ -184,10 +224,13 @@ export function searchPlan(spec: SearchSpec, extensions: readonly string[] = [])
     }
     collections.push(collection);
   }
+  const extScope = (list: readonly string[] | undefined) =>
+    list?.length ? [`ext:(${list.map((ext) => ext.trim().replace(/^\./, "")).join(", ")})`] : [];
   const scope = [
     ...(collections.length ? [`in:(${collections.join(", ")})`] : []),
-    ...(extensions.length ? [`ext:(${extensions.map((ext) => ext.replace(/^\./, "")).join(", ")})`] : []),
+    ...extScope(extensions),
+    ...extScope(spec.extensions),
   ];
-  const q = combineSearches(spec.keywords, spec.combine ?? "any");
+  const q = combineSearches(searchQueries(spec), spec.combine ?? "any");
   return { kind: "index", q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q };
 }

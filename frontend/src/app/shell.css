@@ -388,10 +388,22 @@ kbd {
   font-weight: 700;
 }
 
+/* A long case name gives way (the trigger ellipsizes) before the search field and ⌘K run into the
+   buttons beside them. */
 .topbar-case {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.topbar-case > .case-picker,
+.case-picker-trigger {
+  min-width: 0;
+}
+
+.topbar-case > :not(.case-picker) {
   flex: none;
 }
 
@@ -515,7 +527,6 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-width: 0;
 }
 
 .global-search {
@@ -643,24 +654,8 @@ kbd {
     min-width: 96px;
   }
 
-  /* A long case name (an image file name) gives way to the search: the trigger ellipsizes
-     instead of pushing the search field over 실행 and the theme button. */
   .topbar-search {
     min-width: 96px;
-  }
-
-  .topbar-case {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .topbar-case > .case-picker,
-  .case-picker-trigger {
-    min-width: 0;
-  }
-
-  .topbar-case > :not(.case-picker) {
-    flex: none;
   }
 }
 

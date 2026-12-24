@@ -6,7 +6,7 @@ import { useRoute, useRuns } from "../state/hooks";
 import { type CaseOption, casePickerOptions, caseStatusLabel, moveActiveIndex } from "./casePicker";
 
 export function CasePickerCombobox() {
-  const { runs } = useRuns();
+  const { runs, runsStatus } = useRuns();
   const { route, navigate } = useRoute();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -41,6 +41,8 @@ export function CasePickerCombobox() {
   };
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // WHY: Enter that ends a Hangul composition commits the syllable; acting on it opened the case the unfinished text happened to match, with another case's evidence.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setActive(moveActiveIndex(activeIndex, event.key === "ArrowDown" ? 1 : -1, options.length));
@@ -56,11 +58,17 @@ export function CasePickerCombobox() {
     }
   };
 
+  const emptyLabel =
+    runsStatus === "ok"
+      ? "케이스 없음"
+      : runsStatus === "loading"
+        ? "케이스 목록 불러오는 중…"
+        : "케이스 목록을 불러오지 못했습니다";
   const label = currentOption
     ? `${currentOption.name} · ${currentOption.mode}`
     : runs.length
       ? "케이스 선택…"
-      : "케이스 없음";
+      : emptyLabel;
 
   return (
     <div className="case-picker popover-anchor">
@@ -127,7 +135,7 @@ export function CasePickerCombobox() {
         />
         <div id={listId} role="listbox" aria-label="케이스" className="case-picker-list">
           {options.length === 0 ? (
-            <p className="case-picker-empty">{runs.length ? "일치하는 케이스가 없습니다." : "케이스 없음"}</p>
+            <p className="case-picker-empty">{runs.length ? "일치하는 케이스가 없습니다." : emptyLabel}</p>
           ) : (
             options.map((option, index) => (
               // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard is handled by the search combobox (aria-activedescendant)

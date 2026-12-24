@@ -186,7 +186,9 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   const picker = page.getByRole("dialog", { name: "케이스 전환" });
   await expect(picker.getByRole("list", { name: "케이스 › 증거 › 처리 작업" })).toContainText(caseNumber);
   await expect(
-    picker.getByRole("button", { name: new RegExp(`^${caseNumber} › E-01 › .* · 완료$`) }),
+    picker.getByRole("button", {
+      name: new RegExp(`^${caseNumber} › E-01 › .* · 완료 .* · 처리 ID \\w{8}$`),
+    }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();

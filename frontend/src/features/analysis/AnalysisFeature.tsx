@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { lazyFeature } from "../../components/lazyFeature";
 import { registerAnalysisCommands } from "./commands";
 import { useAnalyses, useAnalysisStore } from "./store";
@@ -16,9 +16,11 @@ export function AnalysisFeature({ runId }: { runId: string | null }) {
   useAnalyses(runId);
   const dialog = useAnalysisStore((s) => s.dialog);
   const closeDialog = useAnalysisStore((s) => s.closeDialog);
-  // A dialog never outlives its case.
+  // WHY: a dialog's preset (artifact locators, snapshot root) names one run's rows, so it never outlives its case.
+  const dialogRun = useRef(runId);
   useEffect(() => {
-    if (runId === null) useAnalysisStore.getState().closeDialog();
+    if (runId === null || dialogRun.current !== runId) useAnalysisStore.getState().closeDialog();
+    dialogRun.current = runId;
   }, [runId]);
   if (!dialog || !runId) return null;
   return (

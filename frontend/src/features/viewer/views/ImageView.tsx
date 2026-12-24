@@ -119,6 +119,11 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
         </figure>
         <aside className="image-ocr" aria-label="OCR 텍스트">
           <h3 className="viewer-subtitle">OCR 텍스트</h3>
+          {image.refused_sidecar_links?.length ? (
+            <p className="viewer-warning" role="note">
+              폴더 밖을 가리키는 링크라 읽지 않은 OCR 파일: {image.refused_sidecar_links.join(", ")}
+            </p>
+          ) : null}
           {sides.length ? (
             sides.map((side) => (
               <section key={side.role} className="image-ocr-side">
@@ -158,7 +163,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
           ) : (
             <p className="viewer-note" data-testid="ocr-none">
               {ocrEmptyNote(image.ocr_plan?.status, image.ocr_sidecar) ??
-                "이 이미지 옆에 OCR 사이드카가 없습니다."}
+                (image.refused_sidecar_links?.length ? null : "이 이미지 옆에 OCR 사이드카가 없습니다.")}
             </p>
           )}
           {translation.status === "error" ? (

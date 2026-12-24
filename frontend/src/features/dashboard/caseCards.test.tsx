@@ -327,7 +327,11 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
 
   it("does not flag a sibling evidence item's mismatch on this run's 먼저 할 일 (review #101 P1-1 scope)", async () => {
     window.localStorage.clear();
-    mockFetch(routes(true));
+    mockFetch({
+      ...routes(true),
+      "GET /api/runs/r1/summary": { summary: { counts: { indicators: 0 } } },
+      "GET /api/runs/r1/review-map": { marks: [] },
+    });
     renderWithQuery(<CaseDashboard runId="r1" />);
     const todo = await screen.findByTestId("dash-todo");
     await within(todo).findByText(/지금 먼저 할 일이 없습니다/);

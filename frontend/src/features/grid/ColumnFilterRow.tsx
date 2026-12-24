@@ -70,6 +70,7 @@ function FilterInput({ label, value, placeholder, invalidReason, inputMode, list
       value={text}
       onChange={(event) => setText(event.target.value)}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           // Esc empties this input; it is not a "close" for the dialogs / drawer behind it.
           event.preventDefault();

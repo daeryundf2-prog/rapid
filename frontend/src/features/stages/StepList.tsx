@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { ApiError } from "../../api/client";
 import { getRunSummary } from "../../api/runs";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
+import { CardError } from "../dashboard/Card";
 import { DisclosuresCard } from "../dashboard/cards";
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
@@ -137,12 +139,19 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
   const steps = (summary.data?.steps ?? []) as Array<Record<string, unknown>>;
   const disclosures = disclosureItems(summary.data);
   const warnings = runWarnings(summary.data);
+  // WHY: a run that did not complete has no summary artifact (404 / 409); any other failure hides what it would disclose.
+  const summaryError =
+    summary.error && !(summary.error instanceof ApiError && [404, 409].includes(summary.error.status))
+      ? summary.error
+      : null;
   if (planned) {
     return disclosures.length || warnings.length ? (
       <details className="process-plan-disclosures" data-testid="process-disclosures">
         <summary data-testid="step-list.button.summary">{disclosureDigest(summary.data)}</summary>
         <DisclosuresCard items={disclosures} warnings={warnings} />
       </details>
+    ) : summaryError ? (
+      <CardError error={summaryError} />
     ) : null;
   }
   const timed = steps.some((step) => elapsedText(step) !== "");
@@ -163,6 +172,7 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
           </p>
         ) : null}
       </div>
+      {summaryError ? <CardError error={summaryError} /> : null}
       {disclosures.length || warnings.length ? (
         <details className="process-plan-disclosures" data-testid="process-disclosures">
           <summary data-testid="step-list.button.summary-2">{disclosureDigest(summary.data)}</summary>
@@ -170,9 +180,11 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
         </details>
       ) : null}
       {steps.length === 0 ? (
-        <p className="analysis-desc">
-          {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
-        </p>
+        summaryError ? null : (
+          <p className="analysis-desc">
+            {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          </p>
+        )
       ) : (
         <>
           {attention.length ? <StepTable steps={attention} timed={timed} label="확인할 처리 단계" /> : null}

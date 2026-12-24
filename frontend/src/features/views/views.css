@@ -16,7 +16,7 @@
    row in the other views. */
 .view-switch {
   display: inline-flex;
-  flex: none;
+  min-width: 0;
   gap: 0;
   padding: 1px;
   border: 1px solid var(--line);
@@ -47,8 +47,20 @@
   cursor: pointer;
 }
 
-/* The active view writes its name next to the icon (six bare icons said nothing). */
+.view-switch > * {
+  flex: none;
+}
+
+/* The active view writes its name next to the icon (six bare icons said nothing); on a phone the
+   name is cut, never the last view's button. */
+.view-switch > [aria-pressed="true"] {
+  flex: 0 1 auto;
+}
+
 .view-switch-active {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-table-aux);
   padding-right: var(--space-1);
   white-space: nowrap;

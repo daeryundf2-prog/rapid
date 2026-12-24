@@ -2,7 +2,7 @@
 // its controls (cancel / skip / cancel_all / finish) and the pre-run group preview.
 
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, api, authToken, errorMessageFromDetail } from "./client";
+import { ApiError, api, authToken, errorMessageFromDetail, fetchFromServer } from "./client";
 import { normalizeRunStatus } from "./runs";
 
 export { type RetryOptions, type RetryResult, retryRun } from "./runControl";
@@ -156,7 +156,7 @@ export function resetRunPlanCache(): void {
 export async function getRunPlan(runId: string): Promise<RunPlan> {
   const token = authToken();
   const cached = etagCache.get(runId);
-  const response = await fetch(`/api/runs/${enc(runId)}/plan`, {
+  const response = await fetchFromServer(`/api/runs/${enc(runId)}/plan`, {
     headers: {
       ...(token ? { "X-RapidTriage-Token": token } : {}),
       ...(cached ? { "If-None-Match": cached.etag } : {}),

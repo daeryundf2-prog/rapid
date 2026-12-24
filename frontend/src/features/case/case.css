@@ -185,7 +185,10 @@
   background: var(--bg);
 }
 
+/* The frame is a flex column: a shrunk landing centred a long recent list past the frame's top edge,
+   where no scroll reaches 케이스 만들기. */
 .landing {
+  flex: none;
   min-height: 100%;
   display: flex;
   align-items: center;
@@ -521,6 +524,28 @@
 .case-tree-evidence,
 .case-tree-empty {
   margin: var(--space-1) 0 0;
+}
+
+.case-tree-run {
+  flex-wrap: nowrap;
+}
+
+.case-tree-run > .button:first-child {
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  height: auto;
+  padding-block: var(--space-1);
+  text-align: start;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.case-tree-run-meta {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
 }
 
 .case-tree-heading {

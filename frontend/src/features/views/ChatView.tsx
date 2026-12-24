@@ -30,7 +30,7 @@ import {
   UNRESOLVED_NAME_HINT,
 } from "./chat";
 import { useAutoLoad, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PageErrorNote } from "./ViewState";
 
 /** Rows loaded automatically for the conversation list (then "더 불러오기"). */
 export const CHAT_AUTOLOAD_ROWS = 10_000;
@@ -349,6 +349,11 @@ export function ChatView() {
   }
   if (cq.isLoading) return <LoadingCard label="대화를 불러오는 중…" />;
   if (!conversation) {
+    if (cq.error) {
+      return (
+        <ErrorState message={`행을 더 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />
+      );
+    }
     if (cq.isFetching || (cq.canLoadMore && !capped)) {
       return (
         <LoadingCard label={`메시지를 찾는 중… (행 ${cq.loadedCount.toLocaleString("ko-KR")}개 확인)`} />
@@ -356,9 +361,19 @@ export function ChatView() {
     }
     return (
       <EmptyState
-        title="이 노드에는 대화 메시지가 없습니다."
+        title={
+          capped
+            ? `불러온 ${cq.loadedCount.toLocaleString("ko-KR")}행에는 대화 메시지가 없습니다.`
+            : "이 노드에는 대화 메시지가 없습니다."
+        }
         hint="메신저 파서가 메시지 행을 만든 노드에서 대화 보기를 사용할 수 있습니다. 열 보기에서 원본 후보 행을 확인하세요."
-      />
+      >
+        {capped ? (
+          <button type="button" className="view-link" onClick={cq.loadMore}>
+            더 불러오기
+          </button>
+        ) : null}
+      </EmptyState>
     );
   }
 
@@ -375,6 +390,7 @@ export function ChatView() {
           </button>
         ) : null}
       </div>
+      <PageErrorNote error={cq.error} onRetry={cq.refetch} />
       <div className="chat-layout">
         <ConversationList
           conversations={conversations}

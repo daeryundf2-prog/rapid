@@ -236,6 +236,17 @@ describe("digit tag keys", () => {
     expect(announceMock).toHaveBeenCalledWith("태그 'DLP' 해제: 1건 처리했습니다");
   });
 
+  it("a digit whose bindings cannot be read tags nothing", async () => {
+    const { calls } = mockFetch({
+      "POST /api/runs/r1/case-db/ensure": { database: "D:/out/rapidtriage-case.db", case_id: "run-r1" },
+      "POST /api/case-db/review-batch": { updated_count: 1 },
+    });
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+    useAppStore.getState().setViewerTarget(target("/candidates/2"));
+    expect((await runCommand("review.priority.1")).ok).toBe(false);
+    expect(calls.some((c) => c.url === "/api/case-db/review-batch")).toBe(false);
+  });
+
   it("an unbound digit says why; without a case DB 1–5 still mean 우선순위 n", async () => {
     mockFetch(caseRoutes([...SYSTEM]));
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
@@ -573,7 +584,7 @@ describe("selection CSV", () => {
   it("BOM, leading 태그/메모, visible columns, then the seven trailing columns filled or 없음", () => {
     const columns: ColumnSpec[] = [
       { id: "title", header: "이름", width: 100, presets: ["analysis"], value: (r) => r.title },
-      { id: "status", header: "태그", width: 60, presets: ["analysis"], value: () => "dup" },
+      { id: "status", header: "태그", width: 60, presets: ["analysis"], value: (r) => r.tags.join("; ") },
     ];
     const parsed = makeRow(
       makeRef("artifacts", "/artifacts/3", "eventlog"),

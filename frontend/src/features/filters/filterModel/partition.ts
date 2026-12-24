@@ -147,7 +147,7 @@ function placeColumnFilters(
       contains &&
       filter.col === "type" &&
       TYPE_SERVER_COLLECTIONS.has(ref.id) &&
-      !(ref.id === "files" && filters.ext.length > 0)
+      !(ref.id === "files" && server.extension?.length)
     ) {
       // 유형: the known types containing the text (or the exact type), AND-ed with the
       // filter-bar types (intersection).
@@ -203,8 +203,13 @@ function placeColumnFilters(
         (ref.id === "files" && filters.types.length === 0 && !server.artifactTypes?.length))
     ) {
       const ext = normalizeExt(filter.value);
-      server.extension = [...new Set([...(server.extension ?? []), ext])];
-      serverColumns.push(filter);
+      const named = server.extension;
+      // WHY: the extension column and the bar's 확장자 both narrow the evidence list; repeated `extension=` values mean "any of" and would widen it.
+      if (named?.length && !named.some((value) => normalizeExt(value) === ext)) clientColumns.push(filter);
+      else {
+        server.extension = [ext];
+        serverColumns.push(filter);
+      }
     } else clientColumns.push(filter);
   }
   return { clientColumns, serverColumns, typeColumn };

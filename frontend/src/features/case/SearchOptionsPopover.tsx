@@ -16,6 +16,34 @@ function toggle(list: string[], value: string, on: boolean): string[] {
   return on ? [...list.filter((v) => v !== value), value] : list.filter((v) => v !== value);
 }
 
+/** WHY: the text stays as typed ("pdf," on the way to "pdf,docx"); a list set elsewhere (기본값, a question pack) replaces it. */
+function ExtensionsInput({
+  extensions,
+  onChange,
+}: {
+  extensions: string[];
+  onChange: (extensions: string[]) => void;
+}) {
+  const listed = extensions.join(",");
+  const [typed, setTyped] = useState({ text: listed, listed });
+  return (
+    <input
+      id="so-ext"
+      data-testid="search-options-popover.textbox.so-ext"
+      type="text"
+      value={typed.listed === listed ? typed.text : listed}
+      onChange={(e) => {
+        const next = e.target.value
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean);
+        setTyped({ text: e.target.value, listed: next.join(",") });
+        onChange(next);
+      }}
+    />
+  );
+}
+
 /**
  * WHY: S1's top-bar search keeps its options in `useSearchState`, and the grid's search request is
  * built from that state (`app/gridBridge.ts`); this popover only edits it, so the request format has
@@ -199,19 +227,7 @@ export function SearchOptionsPopover({
       </fieldset>
       <div className="case-field">
         <label htmlFor="so-ext">확장자 (쉼표로 구분)</label>
-        <input
-          id="so-ext"
-          type="text"
-          value={options.extensions.join(",")}
-          onChange={(e) =>
-            patch({
-              extensions: e.target.value
-                .split(",")
-                .map((v) => v.trim())
-                .filter(Boolean),
-            })
-          }
-        />
+        <ExtensionsInput extensions={options.extensions} onChange={(extensions) => patch({ extensions })} />
       </div>
       <div className="case-field">
         <label htmlFor="so-path">경로 포함 문자열</label>

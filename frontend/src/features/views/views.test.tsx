@@ -918,7 +918,7 @@ describe("chat model", () => {
     );
     expect(rows.filter(isMessageRow)).toHaveLength(4);
     const conversations = groupConversations(rows);
-    expect(conversations.map((c) => c.id)).toEqual(["room-b", "room-a"]);
+    expect(conversations.map((c) => c.label)).toEqual(["room-b", "room-a"]);
     expect(conversations[1]?.messages.map((m) => m.text)).toEqual(["안녕하세요", "내일 회의 10시"]);
     expect(conversations[0]?.messages[1]?.attachments).toEqual(["회의록.pdf"]);
     expect(conversations[0]?.participants).toEqual(["최", "박"]);

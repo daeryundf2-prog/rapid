@@ -31,9 +31,9 @@ export function shortValue(value: string, columnId = ""): string {
  * one (a later page may differ, so the note says which).
  */
 export function columnNoteScope(loaded: number, total: number | null): string {
-  return total !== null && loaded < total
-    ? `불러온 ${formatCount(loaded)}행 기준`
-    : `${formatCount(loaded)}행 전체 기준`;
+  return total !== null && loaded >= total
+    ? `${formatCount(loaded)}행 전체 기준`
+    : `불러온 ${formatCount(loaded)}행 기준`;
 }
 
 /**

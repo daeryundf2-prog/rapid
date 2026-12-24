@@ -85,7 +85,15 @@ export function RunPlanGroupsField({
   const extract = form.extract;
 
   useEffect(() => {
-    if (!data) return;
+    if (!data) {
+      const { mode } = appliedPlan.current;
+      // WHY: without this mode's group list the examiner sees no checklist, so no earlier choice may silently skip artifact groups.
+      if (mode !== null && (preview.isError || mode !== form.mode)) {
+        appliedPlan.current = NO_APPLIED_RUN_PLAN;
+        if (skipRef.current.length) onChangeRef.current([]);
+      }
+      return;
+    }
     const gate = { extract };
     const previous = appliedPlan.current;
     appliedPlan.current = {
@@ -112,7 +120,7 @@ export function RunPlanGroupsField({
     const current = skipRef.current;
     const same = next.length === current.length && next.every((value) => current.includes(value));
     if (!same) onChangeRef.current(next);
-  }, [data, extract, appliedPlan]);
+  }, [data, extract, appliedPlan, preview.isError, form.mode]);
 
   const groups = data?.groups ?? [];
   const skipped = new Set(form.skipGroups);
@@ -133,7 +141,7 @@ export function RunPlanGroupsField({
     <fieldset className="case-field run-plan-groups" data-testid="run-plan-groups">
       <legend>처리 그룹</legend>
       {preview.isPending ? <p className="case-reason">처리 그룹을 불러오는 중…</p> : null}
-      {preview.isError ? (
+      {preview.isError && !data ? (
         <p className="case-reason" data-testid="run-plan-groups-error">
           처리 그룹 목록을 불러오지 못했습니다 — 모드 기본값으로 실행합니다.
         </p>

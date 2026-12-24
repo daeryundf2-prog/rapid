@@ -199,6 +199,9 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
         }
       : root;
   }
+  // WHY: a rule set that left evidence sources unread cannot say "checked, none"; its zeros carry the partial notice instead.
+  const partial = flagsPartialNotice(tree);
+  const emptyState = partial ? { note: partial } : { checkedEmpty: true };
   let cumulative = 0;
   const children = GRADES.map<TreeModelNode>((grade) => {
     cumulative += section.byGrade[grade];
@@ -216,8 +219,8 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
           route: { collection: "artifacts" },
           target,
           selectKey: flagSelectKey(target),
+          ...(entry.count === 0 ? emptyState : {}),
           ...(provisional ? { note: "검증 필요 지표 — 실제 이미지로 아직 검증되지 않았습니다" } : {}),
-          ...(entry.count === 0 ? { checkedEmpty: true } : {}),
         };
       });
     const target: DomainRoute = { collection: "artifacts", flagGrade: grade };
@@ -230,7 +233,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
       target,
       selectKey: flagSelectKey(target),
       ...(ruleNodes.length ? { children: ruleNodes } : {}),
-      ...(count === 0 ? { checkedEmpty: true } : {}),
+      ...(count === 0 ? emptyState : {}),
     };
   });
   if (section.notEvaluated?.length) children.push(notEvaluatedNode(section.notEvaluated));
@@ -239,8 +242,8 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
     count: section.total,
     strongCount: true,
     children,
-    ...(flagsPartialNotice(tree) ? { note: flagsPartialNotice(tree) } : {}),
-    ...(section.total === 0 ? { checkedEmpty: true } : {}),
+    ...(partial ? { note: partial } : {}),
+    ...(section.total === 0 && !partial ? { checkedEmpty: true } : {}),
   };
 }
 

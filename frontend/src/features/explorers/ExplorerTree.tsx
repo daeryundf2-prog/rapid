@@ -64,10 +64,10 @@ export function ExplorerTree({
     if (!branch || branch.status === "loading") return;
     pendingMoreFocus.current = null;
     const first = branch.items[pending.from];
-    // Nothing new (or the page failed: its status line is not focusable): the more row or the parent.
+    // WHY: nothing new, or the evidence page failed: focus the more row (which retries) or the parent.
     const target =
       first?.id ??
-      (branch.status === "ready" && branch.nextAfter
+      (branch.status === "error" || branch.nextAfter
         ? `${MORE_PREFIX}${pending.parentId}`
         : pending.parentId);
     setFocusedId(target);
@@ -119,13 +119,13 @@ export function ExplorerTree({
 
   const activateMore = (row: Extract<Row, { type: "more" }>) => {
     const branch = branches.get(row.parentId);
-    if (branch?.nextAfter && branch.status !== "loading") {
+    if (branch && (branch.nextAfter || branch.status === "error") && branch.status !== "loading") {
       const active = typeof document !== "undefined" ? document.activeElement : null;
       // Move focus afterwards only when it is on the tree (the more row) or was lost.
       if (!active || active === document.body || treeRef.current?.contains(active)) {
         pendingMoreFocus.current = { parentId: row.parentId, from: branch.items.length };
       }
-      load(row.parentId, branch.nextAfter);
+      load(row.parentId, branch.items.length ? branch.nextAfter : null);
       announce("다음 항목을 불러옵니다");
     }
   };
@@ -231,7 +231,11 @@ export function ExplorerTree({
             >
               <span className="case-tree-twisty" aria-hidden="true" />
               <span className="case-tree-label">
-                {row.busy ? "더 불러오는 중…" : `더 보기 (${row.remaining.toLocaleString("ko-KR")}개 남음)`}
+                {row.busy
+                  ? "더 불러오는 중…"
+                  : row.failed
+                    ? "다시 시도"
+                    : `더 보기 (${row.remaining.toLocaleString("ko-KR")}개 남음)`}
               </span>
             </li>
           );

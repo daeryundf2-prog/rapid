@@ -33,7 +33,13 @@ export function encodeRowRef(ref: RowRef): string {
 
 export function decodeRowRef(value: string | null): RowRef | null {
   if (!value) return null;
-  const [collection, kind, locator, caseDbId, source] = decodeURIComponent(value).split("|");
+  let text: string;
+  try {
+    text = decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+  const [collection, kind, locator, caseDbId, source] = text.split("|");
   if (!collection || !locator) return null;
   return {
     collection: collection as CollectionId,

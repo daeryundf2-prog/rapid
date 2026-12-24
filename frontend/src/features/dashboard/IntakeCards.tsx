@@ -27,6 +27,8 @@ export function IntakeCards({
   const {
     completed,
     summary,
+    review,
+    saved,
     dashboard,
     notes,
     snapshot,
@@ -56,6 +58,7 @@ export function IntakeCards({
   const casePending = snapshot.isPending || (linked && intake.detail.isPending);
   const unanalyzed = intake.problems.data?.unanalyzed;
   const disclosures = completed && summary.data ? disclosureItems(summary.data) : [];
+  const keywordErrors = [dashboard, review, saved].filter((query) => query.isError);
   const toCheck = disclosures.filter((item) => item.tone === "warn").length;
   return (
     <div className="dash-grid">
@@ -173,15 +176,23 @@ export function IntakeCards({
         ) : dashboard.isPending ? (
           <CardLoading />
         ) : (
-          <KeywordCard
-            runId={runId}
-            rows={keywords}
-            enabled={completed && !collapsed.includes("keywords")}
-            onOpen={(row) => {
-              if (row.savedSearch) applySaved(row.savedSearch, runId);
-              go("search", { q: row.query });
-            }}
-          />
+          <>
+            {keywordErrors.map((query, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of queries, no identity of their own
+              <CardError key={index} error={query.error} />
+            ))}
+            {keywords.length || !keywordErrors.length ? (
+              <KeywordCard
+                runId={runId}
+                rows={keywords}
+                enabled={completed && !collapsed.includes("keywords")}
+                onOpen={(row) => {
+                  if (row.savedSearch) applySaved(row.savedSearch, runId);
+                  go("search", { q: row.query });
+                }}
+              />
+            ) : null}
+          </>
         ),
       )}
     </div>

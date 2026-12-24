@@ -7,18 +7,25 @@ import { formatElapsed } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
-import { ANALYSIS_NODES, isAllFailed, latestForNode, nodeStateLabel } from "../analysis/kinds";
+import {
+  ANALYSIS_NODES,
+  isAllFailed,
+  latestForNode,
+  nodeStateLabel,
+  UNKNOWN_STATE_LABEL,
+} from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
+import { CardError } from "../dashboard/Card";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "./useNow";
 
 export function elapsedOf(
-  run: { created_at?: string; updated_at?: string; finished_at?: string | null; status?: unknown },
+  run: { created_at?: string; updated_at?: string; completed_at?: string | null; status?: unknown },
   now: number,
 ): string {
   const start = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   if (!Number.isFinite(start)) return "—";
-  const finished = run.finished_at ?? run.updated_at;
+  const finished = run.completed_at ?? run.updated_at;
   const active = isRunActive(run);
   const end = active ? now : finished ? Date.parse(finished) : Number.NaN;
   if (!Number.isFinite(end) || (!active && end - start < 1000)) return "—";
@@ -74,7 +81,7 @@ export function ProcessPanel() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses } = useAnalyses(runId);
+  const { analyses, error } = useAnalyses(runId);
   const now = useNow(runs.some(isRunActive));
   const [showAll, setShowAll] = useState(false);
   const names = runNameParts(runs, timezone);
@@ -85,12 +92,13 @@ export function ProcessPanel() {
   return (
     <div className="stage-panel" data-testid="process-panel">
       <h2 id="process-analyses-title">추가 분석</h2>
+      {error ? <CardError error={error} /> : null}
       <ul aria-labelledby="process-analyses-title">
         {runId
           ? ANALYSIS_NODES.map((node) => {
               const last = latestForNode(analyses, node);
               const current = route.collection === "process" && route.kind === node.id;
-              const state = nodeStateLabel(last?.status ?? null);
+              const state = error && !last ? UNKNOWN_STATE_LABEL : nodeStateLabel(last?.status ?? null);
               const failed = last ? isAllFailed(last) : false;
               return (
                 <li

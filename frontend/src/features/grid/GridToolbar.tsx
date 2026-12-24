@@ -34,7 +34,7 @@ export interface GridToolbarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도 inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean; failed?: boolean };
   /** Row end overflow: the 열 설정 menu (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run for the 채널 chip. */
@@ -348,6 +348,7 @@ export interface GridFooterProps {
   scanned?: number;
   sorting: boolean;
   loadedCount: number;
+  failed?: boolean;
   canLoadMore: boolean;
   onLoadMore: () => void;
   loading: boolean;
@@ -369,14 +370,16 @@ export function GridFooter(props: GridFooterProps) {
           ? `총 ${formatCount(props.total)}건`
           : props.loading
             ? "총 세는 중…"
-            : `불러온 ${formatCount(props.loadedCount)}건`}
+            : props.failed
+              ? "목록을 불러오지 못함"
+              : `불러온 ${formatCount(props.loadedCount)}건`}
       </span>
       {props.loading ? (
         <span className="grid-note" data-testid="grid-footer-loading">
           {props.loadingText ?? "불러오는 중…"}
         </span>
       ) : null}
-      {props.filtering ? (
+      {props.filtering && !props.failed ? (
         <span className="grid-note">
           필터 결과 {formatCount(props.shown)}건 ·{" "}
           {props.serverTextFilter

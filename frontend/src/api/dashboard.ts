@@ -144,23 +144,27 @@ export function saveCaseNotes(
   return api<CaseNotes>(`${run(runId)}/case-notes`, { method: "PUT", body: JSON.stringify(notes) });
 }
 
-/** Match count for one keyword (`/search?keyword=…&limit=N`); `capped` when the limit was hit. */
+/** WHY: a scan that hit its limit or stopped early left artifacts unread, so a `capped` count is a lower bound. */
 export async function getKeywordHitCount(
   runId: string,
-  keyword: string,
+  keywords: readonly string[],
   limit: number,
-  signal?: AbortSignal,
+  options: { sources?: readonly string[]; signal?: AbortSignal } = {},
 ): Promise<{ count: number; capped: boolean }> {
-  const params = new URLSearchParams({ keyword, limit: String(limit) });
-  const payload = await api<{ summary?: { match_count?: number }; matches?: unknown[] }>(
-    `${run(runId)}/search?${params}`,
-    { signal },
-  );
+  const params = new URLSearchParams();
+  for (const keyword of keywords) params.append("keyword", keyword);
+  params.set("limit", String(limit));
+  for (const source of options.sources ?? []) params.append("source", source);
+  const payload = await api<{
+    summary?: { match_count?: number };
+    matches?: unknown[];
+    truncated?: boolean;
+  }>(`${run(runId)}/search?${params}`, { signal: options.signal });
   const count =
     typeof payload.summary?.match_count === "number"
       ? payload.summary.match_count
       : Array.isArray(payload.matches)
         ? payload.matches.length
         : 0;
-  return { count, capped: count >= limit };
+  return { count, capped: count >= limit || payload.truncated === true };
 }

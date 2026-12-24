@@ -499,8 +499,14 @@ export function validateAnalysisForm(
       case "text": {
         const text = typeof value === "string" ? value.trim() : "";
         if (!text && !field.optional) errors[field.key] = `${field.label}: 값을 입력하세요.`;
-        if (field.key === "ext" && text && !parseExtensions(text).length) {
-          errors[field.key] = `${field.label}: 확장자를 쉼표로 구분해 입력하세요.`;
+        if (field.key === "ext" && text) {
+          // WHY: a source matches by its last suffix, so files of "tar.gz" or a wildcard would drop out of the evidence scan unseen.
+          const unusable = extensionParts(text).filter((part) => !EXTENSION.test(part));
+          if (!parseExtensions(text).length)
+            errors[field.key] = `${field.label}: 확장자를 쉼표로 구분해 입력하세요.`;
+          else if (unusable.length)
+            errors[field.key] =
+              `${field.label}: 쓸 수 없는 확장자가 있습니다 (${unusable.map((part) => part || "*").join(", ")}).`;
         }
         break;
       }
@@ -546,17 +552,19 @@ export function firstAnalysisError(errors: AnalysisFormErrors): string | undefin
   return Object.values(errors).find(Boolean);
 }
 
+const EXTENSION = /^[a-z0-9_-]{1,16}$/;
+
+function extensionParts(text: string): string[] {
+  return text
+    .split(/[\s,;]+/)
+    .filter(Boolean)
+    .map((part) => part.replace(/^\*?\.*/, "").toLowerCase());
+}
+
 /** ".bin, dat" → [".bin", ".dat"] (lower-case, leading dot, de-duplicated). */
 export function parseExtensions(text: string): string[] {
-  const out: string[] = [];
-  for (const part of text.split(/[\s,;]+/)) {
-    const clean = part
-      .trim()
-      .replace(/^\*?\.*/, "")
-      .toLowerCase();
-    if (clean && /^[a-z0-9_-]{1,16}$/.test(clean) && !out.includes(`.${clean}`)) out.push(`.${clean}`);
-  }
-  return out;
+  const valid = extensionParts(text).filter((part) => EXTENSION.test(part));
+  return [...new Set(valid)].map((part) => `.${part}`);
 }
 
 /** Exact `options` object for `POST /analyses` (§3.2). */

@@ -128,6 +128,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape" && search) {
             event.preventDefault();
             event.stopPropagation();

@@ -3,14 +3,21 @@
  * as the DataGrid, narrowed by a view predicate and the S8 filter bar.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { type RefObject, useEffect, useMemo, useState } from "react";
+import { getRunTree } from "../../api/runs";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { clientOnlyFilters, partitionFilters, rowMatchesFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useRoute } from "../grid/adapter";
 import { matchesFilter } from "../grid/gridUtils";
-import { type CollectionQueryResult, PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
+import {
+  artifactTypesOfTree,
+  type CollectionQueryResult,
+  PAGE_SIZE,
+  useCollectionQuery,
+} from "../grid/useCollectionQuery";
 
 export interface ViewRowsOptions {
   /** Keep only rows the view can draw (images, message rows…); must be a stable function. */
@@ -32,6 +39,20 @@ export function useViewRows({ predicate, textFilter, rowConditions }: ViewRowsOp
   const route = useRoute();
   const q = route.q;
   const isSearch = route.collection.id === "search";
+  const filters = useFilterStore((s) => s.filters);
+  const { id, kind } = route.collection;
+  const needsTypes = id === "artifacts" && Boolean(filters.columns?.some((filter) => filter.col === "type"));
+  const tree = useQuery({
+    queryKey: ["run-tree", route.runId],
+    queryFn: () => getRunTree(route.runId as string),
+    enabled: Boolean(route.runId) && needsTypes,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const typeOptions = useMemo(
+    () => (needsTypes ? artifactTypesOfTree(tree.data?.nodes, kind) : []),
+    [needsTypes, tree.data, kind],
+  );
   const cq = useCollectionQuery(
     {
       ref: route.collection,
@@ -41,15 +62,14 @@ export function useViewRows({ predicate, textFilter, rowConditions }: ViewRowsOp
       search: route.search,
       ...(rowConditions ? { rowConditions } : {}),
     },
-    { runId: route.runId },
+    { runId: route.runId, typeOptions },
   );
-  const filters = useFilterStore((s) => s.filters);
   const { timezone } = useTimezone();
   // The rows are already filtered (server + client) by the collection query: only re-check what the
   // API did not apply, never a server condition the loaded row cannot show (e.g. an NTFS time).
   const clientFilters = useMemo(
-    () => clientOnlyFilters(filters, partitionFilters(route.collection, filters, [], timezone)),
-    [filters, route.collection, timezone],
+    () => clientOnlyFilters(filters, partitionFilters(route.collection, filters, typeOptions, timezone)),
+    [filters, route.collection, typeOptions, timezone],
   );
   const rows = useMemo(
     () =>

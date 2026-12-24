@@ -127,26 +127,24 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     if (!metaShown) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
   }, [fileKey, metaSize, metaShown]);
-  const history = useViewerHistory(target, row);
+  const history = useViewerHistory(target, row, ctx.runId);
 
   // ---- session marks ------------------------------------------------------
   const [marks, setMarks] = useState<Record<string, string[]>>({});
 
-  const commands = useViewerCommands({
-    ...viewerActions({
-      target,
-      row,
-      highlight,
-      partial: Boolean(partialRecord),
-      ensureSha256,
-      onMarked: (markKey, label) =>
-        setMarks((current) => ({
-          ...current,
-          [markKey]: [...(current[markKey] || []).filter((m) => m !== label), label],
-        })),
-    }),
-    ...history,
+  const actions = viewerActions({
+    target,
+    row,
+    highlight,
+    partial: Boolean(partialRecord),
+    ensureSha256,
+    onMarked: (markKey, label) =>
+      setMarks((current) => ({
+        ...current,
+        [markKey]: [...(current[markKey] || []).filter((m) => m !== label), label],
+      })),
   });
+  const commands = useViewerCommands({ ...actions, ...history });
 
   const byId = (id: string) => commands.find((command) => command.id === id) as Command;
   const sourceCommands = [
@@ -296,6 +294,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           markCommands={markCommands}
           ctx={ctx}
           onRun={runCommand}
+          onMark={actions.mark}
           rowsForSource={{
             reason: rowsForSourceReason,
             run: () => void dispatchCommand(ROWS_FOR_SOURCE_COMMAND, ctx),

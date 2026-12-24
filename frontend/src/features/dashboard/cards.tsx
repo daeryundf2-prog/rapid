@@ -4,7 +4,7 @@
  */
 
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { type CaseNotes, type EvidenceSource, getKeywordHitCount, saveCaseNotes } from "../../api/dashboard";
 import type { CanonicalCounts, RunWarning } from "../../api/runs";
@@ -38,11 +38,14 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
     }
   }, [notes, dirty]);
 
-  const save = useMutation<CaseNotes, Error>({
-    mutationFn: () => saveCaseNotes(runId, { examiner, summary }),
-    onSuccess: (saved) => {
+  const latest = useRef({ examiner, summary });
+  latest.current = { examiner, summary };
+  const save = useMutation<CaseNotes, Error, { examiner: string; summary: string }>({
+    mutationFn: (sent) => saveCaseNotes(runId, sent),
+    onSuccess: (saved, sent) => {
       client.setQueryData(["case-notes", runId], saved);
-      setDirty(false);
+      if (latest.current.examiner === sent.examiner && latest.current.summary === sent.summary)
+        setDirty(false);
       announce("케이스 요약 노트를 저장했습니다");
     },
     onError: (error: unknown) =>
@@ -53,7 +56,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!save.isPending) save.mutate();
+    if (!save.isPending) save.mutate({ examiner, summary });
   };
 
   return (
@@ -218,9 +221,18 @@ export function KeywordCard({
 }) {
   const results = useQueries({
     queries: rows.map((row) => ({
-      queryKey: ["keyword-hits", runId, row.query, KEYWORD_COUNT_LIMIT],
+      queryKey: [
+        "keyword-hits",
+        runId,
+        row.query,
+        KEYWORD_COUNT_LIMIT,
+        (row.savedSearch?.sources ?? []).join(","),
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getKeywordHitCount(runId, row.query, KEYWORD_COUNT_LIMIT, signal),
+        getKeywordHitCount(runId, row.keywords, KEYWORD_COUNT_LIMIT, {
+          sources: row.savedSearch?.sources,
+          signal,
+        }),
       enabled: false as boolean,
       retry: false,
       staleTime: 5 * 60_000,

@@ -2,16 +2,18 @@
  * Citation text and review-mark routing for a ViewerTarget.
  */
 
+import { isArchiveEntryPath } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
-import { type EvidenceTime, evidenceTime } from "../../utils/time";
+import { evidenceTime, exactEvidenceTime } from "../../utils/time";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { derivedOriginOf } from "../derived/store";
 import { DERIVED_TABLE_LABELS } from "../derived/tables";
 import { flagCitation, rowFlags } from "../flags/flags";
+import { rowTimeZone } from "../grid/columns/common";
 import { type ApplyResult, applyReviewAction, resetCaseDbHandles } from "../grid/reviewActions";
-import { layoutFields, recordIdentifier, recordLayout } from "./fieldSheets";
+import { fieldTimeZone, layoutFields, recordIdentifier, recordLayout } from "./fieldSheets";
 import { formatOffset } from "./hex";
 import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
 
@@ -55,7 +57,7 @@ export function recordCitationParts(row: GridRow | null | undefined, tz: string)
   }
   if (typeof fields.record_sha256 === "string") parts.push(`레코드 sha256=${fields.record_sha256}`);
   const time = recordTime(row, tz);
-  if (time) parts.push(`시각=${time.kind ? `${time.kind}: ` : ""}${time.reading.text}`);
+  if (time) parts.push(`시각=${time.kind ? `${time.kind}: ` : ""}${time.text}`);
   return parts;
 }
 
@@ -66,18 +68,19 @@ export function recordCitationParts(row: GridRow | null | undefined, tz: string)
 export function recordTime(
   row: GridRow | null | undefined,
   tz: string,
-): { kind: string; reading: EvidenceTime } | null {
+): { kind: string; text: string } | null {
   if (!row) return null;
   const fields = layoutFields(row);
   const layout = recordLayout(row);
   const entry = layout.core.find((e) => e.format === "time" && evidenceTime(scalarOf(e.raw), tz) !== null);
   const value = entry ? scalarOf(entry.raw) : row.timestamp;
-  const reading = evidenceTime(value, tz);
+  const sourceZone = entry ? fieldTimeZone(fields, entry.key, entry.raw) : rowTimeZone(row);
+  const reading = exactEvidenceTime(value, tz, { sourceZone });
   if (!reading) return null;
   const own =
     !entry || entry.key === "timestamp" ? (fields.timestamp_kind ?? fields.timestamp_label) : undefined;
   const kind = typeof own === "string" && own ? own : (entry?.timeKind ?? "");
-  return { kind: kind ? (entry?.label ?? timestampKindLabel(kind)) : "", reading };
+  return { kind: kind ? (entry?.label ?? timestampKindLabel(kind)) : "", text: reading.display };
 }
 
 function scalarOf(value: unknown): string | number | null {
@@ -94,12 +97,14 @@ export function buildCitation(
   row?: GridRow | null,
   tz = "utc",
 ): string {
-  const isArtifact = target.ref.collection === "artifacts";
+  // WHY: source-metadata hashes the ZIP itself for an `archive.zip::member` path, so that sha256 is the container's.
+  const container =
+    (row && target.ref.collection === "artifacts") || isArchiveEntryPath(target.sourcePath ?? "");
   const parts = [
     // 사건=… 증거=… first when the run belongs to a case (AXIOM adoption E1).
     ...caseCitationParts(target.runId),
     `원본=${target.sourcePath ?? "(원본 경로 없음)"}`,
-    `${row && isArtifact ? "컨테이너 sha256" : "sha256"}=${sha256 || "미계산"}`,
+    `${container ? "컨테이너 sha256" : "sha256"}=${sha256 || "미계산"}`,
     `위치=${locatorText(target)}`,
     ...recordCitationParts(row, tz),
     `처리 작업=${target.runId}`,

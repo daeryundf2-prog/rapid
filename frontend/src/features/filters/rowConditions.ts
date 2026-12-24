@@ -322,6 +322,8 @@ export function serverUpperBound(value: string | undefined): string | undefined 
   const unit = boundUnitMs(value);
   if (unit === 60_000) return `${iso.slice(0, 16)}Z`;
   if (unit === 1_000) return `${iso.slice(0, 19)}Z`;
+  // WHY: midnight as an exact instant would leave the evidence of a date-only end day out; its last second covers the day.
+  if (unit === 86_400_000) return `${iso.slice(0, 10)}T23:59:59Z`;
   return iso;
 }
 
@@ -346,7 +348,7 @@ export function serverConditionParams(
       params.to = to;
       if (options.timeline) {
         const unit = boundUnitMs(range.to);
-        const end = Date.parse(to);
+        const end = Date.parse(serverInstant(range.to) ?? to);
         // WHY: A whole-unit or millisecond `to` (bar end, cursor span) covers the 100 ns FILETIME timestamp digits of its last millisecond.
         if (unit > 1 || !subMillisecondDigits(range.to)) {
           params.to = new Date(end + unit - 1).toISOString().replace(/Z$/, "999Z");

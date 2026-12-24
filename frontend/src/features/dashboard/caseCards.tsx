@@ -415,9 +415,9 @@ export function CaseMemoCard({
     void client.invalidateQueries({ queryKey: caseQueryKey(caseId) });
   };
   const add = useMutation({
-    mutationFn: () => addCaseNote(caseId, { text: text.trim(), author: authorValue.trim() }),
-    onSuccess: () => {
-      setText("");
+    mutationFn: (sent: string) => addCaseNote(caseId, { text: sent.trim(), author: authorValue.trim() }),
+    onSuccess: (_, sent) => {
+      setText((current) => (current === sent ? "" : current));
       refresh();
       announce("케이스 메모를 추가했습니다");
     },
@@ -432,10 +432,11 @@ export function CaseMemoCard({
       refresh();
       announce("메모를 삭제했습니다 (이력에 남음)");
     },
+    onError: (error: Error) => announce(`메모 삭제 실패: ${error.message}`, { politeness: "assertive" }),
   });
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (text.trim() && !add.isPending) add.mutate();
+    if (text.trim() && !add.isPending) add.mutate(text);
   };
   const reason = !text.trim() ? "메모 내용을 입력하세요" : undefined;
 
@@ -499,6 +500,7 @@ export function CaseMemoCard({
           추가하지 못했습니다: {add.error instanceof Error ? add.error.message : ""}
         </p>
       ) : null}
+      {remove.isError ? <p className="error-banner">삭제하지 못했습니다: {remove.error.message}</p> : null}
       <button
         type="button"
         className="button ghost"

@@ -14,6 +14,7 @@ export interface KeywordRow {
   label: string;
   /** Search query (`q=`) the row opens. */
   query: string;
+  keywords: string[];
   source: "profile" | "saved";
   savedSearch?: SavedSearch;
 }
@@ -23,19 +24,22 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
   const rows: KeywordRow[] = [];
   const seen = new Set<string>();
   for (const keyword of profileKeywords) {
-    const query = keyword.trim();
-    if (!query || seen.has(query)) continue;
+    const label = keyword.trim();
+    const query = formatSearchQuery([label]);
+    if (!label || seen.has(query)) continue;
     seen.add(query);
-    rows.push({ id: `profile:${query}`, label: query, query, source: "profile" });
+    rows.push({ id: `profile:${label}`, label, query, keywords: [label], source: "profile" });
   }
   saved.forEach((search, index) => {
     // The same text the search field shows and the request parses: phrases stay one term (D30-5).
-    const query = formatSearchQuery((search.keywords ?? []).map(String)).trim();
+    const keywords = (search.keywords ?? []).map((keyword) => String(keyword).trim()).filter(Boolean);
+    const query = formatSearchQuery(keywords);
     if (!query) return;
     rows.push({
       id: `saved:${index}:${search.name}`,
       label: search.name || query,
       query,
+      keywords,
       source: "saved",
       savedSearch: search,
     });

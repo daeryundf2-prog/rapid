@@ -10,7 +10,7 @@ import { NO_RUN_REASON } from "../../commands/reasons";
 import { registerCommands } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { Command } from "../../contracts/command";
-import { propagationRows } from "../review/gridTools";
+import { propagationRows, unloadedReason, unloadedSelection } from "../review/gridTools";
 import type { ActionDialogTarget } from "./ActionDialog";
 
 const ActionDialog = lazyFeature(() => import("./ActionDialog").then((m) => m.ActionDialog));
@@ -32,8 +32,10 @@ export const useActionDialog = create<ActionDialogState>((set) => ({
 }));
 
 export function actionCommands(): Command[] {
-  const reason = (runId: string | null) =>
-    runId ? (propagationRows("selection").length ? undefined : NO_ROW_REASON) : NO_RUN_REASON;
+  const reason = (runId: string | null) => {
+    if (!runId) return NO_RUN_REASON;
+    return propagationRows("selection").length ? undefined : (unloadedReason() ?? NO_ROW_REASON);
+  };
   return [
     {
       id: ANALYZE_COMMAND,
@@ -44,7 +46,9 @@ export function actionCommands(): Command[] {
       run: (ctx) => {
         const rows = propagationRows("selection");
         if (ctx.runId && rows.length)
-          useActionDialog.getState().open({ mode: "analyze", runId: ctx.runId, rows });
+          useActionDialog
+            .getState()
+            .open({ mode: "analyze", runId: ctx.runId, rows, unloaded: unloadedSelection() });
       },
     },
     {
@@ -65,5 +69,9 @@ export function ActionsHost() {
   const target = useActionDialog((s) => s.target);
   const close = useActionDialog((s) => s.close);
   useEffect(() => registerCommands(actionCommands()), []);
-  return target ? <ActionDialog target={target} onClose={close} /> : null;
+  if (!target) return null;
+  const closeThis = () => {
+    if (useActionDialog.getState().target === target) close();
+  };
+  return <ActionDialog target={target} onClose={closeThis} />;
 }

@@ -2,6 +2,7 @@
 
 import { api } from "../../api/client";
 import type { UserActivityRow } from "../grid/columns/userActivityColumns";
+import type { UnreadableOutput } from "./pagedRows";
 
 const enc = encodeURIComponent;
 
@@ -23,6 +24,7 @@ export interface UserActivityPage {
   run_id: string;
   total: number;
   rows: UserActivityRow[];
+  unreadable_outputs?: UnreadableOutput[];
 }
 
 export function userActivitySummaryKey(runId: string | null) {

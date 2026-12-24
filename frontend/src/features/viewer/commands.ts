@@ -22,7 +22,7 @@ export interface ViewerController {
   copyRecordJson(): Promise<void>;
   /** Korean reason the record JSON cannot be copied (no row, record still loading). */
   recordJsonReason(): string | undefined;
-  mark(action: MarkAction): Promise<void>;
+  mark(action: MarkAction): Promise<boolean>;
   back(): void;
   forward(): void;
   canBack(): boolean;
@@ -120,7 +120,9 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       group: "review",
       icon: action === "bookmark" ? "bookmark" : "flag",
       disabledReason: () => markDisabledReason(controller.getTarget(), action),
-      run: () => controller.mark(action),
+      run: async () => {
+        await controller.mark(action);
+      },
     });
   }
   return commands;

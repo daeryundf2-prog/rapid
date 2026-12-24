@@ -371,6 +371,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       ...overviewRoutes,
       "GET /api/runs/r1/summary": { summary: { counts: { ...counts, indicators: 0 } } },
       "GET /api/runs/r1/review-map": { marks: [] },
+      "GET /api/runs/r1/processing-snapshot": { source: "run-request", run_id: "r1", snapshot: {} },
       "GET /api/runs/r1/problems": {
         run_id: "r1",
         total: 4,

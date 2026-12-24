@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
 import { useRunLive } from "../tree/adapter";
@@ -31,8 +31,12 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   const live = useRunLive(runId);
   const open = useCaseDialogs((s) => s.open);
   const deleteRunId = useCaseDialogs((s) => s.deleteRunId);
+  const target = useCaseDialogs((s) => s.target);
+  const close = useCallback(() => {
+    const now = useCaseDialogs.getState();
+    if (now.open === open && now.target === target && now.deleteRunId === deleteRunId) now.close();
+  }, [open, target, deleteRunId]);
   const notice = useCaseDialogs((s) => s.notice);
-  const close = useCaseDialogs((s) => s.close);
   const setNotice = useCaseDialogs((s) => s.setNotice);
 
   const review = useQuery({
@@ -50,7 +54,6 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `link` only triggers the re-register
   useEffect(() => registerCaseCommands({ reportCandidates }), [reportCandidates, link]);
   useTreeCommands(runId);
-  const target = useCaseDialogs((s) => s.target);
 
   useEffect(() => {
     if (!notice) return;
@@ -67,7 +70,13 @@ export function CaseFeature({ runId }: { runId: string | null }) {
       )}
       {open === "picker" && <CasePicker currentRunId={runId} onClose={close} />}
       {open === "report" && (
-        <ReportDialog runId={runId} runIsActive={live.active} onClose={close} onNotice={setNotice} />
+        <ReportDialog
+          key={runId}
+          runId={runId}
+          runIsActive={live.active}
+          onClose={close}
+          onNotice={setNotice}
+        />
       )}
       {open === "create" && <CaseWizard runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />}
       {open === "link" && (target.runId ?? runId) && (

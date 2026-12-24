@@ -339,6 +339,7 @@ const SKIP_STATUS_LABEL: Record<string, string> = {
   "failed-isolated": "제공자 실패",
   failed: "제공자 실패",
   partial: "일부만 수집",
+  "unreadable-partial": "일부만 읽음",
 };
 
 /**
@@ -356,7 +357,9 @@ export function zeroReason(kindNode: TreeNode): string {
     ...(kindNode.collection_notes ?? []),
   ].filter(Boolean);
   const why = reasons.length ? reasons.slice(0, 2).join("; ") : "사유 미기재";
-  return status === "partial" ? `${NO_DATA_REASON} · ${label}(${why})` : `${label}(${why})`;
+  return status === "partial" || status === "unreadable-partial"
+    ? `${NO_DATA_REASON} · ${label}(${why})`
+    : `${label}(${why})`;
 }
 
 function known(count: number | undefined, loaded: boolean, emptyReason = NO_DATA_REASON): DomainCount {

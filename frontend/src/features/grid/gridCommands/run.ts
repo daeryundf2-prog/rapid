@@ -2,6 +2,7 @@ import { runVerdict } from "../../../commands/verdict";
 import type { GridRow } from "../../../contracts/collection";
 import type { CommandContext } from "../../../contracts/command";
 import {
+  type ApplyResult,
   applyNote,
   applyReviewAction,
   type BatchAction,
@@ -16,7 +17,8 @@ export function gridScopeContext(host: GridCommandHost, ctx: CommandContext): Co
   return {
     ...ctx,
     runId: host.runId ?? ctx.runId,
-    selectedRowKeys: host.getSelectedRows().map((row) => row.rowKey),
+    // WHY: the scope names every selected evidence row, shown or not; passing only the loaded rows let one visible tick fall back to the viewer's row while the menu named the selection.
+    selectedRowKeys: host.getSelectedKeys?.() ?? host.getSelectedRows().map((row) => row.rowKey),
   };
 }
 
@@ -34,12 +36,22 @@ export async function runGridVerdict(
   }
 }
 
+// WHY: a selected evidence row without a source path has no file to copy; the manifest counts only the files sent, so the rows left out are named here.
+function showExtracted(host: GridCommandHost, result: ApplyResult): void {
+  if (result.extract) host.showExtract(result.extract);
+  if (result.withoutPath)
+    host.toast(
+      `원본 경로가 없는 ${result.withoutPath.toLocaleString("ko-KR")}행은 추출하지 않았습니다.`,
+      "info",
+    );
+}
+
 /** Copy the given rows out of the evidence tree and hand the manifest to the shell. */
 export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Promise<boolean> {
   if (rows.length === 0 || !host.runId) return false;
   try {
     const result = await applyReviewAction(host.runId, rows, "extract");
-    if (result.extract) host.showExtract(result.extract);
+    showExtracted(host, result);
     return true;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -69,7 +81,7 @@ async function runMark(
         );
   try {
     const result = await applyReviewAction(host.runId, rows, action, { tag });
-    if (result.extract) host.showExtract(result.extract);
+    if (result.extract) showExtracted(host, result);
     else
       host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
     return true;

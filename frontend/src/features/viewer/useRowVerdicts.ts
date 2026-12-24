@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
@@ -9,20 +9,29 @@ const EXCLUSIVE = ["relevant", "needs-review", "excluded"];
 
 interface Applied {
   key: string;
+  state: string;
   actions: string[];
   cleared: string[];
 }
 
-function appliedTo(applied: Applied, key: string): Applied {
-  return applied.key === key ? applied : { key, actions: [], cleared: [] };
-}
+const NOTHING_APPLIED: Applied = { key: "", state: "", actions: [], cleared: [] };
 
 export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null, key: string) {
-  const [applied, setApplied] = useState<Applied>({ key: "", actions: [], cleared: [] });
+  const [applied, setApplied] = useState<Applied>(NOTHING_APPLIED);
+  const reviewState = row
+    ? JSON.stringify([row.reviewStatus, row.fields.includeInReport === true, row.tags])
+    : "";
+  const latestReviewState = useRef(reviewState);
+  latestReviewState.current = reviewState;
+  // WHY: a stored verdict can change after this button wrote it (Z, another key, another examiner); the row's review mark then says what it is.
+  useEffect(() => {
+    setApplied((prev) => (prev.key === key && prev.state !== reviewState ? NOTHING_APPLIED : prev));
+  }, [key, reviewState]);
 
   const isPressed = (action: string): boolean => {
-    if (applied.key === key && applied.actions.includes(action)) return true;
-    if (applied.key === key && applied.cleared.includes(action)) return false;
+    const own = applied.key === key && applied.state === reviewState ? applied : null;
+    if (own?.actions.includes(action)) return true;
+    if (own?.cleared.includes(action)) return false;
     if (!row) return false;
     if (action === "bookmark") return row.tags.includes("북마크");
     if (action === "include-in-report") {
@@ -31,31 +40,22 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
     return row.reviewStatus === action;
   };
 
-  const markApplied = (rowKey: string, action: string) =>
+  const record = (rowKey: string, marked: readonly string[], unmarked: readonly string[]) =>
     setApplied((prev) => {
-      const base = appliedTo(prev, rowKey);
+      const state = latestReviewState.current;
+      const base = prev.key === rowKey && prev.state === state ? prev : NOTHING_APPLIED;
       // Review statuses are exclusive; bookmark / include-in-report accumulate.
-      const kept = EXCLUSIVE.includes(action)
-        ? base.actions.filter((a) => !EXCLUSIVE.includes(a))
-        : base.actions;
+      const gone = [...unmarked, ...marked, ...(marked.some((a) => EXCLUSIVE.includes(a)) ? EXCLUSIVE : [])];
       return {
         key: rowKey,
-        actions: [...kept.filter((a) => a !== action), action],
-        cleared: base.cleared.filter((a) => a !== action),
+        state,
+        actions: [...base.actions.filter((a) => !gone.includes(a)), ...marked],
+        cleared: [...base.cleared.filter((a) => !gone.includes(a)), ...unmarked],
       };
     });
 
-  const clearActions = (rowKey: string, clears: string[]) =>
-    setApplied((prev) => {
-      const base = appliedTo(prev, rowKey);
-      return {
-        key: rowKey,
-        actions: base.actions.filter((a) => !clears.includes(a)),
-        cleared: [...base.cleared.filter((a) => !clears.includes(a)), ...clears],
-      };
-    });
-
-  const markCleared = (rowKey: string) => clearActions(rowKey, EXCLUSIVE);
+  const markApplied = (rowKey: string, action: string) => record(rowKey, [action], []);
+  const markCleared = (rowKey: string) => record(rowKey, [], EXCLUSIVE);
 
   /** A pressed review toggle un-presses: status back to `unreviewed` / out of the report. */
   const unmark = async (action: string) => {
@@ -65,7 +65,8 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
       const result = await applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], undo, {
         surface: "viewer",
       });
-      clearActions(key, undo === "clear-review" ? EXCLUSIVE : [action]);
+      record(key, [], undo === "clear-review" ? EXCLUSIVE : [action]);
+      window.dispatchEvent(new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }));
       announce(`표시 해제됨: ${MARK_LABELS[undo]}${storeNotice(result)}`);
     } catch (error) {
       announce(`표시 해제 실패: ${error instanceof Error ? error.message : String(error)}`);

@@ -759,6 +759,10 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
     expect(
       zeroReason(kindNode("x", "x", 0, { skip_reasons: { "no-hive": 2 }, collection_status: "skipped" })),
     ).toBe("제공자 건너뜀(no-hive)");
+    const unread = { collection_status: "unreadable-partial", collection_notes: ["NTUSER.DAT 읽기 실패"] };
+    expect(zeroReason(kindNode("x", "x", 0, unread))).toBe(
+      `${NO_DATA_REASON} · 일부만 읽음(NTUSER.DAT 읽기 실패)`,
+    );
     expect(
       domainNodeCount(
         { collection: "artifacts", kind: "windows-prefetch", types: ["prefetch-file"] },

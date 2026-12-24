@@ -105,7 +105,7 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses, unavailable } = useAnalyses(runId);
+  const { analyses, unavailable, error: analysesError } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
@@ -146,7 +146,7 @@ export function ProcessPage() {
               </>
             ) : null}
             <dt>오류</dt>
-            <dd>{run.progress?.error_count ?? 0}</dd>
+            <dd>{run.progress?.error_count ?? "—"}</dd>
           </dl>
         ) : null}
         {run ? (
@@ -218,6 +218,7 @@ export function ProcessPage() {
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
+        {analysesError ? <CardError error={analysesError} /> : null}
         <div className="analysis-cards">
           {ANALYSIS_NODES.map((node) => (
             <AnalysisCard
@@ -225,6 +226,7 @@ export function ProcessPage() {
               runId={runId}
               node={node}
               jobs={analyses.filter((job) => (node.kinds as string[]).includes(job.kind))}
+              unread={Boolean(analysesError)}
               selected={route.kind === node.id}
             />
           ))}

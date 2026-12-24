@@ -32,6 +32,8 @@ export function gridStatusLines(
   ntfsJoin: ReturnType<typeof ntfsJoinOf>,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];
+  // WHY: evidence rows that were never read are not "0건"; the error card says why the list is missing.
+  if (cq.error && cq.loadedCount === 0) return statusLines;
   if (cq.clientColumnFilters) {
     statusLines.push({
       id: "colfilter",

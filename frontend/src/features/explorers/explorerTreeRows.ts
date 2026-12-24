@@ -38,7 +38,15 @@ export type Row =
       pos: number;
       size: number;
     }
-  | { type: "more"; id: string; parentId: string; level: number; remaining: number; busy: boolean }
+  | {
+      type: "more";
+      id: string;
+      parentId: string;
+      level: number;
+      remaining: number;
+      busy: boolean;
+      failed?: boolean;
+    }
   | { type: "status"; id: string; level: number; text: string; error?: boolean; parentId: string };
 
 export const MORE_PREFIX = "more:";
@@ -94,6 +102,15 @@ export function explorerTreeRows(
           text: `불러오지 못했습니다: ${branch.error ?? ""}`,
           error: true,
           parentId: item.id,
+        });
+        out.push({
+          type: "more",
+          id: `${MORE_PREFIX}${item.id}`,
+          parentId: item.id,
+          level: level + 1,
+          remaining: Math.max(0, branch.total - branch.items.length),
+          busy: false,
+          failed: true,
         });
       } else if (branch.nextAfter) {
         out.push({

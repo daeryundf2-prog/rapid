@@ -211,7 +211,7 @@ export function useCaseWizard({
     }
     setChecks(results);
     setChecking(false);
-    if (Object.values(results).every((result) => result.ok)) setStep(2);
+    if (Object.values(results).every((result) => result.ok)) setStep((s) => (s === 1 ? 2 : s));
   };
 
   const next = () => {

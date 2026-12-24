@@ -139,9 +139,39 @@ export function errorMessageFromDetail(detail: unknown, status?: number): string
   return text || fallbackErrorMessage(status);
 }
 
+/** WHY: evidence values are 64-bit (FILETIME, file ids, byte offsets); an integer of 16 digits or more may not fit a JS number. */
+const LONG_INTEGER = /[[:,]\s*-?\d{16,}\s*[,\]}]/;
+
+/**
+ * WHY: SQLite rowids, Chrome microsecond times, FILETIME ticks and messenger ids are 64-bit JSON integers; a
+ * JS number holds 53 bits, so an evidence value past that was shown rounded. Such an integer keeps its source text.
+ */
+export function parseEvidenceJson(text: string): unknown {
+  if (!LONG_INTEGER.test(text)) return JSON.parse(text);
+  const keepLongIntegers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+    typeof value === "number" &&
+    !Number.isSafeInteger(value) &&
+    context?.source !== undefined &&
+    /^-?\d+$/.test(context.source)
+      ? context.source
+      : value;
+  return JSON.parse(text, keepLongIntegers);
+}
+
+export const NO_SERVER_REASON = "서버에 연결하지 못했습니다. 서버가 실행 중인지 확인한 뒤 다시 시도하세요.";
+
+export async function fetchFromServer(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(NO_SERVER_REASON, { cause: error });
+    throw error;
+  }
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = authToken();
-  const response = await fetch(path, {
+  const response = await fetchFromServer(path, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -156,7 +186,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   const contentType = response.headers.get("content-type") || "";
   const hasJson = response.status !== 204 && contentType.includes("application/json");
-  return (hasJson ? response.json() : response.text()) as Promise<T>;
+  return (hasJson ? parseEvidenceJson(await response.text()) : response.text()) as Promise<T>;
 }
 
 /**
@@ -165,7 +195,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
  */
 export async function apiResponse(path: string, init: { signal?: AbortSignal } = {}): Promise<Response> {
   const token = authToken();
-  const response = await fetch(path, {
+  const response = await fetchFromServer(path, {
     headers: baseHeaders(token),
     signal: init.signal,
   });

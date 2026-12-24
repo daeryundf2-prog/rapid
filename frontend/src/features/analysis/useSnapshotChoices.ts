@@ -42,5 +42,6 @@ export function useSnapshotChoices(runId: string, enabled: boolean) {
     discover,
     choices: query.data ?? [],
     loading: listLoading || (enabled && Boolean(discover) && query.isPending),
+    error: query.error ?? (discover ? null : jobs.error),
   };
 }

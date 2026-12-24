@@ -296,11 +296,11 @@ describe("case switcher (케이스 › 증거 › 처리 작업)", () => {
       .getAllByText(/^증거 E-/)
       .map((node) => node.textContent);
     expect(evidence).toEqual(["증거 E-2 · a", "증거 E-10 · z"]);
-    const current = screen.getByRole("button", { name: "가-1 › E-2 › a.E01 · 실행 중" });
+    const current = screen.getByRole("button", { name: "가-1 › E-2 › a.E01 · 실행 중 처리 ID run-a" });
     expect(current.getAttribute("aria-current")).toBe("true");
     const loose = screen.getByRole("list", { name: "케이스 없는 처리 작업 목록" });
-    expect(within(loose).getByRole("button", { name: "old · 완료" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "나-2 › E-01 › b.E01 · 완료" }));
+    expect(within(loose).getByRole("button", { name: "old · 완료 처리 ID run-loos" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "나-2 › E-01 › b.E01 · 완료 처리 ID run-b" }));
     expect(window.location.hash).toContain("run-b");
   });
 });

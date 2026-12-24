@@ -226,7 +226,10 @@ export function DataGrid(props: DataGridProps = {}) {
   const [focusIdx, setFocusIdx] = useState(0);
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
-  const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
+  // WHY: an extract ZIP belongs to the run it was made in; a late answer or a case switch must not show it over another run's evidence.
+  const [extracted, setExtracted] = useState<{ runId: string | null; result: RunExtractResult } | null>(null);
+  const extractResult = extracted?.runId === runId ? extracted.result : null;
+  const setExtractResult = (result: RunExtractResult | null) => setExtracted(result && { runId, result });
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
   const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
@@ -447,7 +450,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
-  const { setSelectionKeys, rangeKeys, moveFocus, toggleAt } = useRangeSelection({
+  const { setSelectionKeys, rangeKeys, extendRange, moveFocus, toggleAt } = useRangeSelection({
     cq,
     selectRaw: selection.select,
     selectedKeys,
@@ -487,6 +490,7 @@ export function DataGrid(props: DataGridProps = {}) {
     wantDomFocus,
     getDisplayRow,
     rangeKeys,
+    extendRange,
     setSelectionKeys,
     setFocusIdx,
     moveFocus,
@@ -559,6 +563,7 @@ export function DataGrid(props: DataGridProps = {}) {
         autoHidden,
       ),
     getSelectedCount: () => selectedKeys.size,
+    getSelectedKeys: () => [...selectedKeys],
     moveFocus: (request) => {
       const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
       // The loaded end of a compact list with more pages is not the end of the list.
@@ -647,6 +652,7 @@ export function DataGrid(props: DataGridProps = {}) {
     staleDetail,
   });
 
+  const listFailed = cq.error !== null && displayCount === 0;
   const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
   // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
   const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
@@ -823,7 +829,12 @@ export function DataGrid(props: DataGridProps = {}) {
         display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
         resultCount={
           runId
-            ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading, atLeast: countIsLoadedRows }
+            ? {
+                count: cq.isLoading || listFailed ? null : resultCount,
+                loading: cq.isLoading,
+                atLeast: countIsLoadedRows,
+                failed: listFailed,
+              }
             : undefined
         }
         trailing={reporting ? undefined : columnMenu}
@@ -861,7 +872,7 @@ export function DataGrid(props: DataGridProps = {}) {
 
       <ColumnNote
         notes={columnNotes}
-        scope={columnNoteScope(cq.loadedRows.length, cq.total)}
+        scope={columnNoteScope(cq.loadedRows.length, cq.result.exact ? cq.total : null)}
         hint={columnHint}
         onShow={(id) => {
           toggleColumn(id, true);
@@ -948,7 +959,7 @@ export function DataGrid(props: DataGridProps = {}) {
               <GridSkeletonRows specs={specs} widths={widths} rowHeight={rowHeight} />
             ) : null}
           </div>
-          {cq.error && displayCount === 0 ? (
+          {cq.error && listFailed ? (
             <div className="grid-error-card" role="alert">
               <span className="grid-empty-icon" aria-hidden="true">
                 <Icon name="alert" />
@@ -1004,6 +1015,7 @@ export function DataGrid(props: DataGridProps = {}) {
         serverTextFilter={serverTextFilter}
         sorting={clientSorting}
         loadedCount={cq.loadedCount}
+        failed={listFailed && cq.loadedCount === 0}
         canLoadMore={compactMode && cq.canLoadMore}
         scanned={cq.scanned}
         onLoadMore={loadMore}

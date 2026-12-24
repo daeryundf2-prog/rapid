@@ -3,6 +3,7 @@ import { useRuns } from "../../state/hooks";
 import { BrowsePanel } from "../case/BrowsePanel";
 import type { FieldSpec, FormValue } from "./analysisForm";
 import { ChoiceListField } from "./ChoiceListField";
+import { messageOf } from "./serverErrors";
 import { useSnapshotChoices } from "./useSnapshotChoices";
 
 /** Folder of a typed file path (the browser lists folders; a file path would 400). */
@@ -110,6 +111,8 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
           <p className="analysis-help" data-testid="snapshot-loading">
             {SNAPSHOTS_LOADING}
           </p>
+        ) : snapshots.error ? (
+          <p className="case-error">스냅샷 목록을 불러오지 못했습니다: {messageOf(snapshots.error)}</p>
         ) : !snapshots.discover ? (
           <p className="analysis-help">완료된 볼륨 섀도우 탐색이 없습니다. 먼저 탐색을 실행하세요.</p>
         ) : null}

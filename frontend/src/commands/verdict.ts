@@ -20,7 +20,7 @@ import type { ReviewConflict } from "../api/caseDb";
 import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
-import { baseName, currentTimezone } from "../features/grid/columns/common";
+import { baseName, currentTimezone, rowTimeZone } from "../features/grid/columns/common";
 import {
   type ApplyResult,
   applyReviewAction,
@@ -39,7 +39,7 @@ import { currentRowSource, type RowFocusResult } from "../features/review/rowSou
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
-import { formatTimestamp } from "../utils/time";
+import { formatGridTime } from "../utils/time";
 import { NO_RUN_REASON } from "./reasons";
 import { getCommand } from "./registry";
 
@@ -84,7 +84,7 @@ export function hiddenSelectionText(hidden: number): string {
 /** "08:02:48 행" from the row time in the display zone, else the row's short name. */
 export function rowScopeLabel(row: GridRow, tz: string = currentTimezone()): string {
   if (row.timestamp) {
-    const text = formatTimestamp(row.timestamp, tz);
+    const text = formatGridTime(row.timestamp, tz, rowTimeZone(row));
     const clock = /\d{2}:\d{2}:\d{2}/.exec(text)?.[0];
     if (clock) return `${clock} 행`;
   }

@@ -65,6 +65,13 @@ export function useIntakeOverview(runId: string) {
     (!completed || (known(marks) && known(summary))) &&
     known(snapshot) &&
     (!intake.caseId || known(intake.detail));
+  const todoFailures = [
+    snapshot.isError ? "케이스 연결" : "",
+    intake.detail.isError ? "증거 해시" : "",
+    intake.problems.isError ? "처리 문제" : "",
+    summary.isError ? "지표 후보" : "",
+    marks.isError ? "판정 목록" : "",
+  ].filter(Boolean);
 
   return {
     ...data,
@@ -77,6 +84,7 @@ export function useIntakeOverview(runId: string) {
     seal,
     todo,
     todoReady,
+    todoFailures,
     cards,
   };
 }

@@ -42,6 +42,8 @@ export function CommitInput(props: {
         placeholder={props.placeholder}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
+          // WHY: the Enter that ends a Hangul composition commits the syllable; acting on it tagged evidence with half a word.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key !== "Enter" && !(clearOnEnter && event.key === ",")) return;
           event.preventDefault();
           const value = text.trim();

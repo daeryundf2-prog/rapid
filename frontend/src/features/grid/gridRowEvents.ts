@@ -12,6 +12,7 @@ interface RowEventContext {
   wantDomFocus: RefObject<boolean>;
   getDisplayRow: (index: number) => GridRow | undefined;
   rangeKeys: (from: number, to: number) => string[];
+  extendRange: (anchor: number, end: number, base?: string[]) => void;
   setSelectionKeys: (keys: string[]) => void;
   setFocusIdx: (index: number) => void;
   moveFocus: (next: number, extend: boolean) => void;
@@ -31,6 +32,7 @@ export function gridRowEvents({
   wantDomFocus,
   getDisplayRow,
   rangeKeys,
+  extendRange,
   setSelectionKeys,
   setFocusIdx,
   moveFocus,
@@ -101,8 +103,7 @@ export function gridRowEvents({
     setFocusIdx(index);
     publishNow(row);
     if (event.shiftKey && anchorRef.current !== null) {
-      const keys = rangeKeys(anchorRef.current, index);
-      setSelectionKeys(event.ctrlKey || event.metaKey ? [...new Set([...selectedKeys, ...keys])] : keys);
+      extendRange(anchorRef.current, index, event.ctrlKey || event.metaKey ? [...selectedKeys] : []);
     } else if (event.ctrlKey || event.metaKey) {
       toggleAt(index);
     } else {

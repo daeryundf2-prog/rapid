@@ -28,6 +28,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
     seal,
     todo,
     todoReady,
+    todoFailures,
     cards,
   } = overview;
 
@@ -87,6 +88,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
       <TodoList
         items={todo}
         ready={todoReady}
+        failed={todoFailures}
         waiting={!runFinished}
         completed={completed}
         seal={seal}
@@ -101,6 +103,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         lines={evidenceLines}
         processLines={(briefing.data?.lines.length ?? 0) - evidenceLines.length}
         ready={runFinished && briefing.data !== undefined}
+        error={briefing.isError ? briefing.error.message : null}
         onOpen={(route) => {
           emit(intakeCardOpened(runId, "briefing"));
           navigate({

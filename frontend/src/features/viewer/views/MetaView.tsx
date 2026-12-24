@@ -12,6 +12,7 @@ import { locatorText } from "../citation";
 import { isSourceMissing } from "../evidenceInfo";
 import { recordLayout } from "../fieldSheets";
 import { isDirectoryTarget } from "../modes";
+import { rowNote } from "../rowNote";
 import { CrossCaseSection } from "./meta/CrossCaseSection";
 import { TimeValue } from "./meta/EntryValue";
 import { EvidenceTail } from "./meta/EvidenceTail";
@@ -46,7 +47,7 @@ export function MetaView({
 }: MetaViewProps) {
   const { timezone } = useTimezone();
   const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
-  const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
+  const note = rowNote(target.runId, row, sessionNote);
   const formatTime = (value: number | string | undefined) => {
     const reading = evidenceTime(value ?? null, timezone);
     return reading ? reading.text : value === undefined || value === "" ? "—" : String(value);

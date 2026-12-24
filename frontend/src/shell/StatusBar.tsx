@@ -220,7 +220,9 @@ export function StatusBar() {
       {currentRun ? (
         <RunProgress run={currentRun} />
       ) : (
-        <span data-testid="status-run-count">케이스 {runs.length}건</span>
+        <span data-testid="status-run-count">
+          케이스 {runsStatus !== "ok" && runs.length === 0 ? "—" : `${runs.length}건`}
+        </span>
       )}
       {activeCount > 0 && (!currentRun || !isRunActive(currentRun)) ? (
         <span>실행 중 처리 작업 {activeCount}건</span>

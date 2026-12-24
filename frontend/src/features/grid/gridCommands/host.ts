@@ -28,6 +28,7 @@ export interface GridCommandHost {
   getExportColumns?: () => ColumnSpec[];
   /** Selected keys, loaded or not (getSelectedRows only returns loaded rows). */
   getSelectedCount?: () => number;
+  getSelectedKeys?: () => string[];
   /** Move the focused row (verdict advance, J / K from the viewer, Z back to the judged row). */
   moveFocus?: (request: RowFocusRequest) => RowFocusResult;
   clearSelection?: () => void;

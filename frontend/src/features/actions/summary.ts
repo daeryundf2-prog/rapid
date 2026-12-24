@@ -24,12 +24,17 @@ const COLLECTION_LABELS: Readonly<Record<string, string>> = {
   analysis: "분석 결과",
 };
 
+/** WHY: the action API counts artifact sources and event types for at most 10 values each. */
+const PROFILE_VALUES = 10;
+
 function counts(record: Record<string, number>, label: (key: string) => string, top: number): string {
-  return Object.entries(record)
-    .sort((a, b) => b[1] - a[1])
+  const entries = Object.entries(record).sort((a, b) => b[1] - a[1]);
+  const shown = entries
     .slice(0, top)
-    .map(([key, count]) => `${label(key) || "(없음)"} ${formatCount(count)}`)
-    .join(" · ");
+    .map(([key, count]) => `${label(key) || "(없음)"} ${formatCount(count)}`);
+  if (entries.length > top)
+    shown.push(`외 ${entries.length - top}종${entries.length >= PROFILE_VALUES ? " 이상" : ""}`);
+  return shown.join(" · ");
 }
 
 /**

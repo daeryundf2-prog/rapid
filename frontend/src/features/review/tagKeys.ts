@@ -42,17 +42,17 @@ export function tagKeyReason(runId: string | null, digit: number): string | unde
 
 /** What a digit applies in this run (loads the tags first): the bound tag, or the 우선순위 name. */
 export async function resolveTagKey(runId: string, digit: number): Promise<{ tag?: CaseTag; name: string }> {
-  let exists = false;
-  let bound: CaseTag | undefined;
+  let tags: CaseTag[];
   try {
-    const tags = await loadCaseTags(runId);
-    exists = useCaseTagStore.getState().exists;
-    bound = tags.find((tag) => tag.shortcut === digit);
-  } catch {
-    exists = false;
+    tags = await loadCaseTags(runId);
+  } catch (error) {
+    // WHY: the examiner may have bound this digit to another tag; without the bindings the default name would mark the evidence row with a tag nobody chose.
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`단축키 ${digit}의 태그를 확인하지 못해 붙이지 않았습니다. ${reason}`);
   }
+  const bound = tags.find((tag) => tag.shortcut === digit);
   if (bound) return { tag: bound, name: bound.name };
-  if (!exists && digit <= FALLBACK_LEVELS) return { name: priorityTag(digit) };
+  if (!useCaseTagStore.getState().exists && digit <= FALLBACK_LEVELS) return { name: priorityTag(digit) };
   throw new Error(unboundKeyReason(digit));
 }
 

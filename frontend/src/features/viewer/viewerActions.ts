@@ -1,5 +1,5 @@
 import { announce } from "../../a11y";
-import { fetchSourceBlob } from "../../api/viewer";
+import { fetchSourceBlob, isArchiveEntryPath } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { resolveCaseLink } from "../case/caseLink";
@@ -59,7 +59,9 @@ export function viewerActions({
         const sha = await ensureSha256();
         if (!sha) throw new Error("SHA-256을 계산하지 못했습니다.");
         await writeClipboard(sha);
-        announce(`SHA-256을 복사했습니다: ${sha.slice(0, 12)}…`);
+        announce(
+          `${isArchiveEntryPath(target?.sourcePath ?? "") ? "컨테이너(ZIP)의 " : ""}SHA-256을 복사했습니다: ${sha.slice(0, 12)}…`,
+        );
       } catch (error) {
         announce(`해시 복사 실패: ${errorText(error)}`);
       }
@@ -122,7 +124,7 @@ export function viewerActions({
       }
     },
     mark: async (action: MarkAction) => {
-      if (!target) return;
+      if (!target) return false;
       try {
         const result = await applyMark(target, action, row);
         onMarked(targetKey(target), MARK_LABELS[action]);
@@ -131,8 +133,10 @@ export function viewerActions({
         window.dispatchEvent(
           new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }),
         );
+        return true;
       } catch (error) {
         announce(`표시 실패: ${errorText(error)}`);
+        return false;
       }
     },
   };

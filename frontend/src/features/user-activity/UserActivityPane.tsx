@@ -11,6 +11,7 @@ import {
 } from "../grid/columns/userActivityColumns";
 import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
+import { EmptyRowsNote, PagedRowsNote, UnreadableOutputsNote, usePagedRows } from "./pagedRows";
 import "../derived/derived.css";
 
 function errorText(error: unknown): string {
@@ -31,15 +32,12 @@ export function UserActivityPane() {
     retry: false,
   });
 
-  const rows = useQuery({
-    queryKey: ["user-activity-rows", runId, category ?? ""],
-    queryFn: ({ signal }) => fetchUserActivityRows(runId, { action: category }, signal),
-    enabled: Boolean(runId),
-    retry: false,
-  });
-
-  const rowList = rows.data?.rows ?? [];
-  const total = rows.data?.total ?? 0;
+  const paged = usePagedRows(
+    ["user-activity-rows", runId, category ?? ""],
+    Boolean(runId),
+    (offset, signal) => fetchUserActivityRows(runId, { action: category, offset }, signal),
+  );
+  const { query: rows, rows: rowList } = paged;
 
   if (!runId) return null;
 
@@ -82,17 +80,12 @@ export function UserActivityPane() {
           <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
         </div>
       ) : null}
-      {total > rowList.length ? (
-        <p className="derived-hint" data-testid="user-activity-cut">
-          전체 {total.toLocaleString("ko-KR")}행 중 처음 {rowList.length.toLocaleString("ko-KR")}행만
-          표시합니다.
-        </p>
-      ) : null}
       <ReadOnlyGrid
         aria-label="사용자 행위 표"
         testId="user-activity-grid"
         columns={USER_ACTIVITY_COLUMNS}
         rows={rowList}
+        total={paged.total}
         rowKey={(row) => `${row.time}:${row.user}:${row.action}:${row.target}:${row.basis}`}
         cellText={(col, row) => col.text(row, timezone)}
         cellTitle={(col, row) => (col.id === "user" ? userCellTooltip(row) : col.text(row, timezone))}
@@ -103,9 +96,9 @@ export function UserActivityPane() {
             사용자 행위를 불러오는 중…
           </p>
         ) : null}
-        {!rows.isPending && !rows.isError && rowList.length === 0 ? (
-          <p className="derived-hint">이 범주에는 행이 없습니다.</p>
-        ) : null}
+        <EmptyRowsNote paged={paged} text="이 범주에는 행이 없습니다." />
+        <UnreadableOutputsNote paged={paged} />
+        <PagedRowsNote paged={paged} />
       </ReadOnlyGrid>
     </section>
   );
