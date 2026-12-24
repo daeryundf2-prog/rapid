@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import re
 import tempfile
 import unittest
@@ -136,6 +137,59 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("해시(SHA-256)와 일치합니다", matched)
         self.assertNotIn("일치합니다", broken)
         self.assertIn("2026-12-22 10:00:00 (KST, UTC+09:00)", shown["해시 확인 시각"])
+
+
+STORED = {"md5": "b" * 32, "sha1": "c" * 40}
+
+
+class SegmentedImageTests(unittest.TestCase):
+    """An E01 in several files: a run hashes the first one, and the acquisition hash is of the disk in all of them."""
+
+    def shown(self, *, segments: int = 3, stored: dict[str, str] | None = STORED, **intake: object) -> dict[str, str]:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        image = Path(folder.name) / "rapidtriage-e01.json"
+        files = [{"path": f"D:\\evidence\\disk.E{number:02d}", "size": 1000 + number} for number in range(1, segments + 1)]
+        image.write_text(json.dumps({"segment_set_profile": {"segments": files}}), encoding="utf-8")
+        source = {"type": "e01", "source_path": files[0]["path"],
+                  "source_integrity": {**files[0], "sha256": "a" * 64, "hash_status": "computed",
+                                       **({} if stored is None else {"stored_acquisition_hashes": stored})}}
+        summary = {**SUMMARY, "root": files[0]["path"], "source": source, "outputs": {"e01": str(image)}}
+        return facts(body(report(summary=summary, intake=intake or None)))
+
+    def test_the_size_is_of_every_file_and_the_digest_names_the_one_it_covers(self) -> None:
+        shown = self.shown()
+        self.assertIn("파일 3개로 나뉨", shown["종류"])
+        self.assertIn("3,006바이트", shown["크기"])
+        self.assertNotIn("SHA-256", shown)
+        self.assertIn("a" * 64, shown["SHA-256 (disk.E01)"])
+        self.assertIn("나머지 2개 파일", shown["SHA-256 (disk.E01)"])
+
+    def test_the_stored_acquisition_hash_is_shown_apart_from_the_file_digest(self) -> None:
+        for segments in (1, 3):
+            with self.subTest(segments=segments):
+                stored = self.shown(segments=segments)["이미지에 저장된 취득 해시"]
+                self.assertIn(f"MD5 `{'b' * 32}`", stored)
+                self.assertIn(f"SHA-1 `{'c' * 40}`", stored)
+
+    def test_a_stored_hash_that_is_absent_or_unread_is_said(self) -> None:
+        self.assertIn("저장된 값이 없습니다", self.shown(stored={})["이미지에 저장된 취득 해시"])
+        self.assertIn("확인하지 못했습니다", self.shown(stored=None)["이미지에 저장된 취득 해시"])
+        self.assertIn("비교한 기록은 없습니다", self.shown()["해시 확인"])
+
+    def test_one_file_has_its_digest_without_a_note(self) -> None:
+        shown = self.shown(segments=1)
+        self.assertEqual(shown["SHA-256 (disk.E01)"], f"`{'a' * 64}`")
+        self.assertEqual(shown["크기"], "1,001바이트")
+
+    def test_a_comparison_shows_the_value_it_compared(self) -> None:
+        shown = self.shown(hash_status="matched", hash_reference="ewf_embedded", hash_compared_algorithm="md5", hashes={"md5": "b" * 32})
+        self.assertIn(f"MD5 `{'b' * 32}`", shown["디스크 내용의 해시"])
+        self.assertTrue(shown["해시 확인"].startswith("디스크 내용의 해시가 이미지에 저장된 취득 해시(MD5)와 일치합니다."))
+
+    def test_a_missing_extraction_record_is_said(self) -> None:
+        source = {"type": "e01", "source_path": IMAGE, "source_integrity": {"path": IMAGE, "size": 2048, "sha256": "a" * 64}}
+        self.assertIn("첫 파일만의 크기", facts(report(summary={**SUMMARY, "source": source}))["크기"])
 
 
 class FindingTests(unittest.TestCase):
