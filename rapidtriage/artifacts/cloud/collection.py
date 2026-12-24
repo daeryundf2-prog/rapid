@@ -6,7 +6,7 @@ import hashlib
 import io
 import zipfile
 from collections import Counter
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -520,6 +520,34 @@ def normalize_scoped_row(
     return details
 
 
+# WHY: evidence completeness: a row whose cells have an unforeseen type is named, and the rows after it are still read.
+ROW_ERRORS = (ValueError, TypeError, LookupError, AttributeError, OverflowError)
+
+
+class RowFailures:
+    """Rows of one export document that could not be normalized, reported together at its end."""
+
+    def __init__(self) -> None:
+        self.indexes: list[int] = []
+        self.error = ""
+
+    def add(self, index: int, exc: Exception) -> None:
+        self.error = self.error or f"{type(exc).__name__}: {str(exc)[:200]}"
+        self.indexes.append(index)
+
+    def records(self, path: Path, source_path: str, source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+        if self.indexes:
+            yield failed_source_record(
+                PROVIDER_NAME,
+                path,
+                f"{source_path} 항목의 {len(self.indexes):,}행을 해석하지 못해 건너뛰었습니다(첫 번째는 {self.indexes[0] + 1:,}번째 행, "
+                f"{self.error}). 해당 행은 원본에서 직접 확인하세요.",
+                failed_row_count=len(self.indexes),
+                failed_row_indexes=self.indexes[:100],
+                source_hashes=dict(source_hashes),
+            )
+
+
 def collect_cloud_tabular_rows(
     path: Path,
     rows: CsvExportRows,
@@ -538,18 +566,24 @@ def collect_cloud_tabular_rows(
     detected = detect_row_export_type(source_path.lower(), first, family=scope.family if scope else "")
     if detected not in ROW_NORMALIZERS:
         return False
+    failures = RowFailures()
     for index, row in enumerate(chain((first,), remaining)):
-        details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
-        details = with_cloud_row_context(details, row_context=row_context, row_index=index)
-        record = build_record(
-            path,
-            artifact_type=detected,
-            source_index=source_index_base + index,
-            source_hashes=source_hashes,
-            details=details,
-        )
+        try:
+            details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
+            details = with_cloud_row_context(details, row_context=row_context, row_index=index)
+            record = build_record(
+                path,
+                artifact_type=detected,
+                source_index=source_index_base + index,
+                source_hashes=source_hashes,
+                details=details,
+            )
+        except ROW_ERRORS as exc:
+            failures.add(index, exc)
+            continue
         record.details["source_encoding"] = rows.encoding
         yield record
+    yield from failures.records(path, source_path, source_hashes)
     return True
 
 
@@ -568,42 +602,52 @@ def collect_cloud_json_payload(
     detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
     row_limit = CLOUD_ROW_LIMIT if archive_context else None
     rows: list[Mapping[str, object]] = []
-    normalized: Iterable[dict[str, object]]
+    normalize: Callable[[Mapping[str, object]], dict[str, object]]
     if detected == "google-location":
         artifact_type = "cloud-location"
         rows = extract_google_location_rows(payload)
-        normalized = map(normalize_google_location, rows[:row_limit])
+        normalize = normalize_google_location
     elif detected == "google-activity":
         artifact_type = "cloud-activity"
         rows = extract_list_or_single_rows(payload)
-        normalized = map(normalize_activity, rows[:row_limit])
+        normalize = normalize_activity
     elif detected == "cloud-account":
         artifact_type = "cloud-account"
-        account = normalize_account(payload if isinstance(payload, Mapping) else {}, source_path=source_path)
-        account["service"] = scoped_cloud_service(str(account.get("service") or ""), scope)
-        normalized = [account]
+        rows = [payload if isinstance(payload, Mapping) else {}]
+
+        def normalize(row: Mapping[str, object]) -> dict[str, object]:
+            account = normalize_account(row, source_path=source_path)
+            return {**account, "service": scoped_cloud_service(str(account.get("service") or ""), scope)}
     elif detected in ROW_NORMALIZERS:
         artifact_type = detected
         rows = extract_list_or_single_rows(payload)
-        normalized = (
-            normalize_scoped_row(detected, row, source_path=source_path, scope=scope) for row in rows[:row_limit]
-        )
+
+        def normalize(row: Mapping[str, object]) -> dict[str, object]:
+            return normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
+
     else:
         return None
     count = 0
-    for index, details in enumerate(normalized):
+    failures = RowFailures()
+    for index, row in enumerate(rows[:row_limit]):
+        try:
+            details = normalize(row)
+            if archive_context:
+                details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
+            record = build_record(
+                path,
+                artifact_type=artifact_type,
+                source_index=source_index_base + index,
+                source_hashes=source_hashes,
+                details=details,
+            )
+        except ROW_ERRORS as exc:
+            failures.add(index, exc)
+            continue
         count += 1
-        if archive_context:
-            details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
-        record = build_record(
-            path,
-            artifact_type=artifact_type,
-            source_index=source_index_base + index,
-            source_hashes=source_hashes,
-            details=details,
-        )
         record.details["source_encoding"] = encoding
         yield record
+    yield from failures.records(path, source_path, source_hashes)
     if archive_context and len(rows) > CLOUD_ROW_LIMIT:
         entry_name = str(archive_context.get("archive_entry_name") or "")
         yield truncated_source_record(

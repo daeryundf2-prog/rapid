@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import normalize_timestamp, optional_text, sha256_text
+from .._shared import optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_file_risk_flags, cloud_validation_checks
 from .values import (
+    cloud_time_fields,
     first_value,
+    flag_value,
     nested_value,
     normalize_cloud_actor,
     sequence_value,
@@ -95,18 +97,19 @@ def m365_file_state_review_profile(row: Mapping[str, object]) -> dict[str, objec
     version_id = optional_text(first_value(row, ("versionId", "eTag", "cTag", "listItemUniqueId")))
     if not version_id:
         version_id = optional_text(nested_value(row, ("sharepointIds", "listItemUniqueId")))
-    deleted_status = "deleted-hint-present" if deleted_value else "not-observed"
-    deleted_at = ""
-    if isinstance(deleted_value, Mapping):
-        deleted_at = normalize_timestamp(first_value(deleted_value, ("dateTime", "deletedDateTime", "time")))
-    elif deleted_value not in (None, "", False):
-        deleted_at = normalize_timestamp(deleted_value)
+    deleted_flag = flag_value(deleted_value)
+    deleted_status = "deleted-hint-present" if deleted_value and deleted_flag is not False else "not-observed"
+    deleted_cell = (
+        first_value(deleted_value, ("dateTime", "deletedDateTime", "time")) if isinstance(deleted_value, Mapping) else deleted_value
+    )
+    deleted_time = cloud_time_fields(deleted_cell if deleted_flag is None else None)
     return {
         "profile_version": "m365-file-state-review-profile-v1",
         "version_id": version_id,
         "version_count": len(versions),
         "deleted_status": deleted_status,
-        "deleted_at": deleted_at,
+        "deleted_at": deleted_time["timestamp"],
+        **({"deleted_at_timezone": deleted_time["timestamp_timezone"]} if "timestamp_timezone" in deleted_time else {}),
         "retention_label": optional_text(first_value(row, ("retentionLabel", "complianceTag", "sensitivityLabel"))),
         "state_source_fields": [
             key
@@ -159,7 +162,7 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str) -> dict
             "version_id": optional_text(state_profile.get("version_id")),
             "version_count": int(state_profile.get("version_count") or 0),
             "deleted_status": optional_text(state_profile.get("deleted_status")),
-            "deleted_at": optional_text(state_profile.get("deleted_at")),
+            **{key: optional_text(state_profile[key]) for key in ("deleted_at", "deleted_at_timezone") if key in state_profile},
             "retention_label": optional_text(state_profile.get("retention_label")),
             "m365_file_permission_review_profile": permission_profile,
             "m365_file_state_review_profile": state_profile,
@@ -170,7 +173,7 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str) -> dict
     return {
         "service": service,
         "event_type": "file",
-        "timestamp": normalize_timestamp(first_value(row, ("modifiedTime", "createdTime", "lastModifiedDateTime", "dateCreated", "time"))),
+        **cloud_time_fields(first_value(row, ("modifiedTime", "createdTime", "lastModifiedDateTime", "dateCreated", "time"))),
         "file_id": optional_text(first_value(row, ("id", "fileId", "docId"))),
         "file_name": name,
         "mime_type": optional_text(first_value(row, ("mimeType", "mime", "contentType"))),

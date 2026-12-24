@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import normalize_key, normalize_timestamp, optional_text
+from .._shared import mapping_field, normalize_key, optional_text
 from .classification import (
     infer_iaas_provider,
     is_m365_unified_audit_row,
@@ -17,23 +17,33 @@ from .row_checks import (
     cloud_validation_checks,
 )
 from .values import (
+    cloud_time_fields,
     e7_to_decimal,
     first_value,
     nested_value,
+    normalize_cloud_actor,
     normalize_products,
     preview_json,
+    scalar_text,
+)
+
+# WHY: format of the Azure activity log: the signed-in account is a claim of the token, under the URI of its claim type.
+AZURE_ACCOUNT_CLAIMS = (
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+    "name",
+    "appid",
 )
 
 
 def normalize_google_location(row: Mapping[str, object]) -> dict[str, object]:
     latitude = e7_to_decimal(first_value(row, ("latitudeE7", "latitude_e7")))
     longitude = e7_to_decimal(first_value(row, ("longitudeE7", "longitude_e7")))
-    timestamp = normalize_timestamp(row.get("timestamp") or row.get("timestampMs") or row.get("time"))
-    accuracy = optional_text(row.get("accuracy") or row.get("accuracyMeters"))
+    accuracy = optional_text(first_value(row, ("accuracy", "accuracyMeters")))
     return {
         "service": "google-takeout",
         "event_type": "location",
-        "timestamp": timestamp,
+        **cloud_time_fields(row.get("timestamp") or row.get("timestampMs") or row.get("time")),
         "latitude": latitude,
         "longitude": longitude,
         "accuracy_meters": accuracy,
@@ -49,7 +59,6 @@ def normalize_activity(row: Mapping[str, object]) -> dict[str, object]:
     title = optional_text(row.get("title"))
     products = normalize_products(row.get("products"))
     details = row.get("details") if isinstance(row.get("details"), list) else []
-    timestamp = normalize_timestamp(row.get("time") or row.get("timestamp") or row.get("timestampMs"))
     risk_flags = []
     lowered = " ".join([title, " ".join(products)]).lower()
     if any(token in lowered for token in ("search", "chrome", "youtube", "maps")):
@@ -59,7 +68,7 @@ def normalize_activity(row: Mapping[str, object]) -> dict[str, object]:
     return {
         "service": "google-takeout",
         "event_type": "activity",
-        "timestamp": timestamp,
+        **cloud_time_fields(row.get("time") or row.get("timestamp") or row.get("timestampMs")),
         "title": title,
         "products": products,
         "details": details,
@@ -73,12 +82,11 @@ def normalize_activity(row: Mapping[str, object]) -> dict[str, object]:
 def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dict[str, object]:
     email = optional_text(payload.get("email") or payload.get("Email") or payload.get("account"))
     name = optional_text(payload.get("name") or payload.get("full_name") or payload.get("Full Name"))
-    created = normalize_timestamp(payload.get("created") or payload.get("creation_time") or payload.get("Created"))
     service = "apple-export" if "apple" in source_path.lower() else "cloud-export"
     return {
         "service": service,
         "event_type": "account",
-        "timestamp": created,
+        **cloud_time_fields(payload.get("created") or payload.get("creation_time") or payload.get("Created")),
         "account_email": email,
         "account_name": name,
         "field_count": len(payload),
@@ -91,24 +99,29 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
 
 
 def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
-    operation = optional_text(first_value(row, ("operation", "activity", "eventName", "action", "Operation", "operations")))
+    operation = scalar_text(row, ("operation", "activity", "eventName", "action", "Operation", "operations"))
     service = service_from_path(
         source_path,
         default="microsoft-365-audit" if "microsoft" in source_path.lower() or "m365" in source_path.lower() else "cloud-audit",
     )
-    if is_m365_unified_audit_row({normalize_key(key) for key in row}) and not service.startswith("microsoft"):
+    unified_audit = is_m365_unified_audit_row({normalize_key(key) for key in row})
+    if unified_audit and not service.startswith("microsoft"):
         service = "microsoft-365-audit"
     return {
         "service": service,
         "event_type": "audit",
-        "timestamp": normalize_timestamp(
-            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate"))
+        # WHY: the unified audit schema documents CreationTime as UTC and writes the timestamp without an offset.
+        **cloud_time_fields(
+            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate")),
+            utc_by_format=unified_audit,
         ),
         "operation": operation,
-        "actor": optional_text(first_value(row, ("actor", "userId", "user", "userPrincipalName", "Actor", "userIds"))),
-        "ip_address": optional_text(first_value(row, ("ipAddress", "clientIP", "clientIp", "ClientIP"))),
-        "user_agent": optional_text(first_value(row, ("userAgent", "UserAgent"))),
-        "object_id": optional_text(first_value(row, ("objectId", "itemName", "target", "resource"))),
+        # WHY: format: the unified audit schema also has an "Actor" list of coded identities beside UserId.
+        "actor": scalar_text(row, ("actor", "userId", "user", "userPrincipalName", "Actor", "userIds"))
+        or normalize_cloud_actor(first_value(row, ("actor", "user", "initiatedBy"))),
+        "ip_address": scalar_text(row, ("ipAddress", "clientIP", "clientIp", "ClientIP")),
+        "user_agent": scalar_text(row, ("userAgent", "UserAgent")),
+        "object_id": scalar_text(row, ("objectId", "itemName", "target", "resource")),
         "risk_flags": cloud_audit_risk_flags(operation, row),
         "validation_checks": cloud_validation_checks(
             row,
@@ -119,31 +132,50 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dic
     }
 
 
+def azure_account(row: Mapping[str, object]) -> str:
+    """The account of an Azure activity or sign-in log row that has no ``caller``."""
+    identity = first_value(row, ("identity",))
+    claims = mapping_field(identity, "claims") if isinstance(identity, Mapping) else mapping_field(row, "claims")
+    candidates = (
+        *(claims.get(name) for name in AZURE_ACCOUNT_CLAIMS[:2]),
+        nested_value(row, ("properties", "userPrincipalName")),
+        *(claims.get(name) for name in AZURE_ACCOUNT_CLAIMS[2:]),
+        identity,
+    )
+    return next((text.strip() for text in candidates if isinstance(text, str) and text.strip()), "")
+
+
 def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
     provider = infer_iaas_provider(source_path, row)
-    operation = optional_text(
-        first_value(row, ("eventName", "operationName", "methodName", "protoPayload.methodName", "action", "operation"))
-        or nested_value(row, ("protoPayload", "methodName"))
+    # WHY: format of the Azure activity log: eventName is a phase ("EndRequest"), operationName what was done.
+    names = ("operationName", "eventName") if provider == "azure-activity-log" else ("eventName", "operationName")
+    operation = scalar_text(row, (*names, "methodName", "protoPayload.methodName", "action", "operation")) or optional_text(
+        nested_value(row, ("protoPayload", "methodName"))
     )
     principal = optional_text(
         nested_value(row, ("userIdentity", "arn"))
         or nested_value(row, ("userIdentity", "principalId"))
         or nested_value(row, ("protoPayload", "authenticationInfo", "principalEmail"))
-        or first_value(row, ("caller", "callerIpAddress", "identity", "principal", "user", "actor"))
+        or scalar_text(row, ("caller",))
+        or azure_account(row)
+        or scalar_text(row, ("principal", "user", "actor"))
+        or normalize_cloud_actor(first_value(row, ("principal", "user", "actor")))
     )
     ip_address = optional_text(
         first_value(row, ("sourceIPAddress", "callerIpAddress", "ipAddress", "clientIP", "clientIp"))
         or nested_value(row, ("protoPayload", "requestMetadata", "callerIp"))
+        or nested_value(row, ("httpRequest", "clientIpAddress"))
     )
     resource_id = optional_text(
-        first_value(row, ("resourceId", "resourceName", "resource", "objectId"))
+        scalar_text(row, ("resourceId", "resourceName", "resource", "objectId"))
+        or nested_value(row, ("protoPayload", "resourceName"))
         or nested_value(row, ("resource", "labels", "project_id"))
         or nested_value(row, ("responseElements", "instancesSet"))
     )
     return {
         "service": provider,
         "event_type": "iaas-audit",
-        "timestamp": normalize_timestamp(
+        **cloud_time_fields(
             first_value(row, ("eventTime", "time", "timestamp", "creationTime", "eventTimestamp"))
             or nested_value(row, ("protoPayload", "metadata", "eventTimestamp"))
         ),
@@ -152,7 +184,7 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str) -
         "actor": principal,
         "ip_address": ip_address,
         "region": optional_text(first_value(row, ("awsRegion", "region", "location"))),
-        "event_source": optional_text(first_value(row, ("eventSource", "category", "serviceName"))),
+        "event_source": scalar_text(row, ("eventSource", "category", "serviceName")),
         "account_id": optional_text(
             first_value(row, ("recipientAccountId", "accountId", "subscriptionId"))
             or nested_value(row, ("userIdentity", "accountId"))

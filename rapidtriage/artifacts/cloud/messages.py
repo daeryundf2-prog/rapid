@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import normalize_timestamp, optional_text, sha256_text
+from .._shared import normalize_key, optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
+    cloud_time_fields,
     first_value,
+    flag_value,
     normalize_cloud_actor,
     preview_json,
     sequence_value,
@@ -101,9 +103,20 @@ def teams_reaction_review_profile(row: Mapping[str, object]) -> dict[str, object
     }
 
 
+def teams_message_edited(row: Mapping[str, object]) -> bool:
+    """Whether the text was edited: Graph sets ``lastModifiedDateTime`` on every message, also for a reaction."""
+    if first_value(row, ("lastEditedDateTime", "editedDateTime")):
+        return True
+    if any(normalize_key(key) == "lastediteddatetime" for key in row):
+        return False
+    modified = cloud_time_fields(first_value(row, ("lastModifiedDateTime", "modifiedDateTime")))["timestamp"]
+    return bool(modified) and modified != cloud_time_fields(first_value(row, ("createdDateTime",)))["timestamp"]
+
+
 def teams_message_review_profile(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
-    last_modified = optional_text(first_value(row, ("lastModifiedDateTime", "modifiedDateTime", "editedDateTime")))
-    deleted_at = optional_text(first_value(row, ("deletedDateTime", "deletedAt", "softDeletedDateTime")))
+    last_modified = first_value(row, ("lastModifiedDateTime", "modifiedDateTime", "editedDateTime"))
+    deleted_at = first_value(row, ("deletedDateTime", "deletedAt", "softDeletedDateTime"))
+    deleted_flag = flag_value(deleted_at)
     return {
         "profile_version": "teams-message-review-profile-v1",
         "source_track": "m365-teams-export-row",
@@ -115,10 +128,10 @@ def teams_message_review_profile(row: Mapping[str, object], *, source_path: str)
             first_value(row, ("replyToId", "replyToMessageId", "parentMessageId", "rootMessageId"))
         ),
         "importance": optional_text(first_value(row, ("importance", "priority"))),
-        "edited_status": "edited-hint-present" if last_modified else "not-observed",
-        "deleted_status": "deleted-hint-present" if deleted_at else "not-observed",
-        "last_modified_at": normalize_timestamp(last_modified),
-        "deleted_at": normalize_timestamp(deleted_at),
+        "edited_status": "edited-hint-present" if teams_message_edited(row) else "not-observed",
+        "deleted_status": "deleted-hint-present" if deleted_at and deleted_flag is not False else "not-observed",
+        "last_modified_at": cloud_time_fields(last_modified)["timestamp"],
+        "deleted_at": cloud_time_fields(deleted_at if deleted_flag is None else None)["timestamp"],
         "source_path_hints": {
             "teams_path": "teams" in source_path.lower(),
             "purview_or_ediscovery_path": "purview" in source_path.lower() or "ediscovery" in source_path.lower(),
@@ -218,8 +231,8 @@ def collaboration_message_review_profile(
         "present_primary_pivots": present_pivots,
         "primary_pivot_present": bool(present_pivots),
         "review_display_mode": "collaboration-thread-row-with-metadata-collapsed",
-        "edited_status": "edited-hint-present" if edited_value not in (None, "", False) else "not-observed",
-        "deleted_status": "deleted-hint-present" if deleted_value not in (None, "", False) else "not-observed",
+        "edited_status": "edited-hint-present" if edited_value and flag_value(edited_value) is not False else "not-observed",
+        "deleted_status": "deleted-hint-present" if deleted_value and flag_value(deleted_value) is not False else "not-observed",
         "attachment_count": len(attachments),
         "attachment_names": attachment_names[:20],
         "attachment_ids": attachment_ids[:20],
@@ -325,7 +338,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
     return {
         "service": service,
         "event_type": "message",
-        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))),
+        **cloud_time_fields(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))),
         "team_id": optional_text(first_value(row, ("teamId", "teamid", "team_id"))),
         "channel_id": optional_text(first_value(row, ("channelId", "channelid", "channel_id", "channel", "roomId", "room_id"))),
         "chat_id": optional_text(first_value(row, ("chatId", "chatid", "conversationId"))),
