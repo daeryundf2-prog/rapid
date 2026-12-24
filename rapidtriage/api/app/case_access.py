@@ -16,7 +16,7 @@ from fastapi import HTTPException, Request
 
 from ...core.case_access_policy import load_case_access_policy
 from ...core.case_db.base import CaseDatabaseError
-from ...core.jobs import RunJobStore
+from ...core.jobs import RunJob, RunJobStore
 from .case_workspace import CaseWorkspace, same_output_path
 
 _STATE = "shared_case_access"
@@ -91,11 +91,24 @@ def _snapshot_binds_run(snapshot: dict[str, object], store: RunJobStore) -> bool
         return False
     output = job.output_dir()
     actual_root = job.request.approved_root or job.request.root
+    if output is not None and _holds_other_evidence(store, job, output):
+        return False
     return (
         output is not None and bool(actual_root)
         and same_output_path(str(expected_output), str(output))
         and same_output_path(str(expected_root), str(actual_root))
         and same_output_path(str(evidence_path), str(actual_root))
+    )
+
+
+def _holds_other_evidence(store: RunJobStore, job: RunJob, output: Path) -> bool:
+    """Whether a run of another evidence source also wrote into ``output``: its files are not only this case's."""
+    root = job.request.approved_root or job.request.root
+    return any(
+        same_output_path(str(other_output), str(output))
+        and not same_output_path(str(other.request.approved_root or other.request.root), str(root))
+        for other in store.list()
+        if other.run_id != job.run_id and (other_output := other.output_dir()) is not None
     )
 
 

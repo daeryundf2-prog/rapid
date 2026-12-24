@@ -15,6 +15,7 @@ from ..e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
 from ..e01_lazy import read_plan_meta
 from ..mediascan_engine import summarize_builds
 from ..native_engines import PYTHON, RUST, engine_statuses, package_source_identity
+from .output_claim import RUN_LOCK_NAME
 from .progress import RUN_PROGRESS_FILE_NAME
 
 
@@ -30,9 +31,10 @@ def audited_run_outputs(
     ``output_dir`` (derived analyses, row stores, earlier runs' files in a
     resumed folder...) is added as ``output-file:<relative path>``, so the
     receipt re-verifies every byte a recipient gets. ``live_files`` (the audit
-    itself and the progress file, still written after the audit) are left out.
+    itself and the progress file, still written after the audit) are left out, and
+    so is the lock file that the run removes at its end.
     """
-    excluded = {path.resolve() for path in live_files}
+    excluded = {path.resolve() for path in (*live_files, output_dir / RUN_LOCK_NAME)}
     seen = {path.expanduser().resolve() for _label, path in listed}
     on_demand = on_demand_tree_roots(output_dir)
     candidates = _files_outside(output_dir, on_demand) if on_demand else output_dir.rglob("*")

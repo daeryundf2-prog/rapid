@@ -1,0 +1,130 @@
+"""One output folder holds the results of one evidence source, written by one run at a time."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app
+from rapidtriage.api.app.case_access import _snapshot_binds_run
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
+from rapidtriage.core.run import RunModeError, run_triage_mode
+from rapidtriage.core.run.output_check import check_run_output
+from rapidtriage.core.run.output_claim import RUN_LOCK_NAME, claimed_output_dir
+from tests import no_browser  # noqa: F401
+
+
+class OutputFolderCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.output = self.base / "out"
+        self.first = self.evidence("A", "계약서")
+        self.second = self.evidence("B", "견적서")
+
+    def evidence(self, name: str, text: str) -> Path:
+        root = self.base / name
+        root.mkdir()
+        (root / f"{name}.txt").write_text(text, encoding="utf-8")
+        return root
+
+
+class SecondEvidenceTests(OutputFolderCase):
+    def test_a_second_evidence_source_is_refused_and_the_first_results_stay(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output)
+        before = {path: path.read_bytes() for path in self.output.rglob("*") if path.is_file()}
+
+        with self.assertRaisesRegex(RunModeError, "다른 증거의 처리 결과"):
+            run_triage_mode(self.second, mode="fraud", output_dir=self.output)
+        with self.assertRaisesRegex(RunModeError, "다른 증거의 처리 결과"):
+            run_triage_mode(self.second, mode="fraud", output_dir=self.output, resume=True)
+
+        self.assertEqual({path: path.read_bytes() for path in self.output.rglob("*") if path.is_file()}, before)
+        self.assertEqual(check_run_output(self.second, self.output).level, "block")
+        self.assertEqual(check_run_output(self.first, self.output).level, "ok")
+
+    def test_the_folder_of_a_run_that_ended_before_its_summary_is_recognised(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        (self.output / "rapidtriage-run-summary.json").unlink()
+
+        self.assertEqual(check_run_output(self.second, self.output).level, "block")
+
+    def test_the_same_evidence_can_be_processed_again(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output)
+        link = self.base / "link"
+        try:
+            link.symlink_to(self.first, target_is_directory=True)
+        except OSError:
+            link = self.first
+
+        run_triage_mode(link, mode="fraud", output_dir=self.output)
+
+    def test_the_web_check_names_the_other_evidence(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        with mock.patch.dict(os.environ, {"RAPIDTRIAGE_DISABLE_AUTH": "1"}):
+            client = TestClient(create_app(RunJobStore()), base_url="http://127.0.0.1:8765")
+        with client:
+            answer = client.post(
+                "/api/run-output-check", json={"root": str(self.second), "mode": "fraud", "output_dir": str(self.output)}
+            ).json()
+        self.assertEqual(answer["level"], "block")
+        self.assertIn(str(self.first), answer["message"])
+
+
+class OneRunAtATimeTests(OutputFolderCase):
+    def test_a_folder_another_run_writes_into_is_refused(self) -> None:
+        self.output.mkdir()
+        with claimed_output_dir(self.output), self.assertRaisesRegex(RunModeError, "다른 처리 작업"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output)
+
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        self.assertFalse((self.output / RUN_LOCK_NAME).exists())
+
+
+class AlreadyMixedTests(OutputFolderCase):
+    """Folders that a version without the check filled with two evidence sources stay readable, and say so."""
+
+    def test_a_search_of_a_mixed_run_database_says_so(self) -> None:
+        with mock.patch("rapidtriage.core.run.output_check.other_evidence_problem", return_value=None):
+            for root in (self.first, self.second):
+                summary = run_triage_mode(root, mode="fraud", output_dir=self.output)
+        database = CaseDatabase(Path(str(summary["outputs"]["case_db"])))
+
+        found = database.search_case(case_id=str(summary["case_db"]["case_id"]), keywords=["계약서"])
+
+        self.assertEqual(found["summary"]["match_count"], 1)
+        self.assertTrue(any(str(self.first) in warning and str(self.second) in warning for warning in found["warnings"]))
+        with closing(sqlite3.connect(database.path)) as connection:
+            connection.execute("DELETE FROM evidence_source WHERE original_path = ?", (str(self.second),))
+            connection.commit()
+        self.assertEqual(database.search_case(case_id=str(summary["case_db"]["case_id"]), keywords=["계약서"])["warnings"], [])
+
+    def test_a_case_grant_does_not_open_a_folder_another_evidence_source_wrote_into(self) -> None:
+        store = RunJobStore()
+        request = RunRequest(root=str(self.first), mode="fraud", output_dir=str(self.output))
+        store._jobs["run-a"] = RunJob(run_id="run-a", request=request, status="completed")
+        snapshot = {
+            "run_id": "run-a",
+            "snapshot": {"request": request.to_dict(), "evidence": {"path": str(self.first)}},
+        }
+        self.assertTrue(_snapshot_binds_run(snapshot, store))
+
+        store._jobs["run-b"] = RunJob(
+            run_id="run-b",
+            request=RunRequest(root=str(self.second), mode="fraud", output_dir=str(self.output)),
+            status="completed",
+        )
+        self.assertFalse(_snapshot_binds_run(snapshot, store))
+
+
+if __name__ == "__main__":
+    unittest.main()
