@@ -4732,7 +4732,7 @@ def inspect_memory_sqlite_tables(
     connection = sqlite3.connect(sqlite_readonly_uri(path, immutable=True), uri=True)
     try:
         rows = connection.execute(
-            "select name, sql from sqlite_master where type='table' and name not like 'sqlite_%' order by name"
+            "select name, sql from sqlite_master where type='table' and name not like 'sqlite!_%' escape '!' order by name"
         ).fetchall()
         tables: list[dict[str, object]] = []
         for table_name, schema_sql in rows:

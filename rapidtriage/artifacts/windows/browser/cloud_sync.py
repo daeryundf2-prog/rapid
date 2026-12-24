@@ -253,7 +253,7 @@ def sqlite_sync_schema_inventory(
             table_names = [
                 str(row[0])
                 for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
                 ).fetchall()
             ][:max_tables]
             tables: list[dict[str, object]] = []
