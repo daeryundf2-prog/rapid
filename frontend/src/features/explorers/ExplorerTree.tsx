@@ -64,10 +64,10 @@ export function ExplorerTree({
     if (!branch || branch.status === "loading") return;
     pendingMoreFocus.current = null;
     const first = branch.items[pending.from];
-    // Nothing new (or the page failed: its status line is not focusable): the more row or the parent.
+    // Nothing new: the more row (also after a failure, where it asks again) or the parent.
     const target =
       first?.id ??
-      (branch.status === "ready" && branch.nextAfter
+      (branch.status === "error" || branch.nextAfter
         ? `${MORE_PREFIX}${pending.parentId}`
         : pending.parentId);
     setFocusedId(target);
@@ -119,7 +119,7 @@ export function ExplorerTree({
 
   const activateMore = (row: Extract<Row, { type: "more" }>) => {
     const branch = branches.get(row.parentId);
-    if (branch?.nextAfter && branch.status !== "loading") {
+    if (branch && branch.status !== "loading" && (branch.nextAfter || branch.status === "error")) {
       const active = typeof document !== "undefined" ? document.activeElement : null;
       // Move focus afterwards only when it is on the tree (the more row) or was lost.
       if (!active || active === document.body || treeRef.current?.contains(active)) {
@@ -224,14 +224,19 @@ export function ExplorerTree({
               aria-level={row.level}
               aria-selected={false}
               aria-busy={row.busy || undefined}
-              className="case-tree-item explorer-tree-more"
+              className={`case-tree-item explorer-tree-more${row.error === undefined ? "" : " is-error"}`}
               style={indent}
+              title={row.error}
               onFocus={() => setFocusedId(row.id)}
               onClick={() => activateMore(row)}
             >
               <span className="case-tree-twisty" aria-hidden="true" />
               <span className="case-tree-label">
-                {row.busy ? "더 불러오는 중…" : `더 보기 (${row.remaining.toLocaleString("ko-KR")}개 남음)`}
+                {row.busy
+                  ? "더 불러오는 중…"
+                  : row.error !== undefined
+                    ? `다시 시도 · 불러오지 못했습니다: ${row.error}`
+                    : `더 보기 (${row.remaining.toLocaleString("ko-KR")}개 남음)`}
               </span>
             </li>
           );
