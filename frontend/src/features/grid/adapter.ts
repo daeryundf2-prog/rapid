@@ -17,7 +17,7 @@
  *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
  *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
  *   getRegisteredCommand(id) -> Command|undefined   (S1 getCommandsSnapshot().find)
- *   useToast()        -> { toasts, show(message, tone?), dismiss(id) }  (S1 toast slot, if any)
+ *   useToast()        -> { toasts, show(message, tone?) }  (S1 toast slot, if any)
  */
 
 import { create } from "zustand";
@@ -89,7 +89,6 @@ interface LocalState {
   requestViewerFocus: () => void;
   setDensity: (density: Density) => void;
   pushToast: (message: string, tone: Toast["tone"]) => void;
-  dismissToast: (id: number) => void;
 }
 
 let toastSeq = 0;
@@ -141,7 +140,6 @@ export const useGridLocalStore = create<LocalState>((set) => ({
     pushGlobalToast(message, tone);
     set((s) => ({ toasts: [...s.toasts, { id: ++toastSeq, message, tone }].slice(-TOAST_MAX) }));
   },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
 
 /** Stable setters (usable in effect deps). */
@@ -179,9 +177,8 @@ export function useViewerTarget() {
   const target = useGridLocalStore((s) => s.target);
   const publish = useGridLocalStore((s) => s.publish);
   const publishFocusedRow = useGridLocalStore((s) => s.publishFocusedRow);
-  const focusedRow = useGridLocalStore((s) => s.focusedRow);
   const requestFocus = useGridLocalStore((s) => s.requestViewerFocus);
-  return { target, publish, publishFocusedRow, focusedRow, requestFocus };
+  return { target, publish, publishFocusedRow, requestFocus };
 }
 
 export function useDensity() {
@@ -193,11 +190,9 @@ export function useDensity() {
 export function useToast() {
   const toasts = useGridLocalStore((s) => s.toasts);
   const pushToast = useGridLocalStore((s) => s.pushToast);
-  const dismiss = useGridLocalStore((s) => s.dismissToast);
   return {
     toasts,
     show: (message: string, tone: Toast["tone"] = "error") => pushToast(message, tone),
-    dismiss,
   };
 }
 
