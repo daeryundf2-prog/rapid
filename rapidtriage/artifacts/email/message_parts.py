@@ -292,6 +292,12 @@ def mime_multipart_spans(raw: bytes, start: int, end: int, boundary: str) -> lis
     return spans
 
 
+def raw_header(message: EmailMessage, name: str) -> str:
+    """The first ``name`` header as stored, unfolded; the parsed header rewrites a date (``EST`` to ``-0500``)."""
+    stored = next((str(value) for key, value in message.raw_items() if key.lower() == name.lower()), "")
+    return " ".join(stored.encode("utf-8", "replace").decode("utf-8").split())
+
+
 def email_thread_profile(message: EmailMessage) -> dict[str, object]:
     subject = header_value(message, "Subject")
     message_id = header_value(message, "Message-ID")
@@ -308,7 +314,7 @@ def email_thread_profile(message: EmailMessage) -> dict[str, object]:
         "normalized_subject": normalize_thread_subject(subject),
         "participant_count": len(participants),
         "participants": participants[:50],
-        "date_raw": header_value(message, "Date"),
+        "date_raw": raw_header(message, "Date"),
         "date_utc": email_date_to_utc(header_value(message, "Date")),
         "thread_graph_validation_status": "known-answer-required",
     }

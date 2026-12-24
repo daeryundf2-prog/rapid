@@ -22,6 +22,8 @@ from ..email_pst import (
 from ..windows.common import collect_user_homes, open_sqlite_snapshot
 from .constants import (
     _SECRET_MARKERS,
+    CALENDAR_ALL_DAY,
+    CALENDAR_DELETED_RECORD,
     CLIENT_IDS,
     CLIENT_LABELS_KO,
     CREDENTIAL_STORE_FILES,
@@ -50,6 +52,7 @@ from .constants import (
 )
 from .mail_stores import (
     address_candidates,
+    calendar_time,
     iter_mbox_messages,
     mozilla_status,
     normalize_message_id,
@@ -447,14 +450,23 @@ class EmailClientsProvider:
                 for row in _rows(connection, tables["cal_events"]):
                     key = event_key(row, "id")
                     extra = properties.get(key, {})
-                    zone = str(row.get("event_start_tz") or "")
+                    zones = {name: str(row[name] or "") if name in row else None for name in ("event_start_tz", "event_end_tz")}
+                    zone = zones["event_start_tz"] or ""
+                    floating = zones["event_start_tz"] in ("", "floating")
+                    flags = row.get("flags")
+                    all_day = isinstance(flags, int) and bool(flags & CALENDAR_ALL_DAY)
+                    start = calendar_time(row.get("event_start"), zones["event_start_tz"], all_day=all_day)
+                    end = calendar_time(row.get("event_end"), zones["event_end_tz"], all_day=all_day)
                     event = {
                         "summary": str(row.get("title") or ""),
-                        "dtstart": prtime_iso(row.get("event_start")),
-                        "dtend": prtime_iso(row.get("event_end")),
-                        "all_day": zone == "floating" and bool(row.get("event_start")) and int(row.get("event_start") or 0) % 86_400_000_000 == 0,
+                        "dtstart": start["time"],
+                        "dtstart_timezone": start.get("zone"),
+                        "dtend": end["time"],
+                        "dtend_timezone": end.get("zone"),
+                        "all_day": all_day,
                         "timezone": zone,
-                        "timezone_status": "floating-local" if zone == "floating" else ("zoned" if zone else ""),
+                        "timezone_status": "all-day" if all_day else "floating-local" if floating else ("zoned" if zone else ""),
+                        "deleted_state": "deleted-or-recovered-candidate" if row.get("offline_journal") == CALENDAR_DELETED_RECORD else "",
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),

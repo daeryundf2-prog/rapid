@@ -6,6 +6,7 @@ import datetime as dt
 import re
 from collections.abc import Mapping
 
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .constants import (
     DST_TZ_RULES,
     EXPORT_ITEM_LIMIT,
@@ -191,6 +192,8 @@ def parse_ics_events(text: str, *, limit: int = ICS_EVENT_LIMIT) -> tuple[list[d
         if name in ("DTSTART", "DTEND", "CREATED", "LAST-MODIFIED", "DTSTAMP"):
             moment, all_day, tz_label, tz_status = parse_ics_time(value, params)
             current[name.lower().replace("-", "_")] = moment
+            if tz_status in ("floating", "unconverted"):
+                current[f"{name.lower().replace('-', '_')}_timezone"] = UNDECLARED_WALL_CLOCK_TIMEZONE
             if name == "DTSTART":
                 current["all_day"] = all_day
                 current["timezone"] = tz_label
