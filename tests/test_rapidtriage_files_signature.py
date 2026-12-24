@@ -89,6 +89,7 @@ class FileSignatureMismatchTests(unittest.TestCase):
         program = b"MZ\x90\x00" + bytes(range(1, 250)) * 20
         files = {
             "1-sync.png": prefetch + png_end, "2-renamed.png": prefetch, "3-program.png": program + png_end,
+            "6-zero.png": bytes(5000) + png_end,
             "4-note.pdf": b"SQLite format 3\x00" + bytes(4000) + b"\n%%EOF\r\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +103,7 @@ class FileSignatureMismatchTests(unittest.TestCase):
         self.assertEqual(
             classes,
             {"1-sync.png": "storage-reused", "2-renamed.png": "cross-category", "3-program.png": "cross-category",
-             "4-note.pdf": "storage-reused", "5-live.png": "cross-category"},
+             "4-note.pdf": "storage-reused", "6-zero.png": "unidentified-content", "5-live.png": "cross-category"},
         )
         flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "signature-mismatch-class:storage-reused" in row["risk_flags"]}
         self.assertEqual(flagged, {"1-sync.png", "4-note.pdf"})

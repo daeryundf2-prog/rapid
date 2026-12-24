@@ -19,17 +19,18 @@ _END_MARKS = {
     ".jpeg": b"\xff\xd9",
     ".pdf": b"%%EOF",
 }
+_NOT_TOLD_BY_THE_END = frozenset({"windows-pe", "zero-filled", "mostly-zero", "high-entropy-binary", "binary-unknown"})
 
 
 def header_of_another_file(path: Path, detected_kind: str) -> bool:
     """Whether the header of a recovered deleted file, of ``detected_kind`` and not of its extension, was written there later by another file.
 
     WHY: when the MFT record of that later file is gone too, only the content tells: it still ends as its extension says.
-    A program keeps its finding, since one can be put in front of a picture on purpose."""
+    A program keeps its finding, since one can be put in front of a picture on purpose, and bytes of no known kind name no other file."""
     if storage_reuse(path) == "start":
         return True
     mark = _END_MARKS.get(path.suffix.lower())
-    if mark is None or path.parent.name != DELETED_SWEEP_DIR or detected_kind == "windows-pe":
+    if mark is None or path.parent.name != DELETED_SWEEP_DIR or detected_kind in _NOT_TOLD_BY_THE_END:
         return False
     try:
         with collection_index.open_content(path) as handle:
