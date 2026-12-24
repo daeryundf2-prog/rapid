@@ -18,6 +18,8 @@ export interface ChatMessage {
   service: string;
   sender: string;
   recipient: string;
+  /** The other party when the record names only that (Android SMS `address`). */
+  counterpart: string;
   timestamp: string | null;
   text: string;
   attachments: string[];
@@ -72,6 +74,17 @@ export function isUnresolvedId(value: string): boolean {
   return /^-?\d{5,}$/.test(value.trim());
 }
 
+/**
+ * One person under the ways a number is written ("+82 10-…", "010-…"): the server's `phone_key`
+ * (core/triage_rules/mobile.py). Anything that is not only a number stays as written.
+ */
+function personKey(value: string): string {
+  if (!/^[+\d\s().-]+$/.test(value)) return value;
+  let digits = value.replace(/\D/g, "");
+  if (digits.startsWith("82") && digits.length > 9) digits = `0${digits.slice(2)}`;
+  return digits.length >= 7 ? digits.slice(-10) : value;
+}
+
 /** Message rows of messenger kinds (mobile-message, kakaotalk-*-message…), not summaries or inventories. */
 export function isMessageRow(row: GridRow): boolean {
   const type = (row.artifactType ?? "").toLowerCase();
@@ -110,17 +123,17 @@ function attachmentsOf(sources: Rec[]): string[] {
   return out;
 }
 
-function isOutgoing(sources: Rec[]): boolean {
+function directionOf(sources: Rec[]): "outgoing" | "incoming" | null {
   for (const source of sources) {
     const direction = text(source.direction).toLowerCase();
-    if (["outgoing", "sent", "out", "send", "발신"].includes(direction)) return true;
-    if (["incoming", "received", "in", "receive", "수신"].includes(direction)) return false;
+    if (["outgoing", "sent", "out", "send", "발신"].includes(direction)) return "outgoing";
+    if (["incoming", "received", "in", "receive", "수신"].includes(direction)) return "incoming";
     for (const key of ["is_from_me", "from_me", "outgoing"]) {
       const flag = source[key];
-      if (flag === true || flag === 1 || flag === "1" || flag === "true") return true;
+      if (flag === true || flag === 1 || flag === "1" || flag === "true") return "outgoing";
     }
   }
-  return false;
+  return null;
 }
 
 export function chatMessageFromRow(row: GridRow): ChatMessage {
@@ -138,26 +151,37 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
     "room_id",
   ]);
   const title = firstText(sources, ["conversation_title", "conversation_name", "chat_name", "room_name"]);
-  const fallback = participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화";
-  const conversationId = explicitId || title || fallback;
+  const counterpart = text(details.counterpart);
+  const direction = directionOf(sources);
+  const people = participants.length ? participants : [counterpart].filter(Boolean);
+  const fallback = people.join(", ") || baseName(row.sourcePath) || "대화";
+  const conversationId =
+    explicitId || title || [...new Set(people.map(personKey))].sort().join(", ") || fallback;
   const label = title || explicitId || fallback;
   const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")
     ? text(details.source_path) || row.sourcePath || ""
     : "";
+  // WHY: evidence: two exports are two devices (mobile.py `export_of`); the same person or thread number on both is not one conversation.
+  const acquisition = text(details.mobile_acquisition_root) || text(details.cloud_export_root);
+  const device = acquisition || (explicitId || title || !people.length ? "" : (row.sourcePath ?? ""));
   return {
     row,
     conversationId,
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
-    store: [text(details.user), database].filter(Boolean).join("\n"),
+    store: [text(details.user), database, device].filter(Boolean).join("\n"),
     service: serviceOf(details, row),
-    sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
-    recipient: firstText(sources, ["recipient", "to", "receiver"]),
+    sender:
+      firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]) ||
+      (direction === "incoming" ? counterpart : ""),
+    recipient:
+      firstText(sources, ["recipient", "to", "receiver"]) || (direction === "outgoing" ? counterpart : ""),
+    counterpart,
     timestamp: text(details.timestamp) || text(raw.timestamp) || text(raw.date) || row.timestamp || null,
     text:
       firstText(sources, ["message_text", "message_text_preview", "message", "text", "body", "content"]) ||
       row.title,
     attachments: attachmentsOf(sources),
-    outgoing: isOutgoing(sources),
+    outgoing: direction === "outgoing",
   };
 }
 
@@ -211,17 +235,25 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     conversation.messages.push(message);
   });
   const conversations = [...map.values()];
+  // One person written two ways on two devices also needs the store beside the name.
+  const nameOf = (conversation: Conversation) =>
+    conversation.messages[0]?.conversationId ?? conversation.label;
   const labelCounts = new Map<string, number>();
-  for (const { label } of conversations) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  for (const conversation of conversations)
+    for (const name of new Set([conversation.label, nameOf(conversation)]))
+      labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
   for (const conversation of conversations) {
     const store = conversation.messages[0]?.store;
-    if (store && (labelCounts.get(conversation.label) ?? 0) > 1) {
+    const shared = [conversation.label, nameOf(conversation)].some(
+      (name) => (labelCounts.get(name) ?? 0) > 1,
+    );
+    if (store && shared) {
       conversation.label = `${conversation.label} — ${accountOf(store)}`;
     }
     conversation.messages = inTimeOrder(conversation.messages);
     // Participants in order of first appearance in the conversation.
     for (const message of conversation.messages) {
-      for (const name of [message.sender, message.recipient]) {
+      for (const name of [message.sender, message.recipient, message.counterpart]) {
         if (name && !conversation.participants.includes(name)) conversation.participants.push(name);
       }
     }

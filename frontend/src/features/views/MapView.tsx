@@ -23,7 +23,7 @@ import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
 import { clusterRows, formatCoordinates, type GeoCluster, geoRows } from "./geo";
 import { useAutoLoad, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PartialLoadError } from "./ViewState";
 import "./mapView.css";
 
 /** Rows scanned automatically for coordinates (then "더 불러오기"). */
@@ -123,6 +123,7 @@ export function MapView() {
             : ""}
           {scanning ? " · 불러오는 중…" : ""}
         </span>
+        {cq.error ? <PartialLoadError message={errorText(cq.error)} onRetry={cq.refetch} /> : null}
         {capped ? (
           <button type="button" className="view-link" onClick={() => cq.loadMore()}>
             더 불러오기

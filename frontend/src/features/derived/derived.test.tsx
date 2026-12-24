@@ -520,7 +520,7 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       selected: null,
       loadMore: null,
       focusRows: null,
-      rebuilding: null,
+      rebuilding: {},
       active: null,
     });
     setCatalog(FALLBACK_CATALOG, "server");
@@ -819,7 +819,7 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/analyses"))).toBe(true),
     );
     expect(calls.find((call) => call.method === "POST")?.body).toEqual({ kind: "derived", options: {} });
-    await waitFor(() => expect(useDerivedStore.getState().rebuilding).toBe("a-1"));
+    await waitFor(() => expect(useDerivedStore.getState().rebuilding).toEqual({ [RUN]: "a-1" }));
     expect(getCommand("derived.rebuild")?.disabledReason?.({} as never)).toBe("통합 보기를 만드는 중입니다");
   });
 

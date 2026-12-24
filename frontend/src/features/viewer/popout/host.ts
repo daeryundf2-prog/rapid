@@ -12,12 +12,14 @@ import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
 import { viewerTargetKey } from "../../../app/viewerBridge";
-import { runCommand } from "../../../commands/registry";
+import { getCommandContext, runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
+import { recordRemoteMark, type UndoEntry } from "../../review/undoLog";
+import { onViewerMark } from "../viewerMarked";
 import {
   type ChannelLike,
   cloneable,
@@ -58,7 +60,10 @@ let popup: Window | null = null;
 let channel: ChannelLike | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let offStore: (() => void) | null = null;
-let queryClient: QueryClient | null = null;
+/** Refetch the review data of a run's lists (set while the main app is mounted). */
+let refreshRun: ((runId: string) => void) | null = null;
+/** Marks the window is saving, by its sequence number. */
+const remoteMarks = new Map<number, (entry: UndoEntry | null) => void>();
 let lastSentKey = "";
 /** This page load's host id (see protocol HOST_PARAM). */
 const HOST_ID = newHostId();
@@ -119,7 +124,14 @@ function sendToken(): void {
   popup.postMessage({ type: TOKEN_MESSAGE, token }, window.location.origin);
 }
 
+/** The window went away: a mark whose answer it did not pass on is not known to be saved. */
+function dropRemoteMarks(): void {
+  for (const settle of remoteMarks.values()) settle(null);
+  remoteMarks.clear();
+}
+
 function stopWatching(): void {
+  dropRemoteMarks();
   if (closedTimer) clearTimeout(closedTimer);
   closedTimer = null;
   if (pollTimer) clearInterval(pollTimer);
@@ -168,10 +180,18 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      void runCommand(message.id);
+      // The window shows one row and names no selection: rows checked in this list are not its scope.
+      void runCommand(message.id, { ctx: { ...getCommandContext(), selectedRowKeys: [] } });
       return;
     case "invalidate":
-      void queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(message.runId) });
+      refreshRun?.(message.runId);
+      return;
+    case "marking":
+      recordRemoteMark(message.runId, new Promise((resolve) => remoteMarks.set(message.seq, resolve)));
+      return;
+    case "marked":
+      remoteMarks.get(message.seq)?.(message.entry);
+      remoteMarks.delete(message.seq);
       return;
     case "navigate": {
       // Only a route of the case this window shows (a link can never switch cases behind the analyst).
@@ -187,6 +207,7 @@ function onMessage(data: unknown): void {
       return;
     case "closed":
       // The window unloads: closed, or reloading (then it says hello again within the grace).
+      dropRemoteMarks();
       if (closedTimer) clearTimeout(closedTimer);
       closedTimer = setTimeout(() => {
         closedTimer = null;
@@ -276,7 +297,8 @@ export function focusPopout(): boolean {
  * popout when this window unloads (reload / tab close).
  */
 export function installPopoutHost(client: QueryClient): () => void {
-  queryClient = client;
+  refreshRun = (runId) =>
+    void client.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
   const onUnload = () => {
     if (usePopoutHost.getState().status !== "open") return;
     try {
@@ -288,10 +310,12 @@ export function installPopoutHost(client: QueryClient): () => void {
   };
   window.addEventListener("beforeunload", onUnload);
   window.addEventListener("pagehide", onUnload);
+  const offMarked = onViewerMark((runId) => refreshRun?.(runId));
   return () => {
+    offMarked();
     window.removeEventListener("beforeunload", onUnload);
     window.removeEventListener("pagehide", onUnload);
-    queryClient = null;
+    refreshRun = null;
   };
 }
 

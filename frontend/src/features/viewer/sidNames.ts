@@ -37,8 +37,11 @@ const WELL_KNOWN_RID: Record<string, string> = {
 
 export interface SidName {
   name: string;
-  /** "well-known" · "sam" (this run's SAM rows) · "rid" (built-in RID, machine SID unverified). */
-  source: "well-known" | "sam" | "rid";
+  /**
+   * "well-known" · "sam" (this run's SAM rows) · "sam-rid" (a SAM row that names only the RID) ·
+   * "rid" (built-in RID); the last two leave the machine SID unverified.
+   */
+  source: "well-known" | "sam" | "sam-rid" | "rid";
 }
 
 export const SAM_ACCOUNT_TYPES = ["windows-sam-account", "windows-sam-account-candidate"];
@@ -52,6 +55,7 @@ function str(value: unknown): string {
 
 async function loadSam(runId: string): Promise<SamMap> {
   const out: SamMap = { bySid: new Map(), byRid: new Map() };
+  const ridNames = new Map<string, Set<string>>();
   const page = await fetchArtifactsPage(
     runId,
     "windows-os-account",
@@ -71,10 +75,15 @@ async function loadSam(runId: string): Promise<SamMap> {
     const name = str(details.user_name) || str(details.user_name_candidate) || str(details.account_name);
     if (!name) continue;
     const sid = str(details.sid) || str(details.user_sid);
-    if (sid) out.bySid.set(sid.toUpperCase(), name);
+    if (sid) {
+      out.bySid.set(sid.toUpperCase(), name);
+      // WHY: evidence: every machine and domain numbers its accounts from 1000, so an account whose SID is known names no other SID with the same RID.
+      continue;
+    }
     const rid = str(details.rid) || str(details.rid_decimal);
-    if (rid) out.byRid.set(rid, name);
+    if (rid) ridNames.set(rid, (ridNames.get(rid) ?? new Set()).add(name));
   }
+  for (const [rid, [name, ...others]] of ridNames) if (name && !others.length) out.byRid.set(rid, name);
   return out;
 }
 
@@ -109,7 +118,7 @@ export function resolveSid(sid: string, sam: SamMap | null): SidName | null {
   const fromSam = sam?.bySid.get(upper);
   if (fromSam) return { name: fromSam, source: "sam" };
   const rid = /^S-1-5-21-\d+-\d+-\d+-(\d+)$/i.exec(upper)?.[1];
-  if (rid && sam?.byRid.get(rid)) return { name: sam.byRid.get(rid) as string, source: "sam" };
+  if (rid && sam?.byRid.get(rid)) return { name: sam.byRid.get(rid) as string, source: "sam-rid" };
   if (rid && WELL_KNOWN_RID[rid]) return { name: WELL_KNOWN_RID[rid] as string, source: "rid" };
   return null;
 }

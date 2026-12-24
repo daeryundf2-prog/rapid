@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchHexRange } from "../../../api/viewer";
 import { bytesFromHexRows, CHUNK_BYTES, ROWS_PER_CHUNK, type SignatureHit, scanSignatures } from "../hex";
 import { errorText } from "../useAsync";
@@ -18,6 +18,7 @@ export function useHexChunks(
 ) {
   const chunks = useRef(new Map<number, Chunk>());
   const [, bump] = useReducer((value: number) => value + 1, 0);
+  const [attempt, setAttempt] = useState(0);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -31,6 +32,7 @@ export function useHexChunks(
     chunks.current.set(0, { status: "ok", bytes: staticBytes, hits: scanSignatures(staticBytes, 0) });
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks for the dropped chunks again
   useEffect(() => {
     if (staticBytes || size === 0) return;
     const firstChunk = Math.floor(renderStart / ROWS_PER_CHUNK);
@@ -55,7 +57,7 @@ export function useHexChunks(
         },
       );
     }
-  }, [renderStart, renderEnd, runId, path, size, staticBytes]);
+  }, [renderStart, renderEnd, runId, path, size, staticBytes, attempt]);
 
   const byteAt = (offset: number): number | null | "error" => {
     const chunk = chunks.current.get(Math.floor(offset / CHUNK_BYTES));
@@ -67,6 +69,7 @@ export function useHexChunks(
 
   // Chunk map is a mutable ref; recompute on every render (cheap: ≤ 2–3 chunks).
   const visibleHits: SignatureHit[] = [];
+  let error: string | null = null;
   for (
     let index = Math.floor(renderStart / ROWS_PER_CHUNK);
     index <= Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
@@ -74,6 +77,11 @@ export function useHexChunks(
   ) {
     const chunk = chunks.current.get(index);
     if (chunk?.status === "ok") visibleHits.push(...chunk.hits);
+    else if (chunk?.status === "error") error = chunk.error;
   }
-  return { byteAt, hits: visibleHits };
+  const retry = () => {
+    for (const [index, chunk] of chunks.current) if (chunk.status === "error") chunks.current.delete(index);
+    setAttempt((value) => value + 1);
+  };
+  return { byteAt, hits: visibleHits, error, retry };
 }

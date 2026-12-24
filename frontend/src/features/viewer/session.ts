@@ -11,6 +11,8 @@ import type { WholeFileFind } from "./wholeFileFind";
  */
 export interface ViewerSession {
   history: TargetHistory;
+  /** The case `history` belongs to: another case starts its own. */
+  runId: string | null;
   /** Grid rows of history entries (record fields for the 메타 tab when navigating back). */
   rows: Map<string, GridRow | null>;
   /** The tab the user picked, for the target it was picked on. */
@@ -21,7 +23,14 @@ export interface ViewerSession {
 }
 
 function fresh(): ViewerSession {
-  return { history: new TargetHistory(), rows: new Map(), userMode: null, restoredMode: false, find: null };
+  return {
+    history: new TargetHistory(),
+    runId: null,
+    rows: new Map(),
+    userMode: null,
+    restoredMode: false,
+    find: null,
+  };
 }
 
 let session = fresh();

@@ -7,7 +7,9 @@ import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { renderWithQuery } from "../../case/testUtils";
+import { undoReason, useVerdictUndo } from "../../review/undoLog";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
+import { applyMark } from "../citation";
 import { installFetch, preview } from "../testSupport";
 import {
   openViewerPopout,
@@ -193,6 +195,55 @@ describe("main window host (U-F2)", () => {
     expect(useAppStore.getState().route.mode).toBe("hex");
   });
 
+  it("a verdict from the window is for the row it shows, never for rows checked in the main list", async () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    const contexts: string[][] = [];
+    for (const id of ["review.mark.relevant", "review.clear"])
+      registerCommand({
+        id,
+        label: id,
+        group: "review",
+        run: (ctx) => void contexts.push([...ctx.selectedRowKeys]),
+      });
+    useAppStore.getState().setViewerTarget(target, { row });
+    useAppStore.getState().setSelectedRows(["files:/files/5", "files:/files/6"]);
+    openViewerPopout();
+    const other = bus.peer();
+    other.postMessage({ type: "command", id: "review.mark.relevant" });
+    other.postMessage({ type: "command", id: "review.clear" });
+    await waitFor(() => expect(contexts).toHaveLength(2));
+    expect(contexts).toEqual([[], []]);
+  });
+
+  it("Z in this window takes back a mark made in the viewer window, not the verdict before it", async () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    useVerdictUndo.getState().clear();
+    openViewerPopout();
+    const other = bus.peer();
+    const entry = {
+      runId: "r1",
+      action: "include-in-report",
+      label: "보고서 포함",
+      before: [row],
+      focusKey: null,
+    };
+    other.postMessage({ type: "marking", seq: 1, runId: "r1" });
+    expect(undoReason("r1")).toBeUndefined();
+    other.postMessage({ type: "marked", seq: 1, entry });
+    await waitFor(() => expect(useVerdictUndo.getState().entries).toEqual([entry]));
+    // A window closed in the middle of a save does not hold this window's marks up.
+    other.postMessage({ type: "marking", seq: 2, runId: "r1" });
+    other.postMessage({ type: "return" });
+    await waitFor(() => expect(useVerdictUndo.getState().saving.r1).toBe(0));
+    useVerdictUndo.getState().clear();
+  });
+
   it("takes a new byte range on the same row from the window and keeps the row's fields", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);
@@ -341,6 +392,58 @@ describe("viewer window (PopoutApp)", () => {
     expect(screen.getByTestId("popout-status").textContent).toContain("메인 창의 선택을 따라갑니다");
     expect(window.location.href).not.toContain("t-123");
     expect(getViewerTarget()?.ref.locator).toBe("/files/1");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("pressing a given verdict again in the window clears it in the main window", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+    });
+    setAuthToken("t");
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    const fromPopout: unknown[] = [];
+    main.onmessage = (event) => fromPopout.push(event.data);
+    renderWithQuery(<PopoutApp />);
+    const judged = { ...row, reviewStatus: "relevant" };
+    act(() => main.postMessage({ type: "state", target, row: judged, tz: "utc", theme: null, runId: "r1" }));
+    const button = () => document.querySelector<HTMLElement>('[data-status-button="relevant"]');
+    await waitFor(() => expect(button()?.getAttribute("aria-pressed")).toBe("true"));
+    await act(async () => button()?.click());
+    expect(fromPopout).toContainEqual({ type: "command", id: "review.clear", host: "h1" });
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("hands its marks to the main window's Z", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+      ensure: () => ({ database: "/d.db", case_id: "c" }),
+      "review-batch": () => ({ updated_count: 1, targets: [], marks: [] }),
+    });
+    setAuthToken("t");
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    const fromPopout: Array<Record<string, unknown>> = [];
+    main.onmessage = (event) => fromPopout.push(event.data as Record<string, unknown>);
+    renderWithQuery(<PopoutApp />);
+    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1" }));
+    const ref = { collection: "files" as const, locator: "/candidates/1" };
+    await act(async () => {
+      await applyMark({ ...target, ref }, "include-in-report", { ...row, ref });
+    });
+    const sent = fromPopout.filter((message) => String(message.type).startsWith("mark"));
+    expect(sent).toMatchObject([
+      { type: "marking", seq: 1, runId: "r1" },
+      { type: "marked", seq: 1, entry: { action: "include-in-report", before: [{ rowKey: row.rowKey }] } },
+    ]);
     window.history.replaceState(null, "", "/");
   });
 

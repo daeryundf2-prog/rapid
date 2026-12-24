@@ -176,7 +176,13 @@ export function MetaView({
       <section aria-label="리뷰 상태">
         <h3 className="viewer-subtitle">리뷰</h3>
         <dl className="viewer-dl">
-          <Fact term="상태">{row?.reviewStatus ? REVIEW_LABELS[row.reviewStatus] : "미검토"}</Fact>
+          <Fact term="상태">
+            {!row
+              ? "알 수 없음 — 목록의 행으로 연 항목이 아닙니다"
+              : row.reviewStatus
+                ? REVIEW_LABELS[row.reviewStatus]
+                : "미검토"}
+          </Fact>
           {row?.tags.length ? <Fact term="태그">{row.tags.join(", ")}</Fact> : null}
           {note ? (
             <>

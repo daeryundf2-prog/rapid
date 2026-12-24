@@ -29,7 +29,7 @@ import {
   storeNotice,
   unmarkActionOf,
 } from "../grid/reviewActions";
-import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
+import { getNoteDraft, getSessionNote, noteKey, setNoteDraft, setSessionNote } from "../grid/sessionNotes";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
@@ -81,14 +81,22 @@ export function ViewerToolbar({
   const reopening = useRef(false);
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
-  const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
+  const [noteForm, setNoteForm] = useState<{
+    pin: ExpectedVersions;
+    initial: string;
+    /** The stored note: text equal to it is no draft. */
+    stored: string;
+  } | null>(null);
+  const openForm = useRef(noteForm);
+  openForm.current = noteForm;
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
 
   const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
 
-  // A different row closes the form and returns the menu to its first level.
+  // A different row closes the form (its unsaved text waits in 메모… of its own row) and returns the
+  // menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
   useEffect(() => {
     setNoteForm(null);
@@ -123,8 +131,14 @@ export function ViewerToolbar({
   const openNote = () => {
     const current = noteRow();
     if (!target || !current) return;
-    const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
-    setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
+    const stored =
+      getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
+    const draft = getNoteDraft(key);
+    setNoteForm({
+      pin: draft?.pin ?? pinExpected(target.runId, [current]),
+      initial: draft?.text ?? stored,
+      stored,
+    });
   };
 
   const saveNote = async (text: string) => {
@@ -132,8 +146,12 @@ export function ViewerToolbar({
     if (!target || !current || !noteForm) return;
     const saved = (notice: string) => {
       setSessionNote(key, text.trim());
-      setNoteForm(null);
+      const typedSince = getNoteDraft(key);
+      if (typedSince?.text === text) setNoteDraft(key, null);
       announce(`메모를 저장했습니다.${notice}`);
+      // The answer can come after the viewer moved on: another row's form stays as it is.
+      if (openForm.current !== noteForm) return;
+      setNoteForm(null);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     };
     try {
@@ -352,7 +370,11 @@ export function ViewerToolbar({
         <NoteForm
           initial={noteForm.initial}
           onSave={(text) => void saveNote(text)}
-          onCancel={() => setNoteForm(null)}
+          onEdit={(text) => setNoteDraft(key, text === noteForm.stored ? null : { text, pin: noteForm.pin })}
+          onCancel={() => {
+            setNoteDraft(key, null);
+            setNoteForm(null);
+          }}
         />
       ) : null}
     </>

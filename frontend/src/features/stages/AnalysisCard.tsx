@@ -24,11 +24,14 @@ export function AnalysisCard({
   runId,
   node,
   jobs,
+  jobsUnread,
   selected,
 }: {
   runId: string;
   node: AnalysisNodeDef;
   jobs: AnalysisState[];
+  /** Why `jobs` is empty although the analysis may have run (list loading, or unread). */
+  jobsUnread?: string;
   selected: boolean;
 }) {
   const { timezone } = useTimezone();
@@ -66,7 +69,7 @@ export function AnalysisCard({
       <p className="analysis-desc">{node.description}</p>
       <p className="analysis-last" data-testid="analysis-last">
         {last ? <Icon name={nodeStateIcon(isAllFailed(last) ? "failed" : last.status)} /> : null}
-        {lastStateText(last, timezone)}
+        {jobsUnread ?? lastStateText(last, timezone)}
       </p>
       {active ? (
         <p className="analysis-desc">

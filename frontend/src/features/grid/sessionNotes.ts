@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { ExpectedVersions } from "./reviewActions";
 
 /** Notes saved in this session (the grid row snapshot does not refetch), keyed run|collection|kind|locator. */
 const notes = new Map<string, string>();
@@ -29,4 +30,21 @@ export function useSessionNote(key: string): string | undefined {
     () => version,
   );
   return notes.get(key);
+}
+
+/** A note being written when its row left the viewer, with the mark version its form had pinned. */
+interface NoteDraft {
+  text: string;
+  pin: ExpectedVersions;
+}
+
+const drafts = new Map<string, NoteDraft>();
+
+export function getNoteDraft(key: string): NoteDraft | undefined {
+  return drafts.get(key);
+}
+
+export function setNoteDraft(key: string, draft: NoteDraft | null): void {
+  if (draft) drafts.set(key, draft);
+  else drafts.delete(key);
 }
