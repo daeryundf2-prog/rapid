@@ -1027,6 +1027,8 @@
   parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
 - The hash cache section of a run's file list names only files of that run's evidence. On a server it also named files
   of cases processed before.
+- A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
+  not served until the export is finished.
 - A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
   Cancelling a finished run changes nothing.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
