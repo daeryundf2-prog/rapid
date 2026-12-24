@@ -102,7 +102,16 @@ class RegistryExportTests(unittest.TestCase):
 class KakaoTalkCaseFolderTests(unittest.TestCase):
     """A case folder named after KakaoTalk, as the evidence root or above it, says nothing about the files in it."""
 
-    ROOTS = ("kakaotalk_2024", "kakaotalk_2024/image", "KakaoTalk-case", "kakao_cases/image", "cases/Kakao/image", "Evidence/KakaoTalk/PC1")
+    ROOTS = (
+        "kakaotalk_2024",
+        "kakaotalk_2024/image",
+        "KakaoTalk-case",
+        "kakao_cases/image",
+        "cases/Kakao/image",
+        "Evidence/KakaoTalk/PC1",
+        "cases/Kakao",
+        "cases/KakaoTalk",
+    )
     STORE = "Users/alice/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac"
 
     def test_windows_app_databases(self) -> None:
