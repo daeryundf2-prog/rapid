@@ -18,6 +18,7 @@ from ....core.case_db.base import CaseDatabaseError
 from ....core.case_db.intake import same_local_path
 from ....core.jobs import (
     ACTIVE_JOB_STATUSES,
+    RunControlConflict,
     RunJobStore,
     RunOutputDirBusy,
     default_output_parent,
@@ -130,9 +131,19 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
             snapshot=snapshot, actor=_actor(request.actor, str(case["examiner"])),
             audit_params={"snapshot_file": file_path, "snapshot_file_error": file_error},
         )
-    except CaseDatabaseError as exc:
-        raise _case_error(exc) from exc
+    except (CaseDatabaseError, sqlite3.Error) as exc:
+        raise _stop_unlinked_run(store, job.run_id, exc) from exc
     return job.run_id, {"snapshot": saved, "snapshot_file": file_path, "snapshot_file_error": file_error}
+
+
+def _stop_unlinked_run(store: RunJobStore, run_id: str, cause: Exception) -> HTTPException:
+    """Cancel a queued run the case could not record, so that it does not go on outside the case; what to answer."""
+    try:
+        store.cancel(run_id, by=server_actor())
+        outcome = "그 처리 작업을 취소했습니다. 원인을 해결한 뒤 다시 시작하세요"
+    except (KeyError, OSError, RunControlConflict) as exc:
+        outcome = f"취소도 하지 못했습니다({exc}). 끝난 뒤 케이스의 '처리 작업 연결'로 연결하세요"
+    return HTTPException(status_code=409, detail=f"처리 작업 {run_id}을(를) 사건에 기록하지 못했습니다({cause}). {outcome}")
 
 
 def link_finished_run(
