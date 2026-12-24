@@ -21,6 +21,7 @@ from .constants import (
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
 from .edb_candidates import build_edb_candidate_records
+from .edb_rows import collect_edb_rows
 from .exports import build_search_index_entry
 from .inventory import build_edb_inventory_record, build_windows_db_inventory_record
 
@@ -31,17 +32,19 @@ class WindowsSearchIndexProvider:
     description = "Windows Search index EDB inventory and CSV/JSON export imports"
     target_platform = "windows"
 
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = []
         records: list[ArtifactRecord] = []
         seen: set[Path] = set()
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
-            inventory = build_edb_inventory_record(edb_path)
-            records.append(inventory)
-            records.extend(build_edb_candidate_records(edb_path, inventory.details))
+            records.extend(self._edb_records(edb_path))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
@@ -59,9 +62,7 @@ class WindowsSearchIndexProvider:
                 continue
             lowered = str(path.relative_to(root)).lower()
             if path.name.lower() == "windows.edb":
-                inventory = build_edb_inventory_record(path)
-                records.append(inventory)
-                records.extend(build_edb_candidate_records(path, inventory.details))
+                records.extend(self._edb_records(path))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
@@ -90,6 +91,18 @@ class WindowsSearchIndexProvider:
         summary = build_search_index_summary(root, records)
         if summary is not None:
             yield summary
+
+    def _edb_records(self, path: Path) -> list[ArtifactRecord]:
+        """The inventory of one ``Windows.edb`` with its decoded rows, or with string candidates when it has none."""
+        inventory = build_edb_inventory_record(path)
+        rows, gap = collect_edb_rows(path, inventory.details["source_hashes"])
+        if rows:
+            inventory.details["decoded_row_count"] = len(rows)
+        if gap:
+            self.collection_notes.append(
+                f"{path.name}: 색인 행 {len(rows):,}개를 읽음 — {gap}. 색인에만 남은 파일 경로·방문 주소·메일이 결과에서 빠졌을 수 있습니다"
+            )
+        return [inventory, *(rows or build_edb_candidate_records(path, inventory.details))]
 
 
 def iter_search_index_candidates(root: Path) -> Iterable[Path]:

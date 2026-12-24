@@ -277,6 +277,7 @@ CONTAINER_COLUMNS = [
     (129, "Filename", 10, 0, 1200),
     (130, "ResponseHeaders", 9, 0, 0),
 ]
+EseFixtureTable = tuple[str, list[tuple[int, str, int, int, int]], list[dict[str, object]]]
 CONTAINERS_COLUMNS = [
     (1, "ContainerId", 15, 8, 0),
     (128, "Name", 10, 0, 1200),
@@ -347,12 +348,17 @@ def _table_row(columns: list[tuple[int, str, int, int, int]], values: dict[str, 
 
 def webcache_database(containers: list[dict[str, object]], rows_by_container: dict[int, list[dict[str, object]]]) -> bytes:
     """ESE image: catalog (logical page 4), ``Containers`` (page 5), one ``Container_N`` table per page after it."""
-    catalog_nodes = []
-    table_pages = []
-    tables: list[tuple[str, list[tuple[int, str, int, int, int]], list[dict[str, object]]]] = [("Containers", CONTAINERS_COLUMNS, containers)]
+    tables: list[EseFixtureTable] = [("Containers", CONTAINERS_COLUMNS, containers)]
     for container in containers:
         container_id = int(container["ContainerId"])  # type: ignore[call-overload]
         tables.append((f"Container_{container_id}", CONTAINER_COLUMNS, rows_by_container.get(container_id, [])))
+    return ese_database(tables)
+
+
+def ese_database(tables: list[EseFixtureTable]) -> bytes:
+    """ESE image: catalog (logical page 4), then one page per table (name, columns, rows)."""
+    catalog_nodes = []
+    table_pages = []
     for table_index, (name, columns, rows) in enumerate(tables):
         root_page = 5 + table_index
         objid = 2 + table_index
