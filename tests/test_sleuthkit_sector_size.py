@@ -79,7 +79,7 @@ class SectorSizeTests(unittest.TestCase):
                 extract_raw_image_to_directory(
                     self.root / "disk.dd", self.root / f"raw{size}", runner=self.run_tool, tool_resolver=lambda name: name
                 )
-                self.assertEqual(self.offsets(), {("tsk_recover", *arguments)})
+                self.assertEqual(self.offsets(), {("tsk_recover", *arguments), ("fls", *arguments), ("icat", *arguments)})
             with self.subTest("e01", size=size):
                 self.commands.clear()
                 (self.root / "disk.E01").write_bytes(b"EVF")

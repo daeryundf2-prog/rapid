@@ -870,6 +870,22 @@
 - One refused address ended a whole `cloud-collect` run and left the responses received so far without a hash
   record. Only that request fails now, and the manifest is checked before the first request is sent.
 - `cloud-collect` into a folder with responses of an earlier collection mixed both. Such a folder is refused.
+- Raw, split and virtual disks extracted with Sleuth Kit had no `Zone.Identifier` rows (where a file was downloaded
+  from), no zero-byte files and none of the files with very long paths, without a word about it. They are recovered as
+  for E01 images now, and `--resume` adds them to an earlier extraction. What cannot be read is named in the run report.
+- A file Sleuth Kit could not copy in full was listed as a complete file, often with 0 bytes. Its row now says that the
+  content was not read and gives the size in the file system, and the run report counts and names such files.
+- A second image extracted into the same output folder (E01, raw, virtual disk) was mixed with the files of the first.
+  It is refused now, as is another partition of the same image; choose an empty output folder. Resuming the same image
+  works as before. When the image itself has changed, the earlier result is moved to `<folder>-previous-1` first.
+- Large raw and virtual disks stopped after one hour. The time limit grows with the size, as for E01 images.
+- A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
+  the same at a damaged table name.
+- A virtual disk could name any file of the analysis PC, or a network address, as its parent and have it read as evidence.
+  Such a disk is refused with the reason.
+- `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
+  success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
+  failed copy ends with an error code, and folder import in the window works again.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .e01 import collect_tool_preflight, command_record, describe_source_integrity
+from .e01 import (
+    collect_tool_preflight,
+    command_record,
+    default_runner,
+    describe_source_integrity,
+)
 from .e01.contract import CommandRunner, ToolResolver
 from .failures import missing_tools_error
-from .process_bounds import run_bounded_command
 
 ARCHIVE_IMAGE_SUFFIXES = (".iso", ".dmg", ".wim", ".swm")
 ARCHIVE_IMAGE_TOOLS = ("7zz", "7z", "bsdtar")
@@ -88,10 +90,6 @@ def missing_archive_image_tools(
     if suffix.lower() == ".iso":
         return ["7zz or 7z or bsdtar"]
     return ["7zz or 7z"]
-
-
-def default_runner(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return run_bounded_command(command)
 
 
 def extract_archive_image_to_directory(

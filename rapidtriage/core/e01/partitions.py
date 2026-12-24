@@ -253,6 +253,12 @@ def parse_mmls_partitions(text: str) -> list[dict[str, object]]:
     return partitions
 
 
+def selected_partition_bytes(partition_table: Sequence[Mapping[str, object]], start_sector: int | None) -> int:
+    """Size of the partition at ``start_sector``; 0 when the table has no such row or states no size."""
+    row = next((row for row in partition_table if row.get("start_sector") == start_sector), {})
+    return int(str(row.get("size_bytes") or 0)) or int(str(row.get("sector_count") or 0)) * int(str(row.get("sector_size_bytes") or 512))
+
+
 def mark_selected_partition(
     partitions: Sequence[dict[str, object]],
     start_sector: int | None,

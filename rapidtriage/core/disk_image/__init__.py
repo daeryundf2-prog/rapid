@@ -9,6 +9,7 @@ from .contract import (
 )
 from .extraction import (
     DiskImageExtractionResult,
+    claim_raw_extraction_folder,
     default_runner,
     extract_raw_image_to_directory,
 )
@@ -32,6 +33,7 @@ __all__ = [
     "build_raw_split_integrated_workflow_manifest",
     "build_raw_split_report_grade_validation_plan",
     "build_split_set_profile",
+    "claim_raw_extraction_folder",
     "default_runner",
     "discover_split_image_parts",
     "extract_raw_image_to_directory",

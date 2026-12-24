@@ -951,7 +951,8 @@ def run_sqlcipher(tool: str, path: Path, sql: str) -> subprocess.CompletedProces
         return subprocess.run(
             [tool, "-readonly", "-ifexists", "-batch", "-noheader", str(path)],
             input=sql,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=SQLCIPHER_TIMEOUT_SECONDS,
             check=False,

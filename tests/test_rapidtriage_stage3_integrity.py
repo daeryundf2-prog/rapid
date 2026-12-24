@@ -311,7 +311,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             result = self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual(len(_workflow_commands(commands)), 2)
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
             self.assertEqual(
                 (result.extract_dir / "evidence.txt").read_text(encoding="utf-8"),
                 "raw image invoice",
@@ -332,7 +332,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual(len(_workflow_commands(commands)), 2)
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
 
     def test_resume_rejects_legacy_checkpoint_version(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -351,7 +351,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual(len(_workflow_commands(commands)), 2)
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
 
 
 class Stage3SubmissionHashTests(unittest.TestCase):

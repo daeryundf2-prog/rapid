@@ -23,6 +23,7 @@ from ..extraction_failures import (
     iter_fat_entries,
     load_extraction_inode_index,
     load_fat_listing,
+    load_incomplete_copy_index,
     normalize_relative_key,
 )
 from ..hash_cache import (
@@ -38,6 +39,7 @@ from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
     apply_fat_entry,
+    apply_incomplete_copy,
     apply_listing_times,
     build_fat_lost_candidate,
     build_file_candidate,
@@ -542,6 +544,7 @@ class _CandidateWalk:
         extracted = self.extraction_stage is not None
         self.inode_index = load_extraction_inode_index(root) if extracted else {}
         self.listing_times = load_listing_time_index(root) if extracted else {}
+        self.incomplete_copies = load_incomplete_copy_index(root) if extracted else {}
         self.fat_rows = load_fat_listing(root)
         self.on_disk_keys: set[str] | None = set() if extracted or self.fat_rows else None
 
@@ -685,13 +688,16 @@ class _CandidateWalk:
                 listing = self.listing_times.get(inode)
                 if listing:
                     apply_listing_times(candidate, listing)
-        self._apply_fat_entry(candidate, relative_key)
+        self._apply_extraction_record(candidate, relative_key)
         self._add_candidate(candidate)
 
-    def _apply_fat_entry(self, candidate: FileCandidate, relative_key: str) -> None:
+    def _apply_extraction_record(self, candidate: FileCandidate, relative_key: str) -> None:
         line = self.fat_rows.get(relative_key)
         if line is not None:
             apply_fat_entry(candidate, json.loads(line))
+        incomplete = self.incomplete_copies.get(relative_key)
+        if incomplete is not None:
+            apply_incomplete_copy(candidate, incomplete)
 
     def _classify(self, path: Path) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""
@@ -751,7 +757,7 @@ class _CandidateWalk:
             listing = self.listing_times.get(inode) if inode is not None else None
             if listing:
                 apply_listing_times(record, listing)
-        self._apply_fat_entry(record, relative_key)
+        self._apply_extraction_record(record, relative_key)
         if self.signature_sink is not None and scan is not None:
             self.signature_sink[record.path] = scan
         self.inventory.append(file_inventory_record(record, reason=reason))
