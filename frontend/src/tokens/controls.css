@@ -565,20 +565,6 @@ input[type="radio"]:disabled:checked {
   white-space: nowrap;
 }
 
-button.chip {
-  font-family: inherit;
-  cursor: pointer;
-}
-
-button.chip:hover {
-  border-color: var(--line);
-}
-
-.chip[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-}
-
 .chip > .chip-remove {
   display: inline-grid;
   place-content: center;
