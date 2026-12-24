@@ -125,7 +125,7 @@ class ImageAndScanContract(unittest.TestCase):
 
         volume = SimpleNamespace(
             mft_record_count=0, volume_name="", serial=None, dump_mft=Mock(side_effect=KeyError("no system records")),
-            iter_records=lambda: iter(()),
+            iter_records=lambda: iter(()), open_stream=lambda _record: None,
         )
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
