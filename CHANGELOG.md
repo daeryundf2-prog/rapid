@@ -1025,6 +1025,8 @@
   and stored infinities as `Infinity` and `-Infinity`; they were shown as empty.
 - The input inventory of the run audit counts a file once when links inside the evidence lead to it again. A link to a
   parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
+- A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
+  Cancelling a finished run changes nothing.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
   running runs as interrupted, and the two servers overwrote each other's list.
 - The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not
