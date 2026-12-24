@@ -10,6 +10,8 @@ from ..evidence_text import visible_direction
 from ..report_text import REVIEW_LABELS, event_text, label
 from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS
 
+PREVIEW_CARD_LIMIT = 6
+
 
 def render_reviewer_html(
     manifest: Mapping[str, object],
@@ -76,6 +78,11 @@ def render_reviewer_html(
             "<li>증거 파일이 필요하면 분석 담당자에게 증거 사본을 요청하고, 받은 파일의 SHA-256을 아래 값과 비교하십시오.</li>",
             "</ul>",
             "<h2>미리 보기</h2>",
+            *(
+                [f"<p>전체 {len(items)}건 중 처음 {PREVIEW_CARD_LIMIT}건입니다. 모든 항목은 아래 선택 증거 표에 있습니다.</p>"]
+                if len(items) > PREVIEW_CARD_LIMIT
+                else []
+            ),
             '<section class="preview">',
             selected_preview or '<article class="card">선택한 증거가 없습니다.</article>',
             "</section>",
@@ -107,7 +114,7 @@ def count_review_statuses(items: object) -> dict[str, int]:
     return counts
 
 
-def build_selected_preview(items: object, *, limit: int = 6) -> str:
+def build_selected_preview(items: object, *, limit: int = PREVIEW_CARD_LIMIT) -> str:
     if not isinstance(items, list):
         return ""
     cards: list[str] = []

@@ -15,6 +15,7 @@ from ..._shared import normalize_key, quote_sqlite_identifier
 from ..._walk import sorted_evidence_files
 from ..common import (
     PLAUSIBLE_UNIX_SECONDS,
+    evidence_profile_folder,
     isoformat_from_timestamp,
     isoformat_from_webkit_micros,
     open_sqlite_snapshot,
@@ -39,13 +40,13 @@ from .values import (
 
 def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if not is_cloud_sync_db_candidate(path):
+        if not is_cloud_sync_db_candidate(path, root):
             continue
         stat_result = path.stat()
         database_copy = DatabaseCopy()
         schema_inventory = sqlite_sync_schema_inventory(path, database_copy=database_copy)
         profile = windows_browser_user_profile(path, root=root)
-        sync_provider = infer_cloud_sync_provider(path)
+        sync_provider = infer_cloud_sync_provider(path, root)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="desktop-cloud-sync-db",
@@ -70,7 +71,7 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
                 "coverage_status": "desktop-cloud-sync-db-schema-inventory",
                 "reportability": "triage",
                 "parser_confidence": "medium" if schema_inventory.get("opened_readonly") else "low",
-                "risk_flags": cloud_sync_risk_flags(path, schema_inventory),
+                "risk_flags": cloud_sync_risk_flags(sync_provider, schema_inventory),
                 "validation_required": True,
                 "validation_guidance": (
                     "Desktop cloud sync DB is inventoried for upload/download/delete pivots. Validate provider version, "
@@ -200,15 +201,26 @@ def desktop_cloud_sync_row_details(values: Mapping[str, str], semantic_hints: li
     }
 
 
-def is_cloud_sync_db_candidate(path: Path) -> bool:
-    lowered = str(path).lower().replace("\\", "/")
-    if not any(term in lowered for term in CLOUD_SYNC_PATH_TERMS):
+def evidence_place(path: Path, root: Path) -> str:
+    """Lower-case ``path`` from the evidence root's own folder on, or from the evidence profile that holds the root.
+
+    A folder above them is the examiner's, such as a OneDrive folder that holds the evidence copy.
+    """
+    source, place = path.resolve(), root.resolve()
+    profile = evidence_profile_folder(source, place)
+    start = profile if profile is not None and place.is_relative_to(profile) else place.parent
+    return (source.relative_to(start) if source.is_relative_to(start) else source).as_posix().lower()
+
+
+def is_cloud_sync_db_candidate(path: Path, root: Path) -> bool:
+    if path.name.lower() not in CLOUD_SYNC_DB_NAMES and path.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
         return False
-    return path.name.lower() in CLOUD_SYNC_DB_NAMES or path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}
+    place = evidence_place(path, root)
+    return any(term in place for term in CLOUD_SYNC_PATH_TERMS)
 
 
-def infer_cloud_sync_provider(path: Path) -> str:
-    lowered = str(path).lower()
+def infer_cloud_sync_provider(path: Path, root: Path) -> str:
+    lowered = evidence_place(path, root)
     if "onedrive" in lowered:
         return "onedrive"
     if "drivefs" in lowered or "google drive" in lowered or "googledrive" in lowered:
@@ -216,8 +228,8 @@ def infer_cloud_sync_provider(path: Path) -> str:
     return "cloud-sync"
 
 
-def cloud_sync_risk_flags(path: Path, schema_inventory: Mapping[str, object]) -> list[str]:
-    flags = [f"desktop-cloud-sync:{infer_cloud_sync_provider(path)}"]
+def cloud_sync_risk_flags(sync_provider: str, schema_inventory: Mapping[str, object]) -> list[str]:
+    flags = [f"desktop-cloud-sync:{sync_provider}"]
     summary = schema_inventory.get("semantic_summary")
     lowered = json.dumps(summary, ensure_ascii=False, default=str).lower() if summary else ""
     if any(term in lowered for term in ("delete", "removed", "trash")):
