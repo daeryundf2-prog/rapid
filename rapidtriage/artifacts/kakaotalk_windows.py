@@ -5,8 +5,6 @@ import hashlib
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
@@ -23,15 +21,14 @@ from .windows.registry import (
 )
 from .windows.search_index import WINDOWS_SEARCH_TABLE_MARKERS
 
-PARSER_VERSION = "kakaotalk-windows-correlation-v3"
+PARSER_VERSION = "kakaotalk-windows-correlation-v2"
 KAKAO_SCAN_LIMIT = 256 * 1024 * 1024
 KAKAO_CHUNK_SIZE = 1024 * 1024
 KAKAO_OVERLAP = 512
 # Per-source cap for the EDB and memory string scans (native hives are walked cell by
 # cell without a cap). Every capped row discloses ``candidates_truncated`` and the limit.
 KAKAO_CANDIDATE_LIMIT = 200
-KAKAO_CHAT_DB_LIMIT = 10_000
-KAKAO_APP_DB_LIMIT = 2_000
+KAKAO_APP_DB_LIMIT = 500
 KAKAO_APP_DB_NAMES = {
     "actionlogdb.edb",
     "appstate.dat",
@@ -131,8 +128,8 @@ class KakaoTalkWindowsProvider:
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         records: list[ArtifactRecord] = []
-        selection = find_kakaotalk_app_databases(root)
-        for db_path in selection.databases:
+        app_databases = list(find_kakaotalk_app_databases(root))
+        for db_path in app_databases:
             records.append(collect_kakaotalk_app_database(db_path))
         for edb_path in find_windows_edb_files(root):
             records.extend(collect_edb_kakao_candidates(edb_path))
@@ -147,7 +144,6 @@ class KakaoTalkWindowsProvider:
         yield from records
         summary = build_kakaotalk_windows_summary(root, records)
         if summary is not None:
-            summary.details.update(selection.row_fields())
             yield summary
         # r2 M2: message rows (decrypt only with recovered key material), app inventory with
         # the Korean reason when that is not possible, and shared-picture rows. Imported here:
@@ -156,11 +152,10 @@ class KakaoTalkWindowsProvider:
 
         yield from collect_kakaotalk_message_rows(
             root,
-            app_databases=selection.databases,
+            app_databases=app_databases,
             registry_paths=registry_paths,
             memory_paths=memory_paths,
             has_traces=bool(records),
-            skipped_chat_databases=selection.skipped_chat_databases,
         )
 
 
@@ -170,31 +165,8 @@ def find_windows_edb_files(root: Path) -> Iterable[Path]:
             yield path
 
 
-@dataclass
-class AppDatabaseSelection:
-    """KakaoTalk stores that are read, and the ones over the file caps."""
-
-    databases: list[Path] = dataclass_field(default_factory=list)
-    chat_database_count: int = 0
-    other_database_count: int = 0
-    skipped_chat_databases: list[Path] = dataclass_field(default_factory=list)
-    skipped_other_count: int = 0
-
-    def row_fields(self) -> dict[str, object]:
-        found = self.chat_database_count + self.other_database_count
-        skipped = len(self.skipped_chat_databases) + self.skipped_other_count
-        return {
-            "app_database_found_count": found,
-            "app_database_not_read_count": skipped,
-            "app_database_note_ko": f"카카오톡 저장 파일 전체 {found:,}개 중 {found - skipped:,}개를 읽음"
-            f"(대화 DB {len(self.skipped_chat_databases):,}개, 그 밖 {self.skipped_other_count:,}개는 개수 상한으로 읽지 않음)"
-            if skipped
-            else "",
-        }
-
-
-def find_kakaotalk_app_databases(root: Path) -> AppDatabaseSelection:
-    selection = AppDatabaseSelection()
+def find_kakaotalk_app_databases(root: Path) -> Iterable[Path]:
+    count = 0
     for path in sorted_evidence_files(root):
         if not is_kakaotalk_path(path):
             continue
@@ -202,18 +174,10 @@ def find_kakaotalk_app_databases(root: Path) -> AppDatabaseSelection:
             continue
         if path.name.lower().endswith(("-wal", "-shm", ".copy0", ".copy1", ".copy2")):
             continue
-        if path.name.lower().startswith(KAKAO_APP_DB_PREFIXES):
-            selection.chat_database_count += 1
-            if selection.chat_database_count > KAKAO_CHAT_DB_LIMIT:
-                selection.skipped_chat_databases.append(path)
-                continue
-        else:
-            selection.other_database_count += 1
-            if selection.other_database_count > KAKAO_APP_DB_LIMIT:
-                selection.skipped_other_count += 1
-                continue
-        selection.databases.append(path)
-    return selection
+        yield path
+        count += 1
+        if count >= KAKAO_APP_DB_LIMIT:
+            return
 
 
 def is_kakaotalk_path(path: Path) -> bool:
@@ -399,20 +363,20 @@ def collect_registry_kakao_candidates(path: Path) -> list[ArtifactRecord]:
             matched = matched_kakao_terms(line)
             if not matched:
                 continue
-            record = build_kakao_candidate_record(
-                path,
-                source_hashes,
-                source_family="registry",
-                source_subtype="reg-export",
-                source_index=index,
-                candidate_kind=classify_candidate(line),
-                candidate_value=line.strip()[:1000],
-                matched_terms=matched,
-                source_offset=-1,
-                metadata={"line_number": index + 1},
+            records.append(
+                build_kakao_candidate_record(
+                    path,
+                    source_hashes,
+                    source_family="registry",
+                    source_subtype="reg-export",
+                    source_index=index,
+                    candidate_kind=classify_candidate(line),
+                    candidate_value=line.strip()[:1000],
+                    matched_terms=matched,
+                    source_offset=-1,
+                    metadata={"line_number": index + 1},
+                )
             )
-            record.details["path_candidates"] = extract_paths(unescape_reg_string(line))
-            records.append(record)
             if len(records) >= KAKAO_CANDIDATE_LIMIT:
                 break
         disclose_candidate_cap(records, total_hits=len(records))
@@ -463,7 +427,6 @@ def collect_registry_crypto_material(path: Path) -> list[ArtifactRecord]:
     values = extract_deviceinfo_values(lines)
     if not values:
         return []
-    deviceinfo_sets = extract_deviceinfo_sets(lines)
     source_hashes = compute_hashes(path)
     present = sorted(values)
     missing = [field for field in KAKAO_DEVICEINFO_FIELDS if field not in values]
@@ -487,11 +450,6 @@ def collect_registry_crypto_material(path: Path) -> list[ArtifactRecord]:
                 "present_fields": present,
                 "missing_fields": missing,
                 "field_hashes": {field: hashlib.sha256(values[field].encode("utf-8", errors="ignore")).hexdigest() for field in present},
-                "deviceinfo_set_count": len(deviceinfo_sets),
-                "deviceinfo_set_field_hashes": [
-                    {name: hashlib.sha256(value.encode("utf-8", errors="ignore")).hexdigest() for name, value in item.items()}
-                    for item in deviceinfo_sets
-                ],
                 "values_redacted": True,
                 "kakaotalk_decryption_context": {
                     "research_alignment": "DeviceInfo sys_uuid, hdd_model, and hdd_serial are commonly cited as pragma input material for legacy Windows KakaoTalk DB research.",
@@ -1406,19 +1364,14 @@ def read_registry_export_lines(path: Path) -> list[str]:
 
 
 def extract_deviceinfo_values(lines: Sequence[str]) -> dict[str, str]:
-    """One value per DeviceInfo field, from the last key that has it."""
-    return {name: value for values in extract_deviceinfo_sets(lines) for name, value in values.items()}
-
-
-def extract_deviceinfo_sets(lines: Sequence[str]) -> list[dict[str, str]]:
-    r"""The fields of every ``DeviceInfo`` key: ``DeviceInfo\<date>`` keys of one PC describe different hardware."""
-    sets: list[dict[str, str]] = []
+    values: dict[str, str] = {}
     in_deviceinfo = False
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
-            in_deviceinfo = r"\software\kakao\kakaotalk\deviceinfo" in stripped.lower()
-            sets.append({})
+            in_deviceinfo = stripped.lower().endswith(r"\software\kakao\kakaotalk\deviceinfo]") or (
+                r"\software\kakao\kakaotalk\deviceinfo" in stripped.lower()
+            )
             continue
         if not in_deviceinfo:
             continue
@@ -1428,46 +1381,9 @@ def extract_deviceinfo_sets(lines: Sequence[str]) -> list[dict[str, str]]:
         name = match.group("name").lower()
         if name not in KAKAO_DEVICEINFO_FIELDS:
             continue
-        sets[-1][name] = reg_export_value(match)
-    return [values for values in sets if values]
-
-
-def reg_export_value(match: re.Match[str]) -> str:
-    """The value of a ``.reg`` line: text unescaped, ``dword:`` as the decimal number it stands for."""
-    if match.group("string") is not None:
-        return unescape_reg_string(match.group("string"))
-    raw = match.group("raw") or ""
-    number = re.fullmatch(r"dword:([0-9a-fA-F]{8})", raw.strip())
-    return str(int(number[1], 16)) if number else raw
-
-
-def deviceinfo_sets_from_hive_values(
-    values: Iterable[Mapping[str, object]], aliases: Mapping[str, Sequence[str]]
-) -> list[dict[str, str]]:
-    """DeviceInfo fields of a walked hive, one mapping per registry key that has them."""
-    by_key: dict[str, dict[str, str]] = {}
-    for value in values:
-        key_path = str(value["key_path"])
-        if KAKAO_DEVICEINFO_KEY_SUFFIX not in key_path.lower():
-            continue
-        strings = decode_registry_value_strings(int(value["value_type"]), bytes(value["data"]))  # type: ignore[call-overload]
-        if strings:
-            by_key.setdefault(key_path, {}).setdefault(str(value["name"]).lower(), strings[0][0])
-    sets = []
-    for stored in by_key.values():
-        fields = {
-            name: next(stored[alias.lower()] for alias in field_aliases if alias.lower() in stored)
-            for name, field_aliases in aliases.items()
-            if any(alias.lower() in stored for alias in field_aliases)
-        }
-        if fields:
-            sets.append(fields)
-    return sets
-
-
-def unescape_reg_string(text: str) -> str:
-    r"""A ``.reg`` string value as it is in the registry: the export writes ``\`` as ``\\`` and ``"`` as ``\"``."""
-    return re.sub(r'\\([\\"])', r"\1", text)
+        value = match.group("string") if match.group("string") is not None else match.group("raw") or ""
+        values[name] = value
+    return values
 
 
 def extract_user_id_values_from_reg_export(lines: Sequence[str]) -> dict[str, dict[str, object]]:
@@ -1488,7 +1404,9 @@ def extract_user_id_values_from_reg_export(lines: Sequence[str]) -> dict[str, di
         normalized_name = canonical_user_id_field_name(name)
         if not normalized_name:
             continue
-        value = normalize_kakaotalk_user_id_value(reg_export_value(match))
+        value = normalize_kakaotalk_user_id_value(
+            match.group("string") if match.group("string") is not None else match.group("raw") or ""
+        )
         if not looks_like_kakaotalk_user_id(value):
             continue
         values[normalized_name] = {

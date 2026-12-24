@@ -17,27 +17,20 @@ import tempfile
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import closing
 from pathlib import Path
 from typing import TypeVar
 
 from ..artifacts.kakaotalk_windows import (
-    RegistryHiveError,
     classify_user_id_shape,
     decode_vk_value_at_name_offset,
-    deviceinfo_sets_from_hive_values,
     looks_like_kakaotalk_user_id,
     read_registry_export_lines,
-    reg_export_value,
-    walk_registry_hive_values,
 )
 from ..artifacts.windows.registry import (
     registry_value_data_preview,
 )
-from .aes_cbc import aes_cbc_decrypt, decrypt_round_keys
 from .docs import write_result
 from .evidence_json import evidence_json, evidence_json_value
-from .kakaotalk_attachments import file_part
 from .kakaotalk_residue_memory import (
     RESIDUE_CONFIDENCE,
     RESIDUE_EVIDENCE_CLASS,
@@ -47,35 +40,28 @@ from .kakaotalk_residue_memory import (
     find_residue_memory_sources,
     run_residue_pass,
 )
-from .kakaotalk_wal import WalResult, apply_wal, not_applied, scan_wal
 from .memscan import PatternPlan, python_key_literals, python_offsets
 from .spreadsheet_cells import spreadsheet_csv_cell
 from .submission import compute_hashes
 
-KAKAOTALK_DECRYPT_VERSION = "kakaotalk-windows-decrypt-v2"
+KAKAOTALK_DECRYPT_VERSION = "kakaotalk-windows-decrypt-v1"
 MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024 * 1024
 MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024 * 1024
 MAX_ZIP_COMPRESSION_RATIO = 1000
 KAKAOTALK_USERDIR_BRUTEFORCE_VERSION = "kakaotalk-windows-userdir-bruteforce-v1"
 KAKAOTALK_MEMORY_CARVE_VERSION = "kakaotalk-windows-memory-carve-v1"
 KAKAOTALK_KEY_STORE_VERSION = "kakaotalk-windows-key-store-v1"
-KAKAOTALK_POSTPATCH_AUXILIARY_VERSION = "kakaotalk-windows-postpatch-auxiliary-v2"
+KAKAOTALK_POSTPATCH_AUXILIARY_VERSION = "kakaotalk-windows-postpatch-auxiliary-v1"
 KAKAOTALK_POSTPATCH_IKM_VERSION = "kakaotalk-windows-postpatch-ikm-v1"
 KAKAOTALK_POSTPATCH_V2_DEK_VERSION = "kakaotalk-windows-postpatch-v2-dek-v1"
-KAKAOTALK_MEDIA_INVENTORY_VERSION = "kakaotalk-windows-media-inventory-v2"
+KAKAOTALK_MEDIA_INVENTORY_VERSION = "kakaotalk-windows-media-inventory-v1"
 KAKAOTALK_WINDOWS_COLLECT_VERSION = "kakaotalk-windows-collect-v1"
 KAKAOTALK_FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 CHATLOG_PATTERN = re.compile(r"^chatlogs_(?P<chat_id>[0-9]+)\.edb$", re.IGNORECASE)
 MESSAGE_TABLE_HINTS = ("chat", "message", "log")
 TEXT_COLUMN_HINTS = ("message", "msg", "text", "content", "body")
 SENDER_COLUMN_HINTS = ("sender", "author", "user", "member", "account")
-TIME_COLUMN_HINTS = ("time", "date", "created", "sent", "timestamp", "sendat", "send_at")
-DELETION_COLUMNS = ("deleted", "is_encrypt_delete_msg")
-DELETED_TYPE_FLAG = 0x4000
-MAX_CHAT_ROOM_PREVIEWS = 5_000
-MAX_MEDIA_ATTACHMENT_ROWS = 20_000
-SQLCIPHER_EXPORT_TIMEOUT_SECONDS = 300.0
-SQLCIPHER_COMPATIBILITY_VERSIONS = (4, 3, 2, 1)
+TIME_COLUMN_HINTS = ("time", "date", "created", "sent", "timestamp")
 SQLITE_HEADER = b"SQLite format 3"
 PAGE_SIZE = 4096
 BLOCK_SIZE = 16
@@ -200,13 +186,14 @@ MEMORY_REVERSE_CONTEXT_HINTS = (
     "legacy database",
 )
 KAKAOTALK_ATTACHMENT_TYPE_LABELS = {
-    1: "text-attachment",
+    1: "link",
     2: "image",
     3: "video",
     18: "file",
     26: "reply",
     27: "multi-image",
     72: "alimtalk-link",
+    16385: "encrypted-or-unknown",
 }
 KAKAOTALK_LOCAL_MEDIA_SUFFIXES = {
     ".cng",
@@ -224,17 +211,6 @@ KAKAOTALK_LOCAL_MEDIA_SUFFIXES = {
     ".wav",
     ".webp",
 }
-
-
-def kakaotalk_flag_set(value: object) -> bool:
-    """Whether a stored yes/no column says yes."""
-    text = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value if value is not None else "")
-    return text.strip().lower() not in {"", "0", "false"}
-
-
-def kakaotalk_profile_root(path: Path) -> Path:
-    r"""``…\users\<userdir>`` for ``…\users\<userdir>\chat_data\chatLogs_1.edb``."""
-    return path.parent.parent if path.parent.name.lower() == "chat_data" else path.parent
 
 
 class KakaoTalkDecryptError(ValueError):
@@ -1406,7 +1382,6 @@ def run_kakaotalk_decrypt(
     for db_path in chat_databases:
         entry = analyze_chatlog_database(
             db_path,
-            root=root,
             auth=auth,
             include_message_preview=include_message_preview,
             write_decrypted=write_decrypted,
@@ -1722,7 +1697,6 @@ def run_kakaotalk_sqlcipher_probe(
         },
         "key_candidates": [redact_sqlcipher_key_candidate(candidate) for candidate in key_candidates],
         "residue_memory_sources": residue_sources,
-        "chat_databases": [str(db_path.resolve()) for db_path in chat_databases],
         "matches": [],
         "openable_edbs": [],
         "errors": [],
@@ -1755,16 +1729,12 @@ def run_kakaotalk_sqlcipher_probe(
             if export_result["exported"]:
                 exported_count += 1
             match["export"] = export_result
-        source_databases = {
-            str(Path(str(match["export"]["export_path"]))): str(match["database"])
-            for match in openable_edbs
-            if match["export"].get("exported")
-        }
-        room_exports = [Path(export_path) for export_path in source_databases]
-        postpatch_chat_rooms = extract_postpatch_chat_room_previews(room_exports, root=root, source_databases=source_databases)
+        postpatch_chat_rooms = extract_postpatch_chat_room_previews(
+            [Path(str(match.get("export", {}).get("export_path", ""))) for match in openable_edbs],
+            root=root,
+        )
         payload["postpatch_chat_room_previews"] = postpatch_chat_rooms
         payload["summary"]["postpatch_chat_room_preview_count"] = len(postpatch_chat_rooms)
-        payload["summary"]["postpatch_chat_room_total"] = count_postpatch_chat_rooms(room_exports)
     else:
         postpatch_chat_rooms = []
     postpatch_message_residues = collect_kakaotalk_memory_message_residues(
@@ -1800,35 +1770,98 @@ def run_kakaotalk_sqlcipher_probe(
     payload["summary"]["postpatch_v2_derived_chat_key_count"] = sum(
         1 for candidate in postpatch_v2_derived_keys if candidate.get("role") == "chatlog"
     )
-    derived_by_database: dict[str, list[Mapping[str, object]]] = {}
-    for candidate in postpatch_v2_derived_keys:
-        if candidate.get("database") and candidate.get("key_hex"):
-            derived_by_database.setdefault(str(candidate["database"]), []).append(candidate)
+    derived_by_database = {
+        str(candidate.get("database") or ""): candidate
+        for candidate in postpatch_v2_derived_keys
+        if candidate.get("database") and candidate.get("key_hex")
+    }
     matches: list[dict[str, object]] = []
     attempt_count = 0
-    exports_by_database = {
-        str(match["database"]): match["export"]
-        for match in openable_edbs
-        if isinstance(match.get("export"), Mapping) and match["export"].get("exported")
-    }
+    compat_versions = (4, 3, 2, 1)
     for db_path in chat_databases:
-        database = str(db_path.resolve())
-        match, key_hex, attempts = match_sqlcipher_chat_database(
-            sqlcipher_path, db_path, derived=derived_by_database.get(database, ()), variants=variants, timeout_seconds=timeout_seconds
-        )
-        attempt_count += attempts
-        if match is None:
-            continue
-        if resolved_export_dir is not None:
-            match["export"] = exports_by_database.get(database) or export_sqlcipher_database(
-                sqlcipher_path,
-                db_path,
-                key_hex=key_hex,
-                export_path=resolved_export_dir / f"{safe_export_name(root, db_path)}.sqlite",
-                timeout_seconds=timeout_seconds,
-                compatibility=int(str(match["compatibility"])),
-            )
-        matches.append(match)
+        with tempfile.TemporaryDirectory(prefix="rapidtriage-sqlcipher-probe-") as temp_dir:
+            temp_db = Path(temp_dir) / SQLCIPHER_TEMP_DATABASE_NAME
+            shutil.copy2(db_path, temp_db)
+            derived_candidate = derived_by_database.get(str(db_path.resolve()))
+            if derived_candidate is not None:
+                derived_key_hex = str(derived_candidate.get("key_hex") or "")
+                try:
+                    database_salt_hex = db_path.read_bytes()[:16].hex()
+                except OSError:
+                    database_salt_hex = ""
+                if len(derived_key_hex) == 64 and len(database_salt_hex) == 32:
+                    for compatibility in compat_versions:
+                        attempt_count += 1
+                        probe = probe_sqlcipher_database(
+                            sqlcipher_path,
+                            temp_db,
+                            key_hex=derived_key_hex + database_salt_hex,
+                            variant="first-32-byte-raw-key-with-salt-pragma",
+                            compatibility=compatibility,
+                            timeout_seconds=timeout_seconds,
+                        )
+                        if probe.get("opened"):
+                            match: dict[str, object] = {
+                                "database": str(db_path.resolve()),
+                                "database_name": db_path.name,
+                                "compatibility": compatibility,
+                                "variant": "postpatch-v2-derived-wrapped-dek",
+                                "schema_count": probe["schema_count"],
+                                "key_candidate_sha256": derived_candidate.get("derived_key_sha256", ""),
+                                "raw_key_sha256": derived_candidate.get("derived_key_sha256", ""),
+                                "wrapped_dek_sha256": derived_candidate.get("wrapped_dek_sha256", ""),
+                                "validation": {
+                                    "source": "kakaotalk-postpatch-v2-derived-dek",
+                                    "algorithm": derived_candidate.get("algorithm", ""),
+                                    "requires_manual_validation": True,
+                                    "raw_key_redacted": True,
+                                },
+                            }
+                            if resolved_export_dir is not None:
+                                export_name = safe_export_name(root, db_path)
+                                export_path = resolved_export_dir / f"{export_name}.sqlite"
+                                match["export"] = export_sqlcipher_database(
+                                    sqlcipher_path,
+                                    db_path,
+                                    key_hex=derived_key_hex + database_salt_hex,
+                                    export_path=export_path,
+                                    timeout_seconds=timeout_seconds,
+                                )
+                            matches.append(match)
+                            break
+                    if any(match["database_name"] == db_path.name for match in matches):
+                        continue
+            for variant in variants:
+                for compatibility in compat_versions:
+                    attempt_count += 1
+                    probe = probe_sqlcipher_database(
+                        sqlcipher_path,
+                        temp_db,
+                        key_hex=str(variant["key_hex"]),
+                        variant=str(variant["variant"]),
+                        compatibility=compatibility,
+                        timeout_seconds=timeout_seconds,
+                    )
+                    if probe.get("opened"):
+                        matches.append(
+                            {
+                                "database": str(db_path.resolve()),
+                                "database_name": db_path.name,
+                                "compatibility": compatibility,
+                                "variant": variant["variant"],
+                                "schema_count": probe["schema_count"],
+                                "key_candidate_sha256": variant["candidate_sha256"],
+                                "raw_key_sha256": variant["raw_key_sha256"],
+                                "validation": {
+                                    "source": "sqlcipher-probe-temp-copy",
+                                    "requires_manual_validation": True,
+                                    "raw_key_redacted": True,
+                                },
+                            }
+                        )
+                        break
+                if any(match["database_name"] == db_path.name for match in matches):
+                    break
     exported_chat_message_rows = 0
     exported_chat_message_previews = 0
     max_export_preview_messages = min(max_message_residues or DEFAULT_MEMORY_MESSAGE_RESIDUE_LIMIT, 100)
@@ -1862,14 +1895,13 @@ def run_kakaotalk_sqlcipher_probe(
     )
 
     payload["summary"]["probe_attempt_count"] = attempt_count
-    payload["summary"]["opened_database_count"] = len(matches)
+    payload["summary"]["opened_database_count"] = len({match["database_name"] for match in matches})
     payload["summary"]["postpatch_v2_derived_chat_match_count"] = sum(
         1 for match in matches if match.get("variant") == "postpatch-v2-derived-wrapped-dek"
     )
     payload["summary"]["postpatch_v2_exported_chat_message_row_count"] = exported_chat_message_rows
     payload["summary"]["postpatch_v2_exported_chat_message_preview_count"] = exported_chat_message_previews
     payload["summary"]["postpatch_media_attachment_count"] = media_inventory["summary"]["attachment_count"]
-    payload["summary"]["postpatch_media_attachment_total"] = media_inventory["summary"]["attachment_total"]
     payload["summary"]["postpatch_media_local_file_count"] = media_inventory["summary"]["local_media_file_count"]
     payload["summary"]["postpatch_media_local_match_count"] = media_inventory["summary"]["local_match_count"]
     payload["postpatch_media_inventory"] = media_inventory
@@ -1882,84 +1914,6 @@ def run_kakaotalk_sqlcipher_probe(
     )
     write_result(payload, output)
     return payload
-
-
-def match_sqlcipher_chat_database(
-    sqlcipher_path: str,
-    db_path: Path,
-    *,
-    derived: Sequence[Mapping[str, object]],
-    variants: Sequence[Mapping[str, object]],
-    timeout_seconds: float,
-) -> tuple[dict[str, object] | None, str, int]:
-    """The first candidate key that opens a copy of the database: ``(match, raw key + salt in hex, attempts)``."""
-    with db_path.open("rb") as handle:
-        salt_hex = handle.read(16).hex()
-    candidates: list[tuple[str, str, dict[str, object]]] = []
-    for wrapped in derived:
-        derived_key_hex = str(wrapped.get("key_hex") or "")
-        if len(derived_key_hex) != 64 or len(salt_hex) != 32:
-            continue
-        candidates.append(
-            (
-                derived_key_hex + salt_hex,
-                "first-32-byte-raw-key-with-salt-pragma",
-                {
-                    "variant": "postpatch-v2-derived-wrapped-dek",
-                    "key_candidate_sha256": wrapped.get("derived_key_sha256", ""),
-                    "raw_key_sha256": wrapped.get("derived_key_sha256", ""),
-                    "wrapped_dek_sha256": wrapped.get("wrapped_dek_sha256", ""),
-                    "validation": {
-                        "source": "kakaotalk-postpatch-v2-derived-dek",
-                        "algorithm": wrapped.get("algorithm", ""),
-                        "requires_manual_validation": True,
-                        "raw_key_redacted": True,
-                    },
-                },
-            )
-        )
-    for variant in variants:
-        candidates.append(
-            (
-                str(variant["key_hex"]),
-                str(variant["variant"]),
-                {
-                    "variant": variant["variant"],
-                    "key_candidate_sha256": variant["candidate_sha256"],
-                    "raw_key_sha256": variant["raw_key_sha256"],
-                    "validation": {
-                        "source": "sqlcipher-probe-temp-copy",
-                        "requires_manual_validation": True,
-                        "raw_key_redacted": True,
-                    },
-                },
-            )
-        )
-    attempts = 0
-    with tempfile.TemporaryDirectory(prefix="rapidtriage-sqlcipher-probe-") as temp_dir:
-        temp_db = Path(temp_dir) / SQLCIPHER_TEMP_DATABASE_NAME
-        shutil.copy2(db_path, temp_db)
-        for key_hex, probe_variant, fields in candidates:
-            for compatibility in SQLCIPHER_COMPATIBILITY_VERSIONS:
-                attempts += 1
-                probe = probe_sqlcipher_database(
-                    sqlcipher_path,
-                    temp_db,
-                    key_hex=key_hex,
-                    variant=probe_variant,
-                    compatibility=compatibility,
-                    timeout_seconds=timeout_seconds,
-                )
-                if probe.get("opened"):
-                    match = {
-                        "database": str(db_path.resolve()),
-                        "database_name": db_path.name,
-                        "compatibility": compatibility,
-                        "schema_count": probe["schema_count"],
-                        **fields,
-                    }
-                    return match, key_hex[:64] + salt_hex, attempts
-    return None, "", attempts
 
 
 def run_kakaotalk_key_store_inspect(
@@ -2034,7 +1988,7 @@ def run_kakaotalk_key_store_inspect(
         if isinstance(wrapped, Mapping)
     ]
     chatlog_wrapped = [entry for entry in wrapped_entries if entry.get("role") == "chatlog"]
-    matched_chatlogs = {str(entry["matched_file"]) for entry in chatlog_wrapped if entry.get("matched_file")}
+    matched_chatlogs = {str(entry.get("relative_path_normalized") or "") for entry in chatlog_wrapped if entry.get("matched_file")}
     known_answer_pairs = build_kakaotalk_postpatch_known_answer_pairs(
         key_stores=entries,
         openable_edbs=openable_edbs,
@@ -2402,7 +2356,7 @@ def derive_kakaotalk_postpatch_v2_dek_candidates(
                     continue
                 if len(derived_key) != 32:
                     continue
-                matched_files = key_store_files_for(file_index, key_store_path, normalized_path)
+                matched_file = file_index.get(normalized_path.lower())
                 is_chatlog = Path(normalized_path).name.lower() in chatlog_names or bool(
                     CHATLOG_PATTERN.fullmatch(Path(normalized_path).name)
                 )
@@ -2422,8 +2376,8 @@ def derive_kakaotalk_postpatch_v2_dek_candidates(
                     "entry_index": index,
                     "relative_path": relative_path,
                     "relative_path_normalized": normalized_path,
-                    "database": str(matched_files[0].resolve()) if matched_files else "",
-                    "database_name": matched_files[0].name if matched_files else Path(normalized_path).name,
+                    "database": str(matched_file.resolve()) if matched_file else "",
+                    "database_name": matched_file.name if matched_file else Path(normalized_path).name,
                     "role": "chatlog" if is_chatlog else classify_kakaotalk_key_store_entry(normalized_path),
                     "wrapped_dek_length": len(wrapped_dek),
                     "wrapped_dek_sha256": hashlib.sha256(wrapped_dek).hexdigest(),
@@ -2452,9 +2406,6 @@ def derive_kakaotalk_postpatch_v2_dek_candidates(
                 if include_raw:
                     candidate["key_hex"] = derived_key.hex()
                 candidates.append(candidate)
-                candidates.extend(
-                    {**candidate, "database": str(other.resolve()), "database_name": other.name} for other in matched_files[1:]
-                )
     return candidates
 
 
@@ -2924,8 +2875,7 @@ def inspect_kakaotalk_key_store_file(
         relative_path = cbor_byte_array_to_text(pair[0])
         wrapped_dek = cbor_byte_array_to_bytes(pair[1])
         normalized_path = normalize_kakaotalk_relative_path(relative_path)
-        matched_files = key_store_files_for(file_index, path, normalized_path)
-        matched_file = matched_files[0] if len(matched_files) == 1 else None
+        matched_file = file_index.get(normalized_path.lower())
         is_chatlog = Path(normalized_path).name.lower() in chatlog_names or bool(
             CHATLOG_PATTERN.fullmatch(Path(normalized_path).name)
         )
@@ -2939,7 +2889,6 @@ def inspect_kakaotalk_key_store_file(
                 "wrapped_dek_length": len(wrapped_dek),
                 "wrapped_dek_sha256": hashlib.sha256(wrapped_dek).hexdigest(),
                 "wrapped_dek_format_hint": "aes-key-wrap-32-byte-dek" if len(wrapped_dek) == 40 else "unknown",
-                "matched_file_candidate_count": len(matched_files),
                 "matched_file": str(matched_file.resolve()) if matched_file else "",
                 "matched_file_size": matched_file.stat().st_size if matched_file else 0,
                 "matched_file_sha256": compute_hashes(matched_file)["sha256"] if matched_file else "",
@@ -3017,28 +2966,16 @@ def normalize_kakaotalk_relative_path(value: str) -> str:
     return normalized
 
 
-def key_store_files_for(index: Mapping[str, Sequence[Path]], key_store_path: Path, relative_path: str) -> list[Path]:
-    """Files ``relative_path`` of a key store can mean: the ones in the nearest folder above the key store that has any.
-
-    Every account folder has the same ``chat_data/chatLogs_<id>.edb`` names, so one hit elsewhere proves nothing."""
-    candidates = index.get(relative_path.lower(), ())
-    for folder in key_store_path.parents:
-        nearest = [path for path in candidates if path.is_relative_to(folder)]
-        if nearest:
-            return nearest
-    return list(candidates)
-
-
-def build_kakaotalk_relative_file_index(root: Path) -> dict[str, list[Path]]:
-    """Every file under ``root`` by each end of its relative path."""
-    index: dict[str, list[Path]] = {}
+def build_kakaotalk_relative_file_index(root: Path) -> dict[str, Path]:
+    index: dict[str, Path] = {}
     for path in sorted(root.rglob("*"), key=lambda item: str(item).lower()):
         if not path.is_file():
             continue
         normalized_relative = normalize_kakaotalk_relative_path(str(path.relative_to(root)))
-        parts = normalized_relative.lower().split("/")
-        for start in range(len(parts)):
-            index.setdefault("/".join(parts[start:]), []).append(path)
+        index.setdefault(normalized_relative.lower(), path)
+        parts = normalized_relative.split("/")
+        for start in range(1, len(parts)):
+            index.setdefault("/".join(parts[start:]).lower(), path)
     return index
 
 
@@ -4165,32 +4102,6 @@ def export_sqlcipher_database(
     key_hex: str,
     export_path: Path,
     timeout_seconds: float,
-    compatibility: int = 4,
-) -> dict[str, object]:
-    """Plaintext copy of the database and the committed pages of its WAL; the result says whether the WAL is in it."""
-    wal = scan_wal(database, page_size=None)
-    result = _export_sqlcipher_copy(
-        sqlcipher_path, database, key_hex=key_hex, export_path=export_path, timeout_seconds=timeout_seconds,
-        compatibility=compatibility, with_wal=bool(wal.pages),
-    )
-    if wal.pages and result["status"] == "failed":
-        wal = not_applied(wal, "WAL을 반영하면 DB가 읽히지 않아 본 파일만 읽음")
-        result = _export_sqlcipher_copy(
-            sqlcipher_path, database, key_hex=key_hex, export_path=export_path, timeout_seconds=timeout_seconds,
-            compatibility=compatibility, with_wal=False,
-        )
-    return {**result, **wal.row_fields()}
-
-
-def _export_sqlcipher_copy(
-    sqlcipher_path: str,
-    database: Path,
-    *,
-    key_hex: str,
-    export_path: Path,
-    timeout_seconds: float,
-    compatibility: int,
-    with_wal: bool,
 ) -> dict[str, object]:
     export_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="rapidtriage-sqlcipher-export-") as temp_dir:
@@ -4208,10 +4119,8 @@ def _export_sqlcipher_copy(
                 "error": script_error,
             }
         shutil.copy2(database, temp_db)
-        if with_wal:
-            shutil.copy2(database.with_name(database.name + "-wal"), temp_db.with_name(temp_db.name + "-wal"))
         commands = [
-            f"PRAGMA cipher_compatibility = {int(compatibility)};",
+            "PRAGMA cipher_compatibility = 4;",
             f"PRAGMA key = \"x'{key_hex[:64]}'\";",
             f"PRAGMA cipher_salt = \"x'{key_hex[64:96]}'\";",
             f"ATTACH DATABASE '{temp_export}' AS plaintext KEY '';",
@@ -4224,7 +4133,7 @@ def _export_sqlcipher_copy(
                 input="\n".join(commands) + "\n",
                 text=True,
                 capture_output=True,
-                timeout=max(timeout_seconds, SQLCIPHER_EXPORT_TIMEOUT_SECONDS),
+                timeout=max(timeout_seconds, 5.0),
             )
         except subprocess.TimeoutExpired:
             return {"exported": False, "status": "timeout", "export_path": str(export_path)}
@@ -4245,25 +4154,11 @@ def _export_sqlcipher_copy(
     }
 
 
-def count_postpatch_chat_rooms(exported_databases: Sequence[Path]) -> int:
-    """Rooms in every opened ``chatRoomList``, also the ones over the preview limit."""
-    total = 0
-    for database in exported_databases:
-        try:
-            with closing(sqlite3.connect(sqlite_readonly_uri(database, immutable=True), uri=True)) as connection:
-                if table_exists(connection, "chatRoomList"):
-                    total += int(connection.execute("SELECT COUNT(*) FROM chatRoomList").fetchone()[0])
-        except sqlite3.Error:
-            continue
-    return total
-
-
 def extract_postpatch_chat_room_previews(
     exported_databases: Sequence[Path],
     *,
     root: Path,
-    max_rooms: int = MAX_CHAT_ROOM_PREVIEWS,
-    source_databases: Mapping[str, str] | None = None,
+    max_rooms: int = 200,
 ) -> list[dict[str, object]]:
     """Extract post-BigBang room/message previews from SQLCipher-opened auxiliary EDBs.
 
@@ -4306,8 +4201,6 @@ def extract_postpatch_chat_room_previews(
             ]
             select_columns = ["chatId", "type", "lastChatMessage", "lastChatlog", *optional_columns]
             order_clause = " ORDER BY lastUpdatedAt DESC" if "lastUpdatedAt" in columns else ""
-            export_sha256 = compute_hashes(database).get("sha256", "")
-            source_database = (source_databases or {}).get(str(database), "")
             rows = connection.execute(
                 f"SELECT {', '.join(select_columns)} FROM chatRoomList{order_clause} LIMIT ?",
                 (max_rooms,),
@@ -4324,16 +4217,13 @@ def extract_postpatch_chat_room_previews(
                         "source_export_relative_path": str(database.relative_to(root))
                         if database.is_relative_to(root)
                         else database.name,
-                        "source_export_sha256": export_sha256,
-                        "source_database": source_database,
-                        "profile_path": str(kakaotalk_profile_root(Path(source_database))) if source_database else "",
+                        "source_export_sha256": compute_hashes(database).get("sha256", ""),
                         "chat_id": str(values.get("chatId") or ""),
                         "room_type": values.get("type") or "",
                         "room_title": values.get("chatRoomTitle") or "",
                         "active_members_count": values.get("activeMembersCount"),
                         "new_message_count": values.get("newMessageCount"),
                         "last_updated_at": values.get("lastUpdatedAt"),
-                        "last_updated_at_utc": timestamp_to_utc_iso(stored_integer(values.get("lastUpdatedAt")) or 0),
                         "last_log_id_by_chatlogs": str(values.get("lastLogId_ByCHATLOGS") or ""),
                         "last_log_id": str(values.get("lastLogId") or ""),
                         "direct_chat_member_id": str(values.get("directChatMemberId") or ""),
@@ -4410,31 +4300,21 @@ def build_kakaotalk_postpatch_room_evidence(
     message_residues: Sequence[Mapping[str, object]],
     max_residue_samples_per_room: int = 5,
 ) -> list[dict[str, object]]:
-    """Rooms of the previews by account folder and chat id, with the distinct messages of the memory residues.
-
-    A residue does not say whose account it is from: it goes to the room only when one account has that chat id."""
-    rooms: dict[tuple[str, str], dict[str, object]] = {}
-    log_ids: dict[tuple[str, str], set[str]] = {}
-
-    def room_of(key: tuple[str, str]) -> dict[str, object]:
-        return rooms.setdefault(
-            key,
-            {
-                "chat_id": key[1],
-                "profile_path": key[0],
-                "sources": [],
-                "preview": {},
-                "memory_message_count": 0,
-                "memory_residue_count": 0,
-                "memory_message_samples": [],
-            },
-        )
-
+    rooms: dict[str, dict[str, object]] = {}
     for preview in room_previews:
         chat_id = str(preview.get("chat_id") or "")
         if not chat_id:
             continue
-        room = room_of((str(preview.get("profile_path") or ""), chat_id))
+        room = rooms.setdefault(
+            chat_id,
+            {
+                "chat_id": chat_id,
+                "sources": [],
+                "preview": {},
+                "memory_message_count": 0,
+                "memory_message_samples": [],
+            },
+        )
         room["preview"] = {
             key: preview.get(key)
             for key in (
@@ -4452,25 +4332,24 @@ def build_kakaotalk_postpatch_room_evidence(
             if key in preview
         }
         room["sources"] = sorted(set([*room.get("sources", []), "chatListInfo.edb"]))
-    preview_keys: dict[str, list[tuple[str, str]]] = {}
-    for key in rooms:
-        preview_keys.setdefault(key[1], []).append(key)
     for residue in message_residues:
         chat_id = str(residue.get("chat_id") or "")
         if not chat_id:
             continue
-        keys = preview_keys.get(chat_id, [])
-        key = keys[0] if len(keys) == 1 else ("", chat_id)
-        room = room_of(key)
-        seen = log_ids.setdefault(key, set())
-        log_id = str(residue.get("log_id") or f"offset:{residue.get('source_path')}:{residue.get('source_offset')}")
-        repeated = log_id in seen
-        seen.add(log_id)
-        room["memory_message_count"] = len(seen)
-        room["memory_residue_count"] = int(room.get("memory_residue_count") or 0) + 1
+        room = rooms.setdefault(
+            chat_id,
+            {
+                "chat_id": chat_id,
+                "sources": [],
+                "preview": {},
+                "memory_message_count": 0,
+                "memory_message_samples": [],
+            },
+        )
+        room["memory_message_count"] = int(room.get("memory_message_count") or 0) + 1
         room["sources"] = sorted(set([*room.get("sources", []), "process-memory-json-residue"]))
         samples = room["memory_message_samples"]
-        if isinstance(samples, list) and not repeated and len(samples) < max_residue_samples_per_room:
+        if isinstance(samples, list) and len(samples) < max_residue_samples_per_room:
             sample = {
                 key: residue.get(key)
                 for key in (
@@ -4512,18 +4391,11 @@ def build_kakaotalk_postpatch_room_evidence(
 
 
 def safe_export_name(root: Path, database: Path) -> str:
-    """File name of the plaintext copy, different for every database under ``root``.
-
-    ``chatLogs_<id>.edb`` stays readable in it; the digest of the path keeps two accounts with the same room apart."""
     try:
         relative = database.relative_to(root)
     except ValueError:
-        relative = database
-    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", "_".join(relative.parts))
-    if name == str(relative):
-        return name
-    digest = hashlib.sha256(str(relative).encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
-    return f"{digest}_{name[-150:]}"
+        relative = Path(database.name)
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", "_".join(relative.parts))
 
 
 def redact_sqlcipher_key_candidate(candidate: Mapping[str, object]) -> dict[str, object]:
@@ -4692,7 +4564,6 @@ def memory_chat_message_residues(
             send_at = int(parsed.get("sendAt") or 0)
         except (TypeError, ValueError):
             continue
-        raw_send_at = parsed.get("sendAt")
         key = (chat_id, log_id, offset)
         if key in seen:
             continue
@@ -4705,11 +4576,11 @@ def memory_chat_message_residues(
             "json_size": consumed,
             "chat_id": chat_id,
             "log_id": log_id,
-            "author_id": stored_integer(parsed.get("authorId")),
-            "send_at": send_at if raw_send_at is not None else None,
+            "author_id": int(parsed.get("authorId") or 0) if str(parsed.get("authorId") or "").isdigit() else 0,
+            "send_at": send_at,
             "send_at_utc": timestamp_to_utc_iso(send_at),
-            "type": stored_integer(parsed.get("type")),
-            "deleted": kakaotalk_flag_set(parsed.get("deleted")),
+            "type": int(parsed.get("type") or 0) if str(parsed.get("type") or "").lstrip("-").isdigit() else 0,
+            "deleted": bool(parsed.get("deleted")),
             "message_text_length": len(message_text),
             "message_text_sha256": hashlib.sha256(message_text.encode("utf-8", errors="ignore")).hexdigest(),
             "attachment_length": len(attachment_text),
@@ -4727,16 +4598,6 @@ def memory_chat_message_residues(
             residue["attachment_preview"] = attachment_text[:1000]
         residues.append(residue)
     return residues
-
-
-def stored_integer(value: object) -> int | None:
-    """``value`` as an integer; ``None`` when there is none or it is no number."""
-    if value is None or value == "":
-        return None
-    try:
-        return int(value)  # type: ignore[call-overload]
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def timestamp_to_utc_iso(timestamp: int) -> str:
@@ -4761,7 +4622,7 @@ def analyze_memory_sqlite_carve(
     return carve_memory_sqlite(
         lambda size: read_bytes_at(source, offset, size),
         source_path=str(source.resolve()),
-        stem=f"{source.stem}-{hashlib.sha256(str(source.resolve()).encode('utf-8', errors='surrogatepass')).hexdigest()[:12]}",
+        stem=source.stem,
         offset=offset,
         carve_dir=carve_dir,
         max_carve_bytes=max_carve_bytes,
@@ -5237,24 +5098,21 @@ def resolve_decrypt_auth(
     ]
     pk_candidates = find_pk_candidates_from_root(deviceinfo_root) if deviceinfo_root is not None else []
     pk_key_materials = build_candidate_key_materials_from_pk_candidates(pk_candidates)
-    deviceinfo_sets = resolve_deviceinfo_sets(
+    deviceinfo = resolve_deviceinfo_fields(
         deviceinfo_root=deviceinfo_root,
         sys_uuid=sys_uuid or env_sys_uuid,
         hdd_model=hdd_model or env_hdd_model,
         hdd_serial=hdd_serial or env_hdd_serial,
     )
-    deviceinfo = deviceinfo_sets[0] if deviceinfo_sets else {}
     device_pragma_values: list[dict[str, str]] = []
-    for fields in deviceinfo_sets:
-        if not all(fields.get(field) for field in DEVICEINFO_FIELDS):
-            continue
+    if all(deviceinfo.get(field) for field in DEVICEINFO_FIELDS):
         if resolved_pragma_key:
             device_pragma_values.extend(
                 derive_pragma_candidates_from_deviceinfo(
                     pragma_key=parse_hex_bytes(str(resolved_pragma_key), expected_len=16, field_name="pragma_key_hex"),
-                    sys_uuid=fields["sys_uuid"],
-                    hdd_model=fields["hdd_model"],
-                    hdd_serial=fields["hdd_serial"],
+                    sys_uuid=str(deviceinfo["sys_uuid"]),
+                    hdd_model=str(deviceinfo["hdd_model"]),
+                    hdd_serial=str(deviceinfo["hdd_serial"]),
                     openssl_bin=openssl_bin,
                 )
             )
@@ -5263,9 +5121,9 @@ def resolve_decrypt_auth(
                 prefix_pragma_candidate_variants(
                     derive_pragma_candidates_from_deviceinfo(
                         pragma_key=bytes.fromhex(KAKAOTALK_DEVICE_PRAGMA_KEY_HEX),
-                        sys_uuid=fields["sys_uuid"],
-                        hdd_model=fields["hdd_model"],
-                        hdd_serial=fields["hdd_serial"],
+                        sys_uuid=str(deviceinfo["sys_uuid"]),
+                        hdd_model=str(deviceinfo["hdd_model"]),
+                        hdd_serial=str(deviceinfo["hdd_serial"]),
                         openssl_bin=openssl_bin,
                     ),
                     "builtin-deviceinfo-key",
@@ -5532,29 +5390,26 @@ def resolve_userdir_pragma_candidates(
             seen.add(value)
             candidates.append({"variant": str(stored.get("variant") or "stored-pragma"), "pragma": value})
     if pragma_key_hex:
-        deviceinfo_sets = resolve_deviceinfo_sets(
+        deviceinfo = resolve_deviceinfo_fields(
             deviceinfo_root=root,
             sys_uuid=sys_uuid,
             hdd_model=hdd_model,
             hdd_serial=hdd_serial,
         )
-        missing = [field for field in DEVICEINFO_FIELDS if not deviceinfo_sets or not deviceinfo_sets[0].get(field)]
+        missing = [field for field in DEVICEINFO_FIELDS if not deviceinfo.get(field)]
         if missing:
             raise KakaoTalkDecryptError(f"DeviceInfo fields missing for userDir brute force: {', '.join(missing)}")
-        for fields in deviceinfo_sets:
-            if not all(fields.get(field) for field in DEVICEINFO_FIELDS):
-                continue
-            for item in derive_pragma_candidates_from_deviceinfo(
-                pragma_key=parse_hex_bytes(pragma_key_hex, expected_len=16, field_name="pragma_key_hex"),
-                sys_uuid=fields["sys_uuid"],
-                hdd_model=fields["hdd_model"],
-                hdd_serial=fields["hdd_serial"],
-                openssl_bin=openssl_bin,
-            ):
-                value = str(item.get("pragma") or "")
-                if value and value not in seen:
-                    seen.add(value)
-                    candidates.append(dict(item))
+        for item in derive_pragma_candidates_from_deviceinfo(
+            pragma_key=parse_hex_bytes(pragma_key_hex, expected_len=16, field_name="pragma_key_hex"),
+            sys_uuid=deviceinfo["sys_uuid"],
+            hdd_model=deviceinfo["hdd_model"],
+            hdd_serial=deviceinfo["hdd_serial"],
+            openssl_bin=openssl_bin,
+        ):
+            value = str(item.get("pragma") or "")
+            if value and value not in seen:
+                seen.add(value)
+                candidates.append(dict(item))
     return candidates
 
 
@@ -5784,44 +5639,33 @@ def derive_pragma_from_deviceinfo(
     )[0]["pragma"]
 
 
-def resolve_deviceinfo_sets(
+def resolve_deviceinfo_fields(
     *,
     deviceinfo_root: Path | None,
     sys_uuid: str | None,
     hdd_model: str | None,
     hdd_serial: str | None,
-) -> list[dict[str, str]]:
-    """DeviceInfo fields to try, complete sets first; the given values replace the ones of every key in the evidence."""
-    given = {
-        key: value
-        for key, value in (("sys_uuid", sys_uuid), ("hdd_model", hdd_model), ("hdd_serial", hdd_serial))
-        if value
+) -> dict[str, str]:
+    values = {
+        "sys_uuid": sys_uuid or "",
+        "hdd_model": hdd_model or "",
+        "hdd_serial": hdd_serial or "",
     }
-    if len(given) == len(DEVICEINFO_FIELDS) or deviceinfo_root is None:
-        return [given] if given else []
-    sets: list[dict[str, str]] = []
-    for hive_path in sorted(deviceinfo_root.rglob("NTUSER.DAT"), key=lambda item: str(item).lower()):
-        for extracted in extract_deviceinfo_sets_from_native_hive(hive_path):
-            fields = {**extracted, **given}
-            if fields not in sets:
-                sets.append(fields)
-    if not sets:
-        return [given] if given else []
-    return sorted(sets, key=len, reverse=True)
+    if all(values.values()) or deviceinfo_root is None:
+        return {key: value for key, value in values.items() if value}
+    extracted = extract_deviceinfo_from_root(deviceinfo_root)
+    for key in DEVICEINFO_FIELDS:
+        if not values.get(key) and extracted.get(key):
+            values[key] = extracted[key]
+    return {key: value for key, value in values.items() if value}
 
 
-def extract_deviceinfo_sets_from_native_hive(path: Path) -> list[dict[str, str]]:
-    r"""The DeviceInfo fields of each ``KakaoTalk\DeviceInfo[\<date>]`` key; a damaged hive gives what a value scan finds."""
-    try:
-        walked = walk_registry_hive_values(path.read_bytes())
-    except (OSError, RegistryHiveError):
-        sets = []
-    else:
-        sets = deviceinfo_sets_from_hive_values(walked["values"], DEVICEINFO_FIELD_ALIASES)  # type: ignore[arg-type]
-    if sets:
-        return sets
-    scanned = extract_deviceinfo_from_native_hive(path)
-    return [scanned] if scanned else []
+def extract_deviceinfo_from_root(root: Path) -> dict[str, str]:
+    for hive_path in sorted(root.rglob("NTUSER.DAT"), key=lambda item: str(item).lower()):
+        values = extract_deviceinfo_from_native_hive(hive_path)
+        if values:
+            return values
+    return {}
 
 
 def extract_deviceinfo_from_native_hive(path: Path) -> dict[str, str]:
@@ -5990,7 +5834,9 @@ def extract_user_id_candidates_from_reg_export(path: Path) -> list[dict[str, obj
         name = canonical_user_id_field_name(match.group("name"))
         if not name:
             continue
-        value = normalize_kakaotalk_user_id_value(reg_export_value(match))
+        value = normalize_kakaotalk_user_id_value(
+            match.group("string") if match.group("string") is not None else match.group("raw") or ""
+        )
         if not looks_like_kakaotalk_user_id(value):
             continue
         candidates.append(
@@ -6247,21 +6093,9 @@ def find_chatlog_databases(root: Path) -> list[Path]:
     ]
 
 
-def apply_legacy_wal(database: Path, plaintext: Path, wal: WalResult, *, key: bytes, iv: bytes) -> None:
-    round_keys = decrypt_round_keys(key)
-    apply_wal(
-        database,
-        plaintext,
-        wal,
-        page_size=PAGE_SIZE,
-        decrypt_page=lambda page: aes_cbc_decrypt(key, iv, page, round_keys=round_keys),
-    )
-
-
 def analyze_chatlog_database(
     path: Path,
     *,
-    root: Path,
     auth: DecryptAuth,
     include_message_preview: bool,
     write_decrypted: bool,
@@ -6332,6 +6166,7 @@ def analyze_chatlog_database(
             entry["validation"] = {**dict(entry["validation"]), "sqlite_header_confirmed": False}
             return entry
         entry["decrypt_status"] = "success"
+        entry["decrypted_sha256"] = hashlib.sha256(decrypted).hexdigest()
         if matched_material:
             entry["matched_key_source"] = str(matched_material.get("source") or "")
             entry["matched_pragma_variant"] = str(matched_material.get("pragma_variant") or "")
@@ -6339,7 +6174,7 @@ def analyze_chatlog_database(
             entry["matched_user_id_sha256"] = str(matched_material.get("user_id_sha256") or "")
 
         if write_decrypted:
-            decrypted_path = decrypted_dir / f"{safe_export_name(root, path)}.sqlite"
+            decrypted_path = decrypted_dir / f"{path.stem}.sqlite"
             decrypted_path.write_bytes(decrypted)
             temp_path = decrypted_path
             entry["decrypted_path"] = str(decrypted_path)
@@ -6349,24 +6184,11 @@ def analyze_chatlog_database(
             temp_file.close()
             temp_path = Path(temp_file.name)
 
-        def inspect() -> dict[str, object]:
-            return inspect_decrypted_sqlite(
-                temp_path, include_message_preview=include_message_preview, max_messages=max_messages
-            )
-
-        wal = scan_wal(path, page_size=PAGE_SIZE)
-        if wal.pages and matched_material:
-            apply_legacy_wal(path, temp_path, wal, key=matched_material["key"], iv=matched_material["iv"])  # type: ignore[arg-type]
-        try:
-            sqlite_result = inspect()
-        except sqlite3.DatabaseError:
-            if not wal.pages:
-                raise
-            wal = not_applied(wal, "WAL을 반영하면 DB가 읽히지 않아 본 파일만 읽음")
-            temp_path.write_bytes(decrypted)
-            sqlite_result = inspect()
-        entry["decrypted_sha256"] = compute_hashes(temp_path).get("sha256", "")
-        entry.update(wal.row_fields())
+        sqlite_result = inspect_decrypted_sqlite(
+            temp_path,
+            include_message_preview=include_message_preview,
+            max_messages=max_messages,
+        )
         entry.update(sqlite_result)
         entry["sqlite_status"] = "opened"
         entry["validation"] = {
@@ -6454,17 +6276,13 @@ def inspect_decrypted_sqlite(
         candidates = []
         previews = []
         total_messages = 0
-        # WHY: Windows chatLogs schema: a chat database keeps its messages in chatLogs only; other tables also have text columns.
-        chat_table = next((table["name"] for table in tables if str(table["name"]).lower() == "chatlogs"), None)
         for table in tables:
             columns = table_columns(connection, table)
             candidate = build_message_table_candidate(connection, table, columns, max_messages=max_messages)
             if candidate is None:
                 continue
-            counted = chat_table is None or table["name"] == chat_table
-            if counted:
-                total_messages += int(candidate.get("row_count") or 0)
-            if include_message_preview and counted:
+            total_messages += int(candidate.get("row_count") or 0)
+            if include_message_preview:
                 previews.extend(candidate.get("message_previews") or [])
             candidate_without_previews = dict(candidate)
             candidate_without_previews.pop("message_previews", None)
@@ -6484,7 +6302,7 @@ def build_kakaotalk_media_inventory(
     root: Path,
     exported_sqlite_paths: Sequence[Path],
     include_message_preview: bool = False,
-    max_attachment_rows: int = MAX_MEDIA_ATTACHMENT_ROWS,
+    max_attachment_rows: int = 2000,
     max_local_files: int = 20000,
     hash_limit_bytes: int = 100 * 1024 * 1024,
 ) -> dict[str, object]:
@@ -6492,25 +6310,23 @@ def build_kakaotalk_media_inventory(
 
     local_index = build_kakaotalk_local_media_index(root, max_files=max_local_files, hash_limit_bytes=hash_limit_bytes)
     attachments: list[dict[str, object]] = []
-    attachment_total = 0
     for sqlite_path in exported_sqlite_paths:
-        if not sqlite_path.exists():
+        if not sqlite_path.exists() or len(attachments) >= max_attachment_rows:
             continue
-        rows, found = extract_kakaotalk_attachment_rows(
-            sqlite_path,
-            local_index=local_index,
-            include_message_preview=include_message_preview,
-            remaining=max_attachment_rows - len(attachments),
+        attachments.extend(
+            extract_kakaotalk_attachment_rows(
+                sqlite_path,
+                local_index=local_index,
+                include_message_preview=include_message_preview,
+                remaining=max_attachment_rows - len(attachments),
+            )
         )
-        attachments.extend(rows)
-        attachment_total += found
     class_counts = Counter(str(row.get("media_class") or "unknown") for row in attachments)
     review_counts = Counter(str(row.get("review_status") or "unknown") for row in attachments)
     return {
         "parser": KAKAOTALK_MEDIA_INVENTORY_VERSION,
         "summary": {
             "attachment_count": len(attachments),
-            "attachment_total": attachment_total,
             "attachment_class_counts": dict(class_counts),
             "attachment_review_status_counts": dict(review_counts),
             "local_match_count": sum(1 for row in attachments if int(row.get("local_match_count") or 0) > 0),
@@ -6518,7 +6334,7 @@ def build_kakaotalk_media_inventory(
             "local_cng_cache_file_count": local_index["summary"]["cng_count"],
             "directly_viewable_local_file_count": local_index["summary"]["direct_viewable_count"],
             "hash_indexed_local_file_count": local_index["summary"]["hash_indexed_count"],
-            "truncated": attachment_total > len(attachments) or local_index["summary"]["truncated"],
+            "truncated": len(attachments) >= max_attachment_rows or local_index["summary"]["truncated"],
         },
         "attachments": attachments,
         "local_media_files": local_index["files"][:500],
@@ -6542,45 +6358,37 @@ def extract_kakaotalk_attachment_rows(
     local_index: Mapping[str, object],
     include_message_preview: bool,
     remaining: int,
-) -> tuple[list[dict[str, object]], int]:
-    """At most ``remaining`` attachment rows, and how many attachments the messages of the database have."""
+) -> list[dict[str, object]]:
+    if remaining <= 0:
+        return []
     chat_id = chat_id_from_path(sqlite_path)
     connection = sqlite3.connect(sqlite_readonly_uri(sqlite_path, immutable=True), uri=True)
     connection.row_factory = sqlite3.Row
     rows: list[dict[str, object]] = []
-    total = 0
     try:
         if not table_exists(connection, "chatLogs"):
-            return [], 0
+            return []
         columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(chatLogs)").fetchall()}
         if "attachement" not in columns:
-            return [], 0
-        selected = ["logId", "authorId", "type", "sendAt", "message", "attachement", "is_encrypt_delete_msg"]
+            return []
+        selected = ["logId", "authorId", "type", "sendAt", "message", "attachement"]
         selected = [column for column in selected if column in columns]
-        order = [column for column in ("sendAt", "logId") if column in columns] or ["rowid"]
         sql = (
             f"SELECT {', '.join(quote_identifier(column) for column in selected)} "
-            f"FROM chatLogs WHERE COALESCE(attachement, '') NOT IN ('', '{{}}') ORDER BY {', '.join(order)}"
+            "FROM chatLogs WHERE COALESCE(attachement, '') NOT IN ('', '{}') ORDER BY sendAt, logId LIMIT ?"
         )
-        for record in connection.execute(sql):
+        for record in connection.execute(sql, (remaining,)):
             raw_attachment = str(record["attachement"] or "")
             try:
-                parsed = evidence_json(raw_attachment)
+                attachment = evidence_json(raw_attachment)
             except (ValueError, RecursionError):
-                parsed = {"_parse_error": True}
-            files = [
-                file_part(entry)
-                for entry in (parsed if isinstance(parsed, list) else [parsed])
-                if isinstance(entry, Mapping)
-            ]
-            items = [item for entry in files if entry for item in expand_kakaotalk_attachment_items(entry)]
-            total += len(items)
-            message_type = stored_integer(record["type"]) if "type" in record.keys() else None
-            for item_index, item in enumerate(items):
+                attachment = {"_parse_error": True}
+            message_type = int(record["type"] or 0) if "type" in record.keys() else 0
+            for item_index, item in enumerate(expand_kakaotalk_attachment_items(attachment)):
                 if len(rows) >= remaining:
                     break
                 candidates, reasons = match_kakaotalk_local_media(item, local_index)
-                media_class = classify_kakaotalk_attachment(message_type or 0, item)
+                media_class = classify_kakaotalk_attachment(message_type, item)
                 row = {
                     "source_sqlite": str(sqlite_path.resolve()),
                     "chat_id": chat_id,
@@ -6614,12 +6422,13 @@ def extract_kakaotalk_attachment_rows(
                     "attachment_json_sha256": hashlib.sha256(raw_attachment.encode("utf-8", errors="replace")).hexdigest(),
                 }
                 if include_message_preview and "message" in record.keys():
-                    replaced = "is_encrypt_delete_msg" in record.keys() and kakaotalk_flag_set(record["is_encrypt_delete_msg"])
-                    row["message_preview"] = "" if replaced else truncate_text(str(record["message"] or ""), 200)
+                    row["message_preview"] = truncate_text(str(record["message"] or ""), 200)
                 rows.append(row)
+            if len(rows) >= remaining:
+                break
     finally:
         connection.close()
-    return rows, total
+    return rows
 
 
 def build_kakaotalk_local_media_index(
@@ -6753,8 +6562,7 @@ def expand_kakaotalk_attachment_items(attachment: Mapping[str, object]) -> list[
 
 
 def classify_kakaotalk_attachment(message_type: int, attachment: Mapping[str, object]) -> str:
-    original_type = message_type & ~DELETED_TYPE_FLAG if message_type >= DELETED_TYPE_FLAG else message_type
-    label = KAKAOTALK_ATTACHMENT_TYPE_LABELS.get(original_type, "attachment")
+    label = KAKAOTALK_ATTACHMENT_TYPE_LABELS.get(message_type, "attachment")
     if label == "attachment":
         mime = str(first_attachment_scalar(attachment, "mt", "mime", "contentType")).lower()
         names = " ".join(kakao_attachment_basenames(attachment)).lower()
@@ -6897,8 +6705,7 @@ def build_message_table_candidate(
         return None
     sender_columns = rank_columns(column_names, SENDER_COLUMN_HINTS)[:3]
     time_columns = rank_columns(column_names, TIME_COLUMN_HINTS)[:3]
-    deletion_columns = [name for name in column_names if name.lower() in DELETION_COLUMNS]
-    selected_columns = list(dict.fromkeys(text_columns[:3] + sender_columns + time_columns + deletion_columns))
+    selected_columns = list(dict.fromkeys(text_columns[:3] + sender_columns + time_columns))
     row_count = int(table.get("row_count") or 0)
     previews = fetch_message_previews(
         connection,
@@ -6944,12 +6751,10 @@ def fetch_message_previews(
     for row in rows:
         values = dict(zip(["rowid", *selected_columns], row))
         message_value = first_text_value(values, text_columns)
-        replaced = any(kakaotalk_flag_set(value) for key, value in values.items() if key.lower() == "is_encrypt_delete_msg")
         previews.append(
             {
                 "table": table_name,
                 "rowid": values.get("rowid"),
-                **({"message_text_is_ciphertext_of_deleted_message": True} if replaced else {}),
                 "message_text": truncate_text(message_value, 500),
                 "message_text_sha256": hashlib.sha256(message_value.encode("utf-8", errors="ignore")).hexdigest()
                 if message_value
