@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from typing import NamedTuple
 
 from ..evidence_text import stored_path
 from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
@@ -49,17 +51,21 @@ class RowLinks:
         return self._id("target_id", "current_id", target_type, current_id)
 
 
+def _artifact_details(data: Mapping[str, object]) -> dict[str, object]:
+    shared, own = data.get(SHARED_DETAILS_KEY), data.get("details")
+    details = {**(shared if isinstance(shared, Mapping) else {}), **(own if isinstance(own, Mapping) else {})}
+    details.pop("parser_version", None)
+    return details
+
+
 def _artifact_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
     data = json.loads(artifact_row_data_json(row))
-    details = dict(data["details"]) if isinstance(data.get("details"), Mapping) else {}
+    details = _artifact_details(data)
     if row["parser_name"] == _INDICATOR_PARSER:
         raw = details.get("raw") if isinstance(details.get("raw"), Mapping) else {}
         return [["indicator", row["artifact_type"], raw.get("type"), raw.get("value"), raw.get("rule_id")]]
     from ..review_carryover.comparison import _without_engine_provenance
 
-    shared = data.get(SHARED_DETAILS_KEY)
-    details = {**(shared if isinstance(shared, Mapping) else {}), **details}
-    details.pop("parser_version", None)
     locator = data.pop("source_locator", None)
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
@@ -155,7 +161,9 @@ def link_marked_rows(
 def follow_rows(
     connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int, *, same_evidence: bool,
 ) -> dict[int, int]:
-    """``{row id in previous: row id in current}`` of the targets whose identity both imports hold equally often."""
+    """``{row id in previous: row id in current}`` of the targets whose identity both imports hold equally often.
+
+    With ``same_evidence``, an artifact row a newer parser reads differently is followed too (:func:`_follow_reread_rows`)."""
     keys_of = _KEYS[table]
     artifact_types: set[str] = set()
     if table == "artifact":
@@ -183,4 +191,104 @@ def follow_rows(
             if new and len(old) == len(new):
                 found[row_id] = new[old.index(row_id)]
                 break
+    if table == "artifact" and same_evidence and len(found) < len(digests):
+        rest = {row_id for row_id in digests if row_id not in found}
+        found.update(_follow_reread_rows(connection, rest, previous, current, artifact_types))
     return found
+
+
+class _Reread(NamedTuple):
+    """The artifact rows of one import that lie in the groups looked at, in import order."""
+
+    keys: dict[int, list[str]]
+    values: dict[int, dict[str, str]]
+    groups: dict[tuple[str, ...], list[int]]
+
+    def held(self, group: tuple[str, ...]) -> Counter[tuple[str, str]]:
+        """How many rows of ``group`` hold each value."""
+        return Counter(item for row_id in self.groups.get(group, ()) for item in self.values[row_id].items())
+
+
+def _values(value: object, path: str = "") -> Iterator[tuple[str, str]]:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _values(item, f"{path}.{key}")
+    else:
+        yield path, json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _follow_reread_rows(
+    connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, artifact_types: set[str]
+) -> dict[int, int]:
+    """Artifact rows whose recorded values another parser version changed, followed on unchanged evidence.
+
+    Within one output, type and path the rows no exact key follows must be equally many in both imports. A row is then
+    followed to the one at its place, if the two hold a value no other row of the group holds, no other row shares as
+    many of those, and most of the fields both have are equal."""
+    groups: set[tuple[str, ...]] = set()
+
+    def read(source_id: int, *, only: Collection[int] | None = None) -> _Reread:
+        found = _Reread({}, {}, {})
+        for row in _rows(connection, "artifact", source_id, artifact_types):
+            row_id = int(row["id"])
+            if row["parser_name"] == _INDICATOR_PARSER or (only is not None and row_id not in only):
+                continue
+            data = json.loads(artifact_row_data_json(row))
+            output = (data.get("source_locator") or {}).get("output_name")
+            group = (str(output), str(row["artifact_type"]), str(data.get("path")))
+            if only is not None:
+                groups.add(group)
+            elif group in groups:
+                keys = _artifact_keys(row, same_evidence=True)
+                found.keys[row_id] = [stable_payload_sha256([level, key]) for level, key in enumerate(keys)]
+                found.values[row_id] = {**dict(_values(_artifact_details(data))), "title": str(row["title"])}
+                found.groups.setdefault(group, []).append(row_id)
+        return found
+
+    read(previous, only=targets)
+    before, after = read(previous), read(current)
+    found: dict[int, int] = {}
+    for group, rows in before.groups.items():
+        exact = _exact_pairs(rows, after.groups.get(group, []), before.keys, after.keys)
+        taken = set(exact.values())
+        old = [row_id for row_id in rows if row_id not in exact]
+        new = [row_id for row_id in after.groups.get(group, []) if row_id not in taken]
+        if len(old) != len(new):
+            continue
+        # WHY: a value many rows of the evidence file share (a user, a channel) does not say which of them a row is.
+        held_before, held_after = before.held(group), after.held(group)
+        holder = {
+            item: row_id for row_id in new for item in after.values[row_id].items() if held_after[item] == held_before[item] == 1
+        }
+        for place, row_id in enumerate(old):
+            if row_id not in targets:
+                continue
+            mine, theirs = before.values[row_id], after.values[new[place]]
+            named = Counter(holder[item] for item in mine.items() if item in holder).most_common(2)
+            both = mine.keys() & theirs.keys()
+            equal = sum(mine[field] == theirs[field] for field in both)
+            if named and named[0][0] == new[place] and (len(named) == 1 or named[1][1] < named[0][1]) and equal * 2 > len(both):
+                found[row_id] = new[place]
+    return found
+
+
+def _exact_pairs(
+    old: Sequence[int], new: Sequence[int], old_keys: Mapping[int, list[str]], new_keys: Mapping[int, list[str]]
+) -> dict[int, int]:
+    """The rows of one group that an exact key follows, whether a mark names them or not."""
+
+    def by_key(rows: Sequence[int], keys: Mapping[int, list[str]]) -> dict[str, list[int]]:
+        found: dict[str, list[int]] = {}
+        for row_id in rows:
+            for key in keys[row_id]:
+                found.setdefault(key, []).append(row_id)
+        return found
+
+    before, after = by_key(old, old_keys), by_key(new, new_keys)
+    pairs: dict[int, int] = {}
+    for row_id in old:
+        for key in old_keys[row_id]:
+            if len(before[key]) == len(after.get(key, ())):
+                pairs[row_id] = after[key][before[key].index(row_id)]
+                break
+    return pairs
