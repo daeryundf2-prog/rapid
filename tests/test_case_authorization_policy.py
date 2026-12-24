@@ -173,6 +173,70 @@ def test_historic_link_without_source_binding_cannot_deliver_run_outputs(fixture
     assert exporter.get(f"/api/runs/{run_id}/source-file", params={"path": str(raw[OWN])}).status_code == 403
 
 
+def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
+    """The case link vouches for the run's evidence and output folder, not for roots its summary names."""
+    runs, raw, _, local, app, _ = fixture
+    store = app.state.case_workspace._store
+    job = store.get(runs[OWN])
+    foreign = str(raw[OTHER].parent)
+    reader = client_for(app, "reader")
+    own, other = ({"path": str(raw[case])} for case in (OWN, OTHER))
+    for name, change in {
+        "scan scope": {"scan_scope_root": foreign},
+        "root": {"root": foreign},
+        "stage": {"source": {"analysis_root": foreign, "stage_dir": foreign}},
+    }.items():
+        summary = job.summary
+        job.summary = {**summary, **change}
+        try:
+            assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 403, name
+            exporter = client_for(app, "exporter")
+            assert exporter.get(f"/api/runs/{runs[OWN]}/source-file", params=other).status_code == 403, name
+            assert exporter.post(f"/api/runs/{runs[OWN]}/extract", json={"rows": [other]}).status_code == 403, name
+            assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200, name
+            # WHY: without case grants the server keeps reading the evidence folders the run recorded.
+            assert local.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 200, name
+        finally:
+            job.summary = summary
+    assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=own).status_code == 200
+
+
+def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
+    runs, raw, _, _, app, _ = fixture
+    job = app.state.case_workspace._store.get(runs[OWN])
+    rows = raw[OTHER].with_name("rows.jsonl")
+    rows.write_text(json.dumps({"artifact_type": "browser-visit", "path": "other-case-row"}) + "\n", encoding="utf-8")
+    output = job.output_dir() / "browser.json"
+    output.write_text(json.dumps({"record_count": 1, "records_path": str(rows), "artifacts": []}), encoding="utf-8")
+    summary = job.summary
+    job.summary = {**summary, "outputs": {**summary["outputs"], "artifacts_browser": str(output)}}
+    reader = client_for(app, "reader")
+    for query in ("kind=browser", "kind=browser&q=other", "path_contains=other", "kind=browser&sort=timestamp"):
+        response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
+        assert response.status_code != 200 and "other-case-row" not in response.text, query
+    problems = reader.get(f"/api/runs/{runs[OWN]}/problems").json()
+    assert "output-unreadable" in [group["reason_id"] for group in problems["groups"]]
+
+
+def test_an_analysis_row_never_opens_the_evidence_of_another_case(fixture, monkeypatch):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    foreign = raw[OTHER]
+    folder = store.get(runs[OWN]).output_dir() / "analyses" / "planted"
+    folder.mkdir(parents=True)
+    (folder / "analysis.json").write_text(json.dumps({
+        "analysis_id": "planted", "kind": "vsc-compare", "status": "completed", "row_count": 1,
+        "options": {"snapshot_root": str(foreign.parent)},
+    }), encoding="utf-8")
+    (folder / "rows.jsonl").write_text(json.dumps({"path": str(foreign)}) + "\n", encoding="utf-8")
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_ROOTS", str(foreign.parent.parent))
+    response = client_for(app, "reader").get(
+        f"/api/runs/{runs[OWN]}/source-text",
+        params={"path": str(foreign), "analysis_id": "planted", "locator": "/rows/0"},
+    )
+    assert response.status_code == 403
+
+
 def test_official_csv_permission_is_checked_again_for_each_request(fixture):
     runs, _, _, local, app, grants = fixture
     path = f"/api/runs/{runs[OWN]}/export-permission"

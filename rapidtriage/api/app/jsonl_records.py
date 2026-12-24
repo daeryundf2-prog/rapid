@@ -28,6 +28,7 @@ from ...core.artifact_profiles import (
     expand_profile,
     resolve_records_path,
 )
+from .helpers import CASE_GRANTS_APPLY
 
 LOGGER = logging.getLogger(__name__)
 
@@ -105,10 +106,18 @@ def expand_row(
 
 
 def jsonl_records_path(payload: Mapping[str, object], payload_path: Path | str | None) -> Path | None:
-    """The payload's JSONL stream, or ``None`` for inline payloads."""
+    """The payload's JSONL stream, or ``None`` for inline payloads.
+
+    Under case grants it must lie in the folder of its payload (:class:`PermissionError`): the payload of
+    an imported run is data, and the rows it names can be those of another case.
+    """
     if not (payload.get("records_path") or payload.get("records_file")):
         return None
-    return resolve_records_path(payload, payload_path)
+    records = resolve_records_path(payload, payload_path)
+    if CASE_GRANTS_APPLY.get() and records is not None and payload_path is not None:
+        if not records.resolve().is_relative_to(Path(payload_path).resolve().parent):
+            raise PermissionError(f"artifact rows are outside the folder of their output: {records}")
+    return records
 
 
 def iter_artifact_records(

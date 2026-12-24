@@ -23,6 +23,7 @@ from ....core.user_tokens import (
 )
 from ..constants import MUTATING_METHODS
 from ..helpers import (
+    CASE_GRANTS_APPLY,
     REQUEST_TOKEN_ACTOR,
     allowed_api_hosts,
     request_host,
@@ -114,10 +115,10 @@ def _internal_error(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> None:
+def _install_auth(api: FastAPI, auth: ApiAuth, *, case_grants: bool) -> None:
     """Host, origin and token checks, the request's actor, and a crash report for an unhandled error.
 
-    ``private_responses``: API answers depend on the caller, so no cache may keep them.
+    ``case_grants``: API answers depend on the caller, so no cache may keep them.
     """
     user_tokens = auth.user_tokens
     # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
@@ -161,14 +162,16 @@ def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> No
             # Who acts is the server's call (per-user token, else RAPIDTRIAGE_REVIEWER); every
             # write path reads it through helpers.resolve_request_reviewer / server_actor.
             actor_reset = REQUEST_TOKEN_ACTOR.set(token_name)
+            grants_reset = CASE_GRANTS_APPLY.set(case_grants)
             try:
                 request.state.actor = server_actor()
                 request.state.token_actor = token_name
                 response = await call_next(request)
-                if private_responses and path.startswith("/api/"):
+                if case_grants and path.startswith("/api/"):
                     response.headers["Cache-Control"] = "private, no-store"
                 return response
             finally:
+                CASE_GRANTS_APPLY.reset(grants_reset)
                 REQUEST_TOKEN_ACTOR.reset(actor_reset)
         except Exception as exc:
             return _internal_error(request, exc)

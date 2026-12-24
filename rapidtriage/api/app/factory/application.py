@@ -195,7 +195,7 @@ def create_app(
 
     _install_run_write_guard(api, store)
     _install_latency_telemetry(api)
-    _install_auth(api, auth, private_responses=bool(case_access_path))
+    _install_auth(api, auth, case_grants=bool(case_access_path))
     # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
     # else once the bytes read pass the cap (audit GAP-6).
     api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)

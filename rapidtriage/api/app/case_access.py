@@ -141,6 +141,10 @@ def case_access_dependency(policy_file: Path, workspace: CaseWorkspace, store: R
             required = "export"
         else:
             raise _deny()
+        if "analysis_id" in request.query_params:
+            # WHY: an analysis row opens a file under roots the analysis state in the output folder names,
+            # so it can be evidence of another case; analyses are not among the reviewed routes.
+            raise _deny()
         try:
             snapshot = workspace.intake.get_snapshot(request.path_params["run_id"])
             if (
