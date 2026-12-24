@@ -77,7 +77,7 @@ def build_snippet(
 def _row_payload(
     row: sqlite3.Row,
     *,
-    tz: dt.timedelta,
+    tz: dt.tzinfo,
     terms: list[tuple[str, str]],
     regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
     highlight: bool,

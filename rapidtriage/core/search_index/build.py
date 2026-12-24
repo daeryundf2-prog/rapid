@@ -103,8 +103,10 @@ from .writer import (
     IndexWriter,
     _collect_doc_meta,
     _timeline_offset,
+    _timeline_zone,
     _write_analysis,
     _write_kind,
+    _zone_meta,
 )
 
 __all__ = [
@@ -339,6 +341,7 @@ def build_search_index(
                 "source_summary_sha256": summary_sha256(summary),
                 "sources": sources,
                 "tz": format_offset(tz) if tz is not None else "",
+                **_zone_meta(ctx.zone_fields, _timeline_zone(timeline_path), tz),
                 "tz_source": "registry" if ctx.tz_offset is not None else ("timeline" if tz is not None else ""),
                 "tokenizer": tokenizer,
                 "analyses_indexed": indexed,

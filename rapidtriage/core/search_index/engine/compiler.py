@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -14,7 +13,8 @@ from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
 from ..row_values import unindexed_value_note
 from ..schema import TOKENIZER_TRIGRAM
-from ..textutil import HASH_LENGTHS, fold, nfc, normalize_hash, path_key
+from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
+from ..zone import offset_sql
 from .values import (
     _bool,
     _items,
@@ -107,7 +107,7 @@ class Driver:
 class CompileContext:
     connection: sqlite3.Connection
     tokenizer: str
-    tz: dt.timedelta
+    tz: Zone
     ref_ms: int | None
     options: SearchOptions
     review_provider: ReviewProvider | None = None
@@ -123,6 +123,7 @@ class CompileContext:
     temp_tables: int = 0
     uses_review: bool = False
     zone_undetermined: int = 0
+    fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
     def warn(self, message: str) -> None:
@@ -131,10 +132,18 @@ class CompileContext:
 
     def warn_undetermined_times(self) -> None:
         """A time condition decides UTC instants only; say how many indexed times it cannot decide."""
+        if self.fixed_offset_note:
+            self.warn(self.fixed_offset_note)
         if self.zone_undetermined:
             self.warn(
                 f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {self.zone_undetermined:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
             )
+
+
+def after_hours_sql(column: str, offset: str) -> str:
+    """``column`` (epoch ms) lies in the night hours of the clock ``offset`` seconds (SQL) east of UTC."""
+    clock = f"((({column} / 1000 + {offset}) % 86400) + 86400) % 86400"
+    return f"({clock} >= {AFTER_HOURS_START * 3600} OR {clock} < {AFTER_HOURS_END * 3600})"
 
 
 class Compiler:
@@ -455,13 +464,9 @@ class Compiler:
     def field_afterhours(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         wanted = _bool(value, "afterhours")
         self.ctx.warn_undetermined_times()
-        offset = int(self.ctx.tz.total_seconds())
-        expression = "(((d.ts / 1000 + ?) % 86400) + 86400) % 86400"
-        inside = f"({expression} >= ? OR {expression} < ?)"
-        params: list[object] = [offset, AFTER_HOURS_START * 3600, offset, AFTER_HOURS_END * 3600]
-        if wanted:
-            return f"d.ts IS NOT NULL AND {inside}", params
-        return f"d.ts IS NOT NULL AND NOT {inside}", params
+        low, high = self.ctx.connection.execute("SELECT MIN(ts), MAX(ts) FROM search_doc").fetchone()
+        inside = after_hours_sql("d.ts", offset_sql(self.ctx.tz, "d.ts", low, high))
+        return f"d.ts IS NOT NULL AND {'' if wanted else 'NOT '}{inside}", []
 
     def field_gap(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         text = _scalar(value, "gap").lstrip(">=").strip()

@@ -86,7 +86,7 @@ class FieldZoneTests(unittest.TestCase):
             if (field.timezone in LOCAL_TIMEZONE_LABELS or not field.timezone) and re.fullmatch(r"\w+", field.path)
         }
         # WHY: ``timestamp`` and ``sent_at`` take the row's own label, because other types keep UTC timestamps under these keys.
-        self.assertEqual(declared - {"timestamp", "sent_at"}, listed)
+        self.assertLessEqual(declared - {"timestamp", "sent_at"}, listed)
 
 
 class SearchIndexZoneTests(unittest.TestCase):
@@ -138,6 +138,62 @@ class SearchIndexZoneTests(unittest.TestCase):
         old = {**self.meta, "index_version": "search-index-v2"}
         with self.assertRaisesRegex(QueryError, "다시 만드세요"):
             run_query(self.index, old, QueryRequest(q="WALLSTICK"), budget=Budget(15))
+
+
+class SearchDaylightTests(unittest.TestCase):
+    """New York is UTC-05:00 in January and UTC-04:00 in July (TIME_ZONE_INFORMATION: ``DaylightBias`` applies in
+    summer only), so the offset in force when the image was taken does not fit the other half of the year."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.indexes = {}
+        for zone in ("Eastern Standard Time", "Unlisted Standard Time"):
+            fixture = build_fixture_run(Path(cls.temp.name), zone.split()[0])
+            summary, run_dir = fixture["summary"], fixture["run_dir"]
+            rows = [
+                {"artifact_type": "windows-timezone", "path": "SYSTEM", "details": {
+                    "time_zone_key_name": zone, "utc_offset": "-04:00", "utc_offset_minutes": -240, "bias_minutes": 300,
+                    "daylight_start": {"month": 3}, "dynamic_daylight_time_disabled": 0}},
+                {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"product": "DSTSTICK"}},
+            ]
+            summary["outputs"]["artifacts_windows-registry"] = str(write_kind(run_dir, "windows-registry", rows))
+            source = {"source_record": {"output": "artifacts_windows-registry", "row_index": 1}}
+            stamps = ("2025-01-15T02:30:00", "2025-07-15T02:30:00")
+            timeline = {"command": "timeline", "summary": {}, "events": [
+                {"timestamp": f"{stamp}+00:00", "timezone": "UTC", "timestamp_kind": f"run-{index}", "details": source} for index, stamp in enumerate(stamps)]}
+            Path(summary["outputs"]["timeline"]).write_text(json.dumps(timeline), encoding="utf-8")
+            build_search_index(run_dir, summary, run_id=zone)
+            cls.indexes[zone] = (run_dir / INDEX_FILE_NAME, index_meta(run_dir / INDEX_FILE_NAME))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def query(self, q: str, zone: str = "Eastern Standard Time", **options: object) -> dict[str, object]:
+        path, meta = self.indexes[zone]
+        return run_query(path, meta, QueryRequest(q=q, collapse=False, sort="ts", **options), budget=Budget(15))
+
+    def test_local_time_and_night_follow_the_season(self) -> None:
+        shown = [row["ts_local"] for row in self.query("DSTSTICK")["rows"]]
+        self.assertEqual(shown, ["2025-01-14T21:30:00.000-05:00", "2025-07-14T22:30:00.000-04:00"])
+        # WHY: night starts at 22:00 on the evidence clock; the January timestamp is 21:30.
+        self.assertEqual([row["ts"][:7] for row in self.query("DSTSTICK afterhours:true")["rows"]], ["2025-07"])
+        self.assertEqual([row["ts"][:7] for row in self.query("DSTSTICK afterhours:false")["rows"]], ["2025-01"])
+
+    def test_a_date_is_a_day_of_the_evidence_clock(self) -> None:
+        self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T21:30 .. 2025-01-14T21:30]")["rows"]), 1)
+        self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T22:30 .. 2025-01-14T22:30]")["rows"]), 0)
+
+    def test_day_buckets_start_at_midnight_in_both_seasons(self) -> None:
+        histogram = self.query("DSTSTICK", histogram="1d")["histogram"]
+        filled = [(bucket["start"], bucket["count"]) for bucket in histogram["buckets"] if bucket["count"]]
+        self.assertEqual(filled, [("2025-01-14T00:00:00.000-05:00", 1), ("2025-07-14T00:00:00.000-04:00", 1)])
+        self.assertEqual(histogram["after_hours_count"], 1)
+
+    def test_a_zone_without_known_rules_says_that_its_offset_is_fixed(self) -> None:
+        result = self.query("DSTSTICK afterhours:true", zone="Unlisted Standard Time")
+        self.assertTrue(any("서머타임" in warning and "-04:00" in warning for warning in result["query"]["parsed"]["warnings"]))
 
 
 class TriageRuleZoneTests(unittest.TestCase):

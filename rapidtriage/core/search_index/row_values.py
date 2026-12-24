@@ -160,6 +160,8 @@ class BuildContext:
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
     shared_values: dict[str, dict[str, str]] = field(default_factory=dict)
     tz_offset: dt.timedelta | None = None
+    # ``windows-timezone`` fields the offset came from (key name, daylight rule).
+    zone_fields: Mapping[str, object] | None = None
     # Text/list caps of the artifact row being flattened (``_write_kind`` sets them per row).
     row_text_cap: int = ARTIFACT_TEXT_MAX_CHARS
     row_list_cap: int = LIST_MAX_ITEMS

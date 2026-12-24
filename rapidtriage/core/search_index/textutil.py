@@ -83,10 +83,18 @@ def parse_ts_ms(value: object) -> int | None:
     return millis
 
 
-def ms_to_iso(millis: int | None, offset: dt.timedelta | None = None) -> str | None:
+Zone = dt.timedelta | dt.tzinfo
+"""A fixed UTC offset, or a zone whose offset depends on the time."""
+
+
+def as_zone(zone: Zone | None) -> dt.tzinfo:
+    return zone if isinstance(zone, dt.tzinfo) else dt.timezone(zone or dt.timedelta(0))
+
+
+def ms_to_iso(millis: int | None, offset: Zone | None = None) -> str | None:
     if millis is None:
         return None
-    zone = dt.timezone(offset or dt.timedelta(0))
+    zone = as_zone(offset)
     try:
         moment = EPOCH + dt.timedelta(milliseconds=int(millis))
         return moment.astimezone(zone).isoformat(timespec="milliseconds")
