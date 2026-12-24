@@ -146,6 +146,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "artifact_types": sorted(detected_types),
                 "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
+                **({} if snapshot.encoding == "utf-8-sig" else {"source_encoding": snapshot.encoding}),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
                 "mobile_vendor_schema_mapper_manifest": mapper_manifest,

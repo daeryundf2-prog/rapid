@@ -31,9 +31,13 @@ def detect_text_encoding(
                     return encoding
                 for chunk in iter(lambda handle=handle: handle.read(_CHUNK_BYTES), b""):
                     decoder.decode(chunk)
-                decoder.decode(b"", final=True)
         except UnicodeDecodeError:
             continue
+        try:
+            decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            # WHY: damage: only the last character is cut; the same bytes can also read as Korean text in the next code page.
+            return REPLACED_UTF8 if encoding == "utf-8-sig" else encoding
         return encoding
     return REPLACED_UTF8
 

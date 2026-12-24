@@ -512,5 +512,24 @@ class AdbBackupTests(_Temp):
                     self.assertEqual(bool(summary.details["status_reason"]), status == "partial")
 
 
+class ExportEncodingTests(_Temp):
+    TEXT = "Timestamp,Sender,Recipient,Message\r\n2024-01-02 03:04:05,김민수,이영희,내일 만나요\r\n"
+
+    def messages(self, data: bytes) -> tuple[list[tuple[str, str]], object]:
+        *rows, _summary = collect_mobile_export(self.write("messages.csv", data))
+        source = next(row.details for row in rows if row.artifact_type == "mobile-export-source")
+        return [(row.details["sender"], row.details["message_text"]) for row in rows if row.artifact_type == "mobile-message"], source.get("source_encoding")
+
+    def test_korean_and_utf16_exports_keep_their_text(self) -> None:
+        for encoding, stated in (("utf-8", None), ("utf-8-sig", None), ("cp949", "cp949"), ("utf-16", "utf-16")):
+            with self.subTest(encoding=encoding):
+                self.assertEqual(self.messages(self.TEXT.encode(encoding)), ([("김민수", "내일 만나요")], stated))
+
+    def test_utf8_cut_inside_its_last_letter_is_not_read_as_cp949(self) -> None:
+        """The UTF-8 octets of "안녕" are also three valid CP949 letters."""
+        data = "Timestamp,Sender,Recipient,Message\r\n2024-01-02 03:04:05,a,b,안녕하".encode()[:-1]
+        self.assertEqual(self.messages(data), ([("a", "안녕\ufffd")], "utf-8-replace"))
+
+
 if __name__ == "__main__":
     unittest.main()
