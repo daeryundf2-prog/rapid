@@ -28,22 +28,26 @@ MAX_TARGETS = 10_000
 EVENTS_PREFIX = "/events/"
 
 
-class RowTarget(BaseModel):
+class ActionBody(BaseModel):
+    """A request part that refuses a key it does not know: a mistyped condition must not widen the selection."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class RowTarget(ActionBody):
     collection: str = Field(..., min_length=1)
     kind: str = ""
     locator: str = Field(..., min_length=1)
 
 
-class TimelineSelection(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class TimelineSelection(ActionBody):
     time_from: str | None = Field(default=None, alias="from")
     time_to: str | None = Field(default=None, alias="to")
     contains: str | None = None
     event_types: list[str] = Field(default_factory=list)
 
 
-class RelatedSelection(BaseModel):
+class RelatedSelection(ActionBody):
     relation: Literal["time_window", "same_path", "same_name"]
     anchor: RowTarget | None = None
     at: str | None = None
@@ -51,7 +55,7 @@ class RelatedSelection(BaseModel):
     window_s: int = Field(300, ge=1, le=7 * 86400)
 
 
-class ActionSelection(BaseModel):
+class ActionSelection(ActionBody):
     rows: list[RowTarget] | None = Field(default=None, min_length=1, max_length=MAX_TARGETS)
     timeline: TimelineSelection | None = None
     related: RelatedSelection | None = None
@@ -87,6 +91,20 @@ def _parse_instant(value: object) -> dt.datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=dt.timezone.utc)
 
 
+def _refuse_blank_conditions(selection: TimelineSelection) -> None:
+    """422 for a condition that was sent but holds nothing: dropping it would select the whole timeline."""
+    blank = []
+    for name, value in selection.model_dump(by_alias=True, exclude_unset=True, exclude_none=True).items():
+        items = value if isinstance(value, list) else [value]
+        if not items or any(not item.strip() for item in items):
+            blank.append(name)
+    if blank:
+        raise HTTPException(
+            status_code=422,
+            detail=f"timeline 조건 값이 비어 있습니다: {', '.join(blank)}. 조건을 쓰지 않으려면 그 칸을 빼세요.",
+        )
+
+
 def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, object]], bool]:
     conditions = row_conditions_or_422(
         time_from=selection.time_from,
@@ -100,7 +118,7 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
     )
     in_time = conditions.predicate("timeline") if conditions is not None else None
     needle = (selection.contains or "").strip().casefold()
-    types = {item.strip() for item in selection.event_types if item.strip()}
+    types = {item.strip() for item in selection.event_types}
 
     def keep(event: Mapping[str, object]) -> bool:
         if types and str(event.get("event_type") or "") not in types:
@@ -167,6 +185,8 @@ def resolve_selection(selection: ActionSelection, load_events: Callable[[], Sequ
         events = load_events()
         picked = [(i, events[i]) for i in sorted(set(indexes)) if i < len(events) and isinstance(events[i], Mapping)]
         return Resolved(targets, picked)
+    if selection.timeline is not None:
+        _refuse_blank_conditions(selection.timeline)
     events = load_events()
     if selection.timeline is not None:
         return _timeline_rows(events, _timeline_predicate(selection.timeline))

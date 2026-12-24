@@ -121,6 +121,24 @@ class ActionApiTests(unittest.TestCase):
         missing = self._select({"related": {"relation": "same_path", "anchor": {"collection": "timeline", "locator": "/events/999999"}}})
         self.assertEqual(missing.status_code, 404)
 
+    def test_a_mistyped_or_blank_condition_never_selects_the_whole_timeline(self) -> None:
+        whole = self._select({"timeline": {}}).json()["total"]
+        self.assertEqual(whole, len(self.events))
+        for timeline in (
+            {"event_type": ["file-created"]}, {"form": "2026-04-18T14:00:00Z"}, {"weekday": ["sat"]},
+            {"event_types": []}, {"event_types": [" "]}, {"contains": "  "}, {"from": ""},
+        ):
+            with self.subTest(timeline=timeline):
+                selected = self._select({"timeline": timeline})
+                self.assertEqual(selected.status_code, 422, selected.text)
+                self.assertRegex(selected.text, "[가-힣]")
+                applied = self._mark({"timeline": timeline}, {"status": "excluded"}, dry_run=False)
+                self.assertEqual(applied.status_code, 422, applied.text)
+        for body in ({"selection": {"timeline": {}}, "mark": {"status": "relevant", "tag": ["x"]}},
+                     {"selection": {"timeline": {}}, "mark": {"status": "relevant"}, "dryrun": True}):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post(f"/api/runs/{self.run_id}/actions/mark", json=body).status_code, 422)
+
     def test_row_numbers_are_ascii_decimal_and_bounded(self) -> None:
         self.assertEqual(parse_ordinal("007"), 7)
         self.assertEqual(parse_ordinal("9" * 12), int("9" * 12))

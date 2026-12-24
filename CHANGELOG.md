@@ -845,6 +845,8 @@
 
 ### Fixed
 
+- `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
+  (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
