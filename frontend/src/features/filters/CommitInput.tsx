@@ -18,6 +18,9 @@ export function CommitInput(props: {
   const [text, setText] = useState(props.value);
   const committed = useRef(props.value);
   const { onCommit, clearOnEnter } = props;
+  // Latest commit callback without restarting the debounce on every parent render.
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
   useEffect(() => {
     if (props.value !== committed.current) {
       committed.current = props.value;
@@ -28,10 +31,10 @@ export function CommitInput(props: {
     if (clearOnEnter || text === committed.current) return;
     const timer = setTimeout(() => {
       committed.current = text;
-      onCommit(text);
+      commitRef.current(text);
     }, COMMIT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [text, onCommit, clearOnEnter]);
+  }, [text, clearOnEnter]);
   return (
     <label className={`filter-field${props.stacked ? " is-stacked" : ""} ${props.className ?? ""}`}>
       <span className={props.stacked ? "popover-title" : "visually-hidden"}>{props.label}</span>

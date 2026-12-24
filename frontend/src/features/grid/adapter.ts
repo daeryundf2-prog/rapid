@@ -143,6 +143,14 @@ export const useGridLocalStore = create<LocalState>((set) => ({
 }));
 
 /** Stable setters (usable in effect deps). */
+function setRouteQuery(q: string): void {
+  useGridLocalStore.getState().setRoute({ q });
+}
+
+function setRouteRow(rowRef: RowRef | null): void {
+  useGridLocalStore.getState().setRoute({ rowRef });
+}
+
 function setRouteSort(sort: ServerSort | undefined): void {
   useGridLocalStore.getState().setRoute({ sort });
 }
@@ -156,8 +164,8 @@ export function useRoute() {
   const setRoute = useGridLocalStore((s) => s.setRoute);
   return {
     ...route,
-    setQuery: (q: string) => setRoute({ q }),
-    setRow: (rowRef: RowRef | null) => setRoute({ rowRef }),
+    setQuery: setRouteQuery,
+    setRow: setRouteRow,
     setSort: setRouteSort,
     setCols: setRouteCols,
     navigate: (collection: CollectionRef, q = "") =>
