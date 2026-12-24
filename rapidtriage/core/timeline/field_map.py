@@ -226,6 +226,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_removal_at", "last-removal"),
         F("key_last_written_at", "last-written"),
     ),
+    "windows-backup-exclusion": (F("key_last_written_at", "last-written"),),
     "windows-mounted-device": (F("key_last_written_at", "last-written"),),
     # SetupAPI section start is local wall-clock text without a UTC offset: it keeps the raw
     # value with zone undetermined (local-unknown), never a guessed KST/UTC offset.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from ....core.models import ArtifactRecord
@@ -27,6 +28,10 @@ RUN_KEY_SUFFIXES = (
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
 )
+VOLUME_INFO_CACHE = r"Microsoft\Windows Search\VolumeInfoCache"
+READYBOOST_VOLUMES = r"Microsoft\Windows NT\CurrentVersion\EMDMgmt"
+# WHY: the device is a USBSTOR path that ends in a GUID, or for other volumes six characters ("TO_B__") that name none.
+READYBOOST_KEY = re.compile(r"(?:(?P<device>.*?USBSTOR#[^#]*#(?P<usb>[^#]*)#\{[0-9A-Fa-f-]{36}\})|[0-9A-Z_]{4}__)?(?P<label>.*)_(?P<serial>\d{1,10})")
 WINLOGON_PERSISTENCE_VALUES = ("Shell", "Userinit", "Taskman", "AppSetup", "GinaDLL", "VmApplet")
 
 
@@ -92,6 +97,37 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
         yield from winlogon_records(context, r"Microsoft\Windows NT\CurrentVersion\Winlogon", winlogon)
     for base in (r"Microsoft\Windows\CurrentVersion\Uninstall", r"Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
         yield from installed_program_records(context, base)
+    yield from volume_label_records(context)
+
+
+def volume_label_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
+    """Names of volumes this Windows has seen: Windows Search keeps the last one per drive letter, ReadyBoost
+    (``EMDMgmt``) one key per volume named ``<device><label>_<serial number>``, the serial number in decimal."""
+    hive = context.hive
+    for base, source in ((VOLUME_INFO_CACHE, "windows-search-volume-cache"), (READYBOOST_VOLUMES, "readyboost-volume-key")):
+        parent = hive.open_key(base)
+        for key in hive.subkeys(parent) if parent is not None else []:
+            name = str(key.name)
+            fields: dict[str, object] = {"mount_name": name, "mount_kind": "volume-label", "data_kind": source}
+            if source == "readyboost-volume-key":
+                parts = READYBOOST_KEY.fullmatch(name)
+                if parts is None or int(parts["serial"]) > 0xFFFFFFFF:
+                    continue
+                label, serial = parts["label"], f"{int(parts['serial']):08X}"
+                fields.update(volume_serial_number=f"{serial[:4]}-{serial[4:]}", device_path=parts["device"] or "", usb_serial_number=parts["usb"] or "")
+            else:
+                label = registry_text(hive.values_dict(key).get("VolumeLabel"))
+                fields["drive_letter"] = name
+            if not label:
+                continue
+            yield context.row(
+                "windows-mounted-device",
+                label="볼륨 이름",
+                relative_key=f"{base}\\{name}",
+                key=key,
+                fields={**fields, "volume_label": label},
+                raw_preview=f"볼륨 이름 {label} ({fields.get('drive_letter') or fields['volume_serial_number']})",
+            )
 
 
 def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterable[ArtifactRecord]:
