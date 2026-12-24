@@ -16,7 +16,12 @@ from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.windows.system.setupapi_usb import (
     setupapi_usb_device_rows,
 )
+from rapidtriage.core.case import source_row_time
+from rapidtriage.core.case_db.time_analysis import with_labelled_offset
+from rapidtriage.core.case_export import _file_record_node
+from rapidtriage.core.case_report import bookmark_record_time_line
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
+from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
 from rapidtriage.core.search_index.query import QueryError
@@ -279,6 +284,53 @@ class MergedEventTypeTests(unittest.TestCase):
         summary = {"event_type_counts": {"file-created": 2, "file-modified": 1}, "merged_event_type_counts": {"file-modified": 1}}
         report = build_timeline_report({"summary": summary, "events": self.events})
         self.assertIn("- `file-modified`: 1 (같은 시각의 다른 종류 이벤트에 합쳐진 1건 별도)", report)
+
+
+class ReportAndExportTests(unittest.TestCase):
+    def test_the_case_report_says_what_a_bookmarked_time_leaves_open(self) -> None:
+        for stamp, note in (("2024-03-05T08:00:00", " (시간대 미확정: 원문에 오프셋이 없는 시각)"), ("2024-05-01", " (날짜만 기록됨)"), ("2024-03-05T08:00:00Z", "")):
+            with self.subTest(stamp=stamp):
+                self.assertEqual(bookmark_record_time_line({"snapshot": {"timestamp": stamp}}), f"- 기록 시각: `{stamp}`{note}")
+        day = {"timestamp": "2024-05-01T00:00:00", "timezone": "local-unknown", "details": {"time_precision": "date"}}
+        self.assertEqual(source_row_time(day), "2024-05-01")
+
+    def test_a_recorded_day_is_no_xsd_date_time(self) -> None:
+        """XML Schema 1.1 Part 2, 3.3.7: the ``T`` and the time of day of ``xsd:dateTime`` are required."""
+        row = dict.fromkeys(("extension", "size_bytes", "hash_md5", "hash_sha1", "hash_sha256", "mime_type", "source_offset", "created_at", "changed_at"))
+        row |= {"id": 1, "citation_id": "F-1", "path": "a.txt", "is_deleted": 0, "is_recovered": 0, "modified_at": "2024-05-01T12:34:56", "accessed_at": "2024-05-02"}
+        node = _file_record_node(row)
+        self.assertEqual(node["rapidtriage:accessedTimeDate"], {"@type": "xsd:date", "@value": "2024-05-02"})
+        facet = node["uco-core:hasFacet"][0]
+        self.assertNotIn("uco-observable:accessedTime", facet)
+        self.assertEqual(facet["uco-observable:modifiedTime"], {"@type": "xsd:dateTime", "@value": "2024-05-01T12:34:56"})
+
+    def test_an_offset_label_is_applied(self) -> None:
+        # WHY: 07:08:10 at UTC+09:00 is 22:08:10 UTC of the day before.
+        self.assertEqual(with_labelled_offset("2024-05-06T07:08:10", "+09:00"), "2024-05-06T07:08:10+09:00")
+        self.assertEqual(with_labelled_offset("2024-05-06T07:08:10Z", "+09:00"), "2024-05-06T07:08:10Z")
+        self.assertEqual(with_labelled_offset("2024-05-06T07:08:10", "local-unknown"), "2024-05-06T07:08:10")
+
+
+class MobileTimelineTests(unittest.TestCase):
+    def test_calls_and_places_are_events(self) -> None:
+        (call,) = events("mobile-call", {"timestamp": "2024-05-06T07:08:10+09:00", "phone_number": "1"})
+        self.assertEqual((call["event_type"], call["timestamp"]), ("artifact-mobile-call-call", "2024-05-05T22:08:10+00:00"))
+        (place,) = events("mobile-location", {"timestamp": "2024-05-06T07:08:10", "timestamp_timezone": "local-unknown", "latitude": 1})
+        self.assertEqual((place["timestamp"], place["timezone"]), ("2024-05-06T07:08:10", "local-unknown"))
+
+
+class RunCountTests(unittest.TestCase):
+    """Prefetch and UserAssist each count a program's runs: five runs are recorded twice, not ten times."""
+
+    def test_counts_of_two_sources_are_not_added(self) -> None:
+        traces = [
+            {"artifact_type": "prefetch-file", "executable_hint": "TOOL.EXE", "run_count": 5, "timestamp": "2024-05-02T00:00:00+00:00"},
+            {"artifact_type": "userassist-schema-entry", "executable_path": "C:\\Tools\\tool.exe", "run_counter": 5, "timestamp": "2024-05-02T00:00:00+00:00"},
+        ]
+        (both,) = build_installed_program_rows([], traces)
+        self.assertEqual((both.run_counts, both.run_count), ({"Prefetch": 5, "UserAssist": 5}, None))
+        (one,) = build_installed_program_rows([], traces[:1])
+        self.assertEqual((one.run_counts, one.run_count), ({"Prefetch": 5}, 5))
 
 
 class DateOnlyTests(unittest.TestCase):

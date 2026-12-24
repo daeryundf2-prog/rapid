@@ -20,7 +20,7 @@ from .case_db.helpers import count_rows, parse_json_object
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .evidence_text import flagged, stored_path
-from .filetime import LOCAL_TIMEZONE_LABELS
+from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only
 
 __all__ = [
     "CASE_UCO_CONTEXT",
@@ -105,15 +105,19 @@ def _file_record_node(row: Mapping[str, object]) -> dict[str, object]:
     }
     if row["size_bytes"] is not None:
         file_facet["uco-observable:sizeInBytes"] = int(row["size_bytes"])
+    recorded_days: dict[str, object] = {}
     for key, column in (
         ("modifiedTime", "modified_at"),
         ("accessedTime", "accessed_at"),
         ("createdTime", "created_at"),
         ("metadataChangeTime", "changed_at"),
     ):
-        literal = _iso_literal(row[column])
-        if literal:
-            file_facet[f"uco-observable:{key}"] = literal
+        value = str(row[column] or "").strip()
+        if is_date_only(value):
+            # WHY: xsd:dateTime needs a time of day (XML Schema 1.1 Part 2, 3.3.7); a FAT access timestamp is a date.
+            recorded_days[f"rapidtriage:{key}Date"] = {"@type": "xsd:date", "@value": value}
+        elif value:
+            file_facet[f"uco-observable:{key}"] = {"@type": "xsd:dateTime", "@value": value}
     content_facet: dict[str, object] = {"@type": "uco-observable:ContentDataFacet"}
     if row["size_bytes"] is not None:
         content_facet["uco-observable:sizeInBytes"] = int(row["size_bytes"])
@@ -128,6 +132,7 @@ def _file_record_node(row: Mapping[str, object]) -> dict[str, object]:
         "rapidtriage:citationId": str(row["citation_id"]),
         "rapidtriage:fileRecordId": int(row["id"]),
         "rapidtriage:isDeleted": bool(row["is_deleted"]),
+        **recorded_days,
         "rapidtriage:isRecovered": bool(row["is_recovered"]),
     }
     if row["mime_type"]:

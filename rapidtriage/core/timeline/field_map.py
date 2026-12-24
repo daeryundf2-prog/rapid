@@ -384,6 +384,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "cloud-export-archive": (
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
     ),
+    "mobile-call": (F("timestamp", "call", timezone=""),),
+    "mobile-location": (F("timestamp", "located", timezone=""),),
     "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
     "cloud-message": (F("timestamp", "message", timezone=""),),
     # Cloud sync clients (R2 M4): events/files use the row-level contract
