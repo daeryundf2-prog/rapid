@@ -302,6 +302,8 @@ def compare(
         else:
             type_rows = classify_types(base["type_counts"], cand["type_counts"], allow_set)  # type: ignore[arg-type]
             cand_rows = _int(cand["rows"])
+            if _int(base["rows"]) and not base["type_counts"] and cand_rows != _int(base["rows"]):
+                reasons.append("row-count-changed")
             if _int(cand["parser_error_count"]) > _int(base["parser_error_count"]):
                 reasons.append("parser-errors-increased")
             status = cand_status.get(kind)
@@ -469,6 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         baseline = load_run(args.baseline)
+        if not baseline["kinds"]:
+            raise InputError(f"no artifact outputs to compare in {args.baseline}")
         candidate = load_run(args.candidate)
     except InputError as exc:
         print(f"compare-runs: input error: {exc}", file=sys.stderr)

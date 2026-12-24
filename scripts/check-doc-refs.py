@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scan documentation for stale references to repository paths.
 
-Checks ``README.md`` and ``docs/**/*.md`` for inline-code tokens and markdown
+Checks ``README.md``, ``PROJECT_STATUS.md``, ``CHARTER.md`` and ``docs/**/*.md`` for inline-code tokens and markdown
 link targets that look like repo-relative paths (``rapidtriage/core/run.py``,
 ``scripts/build-release.py``, ``api/app.py``-style package-relative tokens)
 and reports any that no longer resolve to a real file or directory.
@@ -278,7 +278,7 @@ def scan(docs: list[Path]) -> list[Finding]:
 
 
 def collect_docs() -> list[Path]:
-    docs = [REPO_ROOT / "README.md"]
+    docs = [REPO_ROOT / name for name in ("README.md", "PROJECT_STATUS.md", "CHARTER.md")]
     docs.extend(sorted((REPO_ROOT / "docs").rglob("*.md")))
     return [doc for doc in docs if doc.is_file()]
 

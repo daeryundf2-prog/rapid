@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
@@ -99,20 +99,38 @@ def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
                 print(f"[warn] cleanup failed for mount {mount_dir}: {messages}", file=sys.stderr)
 
 
-def collect_videos(src_root: Path, dest_root: Path) -> int:
-    count = 0
-    for dirpath, _, files in os.walk(src_root):
+def iter_videos(root: Path) -> Iterator[Path]:
+    for dirpath, _, files in os.walk(root):
         for name in files:
-            p = Path(dirpath) / name
-            if p.suffix.lower() in VIDEO_EXTS:
-                rel = p.relative_to(src_root)
-                dst = dest_root / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    shutil.copy2(p, dst); count += 1
-                except Exception as e:
-                    print(f"[warn] copy failed {p} -> {dst}: {e}")
-    return count
+            path = Path(dirpath) / name
+            if path.suffix.lower() in VIDEO_EXTS:
+                yield path
+
+
+def is_same_clip(source: Path, copy: Path) -> bool:
+    """True when ``copy`` is a time-preserving copy of ``source`` (FAT stores modification times in 2-second steps)."""
+    try:
+        original, copied = source.stat(), copy.stat()
+    except OSError:
+        return False
+    return original.st_size == copied.st_size and abs(original.st_mtime - copied.st_mtime) <= 2
+
+
+def collect_videos(src_root: Path, dest_root: Path) -> Tuple[int, int]:
+    """Move the videos out of this tool's own extraction folder; returns the number moved and the number that failed."""
+    # WHY: the renamer walks the whole import folder, so an extracted copy left behind became a second evidence clip.
+    count = failures = 0
+    for p in list(iter_videos(src_root)):
+        dst = dest_root / p.relative_to(src_root)
+        try:
+            if dst.exists() and not is_same_clip(p, dst):
+                raise FileExistsError("a different file has its name")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(p, dst); count += 1
+        except OSError as e:
+            failures += 1
+            print(f"[error] move failed {p} -> {dst}: {e}", file=sys.stderr)
+    return count, failures
 
 
 def run_renamer(dest_root: Path, profiles: List[str], strict_ocr: bool, prefer_start: bool,
@@ -158,12 +176,21 @@ def cli(argv=None):
 
     total_copied = 0
     failures = 0
+    targets: Dict[Path, Path] = {}
     for src_s in args.src:
         src = Path(src_s).expanduser().resolve()
         if not src.exists():
             print(f"[skip] not found: {src}"); failures += 1; continue
+        if src in targets:
+            continue
         stamp = dt.datetime.now().strftime("%Y/%m/%d")
+        # WHY: every card has a DCIM folder; in a shared target only the first card's evidence would be kept.
         rollin = dest_root / stamp / src.stem
+        suffix = 1
+        while rollin in targets.values():
+            suffix += 1
+            rollin = dest_root / stamp / f"{src.stem}-{suffix}"
+        targets[src] = rollin
         rollin.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
             print(f"[ingest:dir] {src} -> {rollin}")
@@ -173,18 +200,21 @@ def cli(argv=None):
                 print(f"[error] {exc}", file=sys.stderr)
                 failures += 1
                 continue
+            missing = [path for path in iter_videos(src) if not is_same_clip(path, rollin / path.relative_to(src))]
+            for path in missing:
+                print(f"[error] not copied, a different file has its name in {rollin}: {path}", file=sys.stderr)
+            failures += bool(missing)
+            total_copied += sum(1 for _ in iter_videos(src)) - len(missing)
         elif src.suffix.lower() == ".e01":
             print(f"[ingest:e01] {src} -> {rollin}"); ensure_tools_or_warn()
             extract_dir = extract_from_e01(src, rollin / "_stage")
             if extract_dir is None:
                 print(f"[skip:e01] could not extract from {src}"); failures += 1; continue
-            total_copied += collect_videos(extract_dir, rollin)
+            moved, move_failures = collect_videos(extract_dir, rollin)
+            total_copied += moved
+            failures += move_failures
         else:
             print(f"[skip] unsupported source type: {src}"); failures += 1; continue
-        for dirpath, _, files in os.walk(rollin):
-            for name in files:
-                if Path(name).suffix.lower() in VIDEO_EXTS:
-                    total_copied += 1
     print(f"Ingest complete. copied~={total_copied}")
     failures += run_renamer(dest_root, profiles, args.strict_ocr, args.prefer_start, args.workers, args.max_ocr_per_run, extra_args)
     return 1 if failures else 0

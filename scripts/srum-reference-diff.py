@@ -268,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
             f"idmap_recall={report['idmap']['recall']}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors or trusted["table_errors"] else 0
 
 
 if __name__ == "__main__":

@@ -67,6 +67,14 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
+      - name: Run the tests unittest discovery cannot see
+        # `unittest discover` collects TestCase classes only; pytest-style module functions
+        # (tests/test_case_authorization_policy.py and others) and tools/perf never ran in CI.
+        shell: bash
+        run: |
+          python -m pytest -q $(git grep -lE '^(async )?def test_' -- 'tests/test_*.py')
+          python -m unittest discover -s tools/perf
+
       - name: Show the engines doctor reports
         run: python -m rapidtriage doctor --no-write-probe
 

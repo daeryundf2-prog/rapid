@@ -221,6 +221,7 @@ def compare_hive(path: Path) -> dict[str, object]:
         "common_keys": len(common),
         "key_coverage_vs_reference": round(len(common) / ref_total, 6) if ref_total else None,
         "rapid_only_keys_root_reachable": rapid_only_reachable[:50],
+        "rapid_only_root_reachable_count": len(rapid_only_reachable),
         "rapid_only_keys_stale_or_orphaned": rapid_only_stale[:50],
         "rapid_only_stale_count": len(rapid_only_stale),
         "trusted_only_keys_count": len(set(trusted_keys) - set(rapid_keys)),
@@ -240,11 +241,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    hives = sorted(
+    found = sorted(
         p
         for p in args.hive_root.rglob("*")
         if p.is_file() and p.name.upper() in HIVE_NAMES
-    )[: args.max_hives]
+    )
+    hives = found[: args.max_hives]
 
     digest = hashlib.sha256()
     for hive in hives:
@@ -277,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "timestamp_normalization": "truncated-to-milliseconds",
         "hives_compared": len(results),
+        "hives_found": len(found),
+        "hives_beyond_max_hives": len(found) - len(hives),
         "errors": errors,
         "results": results,
     }
@@ -292,11 +296,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"vals_consistent={item['common_key_value_name_consistent']} "
                 f"vals_conflict={item['common_key_value_name_conflicts']} "
                 f"ts_match={item['common_key_timestamp_match']} "
-                f"rapid_only_reachable={len(item['rapid_only_keys_root_reachable'])} "
+                f"rapid_only_reachable={item['rapid_only_root_reachable_count']} "
                 f"header_diffs={len(item['header_diffs'])}"
             )
         print(f"-> {args.output}")
-    return 0
+    return 1 if errors or not results else 0
 
 
 if __name__ == "__main__":

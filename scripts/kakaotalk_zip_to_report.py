@@ -15,7 +15,6 @@ import csv
 import datetime as dt
 import hashlib
 import json
-import os
 import shutil
 import sqlite3
 import sys
@@ -34,6 +33,7 @@ from rapidtriage.core.kakaotalk import (
     run_kakaotalk_decrypt,
     run_kakaotalk_sqlcipher_probe,
 )
+from rapidtriage.core.spreadsheet_cells import spreadsheet_csv_cell
 
 FORBIDDEN_SECRET_KEYS = {
     "key_hex",
@@ -48,6 +48,9 @@ FORBIDDEN_SECRET_KEYS = {
 }
 
 SINGLE_FILE_COPY_LIMIT_BYTES = 512 * 1024 * 1024
+# WHY: this is the xlsx format's limit for one cell; openpyxl cuts longer text without a mark.
+XLSX_CELL_CHARS = 32_767
+XLSX_CUT_NOTE = " …[잘림: 전체 내용은 CSV]"
 
 
 def main() -> int:
@@ -90,12 +93,15 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     opened_dir = output_dir / "opened_sqlite" if args.keep_opened_sqlite else None
     temp_roots: list[tempfile.TemporaryDirectory[str]] = []
+    plaintext_dirs: list[Path] = []
     try:
         source_kind = detect_source_kind(source)
         root = resolve_source_root(source, temp_roots)
         export_dir = opened_dir or Path(tempfile.mkdtemp(prefix="rapidtriage-kakao-opened-"))
         if opened_dir:
             opened_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            plaintext_dirs.append(export_dir)
         payload = run_kakaotalk_sqlcipher_probe(
             root,
             output=output_dir / "kakaotalk_probe.json",
@@ -113,13 +119,12 @@ def main() -> int:
         messages = list(postpatch_messages)
         media = list(postpatch_media)
         legacy_payload: Mapping[str, object] | None = None
-        legacy_export_dir: Path | None = None
-        legacy_export_created = False
         if not args.disable_legacy_fallback and should_try_legacy_analysis(args.analysis_mode, payload, postpatch_messages):
             legacy_export_dir = opened_dir or Path(tempfile.mkdtemp(prefix="rapidtriage-kakao-legacy-opened-"))
-            legacy_export_created = opened_dir is None
             if opened_dir:
                 opened_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                plaintext_dirs.append(legacy_export_dir)
             legacy_payload = run_kakaotalk_decrypt(
                 root,
                 output=output_dir / "kakaotalk_legacy_decrypt.json",
@@ -186,11 +191,10 @@ def main() -> int:
         write_csv(output_dir / "kakaotalk_messages.csv", messages)
         write_csv(output_dir / "kakaotalk_media.csv", media)
         write_csv(output_dir / "kakaotalk_database_counts.csv", build_database_count_rows(payload, legacy_payload))
-        if not args.keep_opened_sqlite and export_dir.exists():
-            shutil.rmtree(export_dir, ignore_errors=True)
-        if legacy_export_created and legacy_export_dir and legacy_export_dir.exists():
-            shutil.rmtree(legacy_export_dir, ignore_errors=True)
     finally:
+        # WHY: these folders hold decrypted message databases; a failed analysis must not leave them behind.
+        for folder in plaintext_dirs:
+            shutil.rmtree(folder, ignore_errors=True)
         for temp_root in temp_roots:
             temp_root.cleanup()
 
@@ -244,12 +248,21 @@ def resolve_source_root(source: Path, temp_roots: list[tempfile.TemporaryDirecto
     return root
 
 
+def count_exported_chat_databases(payload: Mapping[str, object]) -> int:
+    exports = [
+        match.get("export") for match in payload.get("matches", []) or [] if isinstance(match, Mapping)
+    ]
+    return len(
+        {
+            str(export.get("export_path") or "")
+            for export in exports
+            if isinstance(export, Mapping) and export.get("exported") and "chatLogs_" in str(export.get("export_path") or "")
+        }
+    )
+
+
 def stage_single_evidence_file(source: Path, target: Path) -> None:
-    try:
-        os.link(source, target)
-        return
-    except OSError:
-        pass
+    # WHY: a hard link would share the evidence file's inode, changing its link count and change time.
     size = source.stat().st_size
     if size <= SINGLE_FILE_COPY_LIMIT_BYTES:
         shutil.copy2(source, target)
@@ -578,7 +591,9 @@ def build_summary_payload(
     legacy_raw_message_row_count = int(legacy_summary.get("message_row_count") or 0)
     chat_database_count = int(summary.get("chat_database_count") or 0)
     visible_message_count = len(messages)
-    unopened_database_count = max(chat_database_count - legacy_sqlite_open_count, 0) if legacy_payload is not None else 0
+    # WHY: a chat database opens with one generation's key only, so the two counts do not overlap.
+    opened_chat_databases = legacy_sqlite_open_count + count_exported_chat_databases(payload)
+    unopened_database_count = max(chat_database_count - opened_chat_databases, 0)
     return {
         "source": str(source),
         "source_type": source_kind,
@@ -672,7 +687,7 @@ def write_csv(path: Path, rows: Sequence[Mapping[str, object]]) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=headers)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: spreadsheet_csv_cell(value) for key, value in row.items()} for row in rows)
 
 
 def write_xlsx(
@@ -692,9 +707,9 @@ def write_xlsx(
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Summary"
-    sheet.append(["metric", "value"])
+    append_text_row(sheet, ["metric", "value"])
     for key, value in summary.items():
-        sheet.append([key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value])
+        append_text_row(sheet, [key, value])
     append_sheet(workbook, "Rooms", rooms)
     append_sheet(workbook, "Messages", messages)
     append_sheet(workbook, "Media", media)
@@ -712,9 +727,28 @@ def write_xlsx(
 def append_sheet(workbook: object, title: str, rows: Sequence[Mapping[str, object]]) -> None:
     sheet = workbook.create_sheet(title)
     headers = sorted({key for row in rows for key in row.keys()})
-    sheet.append(headers)
+    append_text_row(sheet, headers)
     for row in rows:
-        sheet.append([json.dumps(row.get(key, ""), ensure_ascii=False) if isinstance(row.get(key, ""), (dict, list)) else row.get(key, "") for key in headers])
+        append_text_row(sheet, [row.get(key, "") for key in headers])
+
+
+def append_text_row(sheet: object, values: Sequence[object]) -> None:
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    cells: list[object] = []
+    for value in values:
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        if isinstance(value, str):
+            value = ILLEGAL_CHARACTERS_RE.sub(lambda match: f"\\x{ord(match[0]):02x}", value)
+            if len(value) > XLSX_CELL_CHARS:
+                value = value[: XLSX_CELL_CHARS - len(XLSX_CUT_NOTE)] + XLSX_CUT_NOTE
+        cells.append(value)
+    sheet.append(cells)
+    for cell in sheet[sheet.max_row]:
+        # WHY: message text is evidence; a chat line starting with "=" must stay text, not become a formula.
+        if cell.data_type == "f":
+            cell.data_type = "s"
 
 
 def chat_id_from_name(name: str) -> str:

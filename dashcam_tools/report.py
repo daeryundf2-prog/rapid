@@ -19,6 +19,7 @@ try:
     from ._rename_impl import (
         VENDOR_PROFILES,
         best_guess_time,
+        detect_overlay_start_time,
         get_file_times,
         get_duration_ffprobe,
     )
@@ -36,6 +37,8 @@ except Exception as exc:
             return (None, None)
     def get_duration_ffprobe(path):
         return 0.0
+    def detect_overlay_start_time(path, profile):
+        return None
 
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
@@ -45,8 +48,9 @@ def iter_videos(root: Path) -> Iterable[Path]:
         if root.suffix.lower() in VIDEO_EXTS:
             yield root
         return
-    for dirpath, _, files in os.walk(root):
-        for name in files:
+    for dirpath, dirnames, files in os.walk(root):
+        dirnames.sort()
+        for name in sorted(files):
             p = Path(dirpath) / name
             if p.suffix.lower() in VIDEO_EXTS:
                 yield p
@@ -70,6 +74,12 @@ def tool_version(cmd: List[str]) -> str:
         return first
     except Exception:
         return ""
+
+
+def local_instant(value: str) -> dt.datetime:
+    """Sort key: container times carry a zone (usually UTC), file and overlay times are local wall clock."""
+    moment = dt.datetime.fromisoformat(value)
+    return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
 
 
 def main(argv=None) -> int:
@@ -118,11 +128,11 @@ def main(argv=None) -> int:
             p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr,
         ) if profile else (None, "none")
         overlay = None
-        if not getattr(args, 'no_ocr', False) and profile:
-            # Derive overlay start by forcing OCR path only
-            ocr_decided, mth = best_guess_time(p, profile, use_metadata_first=False, prefer_start_from_filetime=False)
-            if mth == "ocr":
-                overlay = ocr_decided
+        if not args.no_ocr and profile:
+            try:
+                overlay = detect_overlay_start_time(p, profile)
+            except Exception as exc:
+                errors.append({"path": str(p), "stage": "overlay", "error": f"{type(exc).__name__}: {exc}"})
         meta_time = None
         if method == "metadata":
             meta_time = decided
@@ -156,17 +166,17 @@ def main(argv=None) -> int:
             add_event(decided, f"decided_{method}", method)
 
     # Sort by time
-    rows.sort(key=lambda r: r.get("time", ""))
+    rows.sort(key=lambda r: local_instant(str(r["time"])))
 
     # Write CSV
-    with open(out_csv, "w", newline="") as fp:
+    with open(out_csv, "w", encoding="utf-8", newline="") as fp:
         wr = csv.DictWriter(fp, fieldnames=["time","event","source","path","size","hash_algo","hash"])
         wr.writeheader()
         wr.writerows(rows)
 
     # Bodyfile (MACB). Provide minimal records; unknown fields left as 0/-
     if bf_path:
-        with open(bf_path, "w", newline="") as bf:
+        with open(bf_path, "w", encoding="utf-8", newline="") as bf:
             for r in rows:
                 if r["event"] in ("file_mtime","file_birth"):
                     # bodyfile fields: md5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime
@@ -207,7 +217,7 @@ def main(argv=None) -> int:
         "helper_import_error": RENAME_HELPER_IMPORT_ERROR,
         "degraded": bool(RENAME_HELPER_IMPORT_ERROR or errors),
     }
-    with open(out_json, "w") as jf:
+    with open(out_json, "w", encoding="utf-8") as jf:
         json.dump({"summary": summary, "timeline": rows, "errors": errors}, jf, ensure_ascii=False, indent=2)
 
     print(f"Timeline CSV: {out_csv}")

@@ -14,17 +14,19 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import platform
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from .audio import (
-    audio_streams,
     extract_audio_wav,
     ffmpeg_available,
+    probe_audio_streams,
 )
 from .report import compute_hash, iter_videos, tool_version
 
@@ -54,13 +56,16 @@ def transcribe_video(
     model_name: str = "",
     language: str | None = "ko",
     keep_wav: bool = False,
+    label: str = "",
 ) -> dict[str, Any]:
-    """Probe, extract, and transcribe one video. Returns a status row."""
+    """Probe, extract, and transcribe one video. Returns a status row; ``label`` names its output files."""
+    label = label or video.name
+    streams = probe_audio_streams(video)
     row: dict[str, Any] = {
         "path": str(video),
         "sha256": "",
         "status": "pending",
-        "audio_streams": audio_streams(video),
+        "audio_streams": streams or [],
         "transcript_json": "",
         "transcript_txt": "",
     }
@@ -70,20 +75,28 @@ def transcribe_video(
         row["status"] = "hash-error"
         row["error"] = str(exc)
         return row
-    if not row["audio_streams"]:
+    if streams is None:
+        row["status"] = "probe-failed"
+        return row
+    if not streams:
         row["status"] = "no-audio-stream"
         return row
 
     wav_dir = out_dir / "_wav" if keep_wav else None
     with tempfile.TemporaryDirectory(prefix="dashcam-stt-") as tmp:
-        wav_path = Path(wav_dir or tmp) / (video.stem + ".wav")
+        wav_path = Path(wav_dir or tmp) / f"{label}.wav"
         if not extract_audio_wav(video, wav_path):
             row["status"] = "audio-extract-failed"
             return row
         options: dict[str, Any] = {}
         if language:
             options["language"] = language
-        result = model.transcribe(str(wav_path), **options)
+        try:
+            result = model.transcribe(str(wav_path), **options)
+        except Exception as exc:
+            row["status"] = "transcribe-failed"
+            row["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            return row
 
     segments = [
         {
@@ -107,8 +120,8 @@ def transcribe_video(
         "note": "Local whisper transcript for reviewer triage; verify against audio before citing.",
     }
     out_dir.mkdir(parents=True, exist_ok=True)
-    json_path = out_dir / f"{video.name}.transcript.json"
-    txt_path = out_dir / f"{video.name}.transcript.txt"
+    json_path = out_dir / f"{label}.transcript.json"
+    txt_path = out_dir / f"{label}.transcript.txt"
     json_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [f"[{seg['start']:>8.1f} - {seg['end']:>8.1f}] {seg['text']}" for seg in segments]
     txt_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -152,25 +165,31 @@ def cli(argv: list[str] | None = None) -> int:
         model = whisper_mod.load_model(args.model)
 
     language = args.language.strip() or None
-    total = 0
+    videos: list[Path] = []
     for p in iter_videos(root):
-        if args.limit and total >= args.limit:
+        if args.limit and len(videos) >= args.limit:
             break
-        total += 1
+        videos.append(p)
+    names = Counter(p.name.lower() for p in videos)
+    for p in videos:
         if args.probe_only:
-            streams = audio_streams(p)
+            streams = probe_audio_streams(p)
             rows.append(
                 {
                     "path": str(p),
-                    "status": "has-audio" if streams else "no-audio-stream",
-                    "audio_streams": streams,
+                    "status": "probe-failed" if streams is None else "has-audio" if streams else "no-audio-stream",
+                    "audio_streams": streams or [],
                 }
             )
         else:
+            # WHY: camera folder formats repeat clip names (Normal/REC0001.mp4, Event/REC0001.mp4).
+            label = p.name
+            if names[p.name.lower()] > 1:
+                label = f"{p.name}-{hashlib.sha256(str(p).encode('utf-8', 'surrogateescape')).hexdigest()[:8]}"
             rows.append(
                 transcribe_video(
-                p, out_dir, model, model_name=args.model, language=language, keep_wav=args.keep_wav
-            )
+                    p, out_dir, model, model_name=args.model, language=language, keep_wav=args.keep_wav, label=label
+                )
             )
 
     status_counts: dict[str, int] = {}

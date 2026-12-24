@@ -43,6 +43,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEPENDENCY_MONITORING_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "dependency-monitoring.yml"
 
 
+def parse_pip_audit_rows(stdout: str) -> list[dict[str, object]] | None:
+    """Dependency rows of a pip-audit JSON report; ``None`` when the scan produced no report."""
+    try:
+        report = json.loads(stdout)
+    except ValueError:
+        return None
+    rows = report.get("dependencies") if isinstance(report, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write a local dependency vulnerability monitoring baseline")
     parser.add_argument("--output", default="dependency-monitoring.json", help="JSON output path")
@@ -70,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     trusted_diff = missing_dependency_monitoring_trusted_diff()
     pip_packages = json.loads(pip_list.stdout) if pip_list.returncode == 0 and pip_list.stdout.strip() else []
     sbom_manifest = build_dependency_sbom_manifest(pip_packages)
+    pip_audit_rows = parse_pip_audit_rows(pip_audit.stdout)
     payload = {
         "command": "dependency-monitoring",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -110,9 +121,13 @@ def main(argv: list[str] | None = None) -> int:
                 trusted_diff=trusted_diff,
             ),
             "tool": "pip-audit",
-            "available": pip_audit.returncode != 1 or bool(pip_audit.stdout.strip()),
+            "available": pip_audit_rows is not None,
             "return_code": pip_audit.returncode,
+            "vulnerability_count": sum(len(row.get("vulns") or []) for row in pip_audit_rows)
+            if pip_audit_rows is not None
+            else None,
             "raw_output": pip_audit.stdout[:20000],
+            "raw_output_truncated": len(pip_audit.stdout) > 20000,
             "error": pip_audit.stderr[:4000],
             "release_policy": "Block release on known exploitable high/critical dependency issues unless a documented exception is approved.",
         },
@@ -528,14 +543,15 @@ def build_dependency_sbom_manifest(packages: list[object]) -> dict[str, object]:
 
 def build_dependency_ci_workflow_evidence(workflow_path: Path = DEPENDENCY_MONITORING_WORKFLOW) -> dict[str, object]:
     text = workflow_path.read_text(encoding="utf-8") if workflow_path.is_file() else ""
+    uploaded = text.partition("actions/upload-artifact")[2]
     checks = {
         "workflow_file_exists": workflow_path.is_file(),
         "scheduled_trigger": "schedule:" in text and "cron:" in text,
         "manual_trigger": "workflow_dispatch:" in text,
         "pull_request_dependency_paths": "pull_request:" in text and "scripts/check-dependencies.py" in text,
         "check_dependencies_invoked": "python scripts/check-dependencies.py" in text,
-        "artifact_upload_configured": "actions/upload-artifact" in text and "dependency-monitoring-ci.json" in text,
-        "sbom_archived_in_dependency_artifact": "dependency-monitoring-ci.json" in text,
+        "artifact_upload_configured": "dependency-monitoring-ci.json" in uploaded,
+        "sbom_archived_in_dependency_artifact": "rapidtriage-sbom.cdx.json" in uploaded,
         "read_only_permissions": "contents: read" in text,
     }
     passed_checks = [name for name, passed in checks.items() if passed]

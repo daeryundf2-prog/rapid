@@ -440,7 +440,7 @@ def check_smoke_outputs(
     checks: list[dict[str, Any]] = []
     passing = 0
     passing_platforms: set[str] = set()
-    for index, smoke_dir in enumerate(smoke_dirs, start=1):
+    for index, smoke_dir in enumerate(dict.fromkeys(smoke_dirs), start=1):
         label = smoke_dir.name or f"smoke-{index}"
         json_path = smoke_dir / "smoke-summary.json"
         markdown_path = smoke_dir / "smoke-summary.md"
@@ -448,7 +448,7 @@ def check_smoke_outputs(
         checks.append(check_path(f"smoke-{label}-json", json_path))
         checks.append(check_path(f"smoke-{label}-markdown", markdown_path))
         payload = read_json(json_path)
-        passed = bool(payload.get("passed")) if isinstance(payload, dict) else False
+        passed = payload.get("passed") is True if isinstance(payload, dict) else False
         platform_label = infer_smoke_platform(smoke_dir, payload)
         if passed:
             passing += 1
@@ -554,8 +554,7 @@ def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
             "crash-export-smoke-manifest-hash",
             isinstance(payload.get("export_manifest_hash"), str)
             and len(str(payload.get("export_manifest_hash"))) == 64
-            and isinstance(payload.get("smoke_hash"), str)
-            and len(str(payload.get("smoke_hash"))) == 64,
+            and payload.get("smoke_hash") == payload_hash(payload, "smoke_hash"),
             f"manifest_hash={payload.get('export_manifest_hash')}, smoke_hash={payload.get('smoke_hash')}",
             path=path,
         )
@@ -637,7 +636,7 @@ def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "crash-redaction-review-hash",
-            isinstance(payload.get("review_hash"), str) and len(str(payload.get("review_hash"))) == 64,
+            payload.get("review_hash") == payload_hash(payload, "review_hash"),
             f"review_hash={payload.get('review_hash')}",
             path=path,
         )
@@ -709,7 +708,7 @@ def check_parser_sandbox_smoke(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "parser-sandbox-smoke-hash",
-            isinstance(payload.get("smoke_hash"), str) and len(str(payload.get("smoke_hash"))) == 64,
+            payload.get("smoke_hash") == payload_hash(payload, "smoke_hash"),
             f"smoke_hash={payload.get('smoke_hash')}",
             path=path,
         )
@@ -780,6 +779,17 @@ def check_dependency_monitoring_evidence(path: Path | None) -> list[dict[str, An
             path=path,
         )
     )
+    checks.append(
+        make_check(
+            "dependency-monitoring-scan-completed",
+            vulnerability_scan.get("available") is True,
+            (
+                f"available={vulnerability_scan.get('available')}, return_code={vulnerability_scan.get('return_code')}, "
+                f"vulnerability_count={vulnerability_scan.get('vulnerability_count')}"
+            ),
+            path=path,
+        )
+    )
     trusted_diff = (
         payload.get("trusted_dependency_monitoring_diff")
         if isinstance(payload.get("trusted_dependency_monitoring_diff"), dict)
@@ -836,8 +846,7 @@ def check_security_hardening_review(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "security-hardening-review-hashes",
-            isinstance(payload.get("review_hash"), str)
-            and len(str(payload.get("review_hash"))) == 64
+            payload.get("review_hash") == payload_hash(payload, "review_hash")
             and isinstance(payload.get("baseline_manifest_hash"), str)
             and len(str(payload.get("baseline_manifest_hash"))) == 64
             and isinstance(payload.get("control_evidence_matrix_hash"), str)
@@ -906,9 +915,8 @@ def check_external_release_evidence(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "external-release-evidence-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
-            f"evidence_package_hash={payload.get('evidence_package_hash')}",
+            payload.get("evidence_package_hash") == payload_hash(payload, "evidence_package_hash"),
+            f"evidence_package_hash={payload.get('evidence_package_hash')}, computed={payload_hash(payload, 'evidence_package_hash')}",
             path=path,
         )
     )
@@ -918,7 +926,7 @@ def check_external_release_evidence(path: Path | None) -> list[dict[str, Any]]:
 def check_external_release_evidence_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
     status = item.get("status")
     required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
-    file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
+    file_rows_ok = all(check_external_file_row(row) for row in required_files)
     has_required_files = bool(required_files)
     checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
     predicates = {
@@ -947,7 +955,9 @@ def check_external_release_evidence_item(number: int, item: dict[str, Any], path
     )
 
 
-def check_external_file_row(row: dict[str, Any]) -> bool:
+def check_external_file_row(row: object) -> bool:
+    if not isinstance(row, dict):
+        return False
     expected = row.get("sha256")
     file_path = row.get("path")
     if not isinstance(expected, str) or len(expected) != 64 or not isinstance(file_path, str) or not file_path:
@@ -997,9 +1007,8 @@ def check_hostile_evidence_containment(path: Path | None) -> list[dict[str, Any]
     checks.append(
         make_check(
             "hostile-evidence-containment-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
-            f"evidence_package_hash={payload.get('evidence_package_hash')}",
+            payload.get("evidence_package_hash") == payload_hash(payload, "evidence_package_hash"),
+            f"evidence_package_hash={payload.get('evidence_package_hash')}, computed={payload_hash(payload, 'evidence_package_hash')}",
             path=path,
         )
     )
@@ -1009,7 +1018,7 @@ def check_hostile_evidence_containment(path: Path | None) -> list[dict[str, Any]
 def check_hostile_evidence_containment_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
     status = item.get("status")
     required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
-    file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
+    file_rows_ok = all(check_external_file_row(row) for row in required_files)
     has_required_files = bool(required_files)
     checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
     predicates = {
@@ -1091,9 +1100,8 @@ def check_independent_operations_evidence(path: Path | None) -> list[dict[str, A
     checks.append(
         make_check(
             "independent-operations-evidence-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
-            f"evidence_package_hash={payload.get('evidence_package_hash')}",
+            payload.get("evidence_package_hash") == payload_hash(payload, "evidence_package_hash"),
+            f"evidence_package_hash={payload.get('evidence_package_hash')}, computed={payload_hash(payload, 'evidence_package_hash')}",
             path=path,
         )
     )
@@ -1103,7 +1111,7 @@ def check_independent_operations_evidence(path: Path | None) -> list[dict[str, A
 def check_independent_operations_evidence_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
     status = item.get("status")
     required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
-    file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
+    file_rows_ok = all(check_external_file_row(row) for row in required_files)
     has_required_files = bool(required_files)
     checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
     predicates = {
@@ -1157,7 +1165,7 @@ def check_sha256s(release_dir: Path) -> dict[str, Any]:
         return make_check("release-sha256-verification", False, "SHA256SUMS missing", path=checksum_path)
 
     failures: list[str] = []
-    checked = 0
+    listed: set[str] = set()
     for raw_line in checksum_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -1167,21 +1175,36 @@ def check_sha256s(release_dir: Path) -> dict[str, Any]:
         except ValueError:
             failures.append(f"malformed row: {raw_line}")
             continue
-        artifact_path = release_dir / name.strip()
+        name = name.strip()
+        listed.add(name)
+        artifact_path = release_dir / name
         if not artifact_path.is_file():
-            failures.append(f"missing artifact: {name.strip()}")
+            failures.append(f"missing artifact: {name}")
             continue
         actual = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
-        checked += 1
         if actual.lower() != expected.lower():
-            failures.append(f"checksum mismatch: {name.strip()}")
+            failures.append(f"checksum mismatch: {name}")
+    not_listed = {path.name for path in release_dir.iterdir() if path.is_file()} - listed
+    for name in sorted(not_listed - {"SHA256SUMS", "release-signature-manifest.json"}):
+        failures.append(f"artifact not listed in SHA256SUMS: {name}")
 
     return make_check(
         "release-sha256-verification",
-        not failures and checked > 0,
-        f"checked={checked}" if not failures else "; ".join(failures),
+        not failures and bool(listed),
+        f"checked={len(listed)}" if not failures else "; ".join(failures),
         path=checksum_path,
     )
+
+
+def manifest_row_matches_file(release_dir: Path, item: dict[str, Any]) -> bool:
+    path = release_dir / str(item.get("name") or "")
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == item.get("sha256")
+
+
+def payload_hash(payload: dict[str, Any], key: str) -> str:
+    """Hash the evidence scripts store under ``key``: the payload's JSON without that member."""
+    body = {name: value for name, value in payload.items() if name != key}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def check_release_manifest(release_dir: Path) -> dict[str, Any]:
@@ -1191,10 +1214,18 @@ def check_release_manifest(release_dir: Path) -> dict[str, Any]:
     names = {str(item.get("name")) for item in artifacts if isinstance(item, dict)} if isinstance(artifacts, list) else set()
     required_names = {"rapidtriage-portable.zip", "dependency-inventory.txt"}
     missing = sorted(required_names - names)
+    stale = sorted(
+        str(item.get("name"))
+        for item in (artifacts if isinstance(artifacts, list) else [])
+        if isinstance(item, dict) and not manifest_row_matches_file(release_dir, item)
+    )
     return make_check(
         "release-manifest-artifacts",
-        isinstance(artifacts, list) and not missing,
-        f"artifacts={len(artifacts) if isinstance(artifacts, list) else 0}, missing={missing}",
+        isinstance(artifacts, list) and not missing and not stale,
+        (
+            f"artifacts={len(artifacts) if isinstance(artifacts, list) else 0}, missing={missing}, "
+            f"different_from_manifest={stale}"
+        ),
         path=manifest_path,
     )
 

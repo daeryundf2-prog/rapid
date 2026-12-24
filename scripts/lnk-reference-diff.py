@@ -151,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    files = sorted(p for p in args.lnk_root.rglob("*.lnk") if p.is_file())[: args.max_files]
+    found = sorted(p for p in args.lnk_root.rglob("*.lnk") if p.is_file())
+    files = found[: args.max_files]
 
     per_file: list[dict[str, object]] = []
     totals = {
@@ -230,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "lnk_root": str(args.lnk_root),
         "lnk_root_sha256_dir_listing": _listing_hash(files),
+        "files_found": len(found),
+        "files_beyond_max_files": len(found) - len(files),
         "totals": totals,
         "field_match_rate": round(totals["matched"] / compared, 6) if compared else None,
         "field_match_rate_note": (
@@ -252,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
             f"rapid_fail={totals['rapid_parse_failures']} trusted_fail={totals['trusted_parse_failures']}"
         )
         print(f"-> {args.output}")
-    return 0
+    return 1 if totals["errors"] or not totals["files"] else 0
 
 
 def _listing_hash(files: list[Path]) -> str:

@@ -18,6 +18,7 @@ jobs:
   dependency-monitoring:
     name: Dependency advisory, SBOM, and severity gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,11 +72,8 @@ jobs:
           from pathlib import Path
           payload = json.loads(Path("dependency-monitoring-ci.json").read_text(encoding="utf-8"))
           scan = payload.get("vulnerability_scan") or {}
-          raw = str(scan.get("raw_output") or "")
-          findings = [line for line in raw.splitlines() if "known vulnerabilities" in line.lower() or "No known vulnerabilities" in line]
           print("Scanner available:", scan.get("available"), "| return code:", scan.get("return_code"))
-          for line in findings:
-              print("Advisories:", line.strip())
+          print("Advisories:", scan.get("vulnerability_count"))
           print("Release gate policy: disclosed-blocker mode — high/critical findings must be triaged in")
           print("dependency evidence and signed off by an independent dependency review before a release claim.")
           print("commercial_claim_allowed remains false while findings are open.")

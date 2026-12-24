@@ -17,6 +17,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -187,6 +188,65 @@ MALICIOUS_EVIDENCE_SANDBOXING_GAP_ID = "#119"
 DEPENDENCY_VULNERABILITY_MONITORING_GAP_ID = "#120"
 FUNCTIONAL_PACKAGING_BATCH_ID = "commercial-uplift-056-060"
 FUNCTIONAL_OPERATIONS_BATCH_ID = "commercial-uplift-066-070"
+# WHY: The manifests and SHA256SUMS record the sha256 of every file present, so the outputs of a previous build go first.
+GENERATED_RELEASE_METADATA = (
+    "SHA256SUMS",
+    "admin-guide-coverage-manifest.json",
+    "dependency-inventory.txt",
+    "deployment-readiness-manifest.json",
+    "external-blocker-ledger-manifest.json",
+    "packaging-plan.json",
+    "packaging-plan.md",
+    "rapidtriage-commercial-readiness.json",
+    "rapidtriage-commercial-readiness.md",
+    "release-discipline-manifest.json",
+    "release-manifest.json",
+    "release-signature-manifest.json",
+    "sbom.cyclonedx.json",
+    "support-process-readiness-manifest.json",
+    "update-manifest.json",
+)
+PORTABLE_PACKAGE_TREES = ("rapidtriage", "dashcam_tools", "scripts/windows")
+PORTABLE_PACKAGE_FILES = (
+    "README.md",
+    "pyproject.toml",
+    "hatch_build.py",
+    "engines/rust/crates/rapid-textdup/LICENSE.txt",
+    "docs/rapidtriage-windows-quickstart.md",
+    "docs/rapidtriage-macos-linux-quickstart.md",
+    "docs/rapidtriage-fresh-machine-smoke-test.md",
+    "docs/rapidtriage-e01-workflow.md",
+    "docs/rapidtriage-user-guide.md",
+    "docs/rapidtriage-known-limitations.md",
+    "docs/rapidtriage-parser-coverage.md",
+    "docs/rapidtriage-sample-case.md",
+    "docs/rapidtriage-commercial-parity-backlog.md",
+    "docs/rapidtriage-security-policy.md",
+    "docs/rapidtriage-release-checklist.md",
+    "docs/rapidtriage-release-notes-template.md",
+    "docs/rapidtriage-support-sla.md",
+    "docs/rapidtriage-lts-hotfix-policy.md",
+    "docs/rapidtriage-training-curriculum.md",
+    "docs/rapidtriage-admin-deployment-guide.md",
+    "scripts/start-rapidtriage.sh",
+    "scripts/smoke-test-rapidtriage.sh",
+    "scripts/summarize-smoke.py",
+    "scripts/install-native-engines.py",
+    "scripts/build-native-accel.py",
+    "scripts/build-release.py",
+    "scripts/generate-sbom.py",
+    "scripts/sign-release.py",
+    "scripts/verify-release-evidence.py",
+    "scripts/check-dependencies.py",
+    "scripts/crash-export-smoke.py",
+    "scripts/crash-redaction-review.py",
+    "scripts/parser-sandbox-smoke.py",
+    "scripts/security-hardening-review.py",
+    "scripts/external-release-evidence-template.py",
+    "scripts/hostile-evidence-containment-template.py",
+    "scripts/independent-operations-evidence-template.py",
+)
+PORTABLE_SKIPPED_DIRS = frozenset({"__pycache__", "native"})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,65 +258,28 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = Path(__file__).resolve().parent.parent
     output_dir = (repo / args.output_dir).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.verify:
         return verify_sha256s(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for name in GENERATED_RELEASE_METADATA:
+        (output_dir / name).unlink(missing_ok=True)
 
     if not args.skip_build:
-        subprocess.run([sys.executable, "-m", "build", "--wheel", "--sdist"], cwd=repo, check=True)
-        dist_dir = repo / "dist"
-        for artifact in dist_dir.glob("*"):
-            shutil.copy2(artifact, output_dir / artifact.name)
+        with tempfile.TemporaryDirectory() as dist_dir:
+            subprocess.run(
+                [sys.executable, "-m", "build", "--wheel", "--sdist", "--outdir", dist_dir], cwd=repo, check=True
+            )
+            for artifact in Path(dist_dir).glob("*"):
+                shutil.copy2(artifact, output_dir / artifact.name)
 
     portable_zip = output_dir / "rapidtriage-portable.zip"
     with zipfile.ZipFile(portable_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        add_if_exists(archive, repo / "README.md", "README.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-windows-quickstart.md", "docs/rapidtriage-windows-quickstart.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-macos-linux-quickstart.md", "docs/rapidtriage-macos-linux-quickstart.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-fresh-machine-smoke-test.md", "docs/rapidtriage-fresh-machine-smoke-test.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-e01-workflow.md", "docs/rapidtriage-e01-workflow.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-user-guide.md", "docs/rapidtriage-user-guide.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-known-limitations.md", "docs/rapidtriage-known-limitations.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-parser-coverage.md", "docs/rapidtriage-parser-coverage.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-sample-case.md", "docs/rapidtriage-sample-case.md")
-        add_if_exists(
-            archive,
-            repo / "docs" / "rapidtriage-commercial-parity-backlog.md",
-            "docs/rapidtriage-commercial-parity-backlog.md",
-        )
-        add_if_exists(archive, repo / "docs" / "rapidtriage-security-policy.md", "docs/rapidtriage-security-policy.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-release-checklist.md", "docs/rapidtriage-release-checklist.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-release-notes-template.md", "docs/rapidtriage-release-notes-template.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-support-sla.md", "docs/rapidtriage-support-sla.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-lts-hotfix-policy.md", "docs/rapidtriage-lts-hotfix-policy.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-training-curriculum.md", "docs/rapidtriage-training-curriculum.md")
-        add_if_exists(archive, repo / "docs" / "rapidtriage-admin-deployment-guide.md", "docs/rapidtriage-admin-deployment-guide.md")
-        add_if_exists(archive, repo / "scripts" / "start-rapidtriage.sh", "scripts/start-rapidtriage.sh")
-        add_if_exists(archive, repo / "scripts" / "smoke-test-rapidtriage.sh", "scripts/smoke-test-rapidtriage.sh")
-        add_if_exists(archive, repo / "scripts" / "summarize-smoke.py", "scripts/summarize-smoke.py")
-        add_if_exists(archive, repo / "scripts" / "verify-release-evidence.py", "scripts/verify-release-evidence.py")
-        add_if_exists(archive, repo / "scripts" / "check-dependencies.py", "scripts/check-dependencies.py")
-        add_if_exists(archive, repo / "scripts" / "crash-export-smoke.py", "scripts/crash-export-smoke.py")
-        add_if_exists(archive, repo / "scripts" / "crash-redaction-review.py", "scripts/crash-redaction-review.py")
-        add_if_exists(archive, repo / "scripts" / "parser-sandbox-smoke.py", "scripts/parser-sandbox-smoke.py")
-        add_if_exists(archive, repo / "scripts" / "security-hardening-review.py", "scripts/security-hardening-review.py")
-        add_if_exists(
-            archive,
-            repo / "scripts" / "external-release-evidence-template.py",
-            "scripts/external-release-evidence-template.py",
-        )
-        add_if_exists(
-            archive,
-            repo / "scripts" / "hostile-evidence-containment-template.py",
-            "scripts/hostile-evidence-containment-template.py",
-        )
-        add_if_exists(
-            archive,
-            repo / "scripts" / "independent-operations-evidence-template.py",
-            "scripts/independent-operations-evidence-template.py",
-        )
-        add_tree(archive, repo / "scripts" / "windows", "scripts/windows")
+        for name in PORTABLE_PACKAGE_FILES:
+            add_required(archive, repo / name, name)
+        for name in PORTABLE_PACKAGE_TREES:
+            add_tree(archive, repo / name, name)
         archive.writestr("data/.gitkeep", "")
         archive.writestr("cases/.gitkeep", "")
         archive.writestr("logs/.gitkeep", "")
@@ -301,17 +324,19 @@ def run_repo_script(repo: Path, script_name: str, *script_args: str) -> bool:
     return True
 
 
-def add_if_exists(archive: zipfile.ZipFile, path: Path, arcname: str) -> None:
-    if path.is_file():
-        archive.write(path, arcname)
+def add_required(archive: zipfile.ZipFile, path: Path, arcname: str) -> None:
+    if not path.is_file():
+        raise FileNotFoundError(f"portable package file is missing: {path}")
+    archive.write(path, arcname)
 
 
 def add_tree(archive: zipfile.ZipFile, root: Path, arcroot: str) -> None:
     if not root.is_dir():
-        return
+        raise FileNotFoundError(f"portable package folder is missing: {root}")
     for path in sorted(root.rglob("*")):
-        if path.is_file():
-            archive.write(path, f"{arcroot}/{path.relative_to(root)}")
+        relative = path.relative_to(root)
+        if path.is_file() and not PORTABLE_SKIPPED_DIRS.intersection(relative.parts):
+            archive.write(path, f"{arcroot}/{relative.as_posix()}")
 
 
 def write_dependency_inventory(output_dir: Path) -> None:
@@ -919,7 +944,7 @@ def build_windows_portable_mode_manifest(output_dir: Path) -> dict[str, object]:
             "scripts/windows/smoke-test-rapidtriage.bat",
         ],
         "preflight_commands": [
-            "python scripts/check-dependencies.py --json",
+            "python scripts/check-dependencies.py --output logs/dependency-monitoring.json",
             "python scripts/crash-export-smoke.py --output-dir logs/crash-export-smoke --json",
             "python scripts/crash-redaction-review.py logs/crash-export-smoke/crash-export-smoke.json --json",
             "python scripts/parser-sandbox-smoke.py --output logs/parser-sandbox-smoke.json --json",
@@ -4449,7 +4474,7 @@ def verify_sha256s(output_dir: Path) -> int:
         return 1
 
     failures: list[str] = []
-    checked = 0
+    listed: set[str] = set()
     for raw_line in checksum_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -4459,20 +4484,27 @@ def verify_sha256s(output_dir: Path) -> int:
         except ValueError:
             failures.append(f"Malformed checksum row: {raw_line}")
             continue
-        path = output_dir / name.strip()
+        name = name.strip()
+        listed.add(name)
+        path = output_dir / name
         if not path.is_file():
-            failures.append(f"Missing artifact: {name.strip()}")
+            failures.append(f"Missing artifact: {name}")
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        checked += 1
         if actual.lower() != expected.lower():
-            failures.append(f"Checksum mismatch: {name.strip()}")
+            failures.append(f"Checksum mismatch: {name}")
+
+    not_listed = {path.name for path in output_dir.iterdir() if path.is_file()} - listed
+    for name in sorted(not_listed - {"SHA256SUMS", "release-signature-manifest.json"}):
+        failures.append(f"Artifact not listed in SHA256SUMS: {name}")
+    if not listed:
+        failures.append("SHA256SUMS lists no artifacts")
 
     if failures:
         for failure in failures:
             print(failure, file=sys.stderr)
         return 1
-    print(f"Verified {checked} SHA256 checksums in {checksum_path}")
+    print(f"Verified {len(listed)} SHA256 checksums in {checksum_path}")
     return 0
 
 

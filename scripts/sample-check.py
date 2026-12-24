@@ -50,7 +50,7 @@ import json
 import re
 import sys
 import zlib
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
@@ -234,6 +234,8 @@ def load_known_answer(path: Path, parser_id: str) -> dict[str, object]:
             raise InputError(f"known-answer expect[{index}] needs object 'match' and 'fields'")
     if not isinstance(counts, dict):
         raise InputError("known-answer 'counts' must be an object")
+    if not expect and not counts:
+        raise InputError("known-answer file has neither 'expect' nor 'counts'")
     return {"expect": expect, "counts": counts}
 
 
@@ -246,11 +248,16 @@ def check_rows(
 ) -> dict[str, object]:
     results: list[dict[str, object]] = []
     used_rows: set[int] = set()
+    claimed: defaultdict[str, set[int]] = defaultdict(set)
     for index, item in enumerate(known["expect"]):  # type: ignore[union-attr]
         match: Mapping[str, object] = item.get("match", {})
         fields: Mapping[str, object] = item.get("fields", {})
+        # WHY: two equal expectations state that two such evidence rows exist.
+        same_expectation = claimed[json.dumps([match, fields], sort_keys=True)]
         candidates = [
-            i for i, row in enumerate(rows) if all(values_equal(value, lookup(row, key)) for key, value in match.items())
+            i
+            for i, row in enumerate(rows)
+            if i not in same_expectation and all(values_equal(value, lookup(row, key)) for key, value in match.items())
         ]
         result: dict[str, object] = {"index": index, "match_fields": sorted(match), "candidate_rows": len(candidates)}
         if not candidates:
@@ -263,6 +270,7 @@ def check_rows(
         misses = {i: _mismatched_fields(rows[i], fields) for i in candidates}
         best = min(candidates, key=lambda i: (len(misses[i]), i in used_rows, i))
         used_rows.add(best)
+        same_expectation.add(best)
         bad = misses[best]
         result.update({"status": "mismatch" if bad else "matched", "mismatched_fields": bad})
         if show_values and bad:

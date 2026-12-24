@@ -30,6 +30,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -56,7 +57,8 @@ def trusted_side(path: Path) -> dict[str, object]:
     for entry in ole.listdir():
         name = entry[0]
         streams.append(name)
-        if not name.isdigit():
+        # WHY: DestList names its streams by the hexadecimal entry number ("a", "1f"), not a decimal one.
+        if not re.fullmatch(r"[0-9a-fA-F]+", name):
             continue
         try:
             blob = ole.openstream(entry).read()
@@ -176,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         f"agreement={report['path_agreement']}"
     )
     print(f"-> {args.output}")
-    return 0
+    return 1 if not files or any(item["trusted_errors"] for item in file_reports) else 0
 
 
 if __name__ == "__main__":
