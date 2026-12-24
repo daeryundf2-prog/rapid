@@ -11,6 +11,8 @@ from itertools import islice
 from pathlib import Path
 
 from ... import collection_index
+from ...disk_image import discover_split_image_parts, is_raw_image_path
+from ...e01 import discover_e01_segments, is_e01_path
 from ...link_safe_walk import info_is_link
 from ...provider_progress import (
     StageCancelled,
@@ -44,7 +46,8 @@ def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root:
 
     An image/archive input also records the container file's size and
     mtime (its extracted tree lives under the output directory, so the scan
-    root alone would not tell two images apart).
+    root alone would not tell two images apart); an E01 or raw image records
+    those of every file of its set.
     """
     source = Path(source_path).expanduser()
     try:
@@ -62,9 +65,18 @@ def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root:
             stat = resolved.stat()
             identity["source_size_bytes"] = stat.st_size
             identity["source_mtime_ns"] = int(stat.st_mtime_ns)
+            if parts := _image_parts(resolved):
+                identity["source_parts"] = [[path.name, info.st_size, int(info.st_mtime_ns)] for path in parts for info in (path.stat(),)]
     except OSError:
         identity["source_stat_error"] = True
     return identity
+
+
+def _image_parts(source: Path) -> list[Path]:
+    """The files of an E01 or raw image; empty for a source whose files are not all known here, like a disk with a parent."""
+    if is_e01_path(source):
+        return discover_e01_segments(source)
+    return discover_split_image_parts(source) if is_raw_image_path(source) else []
 
 
 def build_run_input_fingerprint(
@@ -85,6 +97,10 @@ def build_run_input_fingerprint(
     (``fingerprint_reuse_blockers``): files above the hash cap, unreadable
     files and a truncated scan leave the source identity unproven. A cancelled
     stage ends as such a truncated scan of the files hashed so far.
+
+    The input of an image run is this tool's own copy of the image. Its bytes follow from the image
+    files (``source_parts``), so past ``max_files`` the digest takes the path, size and time of every other
+    file, and ``summary.image_copy_listing_complete`` says that it covers the whole copy.
     """
     effective_max_content_hash_bytes = 0 if live_listing else max_content_hash_bytes
     hasher = hashlib.sha256()
@@ -97,6 +113,8 @@ def build_run_input_fingerprint(
     truncated = False
     file_records: list[dict[str, object]] = []
     hash_counts: Counter[str] = Counter()
+    listed_only = 0
+    listing_complete = False
     listing: dict[str, str | int] = {
         "backend": "walk", "reason": "cancelled before the listing finished", "requested": "live" if live_listing else "walk",
     }
@@ -144,9 +162,7 @@ def build_run_input_fingerprint(
             relative = path.relative_to(root).as_posix() if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
             hash_counts[hash_status if hash_status in ("hashed", "error") else "skipped"] += 1
-            hasher.update(normalized_relative.lower().encode("utf-8", errors="replace"))
-            hasher.update(str(size_bytes).encode("ascii"))
-            hasher.update(str(mtime_ns).encode("ascii"))
+            hasher.update(_listing_bytes(normalized_relative, size_bytes, mtime_ns))
             if content_sha256:
                 hasher.update(content_sha256.encode("ascii"))
             record: dict[str, object] = {
@@ -169,7 +185,16 @@ def build_run_input_fingerprint(
         else:
             # Truncated only when a file exists beyond the limit: exactly
             # max_files files is a complete scan.
-            truncated = listing_ended or next(entries, None) is not None
+            if "source_parts" in identity and not listing_ended:
+                for path, size_bytes, mtime_ns, _mtime, _link in listed_files():
+                    raise_if_stage_cancelled()
+                    stage_tick("입력 지문 계산 중 · 파일", scanned_files + listed_only)
+                    hasher.update(_listing_bytes(path.relative_to(root).as_posix(), size_bytes, mtime_ns))
+                    listed_only += 1
+                listing_complete = not listing_ended
+                truncated = listing_ended or listed_only > 0
+            else:
+                truncated = listing_ended or next(entries, None) is not None
     except (OSError, StageCancelled):
         truncated = True
     fingerprint_value = hasher.hexdigest()
@@ -185,6 +210,8 @@ def build_run_input_fingerprint(
             "latest_mtime_epoch": latest_mtime,
             "max_files": max_files,
             "truncated": truncated,
+            "listed_only_file_count": listed_only,
+            "image_copy_listing_complete": listing_complete,
             "content_hash_max_bytes": effective_max_content_hash_bytes,
             "content_hashed_file_count": hash_counts["hashed"],
             "content_hash_skipped_file_count": hash_counts["skipped"],
@@ -245,6 +272,10 @@ def build_run_input_fingerprint(
     }
     refresh_incremental_fingerprint_manifest(payload, reuse_disabled=False)
     return payload
+
+
+def _listing_bytes(relative_path: str, size_bytes: int, mtime_ns: int) -> bytes:
+    return f"{relative_path.lower()}{size_bytes}{mtime_ns}".encode("utf-8", errors="replace")
 
 
 def _listed_file(entry: object, real_root: str) -> _ListedFile | None:
