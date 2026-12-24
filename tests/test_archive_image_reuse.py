@@ -44,7 +44,7 @@ class ArchiveImageReuseTests(unittest.TestCase):
         second = self.extract("b.iso", {"docs/both.txt": "b"})
 
         self.assertEqual(second.extract_dir, first.extract_dir)
-        files = {path.relative_to(second.extract_dir).as_posix(): path.read_text() for path in second.extract_dir.rglob("*.txt")}
+        files = {path.relative_to(second.extract_dir).as_posix(): path.read_text(encoding="utf-8") for path in second.extract_dir.rglob("*.txt")}
         self.assertEqual(files, {"docs/both.txt": "b"})
         self.assertIn("earlier extraction", second.warnings[-1])
         self.assertEqual([path.name for path in second.stage_dir.iterdir()], ["filesystem"])
