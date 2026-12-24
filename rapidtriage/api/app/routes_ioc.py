@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from ...core.cross_device import build_cross_device_ioc_package
 from ...core.jobs import RunJobStore
@@ -19,10 +19,19 @@ def build_ioc_router(store: RunJobStore) -> APIRouter:
         min_runs: int = Query(default=2, ge=1, le=50),
         max_shared: int = Query(default=500, ge=1, le=5000),
     ) -> dict[str, Any]:
-        requested = {item.strip() for item in (run_ids or "").split(",") if item.strip()}
+        jobs = store.list()
+        requested = None if run_ids is None else {item.strip() for item in run_ids.split(",") if item.strip()}
+        if requested is not None:
+            unknown = sorted(requested - {job.run_id for job in jobs})
+            if unknown or not requested:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"비교할 처리 작업을 찾을 수 없습니다: {', '.join(unknown) or '(빈 값)'}. "
+                    "처리 ID를 확인하거나, 모두 비교하려면 run_ids를 빼세요",
+                )
         entries: list[dict[str, object]] = []
-        for job in store.list():
-            if requested and job.run_id not in requested:
+        for job in jobs:
+            if requested is not None and job.run_id not in requested:
                 continue
             label = getattr(job.request, "root", "") or job.run_id
             indicators: object = None

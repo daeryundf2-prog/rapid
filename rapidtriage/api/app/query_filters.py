@@ -4,7 +4,8 @@ FastAPI drops query parameters a route does not declare, so ``GET /artifacts?eve
 answered 200 with the unfiltered rows as if they had been filtered. :func:`strict_query_filters`
 (a route dependency) answers such a request with a Korean 422 that lists the supported
 parameters, and returns the filters the route applies; the route echoes them as
-``applied_filters``.
+``applied_filters``. A filter sent without a value is refused the same way: dropping it would
+answer with every row.
 """
 
 from __future__ import annotations
@@ -30,9 +31,9 @@ def _supported_names(route: object) -> tuple[str, ...]:
 
 
 def strict_query_filters(request: Request) -> dict[str, list[str]]:
-    """Reject undeclared query parameters (Korean 422); return ``{name: [values]}`` of the filters.
+    """Reject undeclared query parameters and filters without a value (Korean 422); return ``{name: [values]}``.
 
-    Paging/ordering parameters and blank values are left out of the returned filters.
+    Paging/ordering parameters, and the blank ones among several values of a filter, are left out.
     """
     route = request.scope.get("route")
     if route is None:
@@ -61,8 +62,11 @@ def strict_query_filters(request: Request) -> dict[str, list[str]]:
         if name in PAGING_PARAMETERS:
             continue
         values = [value.strip() for value in request.query_params.getlist(name) if value.strip()]
-        if values:
-            applied[name] = values
+        if not values:
+            raise HTTPException(
+                status_code=422, detail=f"조회 조건 {name}의 값이 비어 있습니다. 값을 지정하거나, 전체를 보려면 조건을 빼세요"
+            )
+        applied[name] = values
     return applied
 
 
