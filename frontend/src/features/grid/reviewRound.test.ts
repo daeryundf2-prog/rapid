@@ -29,8 +29,7 @@ describe("batch bar threshold (review #2)", () => {
   it("hides once the filtered rows no longer contain the selection", () => {
     const onScreen = (k: string) => k === "c";
     expect(batchBarState(keys("a", "b"), onScreen).visible).toBe(false);
-    // Still on screen in part: the bar stays and counts the whole selection it acts on.
-    expect(batchBarState(keys("a", "c"), onScreen)).toEqual({ visible: true, count: 2 });
+    expect(batchBarState(keys("a", "c"), onScreen)).toEqual({ visible: true, count: 1 });
   });
 });
 

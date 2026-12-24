@@ -17,6 +17,7 @@ from ..helpers import stable_payload_sha256
 from ..review import build_review_queue_source_viewer_locator
 from ..run_search_rows import outdated_imports, run_imports
 from .cursors import case_search_source_requested
+from .documents import DOCUMENT_SUBSTRING_SCAN_BUDGET, document_substring_scan_capped
 from .records import fts_has_rows, keywords_outside_index
 
 
@@ -129,6 +130,12 @@ def build_case_search_execution_plan(
         uses_scan_cap=False,
         notes=("full-text index over extracted/OCR/document text",),
     )
+    documents = sources[-1]
+    if documents["requested"] and document_substring_scan_capped(connection, case_id, list(keywords)):
+        documents["partial_coverage_warning"] = True
+        documents["notes"].append(
+            f"1-2 character keywords are looked up by a substring scan of the first {DOCUMENT_SUBSTRING_SCAN_BUDGET:,} documents only"
+        )
     file_requested = case_search_source_requested(source_filter, "files")
     file_uses_fts = file_requested and fts_has_rows(connection, "file_record", case_id)
     add_source(

@@ -88,7 +88,10 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
 
 function indexBuild(payload: unknown): string | undefined {
   const index = isRecord(payload) && isRecord(payload.index) ? payload.index : null;
-  return typeof index?.build_id === "string" ? index.build_id : undefined;
+  const build = index?.build_id;
+  if (typeof build !== "string") return undefined;
+  const generation = typeof index?.generation === "string" ? index.generation : "";
+  return generation ? `${build}:${generation}` : build;
 }
 
 export interface SearchIndexPage {

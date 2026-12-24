@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import json
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -108,16 +109,23 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
     return 0
 
 
-def sx_wall(text: object, *windows: object) -> int | None:
-    """Whether a time of unknown zone lies in one of ``windows`` (low, high, ... in epoch ms, inclusive; NULL = open).
+@functools.lru_cache(maxsize=512)
+def _wall_windows(windows: str) -> list[tuple[dt.datetime | None, dt.datetime | None]]:
+    return [
+        tuple(None if ms is None else EPOCH + dt.timedelta(milliseconds=ms) for ms in window) for window in json.loads(windows)
+    ]
 
-    ``None``: its zone decides (:func:`clock_in_window`)."""
+
+def sx_wall(text: object, windows: str) -> int | None:
+    """Whether a time of unknown zone lies in one of ``windows`` (JSON ``[[low, high], ...]`` in epoch ms, inclusive; null = open).
+
+    ``None``: its zone decides (:func:`clock_in_window`). WHY: SQLite before 3.48 passes a function at most 127 values, and
+    the times of one evidence reference can ask for more windows."""
     clock = parse_iso_utc(text)
     if clock is None:
         return None
-    bounds = [EPOCH + dt.timedelta(milliseconds=ms) if isinstance(ms, int) else None for ms in windows]
     day_only = is_date_only(text)
-    answers = {clock_in_window(clock, first, last, day_only=day_only) for first, last in zip(bounds[::2], bounds[1::2], strict=True)}
+    answers = {clock_in_window(clock, first, last, day_only=day_only) for first, last in _wall_windows(windows)}
     return 1 if True in answers else None if None in answers else 0
 
 
@@ -125,4 +133,4 @@ def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
     connection.create_function("sx_near", 5, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
-    connection.create_function("sx_wall", -1, sx_wall, deterministic=True)
+    connection.create_function("sx_wall", 2, sx_wall, deterministic=True)

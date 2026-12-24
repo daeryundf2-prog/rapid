@@ -154,6 +154,17 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     return None
 
 
+def refuse_unwritable_run_output(store: RunJobStore, run_id: str) -> None:
+    """403 with :func:`run_output_write_problem` before a write into the run's output folder; an unknown run is the route's 404."""
+    try:
+        output_dir = store.get(run_id).output_dir()
+    except KeyError:
+        return
+    problem = run_output_write_problem(output_dir) if output_dir is not None else None
+    if problem is not None:
+        raise HTTPException(status_code=403, detail=problem)
+
+
 def path_keys(value: str) -> frozenset[str]:
     """The spellings of a path, also of one that does not exist yet: two paths that share one name the same place.
 

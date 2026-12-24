@@ -5,15 +5,15 @@ from __future__ import annotations
 import itertools
 import re
 import time
+from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ....core import telemetry
 from ....core.jobs import RunJobStore
-from ..case_workspace import run_output_write_problem
+from ..case_workspace import refuse_unwritable_run_output
 from ..constants import MUTATING_METHODS
 
 # WHY: console HTML pages set their own full policy (console_content_security_policy) and
@@ -93,7 +93,9 @@ def _route_group(path: str) -> str:
 # reports, bookmarks, analyses, search history...). Cancelling only stops work;
 # retry checks its own paths (``check_retry_paths``).
 RUN_WRITE_PATH = re.compile(r"/api/runs/(?P<run_id>[^/]+)/(?P<rest>.+)", re.DOTALL)
-RUN_WRITE_EXEMPT = re.compile(r"cancel|retry|analyses/[^/]+/cancel")
+# WHY: term counts, hash lookups and row selection only read the search index and timeline artifact;
+# a mark writes only when it is applied, and checks the output folder itself then (``routes_actions``).
+RUN_WRITE_EXEMPT = re.compile(r"cancel|retry|analyses/[^/]+/cancel|search/count|search/hashes|actions/select|actions/mark")
 # GET run sub-routes that also write into the run's output folder: deliverables
 # (and their audit records) regenerated on download, the extract zip. The
 # thumbnail cache is skipped instead (``routes_media``).
@@ -102,30 +104,26 @@ RUN_GET_WRITE = re.compile(
 )
 
 
-def _install_run_write_guard(api: FastAPI, store: RunJobStore) -> None:
-    @api.middleware("http")
-    async def refuse_run_writes_outside_output_roots(request: Request, call_next):
-        """403 for a write into a run output folder outside the output roots or inside an evidence root.
+def run_write_guard(store: RunJobStore) -> Callable[[Request], Awaitable[None]]:
+    """App dependency: 403 for a write into a run output folder outside the output roots or inside an evidence root.
 
-        Runs registered before the server roots were set, or imported from an
-        evidence folder, otherwise keep writing into the evidence (review F2), also
-        through the GET routes that regenerate a file (#91 re-review B4).
-        Registered before the auth middleware, so it runs after it.
-        """
+    Runs registered before the server roots were set, or imported from an
+    evidence folder, otherwise keep writing into the evidence (review F2), also
+    through the GET routes that regenerate a file (#91 re-review B4).
+    Added after the case access dependency, so a caller without a grant on the run
+    gets the same denial as for any other run, never the run's output folder.
+    """
+
+    async def refuse_run_writes_outside_output_roots(request: Request) -> None:
         match = RUN_WRITE_PATH.fullmatch(routed_path(request))
         method = request.method.upper()
         if match is not None and (
             (method in MUTATING_METHODS and not RUN_WRITE_EXEMPT.fullmatch(match["rest"]))
             or (method in {"GET", "HEAD"} and RUN_GET_WRITE.fullmatch(match["rest"]))
         ):
-            try:
-                output_dir = store.get(match["run_id"]).output_dir()
-            except KeyError:
-                output_dir = None  # the route answers 404
-            problem = run_output_write_problem(output_dir) if output_dir is not None else None
-            if problem is not None:
-                return JSONResponse(status_code=403, content={"detail": problem})
-        return await call_next(request)
+            refuse_unwritable_run_output(store, match["run_id"])
+
+    return refuse_run_writes_outside_output_roots
 
 
 def _install_latency_telemetry(api: FastAPI) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections.abc import Sequence
 from typing import NamedTuple
 
@@ -56,6 +57,16 @@ def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object
     return outer, sure
 
 
+def any_of(conditions: Sequence[str]) -> str:
+    """``conditions`` joined by OR, nested in halves.
+
+    WHY: SQLite refuses an expression deeper than 1,000, which a flat chain of the times of one evidence reference reaches."""
+    if len(conditions) <= 1:
+        return "".join(conditions)
+    half = len(conditions) // 2
+    return f"({any_of(conditions[:half])} OR {any_of(conditions[half:])})"
+
+
 def inside_sql(column: str, windows: Sequence[Window], *, undecided: bool) -> tuple[str, list[object]]:
     """Clocks inside one of ``windows`` whatever their zone; with ``undecided`` also those only their zone decides about.
 
@@ -67,10 +78,10 @@ def inside_sql(column: str, windows: Sequence[Window], *, undecided: bool) -> tu
             outer, sure = _spans(window, form, undecided=undecided)
             parts.append(
                 f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)} "
-                f"AND (({column} >= ? AND {column} < ?) OR COALESCE(sx_wall({column}, ?, ?), {int(undecided)})))"
+                f"AND (({column} >= ? AND {column} < ?) OR COALESCE(sx_wall({column}, ?), {int(undecided)})))"
             )
-            params.extend([*outer, *sure, *window])
-    return " OR ".join(parts), params
+            params.extend([*outer, *sure, json.dumps([window])])
+    return any_of(parts), params
 
 
 def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, list[object]]:
@@ -85,6 +96,5 @@ def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, lis
             for low, high in limits:
                 parts.append(f"(ts_wall > '' AND ts_wall >= ? AND ts_wall < ? AND {form.guard.format(column='ts_wall')})")
                 params.extend([low, high])
-    bounds = [millis for window in windows for millis in window]
-    where = f"({' OR '.join(parts)}) AND sx_wall(ts_wall, {', '.join('?' for _ in bounds)}) IS NULL"
-    return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, *bounds, limit]
+    where = f"{any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
+    return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, json.dumps(windows), limit]

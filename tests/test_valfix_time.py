@@ -182,9 +182,9 @@ class SearchIndexZoneTests(unittest.TestCase):
     def test_many_undecided_times_cost_a_search_neither_its_rows_nor_its_time(self) -> None:
         calls = []
 
-        def counted(text: object, *windows: object) -> int | None:
+        def counted(text: object, windows: str) -> int | None:
             calls.append(text)
-            return sql_functions.sx_wall(text, *windows)
+            return sql_functions.sx_wall(text, windows)
 
         many = Path(self.temp.name) / "many.db"
         shutil.copyfile(self.index, many)
@@ -195,7 +195,7 @@ class SearchIndexZoneTests(unittest.TestCase):
                 "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts_wall) VALUES (?, ?, 'files', '/x', ?)",
                 ((first + n, first + n, f"2025-05-28T12:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(20_000)),
             )
-        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", -1, counted)):
+        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", 2, counted)):
             for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 0), ("time:[2025-05-01 .. 2025-06-30]", 100)):
                 calls.clear()
                 result = run_query(many, self.meta, QueryRequest(q=condition, collapse=False), budget=Budget(15))
@@ -207,6 +207,26 @@ class SearchIndexZoneTests(unittest.TestCase):
                 result = run_query(many, self.meta, QueryRequest(q="time:[2025-05-28T21:00 .. 2025-05-28T21:30]"), budget=Budget(15))
             self.assertFalse(result["truncated"])
             self.assertTrue(any("세지 못함" in text for text in result["query"]["parsed"]["warnings"]))
+
+    def test_a_reference_with_many_separate_times_searches_around_each(self) -> None:
+        many = Path(self.temp.name) / "around.db"
+        shutil.copyfile(self.index, many)
+        start = dt.datetime(2025, 5, 1, tzinfo=dt.timezone.utc)
+        with closing(sqlite3.connect(many)) as connection, connection:
+            first = connection.execute("SELECT MAX(doc_id) + 1 FROM search_doc").fetchone()[0]
+            # WHY: SQLite refuses an expression deeper than 1,000 and, before 3.48, a function with over 127 arguments;
+            # one evidence record can carry more times than either allows as a flat condition.
+            connection.executemany(
+                "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts) VALUES (?, ?, 'timeline', '/events/0', ?)",
+                ((first + n, first, int((start + dt.timedelta(hours=n)).timestamp() * 1000)) for n in range(300)),
+            )
+        for query, rows in ((f"around:({first}, 5m)", 256), (f"WALLSTICK NOT around:({first}, 5m)", 1)):
+            with self.subTest(query=query):
+                result = run_query(many, self.meta, QueryRequest(q=query, collapse=False, limit=500), budget=Budget(15))
+                warnings = " ".join(result["query"]["parsed"]["warnings"])
+                self.assertEqual(len(result["rows"]), rows)
+                self.assertIn("256개 구간만", warnings)
+                self.assertIn("시간대를 알 수 없는", warnings)
 
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
         old = {**self.meta, "index_version": "search-index-v2"}
