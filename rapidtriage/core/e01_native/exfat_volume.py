@@ -22,6 +22,7 @@ from .fat_volume import (
     OUT_OF_VOLUME,
     ClusterMap,
     ClusterTable,
+    EntryTimes,
     FatEntryError,
     FatFamilyVolume,
     FatNode,
@@ -112,6 +113,11 @@ def _time(stamp: int, ten_ms: int, offset: int) -> FatTime | None:
     return decode_time(stamp >> 16, stamp & 0xFFFF, ten_ms, minutes)
 
 
+def _entry_times(entry: bytes) -> EntryTimes:
+    created, modified, accessed, created_ms, modified_ms, *offsets = struct.unpack_from("<IIIBBBBB", entry, 8)
+    return _time(modified, modified_ms, offsets[1]), _time(accessed, 0, offsets[2]), _time(created, created_ms, offsets[0])
+
+
 class ExfatVolume(FatFamilyVolume):
     """An exFAT volume at ``base`` of an opened image."""
 
@@ -133,6 +139,17 @@ class ExfatVolume(FatFamilyVolume):
         self.table = ClusterTable(self, [geometry.table_offset], 32, 0xFFFF_FFF8)
         self._bitmap: FatNode | None = None
         self._bitmap_page = (-1, b"")
+
+    @property
+    def entries_offset(self) -> int:
+        return self._geometry.heap_offset
+
+    def entry_times(self, offset: int) -> EntryTimes:
+        """Times of the file entry at ``offset`` (section 7.4), of a deleted one too."""
+        entry = self.read(offset, ENTRY_BYTES)
+        if entry[0] | _IN_USE != _FILE:
+            raise FatEntryError(INVALID_ENTRY)
+        return _entry_times(entry)
 
     def allocated(self, cluster: int) -> bool:
         """Section 7.1.5. The FAT cannot answer this: a contiguous file has no entries in it."""
@@ -278,7 +295,7 @@ class ExfatVolume(FatFamilyVolume):
         valid_size, _reserved, first_cluster, size = struct.unpack_from("<QIIQ", entries, ENTRY_BYTES + 8)
         if valid_size > size or (checksum_failed and name_hash(name) != int.from_bytes(entries[36:38], "little")):
             return None
-        created, modified, accessed, created_ms, modified_ms, *offsets = struct.unpack_from("<IIIBBBBB", entries, 8)
+        modified, accessed, created = _entry_times(entries)
         return FatNode(
             name=name,
             is_dir=bool(attributes & ATTR_DIRECTORY),
@@ -286,9 +303,9 @@ class ExfatVolume(FatFamilyVolume):
             first_cluster=first_cluster,
             entry_offset=offset,
             attributes=attributes,
-            created=_time(created, created_ms, offsets[0]),
-            modified=_time(modified, modified_ms, offsets[1]),
-            accessed=_time(accessed, 0, offsets[2]),
+            created=created,
+            modified=modified,
+            accessed=accessed,
             deleted=deleted or erased,
             contiguous=bool(entries[ENTRY_BYTES + 1] & 0x02) and size > 0,
             valid_size=valid_size,
