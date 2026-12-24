@@ -21,7 +21,9 @@ from rapidtriage.core.e01.stage_folder import (
     native_output_on_disk,
     set_aside_native_output,
 )
-from rapidtriage.core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME as RAW_IMAGE_STAGE_CHECKPOINT_NAME
+from rapidtriage.core.extraction_failures.stage_files import (
+    RAW_IMAGE_STAGE_STATUS_NAME as RAW_IMAGE_STAGE_CHECKPOINT_NAME,
+)
 from tests.fat_volume_gen import FatBuilder, mbr
 from tests.test_rapidtriage_stage3_integrity import _fake_e01_runner
 
@@ -391,13 +393,8 @@ class NativeOutputSetAsideTests(unittest.TestCase):
 
         ads_map.write_text(json.dumps({"profile_version": "x", "source_id": "native-ads-stream", "streams": []}), encoding="utf-8")
         self.assertTrue(native_output_on_disk(self.stage, extract_dir))
-        ads_map.unlink()
-        (self.stage / "deleted-reused.json").write_text('{"files": []}', encoding="utf-8")
-        self.assertTrue(native_output_on_disk(self.stage, extract_dir))
-        ads_map.write_text(json.dumps({"source_id": "native-ads-stream"}), encoding="utf-8")
-
         set_aside_native_output(self.stage, extract_dir)
-        for name in ("ads-map.json", "ads", "deleted-reused.json"):
+        for name in ("ads-map.json", "ads"):
             with self.subTest(name):
                 self.assertTrue((self.aside / name).exists())
                 self.assertFalse((self.stage / name).exists())

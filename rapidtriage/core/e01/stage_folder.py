@@ -17,14 +17,12 @@ from ..extraction_failures import (
     ZERO_BYTE_LISTING_NAME,
 )
 from ..extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME, SYSTEM_DIR_NAME
-from ..extraction_failures.stage_files import ADS_DIR_NAME, DELETED_REUSED_NAME
+from ..extraction_failures.stage_files import ADS_DIR_NAME
 from ..json_stream import read_member
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
 
-_NATIVE_ONLY_STAGE_RECORDS = (
-    E01_CATALOG_FILE_NAME, DELETED_REUSED_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME,
-)
+_NATIVE_ONLY_STAGE_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
 # WHY: Sleuth Kit's gap stage writes the ADS map and stream copies too, so only the map's source_id marks them as
 # built-in evidence copies; they still go with the built-in records whenever those are moved.
 _NATIVE_STAGE_RECORDS = (SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, *_NATIVE_ONLY_STAGE_RECORDS)
