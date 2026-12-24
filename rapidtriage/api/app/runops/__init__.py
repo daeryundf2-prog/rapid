@@ -36,6 +36,7 @@ from .submission import (
     build_run_case_report,
     build_run_submission_manifest,
     load_run_review_payload,
+    unreadable_case_database,
     write_case_report_audit,
     write_submission_audit,
 )
@@ -81,6 +82,7 @@ __all__ = [
     "source_search_citation_profile",
     "source_search_profile",
     "source_search_report_draft_profile",
+    "unreadable_case_database",
     "write_case_report_audit",
     "write_run_validation_package_audit",
     "write_submission_audit",
