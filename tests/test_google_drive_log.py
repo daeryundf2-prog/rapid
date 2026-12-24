@@ -117,6 +117,19 @@ class GoogleDriveLogTests(unittest.TestCase):
         self.assertEqual((asked["operation"], asked["sync_state"]), ("share", "requested"))
         self.assertEqual((shared["operation"], shared["shared"], shared["item_id"]), ("share", True, "D9"))
 
+    def test_acl_change_that_turns_sharing_off_is_an_unshare(self) -> None:
+        def acl(rest: str) -> str:
+            return change("done", "DOWNLOAD", "CHANGE_ACL", f"ino=1, path=u'{FOLDER}', name=u'b.txt', rid=D9, is_folder=False{rest}")
+
+        log = line("10:00:00", acl(", shared=True")) + line("10:05:00", acl(", shared=False")) + line("10:10:00", acl(""))
+        events, _account, inventory = collect({"sync_log.log": log})
+        # WHY: the collector drops None details, so a line without `shared=` leaves no `shared` key on its row.
+        self.assertEqual([(event["operation"], event.get("shared")) for event in events], [("share", True), ("unshare", False), ("share", None)])
+        turned_off = events[1]
+        self.assertEqual((turned_off["operation_label"], turned_off["timestamp_kind"]), ("공유 해제", "cloud-unshare"))
+        self.assertEqual((turned_off["item_id"], turned_off["file_name"], turned_off["event_type_raw"]), ("D9", "b.txt", "CHANGE_ACL"))
+        self.assertEqual(inventory["extra_counts"]["drive_log_lines_unparsed"], 0)
+
     def test_rotated_logs_are_read_oldest_first_and_an_unfinished_upload_is_marked(self) -> None:
         def upload(stage: str, number: int) -> str:
             return change(stage, "UPLOAD", "CREATE", f"ino={number}, path=u'{FOLDER}', name=u'{number}.txt', is_folder=False, size=1")

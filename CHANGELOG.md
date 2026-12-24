@@ -1030,6 +1030,8 @@
 
 ### Fixed
 
+- Google Drive (Backup and Sync) `sync_log.log`: a `CHANGE_ACL` change whose line says `shared=False` is now an
+  `unshare` event (공유 해제) instead of `share`; `shared=True` or no `shared` field stays `share`.
 - Windows parsers: a Recycle Bin folder spelled `$RECYCLE.BIN` (removable or non-system NTFS volumes) is now
   found on case-sensitive hosts instead of yielding no `recycle-bin-entry` rows. An intact MAM Prefetch left
   undecoded because the run's 256 MiB decode budget was spent is labelled `mam-not-decoded-run-budget`
