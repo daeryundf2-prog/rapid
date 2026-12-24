@@ -61,6 +61,7 @@ MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
 MAX_RATIO = 200
+MAX_TAR_HEADER_BYTES = 16 * 1024 * 1024
 MAX_HASH_BYTES = 32 * 1024 * 1024
 MAX_SQLITE_BYTES = 64 * 1024 * 1024
 MAX_SQLITE_MEMBERS = 200
@@ -196,6 +197,11 @@ class _Inflate:
         return out
 
 
+_TAR_HEADER_TYPES = frozenset(
+    {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
+)
+
+
 class _TarMember(tarfile.TarInfo):
     """Tar member that keeps why the last header read ended, which ``tarfile`` treats as a normal end."""
 
@@ -207,6 +213,13 @@ class _TarMember(tarfile.TarInfo):
         except tarfile.HeaderError as exc:
             archive.last_header_error = exc
             raise
+
+    def _proc_member(self, archive):
+        # WHY: tar format: the member types other than files, links and folders hold a name or attributes, which tarfile
+        # reads whole into memory; a backup of one megabyte could state gigabytes of them.
+        if self.type in _TAR_HEADER_TYPES and self.size > MAX_TAR_HEADER_BYTES:
+            raise AdbBackupError(f"tar 이름·속성 헤더가 {self.size:,}바이트로 비정상입니다(압축 폭탄 방지)")
+        return super()._proc_member(archive)
 
 
 def member_mtime(value: object) -> str | None:
