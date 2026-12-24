@@ -47,10 +47,6 @@
     1,
     "A source filename encodes a wall clock without an offset."
   ],
-  "DTZ007|rapidtriage/artifacts/mobile/helpers.py|csv_message_timestamp|b0ad842ac8e4436d1165": [
-    1,
-    "Compact export timestamps deliberately emit local-unknown for a missing source zone."
-  ],
   "DTZ007|rapidtriage/artifacts/windows/execution.py|amcache_us_datetime_iso|90948717be8beb5eb7f3": [
     1,
     "Compatibility inventory text is decoded in its recorded wall time."
@@ -67,124 +63,16 @@
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
-  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_csv|0f5b4bcdab751815f079": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_json|0b464f30e84c5e460f0d": [
-    1,
-    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
-    1,
-    "The owner-lock prefix probe may decline a file before the general document inventory hashes it."
-  ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|61c4e3fbddc7bd3993d4": [
-    1,
-    "Document container dispatch reads the signature before the inventory hashes the source separately."
-  ],
   "split-open|rapidtriage/artifacts/generic.py|collect_local_llm_inventory|a8781011af2b25ca7573": [
     1,
     "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_sticky_notes_sqlite|7b7e53d95b0a10245c73": [
-    1,
-    "The recovery scan reads a capped prefix separately from the database digest recorded for its candidates."
   ],
   "split-open|rapidtriage/artifacts/generic.py|document_lock_owner_record|1bb188319361c623432f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/media.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|load_ocr_sidecar|6adfd71c4fa4923fddb3": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|load_translation_sidecar|6adfd71c4fa4923fddb3": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
   "split-open|rapidtriage/artifacts/memory.py|collect_memory_dump_indicators|bc68a28754cf9d352881": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
-  "split-open|rapidtriage/artifacts/mobile/collector.py|collect_ios_plist_metadata|ccd482404571351e9a75": [
-    1,
-    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_amcache_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_bam_dam_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_shimcache_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_powershell_history|396ddce95447d54699c1": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|c9ecaae0162a9f9f1614": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|cada5dae1022c400f64e": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_mft_inventory_record|ba221e87593bf62b098f": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_native_ntfs_artifacts|ba221e87593bf62b098f": [
-    6,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ntfs_indx_artifacts|90ffd3eba3bceb238e3e": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
-    1,
-    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/recent_files.py|jump_list_metadata|205b03151fd66d4f239a": [
-    3,
-    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
-  ],
-  "split-open|rapidtriage/artifacts/windows/recent_files.py|parse_lnk_metadata|205b03151fd66d4f239a": [
-    1,
-    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
-  ],
-  "split-open|rapidtriage/artifacts/windows/remote_access.py|collect_third_party_remote_control_artifacts|b1ddb80226b382641f5c": [
-    2,
-    "The source_details digest and bounded content scans open the same remote-control artifact independently."
-  ],
-  "split-open|rapidtriage/artifacts/windows/superfetch.py|superfetch_records|dd09167339e324cfd5cd": [
-    1,
-    "The signature and candidate scan use a bounded prefix while the whole-file SHA-256 reopens the path. A replacement can invalidate their association."
   ]
 }

@@ -613,7 +613,7 @@ def query_columnar_artifact_records(
         conditions.append("artifact_type = ?")
         parameters.append(artifact_type)
     if keyword:
-        # WHY: fields_json is JSON text, where a Windows path's backslash is stored escaped; LIKE would also read the
+        # WHY: fields_json encodes evidence as JSON text, where a Windows path's backslash is stored escaped; LIKE would also read the
         # "_" and "%" of file names as wildcards.
         conditions.append("contains(lower(fields_json), ?)")
         parameters.append(json.dumps(keyword, ensure_ascii=False)[1:-1].lower())

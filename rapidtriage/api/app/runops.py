@@ -1635,7 +1635,7 @@ def build_source_search(
                     truncated = True
                     message = f"Only the first {BOUNDED_MAIL_CONTAINER_SCAN_LIMIT:,} bytes of this mail container were searched."
                 elif not text and stat.st_size:
-                    # WHY: an encrypted or scanned document yields no text; zero hits in it is not a searched document.
+                    # WHY: an encrypted or scanned document yields no text; zero hits in it is not evidence of absence.
                     extracted = extract_document_text(source_path, kind, max_input_bytes=max_plain_text_bytes)
                     if extracted.status != "ok":
                         searchable = False
@@ -2183,7 +2183,7 @@ class _ByteNeedle(NamedTuple):
     raw: bytes
 
 
-# WHY: Windows binaries, registry exports and logs hold their text as UTF-16LE or the Korean ANSI code page (CP949).
+# WHY: byte search covers the encodings evidence uses: Windows binaries, registry exports and logs hold their text as UTF-16LE or the Korean ANSI code page (CP949).
 BYTE_SEARCH_ENCODINGS = ("utf-8", "utf-16-le", "cp949")
 # WHY: a two-byte needle (one Hangul syllable) occurs by chance about every 64 KiB of binary evidence.
 BYTE_SEARCH_MIN_ALTERNATE_BYTES = 4
@@ -2287,7 +2287,7 @@ def search_large_byte_window_file(
             index, i = found
             matches.append(_byte_match(data, index, needles[i], context=context, base_offset=start_offset))
             last_match_offset = start_offset + index
-            # WHY: only the matched keyword moves on; another keyword's hit may overlap it ("비밀", "비밀번호").
+            # WHY: byte offsets are per keyword; another keyword's hit may overlap it ("비밀", "비밀번호").
             upcoming[i] = _find_needle(data, lowered, needles[i], index + len(needles[i].raw))
         if len(matches) >= limit:
             result_limit_reached = True

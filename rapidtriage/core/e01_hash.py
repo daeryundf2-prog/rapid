@@ -127,7 +127,7 @@ def run_e01_streaming_hash(
     markdown_path = output_dir / "e01-streaming-hash.md"
     is_e01 = is_e01_path(source_path)
     segment_profile = build_e01_segment_set_profile(source_path) if is_e01 else {}
-    # Hash the very same ordered inventory the report describes.
+    # WHY: hash the very same ordered EWF inventory the receipt describes.
     segments = segment_profile["segments"] if is_e01 else [
         {"path": str(source_path), "segment_number": ewf_segment_number(source_path)}
     ]

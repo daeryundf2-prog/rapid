@@ -57,7 +57,7 @@ def trusted_side(path: Path) -> dict[str, object]:
     for entry in ole.listdir():
         name = entry[0]
         streams.append(name)
-        # WHY: DestList names its streams by the hexadecimal entry number ("a", "1f"), not a decimal one.
+        # WHY: the DestList format names its streams by the hexadecimal entry number ("a", "1f"), not a decimal one.
         if not re.fullmatch(r"[0-9a-fA-F]+", name):
             continue
         try:

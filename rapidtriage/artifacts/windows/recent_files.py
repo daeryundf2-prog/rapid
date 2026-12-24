@@ -38,7 +38,7 @@ PARSER_VERSION = "windows-recent-files-v9"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
-# A shortcut or Jump List larger than this is hashed whole but parsed from its first bytes only.
+# WHY: a shortcut or Jump List larger than this is hashed whole but parsed from its first bytes only.
 MAX_RECENT_SOURCE_BYTES = 256 * 1024 * 1024
 # DestList entries are parsed from the whole stream (the container is already
 # in memory); 64 MiB covers far more entries than Windows keeps. A DestList

@@ -1422,7 +1422,7 @@ def sqlite_freelist_deleted_table_rows(
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
-    # WHY: a freelist longer than the trunk preview, or cut by a damaged trunk, still names readable freed pages.
+    # WHY: a SQLite freelist longer than the trunk preview, or cut by a damaged trunk, still names readable freed pages.
     if freelist_profile.get("status") not in {"parsed", "parsed-with-anomalies"}:
         return []
     page_size = int(header_profile.get("page_size") or 0)

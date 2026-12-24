@@ -192,7 +192,7 @@ def main() -> int:
         write_csv(output_dir / "kakaotalk_media.csv", media)
         write_csv(output_dir / "kakaotalk_database_counts.csv", build_database_count_rows(payload, legacy_payload))
     finally:
-        # WHY: these folders hold decrypted message databases; a failed analysis must not leave them behind.
+        # WHY: these folders hold decrypted evidence databases; a failed analysis must not leave them behind.
         for folder in plaintext_dirs:
             shutil.rmtree(folder, ignore_errors=True)
         for temp_root in temp_roots:
@@ -591,7 +591,7 @@ def build_summary_payload(
     legacy_raw_message_row_count = int(legacy_summary.get("message_row_count") or 0)
     chat_database_count = int(summary.get("chat_database_count") or 0)
     visible_message_count = len(messages)
-    # WHY: a chat database opens with one generation's key only, so the two counts do not overlap.
+    # WHY: an evidence chat database opens with one generation's key only, so the two counts do not overlap.
     opened_chat_databases = legacy_sqlite_open_count + count_exported_chat_databases(payload)
     unopened_database_count = max(chat_database_count - opened_chat_databases, 0)
     return {

@@ -43,7 +43,7 @@ def decode_mail_bytes(data: bytes, label: str = "") -> str:
         try:
             return data.decode(codec, errors="replace")
         except (LookupError, UnicodeError):
-            pass  # a bytes-to-bytes codec such as "base64" named as a charset
+            pass
     return decode_text_bytes(data)
 
 
@@ -61,7 +61,7 @@ def repair_mail_header(name: str, value: str) -> str:
         try:
             value = value.encode("ascii", "surrogateescape").decode("utf-8")
         except UnicodeEncodeError:
-            pass  # already Unicode text
+            pass
         except UnicodeDecodeError:
             try:
                 value = value.encode("ascii", "surrogateescape").decode("cp949")

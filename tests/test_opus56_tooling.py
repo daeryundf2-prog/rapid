@@ -291,8 +291,8 @@ class ReferenceScriptTests(TempDirTestCase):
 
     def test_truncated_plant_reported_complete_is_wrong(self) -> None:
         carve = load_script("carve-known-answer")
-        truth = [{"id": "p", "label": "p", "format": "jpeg", "offset": 0, "size_bytes": 10, "sha256": "x", "expected": "partial"}]
-        entry = {"offset": 0, "start_offset": 0, "format": "jpeg", "status": "footer-validated", "end_offset": 99, "sha256": "y"}
+        truth = [{"item_id": "p", "kind": "jpeg", "offset": 512, "size_bytes": 10, "sha256": "x", "expected_status": "partial"}]
+        entry = {"offset": 512, "kind": "jpeg", "status": "footer-validated", "end_offset": 99, "sha256": "y"}
         self.assertNotEqual(carve.measure(truth, [entry]), carve.measure(truth, [{**entry, "status": "partial"}]))
 
     def test_equal_expectations_need_as_many_rows(self) -> None:
@@ -312,7 +312,7 @@ class ReferenceScriptTests(TempDirTestCase):
             folder = self.root / name
             (folder / "artifacts").mkdir(parents=True)
             (folder / "rapidtriage-run-summary.json").write_text(json.dumps({"outputs": {}}), encoding="utf-8")
-        self.assertEqual(quiet(compare.main, [str(self.root / "base"), str(self.root / "cand")]), 2)
+        self.assertEqual(quiet(compare.main, ["--baseline", str(self.root / "base"), "--candidate", str(self.root / "cand")]), 2)
 
     @unittest.skipIf(os.name == "nt", "POSIX shell script")
     def test_smoke_script_reports_a_failing_step(self) -> None:
@@ -465,10 +465,10 @@ class CoreGuardTests(TempDirTestCase):
         evidence = self.root / "sample-system-case"
         (evidence / "Samsung").mkdir(parents=True)
         (evidence / "Samsung" / "a.jpg").write_bytes(b"x")
-        self.assertFalse([value for value in inventory_target_files(evidence)["counts"].values() if value])
+        self.assertFalse([value for value in inventory_target_files(evidence)["target_counts"].values() if value])
         (evidence / "config").mkdir()
         (evidence / "config" / "SAM").write_bytes(b"regf")
-        self.assertEqual(inventory_target_files(evidence)["counts"]["windows-registry"], 1)
+        self.assertEqual(inventory_target_files(evidence)["target_counts"]["windows-registry"], 1)
 
 
 class ResumeDeltaTests(TempDirTestCase):

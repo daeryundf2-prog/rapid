@@ -540,13 +540,13 @@ class StandaloneCollectionTests(FolderCase):
                 yield ArtifactRecord("fixture", "row", str(profile), True, {})
 
         with mock.patch.object(artifacts, "get_artifact_collector", return_value=Collector()), mock.patch.object(
-            tempfile, "gettempdir", return_value=str(inside)
-        ):
+            tempfile, "tempdir", str(inside)
+        ), mock.patch.dict(os.environ, dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(inside))):
             artifacts.run_artifact_collection(self.root / "Users", kind="fixture", use_cache=False)
             artifacts.run_artifact_collection(self.root / "Users", kind="fixture", records_path=outside / "rows.jsonl")
         for folder in chosen:
             self.assertFalse(folder is not None and folder.resolve().is_relative_to(self.root / "Users"), folder)
-        self.assertEqual(chosen[1], outside)
+        self.assertEqual(chosen[1], outside.resolve())
         self.assertIsNone(current_scope())
 
 

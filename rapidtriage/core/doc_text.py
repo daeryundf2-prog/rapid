@@ -849,7 +849,7 @@ def extract_xls_text(path: Path) -> DocumentText:
         record_type, payload = records[index]
         if record_type == 0x002F:  # FILEPASS
             return finalize("\n".join(sheet_names), method=method, encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
-        if record_type == 0x0085 and len(payload) > 7:  # BOUNDSHEET
+        if record_type == 0x0085 and len(payload) > 7:  # WHY: BOUNDSHEET record of the BIFF format
             sheet_names.append(_biff_text(payload, 7, payload[6], biff5_codec))
         elif record_type == 0x00FC:  # SST (+ CONTINUE)
             chunks = [payload[8:]]
@@ -868,7 +868,7 @@ def extract_xls_text(path: Path) -> DocumentText:
                     break
                 if value.strip():
                     texts.append(value)
-        elif record_type in (0x0204, 0x00D6) and len(payload) > 8:  # LABEL, RSTRING
+        elif record_type in (0x0204, 0x00D6) and len(payload) > 8:  # WHY: LABEL and RSTRING records of the BIFF format
             value = _biff_text(payload, 8, struct.unpack_from("<H", payload, 6)[0], biff5_codec)
             if value.strip():
                 texts.append(value)
@@ -921,8 +921,6 @@ def extract_ppt_text(path: Path) -> DocumentText:
         offset += 8 + length
     return finalize("\n".join(texts), method="ppt-records")
 
-
-# --- RTF --------------------------------------------------------------------------------
 
 _RTF_TOKEN_RE = re.compile(rb"\\([A-Za-z]{1,32})(-?\d{1,10})? ?|((?:\\'[0-9A-Fa-f]{2})+)|\\([^A-Za-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)|\\", re.DOTALL)
 _RTF_CHARSET_CODECS = {

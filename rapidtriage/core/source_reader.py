@@ -689,7 +689,7 @@ def find_zip_entry(
     # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
     # which row was reviewed. Bind the index and bytes to one central-directory record.
     infos = archive.infolist()
-    # WHY: old .NET writers store "dir\a.txt"; a locator spells the separator "/", so both spellings name the member.
+    # WHY: old .NET ZIP writers store "dir\a.txt"; a locator spells the separator "/", so both spellings name the member.
     wanted = entry_name.replace("\\", "/")
 
     def named(name: str) -> bool:

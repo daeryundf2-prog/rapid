@@ -96,7 +96,7 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
     for warning in _warnings(summary):
         message = str(warning.get("message") or "")
         level = str(warning.get("level") or "warning")
-        # WHY: a step reports its worst level as "failed"; this list's levels are error, warning, notice.
+        # WHY: per the run summary schema a step reports its worst level as "failed"; this list's levels are error, warning, notice.
         level = "error" if level == "failed" else level
         items.append({"reason_id": classify_warning(message, level), "source": "warning",
                       "step": str(warning.get("step") or ""), "level": level, "message": message})

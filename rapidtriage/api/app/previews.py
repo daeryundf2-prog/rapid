@@ -412,7 +412,7 @@ def build_xml_preview(source_path: Path) -> dict[str, object]:
             "root_attributes": dict(root.attrib),
             "nodes": nodes,
             "node_limit": XML_PREVIEW_NODE_LIMIT,
-            # WHY: at most 20 children of a node are listed, so an XML tree under the node cap can be cut too.
+            # WHY: at most 20 children of a node are listed, so an evidence XML tree under the node cap can be cut too.
             "truncated": sum(1 for _ in root.iter()) > len(nodes),
         },
     }

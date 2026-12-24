@@ -1909,7 +1909,7 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
         parsed = plistlib.loads(trailer)
-    # WHY: plistlib raises AttributeError on a malformed <date>.
+    # WHY: plistlib raises AttributeError on a malformed <date> of the property-list format.
     except (ValueError, ExpatError, OverflowError, TypeError, AttributeError):
         return {"trailer_format": "unparsed"}
     return {"trailer_format": "apple-property-list", "trailer_metadata": json_safe_plist(parsed)}
@@ -2044,7 +2044,7 @@ def mapi_container_review_profile(
 
 
 def strip_html(value: str) -> str:
-    # WHY: without a later ">" every "<" rescans to the end of the body, so the tag search stops at the last ">".
+    # WHY: in an evidence body without a later ">" every "<" rescans to its end, so the tag search stops at the last ">".
     end = value.rfind(">") + 1
     return re.sub(r"<[^>]+>", " ", value[:end]) + value[end:]
 

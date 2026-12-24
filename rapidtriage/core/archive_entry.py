@@ -68,7 +68,7 @@ NESTED_ENTRY_MESSAGE = "압축 파일 안의 압축 파일은 한 단계까지�
 UNSAFE_NAME_MESSAGE = "상위 경로(..)나 절대 경로가 들어 있는 항목 이름이라 열지 않습니다"
 INVALID_ARCHIVE_MESSAGE = "ZIP 형식으로 읽을 수 없는 파일입니다"
 DAMAGED_ENTRY_MESSAGE = "압축 항목의 데이터가 손상되어 읽을 수 없습니다"
-# WHY: the methods zipfile can decompress; Windows Explorer writes Deflate64 (method 9) for members over 2 GB.
+# WHY: the ZIP methods zipfile can decompress; Windows Explorer writes Deflate64 (method 9) for members over 2 GB.
 READABLE_ZIP_METHODS = frozenset(
     {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, getattr(zipfile, "ZIP_ZSTANDARD", 8)}
 )
@@ -91,7 +91,7 @@ class ArchiveEntry:
     size: int
     compressed_size: int
     modified_at: str
-    #: The name :mod:`zipfile` reads (cp437 text of a CP949 name); empty when it is ``entry_name``.
+    # WHY: the ZIP directory name as :mod:`zipfile` reads it (cp437 text of a CP949 name); empty when it is ``entry_name``.
     zip_name: str = ""
 
     @property

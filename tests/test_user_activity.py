@@ -118,7 +118,7 @@ class ClassifyRowTests(unittest.TestCase):
         self.assertEqual(activity.time, "2024-01-01T00:00:00Z")
 
     def test_every_mapped_field_is_one_the_collectors_write(self):
-        # WHY: a mapped name no collector writes leaves the 시각/대상 column silently empty.
+        # WHY: a mapped name no artifact holds leaves the 시각/대상 column silently empty.
         sources = "\n".join(
             path.read_text(encoding="utf-8") for path in (REPO_ROOT / "rapidtriage" / "artifacts" / "windows").glob("*.py")
         )

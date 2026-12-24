@@ -421,12 +421,11 @@ def is_compact_calendar(text: str) -> bool:
 
 
 def compact_calendar_iso(text: str) -> str:
-    layout = "%Y%m%d%H%M%S" if len(text) == 14 else "%Y%m%d"
+    clock = text[8:] or "000000"
     try:
-        parsed = dt.datetime.strptime(text, layout)
+        return dt.datetime.fromisoformat(f"{text[:4]}-{text[4:6]}-{text[6:8]}T{clock[:2]}:{clock[2:4]}:{clock[4:]}").isoformat()
     except ValueError:
         return ""
-    return parsed.isoformat() if parsed.strftime(layout) == text else ""
 
 
 def source_format_for(path: Path) -> str:

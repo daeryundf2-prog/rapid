@@ -1863,7 +1863,7 @@ def sqlite_type_may_hold_text(declared_type: str) -> bool:
 
 def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:
     if isinstance(value, float) and not math.isfinite(value):
-        # WHY: JSON has no infinity; it reached the viewer as null, which reads as a SQL NULL.
+        # WHY: the JSON format has no infinity; it reached the viewer as null, which reads as a SQL NULL.
         return "Infinity" if value > 0 else "-Infinity"
     if value is None or isinstance(value, (int, float)):
         return value
@@ -1914,7 +1914,7 @@ def search_sqlite_file(
             "sqlite_snapshot": provenance,
         }
 
-    #: Tables cut at the row scan limit in this request, with the row each one continues from.
+    # WHY: evidence rows past the scan limit are resumed: each cut table with the row it continues from.
     cut_tables: list[tuple[str, int]] = []
 
     def resume_at(index: int, row_number: int, reason: str) -> dict[str, object] | None:
@@ -1940,7 +1940,7 @@ def search_sqlite_file(
 
     resume_row_hits = optional_int_for_api((resume_state or {}).get("row_hits_returned")) or 0
     with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, budget):
-        #: ``(table, first row)`` to scan: the listed tables, then ``deferred`` remainders of an earlier request.
+        # WHY: evidence rows left by an earlier request (``deferred``) follow the listed tables: ``(table, first row)``.
         queue: list[tuple[str, int]] = []
         listed_count = 0
         position = 0

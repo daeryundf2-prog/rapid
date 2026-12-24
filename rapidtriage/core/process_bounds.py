@@ -32,7 +32,7 @@ def _posix_limiter(cpu_seconds: int, fsize_bytes: int, nofile_limit: int):
     def apply_limits() -> None:
         import resource
 
-        # WHY: setrlimit above the caller's hard limit fails, and then no image tool could start.
+        # WHY: setrlimit above the caller's hard limit fails, and then no evidence image tool could start.
         for kind, wanted in (
             (resource.RLIMIT_CPU, cpu_seconds),
             (resource.RLIMIT_FSIZE, fsize_bytes),
@@ -60,7 +60,7 @@ def run_bounded_command(
     described as sandboxed on the strength of this runner alone.
     """
     timeout = timeout_seconds if timeout_seconds is not None else child_timeout_seconds()
-    # WHY: a recovery of a large image is given hours of wall time; a lower CPU cap would kill it (SIGXCPU) part way.
+    # WHY: a recovery of a large evidence image is given hours of wall time; a lower CPU cap would kill it (SIGXCPU) part way.
     cpu_seconds = _env_int("RAPIDTRIAGE_CHILD_CPU_SECONDS", max(DEFAULT_CHILD_CPU_LIMIT_SECONDS, timeout or 0))
     fsize_bytes = _env_int("RAPIDTRIAGE_CHILD_FSIZE_BYTES", DEFAULT_CHILD_FSIZE_BYTES)
     nofile_limit = _env_int("RAPIDTRIAGE_CHILD_NOFILE", DEFAULT_CHILD_NOFILE_LIMIT)

@@ -3194,7 +3194,7 @@ def index_known_answer_datasets(rows: object) -> dict[str, Mapping[str, object]]
         dataset_id = str(row.get("id") or "")
         if not dataset_id:
             continue
-        # WHY: a repeated dataset id is a second result; the later row must not hide the earlier one's outcome.
+        # WHY: a repeated dataset id is a second result; the later row must not hide the earlier receipt's outcome.
         repeat = 2
         key = dataset_id
         while key in indexed:

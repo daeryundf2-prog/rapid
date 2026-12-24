@@ -855,7 +855,7 @@ def hashed_text_lines(
     data = source.read()
     if metafied:
         data = ZSH_META_RE.sub(lambda match: bytes([match[1][0] ^ 32]), data)
-    # WHY: splitlines() also breaks at U+0085 and U+2028, which shifts every later line's source row number.
+    # WHY: splitlines() also breaks at U+0085 and U+2028, which shifts every later evidence line's source row number.
     lines = [line.removesuffix("\r") for line in data.decode("utf-8", errors="replace").split("\n")]
     if not lines[-1]:
         lines.pop()

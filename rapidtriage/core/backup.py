@@ -158,7 +158,7 @@ def build_case_backup(
 
 def _backup_file_path(entry: Mapping[str, object], manifest_file: Path) -> Path:
     recorded = Path(str(entry.get("backup_path") or "")).expanduser()
-    # WHY: the manifest records absolute paths; a backup folder moved to another disk still holds the file beside it.
+    # WHY: the evidence backup manifest records absolute paths; a backup folder moved to another disk still holds the file beside it.
     path = recorded if recorded.is_file() else manifest_file.with_name(recorded.name)
     if not path.is_file():
         raise BackupError(f"backup database file not found: {recorded}")

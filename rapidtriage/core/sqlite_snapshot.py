@@ -124,7 +124,7 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
-# Without scratch space outside the evidence root, a database set up to this size is read from memory.
+# WHY: without scratch space outside the evidence root, a database set up to this size is read from memory.
 _MEMORY_COPY_LIMIT = 64 * 1024 * 1024
 
 

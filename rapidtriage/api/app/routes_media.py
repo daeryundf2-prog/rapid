@@ -193,7 +193,7 @@ def build_media_router(
         if "::" in path:
             entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
             if isinstance(entry, ArchiveEntry):
-                # WHY: a JSON string cut inside an emoji parses to a lone surrogate, which no UTF-8 answer can hold.
+                # WHY: a JSON string cut inside an emoji parses to a lone surrogate, which the UTF-8 encoding of the answer cannot hold.
                 archived = build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
                 return escape_lone_surrogates(archived)[0]
         source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)

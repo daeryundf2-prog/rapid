@@ -16,7 +16,7 @@ ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("url", re.compile(r"\bhttps?://[^\s\"'<>),]+", re.IGNORECASE)),
     ("ipv4", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
     ("hash", re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")),
-    ("phone", re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
+    ("phone", re.compile(r"(?<!\w)(?<!\d:)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
 )
 TIMESTAMP_KEYS = {
     "timestamp",

@@ -524,7 +524,7 @@ class RunJobStore:
         self._removed: list[dict[str, object]] = []
         # Summaries a changed re-import replaced (``runs-import-revisions.jsonl`` when persisted).
         self._import_revisions: list[dict[str, object]] = []
-        # Records of ``runs.json`` this version cannot read; every save writes them back unchanged.
+        # WHY: ``runs.json`` records of another schema version are kept byte for byte: every save writes them back unchanged.
         self._unread_records: list[dict[str, object]] = []
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-run")
         self._lock = threading.Lock()
@@ -590,7 +590,7 @@ class RunJobStore:
                 self._write_state_locked()
                 self._futures[run_id] = self._executor.submit(self._execute, run_id)
             except BaseException:
-                # A run no worker will pick up must not stay "queued" and hold its output folder.
+                # WHY: a run no worker will pick up must not stay "queued" and hold the output folder of its evidence.
                 del self._jobs[run_id]
                 raise
         return job

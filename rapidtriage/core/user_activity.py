@@ -64,7 +64,7 @@ class ArtifactActionRule:
     time_zone: str = ""
 
 
-# WHY: ShimCache and Amcache store the file's or the key's last-written time, never a run time.
+# WHY: ShimCache and Amcache artifacts store the file's or the key's last-written time, never a run time.
 _NOT_A_RUN_RECORD = "존재 흔적(실행 시각 아님)"
 _REGISTRY_TIME = ("timestamp",)
 _REGISTRY_TARGET = ("activity_value", "key")
@@ -74,7 +74,7 @@ _REGISTRY_DOCUMENT = ArtifactActionRule(
 _REGISTRY_RUN = ArtifactActionRule(PROGRAM_EXECUTION, _REGISTRY_TIME, _REGISTRY_TARGET, app_literal="Windows Explorer")
 _REGISTRY_URL = ArtifactActionRule(WEB_VISIT, _REGISTRY_TIME, _REGISTRY_TARGET, app_literal="Internet Explorer")
 
-# WHY: registry-user-activity rows carry many key families in ``user_activity_category``; the ones
+# WHY: registry-user-activity artifact rows carry many key families in ``user_activity_category``; the ones
 # absent here (persistence, search words, clipboard, mounts) record none of the listed actions.
 REGISTRY_ACTIVITY_RULES: dict[str, ArtifactActionRule] = {
     "recent-document": _REGISTRY_DOCUMENT,
@@ -134,7 +134,7 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, ArtifactActionRule | Mapping[str, Artif
         ),
     },
     "windows-system": {
-        # WHY: SetupAPI section times are wall-clock text of a zone the log does not state.
+        # WHY: SetupAPI log format: section times are wall-clock text of a zone the log does not state.
         "usb-setupapi-device": ArtifactActionRule(
             USB_CONNECT,
             ("first_install_at", "install_at"),

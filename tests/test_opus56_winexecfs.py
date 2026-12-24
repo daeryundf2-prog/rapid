@@ -14,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -159,9 +160,9 @@ class AdsTests(TempRootCase):
         self.assertEqual(row.details["host_url"], "https://example.test/z.exe")
 
     def native(self, **run: object) -> list:
+        windows = types.SimpleNamespace(**{**vars(os), "name": "nt"})
         with (
-            mock.patch.object(filesystem.os, "name", "nt"),
-            mock.patch.object(filesystem, "Path", type(self.root)),
+            mock.patch.object(filesystem, "os", windows),
             mock.patch.object(filesystem.subprocess, "run", **run),
         ):
             return list(filesystem.collect_native_ads_stream_artifacts(self.root))
@@ -385,8 +386,7 @@ class SmallDecoderTests(TempRootCase):
     def test_superfetch_partial_reads_are_marked_truncated(self) -> None:
         unknown = b"\x01\x02\x03\x04" + bytes(100)
         self.assertFalse(superfetch.superfetch_profile(unknown, 104)["scan_truncated"])
-        with mock.patch.object(superfetch, "MAX_SUPERFETCH_SCAN_BYTES", 50):
-            self.assertTrue(superfetch.superfetch_profile(unknown, 104)["scan_truncated"])
+        self.assertTrue(superfetch.superfetch_profile(unknown[:50], 104)["scan_truncated"])
         detail = {"declared_uncompressed_size": 200_000, "status": "truncated-block"}
         with mock.patch.object(superfetch, "decompress_mem0", return_value=(bytes(65536), detail)):
             self.assertTrue(superfetch.superfetch_profile(b"MEM0" + struct.pack("<I", 200_000), 8)["scan_truncated"])
@@ -464,7 +464,7 @@ class NativeNtfsTests(TempRootCase):
         (self.root / "$MFT").write_bytes(b"".join(volume_record(number, [file_name(f"{number}.txt", 3)]) for number in range(4)))
         (whole,) = self.native("mft-file")
         self.assertFalse(whole["scan_truncated"])
-        with mock.patch.object(filesystem, "MFT_SCAN_LIMIT", 2048):
+        with mock.patch.object(filesystem, "NATIVE_SCAN_LIMIT", 2048):
             (cut,) = self.native("mft-file")
         self.assertTrue(cut["scan_truncated"])
 
@@ -663,8 +663,8 @@ class SearchIndexTests(TempRootCase):
             "url_candidates": ["https://example.test/a"],
             "content_candidates": [],
         }
-        urls = [row["url"] for row in search_index.build_search_row_candidates(details)]
-        self.assertEqual(urls.count("https://example.test/a"), 1)
+        urls = {row["item_path"]: row["url"] for row in search_index.build_search_row_candidates(details) if row["item_path"]}
+        self.assertEqual(urls, {"C:\\a.docx": "https://example.test/a", "C:\\b.docx": ""})
 
 
 def shell_item(body: bytes) -> bytes:

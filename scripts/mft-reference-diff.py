@@ -74,7 +74,7 @@ def parse_ils(path: Path) -> dict[int, dict[str, object]]:
 
 
 def parse_fls(path: Path) -> dict[int, dict[str, object]]:
-    # WHY: TSK Windows builds write filenames in the console codepage (cp949 on Korean
+    # WHY: filename encoding: TSK Windows builds write the console codepage (cp949 on Korean
     # Windows) and POSIX builds in UTF-8; cp949 Hangul is not valid UTF-8.
     rows: dict[int, dict[str, object]] = {}
     with path.open("rb") as handle:

@@ -2262,7 +2262,7 @@ def _ocr_index(rows_path: Path, row_count: int) -> _OcrIndex:
 
 
 def _same_ocr_languages(stored: object, wanted: str | None) -> bool:
-    # WHY: tesseract reads only the scripts of its languages; an English pass over a Korean image is not its Korean text.
+    # WHY: tesseract reads only the scripts of its languages; an English pass over a Korean evidence image is not its Korean text.
     return not wanted or not stored or set(str(stored).split("+")) == set(wanted.split("+"))
 
 

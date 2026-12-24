@@ -444,7 +444,7 @@ def require_hive(index: RegistryIndex, value: str | None) -> HiveInfo:
 
 
 def require_key(index: RegistryIndex, hive: HiveInfo, value: str | None) -> int:
-    # WHY: "Run " (trailing space) is its own registry key and can sit beside "Run"; the spelling sent is not stripped.
+    # WHY: "Run " (trailing space) is its own registry key in the hive format and can sit beside "Run"; the spelling sent is not stripped.
     text = value if value and value.strip() else ""
     if len(text) > KEY_PATH_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"key(키 경로)는 {KEY_PATH_MAX_CHARS:,}자 이하여야 합니다")

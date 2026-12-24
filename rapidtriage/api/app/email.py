@@ -53,7 +53,7 @@ class EmailSource(NamedTuple):
     message: email.message.EmailMessage
     raw: bytes
     raw_offset: int
-    #: The message was cut at a read limit: its last part's bytes are incomplete.
+    # WHY: a message cut at a read limit has incomplete bytes in its last part, so no digest of it is shown.
     cut: bool = False
 
 

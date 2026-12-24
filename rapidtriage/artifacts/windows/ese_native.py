@@ -43,7 +43,8 @@ ESE_MAX_PAGES = 1_000_000
 ESE_MAX_LONG_VALUE_BYTES = 64 * 1024 * 1024
 ESE_MAX_LONG_VALUE_CHUNKS = 65_536
 ESE_MAX_BTREE_DEPTH = 16
-ESE_DBSTATE_CLEAN_SHUTDOWN = 3  # JET_dbstate: 1 just created, 2 dirty shutdown, 3 clean shutdown
+# WHY: ESE header format, JET_dbstate: 1 just created, 2 dirty shutdown, 3 clean shutdown.
+ESE_DBSTATE_CLEAN_SHUTDOWN = 3
 # Structural corruption inside one record (offsets past its bounds, odd
 # multi-value offset arrays, tagged region before the record start). Contained per record:
 # the record is reported with RECORD_STRUCTURE_INVALID and its location.

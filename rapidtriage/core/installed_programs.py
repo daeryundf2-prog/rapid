@@ -97,11 +97,11 @@ MATCH_INSTALL_FOLDER = "install-folder"
 MATCH_NAME_ONLY = "name-only"
 MATCH_NONE = "no-execution-match"
 
-# WHY: Amcache and ShimCache rows time the key write or the file's last write, not a run.
+# WHY: Amcache and ShimCache artifacts time the key write or the file's last write, not a run.
 RUN_TIME_TYPES = frozenset(
     {"prefetch-file", "bam-entry", "bam-schema-entry", "userassist-entry", "userassist-schema-entry"}
 )
-# WHY: an InstallLocation of one of these holds many products, so a trace below it names none of them.
+# WHY: an InstallLocation of one of these holds many products, so an artifact below it names none of them.
 SHARED_FOLDERS = frozenset(
     {
         "",
@@ -241,7 +241,7 @@ def build_installed_program_rows(
             exec_by_name.setdefault(name, []).append(index)
 
     def aggregate(indexes: Sequence[int]) -> tuple[int, str]:
-        # WHY: Prefetch and UserAssist each record the same launches, so counts add up
+        # WHY: Prefetch and UserAssist artifacts each record the same launches, so counts add up
         # within one source only.
         run_counts: dict[str, int] = {}
         last_run = ""
@@ -252,7 +252,7 @@ def build_installed_program_rows(
             last_run = max(last_run, stamp)
         return max(run_counts.values(), default=0), last_run
 
-    # WHY: Windows Installer writes one product under both Uninstall and Installer\UserData.
+    # WHY: Windows Installer leaves the artifact of one product under both Uninstall and Installer\UserData.
     uninstall_products = {
         (_norm(row.get("display_name")), _norm(row.get("display_version")))
         for row in registry_rows

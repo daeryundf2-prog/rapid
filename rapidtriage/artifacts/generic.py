@@ -41,7 +41,7 @@ PARSER_VERSION = "generic-documents-v5"
 STICKY_NOTE_ROW_LIMIT = 5000
 STICKY_NOTE_RECOVERY_SCAN_BYTES = 8 * 1024 * 1024
 STICKY_NOTE_RECOVERY_LIMIT = 40
-# WHY: 100 ns ticks between 0001-01-01 (.NET DateTime epoch) and 1601-01-01 (FILETIME epoch).
+# WHY: 100 ns ticks between 0001-01-01 (.NET DateTime epoch) and 1601-01-01 (FILETIME epoch, NTFS timestamp format).
 DOTNET_FILETIME_OFFSET_TICKS = 504_911_232_000_000_000
 # WHY: Core Data timestamps count seconds from 2001-01-01 UTC, this many seconds after the Unix epoch.
 CORE_DATA_EPOCH_SECONDS = 978_307_200
@@ -2298,7 +2298,7 @@ def sticky_note_recovery_candidates(
             text_hash = sha256_text(cleaned)
             if text_hash in seen_hashes or not looks_like_sticky_note_recovery_text(cleaned):
                 continue
-            # WHY: a live row's columns are stored back to back, so its note text sits inside one longer string run.
+            # WHY: the SQLite record format stores a live row's columns back to back, so its note text sits inside one longer string run.
             remainder = cleaned
             for note in live:
                 remainder = "" if remainder in note else remainder.replace(note, " ")
