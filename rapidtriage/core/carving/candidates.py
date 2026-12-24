@@ -250,7 +250,7 @@ def carve_buffer(
     entries: list[dict[str, object]] = []
     claims = _Claims()
     handle = io.BytesIO(data)
-    zip_members = ZipMembers(lambda at, size: data[at : at + size])
+    zip_members = ZipMembers(lambda at, size: data[at : at + size], len(data))
     # Same rules as ``_scan_source`` (range claims only; no per-signature resume point), so
     # the in-memory and the chunked file scan report the same candidates.
     for offset, _tie, index in _buffer_matches(data, 0, selected):
@@ -259,7 +259,7 @@ def carve_buffer(
         signature = selected[index]
         if claims.covers(signature.group, offset):
             continue
-        if signature.group == "zip" and zip_members.belongs_to_seen_archive(offset):
+        if signature.group == "zip" and zip_members.belongs_to_seen_archive(offset, generic=signature.fallback):
             continue
         entry = _build_candidate_entry(
             handle,
@@ -274,6 +274,8 @@ def carve_buffer(
         if entry is None:
             continue
         claims.claim(signature, entry)
+        if signature.group == "zip" and entry.get("status") != STATUS_REJECTED:
+            zip_members.cover(int(entry["end_offset"]))  # type: ignore[call-overload]
         entry.pop(_CLAIM_END, None)
         entries.append(entry)
         remaining -= 1

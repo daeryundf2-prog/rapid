@@ -51,6 +51,7 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
 def _iter_carving_entries(
     root: Path, *, on_error: Callable[[OSError], None] | None,
     visited: set[Path] | None, exclude_dir: Path | None, include_directory_links: bool = False,
+    enter: Callable[[Path], bool] | None = None,
 ) -> Iterable[tuple[Path, os.DirEntry | None]]:
     if root.is_file():
         yield root, None
@@ -77,7 +78,7 @@ def _iter_carving_entries(
             except OSError:
                 is_dir = False
             if is_dir:
-                if path != exclude_dir:
+                if path != exclude_dir and (enter is None or enter(path)):
                     children.append(path)
             else:
                 yield path, entry
@@ -168,6 +169,14 @@ def _source_stamp(info: os.stat_result, path: Path) -> _SourceStamp:
     return stamp
 
 
+def _link_target(path: Path) -> str:
+    """Where the link ``path`` leads; empty when Windows gives no target for this kind of link."""
+    try:
+        return os.readlink(path)
+    except OSError:
+        return ""
+
+
 @dataclass
 class SourceInventory:
     """What one walk of the source tree found; keys are paths relative to the source root."""
@@ -178,6 +187,7 @@ class SourceInventory:
     pending_entry_ids: dict[str, dict[str, int] | None] = field(default_factory=dict)
     non_sources: set[str] = field(default_factory=set)
     outside_links: dict[str, str] = field(default_factory=dict)
+    outside_folders: set[str] = field(default_factory=set)
     visited_directories: set[Path] = field(default_factory=set)
     directory_errors: dict[str, dict[str, object]] = field(default_factory=dict)
 
@@ -187,9 +197,16 @@ def enumerate_sources(
 ) -> SourceInventory:
     """List and stamp the source files, leaving out ``generated`` files and everything in ``extract_dir``.
 
-    A link that leads out of ``source_root`` is not a source; ``outside_links`` keeps its target."""
+    A link that leads out of ``source_root`` is not a source; ``outside_links`` keeps its target. A folder link or
+    junction that leads out is not entered; ``outside_folders`` names it."""
     inventory = SourceInventory()
     guard = RootLinkGuard(source_root)
+
+    def enter(folder: Path) -> bool:
+        if guard.allows(folder):
+            return True
+        inventory.outside_folders.add(_source_key(folder, source_root))
+        return False
 
     def enumeration_failed(exc: OSError) -> None:
         path = Path(exc.filename)
@@ -202,7 +219,7 @@ def enumerate_sources(
 
     for path, entry in _iter_carving_entries(
         source_root, on_error=enumeration_failed, visited=inventory.visited_directories,
-        exclude_dir=extract_dir, include_directory_links=True,
+        exclude_dir=extract_dir, include_directory_links=True, enter=enter,
     ):
         if path in generated or (extract_dir is not None and path.is_relative_to(extract_dir)):
             continue
@@ -211,7 +228,7 @@ def enumerate_sources(
         key = _source_key(path, source_root)
         if not guard.allows(path):
             # WHY: evidence provenance: the bytes behind this link belong to the analysis PC, not to the evidence.
-            inventory.outside_links[key] = os.readlink(path)
+            inventory.outside_links[key] = _link_target(path)
             continue
         try:
             info = path.stat()

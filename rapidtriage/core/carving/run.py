@@ -201,7 +201,7 @@ def run_bounded_carving(
         "summary": {
             **_carve_summary(progress, report_skipped),
             "partly_searched_count": len(partly_searched),
-            "skipped_link_count": len(inventory.outside_links),
+            "skipped_link_count": len(inventory.outside_links) + len(inventory.outside_folders),
         },
         "resume": {
             "checkpoint_path": str(checkpoint_path),
@@ -212,7 +212,7 @@ def run_bounded_carving(
         "entries": progress.entries,
         "skipped": report_skipped,
         "partly_searched": partly_searched,
-        "skipped_links": sorted(str(source_root / key) for key in inventory.outside_links),
+        "skipped_links": sorted(str(source_root / key) for key in (*inventory.outside_links, *inventory.outside_folders)),
     }
     with _atomic_output(report_path) as tmp:
         write_result(payload, tmp)

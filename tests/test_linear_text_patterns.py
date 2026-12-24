@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import shlex
 import time
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from rapidtriage.artifacts.linux_packages import apt_packages
 from rapidtriage.artifacts.windows.system.web_logs import (
     parse_apache_combined_line,
     parse_web_log_line,
+    split_shell_words,
 )
 from rapidtriage.artifacts.windows.system_extras import secret_policy
 from rapidtriage.artifacts.windows.system_extras.mcafee import slash_date_order
@@ -112,6 +114,18 @@ class SameResultTests(unittest.TestCase):
              '1.1.1.1 - - [t] "GET / H" 200 5', ' "ref" "agent"', "]"],
         )
 
+    def test_shell_words(self) -> None:
+        def words(split, text: str) -> list[str] | None:
+            try:
+                return split(text)
+            except ValueError:
+                return None
+
+        self.compare(
+            lambda text: words(shlex.split, text), lambda text: words(split_shell_words, text),
+            ["a", "b=", "가", " ", "\t", "\n", "\r", "\x0b", "'", '"', '"', "\\", '\\"', "\\\\", "''", '""', "#", "'x y'", '"p q"'],
+        )
+
     def test_saved_password_lines(self) -> None:
         parts = ["[Sessions\\a]", "\n", "\r\n", " ", "\t", "Password", "=", "secret", "passphrase = x", '"password"', "\\", "\x0b", "x",
                  "<Pass>", "<Pass a='1'>", "</Pass>", "</pass >", "<Password>"]
@@ -141,6 +155,13 @@ class OnePassTests(unittest.TestCase):
             ("blank reg lines", lambda: secret_policy.redact_secret_store_text(Path("a.reg"), blank_ini)),
             ("unclosed pass", lambda: secret_policy.redact_secret_store_text(Path("a.xml"), "<Pass>" * 50_000)),
             ("long url", lambda: parse_web_log_line("ts=1 path=/x?" + "A" * 300_000 + " status=200", [])),
+            ("very long url", lambda: parse_web_log_line("ts=1 path=/x?" + "A" * 1_200_000 + " status=200", [])),
+            ("long quoted url", lambda: parse_web_log_line('ts=1 path="' + "A\\b" * 400_000 + '" status=200', [])),
+            ("unclosed quote", lambda: parse_web_log_line('ts=1 path="' + "A\\b" * 400_000, [])),
+            ("many log heads", lambda: parse_web_log_line("a b c [" * 100_000 + 'x] "', [])),
+            ("many log heads without an end", lambda: parse_web_log_line("a b c [" * 100_000, [])),
+            ("pass tags without an end", lambda: secret_policy.redact_secret_store_text(Path("a.xml"), "<Pass " * 100_000)),
+            ("pass tags before an end", lambda: secret_policy.redact_secret_store_text(Path("a.xml"), "<Pass " * 100_000 + "</Pass>")),
             ("long package list", lambda: list(apt_packages("a:" * 150_000))),
             ("blank lines before a date", lambda: slash_date_order("\n" * 300_000)),
         ):
