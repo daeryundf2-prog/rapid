@@ -93,15 +93,19 @@ class WorkerHandOverTests(unittest.TestCase):
 
 class WorkerProcessCountTests(unittest.TestCase):
     def count(
-        self, ram: int, *, free: int | None = None, cap: int = 0, setting: str = "", queued: int = 40, large: bool = True
+        self, ram: int, *, free: int | None = None, cap: int = 0, setting: str = "", queued: int = 40, entries: int = 98_000
     ) -> int:
         with mock.patch.dict(os.environ, {artifact_processes.ARTIFACT_PROCESSES_ENV: setting}), mock.patch.multiple(
             artifact_processes, physical_memory_bytes=lambda: ram, available_memory_bytes=lambda: ram if free is None else free
         ), mock.patch.object(artifact_processes.sys, "version_info", (3, 12)):
-            return artifact_processes.worker_process_count(queued, 8, large_evidence=large, memory_cap_bytes=cap)
+            return artifact_processes.worker_process_count(queued, 8, evidence_entries=entries, memory_cap_bytes=cap)
 
     def test_the_workers_follow_the_memory_of_the_pc(self) -> None:
         self.assertEqual([self.count(ram * GIB) for ram in (4, 8, 16, 32, 64)], [2, 2, 6, 8, 8])
+
+    def test_more_evidence_leaves_fewer_workers(self) -> None:
+        self.assertEqual([self.count(32 * GIB, entries=entries) for entries in (98_000, 181_000, 392_000, 2_000_000)], [8, 8, 6, 0])
+        self.assertEqual([self.count(ram * GIB, entries=392_000) for ram in (8, 16)], [0, 2])
 
     def test_little_free_memory_or_a_low_cap_leaves_fewer_workers(self) -> None:
         self.assertEqual([self.count(32 * GIB, free=free * GIB) for free in (1, 2, 3, 5, 8, 12)], [0, 0, 2, 3, 6, 8])
@@ -116,9 +120,9 @@ class WorkerProcessCountTests(unittest.TestCase):
         )
 
     def test_small_evidence_and_the_setting(self) -> None:
-        self.assertEqual(self.count(32 * GIB, large=False), 0)
+        self.assertEqual(self.count(32 * GIB, entries=0), 0)
         self.assertEqual(self.count(32 * GIB, setting="0"), 0)
-        self.assertEqual(self.count(GIB, setting="1", large=False), 8)
+        self.assertEqual(self.count(GIB, setting="1", entries=0), 8)
         with mock.patch.object(artifact_processes.sys, "frozen", True, create=True):
             self.assertEqual(self.count(32 * GIB, setting="1"), 0)
 

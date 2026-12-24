@@ -86,7 +86,7 @@ def collect_artifact_stages(
     memory_check: Callable[..., None] | None = None,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     reuse_bindings: Mapping[str, Mapping[str, str]] | None = None,
-    large_evidence: bool = False,
+    evidence_entries: int = 0,
     memory_cap_bytes: int = 0,
 ) -> tuple[dict[str, tuple[dict[str, object], Path, bool, bool]], dict[str, object]]:
     """Collect artifact kinds on the bounded worker pool.
@@ -102,8 +102,8 @@ def collect_artifact_stages(
     it raises (memory cap). With ``reuse_bindings`` (``run_stage_reuse_bindings``)
     a stored output is reused only for the same evidence, input fingerprint
     and options, and every new output is stamped with its binding. Providers of
-    ``large_evidence`` run in as many worker processes as the PC's memory and
-    ``memory_cap_bytes`` allow (:func:`worker_process_count`).
+    large evidence (``evidence_entries`` files and folders, 0 for a small folder)
+    run in as many worker processes as the PC's memory and ``memory_cap_bytes`` allow (:func:`worker_process_count`).
     """
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     stage = _ArtifactStage(
@@ -116,7 +116,7 @@ def collect_artifact_stages(
         memory_check=memory_check,
         collector_options=collector_options,
         reuse_bindings=reuse_bindings,
-        large_evidence=large_evidence,
+        evidence_entries=evidence_entries,
         memory_cap_bytes=memory_cap_bytes,
     )
     stage.reuse_or_queue(resume=resume)
@@ -146,7 +146,7 @@ class _ArtifactStage:
         memory_check: Callable[..., None] | None,
         collector_options: Mapping[str, Mapping[str, object]] | None,
         reuse_bindings: Mapping[str, Mapping[str, str]] | None,
-        large_evidence: bool,
+        evidence_entries: int,
         memory_cap_bytes: int,
     ) -> None:
         self.input_root = input_root
@@ -157,7 +157,7 @@ class _ArtifactStage:
         self.progress = progress
         self.memory_check = memory_check
         self.reuse_bindings = reuse_bindings
-        self.large_evidence = large_evidence
+        self.evidence_entries = evidence_entries
         self.memory_cap_bytes = memory_cap_bytes
         self.max_workers = artifact_scheduler_workers(kinds)
         self.options_by_kind = dict(collector_options or {})
@@ -214,7 +214,7 @@ class _ArtifactStage:
             0 if self.delta_pending
             else worker_process_count(
                 len(self.pending), self.max_workers,
-                large_evidence=self.large_evidence, memory_cap_bytes=self.memory_cap_bytes,
+                evidence_entries=self.evidence_entries, memory_cap_bytes=self.memory_cap_bytes,
             )
         )
         if processes:
