@@ -6,11 +6,14 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
-import { installFetch } from "../grid/testSupport";
-import { RUN_FINISH_QUERY_KEYS, useTreeData } from "./useTreeModel";
+import { EMPTY_CATALOG_FOR_TESTS, normalizeCatalog, setCatalog } from "../flags/catalog";
+import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
+import { findTreeNode } from "./model/questions";
+import { RUN_FINISH_QUERY_KEYS, useTreeData, useTreeModel } from "./useTreeModel";
 
 afterEach(() => {
   cleanup();
+  setCatalog(null);
   vi.unstubAllGlobals();
 });
 
@@ -46,5 +49,28 @@ describe("tree data when the run finishes", () => {
       setRuns("completed");
     });
     expect(finishCalls()).toHaveLength(RUN_FINISH_QUERY_KEYS.length);
+  });
+});
+
+describe("tree model of an idle run", () => {
+  it("names the 특이사항 rules when the catalogue arrives after the tree", async () => {
+    setCatalog(EMPTY_CATALOG_FOR_TESTS, "fallback");
+    installFetch({
+      "/tree": () =>
+        jsonResponse({
+          run_id: "r1",
+          flags: { total: 2, by_grade: { A: 2, B: 0, C: 0 }, by_rule: { "x.rule": 2 } },
+        }),
+    });
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useTreeModel("r1"), { wrapper });
+    await waitFor(() => expect(result.current.find((node) => node.id === "flags")?.count).toBe(2));
+    expect(findTreeNode(result.current, "flags:rule:x.rule")).toBeUndefined();
+
+    const rules = [{ id: "x.rule", grade: "A", label_ko: "합성 규칙" }];
+    act(() =>
+      setCatalog(normalizeCatalog({ version: "t", families: [{ id: "x", types: ["x-row"] }], rules })),
+    );
+    expect(findTreeNode(result.current, "flags:rule:x.rule")?.label).toBe("합성 규칙");
   });
 });

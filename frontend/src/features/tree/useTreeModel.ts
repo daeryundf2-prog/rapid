@@ -6,6 +6,7 @@ import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
 import { useRunWithoutResults } from "../../state/hooks";
 import { useAnalyses } from "../analysis/store";
 import { useSearchState } from "../case/searchState";
+import { useCatalog } from "../flags/catalog";
 import { navigate, useRunLive } from "./adapter";
 import { buildTreeModel } from "./model";
 import type { TreeModelNode } from "./model/types";
@@ -128,6 +129,8 @@ export function useTreeState(runId: string | null): {
 } {
   const data = useTreeData(runId);
   const applySavedSearch = useSearchState((s) => s.applySaved);
+  const catalog = useCatalog();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 특이사항 nodes read their names and grades from the loaded catalogue
   const model = useMemo(
     () =>
       buildTreeModel({
@@ -152,6 +155,7 @@ export function useTreeState(runId: string | null): {
       data.analyses,
       applySavedSearch,
       runId,
+      catalog,
     ],
   );
   return {
