@@ -853,8 +853,9 @@
   the rows of `Windows.edb` (indexed files, Internet Explorer pages, and messages that are gone from the
   mailbox), what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
   documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
-  files and archives behind a text, sound, video or OneNote extension, and the service pack and Internet
-  Explorer version.
+  files and archives behind a text, sound, video or OneNote extension, the service pack and Internet
+  Explorer version, volume labels with their serial numbers, the files that shadow copies and backups leave
+  out, and the transfers, deletions and account in the log of the retired Google Drive client.
 - A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
   recovered deleted files whose space other files use now, and names a file system it cannot read instead of
   reporting that `ewfmount` failed.

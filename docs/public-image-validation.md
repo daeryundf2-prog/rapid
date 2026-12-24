@@ -408,7 +408,7 @@ for image in pc rm2 rm3; do
 done
 ```
 
-The first PC run used commit `e0630d4d9` and the second `cd169aebf`. The Python engines ran in both. To keep disk space free on this Mac, the extracted copies were stored with APFS compression and hard-linked files as clones. Each compressed copy was read back and compared before it replaced the original.
+The first PC run used commit `e0630d4d9` and the second `cd169aebf`. Questions 22, 30, 31 and 50 were answered later, from the SOFTWARE and SYSTEM hives and the log exported with `icat`. The Python engines ran in both. To keep disk space free on this Mac, the extracted copies were stored with APFS compression and hard-linked files as clones. Each compressed copy was read back and compared before it replaced the original.
 
 ### Question by question
 
@@ -431,12 +431,12 @@ The first PC run used commit `e0630d4d9` and the second `cd169aebf`. The Python 
 | 17 | Explorer search terms | Right | Right |
 | 18, 19, 20 | Mail program, store, account | Right | Right |
 | 21 | Messages in the OST | Stated | Stated |
-| 22 | USB devices | Missing | Missing |
+| 22 | USB devices | Missing | Right |
 | 23 | Renamed files | Missing | Stated |
 | 24, 25, 26, 27 | Network drive, folders and files opened on it and on RM#2 | Right | Right |
 | 28 | Files opened from the network drive | Missing | Right |
 | 29 | Cloud service traces | Right | Right |
-| 30, 31 | Google Drive deletions, account | Stated | Stated |
+| 30, 31 | Google Drive deletions, account | Stated | Right |
 | 32, 33 | CD burning method and times | Right | Right |
 | 34 | Files staged for the CD | Missing | Stated |
 | 35 | Files opened from the CD | Right | Right |
@@ -448,7 +448,7 @@ The first PC run used commit `e0630d4d9` and the second `cd169aebf`. The Python 
 | 43, 44, 45, 46 | Windows Search index content | Missing | Right |
 | 47 | Volume shadow copy and its time | Right | Right |
 | 48, 49 | Files inside the shadow copy | Stated | Stated |
-| 50 | Files excluded from shadow copies | Missing | Missing |
+| 50 | Files excluded from shadow copies | Missing | Right |
 | 51 | Emptied Recycle Bin | Missing | Right |
 | 52 | Anti-forensic activity | Missing | Stated |
 | 53, 54, 55 | Deleted files on RM#2 | Right | Right |
@@ -469,6 +469,7 @@ Each reference was read from streams exported with `icat`. The readers were pyth
 | Windows.edb property rows | 464 | 0 | 464 |
 | Messages in answer 45, by time | 16 | 0 | 16 |
 | Emptied Recycle Bin entries | 14 | 0 | 14 |
+| Times of six Windows.edb properties, empty ones included | 2,784 | 0 | 2,784 |
 | Sticky Notes | 1 | 0 | 1 |
 | Thumbnail cache entries with an image, main profile | 380 | 380 | 380 |
 | Deleted Office files on RM#2 | 17 | 17 | 17 |
@@ -489,6 +490,9 @@ The `$UsnJrnl` check used the separate NTFS analysis on the same image. All 317,
 - Only Chromium searches had search rows, so the rule for suspicious searches flagged one search and now flags four. Firefox had the same gap.
 - `Windows.edb` gave 15 loose strings although the ESE reader could decode its 464 rows. The rows now include masked text summaries. They hold five messages that `pffexport` did not find in the mailbox folders.
 - 60 of 912 recovered deleted files had clusters that other files use now, 28 of them entirely. A deleted Google Drive database came back with the bytes of a Prefetch file. The run now names these copies.
+- The volume label of the USB stick and the files that shadow copies leave out were only names in the registry tree. They are rows now. ReadyBoost has the label twice, with two volume serial numbers: the stick was formatted in between, and the later number is the one on RM#2.
+- `sync_log.log` of the retired Google Drive client was listed but not read. It gives the account, both uploads, both sharing changes and both deletions with the modification times of the files. 23 lines have a known form. The other 2,146 are counted.
+- Ten `$R` files came back from the emptied Recycle Bin, nine of them with no content. They were called present and are now called empty.
 - The Windows row had neither service pack nor version number, and the Internet Explorer version was in no row.
 
 ### Differences that are not defects
@@ -497,12 +501,11 @@ The answer sheet itself differs from the raw data in places. Answers 6 and 10 le
 
 ### Not covered
 
-- `sync_log.log` of Google Drive (questions 30, 31 and part of 52) is listed as not interpreted. It needs its own parser.
 - The content of a shadow copy is not rebuilt, so questions 48 and 49 need another tool. The run gives its creation time and store.
 - UDF is not read (56, 57).
-- The volume label of a USB stick (22) and the shadow copy exclusions (50) appear only as key or value names of the registry tree.
 - The default run reads the first 5,000 `$MFT` records and says so. The times in question 36 come from the NTFS analysis, where all eight matched `istat`.
-- Files recovered from deleted records are not passed to the collectors that look in fixed folders, except the Recycle Bin.
+- Files recovered from deleted records are not passed to the collectors that look in fixed folders, except the Recycle Bin. This image has 11 deleted shortcuts among them, and no Prefetch file or Jump List.
+- The Windows.edb comes from a database that was not shut down cleanly. Its transaction log is not replayed, and the run says so.
 - Items inside a ZIP folder keep a placeholder name in ShellBags. The same folders have their names in the Jump List rows.
 
 ### Cost
