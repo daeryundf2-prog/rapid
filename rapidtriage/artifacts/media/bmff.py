@@ -20,6 +20,8 @@ from .constants import (
     MP4_TOP_LEVEL_BOX_LIMIT,
 )
 
+UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
 
 def fourcc_text(raw: bytes) -> str:
     return raw.decode("latin-1")
@@ -133,8 +135,7 @@ def mp4_time_epoch(seconds: int) -> dt.datetime:
 
     Some writers store Unix time, and no MP4 file is older than 1970 (ExifTool reads such a value the same way).
     """
-    unix_epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-    return unix_epoch if seconds < (unix_epoch - MP4_EPOCH).total_seconds() else MP4_EPOCH
+    return UNIX_EPOCH if seconds < (UNIX_EPOCH - MP4_EPOCH).total_seconds() else MP4_EPOCH
 
 
 def mp4_time_iso(seconds: int) -> str:
@@ -147,6 +148,11 @@ def mp4_time_iso(seconds: int) -> str:
     if value > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1):
         return ""
     return value.isoformat().replace("+00:00", "Z")
+
+
+def mp4_time_basis(seconds: int) -> str:
+    """The epoch a movie time was read by; an unset time (0) is of the format."""
+    return "mp4-1904-epoch-utc-by-spec" if not seconds or mp4_time_epoch(seconds) == MP4_EPOCH else "unix-1970-epoch-assumed-from-value"
 
 
 def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dict[str, object]:
@@ -164,6 +170,9 @@ def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dic
     # WHY: ISO 14496-12, 8.2.2.3: a duration of all 1s in every byte means that it cannot be determined.
     unknown = duration == (0xFFFFFFFFFFFFFFFF if version else 0xFFFFFFFF)
     seconds = round(duration / timescale, 6) if timescale and not unknown else None
+    # WHY: format: a movie without a creation timestamp still has the epoch of its modification timestamp.
+    time_basis = mp4_time_basis(creation or modification)
+    modification_basis = mp4_time_basis(modification)
     return {
         "status": "parsed" if timescale else "timescale-zero",
         "box_offset": box_offset,
@@ -173,9 +182,8 @@ def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dic
         "modification_time_raw": modification,
         "creation_time": mp4_time_iso(creation),
         "modification_time": mp4_time_iso(modification),
-        "time_basis": "mp4-1904-epoch-utc-by-spec"
-        if not creation or mp4_time_epoch(creation) == MP4_EPOCH
-        else "unix-1970-epoch-assumed-from-value",
+        "time_basis": time_basis,
+        **({"modification_time_basis": modification_basis} if modification and modification_basis != time_basis else {}),
         "timescale": timescale,
         "duration_units": duration,
         "estimated_duration_seconds": seconds,
