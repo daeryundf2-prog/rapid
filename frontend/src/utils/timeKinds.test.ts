@@ -30,7 +30,7 @@ const CATALOG_YAMLS = readdirSync(join(REPO_ROOT, CATALOG_DIR))
   .map((name) => `${CATALOG_DIR}/${name}`);
 
 /** Kinds built from f-strings (cloud_sync.py f"cloud-{operation}" over OPERATION_LABELS). */
-const CLOUD_OPERATIONS = ["upload", "download", "delete", "rename", "share"];
+const CLOUD_OPERATIONS = ["upload", "download", "delete", "rename", "share", "unshare"];
 
 const R2_KINDS = [
   "sent",

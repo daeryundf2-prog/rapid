@@ -180,6 +180,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "cloud-delete": "클라우드 삭제",
   "cloud-rename": "클라우드 이름 변경",
   "cloud-share": "클라우드 공유",
+  "cloud-unshare": "클라우드 공유 해제",
   "cloud-modified": "클라우드 수정",
   "cloud-viewed": "클라우드 열람",
   "cloud-shared-with-me": "나와 공유됨",
