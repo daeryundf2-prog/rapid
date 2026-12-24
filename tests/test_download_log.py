@@ -118,6 +118,29 @@ class DownloadLogTests(unittest.TestCase):
         self.assertEqual(taken, [b"one.txt", b"two.txt"])
         self.assertEqual([(row["within"], row["download"]) for row in self.records()], [("1", "true"), ("2", "true"), ("", "false")])
 
+    def test_each_hex_range_taken_is_its_own_record_with_its_offset_and_length(self) -> None:
+        client = self.client(KIM, tokens_file=self.tokens)
+        url = f"/api/runs/{self.run_id}/source-hex-range"
+        for part in ({}, {"offset": 4, "length": 4}, {"offset": 0, "length": 4}):
+            for _ in range(2):
+                self.assertEqual(client.get(url, params={"path": str(self.source), **part}).status_code, 200)
+        self.assertEqual(
+            [(row["file"], row["offset"], row["length"]) for row in self.records()],
+            [(str(self.source), "0", "256"), (str(self.source), "4", "4"), (str(self.source), "0", "4")],
+        )
+
+    def test_the_text_report_is_recorded_as_a_download(self) -> None:
+        job = self.store.get(self.run_id)
+        report = job.output_dir() / "report.txt"
+        report.write_text("synthetic report", encoding="utf-8")
+        job.summary = {**job.summary, "outputs": {**job.summary["outputs"], "report": str(report)}}
+        answer = self.client(KIM, tokens_file=self.tokens).get(f"/api/runs/{self.run_id}/report")
+        self.assertEqual((answer.status_code, answer.text), (200, "synthetic report"))
+        self.assertEqual(
+            [(row["actor"], row["route"], row["file"]) for row in self.records()],
+            [("kim", "/api/runs/{run_id}/report", "report")],
+        )
+
     def test_a_log_that_cannot_be_written_is_reported_and_the_file_still_arrives(self) -> None:
         client = self.client(KIM, tokens_file=self.tokens)
         with (

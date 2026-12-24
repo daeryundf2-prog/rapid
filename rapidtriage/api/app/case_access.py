@@ -42,10 +42,10 @@ _RUN_READ = frozenset(_RUN + suffix for suffix in (
     "/columnar-artifacts", "/indicators",
     "/source-preview", "/source-thumbnail", "/source-text", "/source-archive-entries",
     "/source-sqlite-table", "/source-sqlite-wal-preview", "/source-metadata",
-    "/processing-snapshot", "/problems", "/report", "/export-context",
+    "/processing-snapshot", "/problems", "/export-context",
 ))
 _RUN_EXPORT = frozenset(_RUN + suffix for suffix in (
-    "/source-file", "/source-email-attachment", "/source-hex-range",
+    "/source-file", "/source-email-attachment", "/source-hex-range", "/report",
     "/outputs/{output_name}/file", "/extract/{name}/file",
     "/case-report/file", "/case-report/file/{format_name}", "/reviewer-bundle/file",
     "/artifact-export/status", "/artifact-export/file", "/artifact-export/manifest", "/export-permission",
