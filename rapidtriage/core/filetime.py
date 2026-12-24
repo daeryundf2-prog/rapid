@@ -280,11 +280,20 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
 
 
 def is_date_only(value: object) -> bool:
-    """``YYYY-MM-DD`` (or an ``InstallDate`` style ``YYYYMMDD``): a day, with no time of day recorded."""
+    """``YYYY-MM-DD`` (or an ``InstallDate`` style ``YYYYMMDD``): a day, with no time of day recorded.
+
+    Eight digits are a day only from 1900 to 2099; a duration or a counter in a time column is none.
+    """
     text = value.strip() if isinstance(value, str) else ""
-    if len(text) == 8:
-        return text.isascii() and text.isdigit()
-    return len(text) == 10 and text[4] == text[7] == "-" and (text[:4] + text[5:7] + text[8:]).isdigit()
+    if len(text) == 8 and text.startswith(("19", "20")):
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    if len(text) != 10 or text[4] != "-" or text[7] != "-" or not text.isascii():
+        return False
+    try:
+        dt.date(int(text[:4]), int(text[5:7]), int(text[8:]))
+    except ValueError:
+        return False
+    return (text[:4] + text[5:7] + text[8:]).isdigit()
 
 
 def is_undetermined_time(value: object, zone: str | None) -> bool:
