@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import struct
 from collections import deque
 from collections.abc import Iterator
 
+from ....core.evidence_json import evidence_json, evidence_json_value
 from .vocabulary import V8_KEY_SPELLINGS
 
 _JSON_START_RE = re.compile(r"\[\s*\{\s*\"|[\[{]\s*\"")  # arrays of objects first, then objects/string arrays
@@ -234,7 +234,6 @@ def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, d
 
 def json_fragments(text: str, *, max_attempts: int, max_window: int) -> list[tuple[int, object]]:
     """``(offset, value)`` of JSON objects/arrays embedded in ``text`` (bounded decode attempts)."""
-    decoder = json.JSONDecoder()
     found: list[tuple[int, object]] = []
     consumed = 0
     attempts = 0
@@ -247,7 +246,7 @@ def json_fragments(text: str, *, max_attempts: int, max_window: int) -> list[tup
             break
         window = text[position : position + max_window]
         try:
-            value, end = decoder.raw_decode(window)
+            value, end = evidence_json_value(window)
         except (ValueError, RecursionError):
             continue
         found.append((position, value))
@@ -278,7 +277,7 @@ def walk_dicts(value: object, *, max_nodes: int = 20_000) -> Iterator[dict[str, 
 
 def _maybe_json(text: str) -> object | None:
     try:
-        return json.loads(text)
+        return evidence_json(text)
     except (ValueError, RecursionError):
         return None
 

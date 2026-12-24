@@ -4,7 +4,6 @@ source: ``src/store/migrations/*.sql``, ``src/lanes/record.rs``, ``src/hub/strea
 ``src/jobs/route.rs``, ``src/omp/launch.rs``, ``src/sys/{paths,service,install}.rs`` and ``docs/config.md``."""
 from __future__ import annotations
 
-import json
 import plistlib
 import sys
 from contextlib import closing
@@ -17,6 +16,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from ._shared import dict_or_empty, plist_text
@@ -124,7 +124,7 @@ def cataly(src, path: Path, mode: str, line_records):
             elif mode == "hub-config":
                 doc = tomllib.loads(raw.decode("utf-8-sig"))
             else:
-                doc = json.loads(raw.decode("utf-8-sig"))
+                doc = evidence_json(raw.decode("utf-8-sig"))
         except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
             # plistlib raises LookupError for an unknown XML encoding and IndexError for an unbalanced key.
             yield src.note("invalid-document")
@@ -315,7 +315,7 @@ def json_value(src, raw, column):
     if raw is None:
         return None, None
     try:
-        return json.loads(raw), None
+        return evidence_json(raw), None
     except (ValueError, TypeError, RecursionError):
         return None, src.note("invalid-or-oversize-hub-value", column=column)
 

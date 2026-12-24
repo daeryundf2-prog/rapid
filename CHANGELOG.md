@@ -865,6 +865,13 @@
 - `dashcam-ingest`: the partition table of an E01 is read (cards with an MBR were always "not found"); a clip that could not
   be moved, was not read to its end, or is missing after the copy counts as a failure (exit code 1); a recovered clip is no
   longer left a second time under `_stage`, where the renamer took it again.
+- One number of more than 4,300 digits in an exported JSON file (event log, `$MFT`/`$UsnJrnl`, SRUM, Windows Search,
+  Volatility, phone export and others) lost the rest of the file, for some kinds the rest of the step. The row stays now,
+  and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
+- A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
+  break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
+  their path and time, and the client's inventory row counts them by name.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with

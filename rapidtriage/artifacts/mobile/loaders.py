@@ -7,8 +7,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY
+from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .detect import (
     detect_artifact_type,
 )
@@ -48,10 +49,10 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                 if not line:
                     continue
                 try:
-                    value = json.loads(line)
+                    value = evidence_json(line)
                     if isinstance(value, Mapping):
                         rows.append(flatten_mapping(value))
-                except (json.JSONDecodeError, RecursionError):
+                except JSON_READ_ERRORS:
                     damaged.append(number)
             if damaged:
                 errors.append(f"jsonl: {len(damaged)} unreadable line(s), first at line {damaged[0]}")

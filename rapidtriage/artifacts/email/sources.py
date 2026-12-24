@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from xml.parsers.expat import ExpatError
 
+from ...core.evidence_json import decimal_number
 from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from .._coverage import failed_source_record, truncated_source_record
@@ -249,7 +250,8 @@ def split_emlx(data: bytes) -> tuple[bytes, dict[str, object]]:
     XML property list of Mail metadata (flags, dates, ids). Returns (message bytes, container profile); the
     trailer never reaches the parsed message, so it cannot change the body or body hash."""
     first_line, separator, rest = data.partition(b"\n")
-    if not (separator and first_line.strip().isdigit()):
+    length_text = first_line.strip()
+    if not (separator and length_text.isdigit()):
         return data, {
             "length_prefix_present": False,
             "message_offset": 0,
@@ -257,13 +259,15 @@ def split_emlx(data: bytes) -> tuple[bytes, dict[str, object]]:
             "message_sha256": hashlib.sha256(data).hexdigest(),
             "trailer_length": 0,
         }
-    declared = int(first_line.strip())
+    # WHY: file format: a length that is too long to convert is past the end of any evidence file; the message goes to it.
+    declared = decimal_number(length_text.decode("ascii"))
     message_offset = len(first_line) + 1
-    message, trailer = rest[:declared], rest[declared:]
+    message = rest[:declared]
+    trailer = rest[len(message) :]
     container: dict[str, object] = {
         "length_prefix_present": True,
-        "declared_message_length": declared,
-        "declared_length_within_file": declared <= len(rest),
+        "declared_message_length": length_text.decode("ascii") if declared is None else declared,
+        "declared_length_within_file": declared is not None and declared <= len(rest),
         "message_offset": message_offset,
         "message_length": len(message),
         "message_sha256": hashlib.sha256(message).hexdigest(),

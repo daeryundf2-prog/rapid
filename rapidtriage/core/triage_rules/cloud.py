@@ -8,6 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..evidence_json import decimal_number
 from .base import (
     FlagContext,
     RowRef,
@@ -96,7 +97,8 @@ def distance_km(left: tuple[float, float], right: tuple[float, float]) -> float:
 
 def takeout_time(row: RowView, name: str) -> dt.datetime | None:
     value = row.raw(f"{name}.timestamp", name)
-    return parse_time(int(value)) if isinstance(value, str) and value.isdigit() else parse_time(value)
+    seconds = decimal_number(value) if isinstance(value, str) else None
+    return parse_time(value if seconds is None else seconds)
 
 
 @register("cloud.bulk_download")

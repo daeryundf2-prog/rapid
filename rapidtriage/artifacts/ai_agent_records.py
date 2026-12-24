@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import math
 import re
 import shlex
 from dataclasses import dataclass, field
 
+from ..core.evidence_json import evidence_json
 from ..core.filetime import unix_to_iso
 from ..core.models import ArtifactRecord
 from ..core.report_grade import as_list
@@ -202,7 +202,7 @@ def executable(argv) -> str:
 def tool(src, name, arguments, *, call_id="", timestamp=None, unit="", model="", patch=None):
     if isinstance(arguments, str):
         try:
-            arguments = json.loads(arguments)
+            arguments = evidence_json(arguments)
         except (ValueError, RecursionError):
             yield src.note("invalid-tool-arguments", call_id=call_id)
     args = dict_or_empty(arguments)

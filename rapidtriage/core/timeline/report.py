@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
@@ -151,7 +152,7 @@ def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
             recycle[str(details.get("recycle_body_status") or "unknown")] += 1
 
     def by_type(counter: Counter[str]) -> str:
-        ordered = sorted(counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0]))
+        ordered = sorted(counter.items(), key=lambda item: ((number := decimal_number(item[0])) is None, number or 0, item[0]))
         return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
 
     lines = ["## 활동 집계", ""]

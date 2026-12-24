@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
+from ....core.evidence_json import evidence_json_value
+
 WINDOW_CHARS = 1 << 20
 EVENT_LIST_KEYS = ("events", "Events", "records", "Rows")
 ROOT_ARRAY = -1
@@ -28,7 +30,6 @@ class _Window:
 
     def __init__(self, handle: TextIO) -> None:
         self._handle = handle
-        self._decode = json.JSONDecoder().raw_decode
         self._text = ""
         self._pos = 0
         self._eof = False
@@ -63,12 +64,13 @@ class _Window:
         self.peek()
         while True:
             try:
-                value, end = self._decode(self._text, self._pos)
+                value, end = evidence_json_value(self._text, self._pos)
             except json.JSONDecodeError as exc:
                 if self._more():
                     continue
                 raise NotStreamable from exc
-            if isinstance(value, (int, float)) and len(self._text) - end < _NUMBER_TAIL_CHARS and self._more():
+            # WHY: JSON format: a number of the export can go on in the next block; only a number ends in a digit.
+            if self._text[end - 1].isdigit() and len(self._text) - end < _NUMBER_TAIL_CHARS and self._more():
                 continue
             self._pos = end
             return value

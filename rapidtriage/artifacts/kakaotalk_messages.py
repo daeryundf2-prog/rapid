@@ -33,7 +33,6 @@ import base64
 import datetime as dt
 import hashlib
 import heapq
-import json
 import math
 import os
 import re
@@ -47,6 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.aes_cbc import aes_cbc_decrypt, aes_cbc_encrypt, decrypt_round_keys
+from ..core.evidence_json import evidence_json
 from ..core.kakaotalk import (
     CHATLOG_PATTERN,
     DEVICEINFO_FIELDS,
@@ -581,7 +581,7 @@ def message_attachments(raw: object, message_type: int) -> tuple[list[dict[str, 
     if text.strip() in ("", "{}", "[]", "null"):
         return [], {}
     try:
-        parsed = json.loads(text)
+        parsed = evidence_json(text)
     except JSON_READ_ERRORS:
         return [{"parse_error": True, "attachment_json_sha256": sha256_text(text)}], {}
     items = parsed if isinstance(parsed, list) else [parsed]

@@ -1,11 +1,11 @@
 """Bounded reads of chat values in a private copy of editor global storage and of omp prompt history."""
 from __future__ import annotations
 
-import json
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from ._shared import dict_or_empty
@@ -125,7 +125,7 @@ def _editor_rows(src, table, snapshot, rows):
             yield source.note("empty-or-oversize-editor-value")
             continue
         try:
-            doc = json.loads(raw)
+            doc = evidence_json(raw)
         except (ValueError, TypeError, RecursionError):
             yield source.note("invalid-editor-json")
             continue

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -12,6 +11,7 @@ from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
 from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
@@ -386,7 +386,7 @@ def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) 
     try:
         if path.stat().st_size > max_bytes:
             return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        payload = evidence_json(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, *JSON_READ_ERRORS) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""

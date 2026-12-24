@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ..._shared import JSON_READ_ERRORS
 from ..common import isoformat_from_timestamp
@@ -192,7 +192,7 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
     if not stripped.startswith("{"):
         return None
     try:
-        payload = json.loads(stripped)
+        payload = evidence_json(stripped)
     except JSON_READ_ERRORS:
         return None
     if not isinstance(payload, dict):

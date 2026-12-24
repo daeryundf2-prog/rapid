@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import io
 import ipaddress
-import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from .._coverage import failed_source_record
 from .._shared import JSON_READ_ERRORS, SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
@@ -80,7 +80,7 @@ def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -
                 if not line.strip():
                     continue
                 try:
-                    value = json.loads(line)
+                    value = evidence_json(line)
                 except JSON_READ_ERRORS as exc:
                     problems.append(f"{number}번째 줄, {type(exc).__name__}")
                     continue
@@ -91,7 +91,7 @@ def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -
             return []
         return rows
     try:
-        payload = json.load(io.TextIOWrapper(handle, encoding="utf-8", newline=""))
+        payload = evidence_json(io.TextIOWrapper(handle, encoding="utf-8", newline="").read())
     except JSON_READ_ERRORS as exc:
         problems.append(f"파일 전체, {type(exc).__name__}")
         return []
