@@ -6,12 +6,12 @@ A time with a written offset is an instant. A time without one stays the wall cl
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
-from .._shared import normalize_key, optional_text
-from .._written_time import is_clock_only, is_day_only, month_leads, read_time
+from .._shared import optional_text
+from .._written_time import DayMonthOrder, is_clock_only, is_day_only
 from .constants import TIMESTAMP_KEYS
 from .helpers import csv_message_timestamp, first_value
 
@@ -27,23 +27,6 @@ END_KEYS = ("end", "endtime", "sleepend")
 # WHY: normalized column names of the message schema: WhatsApp receipt_server_timestamp, Signal date_server / server_timestamp.
 # A column of the time the device received the message is no server time.
 SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateserver", "receiptservertimestamp")
-TIME_COLUMNS = frozenset(
-    {
-        "t", "ts", *EXACT_KEYS, *WHOLE_KEYS, *TIMESTAMP_KEYS, *VISIT_KEYS, *INSTALL_KEYS, *EDIT_KEYS, *START_KEYS, *END_KEYS,
-        *SERVER_TIMESTAMP_KEYS, *(key for pair in SPLIT_KEYS for key in pair),
-    }
-)  # fmt: skip
-
-
-def _time_cells(rows: Iterable[Mapping[str, object]]) -> Iterator[object]:
-    """Cells of the time columns only: a message that starts with a date says nothing about the notation of the file."""
-    known: dict[object, bool] = {}
-    for row in rows:
-        for key, value in row.items():
-            if key not in known:
-                known[key] = normalize_key(key) in TIME_COLUMNS
-            if known[key]:
-                yield value
 
 
 def _is_instant(fields: Mapping[str, str]) -> bool:
@@ -59,8 +42,7 @@ class ExportTimes:
 
     def __init__(self, path: Path, rows: Sequence[Mapping[str, object]] = ()) -> None:
         self._csv = path.suffix.lower() == ".csv"
-        self._rows = rows
-        self._month_leads: dict[str, bool] | None = None
+        self._order = DayMonthOrder(lambda: rows)
 
     def cell(self, value: object) -> dict[str, str]:
         """``timestamp`` with ``timestamp_raw``, and ``timestamp_status`` / ``timestamp_timezone`` for what is open."""
@@ -69,11 +51,7 @@ class ExportTimes:
             return {"timestamp": ""}
         if self._csv and "timestamp_status" in (compact := csv_message_timestamp(raw)):
             return compact
-        text, status = read_time(raw)
-        if status == "day-month-order-unrecorded":
-            if self._month_leads is None:
-                self._month_leads = month_leads(_time_cells(self._rows))
-            text, status = read_time(raw, self._month_leads)
+        text, status = self._order.read(raw)
         fields = {"timestamp": text, "timestamp_raw": raw}
         if status:
             fields["timestamp_status"] = status

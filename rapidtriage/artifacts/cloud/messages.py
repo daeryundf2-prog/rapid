@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .._shared import normalize_key, optional_text, sha256_text
+from .._written_time import DayMonthOrder
 from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
@@ -105,17 +106,17 @@ def teams_reaction_review_profile(row: Mapping[str, object]) -> dict[str, object
     }
 
 
-def teams_message_edited(row: Mapping[str, object]) -> bool:
+def teams_message_edited(row: Mapping[str, object], order: DayMonthOrder | None = None) -> bool:
     """Whether the text was edited: Graph sets ``lastModifiedDateTime`` on every message, also for a reaction."""
     if first_value(row, ("lastEditedDateTime", "editedDateTime")):
         return True
     if any(normalize_key(key) == "lastediteddatetime" for key in row):
         return False
-    modified = cloud_time_fields(first_value(row, ("lastModifiedDateTime", "modifiedDateTime")))["timestamp"]
-    return bool(modified) and modified != cloud_time_fields(first_value(row, ("createdDateTime",)))["timestamp"]
+    modified = cloud_time_fields(first_value(row, ("lastModifiedDateTime", "modifiedDateTime")), order)["timestamp"]
+    return bool(modified) and modified != cloud_time_fields(first_value(row, ("createdDateTime",)), order)["timestamp"]
 
 
-def teams_message_review_profile(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def teams_message_review_profile(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     last_modified = first_value(row, ("lastModifiedDateTime", "modifiedDateTime", "editedDateTime"))
     deleted_at = first_value(row, ("deletedDateTime", "deletedAt", "softDeletedDateTime"))
     deleted_flag = flag_value(deleted_at)
@@ -130,10 +131,10 @@ def teams_message_review_profile(row: Mapping[str, object], *, source_path: str)
             first_value(row, ("replyToId", "replyToMessageId", "parentMessageId", "rootMessageId"))
         ),
         "importance": optional_text(first_value(row, ("importance", "priority"))),
-        "edited_status": "edited-hint-present" if teams_message_edited(row) else "not-observed",
+        "edited_status": "edited-hint-present" if teams_message_edited(row, order) else "not-observed",
         "deleted_status": "deleted-hint-present" if deleted_at and deleted_flag is not False else "not-observed",
-        "last_modified_at": cloud_time_fields(last_modified)["timestamp"],
-        "deleted_at": cloud_time_fields(deleted_at if deleted_flag is None else None)["timestamp"],
+        "last_modified_at": cloud_time_fields(last_modified, order)["timestamp"],
+        "deleted_at": cloud_time_fields(deleted_at if deleted_flag is None else None, order)["timestamp"],
         "source_path_hints": {
             "teams_path": "teams" in source_path.lower(),
             "purview_or_ediscovery_path": "purview" in source_path.lower() or "ediscovery" in source_path.lower(),
@@ -261,14 +262,14 @@ def collaboration_message_review_profile(
     }
 
 
-def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     text = normalize_cloud_message_text(first_value(row, ("messageText", "messagetext", "body", "bodyContent", "content", "text")))
     service = service_from_path(source_path, default="microsoft-teams" if "teams" in source_path.lower() else "cloud-message")
     is_microsoft_teams = service == "microsoft-teams"
     is_collaboration_saas = is_collaboration_saas_message_service(service)
     attachment_profile = teams_attachment_review_profile(row)
     reaction_profile = teams_reaction_review_profile(row)
-    message_profile = teams_message_review_profile(row, source_path=source_path)
+    message_profile = teams_message_review_profile(row, source_path=source_path, order=order)
     collaboration_profile = collaboration_message_review_profile(row, service=service, source_path=source_path)
     archive_fields = {
         key: row[key]
@@ -340,7 +341,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
     return {
         "service": service,
         "event_type": "message",
-        **cloud_time_fields(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))),
+        **cloud_time_fields(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts")), order),
         "team_id": optional_text(first_value(row, ("teamId", "teamid", "team_id"))),
         "channel_id": optional_text(first_value(row, ("channelId", "channelid", "channel_id", "channel", "roomId", "room_id"))),
         "chat_id": optional_text(first_value(row, ("chatId", "chatid", "conversationId"))),

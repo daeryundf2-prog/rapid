@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import re
 import zipfile
@@ -190,7 +191,8 @@ def ai_service_export_records(
     source_hashes: Mapping[str, str] | None = None,
 ) -> Iterable[ArtifactRecord]:
     """The conversation record of one export, and a row that names what could not be read of it."""
-    text = decode_storage_blob(data)
+    # WHY: format: a byte order mark may stand before the JSON of an export saved again by an editor.
+    text = decode_storage_blob(data.removeprefix(codecs.BOM_UTF8))
     if not text:
         return
     problems: list[str] = []

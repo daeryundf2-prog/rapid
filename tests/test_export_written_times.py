@@ -17,11 +17,12 @@ from rapidtriage.artifacts.cloud.activity import (
     normalize_activity,
     normalize_cloud_audit,
 )
+from rapidtriage.artifacts.cloud.provider import CloudExportProvider
 from rapidtriage.artifacts.cloud.values import cloud_time_fields
 from rapidtriage.artifacts.email.message_parts import email_date_to_utc
 from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
 from rapidtriage.artifacts.mobile.times import ExportTimes
-from rapidtriage.core.mail_decoding import MAIL_POLICY, parse_mail_date
+from rapidtriage.core.mail_decoding import MAIL_POLICY
 from rapidtriage.core.timeline import TimelineStats
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 
@@ -129,13 +130,64 @@ class NotationTests(unittest.TestCase):
 
 
 class MailDateTests(unittest.TestCase):
-    def test_a_twelve_hour_clock_is_no_rfc_5322_time(self) -> None:
-        """RFC 5322 3.3 has hours 00 to 23 and no meridiem; read as a zone name, PM would leave 10:30 in the morning."""
-        for text in ("Mon, 15 Jan 2024 10:30:00 PM", "Mon, 15 Jan 2024 10:30 pm +0900"):
-            self.assertIsNone(parse_mail_date(text))
-            message = message_from_bytes(f"Date: {text}\r\nSubject: s\r\n\r\nx".encode(), policy=MAIL_POLICY)
-            self.assertEqual((str(message["Date"]), email_date_to_utc(str(message["Date"]))), (text, ""))
-        self.assertEqual(parse_mail_date("Mon, 15 Jan 2024 22:30:00 +0900"), dt.datetime(2024, 1, 15, 13, 30, tzinfo=dt.timezone.utc))
+    def test_a_twelve_hour_clock_keeps_its_half_of_the_day(self) -> None:
+        """RFC 5322 3.3 has no meridiem; the standard parser takes PM for a zone name and leaves 10:30 in the morning."""
+        for text, expected in (
+            ("Wed, 01 May 2024 10:30:00 AM +0900", "2024-05-01T01:30:00+00:00"),
+            ("Wed, 01 May 2024 10:30:00 PM +0900", "2024-05-01T13:30:00+00:00"),
+            ("Wed, 01 May 2024 12:05 a.m. +0900", "2024-04-30T15:05:00+00:00"),
+            ("Wed, 01 May 2024 12:05:00PM +0900", "2024-05-01T03:05:00+00:00"),
+            ("Wed, 01 May 2024 10:30:00 PM", "2024-05-01T22:30:00"),
+            ("Wed, 01 May 2024 22:30:00 +0900", "2024-05-01T13:30:00+00:00"),
+        ):
+            with self.subTest(text=text):
+                message = message_from_bytes(f"Date: {text}\r\nSubject: s\r\n\r\nx".encode(), policy=MAIL_POLICY)
+                self.assertEqual((str(message["Date"]), email_date_to_utc(str(message["Date"]))), (text, expected))
+
+
+class FileNotationTests(unittest.TestCase):
+    """What the time cells of one file say about the notation of the others."""
+
+    def test_a_cloud_day_has_no_midnight(self) -> None:
+        for raw, expected in (("20240501", "2024-05-01"), ("5/5/2024", "2024-05-05"), ("2024-5-1", "2024-05-01"), ("2024.5.1", "2024-05-01")):
+            with self.subTest(raw=raw):
+                cell = cloud_time_fields(raw)
+                self.assertEqual((cell["timestamp"], cell["timestamp_status"]), (expected, "date-only"))
+
+    def test_a_leap_second_is_second_59(self) -> None:
+        self.assertEqual(cloud_time_fields("Wed, 01 May 2024 10:30:60 +0900")["timestamp"], "2024-05-01T01:30:59+00:00")
+        self.assertEqual(cloud_time_fields("2016-12-31T23:59:60Z")["timestamp"], "2016-12-31T23:59:59+00:00")
+        self.assertEqual(cloud_time_fields("2024-05-01 10:30:61")["timestamp_status"], "unparsed")
+
+    def test_every_time_column_shows_the_order_and_no_text_column_does(self) -> None:
+        for column, expected in (("Modified", "2024-05-01T10:30:00"), ("Read: Date", "2024-05-01T10:30:00"), ("Delivered At", "2024-05-01T10:30:00"),
+                                 ("Text", ""), ("Thread", ""), ("Subject", ""), ("Birth Date", "")):  # fmt: skip
+            with self.subTest(column=column):
+                row = {"timestamp": "5/1/2024 10:30", column: "5/25/2024"}
+                self.assertEqual(ExportTimes(Path("a.json"), [row]).cell(row["timestamp"])["timestamp"], expected)
+
+    def test_a_cloud_file_settles_day_and_month_like_a_mobile_one(self) -> None:
+        def times(name: str, second: str) -> list[object]:
+            rows = [{"CreationTime": date, "UserId": "kim@c.com", "Operation": "FileDeleted", "Workload": "OneDrive"} for date in ("5/1/2024 10:30:00 PM", second)]
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "m365" / "audit" / name
+                path.parent.mkdir(parents=True)
+                if name.endswith(".csv"):
+                    with path.open("w", newline="", encoding="utf-8") as handle:
+                        writer = csv.DictWriter(handle, list(rows[0]))
+                        writer.writeheader()
+                        writer.writerows(rows)
+                else:
+                    path.write_text(json.dumps(rows), encoding="utf-8")
+                found = [record for record in CloudExportProvider().collect(Path(folder)) if record.artifact_type == "cloud-audit"]
+                self.assertEqual([record.details["raw"]["CreationTime"] for record in found], [row["CreationTime"] for row in rows])
+                return [record.details["timestamp"] for record in found]
+
+        for name in ("audit.csv", "audit.json"):
+            with self.subTest(name=name):
+                self.assertEqual(times(name, "1/25/2024 10:30:00 PM"), ["2024-05-01T22:30:00+00:00", "2024-01-25T22:30:00+00:00"])
+                self.assertEqual(times(name, "25/1/2024 10:30:00 PM"), ["2024-01-05T22:30:00+00:00", "2024-01-25T22:30:00+00:00"])
+                self.assertEqual(times(name, "6/1/2024 10:30:00 PM")[0], "5/1/2024 10:30:00 PM")
 
 
 class ExportRowTests(unittest.TestCase):

@@ -8,6 +8,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from .._shared import (
     hashed_source_or_refusal,
 )
 from .._text_encoding import REPLACED_UTF8
+from .._written_time import DayMonthOrder
 from .activity import (
     normalize_account,
     normalize_activity,
@@ -513,9 +515,10 @@ def normalize_scoped_row(
     *,
     source_path: str,
     scope: CloudExportScope | None,
+    order: DayMonthOrder | None = None,
 ) -> dict[str, object]:
     """Details of one export row, its service kept inside the detected provider family."""
-    details = ROW_NORMALIZERS[artifact_type](row, source_path=source_path)
+    details = ROW_NORMALIZERS[artifact_type](row, source_path=source_path, order=order)
     details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
     return details
 
@@ -567,9 +570,10 @@ def collect_cloud_tabular_rows(
     if detected not in ROW_NORMALIZERS:
         return False
     failures = RowFailures()
+    order = DayMonthOrder(rows.reread)
     for index, row in enumerate(chain((first,), remaining)):
         try:
-            details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
+            details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
             details = with_cloud_row_context(details, row_context=row_context, row_index=index)
             record = build_record(
                 path,
@@ -602,15 +606,16 @@ def collect_cloud_json_payload(
     detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
     row_limit = CLOUD_ROW_LIMIT if archive_context else None
     rows: list[Mapping[str, object]] = []
+    order = DayMonthOrder(lambda: rows)
     normalize: Callable[[Mapping[str, object]], dict[str, object]]
     if detected == "google-location":
         artifact_type = "cloud-location"
         rows = extract_google_location_rows(payload)
-        normalize = normalize_google_location
+        normalize = partial(normalize_google_location, order=order)
     elif detected == "google-activity":
         artifact_type = "cloud-activity"
         rows = extract_list_or_single_rows(payload)
-        normalize = normalize_activity
+        normalize = partial(normalize_activity, order=order)
     elif detected == "cloud-account":
         artifact_type = "cloud-account"
         rows = [payload if isinstance(payload, Mapping) else {}]
@@ -623,7 +628,7 @@ def collect_cloud_json_payload(
         rows = extract_list_or_single_rows(payload)
 
         def normalize(row: Mapping[str, object]) -> dict[str, object]:
-            return normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
+            return normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
 
     else:
         return None

@@ -117,8 +117,6 @@ def iter_artifact_detail_events(
         if stats is not None:
             stats.unparseable[f"{artifact_type}.details.timestamp"] += 1
         details = {**details, "timestamp": ""}
-    elif details.get("timestamp_status") == "date-only":
-        details = {**details, "timestamp": str(details.get("timestamp") or "")[:10]}
     fields = TIMELINE_FIELD_MAP.get(artifact_type)
     explicit = explicit_row_timestamp(details)
     if fields is None and explicit is None and not details.get("timeline_events"):

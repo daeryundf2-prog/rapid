@@ -252,7 +252,7 @@ class CredentialNewSite(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("date_created", "timestamp")
-        if not ctx.in_incident(moment):
+        if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(site=row.text("origin", "action_url", "signon_realm"), date_created=moment))
 

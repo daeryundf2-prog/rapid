@@ -96,6 +96,12 @@ class EvidenceUserTests(unittest.TestCase):
             ("OneDrive/case", f"Users/kim/{store}", ["google-drive"]),
             ("OneDrive/case", "Users/kim/notes.db", []),
             ("case/OneDrive", "settings/Personal/x.db", ["onedrive"]),
+            ("copy/DriveFS/1157", "metadata_sqlite_db", ["google-drive"]),
+            ("copy/DriveFS/1157", "mirror/x.sqlite", ["google-drive"]),
+            ("copy/1157", "metadata_sqlite_db", ["google-drive"]),
+            ("copy/OneDrive/settings/Personal", "SyncEngineDatabase.db", ["onedrive"]),
+            ("copy/OneDrive/settings/Personal", "other.db", ["onedrive"]),
+            ("copy/Personal", "SyncEngineDatabase.db", ["onedrive"]),
             ("case/Users/kim/AppData/Local/Google/DriveFS/1", "metadata_sqlite_db", ["google-drive"]),
             ("case/Users/kim/AppData/Local/Google/DriveFS/1", "mirror/x.sqlite", ["google-drive"]),
         ):
