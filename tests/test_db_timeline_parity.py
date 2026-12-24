@@ -187,7 +187,9 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             for row, event in zip(rows, result["events"]):
                 self.assertTrue(row.startswith(f"- `{event['timestamp']}`"), row)
                 self.assertIn(f"`{event['event_type']}` `{event['path']}` — ", row)
-                self.assertTrue(row.partition(" — ")[2].endswith(event["summary"].partition(": ")[2]), row)
+                # The report shows a control character as its picture, so NUL or a line break stays visible inside the row.
+                summary = event["summary"].partition(": ")[2].replace("\0", "␀")
+                self.assertTrue(row.partition(" — ")[2].endswith(summary), row)
 
             original = root / "reference.db"
             # The original importer expanded each row twice, independently

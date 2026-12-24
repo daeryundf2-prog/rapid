@@ -845,6 +845,10 @@
 
 ### Fixed
 
+- Security: a line break or markup in evidence text (a PowerShell script, a mail subject) added rows to the timeline
+  report or an image link to it. Paths and summaries are encoded as in the run report, and so are collection notes that
+  name an evidence path.
+
 - Security: a direction control in a file name (U+202E) reversed what a report shows after it, up to the SHA-256 on the
   same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is.
 - A line of an analyst note that starts with a no-break or ideographic space, or follows a bare CR, no longer becomes a
