@@ -17,6 +17,7 @@ pattern already used for anti-forensics flagging
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -92,8 +93,30 @@ STATUS_TRACE_ONLY = "흔적만"
 STATUS_REMOVED = "제거됨"
 
 MATCH_EXACT_PATH = "exact-path"
+MATCH_INSTALL_FOLDER = "install-folder"
 MATCH_NAME_ONLY = "name-only"
 MATCH_NONE = "no-execution-match"
+
+# WHY: Amcache and ShimCache rows time the key write or the file's last write, not a run.
+RUN_TIME_TYPES = frozenset(
+    {"prefetch-file", "bam-entry", "bam-schema-entry", "userassist-entry", "userassist-schema-entry"}
+)
+# WHY: an InstallLocation of one of these holds many products, so a trace below it names none of them.
+SHARED_FOLDERS = frozenset(
+    {
+        "",
+        "\\program files",
+        "\\program files (x86)",
+        "\\program files\\common files",
+        "\\program files (x86)\\common files",
+        "\\programdata",
+        "\\users",
+        "\\windows",
+        "\\windows\\system32",
+        "\\windows\\syswow64",
+    }
+)
+_VOLUME_PREFIX_RE = re.compile(r"^(?:\\device\\harddiskvolume\d+|\\\\\?\\volume\{[^}]*\}|\\volume\{[^}]*\})(?=\\)")
 
 
 def _norm(value: object) -> str:
@@ -103,6 +126,20 @@ def _norm(value: object) -> str:
 def _basename(path: object) -> str:
     text = _norm(path).replace("/", "\\")
     return text.rsplit("\\", 1)[-1].casefold()
+
+
+def _path_keys(path: str) -> tuple[str, ...]:
+    """Comparison keys of one Windows path: itself, and for a drive path the volume-neutral form.
+
+    WHY: BAM and Prefetch name the volume (``\\Device\\HarddiskVolume3``, ``\\VOLUME{..}``), the
+    registry names the drive letter, and neither record ties the two together.
+    """
+    text = path.replace("/", "\\").strip().strip('"').rstrip("\\").casefold()
+    neutral = _VOLUME_PREFIX_RE.sub("?:", text)
+    if neutral != text:
+        return (neutral,)
+    text = text.removeprefix("\\\\?\\")
+    return (text, f"?:{text[2:]}") if text[1:2] == ":" else (text,)
 
 
 def risk_tags_for_name(name: str) -> list[str]:
@@ -121,7 +158,7 @@ def _execution_executable_name_and_path(row: Mapping[str, object]) -> tuple[str,
     (rapidtriage/core/triage_rules/antiforensics.py:row_candidates documents the same field names)."""
     artifact_type = _norm(row.get("artifact_type"))
     if artifact_type == "prefetch-file":
-        path = ""
+        path = _norm(row.get("executable_reference_path"))
         name = _norm(row.get("executable_hint") or row.get("header_executable_name") or row.get("filename_executable_hint"))
     else:
         path = _norm(row.get("executable_path") or row.get("full_path"))
@@ -131,7 +168,8 @@ def _execution_executable_name_and_path(row: Mapping[str, object]) -> tuple[str,
 
 def _execution_run_count_and_last_run(row: Mapping[str, object]) -> tuple[int, str]:
     run_count = int(row.get("run_counter") or row.get("run_count") or 0)
-    last_run = _norm(row.get("timestamp") or row.get("last_run"))
+    timed = _norm(row.get("artifact_type")) in RUN_TIME_TYPES
+    last_run = _norm(row.get("timestamp") or row.get("last_run")) if timed else ""
     return run_count, last_run
 
 
@@ -178,7 +216,7 @@ def build_installed_program_rows(
 
     ``registry_rows`` are ``windows-installed-program`` / ``registry-install-state`` details
     (``display_name``, ``publisher``, ``install_date``, ``install_location`` or
-    ``uninstall_string``, optional ``category``); an optional ``uninstall_time`` set by the caller
+    ``executable_path``, optional ``category``); an optional ``uninstall_time`` set by the caller
     from separate uninstall evidence (e.g. an MSI/Installer eventlog entry) is the only source of
     ``STATUS_REMOVED`` here -- the registry Uninstall key itself is deleted on removal, so this
     function never infers an uninstall timestamp from a registry row alone.
@@ -188,22 +226,38 @@ def build_installed_program_rows(
     ``_execution_executable_name_and_path``).
     """
     exec_by_path: dict[str, list[int]] = {}
+    exec_by_folder: dict[str, list[int]] = {}
     exec_by_name: dict[str, list[int]] = {}
     for index, row in enumerate(execution_rows):
         name, path = _execution_executable_name_and_path(row)
         if path:
-            exec_by_path.setdefault(path.casefold(), []).append(index)
+            key = _path_keys(path)[0]
+            exec_by_path.setdefault(key, []).append(index)
+            folder = key.rpartition("\\")[0]
+            while "\\" in folder:
+                exec_by_folder.setdefault(folder, []).append(index)
+                folder = folder.rpartition("\\")[0]
         if name:
             exec_by_name.setdefault(name, []).append(index)
 
     def aggregate(indexes: Sequence[int]) -> tuple[int, str]:
-        run_count = 0
+        # WHY: Prefetch and UserAssist each record the same launches, so counts add up
+        # within one source only.
+        run_counts: dict[str, int] = {}
         last_run = ""
         for index in indexes:
             count, stamp = _execution_run_count_and_last_run(execution_rows[index])
-            run_count += count
+            source = _norm(execution_rows[index].get("artifact_type"))
+            run_counts[source] = run_counts.get(source, 0) + count
             last_run = max(last_run, stamp)
-        return run_count, last_run
+        return max(run_counts.values(), default=0), last_run
+
+    # WHY: Windows Installer writes one product under both Uninstall and Installer\UserData.
+    uninstall_products = {
+        (_norm(row.get("display_name")), _norm(row.get("display_version")))
+        for row in registry_rows
+        if row.get("program_key")
+    }
 
     programs: list[InstalledProgramRow] = []
     matched: set[int] = set()
@@ -211,13 +265,27 @@ def build_installed_program_rows(
         display_name = _norm(row.get("display_name"))
         if not display_name:
             continue
-        candidate_path = _norm(row.get("install_location")) or _norm(row.get("uninstall_string"))
-        candidate_name = _basename(candidate_path) or _basename(display_name)
+        product = (display_name, _norm(row.get("display_version")))
+        if row.get("state_source") == "msi-product" and product in uninstall_products:
+            continue
+        candidate_path = _norm(row.get("executable_path")) or _norm(row.get("install_location"))
+        candidate_name = _basename(candidate_path.strip('"').rstrip("\\/")) or _basename(display_name)
+        keys = _path_keys(candidate_path) if candidate_path else ()
+        exact = [index for key in keys for index in exec_by_path.get(key, [])]
+        below = [
+            index
+            for key in keys
+            if key.partition(":")[2] not in SHARED_FOLDERS
+            for index in exec_by_folder.get(key, [])
+        ]
         match_basis = MATCH_NONE
         indexes: list[int] = []
-        if candidate_path and candidate_path.casefold() in exec_by_path:
-            indexes = exec_by_path[candidate_path.casefold()]
+        if exact:
+            indexes = exact
             match_basis = MATCH_EXACT_PATH
+        elif below:
+            indexes = below
+            match_basis = MATCH_INSTALL_FOLDER
         elif candidate_name and candidate_name in exec_by_name:
             indexes = exec_by_name[candidate_name]
             match_basis = MATCH_NAME_ONLY

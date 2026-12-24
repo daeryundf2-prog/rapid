@@ -36,6 +36,13 @@ from .helpers import (
 )
 
 
+def existing_case_database(raw_path: str) -> Path:
+    path = Path(raw_path).expanduser().resolve()
+    if not path.is_file():
+        raise CaseDatabaseError(f"case database not found: {path}")
+    return path
+
+
 def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         case_path = Path(args.case_json).expanduser().resolve()
         if args.show:
@@ -124,8 +131,8 @@ def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_case_acquisition(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        database = open_case_database(Path(args.database).expanduser().resolve())
         try:
+            database = open_case_database(existing_case_database(args.database))
             if args.list:
                 records = database.list_acquisition_metadata(args.case_id)
                 payload = {
@@ -263,6 +270,8 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             if imported_run:
                 print(f"Imported run into case: {imported_run['case_id']}")
                 print(f"Import counts: {imported_run['summary']}")
+                for output, reason in imported_run["summary"].get("unreadable_outputs", {}).items():
+                    print(f"NOT imported: {output}: {reason}")
             if imported_vsc_compare:
                 print(f"Imported VSC compare into case: {imported_vsc_compare['case_id']}")
                 print(f"VSC import counts: {imported_vsc_compare['summary']}")
@@ -287,7 +296,6 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
 
 
 def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        database_path = Path(args.database).expanduser().resolve()
         try:
             resolved_keywords = resolve_keyword_packs(
                 args.keyword,
@@ -297,7 +305,7 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
         except KeywordPackError as exc:
             parser.error(str(exc))
         try:
-            database = open_case_database(database_path)
+            database = open_case_database(existing_case_database(args.database))
             payload = database.search_case(
                 case_id=args.case_id,
                 keywords=resolved_keywords,
@@ -327,7 +335,12 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
         if args.json or args.output:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print(f"Case search matches: {payload['summary']['match_count']}")
+            summary = payload["summary"]
+            print(f"Case search matches: {summary['match_count']}")
+            if summary["has_more"]:
+                print(f"  (first page only; read on with --cursor {summary['next_cursor']} or a larger --limit)")
+            if not payload["reportability_decision"]["ready_for_absence_claim"]:
+                print("  (part of the case was not searched completely; see --json before an absence claim)")
             for match in payload["matches"]:
                 print(
                     f"- {match['citation_id']} [{match['source']}] "
@@ -339,7 +352,7 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(Path(args.database).expanduser().resolve())
+            database = open_case_database(existing_case_database(args.database))
             review_note_parts = [args.note.strip()] if args.note else []
             source_citation_package = None
             if args.source_read_json:
@@ -374,7 +387,7 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(Path(args.database).expanduser().resolve())
+            database = open_case_database(existing_case_database(args.database))
             payload = database.export_reviewed_items(
                 case_id=args.case_id,
                 include_all=args.include_all,

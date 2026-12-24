@@ -28,14 +28,16 @@ left out and disclosed as ``glyph-only`` in the reason/warnings.
 
 from __future__ import annotations
 
+import base64
 import codecs
 import hashlib
 import re
 import struct
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -125,7 +127,7 @@ def printable_ratio(text: str) -> float:
 def decode_text_bytes(data: bytes) -> str:
     """Decode a plain-text file: BOM (UTF-8/16/32), BOM-less UTF-16 (NUL in
     every other byte: WER/setup logs), strict UTF-8, strict CP949 (Korean
-    ANSI), else UTF-8 with U+FFFD replacements (not counted as binary)."""
+    ANSI), else UTF-8 or CP949 with U+FFFD replacements (not counted as binary)."""
     return detect_and_decode_text(data)[0]
 
 
@@ -157,7 +159,13 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
-    return decode_text_with(data, "utf-8", final=final), "utf-8"
+    utf8 = decode_text_with(data, "utf-8", final=final)
+    cp949 = decode_text_with(data, "cp949", final=final)
+    # WHY: one cut or damaged byte in a CP949 evidence file fails both strict codecs; UTF-8 would then
+    # replace all its Korean text, CP949 only that byte.
+    if cp949.count(_REPLACEMENT_CHAR) * 4 < utf8.count(_REPLACEMENT_CHAR):
+        return cp949, "cp949"
+    return utf8, "utf-8"
 
 
 def decode_text_with(data: bytes, codec: str, *, final: bool = True) -> str:
@@ -275,6 +283,17 @@ def finalize(text: str, *, method: str, encrypted: bool = False, empty_reason: s
     return DocumentText(cleaned, status="ok", method=method, warnings=list(warnings or []))
 
 
+def _with_losses(result: DocumentText, losses: Sequence[str]) -> DocumentText:
+    """``result`` naming in its reason the parts whose text is missing.
+
+    The docs output carries ``reason``, not ``warnings``: a partly read document must not look complete.
+    """
+    if not losses:
+        return result
+    note = "본문 일부 누락 가능: " + ", ".join(losses[:5])
+    return replace(result, reason=f"{result.reason}; {note}" if result.reason else note)
+
+
 # --- OLE2 / CFB reader --------------------------------------------------------
 
 
@@ -308,14 +327,17 @@ class OleFile:
         num_difat = struct.unpack_from("<I", data, 0x48)[0]
         difat = list(struct.unpack_from("<109I", data, 0x4C))
         sector = first_difat
-        guard = 0
-        while sector < _MAX_SECT and guard < num_difat + 1 and guard < 100_000:
+        file_sectors = len(data) // self.sector_size
+        seen: set[int] = set()
+        # WHY: every FAT sector lies in the file once, so a looping DIFAT chain in damaged evidence
+        # bytes ends here instead of repeating one sector until memory runs out.
+        while sector < _MAX_SECT and sector not in seen and len(seen) <= min(num_difat, file_sectors):
+            seen.add(sector)
             raw = self._sector(sector)
             entries = struct.unpack(f"<{self.sector_size // 4}I", raw)
             difat.extend(entries[:-1])
             sector = entries[-1]
-            guard += 1
-        fat_sectors = [item for item in difat if item < _MAX_SECT][:num_fat or None]
+        fat_sectors = [item for item in difat if item < _MAX_SECT][: min(num_fat or file_sectors, file_sectors)]
         fat_bytes = b"".join(self._sector(item) for item in fat_sectors)
         self.fat = list(struct.unpack(f"<{len(fat_bytes) // 4}I", fat_bytes))
         dir_bytes = self._chain_bytes(first_dir, self.fat, self.sector_size, self._sector)
@@ -352,12 +374,13 @@ class OleFile:
         offset = index * self.mini_sector_size
         return self.ministream[offset : offset + self.mini_sector_size]
 
-    @staticmethod
-    def _chain_bytes(start: int, table: Sequence[int], size: int, reader) -> bytes:  # type: ignore[no-untyped-def]
+    def _chain_bytes(self, start: int, table: Sequence[int], size: int, reader) -> bytes:  # type: ignore[no-untyped-def]
         chunks: list[bytes] = []
         seen: set[int] = set()
         sector = start
-        while sector < _MAX_SECT and sector < len(table) + 1 and sector not in seen:
+        # WHY: a chain visits each sector of the file at most once; entries past the file's end hold no evidence bytes.
+        limit = len(self.data) // size + 1
+        while sector < _MAX_SECT and sector < len(table) + 1 and sector not in seen and len(seen) < limit:
             seen.add(sector)
             chunks.append(reader(sector))
             if sector >= len(table):
@@ -367,10 +390,10 @@ class OleFile:
 
     def _build_paths(self) -> dict[str, int]:
         paths: dict[str, int] = {}
+        seen: set[int] = set()
 
         def visit(index: int, prefix: str, depth: int) -> None:
             stack = [index]
-            seen: set[int] = set()
             while stack:
                 current = stack.pop()
                 if current >= len(self.entries) or current in seen or current == _FREESECT:
@@ -447,7 +470,7 @@ def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
 def hwp_para_text(payload: bytes) -> str:
     """Decode HWPTAG_PARA_TEXT (UTF-16LE) dropping inline/extended controls.
 
-    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24-31.
+    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24 (hyphen), 25-31.
     Inline/extended controls (codes 1-9, 11, 12, 14-23) occupy 8 WCHARs.
     """
     out: list[str] = []
@@ -467,6 +490,8 @@ def hwp_para_text(payload: bytes) -> str:
         if code in _HWP_CHAR_CONTROLS:
             if code in (10, 13):
                 out.append("\n")
+            elif code == 24:
+                out.append("-")
             elif code in (30, 31):
                 out.append(" ")
             index += 1
@@ -491,15 +516,16 @@ def _inflate(data: bytes, *, raw: bool, limit: int = MAX_DECOMPRESSED_STREAM_BYT
     return out
 
 
-def _hwp_section_text(stream: bytes, compressed: bool) -> str:
+def _hwp_section_text(stream: bytes, compressed: bool, limit: int) -> tuple[str, int]:
+    """``(text, record bytes)`` of one section; more than ``limit`` record bytes: the text of the first ``limit``."""
     data = stream
     if compressed:
         try:
-            data = _inflate(stream, raw=True)
+            data = _inflate(stream, raw=True, limit=limit + 1)
         except zlib.error:
-            data = _inflate(stream, raw=False)
-    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data) if tag == HWPTAG_PARA_TEXT]
-    return "".join(parts)
+            data = _inflate(stream, raw=False, limit=limit + 1)
+    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data[:limit]) if tag == HWPTAG_PARA_TEXT]
+    return "".join(parts), len(data)
 
 
 def extract_hwp_text(path: Path) -> DocumentText:
@@ -522,25 +548,68 @@ def extract_hwp_text(path: Path) -> DocumentText:
         key=lambda name: int(re.sub(r"\D", "", name.rsplit("/", 1)[-1]) or 0),
     )
     texts: list[str] = []
+    losses: list[str] = []
+    remaining = MAX_DECOMPRESSED_STREAM_BYTES
     if not password and not distribution:
         for name in sections:
+            if remaining <= 0:
+                losses.append(f"{name}(압축 해제 상한 {MAX_DECOMPRESSED_STREAM_BYTES:,}바이트 초과)")
+                continue
             try:
-                texts.append(_hwp_section_text(ole.read(name), compressed))
+                section, size = _hwp_section_text(ole.read(name), compressed, remaining)
             except (zlib.error, OleError, struct.error) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
+                losses.append(f"{name}({type(exc).__name__})")
+                continue
+            texts.append(section)
+            if size > remaining:
+                losses.append(f"{name}(압축 해제 상한 {MAX_DECOMPRESSED_STREAM_BYTES:,}바이트 초과)")
+            remaining -= size
     text = "\n".join(item for item in texts if item)
     method = "hwp5-bodytext"
     if not text.strip() and ole.exists("PrvText"):
         text = ole.read("PrvText").decode("utf-16le", errors="ignore")
         method = "hwp5-prvtext"
         warnings.append("본문 대신 미리보기(PrvText) 텍스트 사용")
+        losses.append("본문 대신 미리보기(PrvText) 텍스트 사용")
     if password or distribution:
         reason = "암호 설정 HWP 문서" if password else "배포용(DRM) HWP 문서: ViewText 암호화"
         return finalize(text, method=method, encrypted=True, empty_reason=reason, warnings=warnings)
-    return finalize(text, method=method, warnings=warnings)
+    return _with_losses(finalize(text, method=method, warnings=warnings), losses)
 
 
 # --- HWPX ---------------------------------------------------------------------
+
+
+_HWPX_INLINE_TEXT = {"tab": "\t", "lineBreak": "\n", "nbSpace": " ", "fwSpace": " ", "hyphen": "-"}
+
+
+def _hwpx_paragraph_text(paragraph: ET.Element) -> str:
+    """Text runs (``hp:t``) of one paragraph; a paragraph nested in it (table cell, text box) is its own line."""
+    parts: list[str] = []
+    stack = list(reversed(paragraph))
+    while stack:
+        node = stack.pop()
+        if node.tag.endswith("}p"):
+            continue
+        if not node.tag.endswith("}t"):
+            stack.extend(reversed(node))
+            continue
+        # WHY: the OWPML format mixes text and elements in hp:t (tab, line break, highlight, change
+        # marks); the text after such an element is its tail.
+        parts.append(node.text or "")
+        for child in node.iter():
+            if child is not node:
+                parts.append(_HWPX_INLINE_TEXT.get(child.tag.rsplit("}", 1)[-1], ""))
+                parts.append(child.text or "")
+                parts.append(child.tail or "")
+    return "".join(parts).strip()
+
+
+def _zip_text_member(archive: zipfile.ZipFile, name: str, limit: int) -> bytes:
+    if archive.getinfo(name).file_size > limit:
+        raise TextTooLarge(f"archive member exceeds text extraction size limit: {name}")
+    return archive.read(name)
 
 
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
@@ -552,7 +621,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         if "META-INF/manifest.xml" in names:
-            manifest = archive.read("META-INF/manifest.xml")
+            manifest = _zip_text_member(archive, "META-INF/manifest.xml", max_member_bytes)
             if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
                 return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
@@ -561,27 +630,32 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         )
         texts: list[str] = []
         warnings: list[str] = []
+        losses: list[str] = []
+        remaining = max_member_bytes
         for name in sections:
             info = archive.getinfo(name)
-            if info.file_size > max_member_bytes:
+            if info.file_size > remaining:
                 warnings.append(f"{name}: too large")
+                losses.append(f"{name}(압축 해제 상한 {max_member_bytes:,}바이트 초과)")
                 continue
+            remaining -= info.file_size
             try:
                 root = safe_xml_fromstring(archive.read(name))
             except (ET.ParseError, ValueError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
+                losses.append(f"{name}({type(exc).__name__})")
                 continue
             for paragraph in root.iter():
                 if not paragraph.tag.endswith("}p"):
                     continue
-                runs = [node.text or "" for node in paragraph.iter() if node.tag.endswith("}t")]
-                line = "".join(runs).strip()
+                line = _hwpx_paragraph_text(paragraph)
                 if line:
                     texts.append(line)
-        if not sections and "Preview/PrvText.txt" in names:
-            texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
+        if not texts and (losses or not sections) and "Preview/PrvText.txt" in names:
+            texts.append(_zip_text_member(archive, "Preview/PrvText.txt", max_member_bytes).decode("utf-8", errors="ignore"))
             warnings.append("본문 대신 Preview/PrvText.txt 사용")
-    return finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
+            losses.append("본문 대신 미리보기(PrvText) 텍스트 사용")
+    return _with_losses(finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings), losses)
 
 
 # --- Word .doc (OLE2) -------------------------------------------------------------
@@ -660,7 +734,8 @@ def extract_doc_text(path: Path) -> DocumentText:
         text = "\n".join(_utf16_runs(word[0x200:]))
         method = "doc-text-runs"
         warnings.append("piece table 해석 실패: UTF-16 텍스트 처리 작업으로 대체")
-    return finalize(_clean_word_text(text), method=method, warnings=warnings)
+    losses = ["본문 구조(piece table) 해석 실패로 문자열만 수집"] if method == "doc-text-runs" else []
+    return _with_losses(finalize(_clean_word_text(text), method=method, warnings=warnings), losses)
 
 
 # --- Excel .xls (BIFF8) -----------------------------------------------------------------
@@ -733,6 +808,23 @@ class _ContinuedReader:
         return text
 
 
+def _biff_text(payload: bytes, offset: int, count: int, biff5_codec: str | None) -> str:
+    """``count`` characters at ``offset``: BIFF8 has an option byte first, BIFF5 is bytes of the workbook code page."""
+    if biff5_codec is not None:
+        return payload[offset : offset + count].decode(biff5_codec, errors="replace")
+    wide = bool(payload[offset : offset + 1] and payload[offset] & 1)
+    raw = payload[offset + 1 : offset + 1 + count * (2 if wide else 1)]
+    return raw.decode("utf-16le" if wide else "latin-1", errors="replace")
+
+
+def _biff_codepage(payload: bytes) -> str:
+    number = struct.unpack_from("<H", payload)[0] if len(payload) >= 2 else 1252
+    try:
+        return codecs.lookup(f"cp{number}").name
+    except LookupError:
+        return "mac_roman" if number in (10000, 0x8000) else "cp1252"
+
+
 def extract_xls_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
@@ -747,13 +839,18 @@ def extract_xls_text(path: Path) -> DocumentText:
     sheet_names: list[str] = []
     warnings: list[str] = []
     index = 0
+    # WHY: Excel 5.0/95 ("Book", BOF version 0x0500) stores strings in the CODEPAGE encoding without
+    # the BIFF8 option byte; read as BIFF8 its Korean text is garbled.
+    biff5_codec: str | None = None
+    if records and records[0][0] == 0x0809 and records[0][1][:2] == b"\x00\x05":
+        biff5_codec = next((_biff_codepage(payload) for kind, payload in records if kind == 0x0042), "cp1252")
+    method = "xls-biff8" if biff5_codec is None else "xls-biff5"
     while index < len(records):
         record_type, payload = records[index]
         if record_type == 0x002F:  # FILEPASS
-            return finalize("\n".join(sheet_names), method="xls-biff8", encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
-        if record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
-            cch, option = payload[6], payload[7]
-            sheet_names.append(payload[8 : 8 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace"))
+            return finalize("\n".join(sheet_names), method=method, encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
+        if record_type == 0x0085 and len(payload) > 7:  # BOUNDSHEET
+            sheet_names.append(_biff_text(payload, 7, payload[6], biff5_codec))
         elif record_type == 0x00FC:  # SST (+ CONTINUE)
             chunks = [payload[8:]]
             total_unique = struct.unpack_from("<I", payload, 4)[0] if len(payload) >= 8 else 0
@@ -771,15 +868,20 @@ def extract_xls_text(path: Path) -> DocumentText:
                     break
                 if value.strip():
                     texts.append(value)
-        elif record_type == 0x0204 and len(payload) > 8:  # LABEL
-            cch = struct.unpack_from("<H", payload, 6)[0]
-            option = payload[8]
-            value = payload[9 : 9 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace")
+        elif record_type in (0x0204, 0x00D6) and len(payload) > 8:  # LABEL, RSTRING
+            value = _biff_text(payload, 8, struct.unpack_from("<H", payload, 6)[0], biff5_codec)
+            if value.strip():
+                texts.append(value)
+        elif record_type == 0x0207 and len(payload) > 2:
+            # WHY: the BIFF format stores the cached text result of a FORMULA record in a STRING record of its own.
+            value = _biff_text(payload, 2, struct.unpack_from("<H", payload)[0], biff5_codec)
             if value.strip():
                 texts.append(value)
         index += 1
     body = "\n".join([*(f"[{name}]" for name in sheet_names), *texts])
-    result = finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    result = finalize(body, method=method, warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    if warnings:
+        result = _with_losses(result, warnings)
     if result.status == "ok" and not texts:
         # Only sheet names: the cells (numbers, or nothing) were not read as text. Saying "ok" with
         # a few characters would rank a numbers-only ledger with the hollow files; the sheet names
@@ -798,12 +900,14 @@ def extract_ppt_text(path: Path) -> DocumentText:
         return DocumentText("", status="unsupported", method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
     if not ole.exists("PowerPoint Document"):
         return DocumentText("", status="unsupported", method="ppt-records", reason="PowerPoint Document 스트림 없음")
-    if ole.exists("EncryptedSummary"):
+    # WHY: the CurrentUserAtom header token 0xF3D1C4DF ([MS-PPT] format) marks an encrypted presentation;
+    # its other records are ciphertext, so no crypt container can be found by walking them.
+    current_user = ole.read("Current User") if ole.exists("Current User") else b""
+    if ole.exists("EncryptedSummary") or current_user[12:16] == b"\xdf\xc4\xd1\xf3":
         return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
     data = ole.read("PowerPoint Document")
     texts: list[str] = []
     offset = 0
-    encrypted = False
     while offset + 8 <= len(data):
         ver_inst, record_type, length = struct.unpack_from("<HHI", data, offset)
         if (ver_inst & 0x0F) == 0x0F:  # container: descend
@@ -814,18 +918,136 @@ def extract_ppt_text(path: Path) -> DocumentText:
             texts.append(payload.decode("utf-16le", errors="replace"))
         elif record_type == 0x0FA8:  # TextBytesAtom
             texts.append(payload.decode("latin-1", errors="replace"))
-        elif record_type == 0x2F14:  # CryptSession10Container
-            encrypted = True
         offset += 8 + length
-    return finalize("\n".join(texts), method="ppt-records", encrypted=encrypted)
+    return finalize("\n".join(texts), method="ppt-records")
+
+
+# --- RTF --------------------------------------------------------------------------------
+
+_RTF_TOKEN_RE = re.compile(rb"\\([A-Za-z]{1,32})(-?\d{1,10})? ?|((?:\\'[0-9A-Fa-f]{2})+)|\\([^A-Za-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)|\\", re.DOTALL)
+_RTF_CHARSET_CODECS = {
+    128: "cp932", 129: "cp949", 130: "johab", 134: "gbk", 136: "cp950", 161: "cp1253", 162: "cp1254", 163: "cp1258",
+    177: "cp1255", 178: "cp1256", 186: "cp1257", 204: "cp1251", 222: "cp874", 238: "cp1250", 77: "mac_roman",
+}
+_RTF_SKIPPED_GROUPS = frozenset({
+    b"fonttbl", b"colortbl", b"stylesheet", b"listtable", b"listoverridetable", b"rsidtbl", b"themedata",
+    b"colorschememapping", b"latentstyles", b"datastore", b"pict", b"objdata", b"xmlnstbl", b"generator",
+})
+_RTF_OWN_LINE_GROUPS = frozenset({
+    b"title", b"subject", b"author", b"operator", b"keywords", b"comment", b"doccomm", b"company", b"manager",
+    b"header", b"headerl", b"headerr", b"headerf", b"footer", b"footerl", b"footerr", b"footerf", b"footnote", b"annotation", b"shptxt",
+})
+_RTF_WORD_TEXT = {
+    b"par": "\n", b"line": "\n", b"sect": "\n", b"page": "\n", b"row": "\n", b"cell": "\t", b"tab": "\t",
+    b"lquote": "\u2018", b"rquote": "\u2019", b"ldblquote": "\u201c", b"rdblquote": "\u201d",
+    b"emdash": "\u2014", b"endash": "\u2013", b"bullet": "\u2022",
+}
+
+
+def rtf_text(data: bytes) -> str:
+    """Text of an RTF document; bytes that are not RTF are decoded as a plain text file."""
+    if not data.lstrip().startswith(b"{\\rtf"):
+        return decode_text_bytes(data)
+    out: list[str] = []
+    pending = bytearray()
+    pending_codec = "cp1252"
+    ansi_codec = "cp1252"
+    font_codecs: dict[int, str] = {}
+    default_font = font = 0
+    skip = False
+    fallback_width = 1
+    fallback_left = 0
+    own_line = False
+    groups: list[tuple[int, bool, int, bool]] = []
+
+    def flush() -> None:
+        if pending:
+            out.append(pending.decode(pending_codec, errors="replace"))
+            pending.clear()
+
+    position = 0
+    while match := _RTF_TOKEN_RE.match(data, position):
+        position = match.end()
+        word, number, hexadecimal, symbol, brace, raw = match.groups()
+        value = int(number) if number else None
+        if brace == b"{":
+            groups.append((font, skip, fallback_width, own_line))
+            own_line = False
+            fallback_left = 0
+            continue
+        if brace == b"}":
+            if own_line and not skip:
+                flush()
+                out.append("\n")
+            if groups:
+                font, skip, fallback_width, own_line = groups.pop()
+            fallback_left = 0
+            continue
+        if hexadecimal:
+            raw = bytes.fromhex(hexadecimal.replace(b"\\'", b"").decode("ascii"))
+        # WHY: the RTF format spells one character twice: \uN, then \ucN fallback bytes in the font's charset.
+        if fallback_left and (word or symbol or raw):
+            dropped = min(fallback_left, len(raw)) if raw else 1
+            fallback_left -= dropped
+            raw = raw[dropped:] if raw else None
+            if not raw:
+                position += value if word == b"bin" and value and value > 0 else 0
+                continue
+        text = ""
+        if word == b"ansicpg" and value:
+            with suppress(LookupError):
+                ansi_codec = codecs.lookup(f"cp{value}").name
+        elif word == b"deff":
+            default_font = font = value or 0
+        elif word == b"f":
+            font = value or 0
+        elif word == b"plain":
+            font = default_font
+        elif word == b"fcharset":
+            if value in _RTF_CHARSET_CODECS:
+                font_codecs[font] = _RTF_CHARSET_CODECS[value]
+        elif word == b"uc":
+            fallback_width = max(0, min(value or 0, 16))
+        elif word == b"bin":
+            position += max(0, value or 0)
+        elif word in _RTF_SKIPPED_GROUPS:
+            skip = True
+        elif word == b"u" and value is not None:
+            fallback_left = fallback_width
+            text = chr(value & 0xFFFF)
+        elif word:
+            text = _RTF_WORD_TEXT.get(word, "")
+            if word in _RTF_OWN_LINE_GROUPS:
+                own_line = True
+                text = "\n"
+        elif symbol:
+            text = {b"~": " ", b"_": "-", b"\r": "\n", b"\n": "\n"}.get(symbol, "")
+            raw = symbol if symbol in b"\\{}" else None
+        if skip:
+            continue
+        if raw:
+            codec = font_codecs.get(font, ansi_codec)
+            if codec != pending_codec:
+                flush()
+                pending_codec = codec
+            # WHY: a double-byte character may be split between \'xx escapes and a plain trail byte.
+            pending += raw
+        elif text:
+            flush()
+            out.append(text)
+    flush()
+    # WHY: \uN holds UTF-16 code units, so a character past U+FFFF is two of them in the byte stream.
+    return "".join(out).encode("utf-16-le", "surrogatepass").decode("utf-16-le", errors="replace")
 
 
 # --- PDF --------------------------------------------------------------------------------
 
-_PDF_OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj", re.DOTALL)
+_PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\b")
+_PDF_OBJ_END_RE = re.compile(rb"\bendobj")
 _PDF_REF_RE = re.compile(rb"(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
+MAX_PDF_INFLATED_BYTES = 8 * MAX_DECOMPRESSED_STREAM_BYTES
 
 
 @dataclass
@@ -834,6 +1056,19 @@ class _PdfObject:
     stream: bytes | None
     number: int = 0
     generation: int = 0
+    offset: int = 0
+    """File offset of the object, or of the object stream that holds it."""
+
+
+def _iter_pdf_objects(data: bytes) -> Iterator[_PdfObject]:
+    """Every ``n g obj ... endobj`` in file order; linear in the file size whatever the bytes are."""
+    position = 0
+    while (start := _PDF_OBJ_START_RE.search(data, position)) and (end := _PDF_OBJ_END_RE.search(data, start.end())):
+        body = data[start.end() : end.start()]
+        position = end.end()
+        parts = _PDF_STREAM_SPLIT_RE.split(body, maxsplit=1)
+        stream = _PDF_ENDSTREAM_RE.sub(b"", parts[1]) if len(parts) == 2 else None
+        yield _PdfObject(parts[0], stream, int(start.group(1)), int(start.group(2)), start.start())
 
 
 def _pdf_dict_value(dictionary: bytes, key: bytes) -> bytes | None:
@@ -1032,19 +1267,14 @@ class _PdfDocument:
         self.max_stream_bytes = max_stream_bytes
         self.objects: dict[int, _PdfObject] = {}
         self.warnings: list[str] = []
+        self.losses: Counter[str] = Counter()
+        """Why text of the document may be missing -> how many streams."""
+        self.inflated = 0
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
         self.fonts: dict[int, _PdfFont] = {}
-        for match in _PDF_OBJ_RE.finditer(data):
-            number = int(match.group(1))
-            generation = int(match.group(2))
-            body = match.group(3)
-            parts = _PDF_STREAM_SPLIT_RE.split(body, maxsplit=1)
-            if len(parts) == 2:
-                dictionary, stream = parts[0], _PDF_ENDSTREAM_RE.sub(b"", parts[1])
-                self.objects[number] = _PdfObject(dictionary, stream, number, generation)
-            else:
-                self.objects[number] = _PdfObject(body, None, number, generation)
+        for item in _iter_pdf_objects(data):
+            self.objects[item.number] = item
         if self.encrypted():
             encrypt = _pdf_dict_value(self._trailer_region(), b"Encrypt") or b""
             obj = self.get(_pdf_ref(encrypt))
@@ -1067,9 +1297,8 @@ class _PdfDocument:
         return not self.encrypted() or self.security is not None
 
     def _expand_object_streams(self) -> None:
-        for obj in list(self.objects.values()):
-            if obj.stream is None or not re.search(rb"/Type\s*/ObjStm", obj.dictionary):
-                continue
+        streams = [obj for obj in self.objects.values() if obj.stream is not None and re.search(rb"/Type\s*/ObjStm", obj.dictionary)]
+        for obj in sorted(streams, key=lambda item: item.offset):
             content = self.stream_bytes(obj)
             if content is None:
                 continue
@@ -1077,10 +1306,19 @@ class _PdfDocument:
             first = int((_pdf_dict_value(obj.dictionary, b"First") or b"0").strip() or 0)
             header = content[:first].split()
             pairs = [(int(header[i]), int(header[i + 1])) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            copied = 0
             for position, (number, offset) in enumerate(pairs):
                 end = pairs[position + 1][1] if position + 1 < len(pairs) else len(content) - first
                 body = content[first + offset : first + end]
-                self.objects.setdefault(number, _PdfObject(body, None))
+                copied += len(body)
+                if copied > len(content):
+                    self.losses["객체 스트림 오프셋 손상"] += 1
+                    break
+                # WHY: an incremental PDF save appends the changed objects at a later byte offset, often in a
+                # new object stream; the latest revision of an object is the document's current text.
+                known = self.objects.get(number)
+                if known is None or known.offset < obj.offset:
+                    self.objects[number] = _PdfObject(body, None, offset=obj.offset)
 
     def get(self, ref: int | None) -> _PdfObject | None:
         return self.objects.get(ref) if ref is not None else None
@@ -1097,8 +1335,16 @@ class _PdfDocument:
             return None
         filters = _pdf_dict_value(obj.dictionary, b"Filter") or b""
         names = re.findall(rb"/([A-Za-z0-9]+)", filters)
-        if any(name not in (b"FlateDecode", b"Fl") for name in names):
-            return None  # DCT/JPX/CCITT/LZW: not a text stream
+        unsupported = [name for name in names if name not in _PDF_TEXT_FILTERS]
+        if unsupported:
+            # WHY: LZW and RunLength PDF streams can hold page text; DCT/JPX/CCITT/JBIG2 ones are images.
+            for name in unsupported:
+                if name in (b"LZWDecode", b"LZW", b"RunLengthDecode", b"RL"):
+                    self.losses[f"지원하지 않는 스트림 필터 {name.decode('ascii')}"] += 1
+            return None
+        if self.inflated > MAX_PDF_INFLATED_BYTES:
+            self.losses[f"압축 해제 총량 상한 {MAX_PDF_INFLATED_BYTES:,}바이트 초과"] += 1
+            return None
         data = obj.stream
         if self.security is not None and self.security.key and obj.number and not re.search(rb"/Type\s*/XRef", obj.dictionary):
             length = _pdf_int(obj.dictionary, b"Length", -1)
@@ -1106,18 +1352,26 @@ class _PdfDocument:
                 data = data[:length]
             data = self.security.decrypt(obj.number, obj.generation, data)
         for name in names:
-            if name in (b"FlateDecode", b"Fl"):
-                try:
-                    data = _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
-                except zlib.error:
-                    try:
-                        data = _inflate(data.lstrip(b"\r\n"), raw=False, limit=self.max_stream_bytes, label="pdf stream")
-                    except zlib.error:
-                        self.warnings.append("FlateDecode 실패")
-                        return None
-            else:
-                return None  # DCT/JPX/CCITT/LZW: not a text stream
+            try:
+                data = self._decode_filter(name, data)
+            except (zlib.error, ValueError) as exc:
+                if isinstance(exc, TextTooLarge):
+                    raise
+                self.warnings.append(f"{name.decode('ascii')} 실패")
+                self.losses[f"{name.decode('ascii')} 실패"] += 1
+                return None
+        self.inflated += len(data)
         return data
+
+    def _decode_filter(self, name: bytes, data: bytes) -> bytes:
+        if name in (b"ASCIIHexDecode", b"AHx"):
+            return _pdf_string_bytes(b"<" + data.partition(b">")[0] + b">")
+        if name in (b"ASCII85Decode", b"A85"):
+            return base64.a85decode(data.strip().removeprefix(b"<~").partition(b"~")[0], ignorechars=b"\x00\t\n\x0b\x0c\r ")
+        try:
+            return _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
+        except zlib.error:
+            return _inflate(data.lstrip(b"\r\n"), raw=False, limit=self.max_stream_bytes, label="pdf stream")
 
     def encrypted(self) -> bool:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
@@ -1136,12 +1390,37 @@ class _PdfDocument:
             depth += 1
         return b""
 
+    def page_content(self, page: _PdfObject) -> bytes:
+        """The page's content streams as the one stream they form (PDF 32000-1 §7.8.2)."""
+        value = _pdf_dict_value(page.dictionary, b"Contents") or b""
+        target = self.get(_pdf_ref(value))
+        if target is not None and target.stream is None:
+            value = target.dictionary
+        streams = (self.get(int(number)) for number, _gen in _PDF_REF_RE.findall(value))
+        return b"\n".join(content for obj in streams if obj is not None and (content := self.stream_bytes(obj)))
+
+
+_PDF_TEXT_FILTERS = frozenset({b"FlateDecode", b"Fl", b"ASCII85Decode", b"A85", b"ASCIIHexDecode", b"AHx"})
+
+
+def _pdf_differences(encoding: bytes) -> dict[int, str]:
+    """Code -> glyph name of a simple font's ``/Differences`` array."""
+    names: dict[int, str] = {}
+    code = 0
+    for name, number in re.findall(rb"/([^\s/<>\[\]()]+)|(\d+)", _pdf_dict_value(encoding, b"Differences") or b""):
+        if number:
+            code = int(number)
+        else:
+            names[code] = name.decode("latin-1")
+            code += 1
+    return names
+
 
 class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
         self.code_bytes = 1
         self.cmap: dict[int, str] = {}
-        # WHY: codes of a composite PDF font no mapping turns into text are counted, never guessed (glyph-only).
+        # WHY: codes of a PDF font no mapping turns into text are counted, never guessed (glyph-only).
         self.glyph_only = 0
         self._doc = doc
         self._dictionary = dictionary
@@ -1167,9 +1446,10 @@ class _PdfFont:
             parsed = pdf_cid.parse_cid_cmap(embedded) if embedded else None
             if parsed is not None:
                 self.code_bytes, self._code_cids = parsed
-        self.codec = "cp1252"
-        if b"MacRoman" in encoding:
-            self.codec = "mac_roman"
+        simple_encoding = b"" if self.composite else doc.resolve_dict(encoding)
+        self.codec = "mac_roman" if b"MacRoman" in simple_encoding else "cp1252"
+        self._base_encoding = b"MacRoman" in simple_encoding or b"WinAnsi" in simple_encoding
+        self._differences = _pdf_differences(simple_encoding)
         to_unicode = doc.get(_pdf_ref(_pdf_dict_value(dictionary, b"ToUnicode")))
         if to_unicode is not None:
             content = doc.stream_bytes(to_unicode)
@@ -1205,6 +1485,8 @@ class _PdfFont:
             text, missing = self._decoder(raw)
             self.glyph_only += missing
             return text
+        if not self.identity and not self.composite and (self.cmap or self._differences):
+            return "".join(self._simple_text(code) for code in raw)
         if self.cmap or self.identity:
             # WHY: a ToUnicode CMap may cover only some glyphs of a composite PDF font: fall back per
             # code; a code no source maps stays out of the text and is counted as glyph-only.
@@ -1226,6 +1508,20 @@ class _PdfFont:
                 out.append(text or "")
             return "".join(out)
         return raw.decode(self.codec, errors="replace")
+
+    def _simple_text(self, code: int) -> str:
+        text = self.cmap.get(code)
+        if text is None and code in self._differences:
+            text = pdf_cid.glyph_name_text(self._differences[code]) or None
+        elif text is None and self._base_encoding and code >= 32:
+            # WHY: PDF writers leave codes of the named encoding (often the space) out of a ToUnicode CMap.
+            text = bytes([code]).decode(self.codec, errors="replace")
+        if text is not None:
+            return text
+        if not self.cmap:
+            return bytes([code]).decode(self.codec, errors="replace")
+        self.glyph_only += 1
+        return ""
 
 
 def _pdf_descendant_font(doc: _PdfDocument, dictionary: bytes) -> bytes:
@@ -1327,7 +1623,8 @@ def _pdf_literal_bytes(token: bytes) -> bytes:
             else:
                 index += 2
         elif nxt in (b"\r", b"\n"):
-            index += 2
+            # WHY: PDF 32000-1 §7.3.4.2: a backslash before an end-of-line marker (CR, LF or the CR LF byte pair) drops both.
+            index += 3 if body[index + 1 : index + 3] == b"\r\n" else 2
         else:
             out += nxt
             index += 2
@@ -1358,6 +1655,8 @@ class _TextLayout:
     def __init__(self) -> None:
         self.out: list[str] = []
         self.line_x = 0.0
+        # WHY: PDF 32000-1 §9.4.2: Td moves from the start of the line, not from where the last string ended.
+        self.x = 0.0
         self.line_y = 0.0
         self.scale = 1.0
         self.font_size = 1.0
@@ -1369,21 +1668,24 @@ class _TextLayout:
         return max(0.1, abs(self.font_size * self.scale))
 
     def begin_text(self) -> None:
-        self.line_x = self.line_y = 0.0
+        self.x = self.line_x = self.line_y = 0.0
         self.scale = 1.0
 
     def move(self, tx: float, ty: float) -> None:
         self.line_x += tx * self.scale
         self.line_y += ty * self.scale
+        self.x = self.line_x
 
     def set_matrix(self, a: float, e: float, f: float) -> None:
         self.scale = abs(a) or 1.0
         self.line_x, self.line_y = e, f
+        self.x = e
 
     def newline(self) -> None:
         self.out.append("\n")
         self.last_y = None
         self.last_end_x = None
+        self.x = self.line_x
 
     def show(self, text: str) -> None:
         if not text:
@@ -1391,12 +1693,11 @@ class _TextLayout:
         if self.last_y is not None:
             if abs(self.line_y - self.last_y) > max(1.0, self.size * 0.5):
                 self.out.append("\n")
-            elif self.last_end_x is not None and self.line_x - self.last_end_x > self.size * 0.6:
+            elif self.last_end_x is not None and self.x - self.last_end_x > self.size * 0.6:
                 self.out.append(" ")
         self.out.append(text)
         self.last_y = self.line_y
-        self.last_end_x = self.line_x + len(text) * self.size * 0.5
-        self.line_x = self.last_end_x
+        self.last_end_x = self.x = self.x + len(text) * self.size * 0.5
 
 
 def _pdf_number(token: bytes) -> float | None:
@@ -1484,32 +1785,41 @@ def _pdf_global_font_map(doc: _PdfDocument) -> dict[bytes, _PdfFont]:
 
 
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
+_PDF_DRAW_RE = re.compile(rb"/([^\s/<>\[\]()%]+)\s+Do\b")
 
 
 def _pdf_form_texts(
     doc: _PdfDocument,
+    content: bytes,
     resources: bytes,
     fonts: Mapping[bytes, _PdfFont],
     default_font: _PdfFont,
     *,
-    depth: int,
+    seen: set[int],
+    depth: int = 0,
 ) -> list[str]:
-    """Text of Form XObjects drawn by a page, with their own font resources."""
-    if depth > 4:
+    """Text of the Form XObjects ``content`` draws (``/Name Do``), each once per page, with their own font resources."""
+    if depth > 32:
+        doc.losses["Form XObject 중첩 상한(32단계) 초과"] += 1
         return []
     texts: list[str] = []
-    xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    for _name, number in _PDF_NAMED_REF_RE.findall(xobjects):
-        obj = doc.get(int(number))
-        if obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
+    # WHY: PDF writers share one resource dictionary between pages and forms; its XObject list names
+    # forms this content never draws, so only drawn names are evidence of the page's text.
+    xobjects = dict(_PDF_NAMED_REF_RE.findall(doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))))
+    for name in dict.fromkeys(_PDF_DRAW_RE.findall(content)):
+        number = int(xobjects.get(name, b"-1"))
+        obj = doc.get(number)
+        if number in seen or obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
             continue
+        seen.add(number)
         form_resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources"))
         form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
-        content = doc.stream_bytes(obj)
-        if content and b"BT" in content:
-            texts.append(_pdf_content_text(content, form_fonts, default_font))
-        if form_resources:
-            texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
+        form_content = doc.stream_bytes(obj) or b""
+        if b"BT" in form_content:
+            texts.append(_pdf_content_text(form_content, form_fonts, default_font))
+        texts.extend(
+            _pdf_form_texts(doc, form_content, form_resources or resources, form_fonts, default_font, seen=seen, depth=depth + 1)
+        )
     return texts
 
 
@@ -1536,17 +1846,9 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        contents = _pdf_dict_value(page.dictionary, b"Contents") or b""
-        refs = [int(number) for number, _gen in _PDF_REF_RE.findall(contents)]
-        page_text: list[str] = []
-        for ref in refs:
-            obj = doc.get(ref)
-            if obj is None:
-                continue
-            content = doc.stream_bytes(obj)
-            if content and b"BT" in content:
-                page_text.append(_pdf_content_text(content, fonts, default_font))
-        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
+        content = doc.page_content(page)
+        page_text = [_pdf_content_text(content, fonts, default_font)] if b"BT" in content else []
+        page_text.extend(_pdf_form_texts(doc, content, resources, fonts, default_font, seen=set()))
         text = "".join(page_text)
         if not text.strip() and b"/XObject" in resources:
             image_only_pages += 1
@@ -1562,7 +1864,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     body = "\n".join(item for item in texts if item)
     glyph_only = sum(font.glyph_only for font in doc.fonts.values())
     glyph_note = (
-        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 CID 글꼴 글리프 "
+        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 글꼴 글리프 "
         f"{glyph_only:,}개는 텍스트로 복원하지 않음(검색되지 않음)"
         if glyph_only
         else ""
@@ -1580,4 +1882,4 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         # WHY: the glyph-only reason travels with the PDF document row (docs collection, search
         # index) so a search miss is not read as the text's absence.
         result = replace(result, reason=glyph_note)
-    return result
+    return _with_losses(result, [f"{loss} {count:,}개" for loss, count in doc.losses.items()])

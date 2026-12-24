@@ -4,24 +4,54 @@ from collections.abc import Iterable
 from pathlib import Path, PureWindowsPath
 
 
+def is_folder_sidecar(candidate: Path, source: Path) -> bool:
+    """Whether ``candidate`` is a file kept in ``source``'s own folder (both resolved).
+
+    WHY: evidence can hold a link named like a sidecar (``photo.ocr.txt``) that leads to any file this account
+    can read; its text would be shown and stored as evidence.
+    """
+    try:
+        return candidate.is_file() and candidate.resolve().parent == source.resolve().parent
+    except OSError:
+        return False
+
+
+def refused_sidecar_links(candidates: Iterable[Path], source: Path) -> list[str]:
+    """Names of the sidecars that were not read because their link leaves ``source``'s folder."""
+    return sorted({item.name for item in candidates if item.is_file() and not is_folder_sidecar(item, source)})
+
+
+def _expand_home(path: Path) -> Path:
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        # WHY: an evidence name such as ~WRL0001.tmp (a Word temporary file) is no home folder path.
+        return path
+
+
 def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list[Path]:
     """Return safe source-path candidates for absolute, relative, and Windows-style paths."""
-    text = str(raw_path or "").strip()
+    recorded = str(raw_path or "")
+    text = recorded.strip()
     if not text:
         return []
 
     roots = [Path(root).expanduser().resolve() for root in allowed_roots]
     candidates: list[Path] = []
-    requested = Path(text).expanduser()
+    requested = _expand_home(Path(text))
 
     def add(path: Path) -> None:
         try:
-            resolved = path.expanduser().resolve()
-        except OSError:
+            resolved = _expand_home(path).resolve()
+        except (OSError, ValueError):
             return
         if resolved not in candidates:
             candidates.append(resolved)
 
+    # WHY: evidence can hold "memo.txt " beside "memo.txt"; the name as recorded is looked up before the
+    # stripped one, or the viewer shows and hashes the other file.
+    if recorded != text and Path(recorded).is_absolute():
+        add(Path(recorded))
     if requested.is_absolute():
         add(requested)
         # A drive-letter Windows path is only absolute on Windows hosts; the

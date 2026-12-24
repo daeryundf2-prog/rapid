@@ -17,6 +17,7 @@ from .case_report import (
 )
 from .docs import write_result
 from .forensic_accuracy import build_accuracy_gate
+from .json_safe import escape_lone_surrogates
 from .submission import (
     REPORT_MAX_ITEMS,
     build_submission_manifest,
@@ -77,6 +78,7 @@ def build_submission_bundle(
     case_payload: Mapping[str, object] | None = None,
     generated_by: str | None = None,
     history_dir: Path | None = None,
+    run_summary: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -88,7 +90,7 @@ def build_submission_bundle(
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
     ``history_dir/<UTC time>/`` first (the result's ``previous_version``) instead of
-    being overwritten."""
+    being overwritten. ``run_summary`` fills the report's scope and procedure chapters."""
     case_json = case_json.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
     if case_payload is None:
@@ -99,6 +101,8 @@ def build_submission_bundle(
         include_all=include_all,
         max_items=max_items,
     )
+    # WHY: UTF-8 cannot hold a lone surrogate of an evidence file name; every bundle file writes its \udXXX text.
+    manifest = escape_lone_surrogates(manifest)[0]
     missing = missing_submission_message(manifest)
     if missing:
         raise BundleError(missing)
@@ -120,11 +124,12 @@ def build_submission_bundle(
     selected = build_selected_evidence_list(manifest)
     write_result(selected, selected_path)
     report_markdown = build_case_report_markdown(
-        run_summary={},
+        run_summary=run_summary or {},
         case_payload=case_payload,
         submission_manifest=manifest,
         metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
     )
+    report_markdown = escape_lone_surrogates(report_markdown)[0]
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
     reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
     audit = {
@@ -371,7 +376,7 @@ def render_reviewer_html(
 
 
 def escape(value: object) -> str:
-    return html.escape(str(value or ""), quote=True)
+    return html.escape("" if value is None else str(value), quote=True)
 
 
 def build_selected_evidence_list(manifest: Mapping[str, object]) -> dict[str, object]:

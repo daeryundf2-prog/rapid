@@ -13,7 +13,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .report_markdown import markdown_code, markdown_text
+from .. import __version__
+from .report_markdown import (
+    markdown_code,
+    markdown_line,
+    markdown_table_cell,
+    markdown_text,
+)
 
 TEMPLATE_ID = "korean-expert"
 
@@ -89,7 +95,7 @@ def build_korean_expert_report(
         metadata.get("scope"),
         "감정 대상 디지털 증거에서 지정 아티팩트를 추출·분석하고 관련 행위 흔적을 감정함.",
     )
-    conclusion = _text(metadata.get("conclusion"), "감정 결과는 제5장 및 부록과 같음.")
+    conclusion = _text(metadata.get("conclusion"), "감정 결과는 제4장 및 부록과 같음.")
 
     manifest_items = submission_manifest.get("items") if isinstance(submission_manifest.get("items"), list) else []
     manifest_summary = submission_manifest.get("summary") if isinstance(submission_manifest.get("summary"), Mapping) else {}
@@ -101,11 +107,11 @@ def build_korean_expert_report(
     lines: list[str] = [
         "# 감 정 서",
         "",
-        f"- 사건번호: {markdown_text(case_number)}",
-        f"- 사건명: {markdown_text(case_title)}",
-        f"- 감정인: {markdown_text(examiner)}",
-        f"- 감정기관: {markdown_text(organization)}",
-        f"- 의뢰기관: {markdown_text(requester)}",
+        f"- 사건번호: {markdown_line(case_number)}",
+        f"- 사건명: {markdown_line(case_title)}",
+        f"- 감정인: {markdown_line(examiner)}",
+        f"- 감정기관: {markdown_line(organization)}",
+        f"- 의뢰기관: {markdown_line(requester)}",
         f"- 작성일시: {markdown_text(generated_at)}",
         "",
         "> 본 문서는 분석 도구 산출물을 바탕으로 한 감정서 **초안**이다. "
@@ -130,24 +136,29 @@ def build_korean_expert_report(
         if not isinstance(item, Mapping):
             continue
         name, sha = _manifest_name_and_sha256(item)
-        lines.append(f"| {index} | {markdown_code(name)} | {markdown_code(sha)} |")
+        shown = markdown_table_cell(name) if "|" in name else markdown_code(name)
+        lines.append(f"| {index} | {shown} | {markdown_code(sha)} |")
+    if len(manifest_items) > 50:
+        lines += ["", f"> 위 표는 증거물 {len(manifest_items)}건 중 처음 50건이다. 전체 해시는 부록에 있다."]
     if not manifest_items:
         lines.append("| - | 인계 해시 목록 없음 | - |")
 
     lines += [
         "",
         "> 인계·인수 기록은 위 해시와 매니페스트 생성 시각으로 동일성을 확인한다. "
-        "원본 매체는 읽기 전용으로 처리하였으며, 분석은 추출 사본에 대해 수행하였다.",
+        "이 도구는 분석 대상 루트의 파일을 읽기만 한다. 수집 단계의 쓰기 방지 조치와 사본 사용 여부는 "
+        "이 도구가 기록하지 않으므로 수집 기록으로 확인해야 한다.",
         "",
         "## 3. 감정 방법 및 사용 도구",
         "",
         "- 분석 도구: Rapid (로컬 우선 triage/아티팩트 분석 플랫폼)",
+        f"- 보고서를 만든 도구 버전: {markdown_code(__version__)}",
         "- 처리 절차:",
     ]
     if steps:
         for step in steps:
             lines.append(
-                f"  - {markdown_code(_text(step.get('name')))}: {markdown_text(_text(step.get('status')))} "
+                f"  - {markdown_code(_text(step.get('name')))}: {markdown_line(_text(step.get('status')))} "
                 f"(output={markdown_code(_text(step.get('output'), '-'))})"
             )
     else:
@@ -156,7 +167,7 @@ def build_korean_expert_report(
         "- 검증 상태: " + (", ".join(flags) if flags else "검증 플래그 미기록"),
         "",
         "> 도구 검증은 알려진-답 픽스처와 신뢰 도구 대조 기록에 근거한다. "
-        "실증거 검증 기록이 없는 파서 결과는 제5장에서 별도 표기한다.",
+        "실증거 검증 기록이 없는 파서 결과의 한계는 제6장에 적는다.",
         "",
         "## 4. 감정 결과",
         "",
@@ -170,8 +181,9 @@ def build_korean_expert_report(
         lines += ["| 항목 | 출처 | 상태 | 태그 | 비고 |", "|---|---|---|---|---|"]
         for row in bookmark_rows:
             lines.append(
-                f"| {markdown_text(row['summary'])} | {markdown_code(row['source'])} | {markdown_text(row['status'])} "
-                f"| {markdown_text(row['tags'] or '-')} | {markdown_text(row['note'] or '-')} |"
+                f"| {markdown_table_cell(row['summary'])} | {markdown_code(row['source'])} "
+                f"| {markdown_table_cell(row['status'])} | {markdown_table_cell(row['tags'] or '-')} "
+                f"| {markdown_table_cell(row['note'] or '-')} |"
             )
     else:
         lines.append("- 보고서 포함으로 지정된 심사 항목 없음.")

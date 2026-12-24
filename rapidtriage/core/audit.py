@@ -52,8 +52,9 @@ def build_input_root_record(
     file_count = 0
     total_size = 0
     truncated = False
+    dirs_cut: list[Path] = []
 
-    for path in iter_regular_files(input_root.root_path, max_dirs=max_dirs):
+    for path in iter_regular_files(input_root.root_path, max_dirs=max_dirs, cut=dirs_cut):
         if max_files is not None and file_count >= max_files:
             truncated = True
             break
@@ -71,6 +72,8 @@ def build_input_root_record(
         file_count += 1
         total_size += stat_result.st_size
 
+    # WHY: a folder limit also leaves evidence files out of the inventory digest; the receipt must say so.
+    truncated = truncated or bool(dirs_cut)
     return {
         "source_path": input_root.source_path,
         "root_path": str(input_root.root_path),
@@ -87,13 +90,19 @@ def build_input_root_record(
     }
 
 
-def iter_regular_files(root: Path, *, max_dirs: int | None = None) -> Iterable[Path]:
+def iter_regular_files(root: Path, *, max_dirs: int | None = None, cut: list[Path] | None = None) -> Iterable[Path]:
+    """Every regular file under ``root``; folders left unread by ``max_dirs`` are added to ``cut``.
+
+    A linked folder (symlink, Windows junction) is not entered: it can lead back into the tree, which counted the
+    same evidence files again and again, or out of the evidence root."""
     pending = [root]
     visited_dirs = 0
     while pending:
         current = pending.pop()
         visited_dirs += 1
         if max_dirs is not None and visited_dirs > max_dirs:
+            if cut is not None:
+                cut.extend([current, *pending])
             return
         try:
             entries = sorted(current.iterdir(), key=lambda item: item.name)
@@ -102,7 +111,9 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None) -> Iterable[P
         for entry in entries:
             try:
                 if entry.is_dir():
-                    pending.append(entry)
+                    is_junction = getattr(entry, "is_junction", None)  # WHY: Path API of Python 3.12+; evidence on Windows only
+                    if not entry.is_symlink() and not (is_junction is not None and is_junction()):
+                        pending.append(entry)
                     continue
                 if entry.is_file():
                     yield entry

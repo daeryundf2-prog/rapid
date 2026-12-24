@@ -30,12 +30,17 @@ from .case import (
 )
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_verdict import verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 
 # Why a mark has no citable output row (``reference.case_db.unresolved_reason``).
 MARK_ROW_NOT_FOUND = "review-mark-row-not-found"
 MARK_NOT_CITABLE = "review-mark-not-citable"
 MARK_SOURCE_UNREADABLE = "review-mark-source-unreadable"
+
+
+class ReviewMarksUnreadableError(RuntimeError):
+    """The run's case DB exists but its review marks could not be read."""
 
 
 def review_mark_bookmarks(
@@ -48,25 +53,37 @@ def review_mark_bookmarks(
     """Every active review mark of ``case_id`` as a case bookmark (oldest first).
 
     ``outputs`` is the run summary's output map; only outputs under
-    ``output_dir`` are read."""
+    ``output_dir`` are read. A locked or damaged case DB raises
+    :class:`ReviewMarksUnreadableError`: a submission must never read as "no marks"."""
     if not database.is_file():
         return []
+    try:
+        return _read_review_mark_bookmarks(database, case_id, outputs, output_dir=output_dir)
+    except sqlite3.Error as exc:
+        raise ReviewMarksUnreadableError(
+            f"케이스 DB의 검토 표시를 읽을 수 없어 제출물을 만들지 않았습니다: {database} ({exc})"
+        ) from exc
+
+
+def _read_review_mark_bookmarks(
+    database: Path,
+    case_id: str,
+    outputs: Mapping[str, object],
+    *,
+    output_dir: Path,
+) -> list[dict[str, object]]:
     output_root = output_dir.expanduser().resolve()
+    connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
     try:
-        connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
-        connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        return []
-    try:
-        try:
-            rows = connection.execute(
-                "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-                "reviewer, created_at, updated_at "
-                f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
-                (case_id,),
-            ).fetchall()
-        except sqlite3.Error:
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark'").fetchone() is None:
             return []  # a case DB without review tables has no marks
+        rows = connection.execute(
+            "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
+            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)} "
+            f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
+            (case_id,),
+        ).fetchall()
         index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_root)
         sources: dict[Path, dict[str, object]] = {}
         bookmarks: list[dict[str, object]] = []
@@ -84,6 +101,7 @@ def review_mark_bookmarks(
                 "include_in_report": bool(row[6]),
                 "created_at": str(row[8] or ""),
                 "updated_at": str(row[9] or ""),
+                "reviewed_at": str(row[11] or row[9] or ""),
             }
             case_db = {
                 "database": str(database),
@@ -158,6 +176,11 @@ def _mark_bookmark(
     bookmark = holder["bookmarks"][0]  # type: ignore[index]
     bookmark["created_at"] = mark["created_at"] or bookmark["created_at"]
     bookmark["updated_at"] = mark["updated_at"] or bookmark["updated_at"]
+    # WHY: the evidence manifest must date the examiner's decision, not the moment the submission was generated.
+    if bookmark["review"]["reviewed_at"] and mark["reviewed_at"]:
+        bookmark["review"]["reviewed_at"] = mark["reviewed_at"]
+    if mark["updated_at"]:
+        bookmark["review_history"][0]["at"] = mark["updated_at"]
     return bookmark
 
 

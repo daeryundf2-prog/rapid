@@ -437,7 +437,9 @@ class CommercialReadinessError(ValueError):
 
 
 def default_backlog_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "docs" / "rapidtriage-commercial-parity-backlog.md"
+    package_root = Path(__file__).resolve().parents[1]
+    checkout_copy = package_root.parent / "docs" / "rapidtriage-commercial-parity-backlog.md"
+    return checkout_copy if checkout_copy.is_file() else package_root / "data" / checkout_copy.name
 
 
 def sha256_json(value: object) -> str:

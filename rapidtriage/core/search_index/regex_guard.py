@@ -18,11 +18,16 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
      same characters (``[a-z]+[a-z]+[a-z]+=``), and two such quantifiers with
      only optional items between them (``\\w+\\w+``, ``\\w+\\s*\\w+``; each pair
      is cubic on a long run). ``\\w+\\s+\\w+`` (a mandatory disjoint
-     separator) and ``.*a.*b`` (a mandatory literal) stay allowed.
+     separator) and ``.*a.*b`` (a mandatory literal) stay allowed;
+   * bounded quantifiers that together split one text in more than
+     ``MAX_PATHS`` ways (``(a{1,20}){1,30}X``, twenty ``a?`` in a row,
+     ``(ab?|a){1,30}X``). A quantifier whose next character it cannot
+     itself consume counts once, so ``(\\d{1,3}\\.){3}\\d{1,3}`` stays allowed.
 
 2. **Bounded matching** (:class:`GuardedRegex`): a row is matched on at most
    ``ROW_MAX_CHARS`` characters, in windows of ``SLICE_CHARS`` characters
-   (``SLICE_OVERLAP`` overlap, cut at a line end when one is near), so a
+   (``SLICE_OVERLAP`` overlap, cut at a line end when one is near; a pattern
+   that is at most quadratic uses ``WIDE_CHARS``/``WIDE_OVERLAP``), so a
    single ``search`` call is bounded; after each call the row's own time
    limit (``ROW_SECONDS``) is checked and a row over it is reported as
    unchecked (never silently as a non-match). A window is searched in place
@@ -59,6 +64,11 @@ SMALL_REPEAT_MAX = 32
 ROW_MAX_CHARS = 64 * 1024
 SLICE_CHARS = 384
 SLICE_OVERLAP = 128
+WIDE_CHARS = 2048
+WIDE_OVERLAP = 1024
+MAX_PATHS = 250_000
+LARGE_REPEAT_PATHS = 160
+MAX_REPEAT_DEPTH = 6
 ROW_SECONDS = 0.05
 COMPLEX = "정규식이 너무 복잡합니다"
 
@@ -159,12 +169,19 @@ class _Analyzer:
     def __init__(self, flags: int) -> None:
         self.ignorecase = bool(flags & re.IGNORECASE)
         self.dotall = bool(flags & re.DOTALL)
+        self.large_paths = LARGE_REPEAT_PATHS
+        self.asserts = False
         self.samples: set[str] = set(_SAMPLE_BASE)
 
     # -- samples ---------------------------------------------------------------
 
     def collect_samples(self, data: Iterable[tuple[object, object]]) -> None:
         for op, av in data:
+            if op is _sre.AT or op in _ASSERTS:
+                self.asserts = True
+            elif op is _sre.SUBPATTERN:
+                self.ignorecase = self.ignorecase or bool(av[1] & re.IGNORECASE)  # type: ignore[index]
+                self.dotall = self.dotall or bool(av[1] & re.DOTALL)  # type: ignore[index]
             if op in (_sre.LITERAL, _sre.NOT_LITERAL):
                 self._add_code(int(av))  # type: ignore[arg-type]
             elif op is _sre.IN:
@@ -343,6 +360,55 @@ class _Analyzer:
                 kept.append(entry)
         return kept
 
+    def paths(self, data: Iterable[tuple[object, object]], follow: First, depth: int = 0) -> int:
+        """Ways the matcher may split the text after one start position before it gives up.
+
+        ``follow`` is what comes after ``data`` (``nullable``: the pattern may end there).
+        A choice is retried only when the next item can start where the choice ends.
+        """
+        if depth > MAX_REPEAT_DEPTH:
+            raise RegexRejected(f"{COMPLEX}(반복이 너무 깊게 겹쳐 있습니다)")
+        items = list(self._flatten(data))
+        total = 1
+        for index, (op, av) in enumerate(items):
+            if op in _ASSERTS:
+                total *= self.paths(av[1], First([], True), depth)  # type: ignore[index]
+            elif op is _sre.BRANCH or op in _REPEATS:
+                rest = self.first_of_seq(items[index + 1 :])
+                if rest.nullable:
+                    rest = First([*rest.preds, *follow.preds], follow.nullable)
+                if op is _sre.BRANCH:
+                    total *= self._branch_paths(av[1], rest, depth)  # type: ignore[index]
+                else:
+                    total *= self._repeat_paths(av, rest, depth)
+            if total > MAX_PATHS:
+                raise RegexRejected(f"{COMPLEX}(같은 글자를 나눌 수 있는 방법이 너무 많습니다)")
+        return total
+
+    def _branch_paths(self, branches: list[Iterable[tuple[object, object]]], rest: First, depth: int) -> int:
+        ways = [self.paths(item, rest, depth) for item in branches]
+        firsts = [self.first_of_seq(item) for item in branches]
+        shared = any(item.nullable for item in firsts) or any(
+            self.overlap(left, right) for index, left in enumerate(firsts) for right in firsts[index + 1 :]
+        )
+        return sum(ways) if shared else max(ways)
+
+    def _repeat_paths(self, repeat: object, rest: First, depth: int) -> int:
+        low, high, body = repeat  # type: ignore[misc]
+        large = high == _MAXREPEAT or int(high) > SMALL_REPEAT_MAX
+        rounds = self.large_paths if large else int(high)
+        own = self.first_of_seq(body)
+        ways = self.paths(body, rest, depth + 1)
+        if rounds > 1:
+            again = First([*own.preds, *rest.preds], True) if own.nullable else own
+            looped = self.paths(body, again, depth + 1)
+            if looped > 1:
+                ways *= looped ** (rounds - 1)
+        retried = own.nullable or (self.asserts and rest.nullable) or self.overlap(own, rest)
+        if high != low and retried:
+            ways *= rounds if large else int(high) - int(low) + 1
+        return ways
+
 
 @dataclass
 class RegexInfo:
@@ -367,6 +433,7 @@ def analyze_regex(pattern: str, ignorecase: bool = False) -> RegexInfo:
     analyzer.collect_samples(data)
     analyzer.check(data)
     analyzer.check_chains(data)
+    analyzer.paths(data, First([], True))
     return RegexInfo(compiled=compiled, flags=effective, literal=_literal_from_tree(data, effective))
 
 
@@ -480,19 +547,31 @@ def _read_ahead(data: Iterable[tuple[object, object]]) -> int:
     return ahead
 
 
-def _windows(limit: int, text: str) -> Iterator[tuple[int, int, int | None]]:
+def _window_size(data: list[tuple[object, object]], flags: int) -> tuple[int, int]:
+    """``(slice, overlap)``: wide windows find long matches where one ``search`` call stays quadratic."""
+    analyzer = _Analyzer(flags)
+    analyzer.collect_samples(data)
+    analyzer.large_paths = WIDE_OVERLAP
+    try:
+        wide = analyzer.paths(data, First([], True)) <= WIDE_CHARS
+    except RegexRejected:
+        wide = False
+    return (WIDE_CHARS, WIDE_OVERLAP) if wide else (SLICE_CHARS, SLICE_OVERLAP)
+
+
+def _windows(limit: int, text: str, size: int, overlap: int) -> Iterator[tuple[int, int, int | None]]:
     """``(start, end, next_start)`` over ``text[:limit]``; ``next_start`` is ``None`` for the last window."""
     start = 0
     while True:
-        end = min(limit, start + SLICE_CHARS)
+        end = min(limit, start + size)
         if end < limit:
-            cut = text.rfind("\n", start + SLICE_CHARS - SLICE_OVERLAP, end)
+            cut = text.rfind("\n", start + size - overlap, end)
             if cut > start:
                 end = cut + 1
         if end >= limit:
             yield start, end, None
             return
-        next_start = max(start + 1, end - SLICE_OVERLAP)
+        next_start = max(start + 1, end - overlap)
         yield start, end, next_start
         start = next_start
 
@@ -516,7 +595,9 @@ class GuardedRegex:
         self.compiled = compiled
         self.pattern = compiled.pattern
         self.row_seconds = row_seconds
-        self.read_ahead = _read_ahead(_parse(compiled.pattern, compiled.flags)[0])
+        data, flags = _parse(compiled.pattern, compiled.flags)
+        self.read_ahead = _read_ahead(data)
+        self.slice_chars, self.slice_overlap = _window_size(data, flags)
 
     def _settled(self, match_end: int, window_end: int, length: int) -> bool:
         """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
@@ -536,7 +617,7 @@ class GuardedRegex:
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
         deadline = time.monotonic() + self.row_seconds
-        for start, end, next_start in _windows(limit, text):
+        for start, end, next_start in _windows(limit, text, self.slice_chars, self.slice_overlap):
             pos = start
             while pos <= end:
                 found = self.compiled.search(text, pos, end)
@@ -547,7 +628,7 @@ class GuardedRegex:
                 begin = found.start()
                 if next_start is not None and begin >= next_start:
                     break
-                more = min(length, end + SLICE_CHARS)
+                more = min(length, end + self.slice_chars)
                 again = self.compiled.match(text, begin, more)
                 if again is not None and self._settled(again.end(), more, length):
                     return again.span()

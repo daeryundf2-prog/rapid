@@ -32,12 +32,16 @@ def _posix_limiter(cpu_seconds: int, fsize_bytes: int, nofile_limit: int):
     def apply_limits() -> None:
         import resource
 
-        if cpu_seconds > 0:
-            resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-        if fsize_bytes > 0:
-            resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_bytes, fsize_bytes))
-        if nofile_limit > 0:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (nofile_limit, nofile_limit))
+        # WHY: setrlimit above the caller's hard limit fails, and then no image tool could start.
+        for kind, wanted in (
+            (resource.RLIMIT_CPU, cpu_seconds),
+            (resource.RLIMIT_FSIZE, fsize_bytes),
+            (resource.RLIMIT_NOFILE, nofile_limit),
+        ):
+            if wanted > 0:
+                hard = resource.getrlimit(kind)[1]
+                limit = wanted if hard == resource.RLIM_INFINITY else min(wanted, hard)
+                resource.setrlimit(kind, (limit, limit))
 
     return apply_limits
 
@@ -56,28 +60,36 @@ def run_bounded_command(
     described as sandboxed on the strength of this runner alone.
     """
     timeout = timeout_seconds if timeout_seconds is not None else child_timeout_seconds()
-    cpu_seconds = _env_int("RAPIDTRIAGE_CHILD_CPU_SECONDS", DEFAULT_CHILD_CPU_LIMIT_SECONDS)
+    # WHY: a recovery of a large image is given hours of wall time; a lower CPU cap would kill it (SIGXCPU) part way.
+    cpu_seconds = _env_int("RAPIDTRIAGE_CHILD_CPU_SECONDS", max(DEFAULT_CHILD_CPU_LIMIT_SECONDS, timeout or 0))
     fsize_bytes = _env_int("RAPIDTRIAGE_CHILD_FSIZE_BYTES", DEFAULT_CHILD_FSIZE_BYTES)
     nofile_limit = _env_int("RAPIDTRIAGE_CHILD_NOFILE", DEFAULT_CHILD_NOFILE_LIMIT)
-    kwargs: dict[str, object] = {"capture_output": True, "text": True}
+    kwargs: dict[str, object] = {"capture_output": True, "text": True, "errors": "replace"}
     if encoding:
         kwargs["encoding"] = encoding
-        kwargs["errors"] = "replace"
     if timeout and timeout > 0:
         kwargs["timeout"] = timeout
     if os.name == "posix":
         kwargs["preexec_fn"] = _posix_limiter(cpu_seconds, fsize_bytes, nofile_limit)
     try:
-        return subprocess.run(list(command), **kwargs)  # type: ignore[arg-type]
+        completed = subprocess.run(list(command), **kwargs)  # type: ignore[arg-type]
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
         return subprocess.CompletedProcess(
             list(command),
             CHILD_TIMEOUT_EXIT_CODE,
-            stdout,
-            f"{stderr}\nchild process timed out after {timeout}s".strip(),
+            _captured_text(exc.stdout, encoding),
+            f"{_captured_text(exc.stderr, encoding)}\nchild process timed out after {timeout}s".strip(),
         )
+    if completed.returncode < 0:
+        completed.stderr = f"{completed.stderr}\nchild process killed by signal {-completed.returncode}".strip()
+    return completed
+
+
+def _captured_text(captured: str | bytes | None, encoding: str | None) -> str:
+    # WHY: On POSIX TimeoutExpired carries the output as bytes even for a text-mode call.
+    if isinstance(captured, bytes):
+        return captured.decode(encoding or "utf-8", errors="replace")
+    return captured or ""
 
 
 def child_process_boundary_profile() -> dict[str, object]:

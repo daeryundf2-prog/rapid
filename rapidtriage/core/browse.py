@@ -16,8 +16,9 @@ import os
 import re
 from pathlib import Path
 
-from .e01 import ewf_segment_number
+from .e01 import ewf_letter_segments, ewf_segment_number
 from .evidence import ADAPTERS
+from .json_safe import escape_lone_surrogates
 
 BROWSE_ENTRY_LIMIT = 400
 BROWSE_PROFILE_VERSION = "fs-browse-v1"
@@ -108,12 +109,12 @@ def browse_directory(
     foreign = foreign_path_message(path) if isinstance(path, str) else None
     if foreign:
         raise BrowseError(foreign)
-    resolved = Path(path).expanduser() if path else Path.home()
     try:
-        resolved = resolved.resolve()
-    except OSError as exc:
+        resolved = (Path(path).expanduser() if path else Path.home()).resolve()
+        exists = resolved.exists()
+    except (OSError, RuntimeError, ValueError) as exc:
         raise BrowseError(f"경로를 확인할 수 없습니다: {exc}") from exc
-    if not resolved.exists():
+    if not exists:
         raise BrowseError(f"경로가 없습니다: {resolved}")
     if not resolved.is_dir():
         if resolved.is_file():
@@ -131,6 +132,7 @@ def browse_directory(
         )
     except OSError as exc:
         raise BrowseError(f"폴더를 읽을 수 없습니다: {exc}") from exc
+    continuations = {path for _, path in ewf_letter_segments(children)}
     for child in children:
         if len(rows) >= limit:
             truncated = True
@@ -143,8 +145,10 @@ def browse_directory(
         except OSError:
             continue
         entry: dict[str, object] = {
-            "name": child.name,
-            "path": str(child),
+            # WHY: Linux gives a name that is not UTF-8 lone surrogates, which a JSON answer cannot hold; one such
+            # evidence file must not hide the rest of its folder.
+            "name": escape_lone_surrogates(child.name)[0],
+            "path": escape_lone_surrogates(str(child))[0],
             "kind": "directory" if is_dir else "file",
         }
         if is_dir:
@@ -154,7 +158,7 @@ def browse_directory(
                 entry["size_bytes"] = child.stat().st_size
             except OSError:
                 entry["size_bytes"] = None
-            entry["evidence_candidate"] = _is_evidence_candidate(child)
+            entry["evidence_candidate"] = _is_evidence_candidate(child) or child in continuations
         rows.append(entry)
 
     parent = resolved.parent

@@ -12,7 +12,8 @@ a UDF-only image (no ``CD001``) gives no entries. ISO 9660 has no encryption.
 
 Caps: ``MAX_ENTRIES`` entries, ``MAX_DIRECTORIES`` directories, ``MAX_DEPTH`` levels,
 ``MAX_DIRECTORY_BYTES`` per directory extent, ``MAX_TOTAL_DIRECTORY_BYTES`` per image; an
-extent outside the image or a directory seen twice (loop) is skipped with a note.
+extent outside the image or a directory seen twice (loop) is skipped with a note. Any note
+makes the listing ``iso9660-partial``.
 """
 
 from __future__ import annotations
@@ -89,9 +90,13 @@ def _name(raw: bytes, joliet: bool) -> str:
     return name.rstrip(".") if "." in name and name.endswith(".") else name
 
 
-def _records(data: bytes, block: int = SECTOR) -> list[tuple[int, int, int, str | None, bytes]]:
-    """``(extent, size, flags, time, name bytes)`` of the directory records of one extent."""
+def _records(data: bytes, block: int = SECTOR) -> tuple[list[tuple[int, int, int, str | None, bytes]], bool]:
+    """``(extent, size, flags, time, name bytes)`` of the directory records of one extent, and whether one was corrupt.
+
+    ``extent`` is where the data starts: after the extended attribute record, whose length is byte 1.
+    """
     out = []
+    corrupt = False
     position = 0
     while position < len(data):
         length = data[position]
@@ -99,15 +104,36 @@ def _records(data: bytes, block: int = SECTOR) -> list[tuple[int, int, int, str 
             position = (position // block + 1) * block  # records never span logical blocks
             continue
         record = data[position : position + length]
-        if len(record) < 34 or length < 34:
-            break
-        extent = struct.unpack_from("<I", record, 2)[0]
+        if len(record) < length or length < 34 or 33 + record[32] > length:
+            corrupt = True
+            position = (position // SECTOR + 1) * SECTOR
+            continue
+        extent = struct.unpack_from("<I", record, 2)[0] + record[1]
         size = struct.unpack_from("<I", record, 10)[0]
         flags = record[25]
-        name_length = record[32]
-        out.append((extent, size, flags, _record_time(record[18:25]), record[33 : 33 + name_length]))
+        out.append((extent, size, flags, _record_time(record[18:25]), record[33 : 33 + record[32]]))
         position += length
-    return out
+    return out, corrupt
+
+
+def _merge_extents(
+    records: list[tuple[int, int, int, str | None, bytes]],
+) -> tuple[list[tuple[list[tuple[int, int]], int, str | None, bytes]], bool]:
+    """``([(extent, size), ...], flags, time, name bytes)`` per file, and whether a file's final record is missing.
+
+    Flag 0x80 says more records of the same file follow (ECMA-119 9.1.6; files past 4 GiB).
+    """
+    files: list[tuple[list[tuple[int, int]], int, str | None, bytes]] = []
+    incomplete = False
+    open_name: bytes | None = None
+    for extent, size, flags, recorded, name in records:
+        if open_name is not None and name == open_name:
+            files[-1][0].append((extent, size))
+        else:
+            incomplete = incomplete or open_name is not None
+            files.append(([(extent, size)], flags, recorded, name))
+        open_name = name if flags & 0x80 else None
+    return files, incomplete or open_name is not None
 
 
 def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> dict[str, object]:
@@ -161,7 +187,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
         descriptor = joliet if joliet is not None else primary
         is_joliet = joliet is not None
         root = descriptor[156:190]
-        root_extent = struct.unpack_from("<I", root, 2)[0]
+        root_extent = struct.unpack_from("<I", root, 2)[0] + root[1]
         root_size = struct.unpack_from("<I", root, 10)[0]
         queue: deque[tuple[int, int, str, int]] = deque([(root_extent, root_size, "", 0)])
         seen: set[int] = set()
@@ -188,9 +214,17 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                 break
             handle.seek(extent * block)
             data = handle.read(size)
-            for child_extent, child_size, flags, recorded, raw_name in _records(data, block):
+            records, corrupt = _records(data, block)
+            files, incomplete = _merge_extents(records)
+            if corrupt:
+                notes.append(f"directory-record-corrupt:{parent or '/'}"[:200])
+            if incomplete:
+                notes.append(f"multi-extent-file-incomplete:{parent or '/'}"[:200])
+            for extents, flags, recorded, raw_name in files:
                 if raw_name in (b"\x00", b"\x01"):
                     continue
+                child_extent = extents[0][0]
+                child_size = sum(part for _, part in extents)
                 name = _name(raw_name, is_joliet)
                 full = f"{parent}/{name}" if parent else name
                 is_dir = bool(flags & 0x02)
@@ -210,7 +244,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         "last_modified": recorded,
                         "timezone": "recorded-gmt-offset" if recorded else "",
                         "extent_lba": child_extent,
-                        "extent_in_image": child_extent * block + child_size <= image_size,
+                        "extent_count": len(extents),
+                        "extent_in_image": all(start * block + part <= image_size for start, part in extents),
                     }
                 )
                 if is_dir:
@@ -218,7 +253,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         notes.append("depth-cap-reached")
                     else:
                         queue.append((child_extent, child_size, full, depth + 1))
-    status = "iso9660-partial" if any(note.endswith("cap-reached") for note in notes) else "iso9660-parsed"
+    status = "iso9660-partial" if notes else "iso9660-parsed"
     return _profile(status, entries, sorted(set(notes)), volume, udf=udf)
 
 

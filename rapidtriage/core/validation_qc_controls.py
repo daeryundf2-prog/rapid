@@ -17,6 +17,13 @@ FIELD_DIFF_KEYS = (
     "system_artifact_field_comparison",
     "browser_storage_field_comparison",
     "browser_timeline_field_comparison",
+    "ai_transcript_field_comparison",
+    "mobile_export_field_comparison",
+    "mobile_app_field_comparison",
+    "chat_app_field_comparison",
+    "email_field_comparison",
+    "cloud_export_field_comparison",
+    "cloud_api_field_comparison",
 )
 
 DEFAULT_CONFIDENCE_FAMILIES = (

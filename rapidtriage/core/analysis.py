@@ -3208,17 +3208,20 @@ def entity_review_priority(entity_type: str, count: int, risk_flags: Sequence[ob
 
 
 def entity_haystack(match: Mapping[str, object]) -> str:
-    return json.dumps(
-        {
-            "path": match.get("path"),
-            "title": match.get("title"),
-            "preview": match.get("preview"),
-            "metadata": match.get("metadata"),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        default=str,
-    )
+    """Every text and number of the match, one per line."""
+    # WHY: patterns run over the evidence text itself; in its JSON form a line break is the two characters "\n",
+    # which glued an "n" to the mail address or host on the next line.
+    lines: list[str] = []
+    stack: list[object] = [match.get("metadata"), match.get("preview"), match.get("title"), match.get("path")]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, Mapping):
+            stack.extend(reversed(list(value.values())))
+        elif isinstance(value, (list, tuple)):
+            stack.extend(reversed(value))
+        elif value is not None and not isinstance(value, bool):
+            lines.append(str(value))
+    return "\n".join(lines)
 
 
 def iter_entities(text: str) -> Iterable[tuple[str, str]]:
@@ -3284,11 +3287,15 @@ def collect_structured_entity_candidates(value: object, *, depth: int = 0) -> li
 
 def normalize_entity_value(entity_type: str, value: str) -> str:
     stripped = value.strip().strip(".,;:)]}\"'")
-    if entity_type in {"email", "url", "hash"}:
+    if entity_type in {"email", "hash"}:
         stripped = stripped.lower()
+    if entity_type == "url":
+        # WHY: only the scheme and host of a URL are case-insensitive (RFC 3986 §6.2.2.1); a shared-file path or id is not.
+        end = next((index for index, char in enumerate(stripped) if index > 8 and char in "/?#"), len(stripped))
+        stripped = stripped[:end].lower() + stripped[end:]
     if entity_type == "phone":
         digits = re.sub(r"\D", "", stripped)
-        return stripped if len(digits) >= 8 else ""
+        return stripped if len(digits) >= 8 and not re.match(r"(?:19|20)\d\d([-.])\d\d\1\d\d(?!\d)", stripped) else ""
     if entity_type == "person":
         if "://" in stripped or "@" in stripped or len(stripped) > 120:
             return ""
@@ -3780,12 +3787,14 @@ def build_correlated_timeline(
 ) -> dict[str, object]:
     events: list[dict[str, object]] = []
     for index, match in enumerate(matches):
-        for timestamp_key, timestamp in iter_timestamps(match):
+        for timestamp_key, timestamp, timezone_assumed in iter_timestamps(match):
             events.append(
                 {
                     "event_id": stable_id("analysis-event", index, timestamp_key, timestamp),
                     "timestamp": timestamp,
                     "timestamp_key": timestamp_key,
+                    # WHY: a local time without a zone (EXIF, log text) shown as a UTC timestamp can be hours off.
+                    **({"timezone_assumed": True} if timezone_assumed else {}),
                     "match_index": index,
                     "source": str(match.get("source") or "unknown"),
                     "kind": str(match.get("kind") or ""),
@@ -3847,7 +3856,9 @@ def build_timeline_correlation_profile(
 ) -> dict[str, object]:
     source_counts = Counter(str(event.get("source") or "unknown") for event in events)
     kind_counts = Counter(str(event.get("kind") or "unknown") for event in events)
-    timezone_counts = Counter(timestamp_timezone_label(str(event.get("timestamp") or "")) for event in events)
+    timezone_counts = Counter(
+        "missing" if event.get("timezone_assumed") else timestamp_timezone_label(str(event.get("timestamp") or "")) for event in events
+    )
     missing_timezone_count = int(timezone_counts.get("missing", 0))
     event_page_size = max(1, min(max_events, 250))
     event_page_count = (len(events) + event_page_size - 1) // event_page_size if events else 0
@@ -3892,7 +3903,7 @@ def build_timeline_citation_manifest(
     missing_timezone_count = 0
     for index, event in enumerate(events[:event_limit], start=1):
         timestamp = str(event.get("timestamp") or "")
-        timezone_label = timestamp_timezone_label(timestamp)
+        timezone_label = "missing" if event.get("timezone_assumed") else timestamp_timezone_label(timestamp)
         if timezone_label == "missing":
             missing_timezone_count += 1
         locator = {
@@ -4153,7 +4164,8 @@ def timestamp_timezone_label(timestamp: str) -> str:
     return "missing"
 
 
-def iter_timestamps(value: object, *, prefix: str = "") -> Iterable[tuple[str, str]]:
+def iter_timestamps(value: object, *, prefix: str = "") -> Iterable[tuple[str, str, bool]]:
+    """``(key, UTC timestamp, zone assumed)``: the last is true when the source named no zone and was read as UTC."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             key_text = str(key)
@@ -4161,12 +4173,19 @@ def iter_timestamps(value: object, *, prefix: str = "") -> Iterable[tuple[str, s
             if key_text in TIMESTAMP_KEYS and isinstance(item, str):
                 timestamp = normalize_timestamp(item)
                 if timestamp:
-                    yield next_prefix, timestamp
+                    yield next_prefix, timestamp, not timestamp_names_zone(item)
             if isinstance(item, (Mapping, list)):
                 yield from iter_timestamps(item, prefix=next_prefix)
     elif isinstance(value, list):
         for index, item in enumerate(value[:100]):
             yield from iter_timestamps(item, prefix=f"{prefix}[{index}]")
+
+
+def timestamp_names_zone(value: str) -> bool:
+    try:
+        return dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00")).tzinfo is not None
+    except ValueError:
+        return False
 
 
 def normalize_timestamp(value: str) -> str:
@@ -4179,7 +4198,10 @@ def normalize_timestamp(value: str) -> str:
         return ""
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(dt.timezone.utc).isoformat()
+    except OverflowError:  # WHY: a year 1 or 9999 timestamp with an offset can name a UTC instant outside datetime's range
+        return ""
 
 
 def timestamp_to_epoch(value: str) -> float:
@@ -4648,7 +4670,7 @@ def cluster_ids_for(clusters: Sequence[Mapping[str, object]], keys: set[str]) ->
 
 def stable_id(*parts: object) -> str:
     serialized = json.dumps([str(part) for part in parts], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(serialized.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def analysis_report_grade_assessment() -> dict[str, object]:

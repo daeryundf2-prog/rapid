@@ -153,8 +153,9 @@ class RowView:
         return self.text("provider_name", "ProviderName", "provider").lower()
 
     def is_duplicate(self) -> bool:
-        """A recovered EVTX copy of a live record (counted once by aggregate rules)."""
-        return as_bool(self.details.get("duplicate_of_live_record")) is True
+        """A second row of one event record (counted once by aggregate rules): a recovered EVTX copy of a
+        live record, or a built-in detection, which repeats the ``matched_event`` row it was made from."""
+        return as_bool(self.details.get("duplicate_of_live_record")) is True or isinstance(self.details.get("matched_event"), Mapping)
 
 
 def _empty(value: object) -> bool:
@@ -327,8 +328,9 @@ def parse_time(value: object) -> dt.datetime | None:
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
-    if moment.year < 1971:
-        return None  # 1601/1970 placeholders are "no time"
+    # WHY: 1601/1970 and 9999-12-31 (FILETIME/.NET "never") are placeholder timestamps for "no time"; adding a rule's window to year 9999 overflows.
+    if not 1971 <= moment.year < 9999:
+        return None
     return moment.astimezone(dt.timezone.utc)
 
 

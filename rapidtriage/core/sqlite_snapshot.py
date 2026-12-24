@@ -2,17 +2,26 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import io
 import json
 import shutil
 import sqlite3
 import stat
+import struct
 import tempfile
 import warnings
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
+from typing import BinaryIO
 
+from . import collection_index
 from .audit import compute_sha256
+
+# WHY: SQLite stores TEXT bytes unchecked; Python's strict default aborts the whole query on one
+# damaged value, so a single bad title would hide every other row. A bad byte reads as U+FFFD.
+_decode_text = partial(str, encoding="utf-8", errors="replace")
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -115,6 +124,79 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
+# Without scratch space outside the evidence root, a database set up to this size is read from memory.
+_MEMORY_COPY_LIMIT = 64 * 1024 * 1024
+
+
+def _database_digests(data: BinaryIO) -> dict[str, str]:
+    digests = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in ("md5", "sha1", "sha256")}
+    for chunk in iter(lambda: data.read(1024 * 1024), b""):
+        for digest in digests.values():
+            digest.update(chunk)
+    return {name: digest.hexdigest() for name, digest in digests.items()}
+
+
+def _wal_checksum(data: bytes, order: str, first: int, second: int) -> tuple[int, int]:
+    for low, high in struct.iter_unpack(order + "II", data):
+        first = (first + low + second) & 0xFFFFFFFF
+        second = (second + high + first) & 0xFFFFFFFF
+    return first, second
+
+
+def _apply_wal(database: bytes, wal: bytes) -> bytes:
+    """``database`` with the committed frames of ``wal`` written into it, as a checkpoint would.
+
+    SQLite's WAL format: frames count up to the last commit frame before the first one whose salts or cumulative
+    checksum do not match.
+    """
+    magic, _version, page_size, _sequence = struct.unpack_from(">IIII", wal) if len(wal) >= 32 else (0, 0, 0, 0)
+    if magic not in (0x377F0682, 0x377F0683) or page_size < 512 or page_size & (page_size - 1):
+        return database
+    order = "<" if magic == 0x377F0682 else ">"
+    sums = _wal_checksum(wal[:24], order, 0, 0)
+    if sums != struct.unpack_from(">II", wal, 24):
+        return database
+    pending: dict[int, int] = {}
+    committed: dict[int, int] = {}
+    page_count = 0
+    for offset in range(32, len(wal) - 24 - page_size + 1, 24 + page_size):
+        page_number, commit_size = struct.unpack_from(">II", wal, offset)
+        sums = _wal_checksum(wal[offset : offset + 8], order, *sums)
+        sums = _wal_checksum(wal[offset + 24 : offset + 24 + page_size], order, *sums)
+        if wal[offset + 8 : offset + 16] != wal[16:24] or sums != struct.unpack_from(">II", wal, offset + 16):
+            break
+        pending[page_number] = offset + 24
+        if commit_size:
+            committed.update(pending)
+            pending.clear()
+            page_count = commit_size
+    if not page_count:
+        return database
+    image = bytearray(database[: page_count * page_size])
+    image.extend(bytes(page_count * page_size - len(image)))
+    for page_number, start in committed.items():
+        if 0 < page_number <= page_count:
+            image[(page_number - 1) * page_size : page_number * page_size] = wal[start : start + page_size]
+    return bytes(image)
+
+
+def _memory_copy(paths: Mapping[str, Path], before: Mapping[str, Mapping[str, object]]) -> tuple[bytes, dict[str, str]]:
+    """The database image to read from memory, and the digests of the database file it came from."""
+    size = sum(int(before[kind].get("st_size") or 0) for kind in ("database", "wal"))
+    if size > _MEMORY_COPY_LIMIT or not hasattr(sqlite3.Connection, "deserialize"):
+        raise SqliteSnapshotError(
+            f"No temporary directory outside the evidence root for the SQLite copy: {paths['database']}"
+        )
+    data = {kind: paths[kind].read_bytes() if before[kind]["exists"] else b"" for kind in ("database", "wal")}
+    for kind, content in data.items():
+        if before[kind]["exists"] and hashlib.sha256(content).hexdigest() != before[kind]["sha256"]:
+            raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
+    digests = _database_digests(io.BytesIO(data["database"]))
+    image = _apply_wal(data["database"], data["wal"])
+    # WHY: header bytes 18-19 set to 2 mark WAL mode, which SQLite refuses for an in-memory database.
+    return image[:18] + b"\x01\x01" + image[20:], digests
+
+
 @contextmanager
 def open_sqlite_snapshot(
     path: Path, *, provenance: dict[str, object] | None = None
@@ -123,9 +205,10 @@ def open_sqlite_snapshot(
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
     try:
-        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-")
+        # WHY: live triage of C:\Users finds TEMP inside the evidence root; a copy there changes the evidence tree.
+        scratch = collection_index.snapshot_scratch_directory(path)
+        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=scratch) if scratch is not None else None
         try:
-            directory = holder.name
             before = {kind: _fingerprint(source) for kind, source in paths.items()}
             if not before["database"]["exists"]:
                 raise SqliteSnapshotError(f"SQLite source database is missing: {path}")
@@ -134,12 +217,23 @@ def open_sqlite_snapshot(
                 raise SqliteSnapshotError(
                     f"SQLite hot journal (rollback pending, {journal['reason']}) is unsupported: {paths['journal']}"
                 )
-            working = Path(directory) / "snapshot.sqlite"
-            for kind, destination in (("database", working), ("wal", working.with_name(working.name + "-wal"))):
-                if before[kind]["exists"]:
-                    shutil.copyfile(paths[kind], destination)
-                    if compute_sha256(destination) != before[kind]["sha256"]:
-                        raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
+            image = b""
+            digests: dict[str, str] = {}
+            if holder is None:
+                image, digests = _memory_copy(paths, before)
+            else:
+                working = Path(holder.name) / "snapshot.sqlite"
+                for kind, destination in (("database", working), ("wal", working.with_name(working.name + "-wal"))):
+                    if before[kind]["exists"]:
+                        shutil.copyfile(paths[kind], destination)
+                        if kind == "database" and provenance is not None:
+                            with destination.open("rb") as copied:
+                                digests = _database_digests(copied)
+                            copied_sha256 = digests["sha256"]
+                        else:
+                            copied_sha256 = compute_sha256(destination)
+                        if copied_sha256 != before[kind]["sha256"]:
+                            raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
             if before != after:
                 raise SqliteSnapshotError("SQLite source set changed during snapshot copying")
@@ -148,6 +242,7 @@ def open_sqlite_snapshot(
                     "profile_version": "sqlite-working-snapshot-v1",
                     "source_path": str(path),
                     "files": [dict(row, copied=kind in {"database", "wal"} and bool(row["exists"])) for kind, row in before.items()],
+                    "database_hashes": digests,
                     "hash_scope": "individual-source-files; database hash excludes WAL",
                     "wal_included": bool(before["wal"]["exists"]),
                     "stability_check": "before-after fingerprints and copy hashes; not atomic live acquisition",
@@ -155,20 +250,28 @@ def open_sqlite_snapshot(
                     "journal_status": journal["status"],
                     "journal_reason": journal.get("reason", ""),
                     "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                    **({"working_copy": "memory (no scratch directory outside the evidence root)"} if holder is None else {}),
                 })
-            # The working copy is private: with a WAL the copy needs a rebuilt
-            # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
-            # creating any sidecar at all.
-            options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
-            connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+            if holder is None:
+                connection = sqlite3.connect(":memory:")
+            else:
+                # The working copy is private: with a WAL the copy needs a rebuilt
+                # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
+                # creating any sidecar at all.
+                options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
+                connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
             try:
+                if holder is None:
+                    connection.deserialize(image)
                 connection.row_factory = sqlite3.Row
+                connection.text_factory = _decode_text
                 connection.execute("PRAGMA query_only=ON")
                 yield connection
             finally:
                 connection.close()
         finally:
-            _remove_working_copy(holder)
+            if holder is not None:
+                _remove_working_copy(holder)
     except OSError as exc:
         raise SqliteSnapshotError(f"SQLite snapshot filesystem failure: {exc}") from exc
 

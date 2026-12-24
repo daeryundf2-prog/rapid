@@ -4,26 +4,25 @@ import datetime as dt
 import email
 import hashlib
 import heapq
+import html
 import json
-import lzma
 import os
 import platform
 import posixpath
 import re
-import struct
 import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from email import policy
 from email.message import EmailMessage
 from pathlib import Path
 from typing import NamedTuple, Protocol, TextIO
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
+from ..artifacts.email_charset import MAIL_POLICY, mail_part_text, repair_mail_header
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import (
     is_secret_store_path,
@@ -31,6 +30,7 @@ from ..artifacts.windows.system_extras import (
 )
 from . import collection_index
 from .artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from .collection_scope import capture_provider_decoders
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import collector_error_entry
 from .doc_text import (
@@ -45,15 +45,17 @@ from .doc_text import (
     extract_ppt_text,
     extract_xls_text,
     read_document_bytes,
+    rtf_text,
 )
 from .doc_text import (
     finalize as finalize_document_text,
 )
 from .files import file_time_origin_for_input_kind, is_tool_output_dir
 from .input_root import InputRoot, resolve_input_root
-from .json_safe import json_default
+from .json_safe import escape_lone_surrogates, json_default
 from .link_safe_walk import RootLinkGuard
 from .models import DocumentCandidate, DocumentMatch
+from .native_engines import decoder_history
 from .provider_progress import PROVIDER_SCAN_REPORT_EVERY
 from .rules import RuleSet, _extract_pdf_literal_strings, annotate_docs_payload
 from .safe_xml import safe_xml_fromstring
@@ -304,16 +306,19 @@ def build_manifest(
         # Providers outside the run profile are not run outputs
         # (artifacts_<kind>); keep them apart from the per-kind outputs.
         output_path = records_dir / MANIFEST_ONLY_RECORDS_DIR / f"rapidtriage-artifacts-{progress_key}.json"
-        payload = run_artifact_collection(
-            input_root,
-            kind=progress_key,
-            collector_options={"media_hash_profile": media_hash_profile} if progress_key == "media-image" else None,
-            records_path=output_path.with_suffix(".jsonl"),
-            use_cache=False,
-            check_cancel=cancel_checker(progress_key) if callable(cancel_checker) else None,
-            on_rows=rows_reporter(progress_key) if callable(rows_reporter) else None,
-            on_message=message_reporter(progress_key) if callable(message_reporter) else None,
-        )
+        started_at = dt.datetime.now(dt.timezone.utc).isoformat()
+        with capture_provider_decoders() as counts:
+            payload = run_artifact_collection(
+                input_root,
+                kind=progress_key,
+                collector_options={"media_hash_profile": media_hash_profile} if progress_key == "media-image" else None,
+                records_path=output_path.with_suffix(".jsonl"),
+                use_cache=False,
+                check_cancel=cancel_checker(progress_key) if callable(cancel_checker) else None,
+                on_rows=rows_reporter(progress_key) if callable(rows_reporter) else None,
+                on_message=message_reporter(progress_key) if callable(message_reporter) else None,
+            )
+        payload["decoder_history"] = decoder_history(counts, started_at)
         write_result(payload, output_path)
         row = manifest_summary_row(provider, payload, output_path=output_path)
         summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
@@ -510,18 +515,16 @@ def run_docs_search(
             extraction_errors.append(
                 document_extraction_error(candidate, "input-too-large", exc, recoverable=True)
             )
-        except (
-            OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
-            # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
-            # compression and encrypted members raise RuntimeError or a subclass instead.
-            zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
-        ) as exc:
+        except Exception as exc:
+            # WHY: documents are evidence bytes in any state of damage, and the libraries that read them raise
+            # any type (email.headerregistry: AttributeError; ZIP codecs: LZMAError, RuntimeError). The document
+            # is listed with its error; the other documents are still read.
             result = DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}")
             extraction_error = f"{type(exc).__name__}: {exc}"
             reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
                       else "text-extraction-failed")
             extraction_errors.append(document_extraction_error(candidate, reason, exc, recoverable=True))
-        text = result.text
+        text = str(escape_lone_surrogates(result.text)[0])
         candidate.text_status = result.status
         candidate.extraction_method = result.method
         candidate.text_length = len(text)
@@ -859,7 +862,8 @@ def search_docs_index_payload(
             }
         )
 
-    found_terms = {match["term"] for result in results for match in result["matched_terms"]}
+    # WHY: a term matching only documents past the result limit is in the evidence; it is not a missing term.
+    found_terms = {term for counts in counts_by_doc.values() for term in counts}
     query_core = {
         "keywords": list(keywords),
         "terms": query_terms,
@@ -947,6 +951,15 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
 
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _write_result(payload, output, indent=indent)
+    except UnicodeEncodeError:
+        # WHY: evidence names and texts can hold a lone UTF-16 surrogate (NTFS names, JSON cut inside an emoji),
+        # which UTF-8 output cannot; it is written as its \udXXX text instead of losing the whole output.
+        _write_result(escape_lone_surrogates(payload)[0], output, indent=indent)
+
+
+def _write_result(payload: dict[str, object], output: Path, *, indent: int | None) -> None:
     with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
         if indent is None and payload.get("command") == "docs-index":
             _write_compact_docs_index(payload, handle)
@@ -1148,7 +1161,7 @@ OFFICE_UNMASKED_SECRET_NOTICE = (
 # the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
 # during collection.
 OFFICE_FLAT_TEXT_PARTS = {
-    "docx": ("word/document.xml",),
+    "docx": ("word/document",),
     "pptx": ("ppt/slides/slide",),
     "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
 }
@@ -1211,11 +1224,18 @@ def _reveals_secret(path: Path, text: str) -> bool:
 
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
     """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
-    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    names = [
+        name for name in archive.namelist()
+        if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind]) and (kind != "docx" or _DOCX_BODY_RE.fullmatch(name))
+    ]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
+
+
+# WHY: the OOXML format names the body part through a relationship; Word for the web writes word/document2.xml.
+_DOCX_BODY_RE = re.compile(r"word/document[0-9]*\.xml")
 
 
 def _office_layout(
@@ -1239,8 +1259,8 @@ def _office_layout(
             archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
     else:
-        part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
-        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+        part_pattern = _DOCX_BODY_RE if kind == "docx" else re.compile(r"ppt/slides/slide[^/]*\.xml")
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if part_pattern.fullmatch(name)]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
     names = [part for _, part in sheets]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
@@ -1573,7 +1593,29 @@ def _extract_open_document_text(
             max_member_count=max_member_count,
         )
         with archive.open("content.xml") as handle:
-            return " ".join(_extract_xml_text(handle.read()))
+            return _open_document_text(handle.read())
+
+
+def _open_document_text(xml_data: bytes) -> str:
+    """``content.xml`` with one line per paragraph; text an inline element is followed by belongs to its paragraph."""
+    blocks: list[list[str]] = [[]]
+    stack: list[tuple[ET.Element, list[str], bool]] = [(safe_xml_fromstring(xml_data), blocks[0], False)]
+    while stack:
+        node, block, is_tail = stack.pop()
+        if is_tail:
+            block.append(node.tail or "")
+            continue
+        namespace, _, name = node.tag.rpartition("}")
+        # WHY: the OpenDocument format marks inline text with elements of its text namespace; a paragraph, or
+        # an element of another namespace (frame, annotation, author), holds text of its own.
+        if name in {"p", "h"} or not namespace.endswith("text:1.0"):
+            block = []
+            blocks.append(block)
+        block.append({"tab": "\t", "s": " ", "line-break": "\n"}.get(name, "") + (node.text or ""))
+        for child in reversed(node):
+            stack.append((child, block, True))
+            stack.append((child, block, False))
+    return "\n".join(text for block in blocks if (text := "".join(block).strip()))
 
 
 def _extract_xml_text(xml_data: bytes) -> list[str]:
@@ -1641,28 +1683,24 @@ def _decompress_pdf_stream(stream: bytes, *, max_decompressed_bytes: int) -> byt
 
 
 def _extract_rtf_text(path: Path) -> str:
-    text = read_document_bytes(path).decode("utf-8", errors="ignore")
-    text = re.sub(r"\\'[0-9a-fA-F]{2}", " ", text)
-    text = re.sub(r"\\[a-zA-Z]+\d* ?", " ", text)
-    text = text.replace("{", " ").replace("}", " ")
-    return re.sub(r"\s+", " ", text).strip()
+    return rtf_text(read_document_bytes(path))
 
 
 def _extract_eml_text(path: Path) -> str:
-    message = email.message_from_bytes(read_document_bytes(path), policy=policy.default)
+    message = email.message_from_bytes(read_document_bytes(path), policy=MAIL_POLICY)
     return _email_message_to_text(message)
 
 
-def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
+def _extract_mbox_text(path: Path) -> str:
     data = read_document_bytes(path)
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     texts: list[str] = []
-    for chunk in chunks[:message_limit]:
+    for chunk in chunks:
         if chunk.startswith(b"From "):
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
+        message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         texts.append(_email_message_to_text(message))
     return "\n\n".join(text for text in texts if text)
 
@@ -1678,26 +1716,29 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
-def _email_message_to_text(message: EmailMessage) -> str:
-    header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
-    sections: list[str] = []
-    for name in header_names:
-        value = message.get(name)
+def _email_header_lines(message: EmailMessage) -> list[str]:
+    lines: list[str] = []
+    for name in ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To"):
+        try:
+            value = str(message.get(name) or "")
+        except Exception:
+            # WHY: email.headerregistry raises AttributeError or IndexError on some malformed address headers;
+            # the raw header is still evidence.
+            raw = next((str(item) for key, item in message.raw_items() if key.lower() == name.lower()), "")
+            value = repair_mail_header(name, raw)
         if value:
-            sections.append(f"{name}: {value}")
-    body_parts: list[str] = []
-    if message.is_multipart():
-        for part in message.walk():
-            if part.get_content_maintype() == "multipart":
-                continue
-            body = _email_part_to_text(part)
-            if body:
-                body_parts.append(body)
-    else:
-        body = _email_part_to_text(message)
-        if body:
-            body_parts.append(body)
-    sections.extend(body_parts)
+            lines.append(f"{name}: {value}")
+    return lines
+
+
+def _email_message_to_text(message: EmailMessage) -> str:
+    sections = _email_header_lines(message)
+    for part in message.walk():
+        if part is not message:
+            # WHY: a forwarded mail (message/rfc822 part) is a message of its own; its headers name its sender and subject in the evidence.
+            sections.extend(_email_header_lines(part))
+        if body := _email_part_to_text(part):
+            sections.append(body)
     return "\n".join(sections)
 
 
@@ -1705,16 +1746,8 @@ def _email_part_to_text(part: EmailMessage) -> str:
     content_type = part.get_content_type().lower()
     if content_type not in {"text/plain", "text/html"}:
         return ""
-    try:
-        content = part.get_content()
-    except (LookupError, UnicodeDecodeError):
-        # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
-        content = decode_text_bytes(part.get_payload(decode=True) or b"")
-    if not isinstance(content, str):
-        return ""
-    if content_type == "text/html":
-        return _strip_markup(content)
-    return content.strip()
+    content = mail_part_text(part)
+    return _strip_markup(content) if content_type == "text/html" else content.strip()
 
 
 def _extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
@@ -1764,9 +1797,13 @@ def _unique_strings(values: list[str]) -> list[str]:
 
 
 def _strip_markup(text: str) -> str:
-    text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<[^>]+>", " ", text)
+    for name in ("script", "style"):
+        # WHY: only bytes before the last closing tag can be such an element. Without this bound each unclosed
+        # opening tag of a damaged or hostile evidence file scans to the end of the file (quadratic time).
+        end = max((match.end() for match in re.finditer(rf"</{name}>", text, re.IGNORECASE)), default=0)
+        text = re.sub(rf"<{name}\b.*?</{name}>", " ", text[:end], flags=re.IGNORECASE | re.DOTALL) + text[end:]
+    end = text.rfind(">") + 1
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text[:end]) + text[end:])
     return re.sub(r"\s+", " ", text).strip()
 
 

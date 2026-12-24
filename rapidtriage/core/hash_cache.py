@@ -281,11 +281,16 @@ def invalidate_hash_cache_paths(paths: Iterable[Path]) -> int:
     return dropped
 
 
+def _path_hash(path: str) -> str:
+    # WHY: an NTFS name can hold a lone UTF-16 surrogate, which strict UTF-8 refuses; the file's digest must not fail on it.
+    return hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, int, int], *, cache_hit: bool) -> None:
     _HASH_CACHE_EVENTS.append(
         {
             "action": action,
-            "path_hash": hashlib.sha256(str(path).encode("utf-8")).hexdigest(),
+            "path_hash": _path_hash(str(path)),
             "name": path.name,
             "size": key[1],
             "mtime_ns": key[2],
@@ -305,7 +310,7 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         path = Path(path_text)
         entries.append(
             {
-                "path_hash": hashlib.sha256(path_text.encode("utf-8")).hexdigest(),
+                "path_hash": _path_hash(path_text),
                 "name": path.name,
                 "size": size,
                 "mtime_ns": mtime_ns,
@@ -371,7 +376,7 @@ def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str
         path_text, size, mtime_ns, inode, device = key
         row_core = {
             "content_address_key": hashes.get("sha256", ""),
-            "path_hash": hashlib.sha256(path_text.encode("utf-8")).hexdigest(),
+            "path_hash": _path_hash(path_text),
             "name": Path(path_text).name,
             "size": size,
             "mtime_ns": mtime_ns,

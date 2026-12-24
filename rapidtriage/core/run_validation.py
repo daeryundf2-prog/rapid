@@ -30,8 +30,8 @@ def attach_validation_diff_outputs(
     outputs = summary.get("outputs")
     if not isinstance(outputs, dict):
         raise RunValidationAttachmentError("run summary does not include outputs")
-    output_dir = Path(str(summary.get("output_dir") or summary_path.parent)).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    # WHY: A run folder copied to another place keeps the original's output_dir; its receipts belong beside its own summary.
+    output_dir = summary_path.parent
     attachment_dir = output_dir / "validation-diffs"
     attachment_dir.mkdir(parents=True, exist_ok=True)
 
@@ -72,7 +72,10 @@ def attach_validation_diff_outputs(
     prior = summary.get("validation_diff_attachments")
     previous_rows = []
     if isinstance(prior, Mapping) and isinstance(prior.get("items"), list):
-        previous_rows = [item for item in prior["items"] if isinstance(item, Mapping)]
+        replaced = {row["output_key"] for row in rows}
+        previous_rows = [
+            item for item in prior["items"] if isinstance(item, Mapping) and item.get("output_key") not in replaced
+        ]
     attachment_manifest = {
         "profile_version": "run-validation-diff-attachments-v1",
         "attached_at": attached_at,

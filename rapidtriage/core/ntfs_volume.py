@@ -59,18 +59,23 @@ def parse_ntfs_vbr(boot: bytes) -> dict[str, object]:
 
 
 def apply_fixups(record: bytes, sector_size: int = 512) -> bytes | None:
+    """``record`` with its sector tails restored, ``None`` when the update sequence array does not fit it.
+
+    NTFS protects every 512 bytes whatever the disk's sector size; an array with one entry per
+    ``sector_size`` is accepted too. The entry count says which of the two strides was written."""
     if len(record) < 48 or record[:4] != b"FILE":
         return None
     usa_offset = int.from_bytes(record[4:6], "little")
     usa_count = int.from_bytes(record[6:8], "little")
-    if usa_count < 1 or usa_offset + usa_count * 2 > len(record):
+    if usa_count < 2 or usa_offset + usa_count * 2 > len(record):
+        return None
+    stride = next((size for size in (512, sector_size) if (usa_count - 1) * size == len(record)), None)
+    if stride is None:
         return None
     data = bytearray(record)
     check = data[usa_offset : usa_offset + 2]
     for index in range(1, usa_count):
-        end = index * sector_size
-        if end > len(data):
-            break
+        end = index * stride
         if data[end - 2 : end] != check:
             return None
         data[end - 2 : end] = data[usa_offset + index * 2 : usa_offset + index * 2 + 2]
@@ -89,9 +94,8 @@ NTFS_VOLUME_FLAGS = {
 
 
 def parse_volume_record(record: bytes, sector_size: int = 512) -> dict[str, object]:
-    """``$VOLUME_NAME`` (0x60) and ``$VOLUME_INFORMATION`` (0x70) of MFT record 3.
-
-    The fixup stride is the volume's ``bytes_per_sector`` (4Kn disks: 4096), not a fixed 512."""
+    """``$VOLUME_NAME`` (0x60) and ``$VOLUME_INFORMATION`` (0x70) of MFT record 3
+    (``sector_size``: see :func:`apply_fixups`)."""
     data = apply_fixups(record, sector_size if sector_size in (512, 1024, 2048, 4096) else 512)
     if data is None:
         return {"volume_record_status": "invalid-file-record"}

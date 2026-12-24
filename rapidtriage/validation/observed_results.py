@@ -102,13 +102,14 @@ def _duplicate_path_errors(items: list[ObservedItem]) -> list[ManifestValidation
 
 
 def _item(raw_item: JsonObject) -> ObservedItem:
+    sha256 = _string_or_none(raw_item, "sha256")
     return ObservedItem(
         item_id=_string(raw_item, "item_id"),
         normalized_path=_string(raw_item, "normalized_path"),
         observed_status=_string(raw_item, "observed_status"),
         recovery_mode=_string(raw_item, "recovery_mode"),
         size_bytes=_int_or_none(raw_item, "size_bytes"),
-        sha256=_string_or_none(raw_item, "sha256"),
+        sha256=sha256.lower() if sha256 is not None else None,
     )
 
 

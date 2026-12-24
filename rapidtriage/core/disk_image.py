@@ -18,6 +18,7 @@ from .e01 import (
     collect_tool_preflight,
     command_record,
     describe_source_integrity,
+    extraction_coverage_warnings,
     image_commercial_uplift_evidence,
     image_core_accuracy_gates,
     image_report_grade_assessment,
@@ -30,9 +31,11 @@ from .e01 import (
     select_mmls_filesystem,
     sleuthkit_direct_fs_probe,
     stable_manifest_sha256,
+    tsk_recover_timeout_seconds,
     tsk_recover_tool_inputs_match,
 )
 from .e01_native import partition_gap_facts
+from .extraction_failures import set_aside_previous_extraction
 from .process_bounds import run_bounded_command
 from .vsc import build_vsc_image_workflow_handoff
 
@@ -813,7 +816,9 @@ def extract_raw_image_to_directory(
     runner: CommandRunner = default_runner,
     tool_resolver: ToolResolver = shutil.which,
     partition_start_sector: int | None = None,
+    origin_signature: Mapping[str, object] | None = None,
 ) -> DiskImageExtractionResult:
+    """Recover ``image_path``; ``origin_signature`` identifies the evidence a derived image was converted from."""
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
@@ -846,8 +851,10 @@ def extract_raw_image_to_directory(
         source_signature=source_signature,
         extract_dir=extract_dir,
     ) and (
-        partition_start_sector is None
-        or checkpoint.get("partition_start_sector") == partition_start_sector
+        # WHY: the older checkpoint schema has no requested_start_sector, only the sector it used.
+        checkpoint.get("requested_start_sector") == partition_start_sector
+        if "requested_start_sector" in checkpoint
+        else partition_start_sector is None or checkpoint.get("partition_start_sector") == partition_start_sector
     ):
         return DiskImageExtractionResult(
             source_path=source_path,
@@ -904,7 +911,49 @@ def extract_raw_image_to_directory(
         recovery_mode = "partition-offset"
     command.extend([*[str(path) for path in image_paths], str(extract_dir)])
 
-    recover_result = runner(command)
+    # WHY: files another image or partition left in this folder would be reported as this evidence.
+    origin = dict(origin_signature or source_signature)
+    if checkpoint.get("origin_signature", checkpoint.get("source_signature")) != origin or (
+        checkpoint.get("partition_start_sector") != start_sector
+    ):
+        try:
+            moved = set_aside_previous_extraction(stage, extract_dir, [checkpoint_path])
+        except OSError as exc:
+            raise DiskImageExtractionError(
+                f"the files of an earlier extraction in {extract_dir} could not be set aside: {exc}. Choose another output folder."
+            ) from exc
+        if moved is not None:
+            command_history.append({"stage": "previous-extraction-set-aside", "moved_to": str(moved)})
+    checkpoint_payload: dict[str, object] = {
+        "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
+        "source_signature": source_signature,
+        "origin_signature": origin,
+        "partition_start_sector": start_sector,
+        "requested_start_sector": partition_start_sector,
+        "recovery_mode": recovery_mode,
+        "recovery_scope": recovery_scope,
+        "tool_inputs": {
+            "partition_tool": "mmls",
+            "recovery_tool": "tsk_recover",
+            "recovery_scope": recovery_scope,
+            "mmls_argv": ["mmls", *[str(path) for path in image_paths]],
+            "tsk_recover_argv": command,
+        },
+        "partition_table": [dict(row) for row in mark_selected_partition(partition_table, start_sector)],
+        "completed": False,
+        "resume_ready": False,
+    }
+    write_raw_image_stage_checkpoint(checkpoint_path, checkpoint_payload)
+    if runner is default_runner:
+        selected_bytes = next(
+            (int(row.get("size_bytes") or 0) for row in partition_table if row.get("start_sector") == start_sector),
+            sum(path.stat().st_size for path in image_paths),
+        )
+        recover_result = run_bounded_command(
+            command, timeout_seconds=tsk_recover_timeout_seconds(selected_bytes), encoding="utf-8"
+        )
+    else:
+        recover_result = runner(command)
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
     if recover_result.returncode != 0:
         stderr_text = (recover_result.stderr or "").strip()
@@ -919,19 +968,7 @@ def extract_raw_image_to_directory(
     write_raw_image_stage_checkpoint(
         checkpoint_path,
         {
-            "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
-            "source_signature": source_signature,
-            "partition_start_sector": start_sector,
-            "recovery_mode": recovery_mode,
-            "recovery_scope": recovery_scope,
-            "tool_inputs": {
-                "partition_tool": "mmls",
-                "recovery_tool": "tsk_recover",
-                "recovery_scope": recovery_scope,
-                "mmls_argv": ["mmls", *[str(path) for path in image_paths]],
-                "tsk_recover_argv": command,
-            },
-            "partition_table": [dict(row) for row in mark_selected_partition(partition_table, start_sector)],
+            **checkpoint_payload,
             "recovered_root_manifest": recovered_manifest,
             "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
             "command_history": command_history,
@@ -965,6 +1002,7 @@ def extract_raw_image_to_directory(
             )
             else []
         )
+        + tuple(extraction_coverage_warnings(split_set_profile, partition_table, start_sector, command_history))
         + (
             "Raw/split direct extraction is an orchestrated Sleuth Kit workflow; validate recovered paths and timestamps before reporting.",
         ),
@@ -989,6 +1027,16 @@ def discover_split_image_parts(source_path: Path) -> list[Path]:
     if not candidates:
         return [source_path]
     return sorted(candidates, key=lambda path: int(path.suffix.lstrip(".")))
+
+
+def contiguous_split_parts(image_paths: Sequence[Path]) -> list[Path]:
+    """The parts up to the first missing number: bytes after a gap no longer sit at their media offset."""
+    parts = list(image_paths[:1])
+    for path in image_paths[1:]:
+        if int(path.suffix[1:]) != int(parts[-1].suffix[1:]) + 1:
+            break
+        parts.append(path)
+    return parts
 
 
 def validate_split_image_parts(image_paths: Sequence[Path]) -> list[str]:

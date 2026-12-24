@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from .artifact_profiles import iter_payload_records, resolve_records_path
 from .docs import write_result
 
 VOLATILE_KEYS = {
@@ -32,11 +34,10 @@ def build_confidence_dashboard(
     output: Path | None = None,
 ) -> dict[str, object]:
     summary_path, summary = load_run_summary(run_output)
-    records = list(iter_run_records(summary))
     counts: dict[str, int] = {"report-grade": 0, "needs-validation": 0, "triage": 0, "unsupported": 0}
     source_counts: dict[str, dict[str, int]] = {}
     samples: dict[str, list[dict[str, object]]] = {key: [] for key in counts}
-    for record in records:
+    for record in iter_run_records(summary):
         level = classify_record(record)
         counts[level] += 1
         source = str(record.get("source") or "unknown")
@@ -44,22 +45,25 @@ def build_confidence_dashboard(
         source_counts[source][level] += 1
         if len(samples[level]) < 10:
             samples[level].append(summarize_record(record, level=level))
-    total = max(len(records), 1)
+    record_count = sum(counts.values())
+    total = max(record_count, 1)
+    missing = unreadable_outputs(summary)
     payload = {
         "command": "confidence-dashboard",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "run_summary": str(summary_path),
-        "status": "validation-required" if counts["needs-validation"] or counts["unsupported"] else "review-ready",
+        "status": "validation-required" if counts["needs-validation"] or counts["unsupported"] or missing else "review-ready",
         "summary": {
-            "record_count": len(records),
+            "record_count": record_count,
             "confidence_counts": counts,
             "confidence_percentages": {
                 key: round((value / total) * 100, 2) for key, value in counts.items()
             },
             "source_counts": source_counts,
+            "unreadable_outputs": missing,
         },
         "samples": samples,
-        "operator_guidance": build_confidence_guidance(counts),
+        "operator_guidance": build_confidence_guidance(counts, missing),
     }
     if output is not None:
         write_result(payload, output.expanduser().resolve())
@@ -75,9 +79,7 @@ def build_parser_explainability(
     limit: int = 500,
 ) -> dict[str, object]:
     summary_path, summary = load_run_summary(run_output)
-    entries = [build_explainability_entry(record) for record in iter_run_records(summary)]
-    if limit:
-        entries = entries[:limit]
+    entries = [build_explainability_entry(record) for record in itertools.islice(iter_run_records(summary), limit or None)]
     status_counts: dict[str, int] = {}
     for entry in entries:
         status = str(entry["explanation_status"])
@@ -186,7 +188,7 @@ def iter_run_records(summary: Mapping[str, object]) -> Iterable[dict[str, object
         if not isinstance(payload, Mapping):
             continue
         source = source_for_output(str(output_name))
-        for pointer, row in rows_from_payload(payload):
+        for pointer, row in output_rows(payload, Path(str(raw_path))):
             yield {
                 "source": source,
                 "output_name": str(output_name),
@@ -321,13 +323,21 @@ def build_output_hashes(summary: Mapping[str, object]) -> dict[str, dict[str, ob
         payload = read_json_path(Path(str(raw_path)))
         if payload is None:
             continue
-        canonical = canonicalize(payload)
-        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        hashes[str(name)] = {
-            "sha256": hashlib.sha256(encoded).hexdigest(),
-            "record_count": count_records(payload),
-        }
+        # WHY: a run writes artifact rows to a JSONL file beside the JSON output, so the JSON alone never shows a changed row.
+        streamed = isinstance(payload, Mapping) and bool(payload.get("records_path") or payload.get("records_file"))
+        head = {key: value for key, value in payload.items() if key != "records_path"} if streamed else payload
+        hasher = hashlib.sha256(canonical_json(head))
+        count = 0
+        for _pointer, row in output_rows(payload, Path(str(raw_path))) if isinstance(payload, Mapping) else ():
+            count += 1
+            if streamed:
+                hasher.update(b"\n" + canonical_json(row))
+        hashes[str(name)] = {"sha256": hasher.hexdigest(), "record_count": count}
     return hashes
+
+
+def canonical_json(value: object) -> bytes:
+    return json.dumps(canonicalize(value), sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
 
 
 def canonicalize(value: object) -> object:
@@ -342,23 +352,44 @@ def canonicalize(value: object) -> object:
     return value
 
 
-def count_records(payload: object) -> int:
-    if not isinstance(payload, Mapping):
-        return 0
-    return sum(1 for _pointer, _row in rows_from_payload(payload))
+def output_rows(payload: Mapping[str, object], path: Path) -> Iterable[tuple[str, Mapping[str, object]]]:
+    """Every row of an output: the inline arrays, or the JSONL rows an artifact output only previews inline."""
+    if payload.get("records_path") or payload.get("records_file"):
+        for index, row in enumerate(iter_payload_records(payload, payload_path=path)):
+            yield f"/artifacts/{index}", row
+        return
+    yield from rows_from_payload(payload)
 
 
 def read_json_path(path: Path) -> object | None:
     try:
         if not path.is_file() or path.suffix.lower() not in {".json", ""}:
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
+    if isinstance(payload, Mapping):
+        records = resolve_records_path(payload, path)
+        if records is not None and not records.is_file():
+            # WHY: the inline preview alone would pass for every row of the artifact output.
+            return None
+    return payload
 
 
-def build_confidence_guidance(counts: Mapping[str, int]) -> list[str]:
+def unreadable_outputs(summary: Mapping[str, object]) -> list[str]:
+    """JSON outputs the run summary names that cannot be read now (their rows are in no count)."""
+    outputs = summary.get("outputs")
+    return [
+        str(name)
+        for name, raw_path in sorted(outputs.items() if isinstance(outputs, Mapping) else ())
+        if Path(str(raw_path)).suffix.lower() == ".json" and read_json_path(Path(str(raw_path))) is None
+    ]
+
+
+def build_confidence_guidance(counts: Mapping[str, int], missing: Sequence[str] = ()) -> list[str]:
     guidance = []
+    if missing:
+        guidance.append(f"Outputs that could not be read are not counted: {', '.join(missing)}. Re-run or restore them before relying on these totals.")
     if counts.get("needs-validation", 0):
         guidance.append("Rows marked needs-validation require cross-tool or known-answer validation before report testimony.")
     if counts.get("unsupported", 0):

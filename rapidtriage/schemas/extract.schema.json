@@ -75,7 +75,10 @@
         "required": ["original_path", "reason"],
         "properties": {
           "original_path": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sha256": { "type": "string", "description": "secret-redacted: hash of the file that was not copied" },
+          "size": { "type": "integer" },
+          "error": { "type": "string", "description": "read-failed / copy-failed: the operating system's message" }
         }
       }
     },

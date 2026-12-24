@@ -78,6 +78,69 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
 
 
+# WHY: these formats' end marker bytes also occur inside the file (the EXIF thumbnail's EOI, any 0x3B
+# of a colour table, the %%EOF before an incremental update), so the structure is walked first. Each
+# function returns the offset of the real footer, the offset where the structure stops making sense,
+# or the window length when the file continues past the window.
+
+_JPEG_SCAN_END = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_PDF_CONTINUES = re.compile(rb"\s{0,64}(?:\d{1,10}\s+\d{1,5}\s+obj\b|xref\b|%(?!PDF-))")
+
+
+def jpeg_footer_start(window: bytes) -> int:
+    position = 2
+    while position + 4 <= len(window) and window[position] == 0xFF:
+        marker = window[position + 1]
+        if marker == 0xFF:
+            position += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            position += 2
+            continue
+        length = int.from_bytes(window[position + 2 : position + 4], "big")
+        if marker in (0x00, 0xD8, 0xD9) or length < 2 or position + 2 + length > len(window):
+            break
+        position += 2 + length
+        if marker == 0xDA:
+            scan_end = _JPEG_SCAN_END.search(window, position)
+            if scan_end is None:
+                return len(window)
+            position = scan_end.start()
+    return position
+
+
+def _gif_color_table(flags: int) -> int:
+    return 3 << ((flags & 0x07) + 1) if flags & 0x80 else 0
+
+
+def gif_footer_start(window: bytes) -> int:
+    if len(window) < 13:
+        return 0
+    position = 13 + _gif_color_table(window[10])
+    while position < len(window) and window[position] in (0x21, 0x2C):
+        if window[position] == 0x21:
+            position += 2
+        elif position + 10 <= len(window):
+            position += 11 + _gif_color_table(window[position + 9])
+        else:
+            return len(window)
+        while position < len(window) and window[position]:
+            position += 1 + window[position]
+        position += 1
+    return position
+
+
+def pdf_footer_start(window: bytes) -> int:
+    end = window.find(b"%%EOF", 5)
+    while end >= 0 and _PDF_CONTINUES.match(window, end + 5):
+        following = window.find(b"%%EOF", end + 5)
+        other_file = window.find(b"%PDF-", end + 5, following if following >= 0 else len(window))
+        if other_file >= 0:
+            break
+        end = following
+    return end if end >= 0 else len(window)
+
+
 # --- wav ------------------------------------------------------------------------------
 
 WAV_FORMATS = frozenset({0x0001, 0x0002, 0x0003, 0x0006, 0x0007, 0x0011, 0x0031, 0x0050, 0x0055, 0x0092, 0x0161, 0xFFFE})
@@ -909,6 +972,12 @@ def _pe_layout(probe: bytes) -> dict[str, object] | str:
         if cert_offset and cert_size and cert_offset >= end and cert_offset + cert_size <= 2 * GIB:
             end = cert_offset + cert_size
     return {"end": end, "dll": bool(characteristics & 0x2000), "machine": machine}
+
+
+def pe_image_file_end(probe: bytes) -> int | None:
+    """End of the on-disk headers, sections and certificate table of a PE image."""
+    layout = _pe_layout(probe) if probe.startswith(b"MZ") else ""
+    return int(layout["end"]) if isinstance(layout, dict) else None  # type: ignore[call-overload]
 
 
 def validate_pe(probe: bytes) -> str | None:

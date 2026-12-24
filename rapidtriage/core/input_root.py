@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
@@ -73,6 +74,11 @@ def normalize_input_root_kind(kind: str) -> str:
     return normalized
 
 
+# WHY: "case01" and "brewfest" contain the letters e01 and ewf; only a separate path word names the EWF format.
+_EWF_MOUNT_TOKEN = re.compile(r"(?<![a-z0-9])(?:ewf(?:mount)?\d*|xmount)(?![a-z0-9])")
+_EWF_PATH_TOKEN = re.compile(r"(?<![a-z0-9])(?:ex?01|ewf(?:mount)?\d*)(?![a-z0-9])")
+
+
 def detect_input_root_kind(root_path: Path) -> str:
     path_text = str(root_path).replace("\\", "/").lower()
     name = root_path.name.lower()
@@ -82,10 +88,10 @@ def detect_input_root_kind(root_path: Path) -> str:
     ):
         return "live"
     if _looks_like_mounted_path(root_path, path_text):
-        if "e01" in path_text or "ewf" in path_text:
+        if _EWF_PATH_TOKEN.search(path_text):
             return "e01-derived"
         return "mounted-image"
-    if suffix in EWF_IMAGE_SUFFIXES or name.endswith(EWF_SEGMENT_SUFFIXES) or "ewf" in path_text:
+    if suffix in EWF_IMAGE_SUFFIXES or name.endswith(EWF_SEGMENT_SUFFIXES) or _EWF_MOUNT_TOKEN.search(path_text):
         return "e01-derived"
     if suffix in DISK_IMAGE_SUFFIXES:
         return "disk-image-derived"

@@ -451,40 +451,40 @@ def write_parquet_artifacts(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if row_group_size <= 0:
         raise ValueError("row_group_size must be greater than zero")
-    writer = None
+    schema = pa.schema([
+        (name, {"offset": pa.int64(), "length": pa.int64(), "confidence": pa.float64()}.get(name) or (
+            pa.bool_() if isinstance(value, bool) else pa.string()
+        ))
+        for name, value in empty_columnar_row().items()
+    ])
     rows: list[dict[str, object]] = []
     record_count = 0
     rejected_count = 0
     row_group_count = 0
-    for index, record in enumerate(records, start=1):
-        validation_errors = validate_artifact_record(record)
-        if validation_errors:
-            rejected_count += 1
-            if reject_invalid:
-                continue
-        rows.append(normalize_artifact_record_for_columnar(record, fallback_id=f"invalid-{index}"))
-        if len(rows) >= row_group_size:
-            table = pa.Table.from_pylist(rows)
-            if writer is None:
-                writer = pq.ParquetWriter(output_path, table.schema)
-            writer.write_table(table)
-            record_count += len(rows)
-            row_group_count += 1
-            rows.clear()
-    if rows:
-        table = pa.Table.from_pylist(rows)
-        if writer is None:
-            writer = pq.ParquetWriter(output_path, table.schema)
-        writer.write_table(table)
-        record_count += len(rows)
-        row_group_count += 1
-        rows.clear()
-    if writer is not None:
-        writer.close()
-    else:
-        table = pa.Table.from_pylist([empty_columnar_row()]).slice(0, 0)
-        pq.write_table(table, output_path)
-        row_group_count = 0
+    temporary = output_path.with_name(output_path.name + ".tmp")
+    try:
+        # WHY: the Parquet format fixes column types with the first row group; types inferred from its rows made an
+        # all-empty offset column refuse the first later record that has a byte offset.
+        with pq.ParquetWriter(temporary, schema) as writer:
+            for index, record in enumerate(records, start=1):
+                if validate_artifact_record(record):
+                    rejected_count += 1
+                    if reject_invalid:
+                        continue
+                rows.append(normalize_artifact_record_for_columnar(record, fallback_id=f"invalid-{index}"))
+                if len(rows) >= row_group_size:
+                    writer.write_table(pa.Table.from_pylist(rows, schema=schema))
+                    record_count += len(rows)
+                    row_group_count += 1
+                    rows.clear()
+            if rows:
+                writer.write_table(pa.Table.from_pylist(rows, schema=schema))
+                record_count += len(rows)
+                row_group_count += 1
+        temporary.replace(output_path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     manifest = {
         "command": "parquet-artifact-store",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -496,7 +496,7 @@ def write_parquet_artifacts(
         "row_group_size": row_group_size,
         "row_group_count": row_group_count,
         "streaming_safe": True,
-        "column_count": len(table.schema),
+        "column_count": len(schema),
         "storage_role": "high-volume-artifact-columnar-store",
     }
     return ColumnarWriteResult(
@@ -613,8 +613,10 @@ def query_columnar_artifact_records(
         conditions.append("artifact_type = ?")
         parameters.append(artifact_type)
     if keyword:
-        conditions.append("lower(fields_json) LIKE ?")
-        parameters.append(f"%{keyword.lower()}%")
+        # WHY: fields_json is JSON text, where a Windows path's backslash is stored escaped; LIKE would also read the
+        # "_" and "%" of file names as wildcards.
+        conditions.append("contains(lower(fields_json), ?)")
+        parameters.append(json.dumps(keyword, ensure_ascii=False)[1:-1].lower())
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     started = time.perf_counter()
     with duckdb.connect(database=":memory:") as connection:
@@ -632,7 +634,7 @@ def query_columnar_artifact_records(
                    fields_json, source_hashes_json
             FROM read_parquet(?)
             {where_clause}
-            ORDER BY artifact_id
+            ORDER BY artifact_id, artifact_family, source_path, "offset", fields_json
             LIMIT ? OFFSET ?
             """,
             [*parameters, bounded_limit, bounded_offset],

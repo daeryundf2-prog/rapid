@@ -30,7 +30,12 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
-from .collection_scope import current_scope, provider_decoders, record_decoder_execution
+from .collection_scope import (
+    CollectionScope,
+    current_scope,
+    provider_decoders,
+    record_decoder_execution,
+)
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -40,7 +45,7 @@ from .collector_errors import (
 )
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
-from .json_safe import json_default
+from .json_safe import escape_lone_surrogates, json_default
 from .mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from .models import ArtifactRecord
 from .provider_progress import ProviderMessageSink, provider_progress_sink
@@ -106,6 +111,23 @@ def resolve_collector_options(kind: str, collector_options: Mapping[str, object]
     return options
 
 
+@contextlib.contextmanager
+def _standalone_scope(evidence_root: Path, records_path: Path | None) -> Iterator[None]:
+    """Name the evidence root of a collection no run declared one for."""
+    # WHY: working copies of evidence databases go to TEMP; live triage of C:\Users finds TEMP inside the evidence root,
+    # and without a named root the copy was written into the evidence.
+    scope = CollectionScope(None, legacy=True)
+    scope.build_options = {
+        "scratch_root": evidence_root, "scratch_parent": records_path.expanduser().parent if records_path is not None else None,
+    }
+    token = collection_scopes.set((*collection_scopes.get(), scope))
+    try:
+        yield
+    finally:
+        collection_scopes.reset(token)
+        scope.active = False
+
+
 def run_artifact_collection(
     root: InputRoot | Path,
     *,
@@ -137,6 +159,15 @@ def run_artifact_collection(
     (``use_cache`` then shares the per-process collect memo).
     """
     input_root = resolve_input_root(root, kind=input_kind)
+    if current_scope() is None:
+        with _standalone_scope(input_root.root_path, records_path):
+            payload = run_artifact_collection(
+                input_root, kind=kind, rule_set=rule_set, collector_options=collector_options, records_path=records_path,
+                preview_limit=preview_limit, use_cache=use_cache, check_cancel=check_cancel, on_rows=on_rows, on_message=on_message,
+            )
+        # WHY: these are references into a run's audit receipt; a standalone collection writes none.
+        payload.pop("media_scan_builds", None)
+        return payload
     try:
         collector = get_artifact_collector(kind)
     except KeyError as exc:
@@ -733,13 +764,22 @@ def stream_artifact_collection(
                     invalid_count += 1
                     if len(contract_errors) < 100:
                         contract_errors.append(error)
+                if isinstance(adapted, dict) and annotator is not None:
+                    annotator.annotate(adapted)
+                line = dump_row(adapted)
+                try:
+                    # WHY: a lone UTF-16 surrogate in one evidence value (JSON cut inside an emoji, an NTFS name)
+                    # cannot be stored as UTF-8; it is written as its \udXXX text and the other rows are kept.
+                    if not line.isascii():
+                        line.encode("utf-8")
+                except UnicodeEncodeError:
+                    adapted = escape_lone_surrogates(adapted)[0]
+                    line = dump_row(adapted)
                 if isinstance(adapted, dict):
                     if isinstance(item, ScannedImageRecord) and (row_id := image_row_id(adapted)):
                         ref = register_build(item)
                         if ref is not None:
                             media_refs[row_id] = ref
-                    if annotator is not None:
-                        annotator.annotate(adapted)
                     artifact_type = adapted.get("artifact_type")
                     if artifact_type:
                         type_counts[str(artifact_type)] += 1
@@ -749,7 +789,7 @@ def stream_artifact_collection(
                     builder.observe(adapted)
                 if channels is not None:
                     channels.observe(adapted if isinstance(adapted, dict) else {})
-                raw.write(dump_row(adapted) + "\n")
+                raw.write(line + "\n")
                 record_count += 1
                 if (check_cancel is not None or on_rows is not None) and (
                     record_count % CANCEL_CHECK_ROWS == 0 or time.monotonic() >= next_check

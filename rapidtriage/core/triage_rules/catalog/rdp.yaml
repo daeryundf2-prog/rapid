@@ -321,7 +321,7 @@ rules:
   rationale_ko: '1149(네트워크 인증) 뒤 세션 로그온(21)이 없거나, 원격 21 앞에 1149가 없음: NLA 단계에서 멈춘 시도와 실제 세션 구분.'
   false_positive_ko: NLA 실패, 스캔, 로그 보존 기간 차이.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_seconds: 120
@@ -332,7 +332,7 @@ rules:
   rationale_ko: '4778/LSM 25 재연결 주소가 그 계정의 직전 RDP 로그온 주소와 다름: 세션 탈취 가능성.'
   false_positive_ko: 사용자가 다른 장소에서 재접속.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: rdp.outbound
@@ -353,7 +353,7 @@ rules:
   rationale_ko: 'fDenyTSConnections 값을 0으로 설정(Sysmon 13 또는 레지스트리 값): 공격자의 RDP 활성화.'
   false_positive_ko: 정상 원격 지원 구성.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: rdp.multi_host
@@ -363,7 +363,7 @@ rules:
   rationale_ko: '같은 계정이 짧은 시간 안에 여러 컴퓨터에 유형 10 로그온: 횡이동.'
   false_positive_ko: 점프 서버, 운영 관리자.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 60

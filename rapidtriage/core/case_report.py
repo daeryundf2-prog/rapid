@@ -6,17 +6,23 @@ import html
 import io
 import json
 import re
+import unicodedata
 import zipfile
 from collections.abc import Mapping
+from functools import cache
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
+from .json_safe import escape_lone_surrogates
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
+from .pdf_cid import collection_text
 from .report_markdown import (
     CONTROL_PICTURES,
     inline_segments,
     markdown_code,
+    markdown_line,
+    markdown_note,
     markdown_text,
 )
 
@@ -61,11 +67,11 @@ def build_case_report_markdown(
         "",
         "## 1. 사건 정보",
         "",
-        f"- 보고서 제목: {markdown_text(case_title)}",
-        f"- 사건 번호: {markdown_text(case_id or '미기재')}",
-        f"- 분석자: {markdown_text(investigator or '미기재')}",
-        f"- 소속/기관: {markdown_text(organization or '미기재')}",
-        f"- 의뢰자/의뢰기관: {markdown_text(requester or '미기재')}",
+        f"- 보고서 제목: {markdown_line(case_title)}",
+        f"- 사건 번호: {markdown_line(case_id or '미기재')}",
+        f"- 분석자: {markdown_line(investigator or '미기재')}",
+        f"- 소속/기관: {markdown_line(organization or '미기재')}",
+        f"- 의뢰자/의뢰기관: {markdown_line(requester or '미기재')}",
         f"- 생성 시각: {markdown_code(submission_manifest.get('generated_at', ''))}",
         "",
     ]
@@ -90,10 +96,10 @@ def build_case_report_markdown(
         [
             "## 2. 분석 대상 및 범위",
             "",
-            f"- 분석 모드: {markdown_code(run_summary.get('mode', ''))}",
-            f"- 원본/분석 루트: {markdown_code(run_summary.get('root', ''))}",
-            f"- 분석 범위 루트: {markdown_code(run_summary.get('scan_scope_root', ''))}",
-            f"- 산출물 디렉터리: {markdown_code(run_summary.get('output_dir', ''))}",
+            f"- 분석 모드: {markdown_code(run_summary.get('mode') or '미기재')}",
+            f"- 원본/분석 루트: {markdown_code(run_summary.get('root') or '미기재')}",
+            f"- 분석 범위 루트: {markdown_code(run_summary.get('scan_scope_root') or '미기재')}",
+            f"- 산출물 디렉터리: {markdown_code(run_summary.get('output_dir') or '미기재')}",
             "",
             markdown_text(scope),
             "",
@@ -114,7 +120,7 @@ def build_case_report_markdown(
                 f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
             )
             lines.append(
-                f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
+                f"- {markdown_code(step.get('name'))}: {markdown_line(step.get('status'))} "
                 f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
             )
         if not any(line.startswith("- `") for line in lines[-20:]):
@@ -137,30 +143,12 @@ def build_case_report_markdown(
             "",
         ]
     )
-    indicator_rows = build_case_indicator_rows(case_payload)
     lines.extend(["### IOC/Indicator review pivots", ""])
-    if indicator_rows:
-        for item in indicator_rows:
-            lines.append(
-                f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-                f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-                f" note={markdown_text(item.get('note') or '없음')}"
-            )
-    else:
-        lines.append("- 저장된 indicator 리뷰 항목 없음.")
+    lines.extend(review_pivot_lines(build_case_indicator_rows(case_payload, limit=None)))
     lines.append("")
 
-    compare_rows = build_case_compare_rows(case_payload)
     lines.extend(["### A/B compare review pivots", ""])
-    if compare_rows:
-        for item in compare_rows:
-            lines.append(
-                f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-                f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-                f" note={markdown_text(item.get('note') or '없음')}"
-            )
-    else:
-        lines.append("- 저장된 compare 리뷰 항목 없음.")
+    lines.extend(review_pivot_lines(build_case_compare_rows(case_payload, limit=None), kind="compare"))
     lines.append("")
 
     lines.extend(["## 5. 제출 증거 및 해시값", ""])
@@ -175,7 +163,7 @@ def build_case_report_markdown(
             source_hits = extract_source_hit_notes(str(item.get("note") or ""))
             lines.extend(
                 [
-                    f"### 5.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+                    f"### 5.{index}. {markdown_line(item.get('summary') or evidence.get('name') or 'Evidence')}",
                     "",
                     f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
                     f"- 파일명: {markdown_code(evidence.get('name', ''))}",
@@ -183,8 +171,8 @@ def build_case_report_markdown(
                     f"- 크기: {evidence.get('size', 0)} bytes",
                     *modified_time_lines(evidence),
                     f"- 검토 상태: {markdown_code(review.get('status', ''))}",
-                    f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
-                    f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
+                    f"- 태그: {markdown_line(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
+                    *markdown_note("분석자 메모", item.get("note") or "없음"),
                 ]
             )
             record_time_line = bookmark_record_time_line(item)
@@ -193,7 +181,7 @@ def build_case_report_markdown(
             if source_hits:
                 lines.append("- Source-search cited hits:")
                 for hit in source_hits:
-                    lines.append(f"  - Citation: {markdown_text(hit.get('citation', ''))}")
+                    lines.append(f"  - Citation: {markdown_line(hit.get('citation', ''))}")
                     if hit.get("source_type"):
                         lines.append(f"    - Source type: {markdown_code(hit.get('source_type'))}")
                     if hit.get("structured_citation"):
@@ -225,7 +213,7 @@ def build_case_report_markdown(
     if isinstance(skipped, list) and skipped:
         for item in skipped:
             if isinstance(item, Mapping):
-                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}")
+                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_line(item.get('reason', ''))}")
     else:
         lines.append("- 없음")
 
@@ -270,11 +258,31 @@ def build_case_report_markdown(
             for item in warnings[:20]:
                 if isinstance(item, Mapping):
                     lines.append(
-                        f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
-                        f"{markdown_text(item.get('message', ''))}"
+                        f"- {markdown_code(item.get('step', ''))} [{markdown_line(item.get('level', ''))}]: "
+                        f"{markdown_line(item.get('message', ''))}"
                     )
+            if len(warnings) > 20:
+                lines.append(f"- 전체 {len(warnings)}건 중 처음 20건만 표시함.")
             lines.append("")
     return "\n".join(lines)
+
+
+REPORT_PIVOT_ROWS = 20
+
+
+def review_pivot_lines(rows: list[dict[str, object]], *, kind: str = "indicator") -> list[str]:
+    """The first :data:`REPORT_PIVOT_ROWS` rows as list items, and how many more there are."""
+    if not rows:
+        return [f"- 저장된 {kind} 리뷰 항목 없음."]
+    lines = [
+        f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
+        f" report={item.get('include_in_report')} tags={markdown_line(item.get('tags') or '없음')}"
+        f" note={markdown_line(item.get('note') or '없음')}"
+        for item in rows[:REPORT_PIVOT_ROWS]
+    ]
+    if len(rows) > REPORT_PIVOT_ROWS:
+        lines.append(f"- 전체 {len(rows)}건 중 처음 {REPORT_PIVOT_ROWS}건만 표시함. 나머지는 검토 기록에 있음.")
+    return lines
 
 
 def bookmark_record_time_line(item: Mapping[str, object]) -> str:
@@ -289,8 +297,8 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
     elif state == "live":
         state_text = " (레코드 상태: 활성)"
     else:
-        state_text = f" (레코드 상태: 복원 후보 `{state}` — 활성 기록이 아니며 활성 합계에 넣지 않음)"
-    return f"- 기록 시각: `{timestamp or '미상'}`{state_text}"
+        state_text = f" (레코드 상태: 복원 후보 {markdown_code(state)} — 활성 기록이 아니며 활성 합계에 넣지 않음)"
+    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{state_text}"
 
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
@@ -381,11 +389,11 @@ def trim_report_inline_text(value: str, *, limit: int = 240) -> str:
     return f"{normalized[: limit - 3]}..."
 
 
-def build_case_indicator_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
+def build_case_indicator_rows(case_payload: Mapping[str, object], *, limit: int | None = 20) -> list[dict[str, object]]:
     return build_case_source_review_rows(case_payload, "indicators", limit=limit)
 
 
-def build_case_compare_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
+def build_case_compare_rows(case_payload: Mapping[str, object], *, limit: int | None = 20) -> list[dict[str, object]]:
     return build_case_source_review_rows(case_payload, "compare", limit=limit)
 
 
@@ -393,7 +401,7 @@ def build_case_source_review_rows(
     case_payload: Mapping[str, object],
     source_command: str,
     *,
-    limit: int = 20,
+    limit: int | None = 20,
 ) -> list[dict[str, object]]:
     bookmarks = case_payload.get("bookmarks")
     if not isinstance(bookmarks, list):
@@ -415,7 +423,7 @@ def build_case_source_review_rows(
                 "note": str(bookmark.get("note") or ""),
             }
         )
-        if len(rows) >= limit:
+        if limit is not None and len(rows) >= limit:
             break
     return rows
 
@@ -435,7 +443,7 @@ def build_hash_only_report(
             hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
             lines.extend(
                 [
-                    f"### 2.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+                    f"### 2.{index}. {markdown_line(item.get('summary') or evidence.get('name') or 'Evidence')}",
                     "",
                     f"- 경로: {markdown_code(evidence.get('path', ''))}",
                     f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -452,7 +460,7 @@ def build_hash_only_report(
     if isinstance(skipped, list) and skipped:
         for item in skipped:
             if isinstance(item, Mapping):
-                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}")
+                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_line(item.get('reason', ''))}")
     else:
         lines.append("- 없음")
     lines.append("")
@@ -463,6 +471,8 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants.
 
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
+    # WHY: UTF-8 cannot hold a lone surrogate of an evidence file name; the exports write its \udXXX text.
+    markdown = str(escape_lone_surrogates(markdown)[0])
     markdown_path.parent.mkdir(parents=True, exist_ok=True)
     paths = case_report_export_paths(markdown_path)
     for variant in ("md", "html", "docx", "pdf"):
@@ -680,10 +690,34 @@ def markdown_to_pdf_lines(markdown: str) -> list[tuple[str, int]]:
         elif line.startswith("> "):
             prefix = "> "
             line = line[2:].strip()
-        cleaned = prefix + strip_markdown_inline(line)
-        for wrapped in wrap_pdf_text(cleaned, max_chars=92 if size <= 10 else 72):
+        cleaned = pdf_visible_text(prefix + strip_markdown_inline(line))
+        # WHY: the font declares no glyph widths, so every character advances one em (PDF 32000-1 DW default 1000);
+        # a longer line runs off the page and cuts evidence paths and SHA-256 values.
+        for wrapped in wrap_pdf_text(cleaned, max_chars=PDF_TEXT_WIDTH // size):
             lines.append((wrapped, size))
     return lines
+
+
+# WHY: PDF points between the 72 pt left and right margins of the 612 pt wide page of the case report.
+PDF_TEXT_WIDTH = 468
+
+
+@cache
+def _pdf_font_characters() -> frozenset[str]:
+    return frozenset(collection_text("Korea1").values())
+
+
+def pdf_visible_text(text: str) -> str:
+    """``text`` with every character the PDF font cannot draw written as ``[U+XXXX]``.
+
+    WHY: the font covers Adobe-Korea1 only; any other character (emoji, decomposed Hangul of a macOS file name)
+    was left out or drawn as an unrelated glyph, so an evidence name read as a different name.
+    """
+    known = _pdf_font_characters()
+    return "".join(
+        character if character in known else " " if character in "\t\xa0" else f"[U+{ord(character):04X}]"
+        for character in unicodedata.normalize("NFC", text)
+    )
 
 
 def wrap_pdf_text(text: str, *, max_chars: int) -> list[str]:

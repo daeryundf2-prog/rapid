@@ -33,6 +33,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .case_db.helpers import TYPE_CONSTANTS_KEY, artifact_details
 from .case_db.run_attribution import attributed_evidence_source_id
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .docs import build_preview
@@ -45,6 +46,7 @@ from .search import (
     is_known_good_search_match,
     match_keywords,
     normalize_document_extraction_error,
+    row_haystack,
 )
 from .search_budget import SearchBudget, SourceScan
 from .textnorm import normalize_nfc, normalize_search_text
@@ -271,6 +273,30 @@ def _terms_containing(vocabulary: str, token: str) -> list[str] | None:
             return None
         start = vocabulary.find(token, right)
     return terms
+
+
+def keyword_match_query(connection: sqlite3.Connection, db_path: Path, fts_table: str, keyword: str) -> str:
+    """FTS5 query for the rows of ``fts_table`` that hold ``keyword``, also where it starts or ends inside a word.
+
+    Where a one- or two-character keyword sits inside more than ``MAX_EXPANDED_TERMS`` words, only words that begin with it match.
+    """
+    tokens = fts_tokenize(connection, [keyword])[keyword]
+    if not tokens:
+        return _fts_string(normalize_nfc(keyword))
+    phrase = '"' + " ".join(token.replace('"', '""') for token in tokens) + '"'
+    open_end = _starts_inside_token(keyword[-1:])
+    prefix_query = phrase + ("*" if open_end else "")
+    if not _starts_inside_token(keyword):
+        return prefix_query
+    vocabulary = table_vocabulary(connection, db_path, fts_table)
+    alone = len(tokens) == 1
+    terms = None if vocabulary is None else _terms_containing(vocabulary, tokens[0] if alone and open_end else tokens[0] + "\n")
+    if not terms:
+        return prefix_query
+    if alone:
+        return " OR ".join(_fts_string(term) for term in terms)
+    rest = " ".join(token.replace('"', '""') for token in tokens[1:])
+    return " OR ".join('"' + term.replace('"', '""') + f' {rest}"' + ("*" if open_end else "") for term in terms)
 
 
 def build_candidate_query(
@@ -672,7 +698,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         candidate = candidates.get(ordinal)
         if candidate is None:
             continue
-        haystack = json.dumps(candidate, ensure_ascii=False)
+        haystack = row_haystack(candidate)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -722,10 +748,13 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
         locator = stored.pop(ARTIFACT_SOURCE_LOCATOR_KEY, None)
         if not isinstance(locator, Mapping):
             continue
+        constants = stored.pop(TYPE_CONSTANTS_KEY, None)
+        if isinstance(constants, Mapping):
+            stored["details"] = {**constants, **artifact_details(stored)}
         path = str(stored.get("path", ""))
         if not collector.accepts_path(path):
             continue
-        haystack = json.dumps(stored, ensure_ascii=False)
+        haystack = row_haystack(stored)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -766,7 +795,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
         if not isinstance(details, Mapping) or not isinstance(details.get("raw"), Mapping):
             continue
         raw = dict(details["raw"])
-        haystack = json.dumps(raw, ensure_ascii=False)
+        haystack = row_haystack(raw)
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -822,7 +851,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
             "path": path,
             "summary": row["description"],
         }
-        haystack = json.dumps(event, ensure_ascii=False)
+        haystack = row_haystack(event)
         matched = context.matched(haystack)
         if not matched:
             continue

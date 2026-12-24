@@ -9,12 +9,14 @@ import glob
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import stat as stat_module
 import sys
 import threading
 import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import cache, lru_cache, partial
@@ -1753,6 +1755,7 @@ def load_known_good_hash_feeds(
     feed_summaries: list[dict[str, object]] = []
     duplicate_count = 0
     rejected_token_count = 0
+    malicious_tokens: set[str] = set()
 
     for feed_path, parsed_feed in _parsed_feeds(paths, archived):
         feed_paths.append(feed_path)
@@ -1803,7 +1806,15 @@ def load_known_good_hash_feeds(
         ):
             if extra_key in parsed_feed:
                 feed_summary[extra_key] = parsed_feed[extra_key]
+        if parsed_feed.get("malicious_tokens"):
+            malicious_tokens.update(str(token) for token in parsed_feed["malicious_tokens"])
+            feed_summary["malicious_hash_count"] = len(parsed_feed["malicious_tokens"])
         feed_summaries.append(feed_summary)
+    for token in malicious_tokens:
+        algorithm, value = normalize_known_good_hash(token) or ("", "")
+        if value in index.get(algorithm, ()):
+            index[algorithm].remove(value)
+            source_index[algorithm].pop(value, None)
 
     return {
         "hashes": index,
@@ -1909,13 +1920,18 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
         return _parse_known_good_stream(path, stream)
 
 
+def _feed_text(data: bytes) -> str:
+    # WHY: PowerShell's ">" and Export-Csv -Encoding Unicode write UTF-16 with a byte order mark; read as UTF-8 no hash in it is found.
+    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+
+
 def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
     """Parse the open feed while retaining its supplied name and source metadata."""
     suffix = path.suffix.lower()
     if suffix == ".zip":
         return parse_known_good_zip_feed(path, stream)
     if suffix == ".json":
-        data = json.loads(stream.read().decode("utf-8-sig"))
+        data = json.loads(_feed_text(stream.read()))
         records: list[dict[str, object]] = []
         if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" and isinstance(data.get("records"), list):
             for item in data.get("records", []):
@@ -1939,10 +1955,9 @@ def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
             "row_count": len(records) if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" else 0,
             "nsrl_rds_header_detected": False,
         }
+    text = _feed_text(stream.read())
     if suffix == ".csv":
-        text = stream.read().decode("utf-8-sig", errors="replace")
         return parse_known_good_csv_text(path, text)
-    text = stream.read().decode("utf-8", errors="replace")
     header = next(csv.reader(text.splitlines()), [])
     if is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text)
@@ -1970,6 +1985,7 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
     skipped_members: list[dict[str, object]] = []
     total_uncompressed = 0
     parsed_count = 0
+    malicious_tokens: list[str] = []
 
     try:
         with zipfile.ZipFile(stream if stream is not None else path) as archive:
@@ -2025,11 +2041,16 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
                         }
                     )
                     continue
-                raw = archive.read(info)
+                try:
+                    text = _feed_text(archive.read(info))
+                    parsed = parse_known_good_member_text(path, member_name, suffix, text)
+                except (OSError, ValueError, RuntimeError, EOFError, zlib.error, lzma.LZMAError, zipfile.BadZipFile) as exc:
+                    # WHY: an encrypted, damaged or non-JSON ZIP member has no hashes to compare; it is listed, not counted as read.
+                    skipped_members.append({"member": member_name, "reason": "unreadable-member", "error": type(exc).__name__})
+                    continue
                 total_uncompressed += info.file_size
-                text = raw.decode("utf-8-sig", errors="replace")
-                parsed = parse_known_good_member_text(path, member_name, suffix, text)
                 records.extend(parsed["records"])
+                malicious_tokens.extend(parsed.get("malicious_tokens", []))
                 row_count += int(parsed.get("row_count") or 0)
                 nsrl_detected = nsrl_detected or bool(parsed.get("nsrl_rds_header_detected"))
                 for field in parsed.get("header_fields", []):
@@ -2064,15 +2085,13 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
         "skipped_archive_member_count": len(skipped_members),
         "archive_members": archive_members[:20],
         "skipped_archive_members": skipped_members[:20],
+        "malicious_tokens": malicious_tokens,
     }
 
 
 def parse_known_good_member_text(path: Path, archive_member: str, suffix: str, text: str) -> dict[str, object]:
     if suffix == ".json":
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            data = {}
+        data = json.loads(text)
         records: list[dict[str, object]] = []
         collect_hash_records_from_json(
             data,
@@ -2111,6 +2130,8 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     hash_column_fields: list[str] = []
     row_count = 0
     feed_format = "nsrl-rds-csv" if is_nsrl_rds_csv_headers(header_fields) else "csv"
+    malicious: list[str] = []
+    special_field = next((field for field in reader.fieldnames or [] if normalize_known_good_csv_header(field) == "specialcode"), None)
     for row_number, row in enumerate(reader, start=2):
         row_count += 1
         for key, value in row.items():
@@ -2120,7 +2141,12 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
             field_name = str(key or "")
             if field_name and field_name not in hash_column_fields:
                 hash_column_fields.append(field_name)
-            for token in HASH_TOKEN_RE.findall(value or ""):
+            tokens = HASH_TOKEN_RE.findall(value or "")
+            if special_field and str(row.get(special_field) or "").strip().upper() == "M":
+                # WHY: the NSRL RDS format marks a known malicious file with SpecialCode "M"; its hash must never hide evidence.
+                malicious.extend(tokens)
+                continue
+            for token in tokens:
                 records.append(
                     {
                         "token": token,
@@ -2134,7 +2160,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
                         ),
                     }
                 )
-    if not records:
+    if not records and not malicious:
         for token in HASH_TOKEN_RE.findall(text):
             records.append(
                 {
@@ -2149,6 +2175,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
         "hash_column_fields": hash_column_fields,
         "row_count": row_count,
         "nsrl_rds_header_detected": feed_format == "nsrl-rds-csv",
+        "malicious_tokens": malicious,
     }
 
 

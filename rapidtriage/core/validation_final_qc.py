@@ -162,9 +162,8 @@ def _final_report_contract(*, evidence_inputs: Mapping[str, object]) -> dict[str
             "commercial-grade claim decision",
         ],
         "attached_evidence_counts": {
-            "performance_runs": len(evidence_inputs.get("performance_runs") or []),
-            "browser_traces": len(evidence_inputs.get("browser_traces") or []),
-            "reviewer_signoffs": len(evidence_inputs.get("reviewer_signoffs") or []),
+            name: sum(1 for item in evidence_inputs.get(name) or [] if item["exists"])
+            for name in ("performance_runs", "browser_traces", "reviewer_signoffs")
         },
         "commercial_claim_allowed": False,
         "operator_warning": "This report is a QC execution wrapper. It does not make commercial-grade claims unless all external evidence files pass review.",
@@ -247,6 +246,10 @@ def _legal_submission_contract(*, evidence_inputs: Mapping[str, object]) -> dict
     }
 
 
+def _all_attached(states: Sequence[Mapping[str, object]]) -> bool:
+    return bool(states) and all(state["exists"] for state in states)
+
+
 def _final_qc_checklist(
     *,
     evidence_inputs: Mapping[str, object],
@@ -259,9 +262,9 @@ def _final_qc_checklist(
         _check("chain-of-custody-attached", bool(evidence_inputs["chain_of_custody"]["exists"]), "chain-of-custody record path exists"),
         _check("audit-bundle-attached", bool(evidence_inputs["audit_bundle"]["exists"]), "audit hash chain or tamper bundle path exists"),
         _check("court-exhibit-bundle-attached", bool(evidence_inputs["exhibit_bundle"]["exists"]), "court exhibit bundle path exists"),
-        _check("performance-run-attached", bool(evidence_inputs.get("performance_runs")), "at least one performance run path provided"),
-        _check("browser-trace-attached", bool(evidence_inputs.get("browser_traces")), "at least one browser trace path provided"),
-        _check("reviewer-signoff-attached", bool(evidence_inputs.get("reviewer_signoffs")), "at least one reviewer signoff path provided"),
+        _check("performance-run-attached", _all_attached(evidence_inputs["performance_runs"]), "every performance run path exists"),
+        _check("browser-trace-attached", _all_attached(evidence_inputs["browser_traces"]), "every browser trace path exists"),
+        _check("reviewer-signoff-attached", _all_attached(evidence_inputs["reviewer_signoffs"]), "every reviewer signoff path exists"),
     ]
     failed = [str(item["check_id"]) for item in checks if not item["passed"]]
     return {

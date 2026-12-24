@@ -41,6 +41,7 @@ from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
+from .run_attribution import attributed_evidence_source_id
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -284,10 +285,17 @@ class RunLocatorIndex:
         self.case_id = case_id
         self.outputs = outputs
         self.output_dir = output_dir
-        row = connection.execute(
-            "SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC LIMIT 1", (case_id,)
-        ).fetchone()
-        self.evidence_source_id = int(row[0]) if row is not None else None
+        sources = [
+            int(row[0])
+            for row in connection.execute("SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC", (case_id,))
+        ]
+        self.evidence_source_id = sources[0] if sources else None
+        if len(sources) > 1:
+            # WHY: ordinals are per run; with a second run imported into this case DB the newest source is that run, and
+            # a mark on this run's row 0 landed on the other run's evidence file.
+            attributed = attributed_evidence_source_id(connection, {"outputs": outputs})
+            if attributed in sources:
+                self.evidence_source_id = attributed
         previous_db = outputs.get("previous_case_db")
         if previous_db and not outputs.get("case_db"):
             # WHY: A retained review DB describes the previous evidence rows. Its ordinals can now name different files.

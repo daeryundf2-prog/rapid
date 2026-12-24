@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from rapidtriage.validation.known_answer_result import utc_now
 from rapidtriage.validation.known_answer_schema import (
     load_json_document,
     validate_schema_document,
@@ -24,6 +25,7 @@ SUPPORTED_TOOLS: Final = frozenset(
         "tsk-recover-manifest-placeholder",
     },
 )
+REQUIRED_TSV_COLUMNS: Final = frozenset({"normalized_path", "observed_status", "recovery_mode", "size_bytes", "sha256"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +74,11 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
     error_count = 0
     inconclusive_count = 0
     try:
-        with input_path.open("r", encoding="utf-8", newline="") as file_obj:
+        with input_path.open("r", encoding="utf-8-sig", newline="") as file_obj:
             reader = csv.DictReader(file_obj, delimiter="\t")
+            missing_columns = REQUIRED_TSV_COLUMNS - set(reader.fieldnames or ())
+            if missing_columns:
+                return _error(f"input file has no column: {', '.join(sorted(missing_columns))}")
             for index, row in enumerate(reader, start=1):
                 size_bytes, row_error = _validated_size_bytes(index, row)
                 if row_error is not None:
@@ -90,8 +95,8 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
                     error_count += 1
                 if status == "inconclusive":
                     inconclusive_count += 1
-    except OSError as exc:
-        return _error(f"input file could not be read: {exc}")
+    except (OSError, UnicodeDecodeError) as exc:
+        return _error(f"input file could not be read as UTF-8: {exc}")
 
     document: JsonObject = {
         "schema_version": "rapidforensic-observed-results-v1",
@@ -99,7 +104,7 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
         "source_name": "synthetic-tsv normalizer",
         "source_run_id": "synthetic-tsv-normalized-001",
         "release_evidence_status": "engineering_check_only",
-        "generated_at_utc": "2026-06-17T00:00:00Z",
+        "generated_at_utc": utc_now(),
         "items": items,
         "summary": {
             "item_count": len(items),
@@ -136,7 +141,7 @@ def _error_summary(prefix: str, errors: list[ManifestValidationError]) -> str:
 def _row_to_item(index: int, row: dict[str, str | None], size_bytes: int | None) -> JsonObject:
     source_run_id = row.get("source_tool_run_id") or "synthetic-tsv-normalized-001"
     return {
-        "item_id": f"synthetic-tsv-{index:03d}",
+        "item_id": row.get("item_id") or f"synthetic-tsv-{index:03d}",
         "normalized_path": row.get("normalized_path") or "",
         "observed_status": row.get("observed_status") or "inconclusive",
         "recovery_mode": row.get("recovery_mode") or "none",

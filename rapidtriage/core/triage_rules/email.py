@@ -144,7 +144,7 @@ def header_date(row: RowView) -> dt.datetime | None:
         moment = parsedate_to_datetime(text)
     except (TypeError, ValueError, IndexError):
         return parse_time(text)  # ISO-8601 (normalised PST rows)
-    if moment is None:
+    if moment is None or moment.year >= 9999:  # WHY: a forged year 9999 Date timestamp overflows the rules' time windows
         return None
     return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 

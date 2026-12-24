@@ -85,7 +85,7 @@ def load_plugin_registry(paths: list[Path] | None = None) -> dict[str, object]:
 def read_plugin_manifest(path: Path) -> dict[str, object]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise PluginError(f"could not read plugin manifest: {path}") from exc
     if not isinstance(payload, dict):
         raise PluginError("plugin manifest must be a JSON object")

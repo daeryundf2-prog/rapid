@@ -313,7 +313,7 @@ rules:
   - https://www.manageengine.com/products/active-directory-audit/kb/windows-security-log-event-id-4698.html
   - https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/
   - https://www.sans.org/blog/digital-forensics-application-execution/
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: accounts.admin_added

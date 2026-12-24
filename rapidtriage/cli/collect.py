@@ -17,8 +17,16 @@ from ..core.vsc import (
         VscCompareError,
         compare_vsc_snapshots,
         discover_vsc_snapshot_roots,
+        evidence_root_holding,
         extract_vsc_changes,
 )
+
+
+def _reject_output_in_evidence(parser: argparse.ArgumentParser, outputs: list[Path], roots: list[Path]) -> None:
+        for output in outputs:
+            root = evidence_root_holding(output, roots)
+            if root is not None:
+                parser.error(f"output {output} is inside the evidence folder {root}; choose an output outside it")
 
 
 def handle_cloud_collect(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -113,6 +121,7 @@ def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentPar
             if args.manifest
             else output_dir / "rapidtriage-collect-export.json"
         )
+        _reject_output_in_evidence(parser, [output_dir, manifest_output], [root])
         try:
             payload = run_collect_export(
                 root,
@@ -168,7 +177,12 @@ def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentPar
                 f"Selected: {summary['selected_file_count']}  "
                 f"Copied: {summary['copied_file_count']}  Skipped: {summary['skipped_count']}"
             )
-        return 0
+            unread = sum(1 for row in payload["skipped"] if row["reason"] in ("read-failed", "stat-failed", "copy-failed", "unreadable-directory"))
+            if unread:
+                print(f"Warning: {unread} files or folders could not be read or copied (see skipped in the JSON)")
+            if summary["copy_mismatch_count"]:
+                print(f"Warning: {summary['copy_mismatch_count']} copies do not match the source SHA-256 (the source changed while it was copied)")
+        return 1 if payload["summary"]["copy_mismatch_count"] else 0
 
 
 
@@ -176,6 +190,7 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
         current_root = Path(args.current_root).expanduser().resolve()
         snapshot_roots = [Path(item).expanduser().resolve() for item in args.snapshot_roots]
         output = Path(args.output).expanduser().resolve()
+        _reject_output_in_evidence(parser, [output], [current_root, *snapshot_roots])
         try:
             payload = compare_vsc_snapshots(
                 current_root,
@@ -218,6 +233,13 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
             if any((item.get("summary") or {}).get("truncated") for item in payload["comparisons"]):
                 print("Warning: change records exceeded --max-records; counts are complete, the record listing is truncated")
+            if summary["unverified"]:
+                print(
+                    f"Warning: {summary['unverified']} files could not be compared because one side was unreadable "
+                    "(unverified in the JSON); they are not counted as deleted, added or modified"
+                )
+            if summary["link_skipped_count"]:
+                print(f"Warning: {summary['link_skipped_count']} links that leave their folder or loop back were not followed")
         return 0
 
 
@@ -225,6 +247,7 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
 def handle_vsc_discover(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         current_root = Path(args.current_root).expanduser().resolve()
         output = Path(args.output).expanduser().resolve()
+        _reject_output_in_evidence(parser, [output], [current_root])
         try:
             payload = discover_vsc_snapshot_roots(current_root, max_depth=args.max_depth)
         except VscCompareError as exc:
@@ -261,6 +284,7 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
         snapshot_roots = [Path(item).expanduser().resolve() for item in args.snapshot_roots]
         output_dir = Path(args.output_dir).expanduser().resolve()
         output = Path(args.manifest).expanduser().resolve() if args.manifest else output_dir / "rapidtriage-vsc-extract.json"
+        _reject_output_in_evidence(parser, [output_dir, output], [current_root, *snapshot_roots])
         try:
             payload = extract_vsc_changes(
                 current_root,
@@ -313,6 +337,13 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
             if summary.get("selection_truncated"):
                 print("Warning: selected changes exceeded --max-records; raise it (0 = unlimited) to extract all changes")
+            if summary["unverified_count"]:
+                print(
+                    f"Warning: {summary['unverified_count']} files were not extracted because one side was unreadable "
+                    "(unverified in the JSON)"
+                )
+            if summary["link_skipped_count"]:
+                print(f"Warning: {summary['link_skipped_count']} links that leave their folder or loop back were not followed")
         return 0
 
 
@@ -367,6 +398,13 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
                 print("Candidate cap prevents retry. Use a higher --max-candidates in a new output directory.")
             elif payload["status"] == "partial":
                 print("Carve incomplete. See skipped files and retry with --resume.")
+            if payload["summary"]["candidate_cap_reached"]:
+                print(f"Warning: the {args.max_candidates}-candidate cap was reached; data after the last candidate was not reported")
+            if payload["summary"]["byte_capped_source_count"]:
+                print(
+                    f"Warning: {payload['summary']['byte_capped_source_count']} files are larger than --max-scan-bytes; "
+                    "only their beginning was scanned (byte_capped_sources in the JSON)"
+                )
         return 1 if payload["status"] == "partial" else 0
 
 

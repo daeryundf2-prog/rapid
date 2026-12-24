@@ -6,11 +6,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .e01 import collect_tool_preflight, command_record, describe_source_integrity
+from .disk_image import (
+    load_raw_image_stage_checkpoint,
+    raw_image_source_signature,
+    write_raw_image_stage_checkpoint,
+)
+from .e01 import (
+    collect_tool_preflight,
+    command_record,
+    describe_source_integrity,
+    extraction_coverage_warnings,
+)
+from .extraction_failures import set_aside_previous_extraction
 from .process_bounds import run_bounded_command
 
 ARCHIVE_IMAGE_SUFFIXES = (".iso", ".dmg", ".wim", ".swm")
 ARCHIVE_IMAGE_TOOLS = ("7zz", "7z", "bsdtar")
+ARCHIVE_IMAGE_STAGE_CHECKPOINT_NAME = "rapidtriage-archive-image-stage-status.json"
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 ToolResolver = Callable[[str], str | None]
 
@@ -116,7 +128,20 @@ def extract_archive_image_to_directory(
 
     stage = stage_dir.expanduser().resolve()
     extract_dir = stage / "filesystem"
-    stage.mkdir(parents=True, exist_ok=True)
+    checkpoint_path = stage / ARCHIVE_IMAGE_STAGE_CHECKPOINT_NAME
+    signature = raw_image_source_signature((source_path,))
+    command_history: list[dict[str, object]] = []
+    if load_raw_image_stage_checkpoint(checkpoint_path).get("source_signature") != signature:
+        # WHY: files another image left in this folder would be reported as this evidence.
+        try:
+            moved = set_aside_previous_extraction(stage, extract_dir, [checkpoint_path])
+        except OSError as exc:
+            raise ArchiveImageExtractionError(
+                f"the files of an earlier extraction in {extract_dir} could not be set aside: {exc}. Choose another output folder."
+            ) from exc
+        if moved is not None:
+            command_history.append({"stage": "previous-extraction-set-aside", "moved_to": str(moved)})
+    write_raw_image_stage_checkpoint(checkpoint_path, {"source_signature": signature})
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     if tool == "bsdtar":
@@ -125,7 +150,7 @@ def extract_archive_image_to_directory(
         command = (tool, "x", "-y", f"-o{extract_dir}", str(source_path))
 
     result = runner(command)
-    command_history = [command_record("archive-image-extract", command, result)]
+    command_history.append(command_record("archive-image-extract", command, result))
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         raise ArchiveImageExtractionError(f"{tool} failed for archive image: {detail}")
@@ -141,5 +166,6 @@ def extract_archive_image_to_directory(
         command_history=tuple(command_history),
         warnings=(
             "Archive image extraction is tool-orchestrated; validate mounted/exported results before report conclusions.",
+            *extraction_coverage_warnings({}, (), None, command_history),
         ),
     )

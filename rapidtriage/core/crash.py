@@ -56,9 +56,10 @@ def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> di
             break
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            reports.append(summarize_crash_report(path, payload))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             continue
+        if isinstance(payload, dict):
+            reports.append(summarize_crash_report(path, payload))
     dashboard = build_crash_trend_dashboard(reports, directory=directory)
     return {
         "command": "crash-reports",
@@ -89,8 +90,10 @@ def read_crash_report(crash_id: str, *, output_dir: Path | None = None) -> dict[
     path = resolve_crash_report_path(crash_id, output_dir=output_dir)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise FileNotFoundError(f"failed to read crash report {crash_id}") from exc
+    if not isinstance(payload, dict):
+        raise FileNotFoundError(f"failed to read crash report {crash_id}")
     return {"path": str(path), "summary": summarize_crash_report(path, payload), "payload": payload}
 
 
@@ -315,7 +318,8 @@ def _ensure_private_crash_dir(directory: Path) -> None:
 
 def _write_private_text(path: Path, text: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+    # WHY: an evidence path in the message can hold a lone UTF-16 surrogate; it is written as its \udXXX escape (valid JSON).
+    with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as stream:
         stream.write(text)
 
 
@@ -543,7 +547,8 @@ def normalize_crash_report_value(value: object) -> object:
 
 
 def stable_crash_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_crash_export_evidence_manifest(

@@ -22,7 +22,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from ..wmi import WMI_COMMAND
+from ..wmi import wmi_command_candidates
 from .base import (
     PERSISTENCE_MARKERS,
     FlagContext,
@@ -559,7 +559,10 @@ class WmiPersistenceRunsACommand(Rule):
         commands = []
         scripts = []
         if marker == "commandlineeventconsumer":
-            commands = [value for value in wmi_executable_values(as_list(row.get("command_candidates"))) if WMI_COMMAND.match(value)]
+            commands = wmi_command_candidates(
+                wmi_executable_values(as_list(row.get("command_candidates"))),
+                as_list(row.get("property_marker_hits")),
+            )
         elif marker == "activescripteventconsumer":
             scripts = wmi_executable_values(as_list(row.get("script_candidates")))
         if not commands and not scripts:
@@ -761,7 +764,7 @@ class SavedPasswordForAnOutsideHost(Rule):
 
 
 #: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
-LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-unit"})
+LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service"})
 
 
 @register("antiforensics.linux_autorun_runs_something_changeable")
@@ -790,17 +793,21 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
         reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
         if not reasons:
             return None
+        # WHY: a systemd unit may hold several ExecStart/ExecStartPre lines, so its artifact row holds lists.
+        command = row.text("command") or "; ".join(
+            str(item) for item in [*as_list(row.get("exec_start_pre")), *as_list(row.get("exec_start"))]
+        )
         return RuleResult(
             evidence(
-                command=row.text("command", "exec_start"),
+                command=command,
                 reasons=sorted(reasons),
                 also=sorted(flags - reasons),
-                schedule=row.text("schedule", "wanted_by"),
+                schedule=row.text("schedule") or ", ".join(str(item) for item in as_list(row.get("wanted_by"))),
                 runs_as=row.text("user", "run_as"),
                 unit=row.text("unit_name", "source_path", "path"),
                 risk_score=row.text("risk_score"),
             ),
-            note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
+            note=f"{'/'.join(sorted(reasons))}: {command[:60]}",
         )
 
 

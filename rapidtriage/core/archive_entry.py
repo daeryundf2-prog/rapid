@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import lzma
+import unicodedata
 import zipfile
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -23,6 +26,7 @@ from .source_reader import (
     SourceReadError,
     find_zip_entry,
     zip_info_modified_at,
+    zip_member_name,
 )
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
@@ -63,6 +67,11 @@ ENCRYPTED_ENTRY_MESSAGE = "암호화된 ZIP 항목은 열 수 없습니다(암�
 NESTED_ENTRY_MESSAGE = "압축 파일 안의 압축 파일은 한 단계까지만 엽니다. 안쪽 압축 파일의 항목은 열 수 없습니다"
 UNSAFE_NAME_MESSAGE = "상위 경로(..)나 절대 경로가 들어 있는 항목 이름이라 열지 않습니다"
 INVALID_ARCHIVE_MESSAGE = "ZIP 형식으로 읽을 수 없는 파일입니다"
+DAMAGED_ENTRY_MESSAGE = "압축 항목의 데이터가 손상되어 읽을 수 없습니다"
+# WHY: the methods zipfile can decompress; Windows Explorer writes Deflate64 (method 9) for members over 2 GB.
+READABLE_ZIP_METHODS = frozenset(
+    {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, getattr(zipfile, "ZIP_ZSTANDARD", 8)}
+)
 
 
 class ArchiveEntryError(ValueError):
@@ -82,6 +91,8 @@ class ArchiveEntry:
     size: int
     compressed_size: int
     modified_at: str
+    #: The name :mod:`zipfile` reads (cp437 text of a CP949 name); empty when it is ``entry_name``.
+    zip_name: str = ""
 
     @property
     def entry_path(self) -> Path:
@@ -119,6 +130,8 @@ def refusal_reason(info: zipfile.ZipInfo) -> str | None:
         return ENCRYPTED_ENTRY_MESSAGE
     if is_unsafe_entry_name(info.filename):
         return UNSAFE_NAME_MESSAGE
+    if info.compress_type not in READABLE_ZIP_METHODS:
+        return f"지원하지 않는 압축 방식(method {info.compress_type})이라 내용을 열 수 없습니다"
     if info.file_size > ARCHIVE_ENTRY_MAX_BYTES:
         return f"항목 크기({info.file_size:,}바이트)가 미리보기 한도({ARCHIVE_ENTRY_MAX_BYTES // (1024 * 1024)} MB)를 넘습니다"
     if info.file_size > ARCHIVE_ENTRY_RATIO_FLOOR_BYTES and compression_ratio(info) > ARCHIVE_ENTRY_MAX_RATIO:
@@ -193,10 +206,11 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         raise ArchiveEntryError(reason, status=422)
     return ArchiveEntry(
         archive_path=archive_path,
-        entry_name=info.filename,
+        entry_name=zip_member_name(info),
         size=info.file_size,
         compressed_size=info.compress_size,
         modified_at=zip_info_modified_at(info),
+        zip_name=info.filename,
     )
 
 
@@ -212,8 +226,12 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
     than the size the guards approved.
     """
     if isinstance(source, ArchiveEntry):
-        with _open_zip(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
-            yield handle
+        with _open_zip(source.archive_path) as archive:
+            try:
+                with archive.open(source.zip_name or source.entry_name, "r") as handle:
+                    yield handle
+            except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError) as exc:
+                raise ArchiveEntryError(DAMAGED_ENTRY_MESSAGE, status=422) from exc
     else:
         with source.open("rb") as handle:
             yield handle
@@ -264,6 +282,10 @@ def entry_kind(name: str, *, is_directory: bool) -> str:
     return _ENTRY_KIND_BY_SUFFIX.get(suffix, "other")
 
 
+def _folded(name: str) -> str:
+    return (name if name.isascii() else unicodedata.normalize("NFC", name)).lower()
+
+
 def list_archive_entries(
     archive_path: Path,
     *,
@@ -282,7 +304,8 @@ def list_archive_entries(
     with _open_zip(archive_path) as archive:
         infos = archive.infolist()
     kind_counts: dict[str, int] = {}
-    needle = name_contains.strip().lower()
+    # WHY: a ZIP made on macOS stores decomposed (NFD) Hangul names; the console sends composed text.
+    needle = _folded(name_contains.strip())
     wanted = kind.strip().lower()
     matched = 0
     encrypted_count = 0
@@ -290,10 +313,11 @@ def list_archive_entries(
     # WHY: zipfile owns the ZIP directory list. Keep only the requested page and counters here,
     # not a second collection proportional to the number of archive members.
     for info in infos:
-        own = entry_kind(info.filename, is_directory=info.is_dir())
+        name = zip_member_name(info)
+        own = entry_kind(name, is_directory=info.is_dir())
         kind_counts[own] = kind_counts.get(own, 0) + 1
         encrypted_count += bool(info.flag_bits & 0x1)
-        if (wanted and own != wanted) or (needle and needle not in info.filename.lower()):
+        if (wanted and own != wanted) or (needle and needle not in _folded(name)):
             continue
         index = matched
         matched += 1
@@ -302,8 +326,8 @@ def list_archive_entries(
         reason = refusal_reason(info)
         entries.append(
             {
-                "name": info.filename,
-                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+                "name": name,
+                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 "is_directory": info.is_dir(),
                 "kind": own,
                 "size": info.file_size,
@@ -319,8 +343,9 @@ def list_archive_entries(
     counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
-            if info.filename in counts:
-                counts[info.filename] += 1
+            name = zip_member_name(info)
+            if name in counts:
+                counts[name] += 1
         for entry in entries:
             if counts.get(entry["name"], 0) > 1:
                 entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)

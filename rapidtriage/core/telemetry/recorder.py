@@ -70,7 +70,7 @@ def read_settings(directory: Path | None = None) -> dict[str, object]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         LOGGER.warning("telemetry settings unreadable (%s); recording stays off", type(exc).__name__)
         return {"enabled": False}
     return payload if isinstance(payload, dict) else {}

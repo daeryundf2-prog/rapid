@@ -108,8 +108,8 @@ TAIL_COPY_PAGES = 34
 
 # Window a carved $FILE_NAME FILETIME must fall in to be a name record rather than
 # uninitialised bytes; shared with the $I30 slack carver (core.ntfs_indx).
-FILETIME_MIN_PLAUSIBLE = 119_600_064_000_000_000  # 1980-01-01
-FILETIME_MAX_PLAUSIBLE = 159_017_436_000_000_000  # 2104-12-31
+FILETIME_MIN_PLAUSIBLE = 116_443_872_000_000_000  # WHY: timestamp 1969-12-31 UTC, a day before the Unix epoch some tools set
+FILETIME_MAX_PLAUSIBLE = 159_046_847_990_000_000  # WHY: timestamp 2104-12-31T23:59:59 UTC
 
 
 def operation_label(code: int) -> str:
@@ -158,8 +158,8 @@ def file_name_candidates(data: bytes, *, limit: int = MAX_NAME_CANDIDATES) -> li
     """``$FILE_NAME`` structures in ``data``: ``[{name, parent_entry, created_at}]`` (bounded, deduplicated).
 
     A candidate at ``p`` needs four plausible FILETIMEs at ``p+8..p+40``, a
-    namespace 0-3 at ``p+65`` and a 1-255 character UTF-16 name without
-    control characters at ``p+66``.
+    namespace 0-3 at ``p+65`` and a 1-255 character UTF-16 name NTFS can store
+    at ``p+66`` (no control character, no path or wildcard character).
     """
     found: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -176,7 +176,7 @@ def file_name_candidates(data: bytes, *, limit: int = MAX_NAME_CANDIDATES) -> li
                     name = raw.decode("utf-16le")
                 except UnicodeDecodeError:
                     name = ""
-                if name and all(ch.isprintable() and ch not in "\\/:*?\"<>|" for ch in name) and name not in seen:
+                if name and all(ch >= " " and ch not in "\\/:*?\"<>|" for ch in name) and name not in seen:
                     seen.add(name)
                     parent = int.from_bytes(data[position : position + 8], "little") & 0x0000FFFFFFFFFFFF
                     found.append({"name": name, "parent_entry": parent, "created_at": _filetime_iso(times[0])})
@@ -479,9 +479,11 @@ def iter_logfile_rows(
     A record whose client data continues on the next page(s) is reassembled from the following
     pages' data areas (the continuation is skipped there, 8-byte aligned, before that page's own
     records); when a following page is corrupt, empty or missing the record is emitted with the
-    part read so far (``spanning_reassembled = false``) and counted as unresolved. Records of the
-    first :data:`TAIL_COPY_PAGES` record pages (LFS 1.1 tail copies / 2.0 buffer pages) are
-    remembered by LSN, and a later copy of the same LSN is not emitted again.
+    part read so far (``spanning_reassembled = false``) and counted as unresolved, and so is a
+    record followed by a page of an older pass over the circular log. Each LSN of the first
+    :data:`TAIL_COPY_PAGES` record pages (LFS 1.1 tail copies / 2.0 buffer pages) is emitted
+    once: a record whose LSN names another page is a copy, held back until the end and emitted
+    only when its home page did not carry it.
 
     ``cluster_size`` (for ``target_mft_entry``) comes from the caller (boot sector); without it
     the default 4096 is assumed and the rows say so (``cluster_size_basis``).
@@ -494,7 +496,8 @@ def iter_logfile_rows(
     size = path.stat().st_size
     scan.file_size = size
     rows = 0
-    tail_lsns: set[int] = set()
+    front_lsns: set[int] = set()
+    held: dict[int, dict[str, object]] = {}
     with path.open("rb") as handle:
         head = handle.read(min(size, 2 * 65536 + 65536))
         system_page_size = _read_restart_pages(head, scan)
@@ -516,14 +519,20 @@ def iter_logfile_rows(
             )
 
         def accept(row: dict[str, object], page_index: int) -> bool | None:
-            """``True`` = yield, ``False`` = a tail-copy duplicate (dropped), ``None`` = row cap reached."""
+            """``True`` = yield, ``False`` = a repeated LSN or a held-back copy, ``None`` = row cap reached."""
             nonlocal rows
             lsn = int(row["lsn"])  # type: ignore[arg-type]
-            if page_index < TAIL_COPY_PAGES:
-                tail_lsns.add(lsn)
-            elif lsn in tail_lsns:
+            if lsn in front_lsns:
                 scan.duplicate_lsn_records += 1
                 return False
+            if page_index < TAIL_COPY_PAGES and row.get("lsn_page_match") is False:
+                if held.setdefault(lsn, row) is not row:
+                    scan.duplicate_lsn_records += 1
+                return False
+            if held.pop(lsn, None) is not None:
+                scan.duplicate_lsn_records += 1
+            if page_index < TAIL_COPY_PAGES:
+                front_lsns.add(lsn)
             if rows >= max_rows:
                 scan.row_cap_reached = True
                 return None
@@ -577,6 +586,16 @@ def iter_logfile_rows(
             page_end = next_record if data_offset < next_record <= page_size else page_size
             position = data_offset
             if pending is not None:
+                page_lsn = max(struct.unpack_from("<Q", fixed, at)[0] for at in (0x08, 0x20))
+                if 0 < page_lsn < pending.this_lsn:
+                    row = finish(pending, complete=False)
+                    pending = None
+                    verdict = accept(row, pending_page)
+                    if verdict is None:
+                        return
+                    if verdict:
+                        yield row
+            if pending is not None:
                 take = min(pending.missing, page_size - data_offset)
                 pending.client += fixed[data_offset : data_offset + take]
                 if pending.missing > 0:
@@ -598,7 +617,10 @@ def iter_logfile_rows(
                     # the next page: accept it when its LSN belongs to this page.
                     header = _read_header(fixed, position, page_size, scan)
                     expected = _lsn_offset(header.this_lsn, scan.seq_number_bits) if header is not None else None
-                    if header is None or expected is None or not page_offset <= expected < page_offset + page_size:
+                    if header is None or expected is None:
+                        break
+                    copied = page_index < TAIL_COPY_PAGES and expected % page_size == position
+                    if not copied and not page_offset <= expected < page_offset + page_size:
                         break
                     limit = page_size
                 if header is None:
@@ -613,6 +635,19 @@ def iter_logfile_rows(
                         # Fits in the page but runs past next_record_offset: read it whole.
                         header.client += fixed[data_start + available : data_start + header.data_length]
                     else:
+                        expected = _lsn_offset(header.this_lsn, scan.seq_number_bits)
+                        if (
+                            page_index < TAIL_COPY_PAGES
+                            and expected is not None
+                            and not page_offset <= expected < page_offset + page_size
+                        ):
+                            row = _record_row(
+                                header, spans=True, complete=False, scan=scan, cluster_size=cluster,
+                                cluster_size_basis=cluster_basis, mft_record_size=mft_record_size,
+                            )
+                            if accept(row, page_index) is None:
+                                return
+                            break
                         pending = header  # continues on the next page
                         pending_page = page_index
                         break
@@ -632,3 +667,13 @@ def iter_logfile_rows(
             row = finish(pending, complete=False)
             if accept(row, pending_page):
                 yield row
+        for row in held.values():
+            if rows >= max_rows:
+                scan.row_cap_reached = True
+                break
+            if row.get("spanning_reassembled") is False:
+                scan.truncated_records += 1
+                scan.unresolved_spanning_records += 1
+            rows += 1
+            scan.record_count += 1
+            yield row

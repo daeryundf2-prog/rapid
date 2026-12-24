@@ -226,6 +226,26 @@ def _literal_regex(term: str) -> re.Pattern[str]:
     return re.compile(re.escape(term), re.IGNORECASE)
 
 
+def needs_unicode_fold(text: str) -> bool:
+    """``text`` holds a letter with case outside ASCII (``É``, ``Ж``), which SQLite's ``LIKE``/``lower()`` never fold."""
+    return any(not char.isascii() and (char.casefold() != char or char.upper() != char) for char in text)
+
+
+def caseless_part(text: str) -> str:
+    """The longest run of ``text`` that ``LIKE`` compares like :func:`fold` (ASCII and letters without case)."""
+    runs = [""]
+    for char in text:
+        if char.isascii() or not needs_unicode_fold(char):
+            runs[-1] += char
+        else:
+            runs.append("")
+    return max(runs, key=len)
+
+
+def sx_contains(text: object, term: object) -> int:
+    return 1 if isinstance(text, str) and isinstance(term, str) and fold(term) in fold(text) else 0
+
+
 def sx_word(text: object, term: object) -> int:
     if not isinstance(text, str) or not isinstance(term, str):
         return 0
@@ -305,6 +325,8 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
 
 
 def register_functions(connection: sqlite3.Connection) -> None:
+    connection.create_function("sx_contains", 2, sx_contains, deterministic=True)
+    connection.create_function("sx_fold", 1, fold, deterministic=True)
     connection.create_function("sx_word", 2, sx_word, deterministic=True)
     connection.create_function("sx_near", 4, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
@@ -509,13 +531,17 @@ class Compiler:
         return f"d.group_id IN (SELECT {column} FROM {source} WHERE {where})"
 
     def _fts_ok(self, literal: str) -> bool:
-        return self.ctx.tokenizer == TOKENIZER_TRIGRAM and len(literal) >= 3 and "%" not in literal and "_" not in literal
+        return (
+            self.ctx.tokenizer == TOKENIZER_TRIGRAM and len(literal) >= 3 and "%" not in literal and "_" not in literal
+            and not needs_unicode_fold(literal)
+        )
 
     def text_check(self, literal: str, extra: str = "", extra_params: Sequence[object] = ()) -> tuple[str, list[object]]:
         """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}``)."""
+        unicode_fold = needs_unicode_fold(literal)
         if self.mode == "row":
-            sql = "p.text IS NOT NULL AND instr(lower(p.text), ?) > 0"
-            params: list[object] = [ascii_lower(literal)]
+            sql = "p.text IS NOT NULL AND " + ("sx_contains(p.text, ?)" if unicode_fold else "instr(lower(p.text), ?) > 0")
+            params: list[object] = [literal if unicode_fold else ascii_lower(literal)]
             if extra:
                 sql += " AND " + extra.format(text="p.text")
                 params.extend(extra_params)
@@ -523,6 +549,15 @@ class Compiler:
         if self._fts_ok(literal):
             sql = "SELECT rowid FROM search_text WHERE text LIKE ?"
             params = [f"%{literal}%"]
+        elif unicode_fold:
+            # WHY: the trigram index folds these letters, but SQLite re-checks LIKE with ASCII folding only, so "привет" missed "ПРИВЕТ".
+            anchor = caseless_part(literal)
+            narrow = self._fts_ok(anchor)
+            sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND "
+            sql += "doc_id IN (SELECT rowid FROM search_text WHERE text LIKE ?) AND sx_contains(text, ?)" if narrow else "sx_contains(text, ?)"
+            params = [f"%{anchor}%", literal] if narrow else [literal]
+            if not narrow:
+                self.ctx.warn("키릴·라틴 확장처럼 대소문자가 있는 비ASCII 글자는 전체 본문을 훑어 찾습니다(느릴 수 있음)")
         else:
             sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0"
             params = [ascii_lower(literal)]
@@ -763,8 +798,9 @@ class Compiler:
         params: list[object] = []
         for item in _items(value):
             text = nfc(_scalar(item, term.field))
-            clauses.append(f"{column} LIKE ? ESCAPE '\\'")
-            params.append(glob_to_like(text))
+            unicode_fold = needs_unicode_fold(text)
+            clauses.append(f"{f'sx_fold({column})' if unicode_fold else column} LIKE ? ESCAPE '\\'")
+            params.append(glob_to_like(fold(text) if unicode_fold else text))
         return " OR ".join(clauses), params
 
     def field_actor(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:

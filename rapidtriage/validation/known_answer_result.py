@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 from uuid import uuid4
@@ -32,7 +32,7 @@ def new_run_id() -> str:
 
 
 def utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def build_result(
@@ -50,7 +50,8 @@ def build_result(
     file_checks = file_check_summary.checks if file_check_summary is not None else []
     skipped_count = file_check_summary.skipped_count if file_check_summary is not None else 0
     failed_count = sum(1 for check in file_checks if not check.ok)
-    ok = not errors and failed_count == 0
+    file_checks_valid = not check_files or (bool(file_checks) and failed_count == 0)
+    ok = not errors and file_checks_valid
     status = _status(ok, errors)
     return ManifestValidationResult(
         schema_version=RESULT_SCHEMA_VERSION,
@@ -77,7 +78,7 @@ def build_result(
         file_skipped_count=skipped_count,
         file_error_count=failed_count,
         file_checks=file_checks,
-        summary=_summary(status, errors, failed_count, check_files, RELEASE_EVIDENCE_STATUS),
+        summary=_summary(status, errors, file_checks_valid, RELEASE_EVIDENCE_STATUS),
     )
 
 
@@ -184,13 +185,12 @@ def _status(ok: bool, errors: list[ManifestValidationError]) -> str:
 def _summary(
     status: str,
     errors: list[ManifestValidationError],
-    failed_count: int,
-    check_files: bool,
+    file_checks_valid: bool,
     release_evidence_status: str,
 ) -> JsonObject:
     return {
         "schema_valid": not errors,
-        "file_checks_valid": not check_files or failed_count == 0,
+        "file_checks_valid": file_checks_valid,
         "release_evidence_status": release_evidence_status,
         "message": _summary_message(status),
     }

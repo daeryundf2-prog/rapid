@@ -691,7 +691,7 @@ rules:
   sources:
   - https://attack.mitre.org/techniques/T1053/003/
   - https://attack.mitre.org/techniques/T1543/002/
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: antiforensics.launch_agent_runs_something_changeable

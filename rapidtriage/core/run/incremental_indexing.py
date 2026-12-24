@@ -8,6 +8,7 @@ import json
 import os
 import re
 from collections.abc import (
+    Callable,
     Mapping,
     Sequence,
 )
@@ -58,7 +59,8 @@ __all__ = [
 ]
 
 RUN_EVIDENCE_IDENTITY_PROFILE_VERSION = "run-evidence-identity-v1"
-STAGE_REUSE_PROFILE_VERSION = "stage-reuse-binding-v1"
+# WHY: raise this when collectors change what they emit; a resumed run otherwise keeps evidence rows of the older parsers.
+STAGE_REUSE_PROFILE_VERSION = "stage-reuse-binding-v2"
 
 
 def reusable_json_max_bytes() -> int:
@@ -88,13 +90,15 @@ def load_or_build_json(
     required_keys: Sequence[str] = (),
     max_load_bytes: int | None = None,
     reuse_binding: Mapping[str, str] | None = None,
+    still_valid: Callable[[dict[str, object]], bool] | None = None,
 ) -> tuple[dict[str, object], bool]:
     """Reuse ``path`` on ``resume`` when it is valid, else build it with ``producer``.
 
     With ``reuse_binding`` (``build_stage_reuse_binding``) a stored payload is
     reused only when it carries the same binding (same evidence, same
     content-hashed input fingerprint, same output-affecting options), and a
-    freshly built payload is stamped with it (``stage_reuse``).
+    freshly built payload is stamped with it (``stage_reuse``). ``still_valid`` checks what the
+    payload describes on disk (extracted files); a failed check rebuilds the stage.
     """
     if resume:
         payload = load_reusable_json(
@@ -104,7 +108,7 @@ def load_or_build_json(
             max_load_bytes=max_load_bytes,
             reuse_binding=reuse_binding,
         )
-        if payload is not None:
+        if payload is not None and (still_valid is None or still_valid(payload)):
             return payload, True
     payload = producer()
     if reuse_binding is not None:

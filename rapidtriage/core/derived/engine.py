@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -84,7 +85,7 @@ from ..triage_rules.engine import (
     coverage_block,
 )
 from .map_urls import maybe_map_url, parse_map_url
-from .normalize import clean, credential_record, normalize
+from .normalize import clean, credential_record, normalize, person_key
 from .url_classes import UrlClasses, load_url_classes
 
 SUMMARY_FILE_NAME = "summary.json"
@@ -127,7 +128,7 @@ CANCEL_CHECK_EVERY = 2_000
 ITEM_KEYS = ("filename", "file_name", "name", "value", "address", "email", "path", "url")
 # Kinds whose rows the pass never reads (their own outputs, or copies of other rows).
 SKIPPED_ANALYSIS_KINDS = frozenset({"triage-flags", "derived", "search-index"})
-RECIPIENT_SPLIT = (",", ";")
+QUOTED_NAME = re.compile(r'"[^"]*"')
 
 
 @dataclass(frozen=True)
@@ -217,11 +218,22 @@ def iter_items(value: object, semantic: str) -> Iterable[object]:
         if isinstance(item, (list, tuple, Mapping)):
             continue
         if semantic in ("person_sender", "person_recipient") and isinstance(item, str):
-            parts = [part.strip() for part in item.replace(";", ",").split(",")]
-            if len(parts) > 1 and all("@" in part for part in parts if part):
-                yield from (part for part in parts if part)
-                continue
+            yield from address_items(item)
+            continue
         yield item
+
+
+def address_items(text: str) -> list[str]:
+    """The single addresses of a sender / recipient text; the text itself when it holds at most one."""
+    # WHY: in the RFC 5322 format a quoted display name can hold a comma or another address ("Kim, Minsu" <a@x>; b@y).
+    unquoted = QUOTED_NAME.sub(" ", text)
+    parts = [part.strip() for part in re.split(r"[,;]", unquoted) if part.strip()]
+    addressed = [part for part in parts if "@" in part]
+    if len(addressed) <= 1:
+        return [text]
+    if unquoted == text and len(addressed) == len(parts):
+        return parts
+    return [person_key(part) for part in addressed]
 
 
 class _Entry:

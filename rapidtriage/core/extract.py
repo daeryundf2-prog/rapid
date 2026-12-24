@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import shutil
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -101,7 +102,12 @@ def run_extract(
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
     for item, source_path in selected_items:
-        if not source_path.exists() or not source_path.is_file():
+        try:
+            source_present = source_path.is_file()
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "read-failed", "error": str(exc)})
+            continue
+        if not source_present:
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
@@ -120,8 +126,11 @@ def run_extract(
                 }
             )
             continue
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
-        source_stat = source_path.stat()
+        try:
+            source_stat = source_path.stat()
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "read-failed", "error": str(exc)})
+            continue
 
         if dry_run:
             skipped_entries.append({"original_path": str(source_path), "reason": "dry-run"})
@@ -135,10 +144,19 @@ def run_extract(
         if max_extract_size_bytes and copied_bytes + source_stat.st_size > max_extract_size_bytes:
             skipped_entries.append({"original_path": str(source_path), "reason": "max-extract-size"})
             continue
-        if destination_path.exists() and not overwrite:
-            skipped_entries.append({"original_path": str(source_path), "reason": "destination-exists"})
+        try:
+            # WHY: an extraction that was interrupted, or is resumed, finds its own copies; listing them only as
+            # skipped would leave exported evidence without a hash in the manifest.
+            already_extracted = destination_path.exists() and not overwrite and same_bytes(source_path, destination_path)
+            if destination_path.exists() and not overwrite and not already_extracted:
+                skipped_entries.append({"original_path": str(source_path), "reason": "destination-exists"})
+                continue
+            holds_secret = file_holds_recovery_secret(source_path) or file_holds_store_secret(source_path)
+            source_sha256 = compute_sha256(source_path) if holds_secret else ""
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "read-failed", "error": str(exc)})
             continue
-        if file_holds_recovery_secret(source_path) or file_holds_store_secret(source_path):
+        if holds_secret:
             # BitLocker key files (and small texts holding a checksum-valid recovery password),
             # wallet/credential/browser-login stores, private keys and texts holding saved passwords
             # (WinSCP INI/.reg, FileZilla <Pass>; R5 L2 + review) are never copied verbatim:
@@ -147,21 +165,27 @@ def run_extract(
                 {
                     "original_path": str(source_path),
                     "reason": "secret-redacted",
-                    "sha256": compute_sha256(source_path),
+                    "sha256": source_sha256,
                     "size": source_stat.st_size,
                 }
             )
             continue
 
-        shutil.copy2(source_path, destination_path)
-        copied_size = destination_path.stat().st_size
+        try:
+            if not already_extracted:
+                copy_file_whole(source_path, destination_path)
+            copied_size = destination_path.stat().st_size
+            copied_sha256 = compute_sha256(destination_path)
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "copy-failed", "error": str(exc)})
+            continue
 
         entry: dict[str, object] = {
             "original_path": str(source_path),
             "extracted_path": str(destination_path),
             "relative_path": destination_relative.as_posix(),
             # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
-            "sha256": compute_sha256(destination_path),
+            "sha256": copied_sha256,
             "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
             "size": copied_size,
         }
@@ -208,6 +232,32 @@ def run_extract(
         "entries": extracted_entries,
         "skipped": skipped_entries,
     }
+
+
+def same_bytes(left: Path, right: Path) -> bool:
+    return left.stat().st_size == right.stat().st_size and compute_sha256(left) == compute_sha256(right)
+
+
+def copy_file_whole(source: Path, destination: Path) -> None:
+    """Copy through a temporary name: an interrupted copy leaves no cut evidence file under the real one."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        shutil.copy2(source, temporary)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def extracted_files_present(payload: Mapping[str, object]) -> bool:
+    """Every file an extract manifest lists is still there with its recorded size."""
+    entries = payload.get("entries")
+    try:
+        return isinstance(entries, list) and all(
+            Path(str(entry["extracted_path"])).stat().st_size == entry["size"] for entry in entries
+        )
+    except (OSError, KeyError, TypeError):
+        return False
 
 
 def extract_manifest_disabled(payload: Mapping[str, object]) -> bool:

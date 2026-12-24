@@ -18,7 +18,7 @@ from .image_io import imread_unicode_safe
 from .json_stream import JsonStreamError, iter_array_items
 from .search_backend import build_search_backend_contract
 from .search_budget import SearchBudget, SourceScan, resolve_scan_budget_seconds
-from .search_index.regex_guard import RegexRejected, analyze_regex
+from .search_index.regex_guard import RegexRejected, analyze_regex, required_literal
 from .textnorm import normalize_nfc, normalize_search_text
 
 IMAGE_EXTS = set(CATEGORY_RULES["images"]["extensions"])
@@ -1183,7 +1183,7 @@ def search_files(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(candidate, ensure_ascii=False)
+        haystack = row_haystack(candidate)
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -1231,7 +1231,7 @@ def search_artifacts(
                 continue
             if scan is not None and not scan.tick():
                 return matches
-            haystack = json.dumps(artifact, ensure_ascii=False)
+            haystack = row_haystack(artifact)
             matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
             if not matched:
                 continue
@@ -1270,7 +1270,7 @@ def search_timeline(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(event, ensure_ascii=False)
+        haystack = row_haystack(event)
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -1311,7 +1311,7 @@ def search_indicators(
             continue
         if scan is not None and not scan.tick():
             return matches
-        haystack = json.dumps(indicator, ensure_ascii=False)
+        haystack = row_haystack(indicator)
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -1370,7 +1370,7 @@ def search_ioc_scanner_hits(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(hit, ensure_ascii=False)
+        haystack = row_haystack(hit)
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -1598,6 +1598,7 @@ def build_keyword_match_plan(
         if mode == "regex":
             try:
                 entry["regex"] = re.compile(normalize_nfc(keyword), flags=re.IGNORECASE | re.MULTILINE)
+                entry["literal"] = required_literal(normalize_nfc(keyword), "i").lower()
             except re.error:
                 entry["regex"] = None
         elif mode == "fuzzy":
@@ -1619,6 +1620,7 @@ def match_keywords(
     entries = list(plan) if plan is not None else build_keyword_match_plan(keywords, search_options=search_options)
     lower: str | None = None
     nfc_text: str | None = None
+    nfc_lower: str | None = None
     tokens: set[str] | None = None
     matched: list[str] = []
     for entry in entries:
@@ -1630,6 +1632,12 @@ def match_keywords(
                 continue
             if nfc_text is None:
                 nfc_text = normalize_nfc(text)
+            literal = str(entry.get("literal") or "")
+            if literal:
+                if nfc_lower is None:
+                    nfc_lower = nfc_text.lower()
+                if literal not in nfc_lower:
+                    continue
             if pattern.search(nfc_text):
                 matched.append(keyword)
             continue
@@ -2084,6 +2092,17 @@ def read_json_path(path: Path) -> Mapping[str, object] | None:
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         return None
     return payload if isinstance(payload, Mapping) else None
+
+
+def row_haystack(row: Mapping[str, object]) -> str:
+    """Search text of an output row: its JSON with string escapes undone, so a value matches as the evidence spells it."""
+    text = json.dumps(row, ensure_ascii=False)
+    if "\\" not in text:
+        return text
+    # WHY: JSON writes C:\Users as C:\\Users and a quote as \", so a Windows path, DOMAIN\user or registry key pasted from the evidence never matched.
+    return "\\".join(
+        part.replace('\\"', '"').replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t") for part in text.split("\\\\")
+    )
 
 
 def compact_json_preview(value: Any, *, limit: int = 240) -> str:

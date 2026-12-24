@@ -377,8 +377,8 @@ def build_known_answer_validation(
         resolved = manifest_path.expanduser().resolve()
         manifest_status = "loaded"
         try:
-            raw = json.loads(resolved.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            raw = json.loads(resolved.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
             raise ValidationError(f"failed to read known-answer manifest: {exc}") from exc
         raw_datasets = raw.get("datasets") if isinstance(raw, Mapping) else None
         if not isinstance(raw_datasets, list):
@@ -386,6 +386,7 @@ def build_known_answer_validation(
             raw_datasets = []
         for index, item in enumerate(raw_datasets):
             if not isinstance(item, Mapping):
+                manifest_error = f"datasets[{index}] is not an object; its result is not counted"
                 continue
             expected = item.get("expected")
             if not isinstance(expected, Mapping):
@@ -670,7 +671,7 @@ def build_known_answer_report_grade_validation_plan(
                     "path": str(evidence_file.get("path") or ""),
                     "exists": bool(evidence_file.get("exists")),
                     "sha256": str(evidence_file.get("sha256") or ""),
-                    "size": int(evidence_file.get("size") or 0),
+                    "size": int(evidence_file.get("size_bytes") or 0),
                 }
             )
     ready_slots: list[dict[str, object]] = [
@@ -3168,6 +3169,8 @@ def compare_indexed_manifests(
             trusted_value = normalize_manifest_value(trusted_row.get(field))
             if rapid_value != trusted_value:
                 mismatches.append({"id": key, "field": field, "rapid": rapid_value, "trusted": trusted_value})
+    if not trusted_index:
+        mismatches.append({"id": "trusted-manifest", "field": "row", "rapid": len(rapid_index), "trusted": None})
     for key in sorted(set(rapid_index) - set(trusted_index)):
         mismatches.append({"id": key, "field": "row", "rapid": "present", "trusted": None})
     return mismatches
@@ -3191,7 +3194,13 @@ def index_known_answer_datasets(rows: object) -> dict[str, Mapping[str, object]]
         dataset_id = str(row.get("id") or "")
         if not dataset_id:
             continue
-        indexed[dataset_id] = {
+        # WHY: a repeated dataset id is a second result; the later row must not hide the earlier one's outcome.
+        repeat = 2
+        key = dataset_id
+        while key in indexed:
+            key = f"{dataset_id}#{repeat}"
+            repeat += 1
+        indexed[key] = {
             "status": row.get("status"),
             "backlog_items": [str(value).lstrip("#") for value in row.get("backlog_items") or []],
             "evidence_paths_present": bool(row.get("evidence_paths_present")),
@@ -3308,6 +3317,7 @@ def build_external_tool_versions() -> list[dict[str, object]]:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             version_output = (completed.stdout or "").strip().splitlines()[:3]

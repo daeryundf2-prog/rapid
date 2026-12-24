@@ -55,6 +55,7 @@ __all__ = [
     "build_case_search_result_window_manifest",
     "build_review_priority",
     "build_source_reference",
+    "case_document_extraction_error_count",
     "case_document_extraction_errors",
     "case_search_cursor_scope",
     "case_search_hit_type",
@@ -94,20 +95,28 @@ def search_indexed_documents(
         results: list[dict[str, object]] = []
         seen: set[str] = set()
         if long_terms:
-            for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit):
+            for row in _document_rows(
+                connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), keywords, limit
+            ):
                 if row["target_id"] not in seen:
                     seen.add(str(row["target_id"]))
-                    results.append(_document_match(row, keywords))
+                    results.append(_document_match(row))
         if short_terms:
             # Parser-quality r2: trigram cannot match 1-2 character terms and
             # unicode61 prefix terms miss them inside words ("근로계약서" for
             # "계약"): scan the document bodies for the substring (bounded).
+            by_id = {str(match["target_id"]): match for match in results}
             for match in _document_substring_matches(connection, case_id, short_terms, keywords, limit):
-                if match["target_id"] not in seen:
-                    seen.add(str(match["target_id"]))
+                known = by_id.get(str(match["target_id"]))
+                if known is None:
                     results.append(match)
+                else:
+                    known["matched_keywords"] = _union_keywords(
+                        keywords, known["matched_keywords"], match["matched_keywords"]
+                    )
         return results[:limit] if limit else results
-    query = build_fts_query(keywords)
+    queries = _word_queries(connection, "indexed_document_fts", keywords)
+    query = " OR ".join(queries.values())
     rows = connection.execute(
         """
         SELECT
@@ -126,6 +135,7 @@ def search_indexed_documents(
         """,
         (case_id, query, limit or -1),
     ).fetchall()
+    hits = _fts_keyword_hits(connection, "indexed_document_fts", [int(row["id"]) for row in rows], keywords, queries)
     return [
         {
             "source": "documents",
@@ -134,11 +144,51 @@ def search_indexed_documents(
             "target_id": str(row["id"]),
             "title": str(row["title"]),
             "kind": str(row["field_name"]),
-            "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+            "matched_keywords": _union_keywords(
+                keywords, hits[int(row["id"])], matched_keywords(str(row["snippet"]), keywords)
+            ),
             "preview": str(row["snippet"]),
         }
         for row in rows
     ]
+
+
+def _word_queries(connection: sqlite3.Connection, fts_table: str, keywords: Sequence[str]) -> dict[str, str]:
+    """``keyword`` -> FTS5 query that also finds it inside a word."""
+    from ..search_fts import keyword_match_query
+
+    # WHY: unicode61 indexes a run of Hangul as one word, so the plain term "송금" never matched "홍길동송금확인.pdf",
+    # and one exact hit elsewhere kept the substring scan from running.
+    path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2] or ""))
+    return {keyword: keyword_match_query(connection, path, fts_table, keyword) for keyword in dict.fromkeys(keywords)}
+
+
+def _fts_keyword_hits(
+    connection: sqlite3.Connection,
+    fts_table: str,
+    row_ids: Sequence[int],
+    keywords: Sequence[str],
+    queries: Mapping[str, str] | None = None,
+) -> dict[int, list[str]]:
+    """Which of ``keywords`` each matched row of ``fts_table`` contains, asked of the index itself.
+
+    WHY: the snippet shows one passage of one column, so a keyword found elsewhere in the evidence row (its title, a
+    later page) was counted as not found.
+    """
+    hits: dict[int, list[str]] = {row_id: [] for row_id in row_ids}
+    wanted = json.dumps(list(hits))
+    for keyword in dict.fromkeys(keywords):
+        for (row_id,) in connection.execute(
+            f"SELECT rowid FROM {fts_table} WHERE {fts_table} MATCH ? AND rowid IN (SELECT value FROM json_each(?))",
+            (queries[keyword] if queries else build_fts_query([keyword]), wanted),
+        ):
+            hits[int(row_id)].append(keyword)
+    return hits
+
+
+def _union_keywords(keywords: Sequence[str], *hits: Sequence[str]) -> list[str]:
+    found = {keyword for group in hits for keyword in group}
+    return [keyword for keyword in keywords if keyword in found]
 
 
 # Documents scanned by the short-term substring fallback (newest rows past
@@ -162,7 +212,7 @@ def _document_substring_matches(
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
-    seen: set[str] = set()
+    seen: dict[str, dict[str, object]] = {}
     for term in terms:
         needle = normalize_nfc(term.strip())
         if not needle:
@@ -188,23 +238,24 @@ def _document_substring_matches(
         for row in rows:
             target_id = str(row["id"])
             if target_id in seen:
+                known = seen[target_id]
+                known["matched_keywords"] = _union_keywords(keywords, known["matched_keywords"], [term])
                 continue
-            seen.add(target_id)
             snippet = str(row["snippet"] or row["title"] or "")
-            matches.append(
-                {
-                    "source": "documents",
-                    "citation_id": str(row["citation_id"]),
-                    "target_type": "indexed_document",
-                    "target_id": target_id,
-                    "title": str(row["title"]),
-                    "kind": str(row["field_name"]),
-                    "matched_keywords": matched_keywords(snippet, keywords) or [term],
-                    "preview": snippet,
-                    "match_method": "substring-scan",
-                    "recall_note": note,
-                }
-            )
+            match = {
+                "source": "documents",
+                "citation_id": str(row["citation_id"]),
+                "target_type": "indexed_document",
+                "target_id": target_id,
+                "title": str(row["title"]),
+                "kind": str(row["field_name"]),
+                "matched_keywords": _union_keywords(keywords, matched_keywords(snippet, keywords), [term]),
+                "preview": snippet,
+                "match_method": "substring-scan",
+                "recall_note": note,
+            }
+            seen[target_id] = match
+            matches.append(match)
     return matches
 
 
@@ -213,6 +264,7 @@ def _document_rows(
     case_id: str,
     fts_table: str,
     query: str,
+    keywords: Sequence[str],
     limit: int,
 ) -> list[dict[str, object]]:
     rows = connection.execute(
@@ -233,6 +285,7 @@ def _document_rows(
         """,
         (case_id, query, limit or -1),
     ).fetchall()
+    hits = _fts_keyword_hits(connection, fts_table, [int(row["id"]) for row in rows], keywords)
     return [
         {
             "citation_id": str(row["citation_id"]),
@@ -240,12 +293,15 @@ def _document_rows(
             "title": str(row["title"]),
             "kind": str(row["field_name"]),
             "snippet": str(row["snippet"]),
+            "matched_keywords": _union_keywords(
+                keywords, hits[int(row["id"])], matched_keywords(str(row["snippet"]), keywords)
+            ),
         }
         for row in rows
     ]
 
 
-def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
+def _document_match(row: Mapping[str, object]) -> dict[str, object]:
     return {
         "source": "documents",
         "citation_id": str(row["citation_id"]),
@@ -253,9 +309,36 @@ def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str,
         "target_id": str(row["target_id"]),
         "title": str(row["title"]),
         "kind": str(row["kind"]),
-        "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+        "matched_keywords": row["matched_keywords"],
         "preview": str(row["snippet"]),
     }
+
+
+def _word_lookup_is_complete(connection: sqlite3.Connection, case_id: str, fts_table: str, keywords: Sequence[str]) -> bool:
+    """False when ``keyword_match_query`` could look a keyword up only at the start of a word."""
+    from ..search_fts import _terms_containing, fts_tokenize, table_vocabulary
+
+    if fts_table == "indexed_document_fts" and document_trigram_available(connection):
+        if all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+            return True
+        row = connection.execute("SELECT COUNT(*) FROM indexed_document WHERE case_id = ?", (case_id,)).fetchone()
+        return int(row[0]) <= DOCUMENT_SUBSTRING_SCAN_BUDGET
+    path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2] or ""))
+    vocabulary = table_vocabulary(connection, path, fts_table)
+    tokens = fts_tokenize(connection, list(keywords))
+    return vocabulary is not None and all(
+        not words or _terms_containing(vocabulary, words[0]) is not None for words in tokens.values()
+    )
+
+
+def case_document_extraction_error_count(connection: sqlite3.Connection, case_id: str) -> int:
+    """All recorded extraction failures; :func:`case_document_extraction_errors` lists only the newest ones."""
+    return int(
+        connection.execute(
+            "SELECT COUNT(*) FROM audit_event WHERE case_id = ? AND action = 'document-text-extraction' AND result = 'failed'",
+            (case_id,),
+        ).fetchone()[0]
+    )
 
 
 def case_document_extraction_errors(
@@ -648,7 +731,8 @@ def search_file_records_fts(
     keywords: list[str],
     limit: int,
 ) -> list[dict[str, object]]:
-    query = build_fts_query(keywords)
+    queries = _word_queries(connection, "file_record_fts", keywords)
+    query = " OR ".join(queries.values())
     try:
         rows = connection.execute(
             """
@@ -675,6 +759,7 @@ def search_file_records_fts(
     except sqlite3.OperationalError:
         return []
     matches = []
+    hits = _fts_keyword_hits(connection, "file_record_fts", [int(row["id"]) for row in rows], keywords, queries)
     for row in rows:
         haystack = " ".join(str(row[key] or "") for key in ("path", "extension", "hash_md5", "hash_sha1", "hash_sha256"))
         matches.append(
@@ -686,7 +771,7 @@ def search_file_records_fts(
                 "title": Path(str(row["path"])).name,
                 "kind": str(row["extension"] or ""),
                 "path": str(row["path"]),
-                "matched_keywords": matched_keywords(haystack, keywords),
+                "matched_keywords": _union_keywords(keywords, hits[int(row["id"])], matched_keywords(haystack, keywords)),
                 "preview": str(row["snippet"] or row["path"]),
                 "metadata": {
                     "size_bytes": optional_int(row["size_bytes"]),
@@ -846,6 +931,7 @@ def build_case_search_execution_plan(
     cursor_offset: int,
     retrieval_limit: int,
     scan_candidate_limit: int,
+    keywords: Sequence[str] = (),
 ) -> dict[str, object]:
     requested_sources = sorted(source_filter)
     search_index_health = case_db_search_index_health(connection, case_id)
@@ -902,6 +988,11 @@ def build_case_search_execution_plan(
             entry["partial_coverage_warning"] = True
             entry["notes"].append(
                 "search index health is not clean; run case-db --search-index-health and --rebuild-search-indexes before absence claims"
+            )
+        if requested and keywords and fts_table and not _word_lookup_is_complete(connection, case_id, fts_table, keywords):
+            entry["partial_coverage_warning"] = True
+            entry["notes"].append(
+                "a keyword is too short or too common for the word index; rows that hold it only inside a longer word can be missing"
             )
         sources.append(entry)
 
@@ -1258,7 +1349,8 @@ def search_artifacts_fts(
     keywords: list[str],
     limit: int,
 ) -> list[dict[str, object]]:
-    query = build_fts_query(keywords)
+    queries = _word_queries(connection, "artifact_fts", keywords)
+    query = " OR ".join(queries.values())
     try:
         rows = connection.execute(
             f"""
@@ -1282,6 +1374,7 @@ def search_artifacts_fts(
     except sqlite3.OperationalError:
         return []
     matches = []
+    hits = _fts_keyword_hits(connection, "artifact_fts", [int(row["id"]) for row in rows], keywords, queries)
     for row in rows:
         artifact_row = parse_json_object(artifact_row_data_json(row))
         metadata = artifact_search_metadata(artifact_row)
@@ -1295,7 +1388,11 @@ def search_artifacts_fts(
                 "title": str(row["title"] or row["artifact_type"]),
                 "kind": str(row["artifact_type"]),
                 "path": artifact_source_path(artifact_row),
-                "matched_keywords": matched_keywords(f"{row['title']} {row['summary']} {row['snippet']}", keywords),
+                "matched_keywords": _union_keywords(
+                    keywords,
+                    hits[int(row["id"])],
+                    matched_keywords(f"{row['title']} {row['summary']} {row['snippet']}", keywords),
+                ),
                 "preview": preview,
                 "metadata": metadata,
             }
@@ -1372,7 +1469,8 @@ def search_events_fts(
     keywords: list[str],
     limit: int,
 ) -> list[dict[str, object]]:
-    query = build_fts_query(keywords)
+    queries = _word_queries(connection, "event_fts", keywords)
+    query = " OR ".join(queries.values())
     try:
         rows = connection.execute(
             """
@@ -1397,6 +1495,7 @@ def search_events_fts(
     except sqlite3.OperationalError:
         return []
     matches = []
+    hits = _fts_keyword_hits(connection, "event_fts", [int(row["id"]) for row in rows], keywords, queries)
     for row in rows:
         haystack = " ".join(str(row[key] or "") for key in ("event_type", "timestamp", "target", "description", "source"))
         matches.append(
@@ -1409,7 +1508,7 @@ def search_events_fts(
                 "kind": str(row["event_type"]),
                 "timestamp": str(row["timestamp"]),
                 "path": str(row["target"] or ""),
-                "matched_keywords": matched_keywords(haystack, keywords),
+                "matched_keywords": _union_keywords(keywords, hits[int(row["id"])], matched_keywords(haystack, keywords)),
                 "preview": str(row["snippet"] or row["description"] or row["target"] or row["event_type"]),
                 "metadata": {
                     "timeline_source": str(row["source"] or ""),

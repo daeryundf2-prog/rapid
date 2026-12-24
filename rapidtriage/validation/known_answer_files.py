@@ -111,7 +111,7 @@ def _check_item(item: JsonObject, fixture_root: Path) -> FileCheckResult:
     messages: list[str] = []
     if actual_size != expected_size:
         messages.append(f"size mismatch expected {expected_size} actual {actual_size}")
-    if actual_sha256 != expected_sha256:
+    if actual_sha256 != expected_sha256.lower():
         messages.append(f"sha256 mismatch expected {expected_sha256} actual {actual_sha256}")
 
     return FileCheckResult(

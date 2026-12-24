@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import codecs
+import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -30,11 +32,40 @@ class _NoDoctypeTreeBuilder(ET.TreeBuilder):
         raise UnsafeXmlError("XML DTD/entity declarations are disabled")
 
 
-def safe_xml_fromstring(xml_data: bytes | str) -> ET.Element:
-    reject_unsafe_xml_constructs(xml_data)
+_DECLARED_ENCODING = re.compile(rb"\A\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([A-Za-z][A-Za-z0-9._-]*)[\"']")
+# WHY: expat has no decoder for multi-byte charsets, which Korean/Japanese/Chinese evidence XML declares; the
+# EUC-KR label is written for its CP949 superset too.
+_MULTIBYTE_CODECS = {
+    "euc_kr": "cp949",
+    **{name: name for name in ("cp949", "johab", "shift_jis", "cp932", "euc_jp", "gb2312", "gbk", "gb18030", "big5", "cp950")},
+}
+
+
+def _decode_multibyte_xml(xml_data: bytes) -> str:
+    declared = _DECLARED_ENCODING.match(xml_data)
+    name = declared.group(1).decode("ascii") if declared else ""
+    try:
+        return xml_data.decode(_MULTIBYTE_CODECS[codecs.lookup(name).name])
+    except (LookupError, UnicodeDecodeError) as exc:
+        raise ET.ParseError(f"XML text cannot be decoded as its declared encoding {name!r}") from exc
+
+
+def _parse(xml_data: bytes | str) -> ET.Element:
     parser = ET.XMLParser(target=_NoDoctypeTreeBuilder())
     parser.feed(xml_data)
     return parser.close()
+
+
+def safe_xml_fromstring(xml_data: bytes | str) -> ET.Element:
+    reject_unsafe_xml_constructs(xml_data)
+    try:
+        return _parse(xml_data)
+    except UnsafeXmlError:
+        raise
+    except (ValueError, LookupError):
+        if isinstance(xml_data, str):
+            raise
+    return _parse(_decode_multibyte_xml(xml_data))
 
 
 def safe_xml_parse(source: str | Path) -> ET.ElementTree:

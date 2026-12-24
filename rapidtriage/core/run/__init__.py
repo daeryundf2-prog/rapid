@@ -43,7 +43,11 @@ from ..archive_image import (
     extract_archive_image_to_directory,
     is_archive_image_path,
 )
-from ..artifact_profiles import iter_payload_records, resolve_records_path
+from ..artifact_profiles import (
+    iter_payload_records,
+    read_artifact_output_head,
+    resolve_records_path,
+)
 from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..artifacts import (
     UNREADABLE_PARTIAL_STATUS,
@@ -77,6 +81,7 @@ from ..disk_image import (
     is_raw_image_path,
 )
 from ..docs import (
+    MANIFEST_ONLY_RECORDS_DIR,
     OFFICE_SEARCH_TEXT_VERSION,
     build_manifest,
     build_manifest_summary,
@@ -106,6 +111,7 @@ from ..extract import (
     SUPPORTED_DOC_KINDS,
     build_disabled_extract_payload,
     extract_manifest_disabled,
+    extracted_files_present,
     run_extract,
 )
 from ..files import (
@@ -131,6 +137,7 @@ from ..incremental import (
     EvidenceDeltaContext,
     build_evidence_delta,
     build_evidence_delta_manifest,
+    delta_needs_full_collection,
     fingerprint_file_index,
     materialize_delta_scope,
     media_delta_needs_source_tree,
@@ -150,6 +157,7 @@ from ..native_engines import (
     PYTHON,
     RUST,
     collection_index_enabled,
+    decoder_history,
     engine_statuses,
     package_source_identity,
 )
@@ -605,6 +613,10 @@ def run_triage_mode(
             f"read-only run: output directory {output_dir} is inside the evidence source {source_path}; "
             "choose an --output-dir outside the source folder"
         )
+    current = load_run_progress_view(output_dir)
+    if current is not None and current["live"]:
+        # WHY: two runs in one folder overwrite each other's evidence rows, plan and audit record.
+        raise RunModeError(f"another run is still writing to {output_dir}; wait for it to end or choose another --output-dir")
     output_dir.mkdir(parents=True, exist_ok=True)
     # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
     # only when the previous run's plan finished ``complete``: after a
@@ -1087,6 +1099,10 @@ def _run_triage_stages(
                 blockers.append(
                     "scan scope narrower than the fingerprinted input root; files stage delta disabled"
                 )
+            scope_incomplete = bool(scope_manifest["skipped"] or scope_manifest["truncated"])
+            if scope_incomplete:
+                files_delta_enabled = False
+                blockers.append("changed files could not all be copied into the delta scope; per-file delta disabled")
             evidence_delta_context = EvidenceDeltaContext(
                 scope_root=Path(str(scope_manifest["scope_root"])),
                 source_root=fingerprint_root,
@@ -1097,7 +1113,7 @@ def _run_triage_stages(
                 unchanged=frozenset(str(path) for path in (evidence_delta.get("unchanged_paths") or [])),
                 files_delta_enabled=files_delta_enabled,
                 # Fingerprint and providers share the input root.
-                artifacts_delta_enabled=True,
+                artifacts_delta_enabled=not scope_incomplete,
                 blockers=tuple(blockers),
                 scope_manifest=scope_manifest,
             )
@@ -1232,6 +1248,12 @@ def _run_triage_stages(
     if reused:
         reused_outputs.add("manifest")
         progress.mark_unfinished_reused()
+        for row in manifest_payload["providers"]:
+            output = Path(str(row.get("artifacts_output") or ""))
+            if output.parent.name == MANIFEST_ONLY_RECORDS_DIR and output.is_file():
+                reused_decoder_history[output.stem.removeprefix("rapidtriage-")] = output_decoder_history(
+                    read_artifact_output_head(output)
+                )
     else:
         # Built after a cancelled/skipped provider: never reused by a later --resume.
         mark_inputs_partial(manifest_payload, partial_provider_kinds(progress.plan_snapshot()))
@@ -1409,7 +1431,12 @@ def _run_triage_stages(
         except CarvingError as exc:
             raise RunModeError(f"carve stage failed: {exc}") from exc
         partial = carve_payload["status"] == "partial"
-        reason = "카빙 중 입출력 오류" if partial else None
+        carve_summary = carve_payload["summary"]
+        reason = "; ".join([
+            *(["카빙 중 입출력 오류"] if partial else []),
+            *(["후보 수 상한에 닿아 이후 데이터는 보고하지 않음"] if carve_summary.get("candidate_cap_reached") else []),
+            *([f"파일당 바이트 상한으로 앞부분만 검사한 파일 {count:,}개"] if (count := carve_summary.get("byte_capped_source_count")) else []),
+        ]) or None
         record_run_checkpoint(
             checkpoint_records, "carve", carve_output_path, reused=False,
             plan_status="partial" if partial else None, plan_reason=reason,
@@ -1435,6 +1462,7 @@ def _run_triage_stages(
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=stage_bindings["docs-extract"],
+            still_valid=extracted_files_present,
             producer=lambda: run_extract(
                 docs_path,
                 docs_extract_dir,
@@ -1456,6 +1484,7 @@ def _run_triage_stages(
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=stage_bindings["files-extract"],
+            still_valid=extracted_files_present,
             producer=lambda: run_extract(
                 files_path,
                 files_extract_dir,
@@ -1991,6 +2020,7 @@ def _run_triage_stages(
                 },
                 media_scan_builds=receipt_builds(artifact_payloads.get("media-image", {}).get("media_scan_builds", {})),
                 live_output=live_output,
+                indicator_kernel=indicators_payload.get("indicator_kernel"),
             ),
         },
         input_root=input_root,
@@ -2112,7 +2142,7 @@ def native_engine_executions(
 
 def run_tool_build_identity(
     evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None,
-    media_scan_builds: list[dict[str, object]] | None = None,
+    media_scan_builds: list[dict[str, object]] | None = None, indicator_kernel: object = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -2130,7 +2160,9 @@ def run_tool_build_identity(
     (mixed when both ran) and runtime retry counts from the run scope.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
-    environment for EVTX, so the EVTX entry is the selection the rows got."""
+    environment for EVTX, so the EVTX entry is the selection the rows got.
+    ``indicator_worker`` is the indicators output's own record (``indicator_kernel``) of the worker
+    build that matched it, on a reused output the build of the run that made it."""
     outcomes = executed or {}
     decoder_fields = decoder_audit_fields()
     engines = []
@@ -2155,7 +2187,10 @@ def run_tool_build_identity(
         if entry["executed"] and entry["executed"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
-    return {**package_source_identity(), "native_engines": engines}
+    identity = {**package_source_identity(), "native_engines": engines}
+    if isinstance(indicator_kernel, Mapping):
+        identity["indicator_worker"] = dict(indicator_kernel)
+    return identity
 
 
 def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, object]]:
@@ -2423,6 +2458,15 @@ def output_decoder_history(payload: Mapping[str, object]) -> list[object]:
     return [*(inherited if isinstance(inherited, list) else []), *current]
 
 
+def jsonl_line_count(path: Path) -> int:
+    """Complete (newline-terminated) lines of a JSONL file; ``-1`` when it cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            return sum(chunk.count(b"\n") for chunk in iter(lambda: handle.read(1 << 20), b""))
+    except OSError:
+        return -1
+
+
 def load_reusable_artifact_payload(
     artifact_path: Path,
     *,
@@ -2450,6 +2494,11 @@ def load_reusable_artifact_payload(
     if payload.get("records_path") or payload.get("records_file"):
         records_path = resolve_records_path(payload, artifact_path)
         if records_path is None or not records_path.is_file():
+            return None
+        count = payload.get("record_count")
+        if isinstance(count, int) and jsonl_line_count(records_path) != count:
+            # WHY: rows and summary are two files; a run killed between their writes, or a cut JSONL, would
+            # otherwise be resumed with fewer evidence rows than the summary reports.
             return None
     if payload.get("kind") == "media-image" and not restore_media_scan_builds(payload, artifact_path):
         return None
@@ -2641,6 +2690,14 @@ def collect_artifact_stages(
     # threads (its scope is the narrowed delta root, not the run's evidence index).
     use_processes = artifact_processes_enabled() and not delta_pending
 
+    def needs_full_collection(previous: object, artifact_path: Path, delta_payload: Mapping[str, object] | None) -> bool:
+        assert delta is not None
+        return delta_needs_full_collection(
+            materialize_artifact_payload(previous, payload_path=artifact_path) if isinstance(previous, dict) else {},
+            materialize_artifact_payload(delta_payload) if delta_payload is not None else None,
+            delta,
+        )
+
     def handle_completed(future: object, mode: str, kind: str, artifact_path: Path, previous: object) -> None:
         try:
             outcome = future.result()  # type: ignore[attr-defined]
@@ -2663,6 +2720,9 @@ def collect_artifact_stages(
             status = "error"
         cancelled = artifact_payload_cancelled(payload)
         if mode == "delta" and status == "completed" and not cancelled and delta is not None:
+            if needs_full_collection(previous, artifact_path, payload):
+                queue.append(("full", kind, artifact_path, None))
+                return
             record_delta_merge(
                 kind,
                 artifact_path,
@@ -2758,6 +2818,8 @@ def collect_artifact_stages(
                 for kind, artifact_path, previous in delta_pending:
                     if delta.scope_file_count:
                         queue.append(("delta", kind, artifact_path, previous))
+                    elif needs_full_collection(previous, artifact_path, None):
+                        queue.append(("full", kind, artifact_path, None))
                     else:
                         # Removal-only delta: no scope files to recollect.
                         record_delta_merge(
@@ -2928,23 +2990,9 @@ def timed_artifact_collection(
             on_rows=on_rows,
             on_message=on_message,
         )
-    fields = decoder_audit_fields(counts)
-    # WHY: store the observations with the provider output before its checkpoint can be reused,
-    # so a resumed run keeps their provenance.
-    history = []
-    if fields:
-        for status in engine_statuses():
-            role = str(status["engine"])
-            if role in fields:
-                history.append({
-                    "engine": role,
-                    "collected_at": started_at,
-                    "package_source_sha256": package_source_identity()["package_source_sha256"],
-                    "selected": status["active"],
-                    "sha256": status["sha256"],
-                    **fields[role],
-                })
-    payload["decoder_history"] = history
+    payload["decoder_history"] = decoder_history(
+        counts, started_at, evtx_engine=(collector_options or {}).get("evtx_engine") if kind == "eventlog" else None
+    )
     completed_at = dt.datetime.now(dt.timezone.utc).isoformat()
     duration_ms = max(0, int((time.perf_counter() - start) * 1000))
     return payload, started_at, completed_at, duration_ms
@@ -3077,7 +3125,9 @@ def prepare_run_input_root(
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="archive-image-derived"), result
     if is_virtual_disk_path(root_path):
         try:
-            result = extract_virtual_disk_to_directory(root_path, output_dir / "_virtual_disk")
+            result = extract_virtual_disk_to_directory(
+                root_path, output_dir / "_virtual_disk", partition_start_sector=e01_partition_start_sector,
+            )
         except VirtualDiskExtractionError as exc:
             raise RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result

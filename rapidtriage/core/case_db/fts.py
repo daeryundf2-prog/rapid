@@ -18,6 +18,11 @@ from .constants import (
 from .helpers import (
     count_rows,
 )
+from .schema import (
+    DOCUMENT_TRIGRAM_TABLE,
+    artifact_fts_is_external,
+    document_trigram_available,
+)
 
 __all__ = [
     "build_case_db_fts_trusted_diff",
@@ -79,9 +84,15 @@ def case_db_search_index_health(connection: sqlite3.Connection, case_id: str) ->
             case_id=case_id,
             source="documents",
             source_table="indexed_document",
-            fts_table="indexed_document_fts",
+            fts_table=table,
             source_label="extracted document/OCR text",
-        ),
+        )
+        for table in ("indexed_document_fts", *((DOCUMENT_TRIGRAM_TABLE,) if document_trigram_available(connection) else ()))
+    ]
+    # WHY: a document keyword of three or more characters is looked up in the trigram index only, so the worse of the
+    # two document indexes is the one that says whether the evidence was searched completely.
+    profiles = [
+        max(profiles, key=lambda profile: (bool(profile["error"]), profile["missing_index_rows"], profile["orphan_fts_rows"])),
         case_db_fts_health_profile(
             connection,
             case_id=case_id,
@@ -189,6 +200,8 @@ def case_db_fts_health_profile(
     }
 
 
+# WHY: counts are taken from ``<fts>_docsize``, which holds one row per indexed row. The FTS table itself reads an
+# external-content index's rowids from the content table, so it showed every evidence row as indexed.
 def count_case_fts_rows(
     connection: sqlite3.Connection,
     *,
@@ -199,8 +212,8 @@ def count_case_fts_rows(
     row = connection.execute(
         f"""
         SELECT COUNT(*) AS count
-        FROM {fts_table}
-        JOIN {source_table} ON {fts_table}.rowid = {source_table}.id
+        FROM {fts_table}_docsize
+        JOIN {source_table} ON {fts_table}_docsize.id = {source_table}.id
         WHERE {source_table}.case_id = ?
         """,
         (case_id,),
@@ -219,9 +232,9 @@ def count_missing_fts_rows(
         f"""
         SELECT COUNT(*) AS count
         FROM {source_table}
-        LEFT JOIN {fts_table} ON {fts_table}.rowid = {source_table}.id
+        LEFT JOIN {fts_table}_docsize ON {fts_table}_docsize.id = {source_table}.id
         WHERE {source_table}.case_id = ?
-          AND {fts_table}.rowid IS NULL
+          AND {fts_table}_docsize.id IS NULL
         """,
         (case_id,),
     ).fetchone()
@@ -237,8 +250,8 @@ def count_orphan_fts_rows(
     row = connection.execute(
         f"""
         SELECT COUNT(*) AS count
-        FROM {fts_table}
-        LEFT JOIN {source_table} ON {fts_table}.rowid = {source_table}.id
+        FROM {fts_table}_docsize
+        LEFT JOIN {source_table} ON {fts_table}_docsize.id = {source_table}.id
         WHERE {source_table}.id IS NULL
         """
     ).fetchone()
@@ -249,6 +262,8 @@ def rebuild_case_db_search_indexes(connection: sqlite3.Connection, case_id: str)
     before = case_db_search_index_health(connection, case_id)
     actions: list[dict[str, object]] = []
     actions.append(rebuild_external_content_fts(connection, fts_table="indexed_document_fts"))
+    if document_trigram_available(connection):
+        actions.append(rebuild_external_content_fts(connection, fts_table=DOCUMENT_TRIGRAM_TABLE))
     actions.append(
         rebuild_standalone_fts(
             connection,
@@ -270,7 +285,9 @@ def rebuild_case_db_search_indexes(connection: sqlite3.Connection, case_id: str)
         )
     )
     actions.append(
-        rebuild_standalone_fts(
+        rebuild_external_content_fts(connection, fts_table="artifact_fts", source="artifacts")
+        if artifact_fts_is_external(connection)
+        else rebuild_standalone_fts(
             connection,
             case_id=case_id,
             source="artifacts",
@@ -313,7 +330,9 @@ def rebuild_case_db_search_indexes(connection: sqlite3.Connection, case_id: str)
     }
 
 
-def rebuild_external_content_fts(connection: sqlite3.Connection, *, fts_table: str) -> dict[str, object]:
+def rebuild_external_content_fts(
+    connection: sqlite3.Connection, *, fts_table: str, source: str = "documents"
+) -> dict[str, object]:
     try:
         connection.execute(f"INSERT INTO {fts_table}({fts_table}) VALUES('rebuild')")
         status = "rebuilt"
@@ -322,7 +341,7 @@ def rebuild_external_content_fts(connection: sqlite3.Connection, *, fts_table: s
         status = "error"
         error = str(exc)
     return {
-        "source": "documents",
+        "source": source,
         "fts_table": fts_table,
         "status": status,
         "scope": "all-cases",
@@ -350,6 +369,8 @@ def rebuild_standalone_fts(
         ]
         for row_id in row_ids:
             connection.execute(f"DELETE FROM {fts_table} WHERE rowid = ?", (row_id,))
+        # WHY: index rows whose evidence row is gone kept the index "needs-rebuild" after every rebuild.
+        connection.execute(f"DELETE FROM {fts_table} WHERE rowid NOT IN (SELECT id FROM {source_table})")
         placeholders = ", ".join("?" for _ in columns)
         column_sql = ", ".join(columns)
         inserted = 0

@@ -4,11 +4,15 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import lzma
 import sqlite3
 import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
+from ..artifacts.generic import zip_entry_name
+from .doc_text import decode_text_bytes, decode_text_with, detect_and_decode_text
 from .docs import SUPPORTED_DOC_EXTS, extract_text
 from .search import SearchError, load_run_summary
 from .source_paths import resolve_source_path_in_roots
@@ -307,7 +311,7 @@ def search_plain_text_source_stream(
             "stream_truncated": normalized_offset + len(blob) < total_size,
         }
 
-    text = blob.decode("utf-8", errors="replace")
+    text = _decode_text_window(source_path, blob, normalized_offset, total_size)
     matches = search_preview_text(
         text,
         keywords,
@@ -337,6 +341,17 @@ def search_plain_text_source_stream(
         "stream_truncated": next_offset < total_size,
         "offset_semantics": "decoded-character-offset-from-byte-window",
     }
+
+
+def _decode_text_window(source_path: Path, blob: bytes, offset: int, total_size: int) -> str:
+    final = offset + len(blob) >= total_size
+    if offset:
+        # WHY: a window can start inside a multi-byte character, so the file's head names the evidence text's codec.
+        with source_path.open("rb") as handle:
+            head = handle.read(65_536)
+        if not head.isascii():
+            return decode_text_with(blob, detect_and_decode_text(head, final=False)[1], final=final)
+    return detect_and_decode_text(blob, final=final)[0]
 
 
 def search_preview_text(
@@ -573,7 +588,7 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
 
     if source_path.stat().st_size <= max_chars and not is_probably_binary(source_path):
         try:
-            text = source_path.read_text(encoding="utf-8", errors="replace")
+            text = decode_text_bytes(source_path.read_bytes())
             return text_preview_payload(text, max_chars=max_chars, strategy="bounded-plain-text")
         except OSError as exc:
             return {
@@ -602,10 +617,12 @@ def build_archived_source_preview(
             # Past the cap only the head is read: enough for the hex preview, never the whole member.
             with archive.open(info) as handle:
                 blob = handle.read(info.file_size if whole else hex_bytes)
-    except zipfile.BadZipFile as exc:
-        raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError) as exc:
+        raise SourceReadError(f"archive entry cannot be read, invalid or damaged zip data: {archive_path}: {exc}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc
+    except NotImplementedError as exc:
+        raise SourceReadError(f"archive entry uses an unsupported compression method: {entry_name}") from exc
     except RuntimeError as exc:
         # zipfile's answer to an encrypted member opened without a password.
         raise SourceReadError(f"archive entry is encrypted and cannot be read: {entry_name}") from exc
@@ -624,14 +641,14 @@ def build_archived_source_preview(
     entry_metadata = {
         "container_type": "zip",
         "archive_path": str(archive_path),
-        "archive_entry_name": info.filename,
+        "archive_entry_name": zip_member_name(info),
         "archive_entry_index": entry_index,
         "archive_entry_size": info.file_size,
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
         "archive_entry_modified_at": zip_info_modified_at(info),
         "entry_hashes": entry_hashes,
-        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{zip_member_name(info)}",
         "large_data_controls": {
             "max_entry_bytes": MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
             "extraction_mode": "in-memory-bounded-single-entry",
@@ -640,7 +657,7 @@ def build_archived_source_preview(
     }
 
     if whole and len(blob) <= max_chars and not is_probably_binary_bytes(blob):
-        text = blob.decode("utf-8", errors="replace")
+        text = decode_text_bytes(blob)
         preview = text_preview_payload(text, max_chars=max_chars, strategy="bounded-zip-entry-text")
     else:
         preview = hex_preview_payload_from_bytes(blob, hex_bytes=hex_bytes, total_size=info.file_size)
@@ -661,17 +678,30 @@ def build_archived_source_preview(
     return preview, entry_metadata
 
 
+def zip_member_name(info: zipfile.ZipInfo) -> str:
+    """The member's name as the archive inventory reads it: a CP949 name is not left as cp437 text."""
+    return info.filename if info.filename.isascii() else zip_entry_name(info)[0]
+
+
 def find_zip_entry(
     archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False
 ) -> tuple[int, zipfile.ZipInfo]:
     # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
     # which row was reviewed. Bind the index and bytes to one central-directory record.
     infos = archive.infolist()
-    matches = ((i, info) for i, info in enumerate(infos) if info.filename == entry_name)
+    # WHY: old .NET writers store "dir\a.txt"; a locator spells the separator "/", so both spellings name the member.
+    wanted = entry_name.replace("\\", "/")
+
+    def named(name: str) -> bool:
+        return entry_name == name or wanted == name.replace("\\", "/")
+
+    matches = ((i, info) for i, info in enumerate(infos) if named(info.filename) or named(zip_member_name(info)))
     match = next(matches, None)
     if match is None and not exact_only:
-        lower = entry_name.lower()
-        matches = ((i, info) for i, info in enumerate(infos) if info.filename.lower() == lower)
+        lower = wanted.lower()
+        matches = (
+            (i, info) for i, info in enumerate(infos) if zip_member_name(info).replace("\\", "/").lower() == lower
+        )
         match = next(matches, None)
     if match is None:
         raise KeyError(entry_name)
@@ -681,8 +711,9 @@ def find_zip_entry(
 
 
 def zip_info_modified_at(info: zipfile.ZipInfo) -> str:
+    """The member's DOS time as written: a wall clock of undetermined zone, so no UTC offset is claimed."""
     try:
-        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
+        return dt.datetime(*info.date_time).isoformat()
     except (TypeError, ValueError):
         return ""
 

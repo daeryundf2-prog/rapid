@@ -81,7 +81,8 @@ def _parse_text_lines(text: str) -> tuple[list[tuple[str, str]], list[dict[str, 
     return hashes, rejected, rejected_count
 
 
-def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
+def _parse_csv(data: bytes, label: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
+    """Hashes of a CSV/NSRL upload; rows NSRL marks malicious are left out of a ``known-good`` set only."""
     suffix = ".csv"
     with tempfile.TemporaryDirectory(prefix="rapidtriage-hashset-") as directory:
         path = Path(directory) / f"upload{suffix}"
@@ -100,6 +101,11 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
         source = record.get("source") if isinstance(record.get("source"), dict) else {}
         if isinstance(source.get("row_number"), int):
             rows_with_hash.add(int(source["row_number"]))
+    malicious = {item for item in (normalize_hash(str(token)) for token in parsed.get("malicious_tokens") or []) if item is not None}
+    if label == "known-good":
+        hashes = [item for item in hashes if item not in malicious]
+    else:
+        hashes.extend(malicious)
     rejected: list[dict[str, object]] = []
     rejected_count = 0
     row_count = int(parsed.get("row_count") or 0)
@@ -108,7 +114,7 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
             if number not in rows_with_hash:
                 rejected_count += 1
                 if len(rejected) < MAX_REJECTED:
-                    rejected.append({"line": number, "reason": "해시 열에 해시가 없습니다"})
+                    rejected.append({"line": number, "reason": "해시 열에 해시가 없거나 NSRL이 악성(SpecialCode M)으로 표시한 행입니다"})
     return hashes, rejected, rejected_count, str(parsed.get("format") or "csv")
 
 
@@ -132,7 +138,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         raise HashSetError("해시 세트 파일이 텍스트가 아닙니다")
     text_head = data[:65536].decode("utf-8-sig", errors="replace")
     if _looks_csv(text_head, filename):
-        hashes, rejected, rejected_count, feed_format = _parse_csv(data, filename)
+        hashes, rejected, rejected_count, feed_format = _parse_csv(data, label)
     else:
         hashes, rejected, rejected_count = _parse_text_lines(data.decode("utf-8-sig", errors="replace"))
         feed_format = "text"

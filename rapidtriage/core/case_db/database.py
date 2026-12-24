@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -138,6 +139,8 @@ from .review_schema import (
     apply_review_schema,
     mark_tag_names,
     migrate_string_tags,
+    normalize_tag_name,
+    storable_tag_name,
     sync_review_mark_tag_ids,
     tag_names_for_ids,
 )
@@ -160,6 +163,7 @@ from .search import (
     attach_review_marks,
     build_case_search_execution_plan,
     build_case_search_result_window_manifest,
+    case_document_extraction_error_count,
     case_document_extraction_errors,
     case_search_cursor_scope,
     case_search_hit_type,
@@ -269,18 +273,29 @@ CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 
 
-def iter_output_member(outputs: Mapping[str, object], name: str, member: str) -> Iterator[object]:
-    """Stream the ``member`` array of a run output file (bounded memory)."""
+def iter_output_member(
+    outputs: Mapping[str, object],
+    name: str,
+    member: str,
+    *,
+    on_error: Callable[[str, str], None] | None = None,
+) -> Iterator[object]:
+    """Stream the ``member`` array of a run output file (bounded memory).
+
+    ``on_error(name, reason)`` is told when a recorded output is missing or cannot be read to its end."""
     raw_path = outputs.get(name)
     if not raw_path:
         return
     path = Path(str(raw_path)).expanduser()
     if not path.is_file():
+        if on_error is not None:
+            on_error(name, "file not found")
         return
     try:
         yield from iter_array_items(path, member)
-    except (JsonStreamError, OSError):
-        return
+    except (JsonStreamError, OSError) as exc:
+        if on_error is not None:
+            on_error(name, f"{type(exc).__name__}: {exc}")
 
 
 def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
@@ -301,8 +316,12 @@ class CaseDatabase:
         self._resolved_path_keys: dict[str, str] = {}
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
+        self._unreadable_outputs: dict[str, str] = {}
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
+
+    def _note_unreadable_output(self, name: str, reason: str) -> None:
+        self._unreadable_outputs.setdefault(name, reason)
 
     def _report_import(self, phase: str, count: int, *, force: bool = False) -> None:
         if self._import_progress is not None and (force or count % IMPORT_PROGRESS_INTERVAL == 0):
@@ -616,8 +635,9 @@ class CaseDatabase:
             raise CaseDatabaseError("run summary does not include outputs")
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
-        root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
-        case_root = root.resolve() if str(root) else None
+        root_text = str(summary.get("root") or source_payload.get("analysis_root") or "")
+        # WHY: Path("") is the server's working directory, which is not the evidence folder of the case.
+        case_root = Path(root_text).expanduser().resolve() if root_text else None
 
         with self.connect() as connection:
             apply_schema(connection)
@@ -634,6 +654,7 @@ class CaseDatabase:
         self._resolved_path_keys = {}
         self._artifact_ids = {}
         self._hash_record_count = 0
+        self._unreadable_outputs = {}
         self._import_progress = on_progress
         counts = {
             "evidence_source_count": 1,
@@ -651,6 +672,11 @@ class CaseDatabase:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(evidence_source_id))
+        # WHY: rows of a cut or missing output are not in the case DB; without this the import read as complete and a
+        # search of the evidence as exhaustive.
+        unreadable = dict(sorted(self._unreadable_outputs.items()))
+        if unreadable:
+            counts["unreadable_outputs"] = unreadable
         attribution = run_import_attribution(evidence_source_id, outputs)
         if api_run_id is not None:
             attribution["api_run_id"] = api_run_id
@@ -669,6 +695,8 @@ class CaseDatabase:
                 ensure_ascii=False,
                 sort_keys=True,
             ),
+            result="partial" if unreadable else "ok",
+            error="; ".join(f"{name}: {reason}" for name, reason in unreadable.items()),
         )
         return {
             "case_id": case_id,
@@ -687,8 +715,8 @@ class CaseDatabase:
         if str(payload.get("tool") or "") != "rapidtriage-vsc-compare":
             raise CaseDatabaseError("VSC compare JSON must come from rapidtriage vsc-compare")
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        current_root = Path(str(payload.get("current_root") or "")).expanduser()
-        case_root = current_root.resolve() if str(current_root) else None
+        root_text = str(payload.get("current_root") or "")
+        case_root = Path(root_text).expanduser().resolve() if root_text else None
 
         with self.connect() as connection:
             apply_schema(connection)
@@ -815,12 +843,15 @@ class CaseDatabase:
                 cursor_offset=page_offset,
                 retrieval_limit=retrieval_limit,
                 scan_candidate_limit=scan_candidate_limit,
+                keywords=normalized_keywords,
             )
             matches: list[dict[str, object]] = []
             document_errors: list[dict[str, object]] = []
+            document_error_count = 0
             if case_search_source_requested(source_filter, "documents"):
                 matches.extend(search_indexed_documents(connection, normalized_case_id, normalized_keywords, query_limit))
                 document_errors = case_document_extraction_errors(connection, normalized_case_id)
+                document_error_count = case_document_extraction_error_count(connection, normalized_case_id)
             if case_search_source_requested(source_filter, "files"):
                 matches.extend(search_file_records(connection, normalized_case_id, normalized_keywords, query_limit, scan_candidate_limit))
             if case_search_source_requested(source_filter, "artifacts", "indicators"):
@@ -931,7 +962,7 @@ class CaseDatabase:
                 "hit_type_counts": hit_type_counts,
                 "keyword_counts": keyword_counts,
                 "priority_counts": priority_counts,
-                "document_error_count": len(document_errors),
+                "document_error_count": document_error_count,
                 "search_index_health_status": str(
                     (large_case_search_plan.get("search_index_health") or {}).get("status") or "unknown"
                 )
@@ -1185,6 +1216,14 @@ class CaseDatabase:
             verification_status = normalize_verification_status(verification_status)
         add_tags = normalize_tags(add_tags or [])
         tags = normalize_tags(tags) if tags is not None else None
+        if carry_origin and tags is not None:
+            # WHY: a replay copies the examiner's old marks; a tag too long for a case_tag row is shortened as the
+            # schema migration does, not a reason to leave the verdict behind.
+            tags = normalize_tags(storable_tag_name(tag) for tag in tags)
+        # WHY: a tag no case_tag row can hold (over 60 characters, control characters) was dropped without a word while
+        # the verdict was saved; refuse it before anything is written.
+        for tag in (*add_tags, *(tags or ())):
+            normalize_tag_name(tag)
         conflicts = review_conflicts(connection, normalized_case_id, targets)
         if conflicts:
             raise ReviewConflictError(conflicts)
@@ -1540,6 +1579,9 @@ class CaseDatabase:
         notes: str = "",
     ) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
+        source_sha256 = whole_source_sha256.strip().lower()
+        if source_sha256 and not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+            raise CaseDatabaseError("whole_source_sha256 must be 64 hexadecimal digits")
         timestamp = now_iso()
         with self.connect() as connection:
             apply_schema(connection)
@@ -1635,6 +1677,8 @@ class CaseDatabase:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
+                raise CaseDatabaseError(f"case not found: {normalized_case_id}")
             rows = connection.execute(
                 """
                 SELECT * FROM acquisition_metadata
@@ -1885,7 +1929,9 @@ class CaseDatabase:
         timestamp = now_iso()
         readable = bool(source_path) and (source_allowed is None or source_allowed(source_path))
         size = path_size(source_path) if readable else None
-        hashes = hash_existing_file(source_path) if hash_source and readable else {}
+        # WHY: this digest is the custody record of the evidence source, so it is always of the bytes on disk now; the
+        # metadata-keyed cache would repeat an older digest after a same-size rewrite that kept the file time.
+        hashes = hash_existing_file(source_path, fresh=True) if hash_source and readable else {}
         with self.connect() as connection:
             citation_id = next_citation_id_for_connection(connection, case_id, "evidence")
             cursor = connection.execute(
@@ -1930,8 +1976,8 @@ class CaseDatabase:
         # scanned file (parser-quality r2): events/artifacts link to both;
         # inventory rows are never hashed here (only recorded hashes).
         rows = itertools.chain(
-            ((row, False) for row in iter_output_member(outputs, "files", "candidates")),
-            ((row, True) for row in iter_output_member(outputs, "files", "inventory")),
+            ((row, False) for row in iter_output_member(outputs, "files", "candidates", on_error=self._note_unreadable_output)),
+            ((row, True) for row in iter_output_member(outputs, "files", "inventory", on_error=self._note_unreadable_output)),
         )
         count = 0
         self._report_import("files", 0, force=True)
@@ -2018,7 +2064,7 @@ class CaseDatabase:
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
         source_allowed: Callable[[str], bool] | None = None,
     ) -> int:
-        rows = iter_output_member(outputs, "docs", "candidates")
+        rows = iter_output_member(outputs, "docs", "candidates", on_error=self._note_unreadable_output)
         texts = iter(document_texts) if document_texts is not None else None
         count = 0
         office_text_imported = False
@@ -2121,6 +2167,7 @@ class CaseDatabase:
                     file_id_for=self._file_id_for,
                     artifact_ids=self._artifact_ids,
                     on_rows=lambda rows: self._report_import("artifacts", rows, force=True),
+                    on_unreadable=self._note_unreadable_output,
                 )
             for output_name, raw_path in sorted(outputs.items()):
                 name = str(output_name)
@@ -2129,7 +2176,8 @@ class CaseDatabase:
                 try:
                     views = iter_artifact_output_row_views(Path(str(raw_path)))
                     first = next(views, None)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    self._note_unreadable_output(name, f"{type(exc).__name__}: {exc}")
                     continue
                 if first is None:
                     continue
@@ -2208,7 +2256,7 @@ class CaseDatabase:
             }
 
     def _import_timeline(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
-        rows = iter_output_member(outputs, "timeline", "events")
+        rows = iter_output_member(outputs, "timeline", "events", on_error=self._note_unreadable_output)
         count = 0
         self._report_import("timeline", 0, force=True)
         with self.connect() as connection, CitationAllocator(connection, case_id, "event") as citations:
@@ -2284,6 +2332,8 @@ class CaseDatabase:
     def _import_indicators(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         self._report_import("indicators", 0, force=True)
         payload = read_output(outputs, "indicators")
+        if outputs.get("indicators") and not payload:
+            self._note_unreadable_output("indicators", "missing or not readable JSON")
         indicator_rows = payload.get("indicators") if isinstance(payload, Mapping) else None
         scanner_rows = payload.get("ioc_scanner_hits") if isinstance(payload, Mapping) else None
         indicator_summary = payload.get("summary") if isinstance(payload, Mapping) and isinstance(payload.get("summary"), Mapping) else {}

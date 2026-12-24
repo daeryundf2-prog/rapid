@@ -8,8 +8,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ..artifact_profiles import is_hoistable_detail_key
 from ..compare import stable_payload_sha256
-from ..docs import extract_text
+from ..docs import extract_document_text
+from ..hash_cache import compute_hashes_fresh
+from ..search_index.build import is_noise_key
 from ..submission import compute_hashes
 from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_text
 from .base import (
@@ -94,20 +97,25 @@ def read_json_path(path: Path) -> dict[str, object]:
 
 
 def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
+    """The document's text and why it could not be (fully) read ("" when it was)."""
     try:
-        return extract_text(path, kind), ""
+        result = extract_document_text(path, kind)
     except Exception as exc:
         return "", f"{type(exc).__name__}: {exc}"
+    # WHY: an encrypted or refused document yields empty text without raising; the run's docs stage records the
+    # same statuses as extraction errors, so a search never treats that evidence as read and empty.
+    refused = result.status in {"encrypted", "binary-rejected", "unsupported"}
+    return result.text, f"{result.status}: {result.reason}" if refused else ""
 
 
-def hash_existing_file(path: str) -> dict[str, str]:
+def hash_existing_file(path: str, *, fresh: bool = False) -> dict[str, str]:
     if not path:
         return {}
     resolved = Path(path).expanduser()
     try:
         if not resolved.is_file():
             return {}
-        return compute_hashes(resolved)
+        return compute_hashes_fresh(resolved) if fresh else compute_hashes(resolved)
     except OSError:
         return {}
 
@@ -174,13 +182,33 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
     return True
 
 
+TYPE_CONSTANTS_KEY = "type_constants"
+
+
 def indexed_artifact_data(row: dict[str, object], varying: dict[str, object], locator: Mapping[str, object]) -> dict[str, object]:
     stored = dict(varying)
     # WHY: Replay needs the digest of the expanded artifact because compact rows omit shared fields.
     if row is not varying:
         stored["indexed_row_sha256"] = stable_payload_sha256(row)
+        constants = _evidence_constants(artifact_details(row), artifact_details(varying))
+        if constants:
+            stored[TYPE_CONSTANTS_KEY] = constants
     stored["source_locator"] = locator
     return stored
+
+
+def _evidence_constants(details: Mapping[str, object], varying: Mapping[str, object]) -> dict[str, str]:
+    """Text values every row of the type shares (so the output keeps them once), without the parser's own labels."""
+    # WHY: with one user or one server in the evidence, that name is the same in every row of a type and was in no indexed row.
+    return {
+        key: value
+        for key, value in details.items()
+        if isinstance(value, str)
+        and value
+        and key not in varying
+        and not is_hoistable_detail_key(key)
+        and (key == "raw_preview" or not is_noise_key(key))
+    }
 
 
 def artifact_details(row: Mapping[str, object]) -> Mapping[str, object]:

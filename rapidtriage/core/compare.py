@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .doc_text import detect_and_decode_text
 from .forensic_accuracy import build_accuracy_gate
 
 
@@ -1050,11 +1051,11 @@ def build_text_diff(
         return {"included": False, "reason": "non-text-extension"}
     if left.stat().st_size > max_text_bytes or right.stat().st_size > max_text_bytes:
         return {"included": False, "reason": "text-byte-limit"}
-    try:
-        left_lines = left.read_text(encoding="utf-8").splitlines()
-        right_lines = right.read_text(encoding="utf-8").splitlines()
-    except UnicodeDecodeError:
+    left_text, left_codec = detect_and_decode_text(left.read_bytes())
+    right_text, right_codec = detect_and_decode_text(right.read_bytes())
+    if "\ufffd" in left_text or "\ufffd" in right_text:
         return {"included": False, "reason": "utf8-decode-failed"}
+    left_lines, right_lines = left_text.splitlines(), right_text.splitlines()
     diff_lines = list(
         difflib.unified_diff(
             left_lines,
@@ -1065,9 +1066,13 @@ def build_text_diff(
             lineterm="",
         )
     )
+    if not diff_lines:
+        # WHY: the bytes differ but every line reads the same: line endings, a byte order mark or the text encoding.
+        return {"included": False, "reason": "same-lines-different-bytes"}
     return {
-        "included": bool(diff_lines),
+        "included": True,
         "format": "unified",
+        "encodings": [left_codec, right_codec],
         "line_count": len(diff_lines),
         "preview": diff_lines[:200],
     }

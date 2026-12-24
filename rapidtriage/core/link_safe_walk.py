@@ -14,14 +14,15 @@ that a naive ``rglob`` never terminates. ``iter_files_no_links``:
   surrogate* (a link); data-carrying reparse files (WOF-compressed, dedup,
   cloud placeholders) are still yielded because they are real file content;
 * counts what it skipped in ``WalkStats`` (``skipped_links``, ``pruned_dirs``,
-  ``unreadable_dirs``) so callers can report it;
+  ``unreadable_dirs``, ``unreadable_paths``) so callers can report it;
 * calls ``check_cancel`` every ``every`` walked directory entries, files or
   not, so even a huge or adversarial tree stays cancellable.
 
 CLI paths keep their historical walkers (``rglob``/``os.walk``, which follow
 file links); the run's evidence walks (``files.iter_evidence_paths``,
-``docs.scan_document_candidates``) filter them with ``RootLinkGuard`` so a link
-never takes them outside the run root. ``iter_files_no_links`` is opt-in.
+``docs.scan_document_candidates``) and the VSC compare walk (``vsc``) filter them
+with ``RootLinkGuard`` so a link never takes them outside the run root.
+``iter_files_no_links`` is opt-in.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -43,6 +44,7 @@ class WalkStats:
     skipped_links: int = 0
     pruned_dirs: int = 0
     unreadable_dirs: int = 0
+    unreadable_paths: list[str] = field(default_factory=list)
 
 
 def _reparse_info(entry: os.DirEntry[str]) -> tuple[bool, int]:
@@ -175,6 +177,7 @@ def iter_files_no_links(
                 entries = sorted(iterator, key=lambda item: item.name)
         except OSError:
             stats.unreadable_dirs += 1
+            stats.unreadable_paths.append(str(current))
             continue
         for entry in entries:
             walked += 1
@@ -199,4 +202,5 @@ def iter_files_no_links(
                 elif entry.is_file(follow_symlinks=False):
                     yield Path(entry.path)
             except OSError:
+                stats.unreadable_paths.append(entry.path)
                 continue

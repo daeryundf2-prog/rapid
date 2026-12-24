@@ -89,6 +89,7 @@ def build_run_source_record(
                 run_outputs={key: str(value) for key, value in (outputs or {}).items()},
                 status_context="run-summary",
             ),
+            "warnings": list(image_result.warnings),
             "commercial_grade_ready": image_result.commercial_grade_ready,
         }
     if isinstance(image_result, ArchiveImageExtractionResult):
@@ -99,6 +100,7 @@ def build_run_source_record(
             "stage_dir": str(image_result.stage_dir),
             "tool": image_result.tool,
             "source_integrity": image_result.source_integrity,
+            "warnings": list(image_result.warnings),
             "commercial_grade_ready": image_result.commercial_grade_ready,
         }
     if isinstance(image_result, VirtualDiskExtractionResult):
@@ -128,6 +130,7 @@ def build_run_source_record(
                 run_outputs={key: str(value) for key, value in (outputs or {}).items()},
                 status_context="run-summary",
             ),
+            "warnings": list(image_result.warnings),
             "commercial_grade_ready": image_result.commercial_grade_ready,
         }
     return {
@@ -181,6 +184,7 @@ def build_run_source_record(
             run_outputs={key: str(value) for key, value in (outputs or {}).items()},
             status_context="run-summary",
         ),
+        "warnings": list(image_result.warnings),
         "commercial_grade_ready": image_result.commercial_grade_ready,
     }
 

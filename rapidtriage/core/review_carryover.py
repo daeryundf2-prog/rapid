@@ -59,6 +59,7 @@ from .case_db.case_memory import (
     relink_event,
     write_entries,
 )
+from .case_db.helpers import TYPE_CONSTANTS_KEY
 from .case_db.review_conflict import ACTIVE_MARK_SQL, mark_version
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_attribution import RUN_IMPORTED_ACTION
@@ -656,6 +657,7 @@ def _matches_indexed_artifact(
         if not isinstance(stored, dict):
             return False
         stored.pop(ARTIFACT_LOCATOR_KEY, None)
+        stored.pop(TYPE_CONSTANTS_KEY, None)
         payload = rows.payload(path)
         index = int(pointer.rsplit("/", 1)[1])
         raw = next(iter_payload_records(payload, expand=False, offset=index, limit=1), None)

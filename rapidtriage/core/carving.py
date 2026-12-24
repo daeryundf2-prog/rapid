@@ -61,6 +61,7 @@ _CLAIM_END = "_claim_end"
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
+EXTRACT_STEM_MAX_BYTES = 160
 
 STATUS_FOOTER_VALIDATED = "footer-validated"
 STATUS_LENGTH_FIELD = "length-field"
@@ -211,6 +212,9 @@ class CarvingSignature:
     group: str | None = None
     claims_range: bool = True
     fallback: bool = False
+    # WHY: a format whose end marker bytes also occur inside the file gives, for a carve window, the
+    # offset its ``end`` pattern is searched from.
+    footer_start: Callable[[bytes], int] | None = None
 
 
 GIB = formats.GIB
@@ -218,9 +222,13 @@ MIB = formats.MIB
 ZIP_CONTAINER_PROBE_BYTES = 256 * 1024
 
 SIGNATURES: tuple[CarvingSignature, ...] = (
-    CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", b"\xff\xd9", validator=_validate_jpeg),
+    CarvingSignature(
+        "jpeg", ".jpg", b"\xff\xd8\xff", b"\xff\xd9", validator=_validate_jpeg, footer_start=formats.jpeg_footer_start
+    ),
     CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", validator=_validate_png),
-    CarvingSignature("pdf", ".pdf", b"%PDF-", b"%%EOF", validator=_validate_pdf),
+    CarvingSignature(
+        "pdf", ".pdf", b"%PDF-", b"%%EOF", validator=_validate_pdf, footer_start=formats.pdf_footer_start
+    ),
     CarvingSignature(
         "zip", ".zip", b"PK\x03\x04", None, validator=_validate_zip, group="zip", claims_range=False, fallback=True
     ),
@@ -232,7 +240,9 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         validator=_validate_sqlite,
         size_hint=_sqlite_size_hint,
     ),
-    CarvingSignature("gif", ".gif", b"GIF8", b"\x3b", validator=_validate_gif),
+    CarvingSignature(
+        "gif", ".gif", b"GIF8", b"\x3b", validator=_validate_gif, footer_start=formats.gif_footer_start
+    ),
     CarvingSignature("7z", ".7z", b"7z\xbc\xaf\x27\x1c", None, validator=_validate_7z),
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).
@@ -542,6 +552,13 @@ def run_bounded_carving(
     partial = bool(failed or directory_errors)
     unlisted = [{"path": path, "reason": error["reason"]} for path, error in sorted(directory_errors.items())]
     report_skipped = [*failed.values(), *unlisted, *unprocessed]
+    byte_capped = [
+        {"path": str(path), "size": stamp["size"], "scanned_bytes": max_scan_bytes}
+        for path in sources
+        if (key := _source_key(path, source_root)) in completed_sources
+        and (stamp := source_stamps[key]) is not None
+        and stamp["size"] > max_scan_bytes
+    ]
 
     payload = {
         "command": "carve",
@@ -570,6 +587,8 @@ def run_bounded_carving(
             "skipped_count": len(report_skipped),
             "kind_counts": count_kinds(entries),
             "status_counts": count_statuses(entries),
+            "candidate_cap_reached": cap_reached,
+            "byte_capped_source_count": len(byte_capped),
         },
         "resume": {
             "checkpoint_path": str(checkpoint_path),
@@ -578,6 +597,7 @@ def run_bounded_carving(
         },
         "entries": entries,
         "skipped": report_skipped,
+        "byte_capped_sources": byte_capped,
     }
     with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
         write_result(payload, tmp)
@@ -997,7 +1017,11 @@ def _build_candidate_entry(
     if claim_end is not None:
         entry[_CLAIM_END] = claim_end
     if extract:
-        output_path = output_dir / f"{path.stem}-{offset:012x}-{digest[:12]}{signature.extension}"
+        stem = path.stem
+        encoded = os.fsencode(stem)
+        if len(encoded) > EXTRACT_STEM_MAX_BYTES:
+            stem = encoded[:EXTRACT_STEM_MAX_BYTES].decode("utf-8", "ignore")
+        output_path = output_dir / f"{stem}-{offset:012x}-{digest[:12]}{signature.extension}"
         if output_path.write_bytes(carved) != len(carved):
             raise OSError(f"short write in carved extract: {output_path}")
         entry["extracted_path"] = str(output_path)
@@ -1184,7 +1208,11 @@ def carve_candidate(
     if signature.end is None:
         return data[offset:max_end], max_end, STATUS_BOUNDED_HEADER, "header-only-bounded"
 
-    end_at = data.find(signature.end, offset + len(signature.start), max_end)
+    search_from = offset + len(signature.start)
+    if signature.footer_start is not None:
+        window = data if offset == 0 and max_end == len(data) else data[offset:max_end]
+        search_from = max(search_from, offset + signature.footer_start(window))
+    end_at = data.find(signature.end, search_from, max_end)
     if end_at < 0:
         return data[offset:max_end], max_end, STATUS_BOUNDED_NO_FOOTER, "signature-footer"
     end_offset = end_at + len(signature.end) if signature.include_end else end_at

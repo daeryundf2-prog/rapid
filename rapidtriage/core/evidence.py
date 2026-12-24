@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
 import shutil
+import struct
 import sys
 from collections import deque
 from collections.abc import Mapping
@@ -16,7 +18,6 @@ from .archive_image import (
     ARCHIVE_IMAGE_TOOLS,
     missing_archive_image_tools,
 )
-from .audit import compute_sha256
 from .carving import DEFAULT_MAX_CANDIDATES, DEFAULT_MAX_SCAN_BYTES, SIGNATURES
 from .disk_image import (
     RAW_IMAGE_REQUIRED_TOOLS,
@@ -141,6 +142,11 @@ FDE_SIGNATURES: tuple[tuple[bytes, str, str], ...] = (
     (b"-FVE-FS-", "bitlocker-fve-signature", "BitLocker"),
     (b"LUKS\xba\xbe", "luks-signature", "LUKS"),
     (b"EFI PART", "gpt-partition-table", "partition-table-not-encryption"),
+)
+FDE_SCAN_LIMIT_BYTES = 4 * 1024 * 1024
+# WHY: these formats store a disk compressed or in blocks, so their file bytes are not the evidence volume's bytes.
+FDE_CONTAINER_SUFFIXES = (
+    *E01_SUFFIXES, *VIRTUAL_DISK_SUFFIXES, ".ad1", ".l01", ".lx01", ".aff", ".aff4", ".aff4-l", ".dmg", ".wim", ".swm"
 )
 SNAPSHOT_NAME_PATTERNS: tuple[tuple[str, str], ...] = (
     ("com.apple.timemachine.localsnapshots", "apfs-time-machine-local-snapshot"),
@@ -286,36 +292,79 @@ def discover_snapshot_candidates(root: Path, *, limit: int = 50, entry_budget: i
 
 
 def snapshot_candidate(root: Path, path: Path) -> dict[str, object] | None:
-    name = path.name.lower()
-    full = str(path).lower()
-    snapshot_kind = next(
-        (kind for pattern, kind in SNAPSHOT_NAME_PATTERNS if pattern in name or pattern in full),
-        None,
-    )
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        relative = path
+    full = str(relative).lower()
+    snapshot_kind = next((kind for pattern, kind in SNAPSHOT_NAME_PATTERNS if pattern in full), None)
     if snapshot_kind is None:
-        if not {part.lower() for part in path.parts}.intersection(VOLUME_SHADOW_COPY_PATH_PARTS):
+        if not {part.lower() for part in relative.parts}.intersection(VOLUME_SHADOW_COPY_PATH_PARTS):
             return None
         snapshot_kind = "volume-shadow-copy-export"
-    try:
-        relative_path = str(path.relative_to(root))
-    except ValueError:
-        relative_path = str(path)
     return {
         "path": str(path),
-        "relative_path": relative_path,
+        "relative_path": str(relative),
         "snapshot_kind": snapshot_kind,
         "is_directory": path.is_dir(),
         "review_status": "candidate-needs-manual-confirmation",
     }
 
 
-def detect_fde_indicators(source: Path, *, scan_limit: int = 4 * 1024 * 1024) -> dict[str, object]:
+def scan_partition_starts(source: Path) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """BitLocker/LUKS signatures in the first sector of each partition of a raw image, and what was read."""
+    from .e01_native import RawMediaHandle, native_partition_table
+
+    indicators: list[dict[str, object]] = []
+    unread: list[int] = []
+    try:
+        handle = RawMediaHandle(source)
+        try:
+            partitions, _sector_size = native_partition_table(handle)
+            for row in partitions:
+                start = int(row["byte_offset"])
+                handle.seek(start)
+                sector = handle.read(512)
+                if len(sector) < 512:
+                    unread.append(start)
+                    continue
+                for signature, indicator_id, product, position in (
+                    (b"-FVE-FS-", "bitlocker-fve-signature", "BitLocker", 3),
+                    (b"LUKS\xba\xbe", "luks-signature", "LUKS", 0),
+                ):
+                    if sector.startswith(signature, position):
+                        indicators.append(
+                            {
+                                "indicator": indicator_id,
+                                "product_hint": product,
+                                "offset": start + position,
+                                "confidence": "medium",
+                                "partition_number": row.get("partition_number"),
+                            }
+                        )
+        finally:
+            handle.close()
+    except (OSError, ValueError, KeyError, struct.error) as exc:
+        return indicators, {"status": "failed", "error": f"{type(exc).__name__}: {exc}"[:160]}
+    whole_media = any(row.get("whole_media") for row in partitions)
+    return indicators, {
+        "status": "no-partition-table" if whole_media or not partitions else "checked",
+        "partition_count": 0 if whole_media else len(partitions),
+        "unread_partition_offsets": unread,
+    }
+
+
+def detect_fde_indicators(source: Path, *, scan_limit: int = FDE_SCAN_LIMIT_BYTES) -> dict[str, object]:
     indicators: list[dict[str, object]] = []
     scan_status = "not-inspected"
+    scan_coverage = "not-inspected"
+    source_size = 0
+    partition_scan: dict[str, object] | None = None
     if source.is_file():
         scan_status = "completed"
         try:
             with source.open("rb") as handle:
+                source_size = os.fstat(handle.fileno()).st_size
                 blob = handle.read(scan_limit)
         except OSError as exc:
             profile = {
@@ -344,10 +393,26 @@ def detect_fde_indicators(source: Path, *, scan_limit: int = 4 * 1024 * 1024) ->
                     "confidence": "medium" if product in {"BitLocker", "LUKS"} else "low",
                 }
             )
+        suffix = source.suffix.lower()
+        scan_coverage = "whole-file"
+        if source_size > len(blob):
+            scan_status = "partial-scan"
+            scan_coverage = "prefix-only"
+            if suffix in RAW_IMAGE_SUFFIXES:
+                found, partition_scan = scan_partition_starts(source)
+                known = {(item["indicator"], item["offset"]) for item in indicators}
+                indicators.extend(item for item in found if (item["indicator"], item["offset"]) not in known)
+                if partition_scan["status"] == "checked":
+                    scan_coverage = "prefix-and-partition-starts"
+        if suffix in FDE_CONTAINER_SUFFIXES:
+            scan_coverage = "container-bytes-only"
     status = "indicator-found" if any(item["product_hint"] in {"BitLocker", "LUKS"} for item in indicators) else scan_status
     profile: dict[str, object] = {
         "status": status,
         "scan_limit_bytes": scan_limit if source.is_file() else 0,
+        "scan_coverage": scan_coverage,
+        "source_size_bytes": source_size,
+        "partition_scan": partition_scan or {"status": "not-run"},
         "indicators": indicators,
         "lawful_unlock_supported": False,
         "on_the_fly_decryption_supported": False,
@@ -383,6 +448,7 @@ def build_fde_operator_runbook(fde_profile: Mapping[str, object]) -> dict[str, o
     return {
         "profile_version": "fde-operator-runbook-v1",
         "status": status,
+        "scan_coverage": str(fde_profile.get("scan_coverage") or "not-inspected"),
         "product_hints": product_hints,
         "authority_required": True,
         "rapidtriage_unlock_engine": "not-implemented",
@@ -1628,13 +1694,14 @@ def build_verified_export_manifest_profile(
         "profile_version": "forensic-container-verified-export-manifest-v1",
         "manifest_present": True,
         "manifest_path": str(manifest_path.resolve()),
-        "manifest_sha256": compute_sha256(manifest_path),
         "validation_status": "review-required",
         "warnings": [],
     }
     try:
-        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = manifest_path.read_bytes()
+        profile["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        payload = json.loads(raw)
+    except (OSError, ValueError) as exc:
         profile.update(
             {
                 "parse_status": "failed",
@@ -1651,7 +1718,13 @@ def build_verified_export_manifest_profile(
     manifest_source_sha256 = str(payload.get("source_sha256") or payload.get("original_container_sha256") or "")
     required_fields = ["vendor_tool", "vendor_tool_version", "export_root_sha256", "files"]
     missing_required = [field for field in required_fields if not payload.get(field)]
-    source_hash_matches = bool(source_sha256 and manifest_source_sha256 and source_sha256.lower() == manifest_source_sha256.lower())
+    source_hash_matches: bool | None = None
+    source_hash_comparison = "not-compared-no-manifest-hash"
+    if manifest_source_sha256 and not source_sha256:
+        source_hash_comparison = "not-compared-source-hash-not-computed"
+    elif manifest_source_sha256:
+        source_hash_matches = source_sha256.lower() == manifest_source_sha256.lower()
+        source_hash_comparison = "match" if source_hash_matches else "mismatch"
     profile.update(
         {
             "parse_status": "json-parsed",
@@ -1661,6 +1734,7 @@ def build_verified_export_manifest_profile(
             "export_root_sha256": str(payload.get("export_root_sha256") or ""),
             "source_sha256": manifest_source_sha256,
             "source_hash_matches_manifest": source_hash_matches,
+            "source_hash_comparison": source_hash_comparison,
             "file_count": len(files),
             "hashed_file_count": sum(1 for item in files if isinstance(item, dict) and item.get("sha256")),
             "missing_required_fields": missing_required,
@@ -1678,8 +1752,13 @@ def build_verified_export_manifest_profile(
     )
     if missing_required:
         profile["warnings"].append(f"Vendor export manifest is missing required fields: {', '.join(missing_required)}")
-    if manifest_source_sha256 and not source_hash_matches:
+    if source_hash_matches is False:
         profile["warnings"].append("Vendor export manifest source hash does not match the detected container hash.")
+    elif source_hash_comparison == "not-compared-source-hash-not-computed":
+        profile["warnings"].append(
+            "Vendor export manifest source hash was not compared: the container hash was not computed "
+            "(larger than the preflight hash limit, or unreadable). Hash the container and compare it before reporting."
+        )
     return profile
 
 
@@ -1987,7 +2066,7 @@ def with_recovery_unlock_profile(result: EvidenceAdapterResult) -> EvidenceAdapt
     enriched = replace(
         result,
         recovery_unlock_profile=recovery_profile,
-        warnings=[*result.warnings, *snapshot_scan_warnings(recovery_profile)],
+        warnings=[*result.warnings, *snapshot_scan_warnings(recovery_profile), *fde_scan_warnings(recovery_profile)],
     )
     if enriched.image_stress_workflow_profile is not None:
         return enriched
@@ -2001,10 +2080,37 @@ def snapshot_scan_warnings(recovery_profile: Mapping[str, object]) -> list[str]:
     workflow = recovery_profile.get("snapshot_workflow")
     if not isinstance(workflow, Mapping) or not workflow.get("scan_truncated"):
         return []
+    if workflow.get("scan_stop_reason") == "candidate-limit":
+        stopped = f"after {workflow.get('candidate_count', 0):,} candidates (후보 수 제한): more candidates exist"
+    else:
+        stopped = f"at its {workflow.get('scan_entry_budget', 0):,}-entry limit (탐색 제한)"
     return [
-        f"Snapshot scan stopped at its {workflow.get('scan_entry_budget', 0):,}-entry limit (탐색 제한): "
+        f"Snapshot scan stopped {stopped}: "
         "VSS/snapshot folders past it were not checked, so their absence is unknown. "
         "Run rapidtriage vsc-discover on the root before reporting no snapshots."
+    ]
+
+
+def fde_scan_warnings(recovery_profile: Mapping[str, object]) -> list[str]:
+    workflow = recovery_profile.get("fde_unlock_workflow")
+    if not isinstance(workflow, Mapping) or workflow.get("status") == "indicator-found":
+        return []
+    coverage = workflow.get("scan_coverage")
+    if coverage == "container-bytes-only":
+        return [
+            "Encryption scan read the container file's own bytes, not the volume inside it (컨테이너 바이트만 확인): "
+            "whether the volume is encrypted (BitLocker/LUKS) is unknown."
+        ]
+    if coverage not in {"prefix-only", "prefix-and-partition-starts"}:
+        return []
+    partition_scan = workflow.get("partition_scan")
+    unread = partition_scan.get("unread_partition_offsets") if isinstance(partition_scan, Mapping) else None
+    checked = " and the first sector of each partition" if coverage == "prefix-and-partition-starts" else ""
+    return [
+        f"Encryption scan read only the first {workflow.get('scan_limit_bytes', 0):,} of "
+        f"{workflow.get('source_size_bytes', 0):,} bytes{checked} (일부만 확인): "
+        "no BitLocker/LUKS indicator was found there; the rest is unknown."
+        + (f" {len(unread)} partitions start past the end of this file and were not read." if unread else "")
     ]
 
 

@@ -9,7 +9,6 @@ from pathlib import Path
 from .docs import write_result
 from .e01 import (
     build_e01_segment_set_profile,
-    discover_e01_segments,
     ewf_segment_number,
     is_e01_path,
     stable_manifest_sha256,
@@ -64,9 +63,15 @@ def compute_ewf_media_hash(
         media_size = int(handle.get_media_size())
         hashers = {name: hashlib.new(name) for name in DEFAULT_E01_HASH_ALGORITHMS}
         bytes_read = 0
+        read_error = ""
         while bytes_read < media_size:
-            chunk = handle.read(min(chunk_size, media_size - bytes_read))
+            try:
+                chunk = handle.read(min(chunk_size, media_size - bytes_read))
+            except OSError as exc:
+                read_error = str(exc)
+                break
             if not chunk:
+                read_error = "the decoded stream ends early"
                 break
             for hasher in hashers.values():
                 hasher.update(chunk)
@@ -75,10 +80,13 @@ def compute_ewf_media_hash(
     finally:
         handle.close()
     return {
-        "available": True,
-        "reason": "",
+        "available": not read_error,
+        "reason": (
+            f"EWF 매체를 {bytes_read:,}/{media_size:,}바이트까지만 읽어 매체 해시를 계산하지 못했습니다: {read_error}"
+            if read_error else ""
+        ),
         "embedded_hashes": embedded_hashes,
-        "digests": digests,
+        "digests": {} if read_error else digests,
         "media_size_bytes": media_size,
         "bytes_hashed": bytes_read,
     }
@@ -119,7 +127,11 @@ def run_e01_streaming_hash(
     markdown_path = output_dir / "e01-streaming-hash.md"
     is_e01 = is_e01_path(source_path)
     segment_profile = build_e01_segment_set_profile(source_path) if is_e01 else {}
-    segment_paths = tuple(discover_e01_segments(source_path)) if is_e01 else (source_path,)
+    # Hash the very same ordered inventory the report describes.
+    segments = segment_profile["segments"] if is_e01 else [
+        {"path": str(source_path), "segment_number": ewf_segment_number(source_path)}
+    ]
+    segment_paths = tuple(Path(segment["path"]) for segment in segments)
     segment_sizes = {path: path.stat().st_size for path in segment_paths}
     segment_set_size = sum(segment_sizes.values())
     stat = source_path.stat()
@@ -161,7 +173,7 @@ def run_e01_streaming_hash(
             {
                 "path": str(segment_path),
                 "name": segment_path.name,
-                "segment_number": ewf_segment_number(segment_path),
+                "segment_number": segments[segment_index]["segment_number"],
                 "size_bytes": segment_sizes[segment_path],
                 "bytes_hashed": segment_bytes,
                 "digests": {name: hasher.hexdigest() for name, hasher in segment_hashers.items()},
@@ -249,6 +261,8 @@ def run_e01_streaming_hash(
     payload = {**payload_core, "manifest_sha256": stable_manifest_sha256(payload_core)}
     write_result(payload, json_path)
     markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8")
+    if is_e01 and media.get("bytes_hashed") is not None and not media["available"]:
+        raise E01StreamingHashError(f"{media['reason']} (컨테이너 해시는 {json_path}에 저장됨)")
     return payload
 
 

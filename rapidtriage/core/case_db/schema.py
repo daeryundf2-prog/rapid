@@ -229,11 +229,17 @@ def ensure_document_trigram_index(connection: sqlite3.Connection) -> bool:
     """
     if not sqlite_supports_trigram():
         return False
+    if document_trigram_available(connection):
+        return True
     try:
         connection.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS {DOCUMENT_TRIGRAM_TABLE} USING fts5("
             "title, body, content='indexed_document', content_rowid='id', tokenize='trigram')"
         )
+        # WHY: a case DB made before this index already holds documents; searches use the new index alone, so an
+        # index left empty would report that the evidence documents do not contain the keyword.
+        if connection.execute("SELECT 1 FROM indexed_document LIMIT 1").fetchone() is not None:
+            connection.execute(f"INSERT INTO {DOCUMENT_TRIGRAM_TABLE}({DOCUMENT_TRIGRAM_TABLE}) VALUES('rebuild')")
     except sqlite3.OperationalError:
         return False
     return True
@@ -258,7 +264,9 @@ def assert_supported_existing_schema_version(path: Path) -> None:
     if not path.exists():
         return
     try:
-        uri = f"file:{path}?mode=ro"
+        # WHY: a "#" or "%41" in the evidence case folder's name is not part of an SQLite URI path unless escaped;
+        # the unescaped form checked, and even created, a different file.
+        uri = f"{path.resolve().as_uri()}?mode=ro"
         # sqlite3.Connection's context manager commits instead of closing;
         # use closing() so the read-only handle does not keep case.db locked
         # (which breaks temp-dir cleanup on Windows).

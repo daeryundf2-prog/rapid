@@ -258,6 +258,7 @@ class CatalogResult:
     unused_entry_count: int = 0
     truncated: bool = False
     truncated_reason: str = ""
+    unmatched_store_location_count: int = 0
 
     def summary(self) -> dict[str, object]:
         return {
@@ -265,6 +266,7 @@ class CatalogResult:
             "catalog_block_count": self.block_count,
             "shadow_copy_count": len(self.shadow_copies),
             "unused_catalog_entry_count": self.unused_entry_count,
+            "unmatched_store_location_count": self.unmatched_store_location_count,
             "scan_truncated": self.truncated,
             "scan_truncated_reason": self.truncated_reason,
         }
@@ -290,7 +292,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
     if scan_length < len(data):
         result.truncated = True
         result.truncated_reason = f"catalog-block-limit-{MAX_CATALOG_BLOCKS}"
-    by_identifier: dict[str, CatalogEntry] = {}
+    locations: dict[str, bytes] = {}
     # Header links are volume offsets, whereas catalog_entry_offset is a byte
     # offset in the extracted file. Index headers so a link can skip slack or
     # cross non-contiguous volume extents without confusing the two spaces.
@@ -312,11 +314,11 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             break
         if len(block) < BLOCK_BYTES:
             result.block_count += 1
-            _parse_catalog_block(block, offset, result, by_identifier, max_shadow_copies)
+            _parse_catalog_block(block, offset, result, locations, max_shadow_copies)
             result.status = "truncated-last-block"
             break
         result.block_count += 1
-        if _parse_catalog_block(block, offset, result, by_identifier, max_shadow_copies):
+        if _parse_catalog_block(block, offset, result, locations, max_shadow_copies):
             break
         next_volume_offset = _u64(block, 40)
         if next_volume_offset == 0:
@@ -334,19 +336,33 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             result.status = "truncated-linked-block"
             break
         offset = next_offset
+    for record in result.shadow_copies:
+        if record.store_identifier in locations:
+            _apply_store_location(record, locations[record.store_identifier])
+    result.unmatched_store_location_count = len(locations.keys() - {record.store_identifier for record in result.shadow_copies})
     if result.status == "parsed" and not result.shadow_copies:
         result.status = "no-shadow-copies"
     return result
+
+
+def _apply_store_location(record: CatalogEntry, entry: bytes) -> None:
+    record.store_block_list_offset = _u64(entry, 8)
+    record.store_header_offset = _u64(entry, 32)
+    record.store_block_range_list_offset = _u64(entry, 40)
+    record.store_bitmap_offset = _u64(entry, 48)
+    record.ntfs_file_reference = _u64(entry, 56)
+    record.store_allocated_size_bytes = _u64(entry, 64)
+    record.store_previous_bitmap_offset = _u64(entry, 72)
 
 
 def _parse_catalog_block(
     block: bytes,
     block_offset: int,
     result: CatalogResult,
-    by_identifier: dict[str, CatalogEntry],
+    locations: dict[str, bytes],
     max_shadow_copies: int,
 ) -> bool:
-    """Entries of one catalog block into ``result``; True when the walk must stop."""
+    """Entries of one catalog block into ``result`` (type 0x03 into ``locations``); True when the walk must stop."""
     entry_offset = RECORD_BYTES
     while entry_offset + RECORD_BYTES <= len(block):
         entry = block[entry_offset : entry_offset + RECORD_BYTES]
@@ -376,18 +392,9 @@ def _parse_catalog_block(
                 catalog_entry_offset=absolute,
             )
             result.shadow_copies.append(record)
-            by_identifier[identifier] = record
             continue
         if entry_type == ENTRY_TYPE_STORE_LOCATION:
-            record = by_identifier.get(_guid(entry, 16))
-            if record is not None:
-                record.store_block_list_offset = _u64(entry, 8)
-                record.store_header_offset = _u64(entry, 32)
-                record.store_block_range_list_offset = _u64(entry, 40)
-                record.store_bitmap_offset = _u64(entry, 48)
-                record.ntfs_file_reference = _u64(entry, 56)
-                record.store_allocated_size_bytes = _u64(entry, 64)
-                record.store_previous_bitmap_offset = _u64(entry, 72)
+            locations[_guid(entry, 16)] = entry
             continue
         result.status = f"unknown-catalog-entry-type-{entry_type}"
         return True

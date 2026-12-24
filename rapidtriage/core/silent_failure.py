@@ -28,7 +28,7 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "windows-filesystem",
-        ("$mft", "$usnjrnl", "$j", "*.mft", "*$extend/$usnjrnl*"),
+        ("*$mft*", "*$usnjrnl*", "$j", "*.mft"),
         "NTFS filesystem artifacts were present but no filesystem artifacts were emitted.",
     ),
     ArtifactTargetRule(
@@ -48,7 +48,10 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "browser",
-        ("history", "places.sqlite", "cookies", "web data", "login data", "session storage", "local storage"),
+        (
+            "history", "history.db", "places.sqlite", "cookies", "cookies.sqlite", "cookies.binarycookies",
+            "web data", "login data", "*/session storage/*", "*/local storage/*",
+        ),
         "Browser profile stores were present but no browser artifacts were emitted.",
     ),
     ArtifactTargetRule(
@@ -126,7 +129,8 @@ def inventory_target_files(root: Path) -> dict[str, object]:
             if not path.is_file():
                 continue
             scanned += 1
-            normalized = normalize_path(path)
+            # WHY: only the path below the evidence root names an artifact; ".../Samsung/a.jpg" is no SAM hive.
+            normalized = normalize_path(path.relative_to(root) if path != root else Path(path.name))
             for rule in ARTIFACT_TARGET_RULES:
                 if matches_any(normalized, rule.patterns):
                     counts[rule.kind] += 1
@@ -289,13 +293,10 @@ def int_value(payload: Mapping[str, object], key: str, *, parent_key: str | None
 
 
 def normalize_path(path: Path) -> str:
-    return str(path).replace("\\", "/").lower()
+    return "/" + str(path).replace("\\", "/").lower()
 
 
 def matches_any(value: str, patterns: Sequence[str]) -> bool:
+    """Whether ``value`` ("/" + path below the evidence root) or its file name matches a pattern."""
     name = value.rsplit("/", 1)[-1]
-    for pattern in patterns:
-        normalized = pattern.lower()
-        if fnmatch.fnmatch(name, normalized) or fnmatch.fnmatch(value, normalized) or normalized in value:
-            return True
-    return False
+    return any(fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(value, pattern) for pattern in patterns)

@@ -57,7 +57,11 @@ def mismatch_archive_kind(row: RowView) -> str | None:
     from ..files import detect_category_magic
 
     header_kind = detect_category_magic(header, "")
-    if header_kind in {"xz", "cab", "alz"}:
+    if header_kind in {"cab", "alz"}:
+        structure = row.get("archive_structure")
+        confirmed = isinstance(structure, Mapping) and structure.get("format") == header_kind and structure.get("status") == "confirmed"
+        return header_kind if confirmed else None
+    if header_kind == "xz":
         return header_kind
     # Printable category markers alone also occur in plain text.
     if header_kind == "egg" and header[4:6] == b"\x00\x01" and header[10:14] == bytes(4):
@@ -185,20 +189,19 @@ class ZipBombRatio(Rule):
 
 @register("archives.sfx_exe")
 class SfxExecutable(Rule):
-    """Self-extracting archive: an executable carrying archive data, or an SFX flag."""
+    """A ZIP member follows the validated executable image."""
 
-    selector = select(types={"archive-file-inventory", "file-signature-mismatch"})
+    selector = select(types={"archive-file-inventory"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if as_bool(row.get("sfx")) is True or as_bool(profile(row).get("sfx")) is True:
-            return RuleResult(evidence(file=base_name(row.path())))
-        if row.type == "file-signature-mismatch":
-            ext = row.text("actual_extension").lower().lstrip(".") or extension(row.path())
-            if ext == "exe":
-                kind = mismatch_archive_kind(row)
-                if kind is not None:
-                    return RuleResult(evidence(file=base_name(row.path()), signature=kind))
-        return None
+        inventory = profile(row)
+        image_end = inventory.get("pe_image_end")
+        archive_offset = inventory.get("archive_offset")
+        if type(image_end) is not int or type(archive_offset) is not int:
+            return None
+        if as_bool(inventory.get("sfx")) is not True or not 0 < image_end <= archive_offset:
+            return None
+        return RuleResult(evidence(file=base_name(row.path()), pe_image_end=image_end, archive_offset=archive_offset))
 
 
 @register("archives.entry_time_later_than_container")

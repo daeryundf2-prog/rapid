@@ -8,9 +8,11 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from .artifact_profiles import iter_payload_records, resolve_records_path
 from .docs import write_result
 from .validation_qc_controls import build_validation_qc_contract
 
+MAX_CSV_FIELD_CHARS = 2**31 - 1
 MAX_ROWS_PER_TOOL = 100_000
 MAX_RECORD_FIELD_DIFF_ROWS = 5_000
 MAX_REGISTRY_FIELD_DIFF_ROWS = 5_000
@@ -802,8 +804,8 @@ def build_cross_tool_validation_report(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "status": status,
         "min_overlap": min_overlap,
-        "rapid_output": rapid_dataset,
-        "reference_outputs": list(reference_datasets.values()),
+        "rapid_output": _reported_dataset(rapid_dataset),
+        "reference_outputs": [_reported_dataset(dataset) for dataset in reference_datasets.values()],
         "backlog_items": mapped_items,
         "source_evidence_integrity": source_evidence_integrity,
         "independent_review_integrity": independent_review_integrity,
@@ -851,7 +853,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "truncated": truncated,
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
-        "keys": keys[:5000],
+        "keys": keys,
         "key_quality": key_quality,
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
@@ -874,6 +876,15 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "cloud_export_field_index": cloud_export_field_index(rows),
         "cloud_api_field_index": cloud_api_field_index(rows),
     }
+
+
+# WHY: the report lists a sample of a tool's source record keys; the comparison itself uses every key.
+MAX_REPORTED_KEYS = 5000
+
+
+def _reported_dataset(dataset: Mapping[str, object]) -> dict[str, object]:
+    keys = dataset.get("keys")
+    return {**dataset, "keys": keys[:MAX_REPORTED_KEYS] if isinstance(keys, list) else []}
 
 
 def key_quality_profile(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -908,26 +919,57 @@ def primary_identity_key(row: Mapping[str, object]) -> str:
     return keys[0] if keys else ""
 
 
+def _text_encoding(path: Path) -> str:
+    with path.open("rb") as handle:
+        head = handle.read(2)
+    return "utf-16" if head in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+
+
+def _rows_from_json_lines(lines: Iterable[str], path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
+    emitted = 0
+    for number, line in enumerate(lines, start=1):
+        if emitted >= max_rows:
+            return
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CrossToolValidationError(f"{path} line {number} is not valid JSON: {exc.msg}") from exc
+        if isinstance(item, Mapping):
+            yield flatten_mapping(item)
+            emitted += 1
+
+
 def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
     file_format = infer_format(path)
     if file_format == "json":
-        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        try:
+            raw = json.loads(path.read_text(encoding=_text_encoding(path), errors="replace"))
+        except json.JSONDecodeError as exc:
+            if exc.msg != "Extra data":
+                raise CrossToolValidationError(f"{path} is not valid JSON: {exc}") from exc
+            # WHY: EvtxECmd and similar tools write one record per line (JSON Lines format) into a file named .json.
+            with path.open("r", encoding=_text_encoding(path), errors="replace") as handle:
+                yield from _rows_from_json_lines(handle, path, max_rows=max_rows)
+            return
+        if isinstance(raw, Mapping) and any(raw.get(key) for key in ("records_path", "records_file", "artifact_type_profiles")):
+            # WHY: a run's artifacts JSON keeps a preview of its rows and hoists shared fields out of them; the
+            # tool comparison needs every evidence row, whole.
+            records = resolve_records_path(raw, path)
+            if records is not None and not records.is_file():
+                raise CrossToolValidationError(f"the artifact rows of {path} were not found: {records}")
+            raw = iter_payload_records(raw, payload_path=path)
         yield from rows_from_json(raw, max_rows=max_rows)
         return
     if file_format == "jsonl":
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
-            for index, line in enumerate(handle):
-                if index >= max_rows:
-                    break
-                line = line.strip()
-                if not line:
-                    continue
-                item = json.loads(line)
-                if isinstance(item, Mapping):
-                    yield flatten_mapping(item)
+        with path.open("r", encoding=_text_encoding(path), errors="replace") as handle:
+            yield from _rows_from_json_lines(handle, path, max_rows=max_rows)
         return
     if file_format == "csv":
-        with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+        csv.field_size_limit(max(csv.field_size_limit(), MAX_CSV_FIELD_CHARS))
+        with path.open("r", encoding=_text_encoding(path), errors="replace", newline="") as handle:
             reader = csv.DictReader(handle)
             for index, row in enumerate(reader):
                 if index >= max_rows:
@@ -938,17 +980,16 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
 
 
 def rows_from_json(raw: object, *, max_rows: int) -> Iterable[dict[str, object]]:
-    candidates: list[object] = []
-    if isinstance(raw, list):
-        candidates = raw
-    elif isinstance(raw, Mapping):
+    candidates: Iterable[object]
+    if isinstance(raw, Mapping):
+        candidates = [raw]
         for key in ("artifacts", "events", "results", "records", "rows", "indicators", "candidates"):
             value = raw.get(key)
             if isinstance(value, list):
                 candidates = value
                 break
-        if not candidates:
-            candidates = [raw]
+    else:
+        candidates = raw if isinstance(raw, Iterable) and not isinstance(raw, str) else []
     emitted = 0
     for item in candidates:
         if isinstance(item, Mapping):
@@ -1609,23 +1650,25 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
     event_id = first_value(row, ("event_id", "EventID"))
     provider = first_value(row, ("provider_name", "Provider"))
     channel = first_value(row, ("channel", "Channel"))
-    if event_record_id is not None:
-        composites.append(normalize_key(f"evtx-record:{event_record_id}"))
+    # WHY: the first key identifies the row in the duplicate check, so the most specific one goes first: two channels
+    # both have an evidence record 1, and one registry key holds many values.
     if event_record_id is not None and channel is not None:
         composites.append(normalize_key(f"evtx-record:{channel}:{event_record_id}"))
+    if event_record_id is not None:
+        composites.append(normalize_key(f"evtx-record:{event_record_id}"))
     if event_id is not None and provider is not None:
-        composites.append(normalize_key(f"evtx-event:{provider}:{event_id}"))
         event_timestamp = evtx_timestamp_identity(first_value(row, EVTX_FIELD_ALIASES["event_created_at"]))
         if event_timestamp:
             composites.append(normalize_key(f"evtx-event:{provider}:{event_id}:{event_timestamp}"))
+        composites.append(normalize_key(f"evtx-event:{provider}:{event_id}"))
 
     key_path = registry_path_value(row, ("key_path", "KeyPath", "registry_path", "RegistryPath", "path", "Path"))
     value_name = first_value(row, ("value_name", "ValueName"))
     cell_offset = first_value(row, ("cell_offset", "CellOffset", "source_offset", "SourceOffset"))
-    if key_path:
-        composites.append(normalize_key(f"registry-key:{key_path}"))
     if key_path and value_name is not None:
         composites.append(normalize_key(f"registry-value:{key_path}:{value_name}"))
+    if key_path:
+        composites.append(normalize_key(f"registry-key:{key_path}"))
     if cell_offset is not None:
         composites.append(normalize_key(f"registry-cell:{normalize_registry_numeric_string(str(cell_offset))}"))
     composites.extend(os_account_key_variants(row))
@@ -1846,6 +1889,8 @@ def input_quality_blockers_for_comparison(
         blockers.append("rapid-output-row-cap-truncated")
     if bool(reference_dataset.get("truncated")):
         blockers.append("reference-output-row-cap-truncated")
+    if int(reference_dataset.get("row_count") or 0) == 0:
+        blockers.append("reference-output-has-no-rows")
     if int(rapid_quality.get("duplicate_key_count") or 0) > 0:
         blockers.append("rapid-output-duplicate-record-keys")
     if int(reference_quality.get("duplicate_key_count") or 0) > 0:
@@ -1855,6 +1900,14 @@ def input_quality_blockers_for_comparison(
     if int(reference_quality.get("unkeyed_row_count") or 0) > 0:
         blockers.append("reference-output-unkeyed-rows")
     return blockers
+
+
+def _field_diff_truncated(
+    rapid_dataset: Mapping[str, object], reference_dataset: Mapping[str, object], common_keys: Sequence[str], row_limit: int
+) -> bool:
+    """WHY: the field indexes hold only each tool's first ``row_limit`` rows, so later evidence rows were not compared."""
+    row_counts = (int(dataset.get("row_count") or 0) for dataset in (rapid_dataset, reference_dataset))
+    return len(common_keys) > row_limit or any(count > row_limit for count in row_counts)
 
 
 def record_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
@@ -1891,8 +1944,6 @@ def evtx_record_key_variants(row: Mapping[str, object]) -> list[str]:
         keys.append(normalize_key(f"evtx-record:{record_id}"))
         if channel is not None and str(channel).strip():
             keys.insert(0, normalize_key(f"evtx-record:{channel}:{record_id}"))
-    if has_event_identity:
-        keys.append(normalize_key(f"evtx-event:{provider}:{event_id}"))
     # Physical record ids renumber in exported channels and BinXML System
     # EventRecordID is not always decoded, so a timestamp-anchored identity
     # gives the trusted diff a stable join across tools. The timestamp
@@ -1902,6 +1953,8 @@ def evtx_record_key_variants(row: Mapping[str, object]) -> list[str]:
         if has_event_identity:
             keys.append(normalize_key(f"evtx-event:{provider}:{event_id}:{timestamp}"))
         keys.append(normalize_key(f"evtx-record:ts:{timestamp}"))
+    if has_event_identity:
+        keys.append(normalize_key(f"evtx-event:{provider}:{event_id}"))
     return list(dict.fromkeys(keys))
 
 
@@ -1956,6 +2009,38 @@ def evtx_event_data_field_name(key: str) -> str:
     return ""
 
 
+def _paired_row_keys(
+    rapid_index: Mapping[str, Mapping[str, str]], reference_index: Mapping[str, Mapping[str, str]]
+) -> list[str]:
+    """One shared key per pair of rows, the most specific first; each row is compared once.
+
+    WHY: rows used to be told apart by record number or key path alone, so a second value of one registry key, or
+    record 1 of a second event channel, was skipped and its differing evidence fields reported as no mismatch."""
+
+    def ranks(index: Mapping[str, Mapping[str, str]]) -> dict[str, int]:
+        """Position of each key among its row's keys (they are indexed most specific first)."""
+        seen: dict[int, int] = {}
+        positions: dict[str, int] = {}
+        for key, fields in index.items():
+            positions[key] = seen.get(id(fields), 0)
+            seen[id(fields)] = positions[key] + 1
+        return positions
+
+    rapid_ranks, reference_ranks = ranks(rapid_index), ranks(reference_index)
+    paired_rapid: set[int] = set()
+    paired_reference: set[int] = set()
+    keys: list[str] = []
+    shared = set(rapid_index) & set(reference_index)
+    for key in sorted(shared, key=lambda key: (max(rapid_ranks[key], reference_ranks[key]), key)):
+        rapid_row, reference_row = id(rapid_index[key]), id(reference_index[key])
+        if rapid_row in paired_rapid or reference_row in paired_reference:
+            continue
+        paired_rapid.add(rapid_row)
+        paired_reference.add(reference_row)
+        keys.append(key)
+    return keys
+
+
 def compare_record_fields(
     rapid_dataset: Mapping[str, object],
     reference_dataset: Mapping[str, object],
@@ -1967,16 +2052,7 @@ def compare_record_fields(
         else {}
     )
     common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_record_ids: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        record_id = str(rapid_fields.get("event_record_id") or reference_fields.get("event_record_id") or key)
-        if record_id in seen_record_ids:
-            continue
-        seen_record_ids.add(record_id)
-        common_keys.append(key)
+    common_keys = _paired_row_keys(rapid_index, reference_index)
     compared_field_count = 0
     mismatch_count = 0
     missing_common_field_count = 0
@@ -2037,7 +2113,7 @@ def compare_record_fields(
             }
         )[:500],
         "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > MAX_RECORD_FIELD_DIFF_ROWS,
+        "truncated": _field_diff_truncated(rapid_dataset, reference_dataset, common_keys, MAX_RECORD_FIELD_DIFF_ROWS),
     }
 
 
@@ -2140,22 +2216,7 @@ def compare_registry_fields(
         else {}
     )
     common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_identity: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        identity = str(
-            rapid_fields.get("cell_offset")
-            or reference_fields.get("cell_offset")
-            or rapid_fields.get("key_path")
-            or reference_fields.get("key_path")
-            or key
-        )
-        if identity in seen_identity:
-            continue
-        seen_identity.add(identity)
-        common_keys.append(key)
+    common_keys = _paired_row_keys(rapid_index, reference_index)
 
     compared_field_count = 0
     mismatch_count = 0
@@ -2218,7 +2279,7 @@ def compare_registry_fields(
         "field_match_ratio": field_match_ratio,
         "compared_canonical_fields": compared_fields,
         "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > MAX_REGISTRY_FIELD_DIFF_ROWS,
+        "truncated": _field_diff_truncated(rapid_dataset, reference_dataset, common_keys, MAX_REGISTRY_FIELD_DIFF_ROWS),
     }
 
 
@@ -3778,28 +3839,7 @@ def compare_ntfs_field_indexes(
     rapid_index = rapid_dataset.get(index_key) if isinstance(rapid_dataset.get(index_key), Mapping) else {}
     reference_index = reference_dataset.get(index_key) if isinstance(reference_dataset.get(index_key), Mapping) else {}
     common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_identity: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        identity = str(
-            rapid_fields.get("record_number")
-            or reference_fields.get("record_number")
-            or rapid_fields.get("usn")
-            or reference_fields.get("usn")
-            or rapid_fields.get("record_cursor")
-            or reference_fields.get("record_cursor")
-            or rapid_fields.get("row_id")
-            or reference_fields.get("row_id")
-            or rapid_fields.get("source_offset")
-            or reference_fields.get("source_offset")
-            or key
-        )
-        if identity in seen_identity:
-            continue
-        seen_identity.add(identity)
-        common_keys.append(key)
+    common_keys = _paired_row_keys(rapid_index, reference_index)
     compared_field_count = 0
     mismatch_count = 0
     missing_common_field_count = 0
@@ -3861,7 +3901,7 @@ def compare_ntfs_field_indexes(
         "field_match_ratio": field_match_ratio,
         "compared_canonical_fields": compared_fields,
         "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > row_limit,
+        "truncated": _field_diff_truncated(rapid_dataset, reference_dataset, common_keys, row_limit),
     }
 
 
@@ -4270,7 +4310,7 @@ def file_integrity(path: Path) -> dict[str, object]:
         for entry in sorted(resolved.rglob("*")):
             if not entry.is_file():
                 continue
-            entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+            entry_hash = str(file_integrity(entry)["sha256"])
             hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode())
             size += entry.stat().st_size
         return {

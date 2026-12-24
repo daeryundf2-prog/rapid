@@ -283,13 +283,13 @@ def extract_ntfs_metadata(
                     break
         if sector is None:
             raise NTFSMetadataError("no filesystem partition found in mmls output")
-    elif not any(int(row.get("start_sector") or -1) == sector for row in partitions):
+    elif not any(row.get("start_sector") == sector for row in partitions):
         raise NTFSMetadataError(
             f"requested partition start sector {sector} was not found in mmls output"
         )
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
     partition_row = next(
-        (row for row in partitions if int(row.get("start_sector") or -1) == sector),
+        (row for row in partitions if row.get("start_sector") == sector),
         {"start_sector": sector},
     )
 

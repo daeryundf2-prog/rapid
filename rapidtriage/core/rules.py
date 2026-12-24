@@ -865,7 +865,10 @@ def parse_timestamp(value: str | None) -> dt.datetime | None:
             return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
+    try:
+        return parsed.astimezone(dt.timezone.utc)
+    except OverflowError:  # WHY: a year 1 or 9999 timestamp with an offset can name a UTC instant outside datetime's range
+        return None
 
 
 def compute_sha256(path: str) -> str | None:

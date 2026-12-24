@@ -630,6 +630,9 @@ def extract_warning_messages(
         messages.append("Some selected source paths were missing.")
     if "destination-exists" in skip_reason_counts:
         messages.append("Existing destination files were preserved; enable overwrite only when intended.")
+    unread = skip_reason_counts.get("read-failed", 0) + skip_reason_counts.get("copy-failed", 0)
+    if unread:
+        messages.append(f"{unread} selected files could not be read or copied; see the extract manifest.")
     return messages
 
 

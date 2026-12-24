@@ -81,7 +81,8 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
         "records": sorted(name for name, payload in records.items() if payload is not None),
     }
     bound: list[dict[str, object]] = result["bound"]  # type: ignore[assignment]
-    lines = markdown.splitlines()
+    # WHY: the report formats end a line only at CR, LF or CRLF; an evidence name may hold U+2028 or a form feed.
+    lines = re.split(r"\r\n|\r|\n", markdown)
     bound_lines: set[int] = set()
     evidence_index: int | None = None
     for number, line in enumerate(lines, start=1):

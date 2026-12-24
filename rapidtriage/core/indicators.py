@@ -21,7 +21,8 @@ from .rules import RuleSet
 URL_RE = re.compile(r"https?://[^\s\]\[\)\(\}\{\"'<>]+", re.IGNORECASE)
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
-MAX_SCALAR_LENGTH = 4096
+# WHY: EVTX rows keep script blocks and command lines whole up to 64 KiB; a shorter limit skipped the URLs and addresses in them without a trace.
+MAX_SCALAR_LENGTH = 64 * 1024
 DEFAULT_MAX_INDICATORS = 1000
 DEFAULT_MAX_SOURCES_PER_INDICATOR = 10
 IOC_TI_GAP_ID = "#63"
@@ -751,7 +752,10 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
             if isinstance(item, (Mapping, list)):
                 if is_provenance_subtree(key_text):
                     continue
-                yield from iter_scalar_contexts(item, child_pointer)
+                if isinstance(item, list):
+                    yield from _iter_list_contexts(item, child_pointer, None if is_provenance_leaf(key_text) else context)
+                else:
+                    yield from iter_scalar_contexts(item, child_pointer)
                 continue
             if item is None or is_provenance_leaf(key_text):
                 continue
@@ -760,8 +764,23 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
                 yield child_pointer, text, context
         return
     if isinstance(value, list):
-        for index, item in enumerate(value):
-            yield from iter_scalar_contexts(item, f"{pointer}/{index}")
+        yield from _iter_list_contexts(value, pointer, None)
+
+
+def _iter_list_contexts(
+    items: list[object], pointer: str, context: dict[str, str] | None
+) -> Iterable[tuple[str, str, dict[str, str]]]:
+    """Scalars under a list; its own plain items belong to the field that holds it (``context``; ``None``: not scanned)."""
+    for index, item in enumerate(items):
+        child_pointer = f"{pointer}/{index}"
+        if isinstance(item, list):
+            yield from _iter_list_contexts(item, child_pointer, context)
+        elif isinstance(item, Mapping):
+            yield from iter_scalar_contexts(item, child_pointer)
+        elif context is not None and item is not None:
+            text = str(item)
+            if text and len(text) <= MAX_SCALAR_LENGTH:
+                yield child_pointer, text, context
 
 
 CONTEXT_KEYS: tuple[str, ...] = ("path", "source_path", "artifact_type", "kind", "event_type", "source", "parser")
@@ -992,13 +1011,13 @@ def _iter_stream_events(
     if isinstance(node, Scalar):
         return
     if isinstance(node, LazyArray):
-        for index, item in enumerate(node.items(lazy=True)):
-            yield from _iter_stream_events(item, f"{pointer}/{index}")
+        yield from _iter_stream_array(node, pointer, None)
         return
     if not isinstance(node, LazyObject):
         return
     scalars: dict[str, object] = {}
     scalar_order: list[str] = []
+    list_scalars: list[tuple[str, str]] = []
     hits: list[tuple[str, Mapping[str, object]]] = []
     for key, child in node.members():
         if isinstance(child, Scalar):
@@ -1012,8 +1031,9 @@ def _iter_stream_events(
                 hit_pointer = f"{pointer}/ioc_hits/{index}"
                 if isinstance(hit, Mapping):
                     hits.append((hit_pointer, hit))
-                for scalar_pointer, scalar_text, scalar_context in iter_scalar_contexts(hit, hit_pointer):
-                    yield "scalar", scalar_pointer, scalar_text, scalar_context
+        elif isinstance(child, LazyArray):
+            sink = None if is_provenance_leaf(str(key)) else list_scalars
+            yield from _iter_stream_array(child, f"{pointer}/{escape_pointer(str(key))}", sink)
         else:
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
@@ -1027,9 +1047,25 @@ def _iter_stream_events(
         text = str(item)
         if text and len(text) <= MAX_SCALAR_LENGTH:
             yield "scalar", f"{pointer}/{escape_pointer(str(key))}", text, context
+    for scalar_pointer, text in list_scalars:
+        yield "scalar", scalar_pointer, text, context
     tag = "ioc_root" if not pointer else "ioc"
     for hit_pointer, hit in hits:
         yield tag, hit_pointer, hit, context
+
+
+def _iter_stream_array(node: LazyArray, pointer: str, sink: list[tuple[str, str]] | None) -> Iterable[tuple]:
+    """Events of an array's objects; its plain items go to ``sink`` until the parent's context is complete."""
+    for index, item in enumerate(node.items(lazy=True)):
+        item_pointer = f"{pointer}/{index}"
+        if isinstance(item, LazyArray):
+            yield from _iter_stream_array(item, item_pointer, sink)
+        elif not isinstance(item, Scalar):
+            yield from _iter_stream_events(item, item_pointer)
+        elif sink is not None and item.value is not None:
+            text = str(item.value)
+            if text and len(text) <= MAX_SCALAR_LENGTH:
+                sink.append((item_pointer, text))
 
 
 def add_ioc_scanner_hit_from_dict(
@@ -1510,7 +1546,7 @@ def sha256_file(path: Path) -> str:
 
 def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dict[str, object]]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise IndicatorSummaryError(f"invalid TI feed JSON: {path}") from exc
     if isinstance(payload, list):
@@ -1531,13 +1567,14 @@ def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dic
 
 
 def read_ti_csv(path: Path) -> list[dict[str, object]]:
-    with path.open("r", encoding="utf-8", newline="") as handle:
+    # WHY: Excel and Notepad save UTF-8 with a byte order mark, which would hide the first column or the first indicator.
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return [dict(row) for row in csv.DictReader(handle)]
 
 
 def read_ti_text(path: Path) -> list[dict[str, object]]:
     rows = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         value = line.strip()
         if not value or value.startswith("#"):
             continue

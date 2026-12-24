@@ -5,16 +5,18 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 from .base import (
     ENCODED_POWERSHELL,
+    EVENT_DATA_KEYS,
     EVENTLOG,
     FlagContext,
     RowRef,
     RowView,
     Rule,
     RuleResult,
+    as_list,
     base_name,
     clean_ip,
     evidence,
@@ -491,9 +493,11 @@ class AuditGap(Rule):
         channel = "security" if is_security(row) else row.channel()
         if channel not in {"security", POWERSHELL_OPERATIONAL}:
             return None
+        self.seen.add((channel, row.event_id()))
+        if row.is_duplicate():
+            return None
         self.first.setdefault(channel, row.ref)
         self.counts[channel] += 1
-        self.seen.add((channel, row.event_id()))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
@@ -518,26 +522,34 @@ _DEFENDER_EXCLUSION_KEY_MARKER = "windows defender\\exclusions"
 
 @register("eventlog.defender_exclusion_added")
 class DefenderExclusionAdded(Rule):
-    """Defender 5007 config change whose NewValue is an Exclusions path, or a registry row under
-    ``...\\Windows Defender\\Exclusions``: an exclusion was added so malware there goes unscanned."""
+    """Defender 5007 config change whose new value is an Exclusions path, or a registry key
+    ``...\\Windows Defender\\Exclusions`` holding values: an exclusion was added so malware there goes unscanned."""
 
-    selector = select(types={"eventlog-event", "eventlog-detection", "registry-key"})
+    selector = select(types={"eventlog-event", "eventlog-detection", "registry-key", "registry-key-tree-node"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.type == "registry-key":
+        if row.type in {"registry-key", "registry-key-tree-node"}:
             key_path = row.text("key_path", "key")
             if _DEFENDER_EXCLUSION_KEY_MARKER not in key_path.lower():
                 return None
-            return RuleResult(
-                evidence(key_path=key_path, value_name=row.text("value_name", "name"), value=row.text("value_data", "data"))
-            )
+            # WHY: Windows creates the empty Exclusions\Paths|Extensions|Processes keys itself; the evidence of an exclusion is a value named after it.
+            names = [str(name) for name in as_list(row.get("value_names", "value_name")) if str(name)]
+            if not names:
+                return None
+            return RuleResult(evidence(key_path=key_path, value_name=", ".join(names), value=row.text("value_data", "data")))
         if row.event_id() != "5007" or not is_defender(row):
             return None
-        new_value = row.ev_text("NewValue") or row.ev_text("SettingName")
+        # WHY: Defender EVTX records name these EventData items "New Value" / "Old Value" (with a space); exports drop the space.
+        new_value = row.ev_text("New Value", "NewValue", "SettingName")
         if _DEFENDER_EXCLUSION_MARKER not in new_value.lower():
             return None
         return RuleResult(
-            evidence(event_id="5007", new_value=new_value, old_value=row.ev_text("OldValue"), user=row.ev_text("User", "SubjectUserName"))
+            evidence(
+                event_id="5007",
+                new_value=new_value,
+                old_value=row.ev_text("Old Value", "OldValue"),
+                user=row.ev_text("User", "SubjectUserName"),
+            )
         )
 
 
@@ -603,6 +615,19 @@ _NONINTERACTIVE_HIDDEN = re.compile(
     r"-noninteractive\b.{0,200}-w(?:indowstyle)?\s+hidden|-w(?:indowstyle)?\s+hidden\b.{0,200}-noninteractive\b",
     re.IGNORECASE | re.DOTALL,
 )
+_HOST_APPLICATION = re.compile(r"^\s*HostApplication=(.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+def powershell_host_application(row: RowView) -> str:
+    """``HostApplication=`` command line of a classic PowerShell engine event (400/800)."""
+    # WHY: classic "Windows PowerShell" EVTX records hold unnamed Data strings; the command line is one line of the detail string.
+    for key in EVENT_DATA_KEYS:
+        data = row.details.get(key)
+        for value in data.values() if isinstance(data, Mapping) else ():
+            match = _HOST_APPLICATION.search(value) if isinstance(value, str) else None
+            if match:
+                return match.group(1).strip()
+    return ""
 
 
 @register("eventlog.suspicious_powershell")
@@ -621,6 +646,8 @@ class SuspiciousPowerShell(Rule):
             row.text("script_block_text", "command_line", "payload")
             or row.ev_text("ScriptBlockText", "CommandLine", "Payload", "HostApplication")
         )
+        if not text and event_id in {"400", "800"}:
+            text = powershell_host_application(row)
         if not text:
             return None
         reasons = []

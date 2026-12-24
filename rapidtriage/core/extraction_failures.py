@@ -43,6 +43,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from .audit import keep_previous_version
+
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
 E01_STAGE_STATUS_NAME = "rapidtriage-e01-stage-status.json"
@@ -115,6 +117,21 @@ def extended_length_path(path: Path | str) -> str:
     if absolute.startswith("\\\\"):
         return "\\\\?\\UNC\\" + absolute[2:]
     return "\\\\?\\" + absolute
+
+
+def set_aside_previous_extraction(stage: Path, extract_dir: Path, companions: Sequence[Path] = ()) -> Path | None:
+    """Move an earlier extraction (``extract_dir`` and its companion files) to ``stage/previous/<UTC time>``.
+
+    Nothing is deleted. Returns the new folder, ``None`` when ``extract_dir`` holds nothing; ``extract_dir``
+    exists and is empty afterwards. A symlinked ``extract_dir`` is refused (``OSError``).
+    """
+    if extract_dir.is_symlink():
+        raise OSError(f"extraction folder is a symbolic link: {extract_dir}")
+    moved = None
+    if extract_dir.is_dir() and any(extract_dir.iterdir()):
+        moved = keep_previous_version([extract_dir, *companions], stage / "previous", move=True)
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    return moved
 
 
 def windows_path_length(text: str) -> int:
@@ -1126,6 +1143,16 @@ def run_extraction_gap_recovery(
     )
     warnings.extend(str(item) for item in ads_payload["warnings"])
     icat_failures = int(long_payload["failed_count"]) + sum(1 for row in ads_payload["streams"] if row.get("status") == "icat-failed")
+    if icat_failures:
+        warnings.append(f"{icat_failures} long-path files or alternate data streams could not be read with icat; see the error of each row in the sidecar maps")
+    if ads_payload["skipped_size_cap_count"]:
+        warnings.append(
+            f"{ads_payload['skipped_size_cap_count']} alternate data streams larger than {ads_max_stream_bytes} bytes "
+            f"were listed but not recovered (status skipped-size-cap in {ADS_MAP_NAME})"
+        )
+    size_mismatches = sum(1 for row in long_payload["files"] if row.get("status") == "size-mismatch")
+    if size_mismatches:
+        warnings.append(f"{size_mismatches} long-path files were recovered with a size other than the listed one ({LONG_PATH_MAP_NAME})")
     commands.append(
         {
             "purpose": "icat-gap-recovery",

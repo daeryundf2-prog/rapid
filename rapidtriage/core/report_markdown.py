@@ -10,6 +10,8 @@ differently in every format. Values are therefore encoded, never pasted:
   value starts or ends with a backtick or a space), so its content is literal.
 * :func:`markdown_text` backslash-escapes the inline markup characters of
   plain text (CommonMark backslash escapes).
+* :func:`markdown_line` is :func:`markdown_text` for a value that must stay on
+  its own report line, :func:`markdown_note` a list item for a multi-line note.
 
 :func:`inline_segments` is the matching reader the exporters use.
 """
@@ -48,6 +50,25 @@ def markdown_text(value: object) -> str:
         else:
             out.append(char)
     return "".join(out)
+
+
+# WHY: these characters end a markdown line in every report format, so evidence text holding one could start a
+# heading or list item of its own; the case report shows them as pictures, as markdown_code does.
+_LINE_BREAK_PICTURES = {code: CONTROL_PICTURES[code] for code in (0x0A, 0x0D)}
+
+
+def markdown_line(value: object) -> str:
+    return markdown_text(str(value).translate(_LINE_BREAK_PICTURES))
+
+
+def markdown_note(label: str, value: object) -> list[str]:
+    """``- label: first line`` and every further line of the note as a quote under it."""
+    first, *rest = re.split(r"\r\n|\r|\n", str(value))
+    return [f"- {label}: {markdown_text(first)}", *(f"  > {markdown_text(line)}" for line in rest if line.strip())]
+
+
+def markdown_table_cell(value: object) -> str:
+    return markdown_line(value).replace("|", "\\|")
 
 
 def inline_segments(value: str) -> list[tuple[str, str]]:

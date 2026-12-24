@@ -6,6 +6,7 @@ import datetime as dt
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ..filetime import LOCAL_TIMEZONE_LABELS
 from .constants import (
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     CLOCK_SKEW_REPORT_GRADE_BLOCKERS,
@@ -363,6 +364,7 @@ def build_timezone_validation(
         (case_id,),
     ).fetchall()
     missing = 0
+    undetermined = 0
     timezone_counts: dict[str, int] = {}
     samples = []
     for row in rows:
@@ -372,6 +374,9 @@ def build_timezone_validation(
             missing += 1
         else:
             timezone_counts[timezone] = timezone_counts.get(timezone, 0) + 1
+        # WHY: a local wall clock of unknown zone is no UTC instant; the report must not print one for the event.
+        wall_clock = timezone in LOCAL_TIMEZONE_LABELS
+        undetermined += wall_clock
         normalized = parse_event_timestamp(timestamp)
         if len(samples) < 20:
             samples.append(
@@ -379,10 +384,12 @@ def build_timezone_validation(
                     {
                         "timestamp": timestamp,
                         "timezone": timezone,
-                        "normalized_utc": normalized.isoformat() if normalized else "",
+                        "normalized_utc": normalized.isoformat() if normalized and not wall_clock else "",
                         "timestamp_parse_status": "parsed" if normalized else "unparsed",
                         "parser_assumption": (
-                            "source-timezone-preserved"
+                            "local-wall-clock-zone-undetermined"
+                            if wall_clock
+                            else "source-timezone-preserved"
                             if timezone
                             else "assume-utc-because-source-timezone-missing"
                         ),
@@ -419,7 +426,7 @@ def build_timezone_validation(
     )
     blockers = sorted({*blockers, *report_grade_validation_plan["blockers"]})
     return {
-        "status": "timezone-review-required" if missing else "timezone-fields-present",
+        "status": "timezone-review-required" if missing or undetermined else "timezone-fields-present",
         "commercial_gap_ids": [TIMEZONE_NORMALIZATION_GAP_ID],
         "functional_priority_profile": timezone_clock_functional_profile(
             event_count=len(rows),
@@ -433,6 +440,7 @@ def build_timezone_validation(
         "summary": {
             "event_count": len(rows),
             "missing_timezone_count": missing,
+            "undetermined_timezone_count": undetermined,
             "timezone_counts": timezone_counts,
             "timezone_normalization_manifest_hash": timezone_manifest["manifest_hash"],
             "time_semantics_manifest_hash": time_semantics_manifest["manifest_hash"],
@@ -455,7 +463,7 @@ def build_timezone_validation(
             "commercial_gap_ids": [TIMEZONE_NORMALIZATION_GAP_ID],
             "original_timestamp_preserved": True,
             "normalized_utc_assumption": "timestamps are interpreted as UTC when parser/source timezone is absent",
-            "review_required": bool(missing),
+            "review_required": bool(missing or undetermined),
             "timezone_normalization_manifest_hash": timezone_manifest["manifest_hash"],
             "parser_assumption_matrix_hash": timezone_manifest["parser_assumption_matrix_hash"],
             "time_semantics_manifest_hash": time_semantics_manifest["manifest_hash"],
@@ -830,11 +838,12 @@ def parse_event_timestamp(value: str) -> dt.datetime | None:
         return None
     try:
         parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed.astimezone(dt.timezone.utc)
+    # WHY: a record's empty time such as 0001-01-01T00:00:00+09:00 has no UTC instant in Python's year range.
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
 
 
 def timezone_clock_functional_profile(

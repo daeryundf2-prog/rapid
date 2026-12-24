@@ -409,7 +409,9 @@ def replay_engine_differences(
         current_engine = _engine_of_rows(present)
         if recorded_engine is None and entry.get("row_builds") == []:
             continue
-        if recorded_engine != current_engine:
+        # WHY: the EVTX decoder hands a chunk to Python for what its records hold; the same build repeats that on replay.
+        evtx_handover = entry.get("engine") == "evtx" and (recorded_engine, current_engine) == ("mixed", "rust")
+        if recorded_engine != current_engine and not evtx_handover:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
         if "row_builds" in entry:
             # WHY: Media rows record their producing build digest, so compare every surviving Rust producer.

@@ -2057,7 +2057,7 @@ def build_enterprise_trusted_diff(
         trusted_value = normalize_enterprise_trusted_value(trusted_payload.get(field))
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in ENTERPRISE_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_payload and not mismatches and trusted_tool in ENTERPRISE_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,
@@ -2397,7 +2397,7 @@ def build_security_operations_trusted_diff(
         trusted_value = normalize_enterprise_trusted_value(trusted_payload.get(field))
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in SECURITY_OPERATIONS_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_payload and not mismatches and trusted_tool in SECURITY_OPERATIONS_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

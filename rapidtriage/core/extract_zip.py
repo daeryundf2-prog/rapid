@@ -62,8 +62,8 @@ def _write_verified_member(bundle: zipfile.ZipFile, folder: Path, name: str, siz
     path = folder / name
     try:
         with open_approved(path) as source:
-            # WHY: preserve the exported file's ZIP metadata as ZipFile.write did.
-            info = zipfile.ZipInfo.from_file(path, name)
+            # WHY: ZIP dates start in 1980; an exported file with an older or zeroed time must not block the download.
+            info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.file_size = size
             with bundle.open(info, "w") as member:

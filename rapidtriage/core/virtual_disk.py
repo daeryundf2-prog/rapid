@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .disk_image import (
+    DiskImageExtractionError,
     DiskImageExtractionResult,
     extract_raw_image_to_directory,
     missing_raw_image_tools,
+    raw_image_source_signature,
 )
 from .e01 import (
     TSK_RECOVER_SCOPE_FLAGS,
@@ -25,6 +28,7 @@ from .e01 import (
     image_reportability_decision,
     image_validation_matrix,
     stable_manifest_sha256,
+    tsk_recover_timeout_seconds,
 )
 from .process_bounds import run_bounded_command
 
@@ -54,6 +58,7 @@ VIRTUAL_DISK_REPORT_GRADE_BLOCKERS = [
     "qemu-img-version-matrix-required",
     "large-virtual-disk-known-answer-corpus-required",
 ]
+MAX_DISK_CHAIN_FILES = 64
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 ToolResolver = Callable[[str], str | None]
 
@@ -804,7 +809,43 @@ def missing_virtual_disk_tools(
 
 
 def default_runner(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return run_bounded_command(command)
+    return run_bounded_command(command, encoding="utf-8")
+
+
+def _referenced_disk_files(info: Mapping[str, object]) -> list[str]:
+    """File names a disk makes qemu open besides itself: backing file, external data file, VMDK extents."""
+    names = [info.get("full-backing-filename") or info.get("backing-filename")]
+    specific = info.get("format-specific")
+    data = specific.get("data") if isinstance(specific, Mapping) else None
+    if isinstance(data, Mapping):
+        names.append(data.get("data-file"))
+        extents = data.get("extents")
+        names.extend(row.get("filename") for row in extents if isinstance(row, Mapping)) if isinstance(extents, list) else None
+    return [str(name) for name in names if name]
+
+
+def files_outside_evidence_folder(
+    source_path: Path, info: Mapping[str, object], read_info: Callable[[Path], Mapping[str, object]]
+) -> list[str]:
+    """The files the disk's chain names outside its own folder; qemu-img would copy their bytes into the raw image."""
+    folder = source_path.parent
+    outside: list[str] = []
+    seen = {source_path}
+    pending = [info]
+    while pending and len(seen) <= MAX_DISK_CHAIN_FILES:
+        for name in _referenced_disk_files(pending.pop()):
+            if re.match(r"[A-Za-z][A-Za-z0-9+.-]+:", name):
+                outside.append(name)
+                continue
+            path = (folder / name).resolve()
+            if path in seen:
+                continue
+            seen.add(path)
+            if not path.is_relative_to(folder):
+                outside.append(name)
+            elif path.is_file():
+                pending.append(read_info(path))
+    return outside
 
 
 def extract_virtual_disk_to_directory(
@@ -813,6 +854,7 @@ def extract_virtual_disk_to_directory(
     *,
     runner: CommandRunner = default_runner,
     tool_resolver: ToolResolver = shutil.which,
+    partition_start_sector: int | None = None,
 ) -> VirtualDiskExtractionResult:
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
@@ -844,8 +886,28 @@ def extract_virtual_disk_to_directory(
     info_result = runner(info_command)
     qemu_img_info_profile = build_qemu_img_info_profile(info_result)
 
+    outside = files_outside_evidence_folder(
+        source_path,
+        qemu_img_info_profile["parsed"],
+        lambda path: build_qemu_img_info_profile(runner(["qemu-img", "info", "--output=json", str(path)]))["parsed"],
+    )
+    if outside:
+        raise VirtualDiskExtractionError(
+            f"the virtual disk refers to files outside its own folder ({', '.join(outside[:5])}); qemu-img would copy "
+            "their content into the evidence. Put the parent/extent files next to the disk, or export the disk first."
+        )
+
     convert_command = ["qemu-img", "convert", "-O", "raw", str(source_path), str(converted_raw)]
-    convert_result = runner(convert_command)
+    if runner is default_runner:
+        virtual_size = qemu_img_info_profile["virtual_size"]
+        convert_result = run_bounded_command(
+            convert_command, encoding="utf-8",
+            timeout_seconds=tsk_recover_timeout_seconds(
+                virtual_size if isinstance(virtual_size, int) else source_path.stat().st_size
+            ),
+        )
+    else:
+        convert_result = runner(convert_command)
     command_history = [
         command_record("qemu-img-info", info_command, info_result),
         command_record("qemu-img-raw-conversion", convert_command, convert_result),
@@ -856,12 +918,15 @@ def extract_virtual_disk_to_directory(
     if not converted_raw.exists():
         raise VirtualDiskExtractionError(f"qemu-img did not create expected raw image: {converted_raw}")
 
-    raw_result = extract_raw_image_to_directory(
-        converted_raw,
-        stage / "raw-extract",
-        runner=runner,
-        tool_resolver=tool_resolver,
-    )
+    raw_options = {"partition_start_sector": partition_start_sector, "origin_signature": raw_image_source_signature((source_path,))}
+    if runner is not default_runner:
+        raw_options["runner"] = runner
+    try:
+        raw_result = extract_raw_image_to_directory(
+            converted_raw, stage / "raw-extract", tool_resolver=tool_resolver, **raw_options
+        )
+    except DiskImageExtractionError as exc:
+        raise VirtualDiskExtractionError(str(exc)) from exc
     return VirtualDiskExtractionResult(
         source_path=source_path,
         stage_dir=stage,
@@ -876,5 +941,7 @@ def extract_virtual_disk_to_directory(
         qemu_img_info_profile=qemu_img_info_profile,
         warnings=(
             "Virtual disk direct handling converts to raw before Sleuth Kit recovery; validate conversion logs and source chain metadata.",
+            *(str(item) for item in chain_profile["warnings"]),
+            *raw_result.warnings,
         ),
     )

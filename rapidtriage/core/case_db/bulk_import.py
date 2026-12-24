@@ -125,6 +125,7 @@ def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[obje
 def _prepared_artifacts(
     outputs: Mapping[str, object],
     file_id_for: Callable[[str], int | None],
+    on_unreadable: Callable[[str, str], None] | None = None,
 ) -> Iterator[tuple[object, ...]]:
     """Per-row values of the run's artifact outputs, in import order."""
     encode = json.JSONEncoder(ensure_ascii=False, sort_keys=True, default=str).encode
@@ -135,7 +136,9 @@ def _prepared_artifacts(
         try:
             views = iter_artifact_output_row_views(Path(str(raw_path)))
             first = next(views, None)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if on_unreadable is not None:
+                on_unreadable(name, f"{type(exc).__name__}: {exc}")
             continue
         if first is None:
             continue
@@ -178,17 +181,19 @@ def bulk_import_run_artifacts(
     artifact_ids: dict[tuple[str, int], int],
     batch_rows: int = BULK_IMPORT_BATCH_ROWS,
     on_rows: Callable[[int], None] | None = None,
+    on_unreadable: Callable[[str, str], None] | None = None,
 ) -> int:
     """Insert every ``artifacts_*`` output row (compressed layout only).
 
     ``citations`` is the caller's ``CitationAllocator`` (``next()``);
     ``artifact_ids`` receives ``(output_name, row_index) -> id`` for the
-    timeline import. ``on_rows`` gets the running row count after each batch.
+    timeline import. ``on_rows`` gets the running row count after each batch,
+    ``on_unreadable`` the name and reason of an output that could not be read.
     """
     next_id = next_autoincrement_id(connection, "artifact")
     count = 0
     connection.execute("DROP TRIGGER IF EXISTS artifact_fts_ai")
-    for batch in _threaded(_prepared_artifacts(outputs, file_id_for), batch_rows=batch_rows):
+    for batch in _threaded(_prepared_artifacts(outputs, file_id_for, on_unreadable), batch_rows=batch_rows):
         rows = []
         fts_rows = []
         for (

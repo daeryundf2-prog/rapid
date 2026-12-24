@@ -7,23 +7,43 @@ import re
 import shlex
 import shutil
 import subprocess
+import zlib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audit import compute_sha256
 from .e01_extract_engine import E01_CATALOG_FILE_NAME
-from .e01_lazy import ensure_lazy_tree, lazy_requested
+from .e01_lazy import (
+    STATS_FILE_NAME as LAZY_STATS_FILE_NAME,
+)
+from .e01_lazy import (
+    ensure_lazy_tree,
+    lazy_requested,
+    plan_path_for,
+    stop_lazy_tree,
+)
 from .e01_native import ExtractProgress, native_e01_available, partition_gap_facts
 from .extraction_failures import (
+    ADS_DIR_NAME,
+    ADS_MAP_NAME,
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
+    EXTRACTION_FAILURES_NAME,
+    EXTRACTION_INODE_MAP_NAME,
+    FLS_LISTING_NAME,
+    GAP_RECOVERY_SUMMARY_NAME,
+    LONG_PATH_DIR_NAME,
+    LONG_PATH_MAP_NAME,
+    TSK_RECOVER_STDERR_LOG_NAME,
+    ZERO_BYTE_LISTING_NAME,
     StreamRunner,
     default_stream_runner,
     gap_recovery_enabled,
     gap_recovery_workers,
     record_tsk_recover_stderr,
     run_extraction_gap_recovery,
+    set_aside_previous_extraction,
     text_runner_stream_adapter,
 )
 from .forensic_accuracy import build_accuracy_gate
@@ -371,6 +391,24 @@ class E01ExtractionResult:
 }
 
 
+_EWF_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
+    """EnCase segment extensions after ``.E01`` / ``.Ex01``, in order.
+
+    ``E01``-``E99``, then ``EAA``-``EZZ``, ``FAA``-``FZZ``, ... ``ZZZ`` (``Ex01``-``Ex99``,
+    ``ExAA``-``ExZZ``, ``FxAA``, ... for the Ex family), as libewf names them.
+    """
+    infix = "x" if selected_suffix.lower() == ".ex01" else ""
+    for number in range(1, 100):
+        yield f".E{infix}{number:02d}"
+    for first in _EWF_LETTERS[_EWF_LETTERS.index("E"):]:
+        for second in _EWF_LETTERS:
+            for third in _EWF_LETTERS:
+                yield f".{first}{infix}{second}{third}"
+
+
 def is_e01_path(path: Path) -> bool:
     return path.suffix.lower() in E01_SUFFIXES
 
@@ -386,31 +424,76 @@ def ewf_segment_number(path: Path) -> int | None:
     return None
 
 
+def ewf_letter_segments(paths: Sequence[Path]) -> Iterator[tuple[int, Path]]:
+    """Only a contiguous sequence through E99/Ex99 gives letters segment meaning.
+
+    Without that context even ordinary extensions like .txt and .jpg would
+    match libewf's three-letter numbering scheme.
+    """
+    if len(paths) < 100:
+        return
+    ends = [p for p in paths if p.suffix.lower() in (".e99", ".ex99")]
+    if not ends:
+        return
+    by_name = {p.name.casefold(): p for p in paths}
+    for end in ends:
+        first = end.suffix[:-2] + "01"
+        stem = end.stem.casefold()
+        for number, suffix in enumerate(ewf_segment_suffixes(first), 1):
+            part = by_name.get(stem + suffix.casefold())
+            if part is None:
+                break
+            if number > 99:
+                yield number, part
+
+
 def discover_e01_segments(source_path: Path) -> list[Path]:
-    number = ewf_segment_number(source_path)
-    if number is None:
-        return [source_path]
+    return [path for _, path in _ewf_inventory(source_path)]
+
+
+def _ewf_inventory(source_path: Path) -> list[tuple[int | None, Path]]:
     family_match = re.fullmatch(r"\.(?P<family>E|Ex)\d{2}", source_path.suffix, flags=re.IGNORECASE)
     if not family_match:
-        return [source_path]
+        return [(None, source_path)]
     family = family_match.group("family").lower()
-    candidates: list[Path] = []
-    for candidate in source_path.parent.iterdir():
-        if candidate.stem != source_path.stem:
-            continue
+    siblings = [p for p in source_path.parent.iterdir() if p.stem == source_path.stem]
+    candidates: list[tuple[int | None, Path]] = []
+    for candidate in siblings:
         candidate_number = ewf_segment_number(candidate)
         if candidate_number is None:
             continue
         candidate_family = "ex" if candidate.suffix.lower().startswith(".ex") else "e"
         if candidate_family != family:
             continue
-        candidates.append(candidate.resolve())
-    return sorted(candidates or [source_path], key=lambda path: ewf_segment_number(path) or 0)
+        candidates.append((candidate_number, candidate.resolve()))
+    candidates.sort(key=lambda pair: pair[0] or 0)
+    if len(candidates) >= 99:
+        for number, part in ewf_letter_segments(siblings):
+            if len(part.suffix) == len(source_path.suffix):
+                candidates.append((number, part.resolve()))
+    return candidates or [(ewf_segment_number(source_path), source_path)]
+
+
+def ewf_segment_announces_next(path: Path) -> bool:
+    """Whether an EWF v1 segment closes with a ``next`` section (the image's last one closes with ``done``)."""
+    try:
+        with path.open("rb") as handle:
+            signature = handle.read(8)
+            handle.seek(-76, os.SEEK_END)
+            descriptor = handle.read(76)
+    except OSError:
+        return False
+    return (
+        signature == b"EVF\x09\x0d\x0a\xff\x00"
+        and descriptor[:16].rstrip(b"\0") == b"next"
+        and zlib.adler32(descriptor[:72]) == int.from_bytes(descriptor[72:], "little")
+    )
 
 
 def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
-    segments = discover_e01_segments(source_path)
-    numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
+    inventory = _ewf_inventory(source_path)
+    segments = [path for _, path in inventory]
+    numbers = [number for number, _ in inventory if number is not None]
     warnings: list[str] = []
     if numbers:
         expected = list(range(min(numbers), max(numbers) + 1))
@@ -421,6 +504,11 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             warnings.append(f"EWF split sequence starts at {min(numbers)}; select the first segment or confirm earlier segments are absent.")
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
+    if ewf_segment_announces_next(segments[-1]):
+        warnings.append(
+            f"The last discovered EWF segment {segments[-1].name} ends with a pointer to a further segment; "
+            "later segments are missing or not listed here."
+        )
     return {
         "profile_version": "ewf-segment-set-v1",
         "selected_segment": str(source_path.resolve()),
@@ -433,11 +521,11 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             {
                 "path": str(path),
                 "name": path.name,
-                "segment_number": ewf_segment_number(path),
+                "segment_number": number,
                 "size": path.stat().st_size if path.is_file() else 0,
                 "mtime_ns": path.stat().st_mtime_ns if path.is_file() else None,
             }
-            for path in segments
+            for number, path in inventory
         ],
         "warnings": warnings,
         "validation_status": "review-required" if warnings else "sequence-contiguous",
@@ -1577,6 +1665,83 @@ def _resolve_stream_runner(runner: CommandRunner, stream_runner: StreamRunner | 
     return text_runner_stream_adapter(runner), 1
 
 
+def _set_aside_other_extraction(
+    stage: Path,
+    extract_dir: Path,
+    checkpoint_path: Path,
+    checkpoint: Mapping[str, object],
+    *,
+    source_signature: Mapping[str, object],
+    requested_start_sector: int | None,
+) -> list[dict[str, object]]:
+    """Move the extraction of another image or partition out of ``stage`` (``previous/<time>``).
+
+    Everything below ``extract_dir`` is reported as the current evidence. The folder is reused only
+    when its checkpoint names the same segments and the same requested partition.
+    """
+    if (
+        checkpoint.get("source_signature") == dict(source_signature)
+        and "requested_start_sector" in checkpoint
+        and checkpoint["requested_start_sector"] == requested_start_sector
+    ):
+        return []
+    try:
+        stop_lazy_tree(extract_dir)
+        moved = set_aside_previous_extraction(
+            stage,
+            extract_dir,
+            [
+                checkpoint_path, plan_path_for(extract_dir), stage / LAZY_STATS_FILE_NAME,
+                *(
+                    stage / name
+                    for name in (
+                        ADS_DIR_NAME, ADS_MAP_NAME, E01_CATALOG_FILE_NAME, EXTRACTION_FAILURES_NAME,
+                        EXTRACTION_INODE_MAP_NAME, FLS_LISTING_NAME, GAP_RECOVERY_SUMMARY_NAME, LONG_PATH_DIR_NAME,
+                        LONG_PATH_MAP_NAME, TSK_RECOVER_STDERR_LOG_NAME, ZERO_BYTE_LISTING_NAME, "_system",
+                    )
+                ),
+            ],
+        )
+    except OSError as exc:
+        raise E01ExtractionError(
+            f"the files of an earlier extraction in {extract_dir} could not be set aside: {exc}. "
+            "Choose another output folder."
+        ) from exc
+    return [] if moved is None else [{"stage": "previous-extraction-set-aside", "moved_to": str(moved)}]
+
+
+def extraction_coverage_warnings(
+    segment_set_profile: Mapping[str, object],
+    partitions: Sequence[Mapping[str, object]],
+    start_sector: int | None,
+    command_history: Sequence[Mapping[str, object]],
+) -> list[str]:
+    """What the recovered tree does not cover: missing segments, other partitions, a moved earlier tree."""
+    warnings = [str(item) for item in segment_set_profile.get("warnings") or ()]
+    others = [
+        row
+        for row in partitions
+        if row.get("supported_filesystem_hint")
+        and row.get("start_sector") != start_sector
+        and "efi system" not in str(row.get("description") or "").lower()
+    ]
+    if others:
+        listed = ", ".join(
+            f"sector {row.get('start_sector')} ({row.get('description')}, {int(row.get('size_bytes') or 0) / (1 << 30):.1f} GB)"
+            for row in others[:8]
+        )
+        warnings.append(
+            f"{len(others)} other partitions with a recognized filesystem type were not extracted: {listed}. "
+            "Their files are not in this run; run again with that partition start sector and another output folder."
+        )
+    warnings.extend(
+        f"The output folder held the extraction of another image or partition; it was moved to {row['moved_to']}."
+        for row in command_history
+        if row.get("stage") == "previous-extraction-set-aside"
+    )
+    return warnings
+
+
 def run_e01_extraction_gap_stage(
     *,
     stage: Path,
@@ -1734,7 +1899,10 @@ def extract_e01_to_directory(
             resume_status=build_e01_resume_status(checkpoint_path, checkpoint, resumed=True),
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
-    command_history: list[dict[str, object]] = []
+    command_history: list[dict[str, object]] = _set_aside_other_extraction(
+        stage, extract_dir, checkpoint_path, checkpoint,
+        source_signature=source_signature, requested_start_sector=partition_start_sector,
+    )
     direct_ewf_probe: subprocess.CompletedProcess[str] | None = None
     direct_fs_probe: subprocess.CompletedProcess[str] | None = None
     resolved_engine = resolve_e01_engine(engine)
@@ -2015,7 +2183,7 @@ def extract_e01_to_directory(
         ]
         tool_inputs = checkpoint_payload["tool_inputs"]
         selected_partition = next(
-            (p for p in partition_table if int(p.get("start_sector") or -1) == start_sector),
+            (p for p in partition_table if p.get("start_sector") == start_sector),
             {},
         )
         selected_partition_bytes = int(
@@ -2082,6 +2250,7 @@ def extract_e01_to_directory(
         warnings.append(
             "E01/Ex01 direct extraction is an orchestrated libewf/Sleuth Kit workflow; validate results against case requirements."
         )
+        warnings.extend(extraction_coverage_warnings(segment_set_profile, partition_table, start_sector, command_history))
         warnings.extend(gap_warnings)
         return E01ExtractionResult(
             source_path=source_path,
@@ -2253,6 +2422,11 @@ def _extract_e01_native_fallback(
             out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
         )
     )
+    # WHY: selective extraction leaves .exe/.dll, the usual CompactOS files, out of the tree; only the catalog JSONL
+    # pass counts those whose NTFS data stream holds no content.
+    stats["content_unavailable_files"] = max(
+        int(stats.get("content_unavailable_files") or 0), int(catalog_status.get("content_unavailable_files") or 0)
+    )
     # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
     # (the Rust engine's own skipped_files/skipped_bytes land in native_extraction_stats below);
     # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
@@ -2283,6 +2457,7 @@ def _extract_e01_native_fallback(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        "native_content_unavailable": list(result.get("content_unavailable") or []),
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
         "e01_catalog": catalog_status,
@@ -2346,8 +2521,43 @@ def _extract_e01_native_fallback(
         "best-effort deleted-record sweep; ADS streams, reparse targets, and "
         "encrypted volumes are not expanded.",
     ]
+    warnings.extend(extraction_coverage_warnings(segment_set_profile, marked, selected_start_sector, command_history))
     if extract_engine.get("notice_ko"):
         warnings.append(str(extract_engine["notice_ko"]))
+    live_errors = int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0)
+    if live_errors > 0:
+        warnings.append(
+            f"{live_errors:,} entries of the allocated tree and {int(stats.get('deleted_read_errors') or 0):,} "
+            "deleted records could not be read and are missing from the recovered files (NTFS metadata "
+            "records that have no unnamed data stream, such as $Secure, are counted here too)."
+        )
+    if stats.get("short_files"):
+        warnings.append(
+            f"{stats.get('short_files'):,} recovered files hold fewer bytes than their MFT record declares: "
+            "part of their data lies outside the image. Their hashes do not match the original files."
+        )
+    if stats.get("content_unavailable_files"):
+        warnings.append(
+            f"{stats.get('content_unavailable_files'):,} recovered files hold zeros instead of their content: Windows "
+            "keeps it outside the plain data stream (CompactOS/WOF compression, deduplication) or in the cloud "
+            "(online-only files). Their hashes do not identify the original files; native_content_unavailable "
+            "lists them (the first 1,000)."
+        )
+    if extract_engine.get("media_reader") == "rust-ewf" and extract_engine.get("python_reads"):
+        warnings.append(
+            f"{int(extract_engine['python_reads']):,} reads hit EWF chunks whose stored checksum or compression is "
+            "damaged; libewf fills such chunks with zeros. Verify the image hash before relying on recovered content."
+        )
+    if stats.get("depth_skips"):
+        warnings.append(
+            f"{stats.get('depth_skips'):,} folders nested more than 64 levels deep were not walked; "
+            "their files are missing from the recovered files."
+        )
+    if stats.get("deleted_sweep_unread_records"):
+        warnings.append(
+            "The deleted-record sweep stopped after 100,000 unreadable MFT records in a row; "
+            f"{stats.get('deleted_sweep_unread_records'):,} later records were not checked for deleted files."
+        )
     if stats.get("truncated"):
         # The active cap, applied separately to the allocated tree and to the deleted-record
         # sweep: RAPIDTRIAGE_NATIVE_MAX_EXTRACT_FILES when set, else sized from the $MFT.
@@ -2419,13 +2629,13 @@ def _extract_e01_native_fallback(
 
 def select_native_recommended_sector(partitions: Sequence[dict[str, object]]) -> int | None:
     best_start = None
-    best_size = -1
+    best_rank = (False, -1)
     for row in partitions:
         if not row.get("supported_filesystem_hint"):
             continue
-        count = int(row.get("sector_count") or 0)
-        if count > best_size:
-            best_size = count
+        rank = (not row.get("logical"), int(row.get("sector_count") or 0))
+        if rank > best_rank:
+            best_rank = rank
             best_start = int(row.get("start_sector") or 0)
     return best_start
 
@@ -2737,7 +2947,7 @@ def mmls_first_filesystem(text: str) -> int | None:
             fallback_size = count
         if any(
             token in lowered
-            for token in ("fat", "exfat", "ntfs", "basic data", "efi system", "msdos", "ext2", "ext3", "ext4", "linux", "xfs")
+            for token in ("fat", "exfat", "ntfs", "basic data", "msdos", "ext2", "ext3", "ext4", "linux", "xfs")
         ):
             if count > best_size:
                 best_start = start
@@ -2754,7 +2964,7 @@ def select_mmls_filesystem(text: str, *, preferred_start_sector: int | None = No
     if preferred_start_sector is None:
         return mmls_first_filesystem(text)
     for partition in partitions:
-        if int(partition.get("start_sector") or -1) == preferred_start_sector:
+        if partition.get("start_sector") == preferred_start_sector:
             if not partition.get("supported_filesystem_hint") and not partition.get("manual_override_allowed"):
                 raise E01ExtractionError(
                     f"requested partition start sector {preferred_start_sector} does not look like a supported filesystem"
@@ -2820,7 +3030,7 @@ def build_partition_selection_metadata(
     requested_start_sector: int | None,
 ) -> dict[str, object]:
     selected = next(
-        (partition for partition in partitions if int(partition.get("start_sector") or -1) == selected_start_sector),
+        (partition for partition in partitions if partition.get("start_sector") == selected_start_sector),
         {},
     )
     marked_partitions = mark_selected_partition(
@@ -3402,7 +3612,8 @@ def build_image_stress_known_answer_profile(
         for item in (fde_workflow or {}).get("indicators", [])
         if isinstance(item, Mapping)
     ]
-    suspected_encryption = bool(fde_indicators) or fde_status in {
+    # WHY: "EFI PART", the GPT header every modern disk format has, is reported as a hint without an encryption product.
+    suspected_encryption = any(item.get("product_hint") in {"BitLocker", "LUKS"} for item in fde_indicators) or fde_status in {
         "indicator-found",
         "unlock-material-required",
         "external-unlock-required-if-detected",

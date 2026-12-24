@@ -296,10 +296,11 @@ def run_rust_extraction(
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
     skip_extensions: frozenset[str] = frozenset(),
+    unavailable: list[dict[str, object]] | None = None,
 ) -> bool:
-    """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
-    (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
-    ``collisions`` untouched) when the extension fails on this image."""
+    """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``) and
+    ``unavailable`` (``content_unavailable``); False (``status`` switched to the Python fallback, any
+    files it wrote removed, ``stats`` and the lists untouched) when the extension fails on this image."""
     module, _problem = load_extract_extension()
     if module is None:
         return False
@@ -352,6 +353,8 @@ def run_rust_extraction(
         return False
     stats.update({key: int(value) for key, value in dict(result["stats"]).items()})
     collisions.extend(dict(entry) for entry in result["output_name_collisions"])
+    if unavailable is not None:
+        unavailable.extend(dict(entry) for entry in result.get("content_unavailable") or ())
     status["media_reader"] = str(result["media_reader"])
     status["python_reads"] = int(result["python_reads"])
     status["rerun_reason"] = result["rerun_reason"]
@@ -458,5 +461,7 @@ def run_e01_catalog(
         "files": int(stats["files"]),
         "bytes": int(stats["bytes"]),
         "errors": int(stats["errors"]),
+        "short_files": int(stats.get("short_files") or 0),
+        "content_unavailable_files": int(stats.get("content_unavailable_files") or 0),
         "seconds": round(float(stats["seconds"]), 3),
     }

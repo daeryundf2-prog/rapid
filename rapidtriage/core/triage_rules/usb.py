@@ -21,7 +21,7 @@ from .base import (
 from .lnk import normalize_vsn, volume_serial
 from .registry import normalize_serial
 
-USB_DEVICE = select(types={"windows-usb-device", "registry-usb", "usb-setupapi-device-install-candidate"})
+USB_DEVICE = select(types={"windows-usb-device", "registry-usb", "usb-setupapi-device"})
 PARTITION_CHANNEL = "microsoft-windows-partition/diagnostic"
 DRIVER_FRAMEWORKS_CHANNEL = "microsoft-windows-driverframeworks-usermode/operational"
 KEYBOARD_CLASS_GUID = "{4d36e96b-e325-11ce-bfc1-08002be10318}"
@@ -51,6 +51,22 @@ def device_serial(row: RowView) -> str:
     return normalize_serial(row.get("serial_number", "serial", "usb_serial_number"))
 
 
+def os_generated_serial(row: RowView) -> bool:
+    """The instance ID was made by Windows: the registry row says so; a SetupAPI row shows ``&`` as its second character."""
+    if row.type == "usb-setupapi-device":
+        return row.text("serial_number")[1:2] == "&"
+    return row.flag("serial_is_os_generated") is True
+
+
+def local_clock_in_incident(moment: dt.datetime | None, ctx: FlagContext) -> bool:
+    """A wall clock of unknown zone (read as UTC digits) is in the incident window for some offset -12:00..+14:00."""
+    if moment is None or not ctx.has_incident_window:
+        return False
+    if ctx.incident_start is not None and moment + dt.timedelta(hours=12) < ctx.incident_start:
+        return False
+    return ctx.incident_end is None or moment - dt.timedelta(hours=14) <= ctx.incident_end
+
+
 def is_usbstor(row: RowView) -> bool:
     key = row.text("key_path", "key").lower()
     return "\\usbstor\\" in key or "usbstor" in row.text("device_class_id").lower() or row.text("device_class_id").lower().startswith("disk&")
@@ -66,9 +82,17 @@ class NewDevice(Rule):
         if not ctx.has_incident_window:
             return None
         moment = row.time("first_install_at", "install_at", "timestamp")
-        if not ctx.in_incident(moment):
+        shown: object = moment
+        note = None
+        if row.type == "usb-setupapi-device":
+            # WHY: setupapi.dev.log writes local time without an offset, so the text is cited as written, never as UTC.
+            if not local_clock_in_incident(moment, ctx):
+                return None
+            shown = row.text("first_install_at", "install_at", "timestamp")
+            note = "SetupAPI 로그의 현지 시각(시간대 미확정): 사건 시간대와의 비교는 UTC-12~+14 범위로 판정"
+        elif not ctx.in_incident(moment):
             return None
-        return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=moment))
+        return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=shown), note=note)
 
 
 GENERIC_SERIALS = frozenset({"", "0", "00000000", "0000000000000000", "000000000000", "123456789", "12345678", "AAAAAAAAAAAA"})
@@ -87,11 +111,14 @@ class SerialMissing(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         serial = device_serial(row)
         name = row.text("friendly_name", "product")
-        if row.flag("serial_is_os_generated") is True:
+        if not serial and row.type == "usb-setupapi-device":
+            # WHY: the log line named a hardware ID without an instance, which is no evidence about the serial.
+            return None
+        if os_generated_serial(row):
             return RuleResult(evidence(device=name, serial=serial), note="OS가 만든 인스턴스 ID(장치 고유 시리얼 아님)")
         if serial in GENERIC_SERIALS or len(set(serial)) == 1:
             return RuleResult(evidence(device=name, serial=serial), note="시리얼이 없거나 일반값")
-        self.by_serial[serial].append((row.ref, f"{row.text('vid')}:{row.text('pid')}"))
+        self.by_serial[serial].append((row.ref, f"{row.text('vid')}:{row.text('pid')}".upper()))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
@@ -149,7 +176,7 @@ class NonStorageHid(Rule):
     enumeration batch)."""
 
     selector = select(
-        types={"windows-usb-device", "registry-usb", "usb-setupapi-device-install-candidate", "amcache-device-pnp"},
+        types={"windows-usb-device", "registry-usb", "usb-setupapi-device", "amcache-device-pnp"},
     )
 
     def __init__(self, params=None) -> None:

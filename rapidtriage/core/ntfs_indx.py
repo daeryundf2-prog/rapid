@@ -30,6 +30,9 @@ sequence numbers do not match is still parsed, with every row of it flagged
 that the array would have restored.
 
 Slack is carved at 8-byte alignment (the alignment NTFS writes entries at).
+When the last entry of a leaf is removed, the 16-byte end entry moves down over
+that entry's header and leaves its ``$FILE_NAME`` key behind; such a key is read
+without a file reference (``index-entry-header-overwritten``).
 A candidate becomes a row only when it passes the plausibility gate of
 :func:`parse_index_entry`; every rejection is counted by reason in
 :class:`IndxScan` (``rejected_reasons``) with bounded samples, so a slack
@@ -144,7 +147,7 @@ class IndxScan:
 
 
 def _filetime_plausible(value: int) -> bool:
-    """1980-01-01 .. 2104-12-31, the window the ``$LogFile`` name carver already uses."""
+    """The FILETIME window the ``$LogFile`` name carver already uses."""
     return FILETIME_MIN_PLAUSIBLE <= value <= FILETIME_MAX_PLAUSIBLE
 
 
@@ -154,7 +157,7 @@ def split_reference(value: int) -> tuple[int, int]:
 
 
 def parse_index_entry(
-    data: bytes, offset: int, *, region: str, limit: int | None = None
+    data: bytes, offset: int, *, region: str, limit: int | None = None, header_overwritten: bool = False
 ) -> tuple[dict[str, object] | None, str]:
     """Decode one index entry at ``offset``; ``(row, "")`` or ``(None, reject reason)``.
 
@@ -164,14 +167,23 @@ def parse_index_entry(
 
     The gate is deliberately strict for slack: random bytes trivially look like
     an entry header, so a candidate must carry four plausible FILETIMEs, a known
-    namespace, a non-zero parent reference and a printable name whose length
-    fits the region.
+    namespace, a non-zero parent reference and a storable name whose length
+    fits the region. An allocated entry whose key length equals its
+    ``$FILE_NAME`` length is a live name whatever its content: an unusual time,
+    size or character is a warning on the row, never a missing row.
+
+    ``header_overwritten``: the 16 header bytes belong to the node's end entry,
+    so the row has no file reference.
     """
     end = min(len(data), limit if limit is not None else len(data))
     if offset + ENTRY_HEADER_SIZE + FILE_NAME_HEADER_SIZE > end:
         return None, "entry-past-end-of-buffer"
     file_reference, entry_length, key_length, entry_flags = struct.unpack_from("<QHHH", data, offset)
     key = offset + ENTRY_HEADER_SIZE
+    name_length = data[key + 64]
+    key_consistent = not header_overwritten and key_length == FILE_NAME_HEADER_SIZE + 2 * name_length
+    live = region == "allocated" and key_consistent
+    warnings: list[str] = []
     parent_reference = int.from_bytes(data[key : key + 8], "little")
     parent_record, parent_sequence = split_reference(parent_reference)
     if parent_record == 0:
@@ -180,12 +192,15 @@ def parse_index_entry(
         return None, "parent-reference-zero"
     times = struct.unpack_from("<QQQQ", data, key + 8)
     if not all(_filetime_plausible(value) for value in times):
-        return None, "filetime-implausible"
+        if not live:
+            return None, "filetime-implausible"
+        warnings.append("filetime-implausible")
     allocated_size, file_size = struct.unpack_from("<QQ", data, key + 40)
     if allocated_size >= MAX_PLAUSIBLE_SIZE or file_size >= MAX_PLAUSIBLE_SIZE:
-        return None, "size-field-implausible"
+        if not live:
+            return None, "size-field-implausible"
+        warnings.append("size-field-implausible")
     file_attributes = int.from_bytes(data[key + 56 : key + 60], "little")
-    name_length = data[key + 64]
     namespace = data[key + 65]
     if name_length == 0 or name_length > MAX_NAME_CHARS:
         return None, "name-length-out-of-range"
@@ -194,15 +209,29 @@ def parse_index_entry(
     name_end = key + FILE_NAME_HEADER_SIZE + 2 * name_length
     if name_end > end:
         return None, "name-past-end-of-buffer"
+    raw_name = data[key + FILE_NAME_HEADER_SIZE : name_end]
     try:
-        file_name = data[key + FILE_NAME_HEADER_SIZE : name_end].decode("utf-16le")
+        file_name = raw_name.decode("utf-16le")
     except UnicodeDecodeError:
-        return None, "name-not-utf16"
-    if not file_name or any(not char.isprintable() for char in file_name):
-        return None, "name-control-characters"
+        if not key_consistent:
+            return None, "name-not-utf16"
+        file_name = raw_name.decode("utf-16le", errors="replace")
+        warnings.append("name-not-utf16")
+    if any(char < " " for char in file_name):
+        if not live:
+            return None, "name-control-characters"
+        warnings.append("name-control-characters")
     if any(char in ILLEGAL_NAME_CHARS for char in file_name):
-        return None, "name-illegal-characters"
+        if not live:
+            return None, "name-illegal-characters"
+        warnings.append("name-illegal-characters")
+    record_number: int | None
+    sequence_number: int | None
     record_number, sequence_number = split_reference(file_reference)
+    if header_overwritten:
+        file_reference = record_number = sequence_number = None
+        entry_length = key_length = entry_flags = 0
+        warnings.append("index-entry-header-overwritten")
     consumed = max(entry_length if region == "allocated" else 0, name_end - offset)
     return (
         {
@@ -235,7 +264,7 @@ def parse_index_entry(
             "file_size": file_size,
             "file_attributes": file_attributes,
             "directory": bool(file_attributes & FILE_ATTRIBUTE_DIRECTORY),
-            "warnings": [],
+            "warnings": warnings,
         },
         "",
     )
@@ -284,9 +313,23 @@ def _walk_allocated(
     return rows, offset
 
 
-def _carve_slack(buffer: bytes, start: int, end: int, scan: IndxScan) -> list[dict[str, object]]:
-    """Carve former index entries from the node slack, 8-byte aligned."""
+def _overwritten_header_entry(buffer: bytes, used_end: int, end: int) -> dict[str, object] | None:
+    """The removed entry whose header the node's 16-byte end entry now covers, if its key survived."""
+    offset = used_end - ENTRY_HEADER_SIZE
+    entry_length, _key_length, entry_flags = struct.unpack_from("<HHH", buffer, offset + 8)
+    if entry_length != ENTRY_HEADER_SIZE or not entry_flags & 0x02:
+        return None
+    return parse_index_entry(buffer, offset, region="slack", limit=end, header_overwritten=True)[0]
+
+
+def _carve_slack(
+    buffer: bytes, start: int, end: int, scan: IndxScan, *, removed: dict[str, object] | None = None
+) -> list[dict[str, object]]:
+    """Carve former index entries from the node slack, 8-byte aligned (after ``removed``, when given)."""
     rows: list[dict[str, object]] = []
+    if removed is not None:
+        rows.append(removed)
+        start = int(removed["entry_offset"]) + int(removed["consumed_bytes"])  # type: ignore[call-overload]
     offset = start + (-start % SLACK_ALIGNMENT)
     while offset + ENTRY_HEADER_SIZE + FILE_NAME_HEADER_SIZE <= end and len(rows) < MAX_ENTRIES_PER_BUFFER:
         row, reason = parse_index_entry(buffer, offset, region="slack", limit=end)
@@ -344,16 +387,19 @@ def parse_index_buffer(buffer: bytes, scan: IndxScan) -> list[dict[str, object]]
         slack_rows = _carve_slack(data, NODE_HEADER_OFFSET + ENTRY_HEADER_SIZE, len(data), scan)
     else:
         allocated_rows, stopped_at = _walk_allocated(data, first, used_end, scan)
-        slack_rows = _carve_slack(data, max(stopped_at, used_end), allocated_end, scan)
+        slack_start = max(stopped_at, used_end)
+        removed = _overwritten_header_entry(data, used_end, allocated_end) if slack_start == used_end else None
+        slack_rows = _carve_slack(data, slack_start, allocated_end, scan, removed=removed)
 
     # A file reference includes both the MFT record number and its reuse sequence.
     allocated_entries = {(row["file_reference"], str(row["file_name"]).casefold()) for row in allocated_rows}
+    allocated_names = {name for _reference, name in allocated_entries}
     for row in slack_rows:
-        if (row["file_reference"], str(row["file_name"]).casefold()) in allocated_entries:
-            row["also_in_allocated"] = True
+        name = str(row["file_name"]).casefold()
+        live = name in allocated_names if row["file_reference"] is None else (row["file_reference"], name) in allocated_entries
+        row["also_in_allocated"] = live
+        if live:
             row["warnings"] = [*row["warnings"], "name-also-allocated-in-same-node"]
-        else:
-            row["also_in_allocated"] = False
     for row in (*allocated_rows, *slack_rows):
         row["index_buffer_vcn"] = vcn
         row["index_node_flags"] = node_flags

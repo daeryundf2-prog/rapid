@@ -279,7 +279,7 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if computer and len(ctx.hostnames) < 64:
             ctx.hostnames.add(computer.split(".")[0])
         moment = parse_time(view.get("timestamp"))
-        if moment is not None:
+        if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)
         if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC:

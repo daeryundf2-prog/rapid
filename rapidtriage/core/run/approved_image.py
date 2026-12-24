@@ -26,24 +26,7 @@ from ..approved_inputs import (
     approved_parent_fd,
 )
 from ..disk_image import is_raw_image_path
-from ..e01 import is_e01_path
-
-_EWF_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-
-
-def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
-    """EnCase segment extensions after ``.E01`` / ``.Ex01``, in order.
-
-    ``E01``-``E99``, then ``EAA``-``EZZ``, ``FAA``-``FZZ``, ... ``ZZZ`` (``Ex01``-``Ex99``,
-    ``ExAA``-``ExZZ``, ``FxAA``, ... for the Ex family), as libewf names them.
-    """
-    infix = "x" if selected_suffix.lower() == ".ex01" else ""
-    for number in range(1, 100):
-        yield f".E{infix}{number:02d}"
-    for first in _EWF_LETTERS[_EWF_LETTERS.index("E"):]:
-        for second in _EWF_LETTERS:
-            for third in _EWF_LETTERS:
-                yield f".{first}{infix}{second}{third}"
+from ..e01 import ewf_segment_suffixes, is_e01_path
 
 
 def _ewf_segments(path: Path, entries: list[str]) -> list[Path]:

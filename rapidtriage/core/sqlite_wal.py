@@ -20,7 +20,8 @@ SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
 SQLITE_WAL_HEADER_SIZE = 32
 SQLITE_WAL_FRAME_HEADER_SIZE = 24
 SQLITE_DATABASE_HEADER_SIZE = 100
-SQLITE_WAL_MAGIC_VALUES = {0x377F0682: "big-endian", 0x377F0683: "little-endian"}
+# WHY: the WAL format documents 0x377f0682 as little-endian checksum words and 0x377f0683 as big-endian.
+SQLITE_WAL_MAGIC_VALUES = {0x377F0682: "little-endian", 0x377F0683: "big-endian"}
 SQLITE_BTREE_PAGE_TYPES = {
     0x02: "interior-index-btree-page",
     0x05: "interior-table-btree-page",
@@ -917,7 +918,7 @@ def sqlite_deleted_record_candidate_at(
         "cell_offset": cell_offset,
         "cell_end_offset": payload_end,
         "payload_length": payload_length.value,
-        "rowid": rowid.value,
+        "rowid": signed_rowid(rowid.value),
         "payload_sha256": hashlib.sha256(payload).hexdigest(),
         "record_profile": record_profile,
         "anomalies": [],
@@ -976,11 +977,12 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: i
     payload_end = payload_offset + payload_length.value
     anomalies = []
     overflow_page = None
-    local_payload_end = min(payload_end, page_limit)
-    if payload_end > page_limit:
+    local_end = payload_offset + local_payload_size(payload_length.value, page_size)
+    local_payload_end = min(local_end, page_limit)
+    if local_end < payload_end or payload_end > page_limit:
         anomalies.append("payload-truncated-at-page-boundary")
-        if page_limit >= payload_offset + 4:
-            overflow_page = int.from_bytes(page[page_limit - 4 : page_limit], "big")
+        if local_end < payload_end and local_end + 4 <= page_limit:
+            overflow_page = int.from_bytes(page[local_end : local_end + 4], "big")
     payload = page[payload_offset:local_payload_end]
     record_profile = sqlite_record_preview(payload)
     return {
@@ -988,7 +990,7 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: i
         "status": "parsed" if record_profile.get("status") == "parsed" else "parsed-with-record-anomalies",
         "payload_length": payload_length.value,
         "payload_varint_size": payload_length.size_bytes,
-        "rowid": rowid.value,
+        "rowid": signed_rowid(rowid.value),
         "rowid_varint_size": rowid.size_bytes,
         "payload_offset": payload_offset,
         "local_payload_bytes": len(payload),
@@ -997,6 +999,21 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: i
         "record_profile": record_profile,
         "anomalies": anomalies,
     }
+
+
+def signed_rowid(value: int) -> int:
+    """A rowid varint is a 64-bit two's-complement integer."""
+    return value - (1 << 64) if value >= 1 << 63 else value
+
+
+def local_payload_size(payload_length: int, usable_size: int) -> int:
+    """Bytes of a table-leaf payload stored on its own page; the rest is on overflow pages (file format 1.6)."""
+    max_local = usable_size - 35
+    if payload_length <= max_local:
+        return payload_length
+    min_local = (usable_size - 12) * 32 // 255 - 23
+    local = min_local + (payload_length - min_local) % (usable_size - 4)
+    return local if local <= max_local else min_local
 
 
 def read_sqlite_varint(data: bytes, offset: int, limit: int | None = None) -> SqliteVarint:
@@ -1200,7 +1217,8 @@ def sqlite_database_header_profile(database_path: Path) -> dict[str, object]:
         "status": "unavailable",
     }
     try:
-        header = database_path.read_bytes()[:SQLITE_DATABASE_HEADER_SIZE]
+        with database_path.open("rb") as handle:
+            header = handle.read(SQLITE_DATABASE_HEADER_SIZE)
     except OSError as exc:
         return {**profile, "status": "io-error", "error": str(exc)}
     if len(header) < SQLITE_DATABASE_HEADER_SIZE:
@@ -1404,7 +1422,8 @@ def sqlite_freelist_deleted_table_rows(
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
-    if freelist_profile.get("status") != "parsed":
+    # WHY: a freelist longer than the trunk preview, or cut by a damaged trunk, still names readable freed pages.
+    if freelist_profile.get("status") not in {"parsed", "parsed-with-anomalies"}:
         return []
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:

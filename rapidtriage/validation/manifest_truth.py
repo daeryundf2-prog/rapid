@@ -14,6 +14,15 @@ class ExpectedTruthIssue:
     message: str
 
 
+_STATUSES_MEETING_EXPECTATION = {
+    "must_list_metadata": frozenset({"recovered", "partial", "listed_metadata"}),
+    "may_recover_partial": frozenset({"recovered", "partial", "listed_metadata", "not_found"}),
+    "must_not_recover": frozenset({"not_found", "listed_metadata", "unsupported"}),
+    "expected_unsupported": frozenset({"unsupported"}),
+    "expected_inconclusive": frozenset({"inconclusive"}),
+}
+
+
 def expected_truth_issue(
     rapid_item: ObservedItem,
     trusted_item: ObservedItem,
@@ -21,7 +30,11 @@ def expected_truth_issue(
 ) -> ExpectedTruthIssue | None:
     expected_recovery = _string_or_none(expected_item, "expected_recovery")
     if expected_recovery != "must_recover_byte_exact":
-        return None
+        accepted = _STATUSES_MEETING_EXPECTATION.get(expected_recovery or "")
+        observed = {rapid_item.observed_status, trusted_item.observed_status}
+        if accepted is None or observed <= accepted | {"inconclusive"}:
+            return None
+        return _issue("METADATA_MISMATCH", f"observed status differs from {expected_recovery} manifest truth")
 
     expected_item_id = _string_or_none(expected_item, "item_id")
     if expected_item_id is not None and (rapid_item.item_id != expected_item_id or trusted_item.item_id != expected_item_id):
@@ -31,7 +44,7 @@ def expected_truth_issue(
         return _issue("METADATA_MISMATCH", "observed status differs from byte-exact manifest truth")
 
     expected_sha256 = _string_or_none(expected_item, "sha256")
-    if expected_sha256 is not None and (rapid_item.sha256 != expected_sha256 or trusted_item.sha256 != expected_sha256):
+    if expected_sha256 is not None and {rapid_item.sha256, trusted_item.sha256} != {expected_sha256.lower()}:
         return _issue("HASH_MISMATCH", "observed sha256 differs from manifest truth")
 
     expected_size = _int_or_none(expected_item, "size_bytes")

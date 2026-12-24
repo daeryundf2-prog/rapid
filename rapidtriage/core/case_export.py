@@ -194,12 +194,12 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
     return node
 
 
-def _hash_record_node(row: Mapping[str, object]) -> dict[str, object]:
+def _hash_record_node(row: Mapping[str, object], *, target_citation_id: str) -> dict[str, object]:
     facet = {
         "@type": "rapidtriage:HashRecordFacet",
         "rapidtriage:hashScope": str(row["hash_scope"] or ""),
         "rapidtriage:targetType": str(row["target_type"] or ""),
-        "rapidtriage:targetCitationId": str(row["target_id"] or ""),
+        "rapidtriage:targetCitationId": target_citation_id,
         "rapidtriage:calculatedAt": str(row["calculated_at"] or ""),
     }
     return {
@@ -438,9 +438,17 @@ def build_case_uco_document(
         node_id = register(node)
         track_child(event_row["evidence_source_id"], node_id)
 
+    # WHY: a hash record names its target by the row id the import stored (older rows by citation id); without the
+    # row-id lookup every imported evidence hash was exported detached from the file it belongs to.
+    citations_by_row_id = {
+        table: {str(row["id"]): str(row["citation_id"]) for row in rows[table]} for table in ("file_record", "artifact")
+    }
+    hash_targets: dict[int, str] = {}
     for hash_row in rows["hash_record"]:
-        node = _hash_record_node(hash_row)
-        register(node)
+        target_id = str(hash_row["target_id"] or "")
+        citation = citations_by_row_id.get(str(hash_row["target_type"]), {}).get(target_id, target_id)
+        hash_targets[int(hash_row["id"])] = citation
+        register(_hash_record_node(hash_row, target_citation_id=citation))
 
     # Evidence-source provenance records reference their child observables. The first
     # acquisition of a source is summarized on its provenance node; every other acquisition
@@ -519,7 +527,7 @@ def build_case_uco_document(
                     )
                 )
     for hash_row in rows["hash_record"]:
-        target = node_id_by_citation.get(str(hash_row["target_id"] or ""))
+        target = node_id_by_citation.get(hash_targets[int(hash_row["id"])])
         if not target:
             continue
         source = _node_id("hash", str(hash_row["citation_id"]), hash_row["id"])

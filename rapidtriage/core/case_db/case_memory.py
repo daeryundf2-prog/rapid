@@ -44,7 +44,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from ..report_markdown import markdown_code, markdown_text
+from ..report_markdown import markdown_code, markdown_line, markdown_text
 from ..textnorm import normalize_nfc
 from .base import CaseDatabaseError, now_iso
 from .review_conflict import HISTORY_VERSION_SQL, mark_version
@@ -1585,7 +1585,7 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
             )
             lines.append(f"  - 내용: {markdown_text(' '.join(str(entry['text']).split()))}")
             if entry.get("valid_from") or entry.get("valid_to"):
-                lines.append(f"  - 주장하는 시각 범위: {markdown_text(entry.get('valid_from') or '?')} ~ {markdown_text(entry.get('valid_to') or '?')}")
+                lines.append(f"  - 주장하는 시각 범위: {markdown_line(entry.get('valid_from') or '?')} ~ {markdown_line(entry.get('valid_to') or '?')}")
             for source in sources:
                 check = source.get("row_check") or {}
                 verdict = source.get("verdict_now") or {}
@@ -1599,6 +1599,6 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
                     f"판정 {source.get('verdict_status') or 'unreviewed'}"
                     + (f" → 지금 {verdict.get('status')}" if verdict and _verdict_changed(source, verdict) else ""),
                 ]
-                lines.append(f"  - 근거: {markdown_text(' · '.join(part for part in parts if part))}")
+                lines.append(f"  - 근거: {markdown_line(' · '.join(part for part in parts if part))}")
         lines.append("")
     return "\n".join(lines)

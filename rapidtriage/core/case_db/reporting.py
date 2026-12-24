@@ -11,6 +11,7 @@ from ...artifacts.synthetic_media import (
     SYNTHETIC_MEDIA_SCORE_SEMANTICS,
 )
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_markdown import markdown_code, markdown_line
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
     EVIDENCE_SELECTION_REPORT_GRADE_BLOCKERS,
@@ -642,7 +643,7 @@ def render_case_db_report_markdown(
     lines = [
         "# RapidForensic Case DB Report Export",
         "",
-        f"- Case ID: `{case_id}`",
+        f"- Case ID: {markdown_code(case_id)}",
         f"- Selected report candidates: {len(items)}",
         f"- Citation rows: {len(citation_index)}",
         f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
@@ -657,13 +658,14 @@ def render_case_db_report_markdown(
         blockers = profile.get("blockers") if isinstance(profile.get("blockers"), list) else []
         lines.extend(
             [
-                f"### {index}. {item.get('title') or item.get('target_citation_id') or 'report candidate'!s}",
+                f"### {index}. {markdown_line(item.get('title') or item.get('target_citation_id') or 'report candidate')}",
                 "",
-                f"- Review citation: `{item.get('review_citation_id', '')}`",
-                f"- Source citation: `{item.get('target_citation_id', '')}`",
-                f"- Source path: `{profile.get('source_path') or item.get('path') or ''}`",
+                f"- Review citation: {markdown_code(item.get('review_citation_id', ''))}",
+                f"- Source citation: {markdown_code(item.get('target_citation_id', ''))}",
+                f"- Source path: {markdown_code(profile.get('source_path') or item.get('path') or '')}",
                 f"- Review status: `{review.get('status', '')}` / verification `{review.get('verification_status', '')}`",
-                f"- Parser: `{profile.get('parser', '')}` version `{profile.get('parser_version', '')}` confidence `{profile.get('parser_confidence', '')}`",
+                f"- Parser: {markdown_code(profile.get('parser', ''))} version {markdown_code(profile.get('parser_version', ''))}"
+                f" confidence `{profile.get('parser_confidence', '')}`",
                 f"- Source hash: `{profile.get('source_hash_status', 'missing')}`; locator: `{profile.get('source_locator_status', 'missing')}`",
                 f"- Legal limitation: `{profile.get('legal_limitation_status', 'missing')}`",
                 f"- Blockers: {', '.join(str(blocker) for blocker in blockers[:8]) or 'none'}",
@@ -703,7 +705,8 @@ def render_case_db_report_markdown(
     )
     for citation in citation_index[:item_preview_limit]:
         lines.append(
-            f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {citation.get('copy_safe_citation', '')}"
+            f"- {markdown_code(citation.get('citation_id', ''))} {citation.get('role', '')}: "
+            f"{markdown_line(citation.get('copy_safe_citation', ''))}"
         )
     if len(citation_index) > item_preview_limit:
         truncated = True

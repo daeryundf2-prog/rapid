@@ -27,6 +27,7 @@ from typing import Any
 
 from .e01_extract_engine import (
     E01_CATALOG_FILE_NAME,
+    SELECTIVE_EXTRACT_NEVER_SKIP_NAMES,
     SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
     e01_extract_engine_status,
     e01_selective_enabled,
@@ -38,6 +39,7 @@ from .e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -54,6 +56,8 @@ NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 GPT_HEADER_SIGNATURE = b"EFI PART"
 MBR_BOOT_SIGNATURE = 0xAA55  # bytes 55 AA read as little-endian u16
 MBR_GPT_PROTECTIVE = 0xEE
+MBR_EXTENDED_TYPES = frozenset({0x05, 0x0F, 0x85})
+MAX_LOGICAL_PARTITIONS = 128
 
 # GPT partition-type GUIDs → mmls-style description strings (the strings are
 # matched by guess_partition_filesystem / is_supported_mmls_description).
@@ -81,6 +85,13 @@ MBR_TYPE_DESCRIPTIONS = {
     0x06: "FAT16",
     0x01: "FAT12",
     0x04: "FAT16",
+    0x11: "Hidden FAT12",
+    0x14: "Hidden FAT16",
+    0x16: "Hidden FAT16",
+    0x17: "Hidden NTFS / exFAT",
+    0x1B: "Hidden Win95 FAT32",
+    0x1C: "Hidden Win95 FAT32 (LBA)",
+    0x1E: "Hidden Win95 FAT16 (LBA)",
     0x0F: "Extended partition (LBA)",
     0x05: "Extended partition",
     0x82: "Linux swap",
@@ -309,18 +320,29 @@ def open_ewf_segments(segments: list[Path]) -> Any:
 
 
 class RawMediaHandle:
-    """pyewf-handle-shaped view of a raw/dd image file (stdlib), for ``native_partition_table``.
+    """pyewf-handle-shaped view of a raw/dd image (stdlib), for ``native_partition_table``: one file,
+    or the parts of a split image in order.
 
     ``bytes_per_sector`` is 512 unless the image is a 4Kn GPT disk (``EFI PART`` at byte 4096
     and not at byte 512), where it is 4096."""
 
     bytes_per_sector = 512
 
-    def __init__(self, path: Path):
-        self._file = Path(path).open("rb")
-        self._size = os.fstat(self._file.fileno()).st_size
-        head = self._file.read(4096 + 8)
-        self._file.seek(0)
+    def __init__(self, path: Path, *more_parts: Path):
+        self._parts: list[tuple[int, int, Any]] = []
+        self._size = 0
+        self._pos = 0
+        try:
+            for part in (path, *more_parts):
+                stream = Path(part).open("rb")
+                size = os.fstat(stream.fileno()).st_size
+                self._parts.append((self._size, size, stream))
+                self._size += size
+        except OSError:
+            self.close()
+            raise
+        head = self.read(4096 + 8)
+        self.seek(0)
         if head[512:520] != GPT_SIGNATURE and head[4096:4104] == GPT_SIGNATURE:
             self.bytes_per_sector = 4096
 
@@ -328,13 +350,31 @@ class RawMediaHandle:
         return self._size
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        return self._file.seek(offset, whence)
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self._size}[whence]
+        if base + offset < 0:
+            raise ValueError("negative seek position")
+        self._pos = base + offset
+        return self._pos
 
     def read(self, size: int = -1) -> bytes:
-        return self._file.read(size)
+        end = self._size if size < 0 else min(self._size, self._pos + size)
+        out = []
+        for start, length, stream in self._parts:
+            if start + length <= self._pos:
+                continue
+            if self._pos >= end:
+                break
+            stream.seek(self._pos - start)
+            data = stream.read(min(end, start + length) - self._pos)
+            out.append(data)
+            self._pos += len(data)
+            if self._pos < min(end, start + length):
+                break
+        return b"".join(out)
 
     def close(self) -> None:
-        self._file.close()
+        for _start, _length, stream in self._parts:
+            stream.close()
 
 
 class NativeImageError(RuntimeError):
@@ -359,6 +399,11 @@ def open_image_media(image: Path):
     """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image (stdlib).
 
     Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing."""
+    from .disk_image import (
+        contiguous_split_parts,
+        discover_split_image_parts,
+        is_raw_image_path,
+    )
     from .e01 import discover_e01_segments
 
     if is_ewf_file(image):
@@ -373,7 +418,10 @@ def open_image_media(image: Path):
         kind = "ewf"
     else:
         try:
-            handle = RawMediaHandle(Path(image))
+            parts = [Path(image)]
+            if Path(image).suffix[1:].isdigit() and is_raw_image_path(Path(image)):
+                parts = contiguous_split_parts(discover_split_image_parts(Path(image)))
+            handle = RawMediaHandle(*parts)
         except OSError as exc:
             raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
         kind = "raw"
@@ -422,7 +470,7 @@ def locate_ntfs_partition(handle: Any, partition_start_sector: int | None = None
             "selection_method": "volume-image",
         }
     partitions, sector_size = native_partition_table(handle)
-    for row in sorted(partitions, key=lambda item: -int(item.get("sector_count") or 0)):
+    for row in sorted(partitions, key=lambda item: (bool(item.get("logical")), -int(item.get("sector_count") or 0))):
         offset = int(row.get("byte_offset") or 0)
         row_sector_size = sector_size
         if oem_at(offset) != NTFS_OEM_ID and sector_size == 512:
@@ -487,7 +535,7 @@ def _mbr_partitions(sector0: bytes, sector_size: int) -> list[dict[str, object]]
         if ptype == MBR_GPT_PROTECTIVE:
             continue  # real layout lives in the GPT
         description = MBR_TYPE_DESCRIPTIONS.get(ptype, f"0x{ptype:02x}")
-        if ptype in (0x05, 0x0F):
+        if ptype in MBR_EXTENDED_TYPES:
             continue  # extended container; logical drives parsed separately
         parts.append(
             {
@@ -502,6 +550,47 @@ def _mbr_partitions(sector0: bytes, sector_size: int) -> list[dict[str, object]]
                 "boot_flag": entry[0] == 0x80,
             }
         )
+    return parts
+
+
+def _mbr_logical_partitions(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> list[dict[str, object]]:
+    """The logical drives of the MBR's extended partitions (``logical: True``), from the chain of
+    extended boot records: entry 0 is relative to its own record, entry 1 to the container."""
+    parts: list[dict[str, object]] = []
+    seen: set[int] = set()
+    for index in range(4):
+        entry = sector0[0x1BE + index * 16 : 0x1BE + (index + 1) * 16]
+        container = struct.unpack_from("<I", entry, 8)[0]
+        if entry[4] not in MBR_EXTENDED_TYPES or not container:
+            continue
+        record_lba = container
+        while record_lba not in seen and len(seen) < MAX_LOGICAL_PARTITIONS:
+            seen.add(record_lba)
+            reader.seek(record_lba * sector_size)
+            record = reader.read(sector_size)
+            if len(record) < sector_size or struct.unpack_from("<H", record, 510)[0] != MBR_BOOT_SIGNATURE:
+                break
+            drive, link = record[0x1BE:0x1CE], record[0x1CE:0x1DE]
+            start_lba, count = struct.unpack_from("<II", drive, 8)
+            if drive[4] and count:
+                slot = 4 + len(parts)
+                parts.append(
+                    {
+                        "slot": slot,
+                        "partition_number": slot,
+                        "start_sector": record_lba + start_lba,
+                        "sector_count": count,
+                        "sector_size_bytes": sector_size,
+                        "byte_offset": (record_lba + start_lba) * sector_size,
+                        "size_bytes": count * sector_size,
+                        "description": MBR_TYPE_DESCRIPTIONS.get(drive[4], f"0x{drive[4]:02x}"),
+                        "boot_flag": drive[0] == 0x80,
+                        "logical": True,
+                    }
+                )
+            if link[4] not in MBR_EXTENDED_TYPES:
+                break
+            record_lba = container + struct.unpack_from("<I", link, 8)[0]
     return parts
 
 
@@ -551,7 +640,12 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     reader = EwfSectorReader(handle)
     reader.seek(0)
     sector0 = reader.read(sector_size)
-    if len(sector0) < sector_size or struct.unpack_from("<H", sector0, 510)[0] != MBR_BOOT_SIGNATURE:
+    # WHY: an NTFS volume boot record also ends in 55 AA; its boot code bytes are not an MBR table.
+    if (
+        len(sector0) < sector_size
+        or struct.unpack_from("<H", sector0, 510)[0] != MBR_BOOT_SIGNATURE
+        or sector0[3:11] == NTFS_OEM_ID
+    ):
         # No partition table — treat the whole media as one filesystem extent
         # (some images are volume images rather than full disks).
         media_sectors = int(handle.get_media_size()) // sector_size
@@ -571,7 +665,7 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
         ], sector_size
     parts = _gpt_partitions(reader, sector_size)
     if not parts:
-        parts = _mbr_partitions(sector0, sector_size)
+        parts = _mbr_partitions(sector0, sector_size) + _mbr_logical_partitions(reader, sector0, sector_size)
     return parts, sector_size
 
 
@@ -591,8 +685,8 @@ def _gpt_usable_lba_range(reader: EwfSectorReader, sector_size: int) -> tuple[in
 
 def _gap_data_scan(
     reader: EwfSectorReader, start_sector: int, sector_count: int, sector_size: int, chunk_sectors: int
-) -> tuple[int, int | None, int | None]:
-    """``(nonzero_sector_count, first_nonzero_sector, last_nonzero_sector)`` over
+) -> tuple[int, int | None, int | None, int]:
+    """``(nonzero_sector_count, first_nonzero_sector, last_nonzero_sector, unread_sector_count)`` over
     ``[start_sector, start_sector + sector_count)``, read ``chunk_sectors`` at a time."""
     nonzero_count = 0
     first_nonzero: int | None = None
@@ -617,7 +711,7 @@ def _gap_data_scan(
         remaining -= got
         if got < take:
             break
-    return nonzero_count, first_nonzero, last_nonzero
+    return nonzero_count, first_nonzero, last_nonzero, remaining
 
 
 def compute_partition_gaps(
@@ -633,7 +727,8 @@ def compute_partition_gaps(
     # WHY: evidence bytes can sit in unpartitioned sectors a partition-only view never reads.
     Each returned row reports ``start_sector``, ``sector_count``, ``size_bytes`` and whether the
     range holds data (``has_data``, ``nonzero_sector_count``, ``first_nonzero_sector``,
-    ``last_nonzero_sector``). Returns ``[]`` when ``partitions`` is empty or is the single
+    ``last_nonzero_sector``); ``unread_sector_count`` is added when the image ends before the range
+    does. Returns ``[]`` when ``partitions`` is empty or is the single
     ``whole_media`` row ``native_partition_table`` returns for a volume image (no table to have
     gaps around).
     """
@@ -659,7 +754,7 @@ def compute_partition_gaps(
         for gap_start, gap_count in ranges:
             if gap_count <= 0:
                 continue
-            nonzero, first_nz, last_nz = _gap_data_scan(reader, gap_start, gap_count, sector_size, chunk_sectors)
+            nonzero, first_nz, last_nz, unread = _gap_data_scan(reader, gap_start, gap_count, sector_size, chunk_sectors)
             results.append(
                 {
                     "start_sector": gap_start,
@@ -669,6 +764,7 @@ def compute_partition_gaps(
                     "nonzero_sector_count": nonzero,
                     "first_nonzero_sector": first_nz,
                     "last_nonzero_sector": last_nz,
+                    **({"unread_sector_count": unread} if unread else {}),
                 }
             )
         return results
@@ -686,7 +782,7 @@ def format_partition_gap_lines(gaps: Sequence[Mapping[str, object]]) -> list[str
     there is only one range)."""
     if not gaps:
         return []
-    if all(not gap["has_data"] for gap in gaps):
+    if all(not gap["has_data"] and not gap.get("unread_sector_count") for gap in gaps):
         if len(gaps) == 1:
             gap = gaps[0]
             size_kb = int(gap["size_bytes"]) / 1024
@@ -696,10 +792,15 @@ def format_partition_gap_lines(gaps: Sequence[Mapping[str, object]]) -> list[str
     lines = []
     for gap in gaps:
         size_kb = int(gap["size_bytes"]) / 1024
+        unread = int(gap.get("unread_sector_count") or 0)  # type: ignore[call-overload]
         if gap["has_data"]:
             detail = f"데이터 있음 \u2014 0 아닌 섹터 {gap['nonzero_sector_count']}개"
+        elif unread:
+            detail = "읽은 범위에는 데이터 없음"
         else:
             detail = "빈 영역 — 데이터 없음"
+        if unread:
+            detail += f" · 이미지가 먼저 끝나 {unread:,}개 섹터는 읽지 못함"
         lines.append(f"파티션 밖 영역 {_format_gap_range(gap)} ({size_kb:.1f} KB): {detail}")
     return lines
 
@@ -747,7 +848,7 @@ def select_native_partition(
     """Pick a filesystem partition, honoring an explicit start sector."""
     if preferred_start_sector is not None:
         for row in partitions:
-            if int(row.get("start_sector") or -1) == preferred_start_sector:
+            if row.get("start_sector") == preferred_start_sector:
                 if not _is_supported_partition(row):
                     raise ValueError(
                         f"requested partition start sector {preferred_start_sector} does not look like a supported filesystem"
@@ -755,13 +856,13 @@ def select_native_partition(
                 return preferred_start_sector
         raise ValueError(f"requested partition start sector {preferred_start_sector} was not found in the partition table")
     best_start = None
-    best_size = -1
+    best_rank = (False, -1)
     for row in partitions:
         if not _is_supported_partition(row):
             continue
-        count = int(row.get("sector_count") or 0)
-        if count > best_size:
-            best_size = count
+        rank = (not row.get("logical"), int(row.get("sector_count") or 0))
+        if rank > best_rank:
+            best_rank = rank
             best_start = int(row.get("start_sector") or 0)
     return best_start
 
@@ -872,6 +973,7 @@ class _OutputNames:
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
         self.report: list[dict[str, object]] = []
+        self.unavailable: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
         self.deleted_dir = _OutputEntry(self, self.root, DELETED_SWEEP_DIR, None, DELETED_SWEEP_DIR, None)
         if reserve_deleted_dir:
@@ -917,6 +1019,19 @@ class _OutputNames:
         """``entry`` (a file) was not written: no name was left for it or for its directory."""
         self.stats["name_collisions_unresolved"] = self.stats.get("name_collisions_unresolved", 0) + 1
         self._record(entry, "file", "unresolved", None)
+
+    def record_unavailable(self, entry: _OutputEntry, reparse_tag: int) -> None:
+        """``entry`` was written as zeros: Windows keeps its content elsewhere (``reparse_tag``)."""
+        root = self.root.path
+        if len(self.unavailable) < OUTPUT_NAME_COLLISION_REPORT_LIMIT and entry.path is not None and root is not None:
+            self.unavailable.append(
+                {
+                    "output_path": entry.path.relative_to(root).as_posix(),
+                    "source_path": entry.source_path,
+                    "mft_segment": entry.segment,
+                    "reparse_tag": f"0x{reparse_tag:08X}",
+                }
+            )
 
     def directory(self, entry: _OutputEntry) -> Path | None:
         """``entry``'s output directory, created with its parents; None when no name is left."""
@@ -1012,6 +1127,45 @@ def _restore_record_times(rec: Any, path: Path, stats: dict[str, int]) -> None:
     stats["time_restore_skips"] = stats.get("time_restore_skips", 0) + 1
 
 
+def _valid_data_length(rec: Any, entry: _OutputEntry, size: int) -> int:
+    """Bytes of the ``size``-byte unnamed stream that were ever written (NTFS initialized size).
+
+    NTFS reads the rest as zeros; the clusters there still hold what an earlier file left. Paging
+    files are written past the recorded length, so their whole allocation is evidence.
+    """
+    if entry.source_name.lower() in SELECTIVE_EXTRACT_NEVER_SKIP_NAMES:
+        return size
+    try:
+        attributes = rec.attributes.find("", 0x80)
+        if attributes[0].header.resident:
+            return size
+        lead = min((a.header for a in attributes if not a.header.resident), key=lambda header: header.lowest_vcn)
+        if lead.lowest_vcn == 0:
+            valid = int(lead.header.Form.Nonresident.ValidDataLength)
+            if 0 <= valid <= size:
+                return valid
+    except (AttributeError, IndexError, TypeError, ValueError):
+        pass
+    return size
+
+
+def _content_unavailable_tag(rec: Any) -> int | None:
+    """The reparse tag of a file whose unnamed stream has holes because the content is elsewhere: a WOF
+    (CompactOS) or deduplicated file, an online-only cloud file. A link (name-surrogate tag) is none of
+    these, and an undecodable reparse point says nothing about the stream."""
+    try:
+        points = rec.attributes[0xC0]
+        attributes = rec.attributes.find("", 0x80)
+        if not points or attributes[0].header.resident or attributes[0].header.flags & 0x00FF:
+            return None
+        tag = int(points[0].attribute.tag)
+        if tag & REPARSE_TAG_NAME_SURROGATE or not any(lcn is None for lcn, _count in attributes.dataruns()):
+            return None
+        return tag
+    except Exception:
+        return None
+
+
 def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guard: ExtractSpaceGuard | None = None) -> None:
     try:
         size = int(rec.size())
@@ -1033,7 +1187,8 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
     except Exception:
         stats["errors"] += 1
         return
-    remaining = size
+    valid = _valid_data_length(rec, entry, size)
+    position = produced = 0
     try:
         fd = names.create_file(entry, parent)
         if fd is None:
@@ -1041,12 +1196,17 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
             stats["errors"] += 1
             return
         with os.fdopen(fd, "wb") as dst:
-            while remaining > 0:
-                chunk = src.read(min(8 << 20, remaining))
+            while position < valid:
+                want = min(8 << 20, valid - position)
+                chunk = src.read(want)
+                position += want
                 if not chunk:
                     break
                 dst.write(chunk)
-                remaining -= len(chunk)
+                produced += len(chunk)
+            if valid <= produced < size:
+                dst.truncate(size)
+                produced = size
     except Exception:
         stats["errors"] += 1
         names.discard(entry)
@@ -1054,7 +1214,13 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
     assert entry.path is not None
     _restore_record_times(rec, entry.path, stats)
     stats["files"] += 1
-    stats["bytes"] += size - max(remaining, 0)
+    stats["bytes"] += produced
+    if produced < size:
+        stats["short_files"] = stats.get("short_files", 0) + 1
+    reparse_tag = _content_unavailable_tag(rec)
+    if reparse_tag is not None:
+        stats["content_unavailable_files"] = stats.get("content_unavailable_files", 0) + 1
+        names.record_unavailable(entry, reparse_tag)
 
 
 ExtractProgress = Callable[[Mapping[str, int]], None]
@@ -1242,21 +1408,15 @@ def _recover_priority_paths(
                 stats["errors"] += 1
 
 
+MAX_CONSECUTIVE_MISSING_RECORDS = 100_000
+
+
 def _mft_record_count(fs: Any) -> int:
     try:
         stream_size = int(fs.mft.fh.size)
     except Exception:
         return 0
-    record_size = 1024
-    try:
-        clusters_per_record = int(fs.boot_sector.clusters_per_file_record)
-        if clusters_per_record < 0:
-            record_size = 1 << (-clusters_per_record)
-        elif clusters_per_record > 0:
-            record_size = clusters_per_record * int(fs.cluster_size)
-    except (AttributeError, TypeError, ValueError):
-        record_size = 1024
-    return stream_size // max(record_size, 256)
+    return stream_size // max(int(getattr(fs, "_record_size", 0) or 1024), 256)
 
 
 def _sweep_deleted_mft_records(
@@ -1278,7 +1438,8 @@ def _sweep_deleted_mft_records(
             rec = fs.mft.get(index)
         except Exception:
             consecutive_missing += 1
-            if consecutive_missing > 100_000 and index > 16:
+            if consecutive_missing > MAX_CONSECUTIVE_MISSING_RECORDS and index > 16:
+                stats["deleted_sweep_unread_records"] = total - index - 1
                 break
             continue
         consecutive_missing = 0
@@ -1342,7 +1503,7 @@ def extract_e01_native(
         start_sector = select_native_partition(partitions, preferred_start_sector=partition_start_sector)
         if start_sector is None:
             raise ValueError("no supported filesystem partition found in the native partition table")
-        selected = next(p for p in partitions if int(p.get("start_sector") or -1) == start_sector)
+        selected = next(p for p in partitions if p.get("start_sector") == start_sector)
         byte_offset = int(selected.get("byte_offset") or start_sector * sector_size)
         partition_size = int(selected.get("size_bytes") or 0)
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
@@ -1363,6 +1524,7 @@ def extract_e01_native(
             "files": 0,
             "bytes": 0,
             "errors": 0,
+            "short_files": 0,
             "depth_skips": 0,
             "truncated": 0,
             "deleted_files": 0,
@@ -1372,6 +1534,8 @@ def extract_e01_native(
             "name_collisions_unresolved": 0,
             "disk_space_skips": 0,
             "time_restore_skips": 0,
+            "content_unavailable_files": 0,
+            "deleted_sweep_unread_records": 0,
             # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
             # saves NTFS tree space through the Rust engine); both report these keys so
             # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
@@ -1385,6 +1549,7 @@ def extract_e01_native(
         }
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
+        unavailable: list[dict[str, object]] = []
         lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
@@ -1416,6 +1581,8 @@ def extract_e01_native(
                     bytes=int(planned["bytes"]),
                     deleted_files=int(planned["deleted_files"]),
                     errors=stats["errors"] + int(catalog["errors"]),
+                    short_files=int(catalog.get("short_files") or 0),
+                    content_unavailable_files=int(catalog.get("content_unavailable_files") or 0),
                 )
                 materialization = {**planned, "reason": lazy_reason, "catalog": catalog}
             else:
@@ -1443,6 +1610,7 @@ def extract_e01_native(
                 # Python fallback below has no such path and always extracts every NTFS file, so
                 # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
                 skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
+                unavailable=unavailable,
             )
         ):
             root = fs.mft.get(5)
@@ -1457,6 +1625,7 @@ def extract_e01_native(
                     fs, names.deleted_dir, stats, limit=stats["file_limit"], on_progress=on_progress, guard=guard
                 )
             collisions = names.report
+            unavailable = names.unavailable
         system_artifacts: dict[str, str] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
@@ -1484,6 +1653,7 @@ def extract_e01_native(
             "selected_partition": selected,
             "selected_start_sector": start_sector,
             "stats": stats,
+            "content_unavailable": unavailable,
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,

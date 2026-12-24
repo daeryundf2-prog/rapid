@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -50,20 +51,28 @@ def build_case_backup(
         raise BackupError(f"backup output directory is not empty: {destination_dir}")
     destination_dir.mkdir(parents=True, exist_ok=True)
     copied = []
-    for path in [source, source.with_name(source.name + "-wal"), source.with_name(source.name + "-shm")]:
-        if not path.is_file():
-            continue
-        destination = destination_dir / path.name
-        shutil.copy2(path, destination)
-        copied.append(
-            {
-                "label": "case_database" if path == source else path.name.rsplit("-", 1)[-1],
-                "source_path": str(path),
-                "backup_path": str(destination),
-                "hashes": compute_hashes(destination),
-                "size_bytes": destination.stat().st_size,
-            }
-        )
+    paths = [source, source.with_name(source.name + "-wal"), source.with_name(source.name + "-shm")]
+    with contextlib.closing(sqlite3.connect(source)) as reader:
+        with contextlib.suppress(sqlite3.DatabaseError):
+            # WHY: the SQLite format keeps recent commits in the -wal file; an open read transaction keeps a
+            # writer from moving them between the two files while they are copied.
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        for path in paths:
+            destination = destination_dir / path.name
+            if not path.is_file():
+                destination.unlink(missing_ok=True)
+                continue
+            shutil.copy2(path, destination)
+            copied.append(
+                {
+                    "label": "case_database" if path == source else path.name.rsplit("-", 1)[-1],
+                    "source_path": str(path),
+                    "backup_path": str(destination),
+                    "hashes": compute_hashes(destination),
+                    "size_bytes": destination.stat().st_size,
+                }
+            )
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
@@ -147,6 +156,35 @@ def build_case_backup(
     return manifest
 
 
+def _backup_file_path(entry: Mapping[str, object], manifest_file: Path) -> Path:
+    recorded = Path(str(entry.get("backup_path") or "")).expanduser()
+    # WHY: the manifest records absolute paths; a backup folder moved to another disk still holds the file beside it.
+    path = recorded if recorded.is_file() else manifest_file.with_name(recorded.name)
+    if not path.is_file():
+        raise BackupError(f"backup database file not found: {recorded}")
+    return path.resolve()
+
+
+def _restore_database_files(entries: list[dict[str, object]], manifest_file: Path, destination: Path) -> None:
+    """Replace ``destination`` with the backed-up database, its WAL applied, once every copied byte matched the manifest."""
+    with tempfile.TemporaryDirectory(prefix=f".{destination.name}.", dir=destination.parent) as staging:
+        staged = Path(staging) / destination.name
+        for entry in entries:
+            target = staged if entry.get("label") == "case_database" else staged.with_name(staged.name + "-wal")
+            shutil.copy2(_backup_file_path(entry, manifest_file), target)
+            hashes = entry.get("hashes")
+            expected = str(hashes.get("sha256") or "") if isinstance(hashes, Mapping) else ""
+            if not expected or compute_hashes(target)["sha256"] != expected:
+                raise BackupError(f"backup file does not match its manifest SHA-256, nothing was restored: {target.name}")
+        if len(entries) > 1:
+            with contextlib.closing(sqlite3.connect(staged)) as connection:
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suffix in ("-wal", "-shm", "-journal"):
+            # WHY: SQLite would replay a leftover log of the replaced database into the restored bytes.
+            destination.with_name(destination.name + suffix).unlink(missing_ok=True)
+        staged.replace(destination)
+
+
 def restore_case_backup(
     *,
     manifest_path: Path,
@@ -165,16 +203,17 @@ def restore_case_backup(
     database_file = next((item for item in files if isinstance(item, dict) and item.get("label") == "case_database"), None)
     if not isinstance(database_file, dict):
         raise BackupError("backup manifest does not include case_database")
-    source = Path(str(database_file.get("backup_path") or "")).expanduser().resolve()
-    if not source.is_file():
-        raise BackupError(f"backup database file not found: {source}")
+    wal_file = next((item for item in files if isinstance(item, dict) and item.get("label") == "wal"), None)
+    restored_files = [database_file, *([wal_file] if wal_file else [])]
     destination = output_path.expanduser().resolve()
     if destination.exists() and not overwrite:
         raise BackupError(f"restore output already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
+    source = _backup_file_path(database_file, manifest_file)
+    _restore_database_files(restored_files, manifest_file, destination)
     hashes = compute_hashes(destination)
     source_hashes = dict(database_file.get("hashes", {}))
+    hash_verified = True
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
@@ -186,26 +225,27 @@ def restore_case_backup(
         "commercial_gap_ids": [BACKUP_RESTORE_MIGRATION_GAP_ID],
         "functional_priority_profile": backup_restore_functional_profile(
             command="case-restore",
-            copied=[database_file],
+            copied=restored_files,
             schema=inspect_case_database_schema(destination),
             restored=True,
-            hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
+            hash_verified=hash_verified,
             trusted_diff=trusted_diff,
         ),
         "manifest": str(manifest_file),
         "restored_database": str(destination),
         "hashes": hashes,
         "source_hashes": source_hashes,
-        "hash_verified": hashes.get("sha256") == source_hashes.get("sha256"),
+        "hash_verified": hash_verified,
+        "wal_applied": wal_file is not None,
         "schema": inspect_case_database_schema(destination),
         "migration_readiness": manifest.get("migration_readiness", {}),
         "trusted_backup_restore_diff": trusted_diff,
         "blockers": blockers,
         "core_accuracy_gates": backup_restore_core_accuracy_gates(
-            copied=[database_file],
+            copied=restored_files,
             schema=inspect_case_database_schema(destination),
             restored=True,
-            hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
+            hash_verified=hash_verified,
             trusted_diff=trusted_diff,
         ),
     }
@@ -219,7 +259,7 @@ def restore_case_backup(
         command="case-restore",
         source_database=str(source),
         backup_manifest_path=str(manifest_file),
-        files=[database_file],
+        files=restored_files,
         schema=payload["schema"],
         migration_readiness=payload["migration_readiness"],
         restored_database=str(destination),
@@ -245,10 +285,10 @@ def restore_case_backup(
     payload["backup_restore_report_grade_blocking_slot_count"] = report_grade_plan["blocking_slot_count"]
     payload["blockers"] = sorted({*payload["blockers"], *report_grade_plan["blockers"]})
     payload["core_accuracy_gates"] = backup_restore_core_accuracy_gates(
-        copied=[database_file],
+        copied=restored_files,
         schema=inspect_case_database_schema(destination),
         restored=True,
-        hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
+        hash_verified=hash_verified,
         trusted_diff=trusted_diff,
         evidence_manifest=backup_evidence_manifest,
         continuity_manifest=continuity_manifest,

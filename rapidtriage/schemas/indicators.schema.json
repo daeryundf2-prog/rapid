@@ -40,6 +40,10 @@
         "python_rows": {"type": "integer", "minimum": 0},
         "fallback_reason": {
           "enum": [null, "worker-unavailable", "worker-io-error", "worker-timeout", "worker-exit-error", "invalid-worker-response"]
+        },
+        "executed_sha256": {
+          "type": ["string", "null"],
+          "description": "SHA-256 of the worker binary that matched native_rows; kept when a resumed run reuses this output"
         }
       }
     },

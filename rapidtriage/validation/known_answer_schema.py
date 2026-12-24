@@ -65,7 +65,7 @@ class JsonSchemaRuntime:
 
 def load_json_document(path: Path, label: str) -> tuple[JsonValue | None, ManifestValidationError | None]:
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        return json.loads(path.read_text(encoding="utf-8-sig")), None
     except FileNotFoundError:
         return None, ManifestValidationError(
             path="$",
@@ -76,6 +76,12 @@ def load_json_document(path: Path, label: str) -> tuple[JsonValue | None, Manife
         return None, ManifestValidationError(
             path=f"$:{exc.lineno}:{exc.colno}",
             message=f"{label} JSON parse error: {exc.msg}",
+            validator="json",
+        )
+    except UnicodeDecodeError as exc:
+        return None, ManifestValidationError(
+            path="$",
+            message=f"{label} is not UTF-8 JSON: {exc}",
             validator="json",
         )
     except OSError as exc:

@@ -981,11 +981,14 @@ def compare_integrity_manifests(
     *,
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
-    return [
+    mismatches: list[dict[str, object]] = [
         {"field": field, "rapid": normalize_integrity_value(rapid.get(field)), "trusted": normalize_integrity_value(trusted.get(field))}
         for field in fields
         if normalize_integrity_value(rapid.get(field)) != normalize_integrity_value(trusted.get(field))
     ]
+    if not any(trusted.get(field) for field in fields):
+        mismatches.append({"field": "trusted-manifest", "rapid": "present", "trusted": None})
+    return mismatches
 
 
 def compare_indexed_integrity_rows(
@@ -995,6 +998,8 @@ def compare_indexed_integrity_rows(
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
     mismatches: list[dict[str, object]] = []
+    if not trusted_index:
+        mismatches.append({"id": "trusted-manifest", "field": "row", "rapid": len(rapid_index), "trusted": None})
     for key, trusted_row in sorted(trusted_index.items()):
         rapid_row = rapid_index.get(key)
         if rapid_row is None:
@@ -1151,10 +1156,8 @@ def reproducibility_manifest(manifest: Mapping[str, object]) -> dict[str, object
 
 def index_provenance_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
     indexed: dict[str, Mapping[str, object]] = {}
-    for row in rows:
-        key = str(row.get("target_citation_id") or row.get("review_citation_id") or row.get("source_path") or "")
-        if not key:
-            continue
+    for position, row in enumerate(rows):
+        key = str(row.get("target_citation_id") or row.get("review_citation_id") or row.get("source_path") or f"row:{position}")
         indexed[key] = {
             "source_path": row.get("source_path"),
             "hashes": row.get("hashes"),
@@ -1433,7 +1436,9 @@ def build_acquisition_quality_mismatches(
     trusted_payload: Mapping[str, object],
     compared_fields: Sequence[str],
 ) -> list[dict[str, object]]:
-    mismatches = []
+    mismatches: list[dict[str, object]] = []
+    if not any(trusted_payload.get(field) for field in compared_fields):
+        mismatches.append({"field": "trusted-manifest", "rapid": "present", "trusted": None})
     for field in compared_fields:
         rapid_value = normalize_integrity_value(rapid_payload.get(field))
         trusted_value = normalize_integrity_value(trusted_payload.get(field))

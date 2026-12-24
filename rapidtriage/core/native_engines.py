@@ -46,6 +46,7 @@ from threading import RLock
 from types import ModuleType
 
 from .. import __version__
+from .collection_scope import decoder_audit_fields
 
 AUTO = "auto"
 PYTHON = "python"
@@ -403,6 +404,29 @@ def _describe_build(
         path=path, built=candidate is not None or path is not None, load_problem=problem,
         env_value=os.environ.get(spec.env_var), build_commit=build_commit,
     )
+
+
+def decoder_history(
+    counts: collections.Counter[tuple[str, str, str, str]], collected_at: str, *, evtx_engine: object = None,
+) -> list[dict[str, object]]:
+    """Per engine observed in ``counts`` (``capture_provider_decoders``), the build that produced this output's rows."""
+    fields = decoder_audit_fields(counts)
+    if not fields:
+        return []
+    # WHY: stored with the provider output before its checkpoint can be reused, so a resumed run keeps the rows' provenance.
+    package = package_source_identity()["package_source_sha256"]
+    return [
+        {
+            "engine": status["engine"],
+            "collected_at": collected_at,
+            "package_source_sha256": package,
+            "selected": status["active"],
+            "sha256": status["sha256"],
+            **fields[str(status["engine"])],
+        }
+        for status in engine_statuses(str(evtx_engine) if evtx_engine else None)
+        if status["engine"] in fields
+    ]
 
 
 def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False) -> list[dict[str, object]]:

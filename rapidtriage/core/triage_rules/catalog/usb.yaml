@@ -112,7 +112,7 @@ rules:
   - https://forensics.wiki/usb_history_viewing/
   - https://www.it-connect.tech/windows-forensics-usb-history/
   - https://hackmd.io/@M4shl3/USB-Forensics
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: usb.serial_missing
@@ -122,7 +122,7 @@ rules:
   rationale_ko: '시리얼이 OS 생성값(두 번째 문자 &)·공란·일반값이거나 서로 다른 VID/PID가 같은 시리얼을 씀: 장치 식별 신뢰도 낮음·복제.'
   false_positive_ko: 저가 USB.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: usb.mass_storage_activity
@@ -144,7 +144,7 @@ rules:
   rationale_ko: '키보드/HID 클래스 USB 장치(사건 시간대 지정 시 그 안 설치): 입력 장치 위장.'
   false_positive_ko: 새 키보드·마우스. PS/2·ACPI 장치, 같은 분에 다른 장치 3개 이상과 함께 설치된 경우(OS 설치·드라이버 열거)는 제외.
   sources: *id001
-  version: 2
+  version: 3
   status: provisional
   params:
     exclude_terms:
