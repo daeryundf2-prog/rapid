@@ -175,6 +175,12 @@ class EventFieldMeaningTests(unittest.TestCase):
             {"UserData": {"LogFileCleared": {"@xmlns": "x", "SubjectUserName": "alice", "Channel": "Application"}}}))
         self.assertIn("Channel=Application; user=alice", cleared["event_message"])
 
+    def test_empty_json_values_are_no_text_and_zero_is(self) -> None:
+        row = exported(EventID=4698, Channel="Security", ProviderName=SECURITY, TaskName=[], CommandLine=False, ShareName={}, Status=0, ServiceName=["a"])
+        self.assertEqual([row[key] for key in ("task_name", "command_line", "share_name")], ["", "", ""])
+        self.assertEqual((row["status_code"], row["service_name"]), ("0", "['a']"))
+        self.assertIn("Task=; content=.", row["event_message"])
+
     def test_group_member_is_not_replaced_by_the_group(self) -> None:
         row = exported(EventID=4732, Channel="Security", ProviderName=SECURITY, MemberSid=ALICE,
                        TargetUserName="Administrators", SubjectUserName="admin")
