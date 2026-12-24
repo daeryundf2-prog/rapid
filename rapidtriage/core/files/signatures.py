@@ -89,12 +89,13 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
         checked = True
         if detected not in expected:
             direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
-    elif basis == "magic" and detected in rules["strict"]:
-        checked = True
-        if extension not in rules["tolerated"].get(detected, frozenset()):
-            direction = "magic-not-expected-for-extension"
     else:
-        return SignatureScan(signature)
+        contradicts = rules["contradicts"](detected, extension) if basis == "magic" else None
+        if contradicts is None:
+            return SignatureScan(signature)
+        checked = True
+        if contradicts:
+            direction = "magic-not-expected-for-extension"
     if not direction:
         return SignatureScan({**signature, "status": "signature-matches-extension", "detected": detected}, checked=checked)
     risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
@@ -368,17 +369,15 @@ def _shared_signature_rules_full() -> dict[str, object]:
     try:
         from ...artifacts.windows.filesystem import (
             SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
-            SIGNATURE_STRICT_MAGIC_KINDS,
-            SIGNATURE_TOLERATED_EXTENSIONS,
             sniff_content_kind,
+            strong_magic_contradicts,
         )
     except ImportError:  # pragma: no cover - provider package always ships with core
-        return {"expected": EXPECTED_SIGNATURES_BY_EXTENSION, "sniff": None, "strict": frozenset(), "tolerated": {}}
+        return {"expected": EXPECTED_SIGNATURES_BY_EXTENSION, "sniff": None, "contradicts": lambda _kind, _extension: None}
     return {
         "expected": SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
         "sniff": sniff_content_kind,
-        "strict": SIGNATURE_STRICT_MAGIC_KINDS,
-        "tolerated": SIGNATURE_TOLERATED_EXTENSIONS,
+        "contradicts": strong_magic_contradicts,
     }
 
 

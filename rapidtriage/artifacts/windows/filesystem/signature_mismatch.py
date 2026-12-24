@@ -126,14 +126,23 @@ def _signature_mismatch_direction(
             if content["basis"] == "magic"
             else "extension-expected-signature-missing"
         )
-    if content["basis"] == "magic" and detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
-        # An extension without a rule carrying a strong magic (a PE or JPEG
-        # renamed to ``.txt``) is flagged only for executable/image/document
-        # kinds; containers such as SQLite/OLE/ZIP live behind countless
-        # application-specific extensions and are not mismatches.
-        if actual_extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset()):
-            return "magic-not-expected-for-extension"
+    if content["basis"] == "magic" and strong_magic_contradicts(detected_kind, actual_extension):
+        return "magic-not-expected-for-extension"
     return ""
+
+
+def strong_magic_contradicts(detected_kind: str, extension: str) -> bool | None:
+    """Whether a magic is out of place behind an extension that has no rule; None when it says nothing.
+
+    A PE, image, PDF or shortcut is out of place unless tolerated. Containers such as SQLite, OLE and
+    ZIP live behind countless application extensions, so they are out of place only behind an extension
+    of plain text, sound, video, pictures or OneNote, whose formats never are such a container.
+    """
+    if detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
+        return extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset())
+    if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
+        return True
+    return None
 
 
 def _signature_mismatch_record(
@@ -150,7 +159,7 @@ def _signature_mismatch_record(
     # instead, so a catalog-only mismatch no longer aborts the whole scan.
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
-    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
+    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="file-signature-mismatch",
@@ -280,7 +289,7 @@ SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
 }
 
 
-def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] | None) -> str:
+def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] | None, extension: str = "") -> str:
     """불일치가 어느 갈래인지 — 위장 후보인지 흔한 잡음인지.
 
     ``cross-category`` 만 사람이 먼저 봐야 한다. ``same-category`` 는 앱이 JPEG 를 ``.png``
@@ -290,6 +299,8 @@ def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] 
     detected_category = CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified")
     if detected_category == "unidentified":
         return "unidentified-content"
+    if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
+        return "cross-category"
     expected_categories = {
         CONTENT_KIND_CATEGORIES.get(kind, "unidentified") for kind in (expected_kinds or ())
     }
@@ -337,6 +348,14 @@ for _extension, _kinds in SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.items():
         SIGNATURE_EXTENSIONS_BY_KIND[_kind] = (*SIGNATURE_EXTENSIONS_BY_KIND.get(_kind, ()), _extension)
 # Magic kinds strong enough to flag behind an extension that has no rule.
 SIGNATURE_STRICT_MAGIC_KINDS = frozenset({"windows-pe", "jpeg", "png", "gif", "pdf", "windows-shell-link"})
+# WHY: a renamed Office file or archive is the plainest disguise there is ("report.docx" kept as "diary.txt").
+SIGNATURE_CONTAINER_KINDS = frozenset({"ole-cfb", "zip-ooxml", "rar", "7zip", "sqlite", "hwp-v3"})
+SIGNATURE_NEVER_CONTAINER_EXTENSIONS = frozenset(
+    {
+        ".txt", ".csv", ".log", ".svg", ".bmp", ".tif", ".tiff", ".mp3", ".wav", ".wma", ".flac", ".aac", ".m4a", ".amr",
+        ".ogg", ".mp4", ".avi", ".wmv", ".mov", ".mkv", ".mpg", ".mpeg", ".flv", ".3gp", ".one",
+    }
+)
 SIGNATURE_TOLERATED_EXTENSIONS: dict[str, frozenset[str]] = {
     # PE images routinely carry these extensions (drivers, MUI, setup stubs, caches).
     "windows-pe": frozenset(

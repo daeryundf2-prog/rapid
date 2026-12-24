@@ -31,6 +31,24 @@ class FileSignatureMismatchTests(unittest.TestCase):
         self.assertEqual(payload["signature_mismatch_candidates"][0]["name"], "holiday.jpg")
         self.assertEqual(payload["signature_mismatch_candidates"][0]["forensic_review"]["status"], "needs-review")
 
+    def test_document_or_archive_behind_a_text_or_media_extension_is_a_disguise(self) -> None:
+        """Office files renamed before copying ("report.docx" to "diary.txt") must not pass without a row."""
+        ole, ooxml = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), b"PK\x03\x04\x14\x00\x06\x00" + b"\x01" * 504
+        disguised = {"diary.txt": ooxml, "storm.amr": ole, "bowl.avi": ole, "friends.svg": ole, "calendar.one": ooxml}
+        ordinary = {
+            "Thumbs.db": ole, "plugin.xpi": ooxml, "notes.txt": b"plain text\n" * 20, "clip.avi": b"RIFF\x00\x10\x00\x00AVI LIST",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in {**disguised, **ordinary}.items():
+                (root / name).write_bytes(content)
+            rows = {Path(row.path).name: row.details for row in collect_signature_mismatch_artifacts(root)}
+            payload = run_files_scan(root)
+
+        self.assertEqual(set(rows), set(disguised))
+        self.assertEqual({row["mismatch_class"] for row in rows.values()}, {"cross-category"})
+        self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, set(disguised))
+
     def test_unknown_header_for_known_extension_is_not_hidden_or_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
