@@ -56,6 +56,7 @@ def build_run_source_record(
             "image_paths": [str(path) for path in image_result.image_paths],
             "source_integrity": list(image_result.source_integrity),
             "extraction_notes": list(image_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "native_extraction_stats": image_result.recovered_root_manifest.get("native_extraction_stats"),
             "vsc_workflow_handoff": build_vsc_image_workflow_handoff(
                 current_root=image_result.extract_dir,
                 source_kind="raw-split-image",
@@ -115,6 +116,7 @@ def build_run_source_record(
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
             "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "native_extraction_stats": image_result.raw_result.recovered_root_manifest.get("native_extraction_stats"),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
             "virtual_disk_workflow_manifest": build_virtual_disk_integrated_workflow_manifest(

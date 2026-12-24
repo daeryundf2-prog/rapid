@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{Res, VolRead, MAX_READ, REFUSED_READ};
-use crate::lznt1;
+use crate::lznt1::{self, Decoded};
 
 pub type Run = (Option<i128>, i128);
 
@@ -17,13 +17,12 @@ pub(super) enum Kind {
     Compressed {
         cu_blocks: Vec<Vec<Run>>,
         cu_size: i128,
-        classify_full_unit: bool,
     },
 }
 
-/// dissect.util `AlignedStream` subclasses: `RangeStream` (resident), `RunlistStream`,
-/// `CompressedRunlistStream`. Reads are position-explicit; the result equals what the
-/// Python stream returns for `seek(pos); read(n)`.
+/// dissect.util `AlignedStream` subclasses `RangeStream` (resident) and `RunlistStream`, and
+/// `CompressedStream` of `ntfs_compressed.py`. Reads are position-explicit; the result equals
+/// what the Python stream returns for `seek(pos); read(n)`.
 #[derive(Clone)]
 pub struct Stream {
     pub(super) kind: Kind,
@@ -101,13 +100,12 @@ impl Stream {
                 }
             }
         }
+        if !current_runs.is_empty() {
+            cu_blocks.push(current_runs);
+        }
         let cu_size = cluster << unit;
         Stream {
-            kind: Kind::Compressed {
-                cu_blocks,
-                cu_size,
-                classify_full_unit: false,
-            },
+            kind: Kind::Compressed { cu_blocks, cu_size },
             size,
             valid: size,
             align: cu_size,
@@ -159,18 +157,9 @@ impl Stream {
             Kind::Runlist { runs, offsets } => {
                 self.read_runlist(vol, runs, offsets, offset, length)
             }
-            Kind::Compressed {
-                cu_blocks,
-                cu_size,
-                classify_full_unit,
-            } => self.read_compressed(
-                vol,
-                cu_blocks,
-                *cu_size,
-                *classify_full_unit,
-                offset,
-                length,
-            ),
+            Kind::Compressed { cu_blocks, cu_size } => {
+                self.read_compressed(vol, cu_blocks, *cu_size, offset, length)
+            }
         }
     }
 
@@ -240,64 +229,77 @@ impl Stream {
         Ok(out)
     }
 
+    /// `CompressedStream.read`: `length` bytes at `offset` (inside the valid data), unit by unit.
+    /// What cannot be decoded, or lies past the volume, reads as zeros and is added to
+    /// [`VolRead::undecoded`], so the rest of the file stays at its place.
     fn read_compressed<V: VolRead>(
         &self,
         vol: &mut V,
         cu_blocks: &[Vec<Run>],
         cu_size: i128,
-        classify_full_unit: bool,
         offset: i128,
-        mut length: i128,
+        length: i128,
     ) -> Res<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut cu_block = offset.div_euclid(cu_size);
-        let cu_offset = cu_block * cu_size;
-        let mut total_remaining = self.size - cu_offset;
-        while length > 0 {
-            let block = usize::try_from(cu_block)
+        let end = offset + length;
+        let mut out = Vec::with_capacity(length as usize);
+        let mut at = offset;
+        while at < end {
+            let index = at.div_euclid(cu_size);
+            let start = index * cu_size;
+            let block = usize::try_from(index)
                 .ok()
                 .and_then(|i| cu_blocks.get(i))
-                .ok_or_else(|| "compression unit index out of range".to_string())?;
-            let mut stored: Vec<u8> = Vec::new();
-            let mut any_run = false;
-            let mut buf_len: i128 = 0;
-            let mut compressed = false;
-            for (lcn, run_count) in block {
-                let Some(lcn) = lcn else {
-                    compressed = true;
-                    continue;
-                };
-                let run_len = run_count * self.block_size;
-                let start = lcn * self.block_size;
-                if start < 0 {
-                    return Err("negative seek position".into());
-                }
-                stored.extend(self.volume_read(vol, start, run_len)?);
-                any_run = true;
-                buf_len += run_len;
-                // The recovery reader reproduces dissect's logical-EOF shortcut.
-                // Selected image reads inspect the trailing sparse runs as well: they
-                // identify a compressed unit even when a partial unit fills one cluster.
-                if !classify_full_unit && buf_len == total_remaining {
-                    break;
-                }
+                .ok_or("compression unit index out of range")?;
+            let need = cu_size.min(self.valid.min(self.size) - start);
+            let (data, gaps) = self.read_unit(vol, block, need as usize)?;
+            let stop = end.min(start + need);
+            for (from, to) in gaps {
+                vol.undecoded().add(
+                    (start + from as i128).max(at),
+                    (start + to as i128).min(stop),
+                );
             }
-            if !any_run {
-                out.resize(out.len() + cu_size as usize, 0);
-            } else if compressed {
-                stored.extend_from_slice(&[0u8; 64]);
-                let mut data =
-                    lznt1::decompress(&stored).map_err(|_| "Decompression failed".to_string())?;
-                data.truncate(cu_size as usize);
-                out.extend(data);
-            } else {
-                out.extend(stored);
-            }
-            length -= cu_size;
-            total_remaining -= cu_size;
-            cu_block += 1;
+            out.extend_from_slice(&data[(at - start) as usize..(stop - start) as usize]);
+            at = stop;
         }
         Ok(out)
+    }
+
+    /// The first `need` bytes of one compression unit, and the ranges of them that are not evidence.
+    /// The whole unit decides how it is stored: only the hole at its end tells that a last unit
+    /// whose stored bytes are as long as the rest of the file is compressed.
+    fn read_unit<V: VolRead>(&self, vol: &mut V, block: &[Run], need: usize) -> Res<Decoded> {
+        let mut stored: Vec<u8> = Vec::new();
+        let mut gaps = Vec::new();
+        for (lcn, count) in block {
+            let Some(lcn) = lcn else { continue };
+            let start = lcn * self.block_size;
+            if start < 0 {
+                return Err("negative seek position".into());
+            }
+            let piece = self.volume_read(vol, start, count * self.block_size)?;
+            let whole = stored.len() + (count * self.block_size) as usize;
+            stored.extend(piece);
+            if stored.len() < whole {
+                gaps.push((stored.len(), whole));
+                stored.resize(whole, 0);
+            }
+        }
+        if stored.is_empty() {
+            return Ok((vec![0; need], gaps));
+        }
+        if block.iter().any(|(lcn, _)| lcn.is_none()) {
+            // LZNT1 chunks have no fixed place: nothing behind bytes the image lacks can be decoded.
+            if let Some((from, _)) = gaps.first() {
+                stored.truncate(*from);
+            }
+            return Ok(lznt1::decode_unit(&stored, need));
+        }
+        if stored.len() < need {
+            gaps.push((stored.len(), need));
+        }
+        stored.resize(need, 0);
+        Ok((stored, gaps))
     }
 
     /// The file's bytes: `AlignedStream.read(n)` after `seek(pos)`, zeros behind the valid data
@@ -331,6 +333,9 @@ impl Stream {
                 self.align
             )));
         }
+        if matches!(self.kind, Kind::Compressed { .. }) {
+            return self.raw_read(vol, pos, n);
+        }
         let align = self.align;
         let mut pos = pos;
         let mut out = Vec::new();
@@ -363,7 +368,7 @@ impl Stream {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Media, Volume};
+    use super::super::{Media, Undecoded, Volume};
     use super::*;
 
     struct Mem(Vec<u8>);
@@ -429,6 +434,58 @@ mod tests {
                 vol.read(offset, len).unwrap()
             );
         }
+    }
+
+    /// One LZNT1 chunk that decodes to 4096 times `byte`.
+    fn chunk(byte: u8) -> Vec<u8> {
+        // A literal, then a copy of the 4095 bytes behind it at displacement 1.
+        vec![0x03, 0xB0, 0b0000_0010, byte, 0xFC, 0x0F]
+    }
+
+    #[test]
+    fn the_hole_behind_a_full_last_cluster_marks_a_compressed_unit() {
+        // Unit 0: one cluster of 512 bytes, 15 sparse. Unit 1 is the end of the file: its stored
+        // cluster is exactly as long as the 512 bytes the file has left.
+        let mut media = vec![0u8; 512];
+        media.extend([chunk(7), chunk(8), vec![0; 500]].concat());
+        media.extend([chunk(9), vec![0; 506]].concat());
+        let mut vol = volume(media);
+        let runs = vec![(Some(1), 1), (None, 15), (Some(2), 1), (None, 15)];
+        let stream = Stream::compressed(runs, 8192 + 512, 512, 4);
+        let data = stream.read(&mut vol, 0, 1 << 20).unwrap();
+        assert_eq!(data, [vec![7; 4096], vec![8; 4096], vec![9; 512]].concat());
+        assert_eq!(stream.read(&mut vol, 8190, 4).unwrap(), [8, 8, 9, 9]);
+        assert_eq!(*vol.undecoded(), Undecoded::default());
+    }
+
+    #[test]
+    fn undecodable_parts_read_as_zeros_at_their_place_and_are_counted() {
+        let mut media = [chunk(7), vec![0xFF; 506]].concat();
+        media.extend([chunk(9), vec![0; 506]].concat());
+        let mut vol = volume(media);
+        // Unit 1 is past the volume, unit 2 is whole.
+        let runs = vec![
+            (Some(0), 1),
+            (None, 15),
+            (Some(900), 1),
+            (None, 15),
+            (Some(1), 1),
+            (None, 15),
+        ];
+        let stream = Stream::compressed(runs, 2 * 8192 + 4096, 512, 4);
+        let data = stream.read(&mut vol, 0, 1 << 20).unwrap();
+        assert_eq!(data[..4096], [7; 4096]);
+        assert_eq!(data[4096..16384], [0; 12288]);
+        assert_eq!(data[16384..], [9; 4096]);
+        let missing = Undecoded {
+            bytes: 12288,
+            first: 4096,
+        };
+        assert_eq!(std::mem::take(vol.undecoded()), missing);
+        // Only the bytes asked for count.
+        stream.read(&mut vol, 4000, 100).unwrap();
+        assert_eq!(vol.undecoded().bytes, 4);
+        assert!(stream.read(&mut vol, 0, 0).unwrap().is_empty());
     }
 
     #[test]

@@ -21,4 +21,4 @@ mod py;
 mod pypath;
 
 /// Contract version checked by `rapidtriage.core.e01_extract_engine`.
-pub const ABI_VERSION: u32 = 8;
+pub const ABI_VERSION: u32 = 9;

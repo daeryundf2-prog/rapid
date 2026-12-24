@@ -12,6 +12,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::ntfs::Undecoded;
+
 /// On Windows without the system-wide long-path opt-in, `CreateDirectoryW` (`mkdir`) fails from
 /// this length even through a `parents=True` chain: the kernel reserves room for an 8.3-style
 /// child inside the directory being created (`MAX_PATH` 260, minus 12). Rust's std would not fail
@@ -179,6 +181,18 @@ pub struct UninitializedTail {
     pub valid_data_length: i128,
 }
 
+/// A compressed file with parts that could not be decoded (`undecoded_compressed`): zeros in the copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UndecodedFile {
+    pub source_name: String,
+    /// Volume path of the record (`None` for deleted records, which have no directory).
+    pub source_path: Option<String>,
+    pub mft_segment: Option<u64>,
+    pub mft_sequence: Option<u16>,
+    pub size: i128,
+    pub undecoded: Undecoded,
+}
+
 /// `_OutputEntry`: one recovered file or directory.
 struct Entry {
     parent: Option<usize>,
@@ -205,6 +219,7 @@ pub struct OutputNames {
     pub dirs: Vec<PathBuf>,
     pub report: Vec<Collision>,
     pub uninitialized: Vec<UninitializedTail>,
+    pub undecoded: Vec<UndecodedFile>,
 }
 
 impl OutputNames {
@@ -231,6 +246,7 @@ impl OutputNames {
             dirs: Vec::new(),
             report: Vec::new(),
             uninitialized: Vec::new(),
+            undecoded: Vec::new(),
         };
         if reserve_deleted_dir {
             names
@@ -367,6 +383,22 @@ impl OutputNames {
             mft_sequence: entry.sequence,
             size,
             valid_data_length: valid,
+        });
+    }
+
+    /// `_OutputNames.undecoded_compressed`: file entry `id` was written with zeros for `undecoded`.
+    pub fn undecoded_compressed(&mut self, id: usize, size: i128, undecoded: Undecoded) {
+        if self.undecoded.len() >= REPORT_LIMIT {
+            return;
+        }
+        let entry = &self.entries[id];
+        self.undecoded.push(UndecodedFile {
+            source_name: entry.source_name.clone(),
+            source_path: entry.source_path.clone(),
+            mft_segment: entry.segment,
+            mft_sequence: entry.sequence,
+            size,
+            undecoded,
         });
     }
 

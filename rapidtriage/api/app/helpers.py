@@ -52,7 +52,7 @@ from ...core.jobs import (
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
 from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
-from ...core.run.summary import derive_counts
+from ...core.run.summary import derive_counts, earlier_extraction_warnings
 from ...core.source_paths import (
     AmbiguousEvidencePathError,
     candidate_source_paths,
@@ -377,7 +377,8 @@ def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None 
 
     Summaries written before the block existed are backfilled with the same
     formulas used at write time; ``review_items`` is refreshed from the case
-    file because review state changes after a run completes.
+    file because review state changes after a run completes. ``warnings`` also
+    names what is known to be wrong in results of earlier versions.
     """
     payload = dict(summary)
     inner = payload.get("summary")
@@ -388,6 +389,9 @@ def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None 
         counts["review_items"] = case_report_item_count(case_path)
     inner["counts"] = counts
     payload["summary"] = inner
+    if earlier := earlier_extraction_warnings(payload):
+        stored = payload.get("warnings")
+        payload["warnings"] = [*(stored if isinstance(stored, list) else []), *earlier]
     return payload
 
 

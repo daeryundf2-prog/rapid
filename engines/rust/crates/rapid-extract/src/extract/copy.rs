@@ -8,21 +8,22 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use super::walk::{Job, JobOutcome};
+use super::walk::{Copied, Job, JobOutcome};
 use super::{ProgressFn, SpaceReserve, Stats, SPACE_RESERVE_ERROR};
 use crate::names::{opened_id, path_id, target_id, FileId};
-use crate::ntfs::{DirectReader, Media, Ntfs, RecordTimes, Stream, VolRead};
+use crate::ntfs::{DirectReader, Media, Ntfs, RecordTimes, Stream, Undecoded, VolRead};
 
 const CHUNK: i128 = 8 << 20;
 
 /// The read/write loop of `_dump_ntfs_record` into the opened target: bytes counted as
-/// `size - max(remaining, 0)`.
+/// `size - max(remaining, 0)`, and what a compressed stream could not decode.
 pub(super) fn copy_into<V: VolRead>(
     stream: &Stream,
     size: i128,
     file: &mut fs::File,
     vol: &mut V,
-) -> Result<i128, String> {
+) -> Result<(i128, Undecoded), String> {
+    *vol.undecoded() = Undecoded::default();
     let mut remaining = size;
     let mut pos: i128 = 0;
     while remaining > 0 {
@@ -36,7 +37,7 @@ pub(super) fn copy_into<V: VolRead>(
         remaining -= chunk.len() as i128;
     }
     file.flush().map_err(|e| e.to_string())?;
-    Ok(size - remaining.max(0))
+    Ok((size - remaining.max(0), *vol.undecoded()))
 }
 
 /// `_restore_record_times` on the written file: false (counted in `time_restore_skips`) when the
@@ -125,7 +126,11 @@ fn copy_job<V: VolRead>(
     let copied = copy_into(&job.stream, job.size, &mut file, reader);
     owned[slot].ok = copied.is_ok();
     Ok(match copied {
-        Ok(n) => JobOutcome::Copied(n, restore_times(&file, job.times)),
+        Ok((bytes, undecoded)) => JobOutcome::Copied(Copied {
+            bytes,
+            restored: restore_times(&file, job.times),
+            undecoded,
+        }),
         Err(_) => JobOutcome::ReadFailed,
     })
 }
@@ -241,6 +246,7 @@ pub(super) fn execute<M: Media>(
                         base: direct.base,
                         size: direct.size,
                         refused: None,
+                        undecoded: Undecoded::default(),
                     };
                     let mut local = Vec::new();
                     let mut mine = Vec::new();
@@ -265,8 +271,8 @@ pub(super) fn execute<M: Media>(
                             }
                             match outcome {
                                 Ok(outcome) => {
-                                    if let JobOutcome::Copied(n, _) = outcome {
-                                        bytes.fetch_add(n as i64, Ordering::Relaxed);
+                                    if let JobOutcome::Copied(copied) = outcome {
+                                        bytes.fetch_add(copied.bytes as i64, Ordering::Relaxed);
                                         copied_files.fetch_add(1, Ordering::Relaxed);
                                     }
                                     local.push((index, outcome));

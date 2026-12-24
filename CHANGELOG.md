@@ -857,6 +857,14 @@
 
 ### Fixed
 
+- **Files stored compressed by NTFS could be extracted with a wrong end, and so with a wrong hash, without a warning.**
+  The last part (up to 64 KB) stayed packed when its stored size was equal to the rest of the file; the file size was
+  right. In the NIST "Hacking Case" this hit 212 of 2,203 compressed files. Affected were E01, raw and virtual disk images
+  read by the built-in readers (Rust and Python), deleted files and the on-demand tree included, not images extracted
+  with Sleuth Kit. Process such an image again without `--resume` before you rely on the content or hash of a compressed
+  file. The console says so in the 공개 사항 of runs made before. A part that cannot be decoded (damage, or a deleted file
+  that was overwritten) no longer drops the file or shifts what follows: it reads as zeros, and the report and
+  `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

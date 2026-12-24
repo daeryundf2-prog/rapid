@@ -7,7 +7,7 @@ use super::component::safe_component;
 use super::copy::{copy_into, restore_times};
 use super::{Options, ProgressFn, SpaceReserve, Stats, SPACE_RESERVE_ERROR};
 use crate::names::{OutputNames, DELETED_DIR, ROOT};
-use crate::ntfs::{Media, Ntfs, Record, RecordTimes, Stream};
+use crate::ntfs::{Media, Ntfs, Record, RecordTimes, Stream, Undecoded};
 
 const MAX_DEPTH: u32 = 64;
 const MAX_CONSECUTIVE_MISSING: u64 = 100_000;
@@ -39,6 +39,8 @@ struct SpaceState {
 /// A deferred file copy of the planning walk (`_dump_ntfs_record` past its checks), keyed by
 /// (target, record). The directories it needs are [`OutputNames::dirs`].
 pub(crate) struct Job {
+    /// Its file entry in [`OutputNames`].
+    pub(super) entry: usize,
     pub(crate) key: JobKey,
     pub(crate) stream: Stream,
     pub(crate) size: i128,
@@ -53,9 +55,17 @@ type Link = (String, u64, u16);
 /// How a deferred copy went; a second planning walk replays these in walk order.
 #[derive(Clone, Copy)]
 pub(super) enum JobOutcome {
-    /// Bytes written, and whether the file got the record's times (`_restore_record_times`).
-    Copied(i128, bool),
+    Copied(Copied),
     ReadFailed,
+}
+
+/// What one successful copy did.
+#[derive(Clone, Copy)]
+pub(super) struct Copied {
+    pub(super) bytes: i128,
+    /// Whether the file got the record's times (`_restore_record_times`).
+    pub(super) restored: bool,
+    pub(super) undecoded: Undecoded,
 }
 
 /// What a Python `try` around the call site would see.
@@ -162,23 +172,33 @@ impl<'a, M: Media> Walker<'a, M> {
         }
     }
 
-    /// Adds `job` of `entry` to the plan and counts it as its known outcome.
-    fn plan_job(&mut self, entry: usize, job: Job) {
+    /// Counts the copy of file `entry`: its bytes, its times and what of it is missing.
+    pub(super) fn count_copied(&mut self, entry: usize, size: i128, copied: Copied) {
+        self.stats.bytes += copied.bytes;
+        self.stats.short_files += i128::from(copied.bytes < size);
+        self.stats.time_restore_skips += i128::from(!copied.restored);
+        if copied.undecoded.bytes != 0 {
+            self.stats.undecoded_compressed_files += 1;
+            self.names
+                .undecoded_compressed(entry, size, copied.undecoded);
+        }
+    }
+
+    /// Adds `job` to the plan and counts it as its known outcome.
+    fn plan_job(&mut self, job: Job) {
         // Not run yet: planned as copied, with the times restored when the record has them.
         let known = self.known.get(&job.key).copied();
         if !matches!(known, Some(JobOutcome::ReadFailed)) {
-            self.count_uninitialized(entry, job.size, job.stream.valid);
+            self.count_uninitialized(job.entry, job.size, job.stream.valid);
         }
         match known {
             None => {
                 self.stats.files += 1;
                 self.stats.time_restore_skips += i128::from(job.times.is_none());
             }
-            Some(JobOutcome::Copied(bytes, restored)) => {
+            Some(JobOutcome::Copied(copied)) => {
                 self.stats.files += 1;
-                self.stats.bytes += bytes;
-                self.stats.short_files += i128::from(bytes < job.size);
-                self.stats.time_restore_skips += i128::from(!restored);
+                self.count_copied(job.entry, job.size, copied);
             }
             Some(JobOutcome::ReadFailed) => self.stats.errors += 1,
         }
@@ -245,12 +265,13 @@ impl<'a, M: Media> Walker<'a, M> {
                 return Ok(());
             };
             let job = Job {
+                entry,
                 key: (path, record.segment),
                 stream,
                 size,
                 times,
             };
-            self.plan_job(entry, job);
+            self.plan_job(job);
             return Ok(());
         }
         let created =
@@ -258,8 +279,13 @@ impl<'a, M: Media> Walker<'a, M> {
                 .create_file(entry, &parent, &mut self.stats.name_collision_renames);
         let copied = match created {
             Ok(Some(mut file)) => {
-                copy_into(&stream, size, &mut file, &mut *self.ntfs.vol.borrow_mut())
-                    .map(|copied| (copied, restore_times(&file, times)))
+                copy_into(&stream, size, &mut file, &mut *self.ntfs.vol.borrow_mut()).map(
+                    |(bytes, undecoded)| Copied {
+                        bytes,
+                        restored: restore_times(&file, times),
+                        undecoded,
+                    },
+                )
             }
             Ok(None) => {
                 self.count_unresolved(entry);
@@ -268,11 +294,9 @@ impl<'a, M: Media> Walker<'a, M> {
             Err(error) => Err(error.to_string()),
         };
         match copied {
-            Ok((copied, restored)) => {
-                self.stats.time_restore_skips += i128::from(!restored);
+            Ok(copied) => {
                 self.stats.files += 1;
-                self.stats.bytes += copied;
-                self.stats.short_files += i128::from(copied < size);
+                self.count_copied(entry, size, copied);
                 self.count_uninitialized(entry, size, stream.valid);
             }
             Err(_) => {
