@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ApiError } from "../../api/client";
 import { type CollectionQueryResult, PAGE_SIZE } from "../grid/useCollectionQuery";
 import { useAutoLoad } from "./useViewRows";
 
@@ -30,11 +31,18 @@ export function useThumbScan(
   const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
   // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
   const fetching = cq.isFetching || (withArtifacts && media.isFetching);
+  // A failed page stops the automatic scan (useAutoLoad), so rows left behind it are not on their way.
   const paging =
-    cq.isFetching ||
-    (withArtifacts && media.isFetching) ||
-    (cq.canLoadMore && !filesCapped) ||
-    (withArtifacts && media.canLoadMore && !mediaCapped);
+    fetching ||
+    (cq.canLoadMore && !filesCapped && !cq.error) ||
+    (withArtifacts && media.canLoadMore && !mediaCapped && !media.error);
+  // WHY: the artifacts endpoint answers 422 for a kind the run has no output of; the evidence then has no more pictures there.
+  const noMediaOutput = media.error instanceof ApiError && media.error.status === 422;
+  const error = cq.error ?? (withArtifacts && !noMediaOutput ? media.error : null);
+  const retry = () => {
+    if (cq.error) cq.refetch();
+    if (withArtifacts && media.error) media.refetch();
+  };
   // Raise the ceiling AND fetch now: the scan otherwise waits for the viewport to reach the end, so
   // a click while looking at the top showed "불러오는 중…" and fetched nothing until a scroll.
   const loadMoreAll = () => {
@@ -42,5 +50,5 @@ export function useThumbScan(
     if (filesCapped) cq.loadMore();
     if (mediaCapped) media.loadMore();
   };
-  return { capped, scanned, fetching, paging, loadMoreAll };
+  return { capped, scanned, fetching, paging, error, retry, loadMoreAll };
 }

@@ -4,7 +4,8 @@
  * descriptive empty states.
  */
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
+import { announce } from "../../a11y";
 import { WaitPanel } from "../../components/WaitPanel";
 
 export function LoadingCard({ label, onCancel }: { label: string; onCancel?: () => void }) {
@@ -34,6 +35,21 @@ export function EmptyState({
       {hint ? <p className="view-state-hint">{hint}</p> : null}
       {children}
     </div>
+  );
+}
+
+/** A later page failed: what is on screen stays, and the view says it is not everything. */
+export function PartialLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  useEffect(() => {
+    announce(`일부를 불러오지 못했습니다: ${message}`, { politeness: "assertive" });
+  }, [message]);
+  return (
+    <span className="view-message view-message-error">
+      일부를 불러오지 못해 빠진 항목이 있을 수 있습니다: {message}{" "}
+      <button type="button" className="view-link" onClick={onRetry}>
+        다시 불러오기
+      </button>
+    </span>
   );
 }
 
