@@ -2113,16 +2113,18 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             self.assertEqual(citation_diff["status"], "pass")
             self.assertIn("citation index manifest", citation_gates[0]["satisfied_checks"])
             self.assertIn("trusted citation index diff pass", citation_gates[0]["satisfied_checks"])
-            self.assertGreaterEqual(len(export["items"][0]["review_history"]), 1)
-            self.assertIn("#65", export["items"][0]["review_history"][0]["commercial_gap_ids"])
-            self.assertEqual(export["items"][0]["review_history"][0]["target_type"], targets[0]["target_type"])
-            self.assertEqual(export["items"][0]["review_history"][0]["target_id"], targets[0]["target_id"])
+            # WHY: a clock tick of Windows (15 ms) can give both marks one time, so the order of the items is open.
+            reviewed_item = next(item for item in export["items"] if item["target_id"] == targets[0]["target_id"])
+            self.assertGreaterEqual(len(reviewed_item["review_history"]), 1)
+            self.assertIn("#65", reviewed_item["review_history"][0]["commercial_gap_ids"])
+            self.assertEqual(reviewed_item["review_history"][0]["target_type"], targets[0]["target_type"])
+            self.assertEqual(reviewed_item["review_history"][0]["target_id"], targets[0]["target_id"])
             self.assertEqual(
-                export["items"][0]["review_history"][0]["history_viewer_locator"]["viewer"],
+                reviewed_item["review_history"][0]["history_viewer_locator"]["viewer"],
                 "evidence-selection-history",
             )
-            self.assertEqual(len(export["items"][0]["review_history"][0]["row_hash"]), 64)
-            self.assertEqual(export["items"][0]["review_history"][0]["core_accuracy_gates"][0]["gap_id"], "#65")
+            self.assertEqual(len(reviewed_item["review_history"][0]["row_hash"]), 64)
+            self.assertEqual(reviewed_item["review_history"][0]["core_accuracy_gates"][0]["gap_id"], "#65")
             self.assertIn("#65", export["evidence_selection_version_history"]["commercial_gap_ids"])
             self.assertEqual(export["evidence_selection_version_history"]["core_accuracy_gates"][0]["gap_id"], "#65")
             integrity = export["evidence_selection_version_history"]["integrity_profile"]
@@ -2234,7 +2236,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                     connection.execute(
                         "DELETE FROM review_mark_history WHERE id = (SELECT id FROM review_mark_history LIMIT 1)"
                     )
-            self.assertIn("#65", export["items"][0]["commercial_gap_ids"])
+            self.assertIn("#65", reviewed_item["commercial_gap_ids"])
             self.assertIn("custody_workflow", export)
             self.assertGreaterEqual(export["custody_workflow"]["summary"]["evidence_source_count"], 1)
             self.assertIn("#86", export["custody_workflow"]["commercial_gap_ids"])
@@ -2640,7 +2642,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertTrue(all(item["provenance"]["report_grade_ready_slot_count"] >= 7 for item in export["items"]))
             self.assertTrue(all(item["provenance"]["report_grade_blocking_slot_count"] >= 6 for item in export["items"]))
-            first_provenance_plan = export["items"][0]["provenance"]["source_provenance_report_grade_validation_plan"]
+            first_provenance_plan = reviewed_item["provenance"]["source_provenance_report_grade_validation_plan"]
             self.assertIn(
                 "source-path-and-locator",
                 {slot["slot_id"] for slot in first_provenance_plan["ready_slots"]},
@@ -2651,7 +2653,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertIn(
                 "all-parser-provenance-corpus-required",
-                export["items"][0]["provenance"]["blockers"],
+                reviewed_item["provenance"]["blockers"],
             )
             self.assertTrue(all("provenance row hash emitted" in item["provenance"]["core_accuracy_gates"][0]["satisfied_checks"] for item in export["items"]))
             self.assertTrue(all("provenance manifest hash emitted" in item["provenance"]["core_accuracy_gates"][0]["satisfied_checks"] for item in export["items"]))
@@ -2734,7 +2736,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                     for item in export["items"]
                 )
             )
-            first_confidence_plan = export["items"][0]["validation_assessment"][
+            first_confidence_plan = reviewed_item["validation_assessment"][
                 "parser_confidence_report_grade_validation_plan"
             ]
             self.assertIn(
@@ -2747,7 +2749,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertIn(
                 "parser-specific-calibration-table-required",
-                export["items"][0]["validation_assessment"]["blockers"],
+                reviewed_item["validation_assessment"]["blockers"],
             )
             self.assertTrue(all(item["validation_assessment"]["confidence_band"] for item in export["items"]))
             self.assertTrue(all(isinstance(item["validation_assessment"]["reportability_score"], int) for item in export["items"]))
@@ -2789,7 +2791,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                     for item in export["items"]
                 )
             )
-            first_warning_plan = export["items"][0]["validation_assessment"][
+            first_warning_plan = reviewed_item["validation_assessment"][
                 "validation_warning_report_grade_validation_plan"
             ]
             self.assertIn(
@@ -2802,7 +2804,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertIn(
                 "all-table-warning-badge-coverage-required",
-                export["items"][0]["validation_assessment"]["blockers"],
+                reviewed_item["validation_assessment"]["blockers"],
             )
             self.assertTrue(all(isinstance(item["validation_assessment"]["warning_details"], list) for item in export["items"]))
             self.assertTrue(all(isinstance(item["validation_assessment"]["warning_severity_counts"], dict) for item in export["items"]))
@@ -2814,7 +2816,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             self.assertTrue(all("validation warning report-grade validation plan" in item["validation_assessment"]["core_accuracy_gates"][1]["satisfied_checks"] for item in export["items"]))
             self.assertTrue(all("trusted-parser-confidence-calibration-diff-missing" in item["validation_assessment"]["blockers"] for item in export["items"]))
             self.assertTrue(all("trusted-validation-warning-checklist-diff-missing" in item["validation_assessment"]["blockers"] for item in export["items"]))
-            validation_assessment = export["items"][0]["validation_assessment"]
+            validation_assessment = reviewed_item["validation_assessment"]
             confidence_diff = build_parser_confidence_trusted_diff(validation_assessment, validation_assessment)
             warning_diff = build_validation_warning_trusted_diff(validation_assessment, validation_assessment)
             confidence_gate = parser_confidence_core_accuracy_gates(
@@ -2822,7 +2824,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 reportability=validation_assessment["reportability"],
                 coverage_status=validation_assessment["coverage_status"],
                 warnings=validation_assessment["warnings"],
-                evidence_strength=export["items"][0]["provenance"]["evidence_strength"],
+                evidence_strength=reviewed_item["provenance"]["evidence_strength"],
                 confidence_manifest=validation_assessment["parser_confidence_calibration_manifest"],
                 trusted_diff=confidence_diff,
                 report_grade_validation_plan=first_confidence_plan,
@@ -2885,7 +2887,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                     for item in export["items"]
                 )
             )
-            first_legal_plan = export["items"][0]["legal_limitations_assessment"][
+            first_legal_plan = reviewed_item["legal_limitations_assessment"][
                 "legal_limitation_report_grade_validation_plan"
             ]
             self.assertIn(
@@ -2896,14 +2898,14 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 "jurisdiction-approved-wording",
                 {slot["slot_id"] for slot in first_legal_plan["blocking_slots"]},
             )
-            self.assertIn("jurisdiction-approved-wording-required", export["items"][0]["legal_limitations_assessment"]["blockers"])
+            self.assertIn("jurisdiction-approved-wording-required", reviewed_item["legal_limitations_assessment"]["blockers"])
             self.assertTrue(all("legal limitation report-grade validation plan" in item["legal_limitations_assessment"]["core_accuracy_gates"][0]["satisfied_checks"] for item in export["items"]))
             self.assertTrue(all(item["legal_limitations_assessment"]["trusted_legal_limitation_diff"]["status"] == "missing" for item in export["items"]))
             self.assertTrue(all("trusted-legal-limitation-wording-diff-missing" in item["legal_limitations_assessment"]["blockers"] for item in export["items"]))
-            legal_assessment = export["items"][0]["legal_limitations_assessment"]
+            legal_assessment = reviewed_item["legal_limitations_assessment"]
             legal_diff = build_legal_limitation_trusted_diff(legal_assessment, legal_assessment)
             legal_gate = legal_limitation_core_accuracy_gates(
-                limitations=export["items"][0]["legal_limitations"],
+                limitations=reviewed_item["legal_limitations"],
                 limitation_manifest=legal_assessment["legal_limitation_manifest"],
                 trusted_diff=legal_diff,
                 report_grade_validation_plan=first_legal_plan,
