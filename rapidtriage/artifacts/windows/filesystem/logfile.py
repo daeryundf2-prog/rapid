@@ -11,7 +11,7 @@ from ....core.models import ArtifactRecord
 from ..._coverage import isolated_files
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .source_files import file_hashes, hashes_or_refusal, read_prefix
+from .source_files import HashedPrefix, read_hashed_prefix
 from .values import count_values, extract_mixed_strings, extract_path_candidates
 
 NTFS_LOGFILE_SCAN_LIMIT = 8 * 1024 * 1024
@@ -39,18 +39,19 @@ def collect_ntfs_logfile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def _logfile_rows(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes, refusals = hashes_or_refusal(path)
-    yield build_ntfs_logfile_inventory_record(path, source_hashes=source_hashes)
-    yield from refusals
+    source = read_hashed_prefix(path, NTFS_LOGFILE_SCAN_LIMIT)
+    yield build_ntfs_logfile_inventory_record(path, source=source)
+    yield from source.refusals
 
 
 def is_native_logfile_path(path: Path) -> bool:
     return path.name.lower() == "$logfile"
 
 
-def build_ntfs_logfile_inventory_record(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> ArtifactRecord:
+def build_ntfs_logfile_inventory_record(path: Path, *, source: HashedPrefix | None = None) -> ArtifactRecord:
+    source = source or read_hashed_prefix(path, NTFS_LOGFILE_SCAN_LIMIT)
     stat_result = path.stat()
-    blob = read_prefix(path, NTFS_LOGFILE_SCAN_LIMIT)
+    blob = source.data
     signature_scan = ntfs_logfile_signature_scan(blob)
     strings = extract_mixed_strings(blob)
     path_candidates = extract_path_candidates(strings)
@@ -81,7 +82,7 @@ def build_ntfs_logfile_inventory_record(path: Path, *, source_hashes: Mapping[st
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "ntfs-logfile",
-            "source_hashes": dict(source_hashes) if source_hashes is not None else file_hashes(path),
+            "source_hashes": dict(source.hashes),
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),

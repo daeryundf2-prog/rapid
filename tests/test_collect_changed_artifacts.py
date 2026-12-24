@@ -10,7 +10,7 @@ from rapidtriage.core.artifact_profiles import iter_payload_records
 
 
 class ChangedArtifactTests(unittest.TestCase):
-    def test_ads_record_replaced_when_source_changes_before_hash(self):
+    def test_ads_record_replaced_when_source_changes_before_its_read(self):
         class AdsCollector(filesystem.WindowsFilesystemProvider):
             def collect(self, root):
                 yield from filesystem.collect_ads_stream_artifacts(root)
@@ -24,18 +24,18 @@ class ChangedArtifactTests(unittest.TestCase):
                 stable = root / "unchanged.Zone.Identifier"
                 stable.write_bytes(b"[ZoneTransfer]\nZoneId=2")
                 records = None if mode == "inline" else Path(tmp) / "records.jsonl"
-                file_hashes = filesystem.file_hashes
+                read = filesystem.ads.read_hashed_prefix
 
-                def edit_then_hash(path, *, source=source, file_hashes=file_hashes):
+                def edit_then_read(path, limit, *, source=source, read=read):
                     if path.name == source.name:
                         source.write_bytes(b"[ZoneTransfer]\nZoneId=3\nUpdated=true")
-                    return file_hashes(path)
+                    return read(path, limit)
 
                 with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
                     files.enable_evidence_path_cache(root)
                 try:
                     with patch.object(artifacts.collection, "get_artifact_collector", return_value=AdsCollector()), patch.object(
-                        filesystem.ads, "file_hashes", side_effect=edit_then_hash
+                        filesystem.ads, "read_hashed_prefix", side_effect=edit_then_read
                     ):
                         payload = artifacts.run_artifact_collection(
                             root, kind="windows-filesystem", use_cache=False, records_path=records,

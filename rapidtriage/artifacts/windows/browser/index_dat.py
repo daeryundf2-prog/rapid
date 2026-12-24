@@ -23,6 +23,7 @@ a record (expiry, last check) are UTC.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import re
 import struct
 from collections import Counter
@@ -30,6 +31,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from ....core.hash_cache import hash_stream
 from ....core.models import ArtifactRecord
 from ..._coverage import (
     failed_source_record,
@@ -48,7 +50,7 @@ from ..browser_webcache import (
 )
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .row_records import BrowserRowContext
-from .values import safe_browser_file_hashes, windows_browser_user_profile
+from .values import windows_browser_user_profile
 from .webcache import history_row_records
 
 INDEX_DAT_PARSER = "windows-msiecf-index-dat"
@@ -133,7 +135,7 @@ def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
             "browser": context.browser,
             "source_path": str(path.resolve()),
             "source_format": "msiecf",
-            "source_hashes": safe_browser_file_hashes(path),
+            "source_hashes": hash_stream(io.BytesIO(blob)),
             "size": size,
             "format_version": version.decode("ascii"),
             "record_counts": {name: count for name, count in sorted(index.counts.items()) if count},

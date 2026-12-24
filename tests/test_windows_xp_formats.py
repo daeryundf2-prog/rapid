@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import importlib
 import json
 import os
@@ -433,6 +434,28 @@ class FileIsolationTests(XpTestCase):
                 expected = {"collection-error": 1, "ntfs-logfile-transaction-candidate": 1 if module == "logfile" else 2, "recycle-bin-entry": 2 if module == "logfile" else 1}
                 self.assertEqual(expected, {name: kinds[name] for name in expected})
 
+
+    def test_a_source_is_opened_once_for_its_rows_and_its_hash(self) -> None:
+        names = ("$MFT", "$LogFile", "folder.$I30", "a.txt.Zone.Identifier", "$IAAAAAA.txt", "INFO2")
+        for name in names[:4]:
+            self.put(f"vol/{name}", b"x" * 2000)
+        self.put(f"$Recycle.Bin/{SID}/$IAAAAAA.txt", struct.pack("<QQQ", 1, 5, filetime(VISIT)).ljust(544, b"\0"))
+        self.put(f"RECYCLER/{SID}/INFO2", info2((1, "C:\\a.txt", 10)))
+        opened: Counter[str] = Counter()
+        real_open = Path.open
+
+        def count(path: Path, *args, **kwargs):
+            opened[path.name] += 1
+            return real_open(path, *args, **kwargs)
+
+        provider = "rapidtriage.artifacts.windows.filesystem.provider"
+        # WHY: these two read the same files for rows of their own.
+        others = [patch(f"{provider}.{name}", return_value=()) for name in ("collect_signature_mismatch_artifacts", "collect_ntfs_volume_information")]
+        with others[0], others[1], patch.object(Path, "open", count):
+            rows = list(WindowsFilesystemProvider().collect(self.root))
+        self.assertEqual(dict.fromkeys(names, 1), {name: opened[name] for name in names})
+        hashes = {Path(row.path).name: row.details["source_hashes"]["sha256"] for row in rows if "source_hashes" in row.details}
+        self.assertEqual(hashlib.sha256(b"x" * 2000).hexdigest(), hashes["$MFT"])
 
     def test_source_that_cannot_be_opened_is_an_error_and_keeps_what_is_known_without_it(self) -> None:
         for name in ("$MFT", "$LogFile", "$J", "folder.$I30", "a.txt.Zone.Identifier", "locked.pdf"):

@@ -29,7 +29,7 @@ from .recycle_bin import (
     recycle_bin_sibling_index,
     recycle_payload,
 )
-from .source_files import hashes_or_refusal
+from .source_files import HashedPrefix, read_hashed_prefix
 from .values import filetime_to_iso
 
 SOURCE_FORMAT = "recycler-info2"
@@ -66,8 +66,8 @@ def collect_recycler_index_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def _file_rows(path: Path, *, live: bool) -> Iterator[ArtifactRecord]:
-    with path.open("rb") as handle:
-        blob = handle.read(MAX_INDEX_BYTES)
+    source = read_hashed_prefix(path, MAX_INDEX_BYTES)
+    blob = source.data
     size = int.from_bytes(blob[12:16], "little")
     if len(blob) < HEADER_BYTES or size not in (ANSI_RECORD_BYTES, UNICODE_RECORD_BYTES):
         # WHY: a file without this header in the deleted-record folder only shares the name.
@@ -76,14 +76,14 @@ def _file_rows(path: Path, *, live: bool) -> Iterator[ArtifactRecord]:
                 PROVIDER_NAME, path, f"휴지통 색인({path.name})의 머리글을 해석하지 못해 지운 파일의 원래 경로와 삭제 시각이 빠졌습니다."
             )
         return
-    yield from _index_rows(path, blob, size, live=live)
+    yield from _index_rows(path, source, size, live=live)
     if (len(blob) - HEADER_BYTES) % size:
         yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})의 마지막 기록이 잘려 있어 읽지 못했습니다.")
 
 
-def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[ArtifactRecord]:
+def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> Iterator[ArtifactRecord]:
     sid = path.parent.name if live and path.parent.name.upper().startswith("S-1-") else ""
-    hashes, refusals = hashes_or_refusal(path)
+    blob, hashes, refusals = source
     stat_result = path.stat()
     # WHY: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
     siblings = recycle_bin_sibling_index(path.parent) if live else {}
