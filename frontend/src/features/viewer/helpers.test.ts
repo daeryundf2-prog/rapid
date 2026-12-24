@@ -4,7 +4,7 @@ import { parseHighlightTerms } from "./adapter";
 import { buildCitation } from "./citation";
 import { bytesFromHexRows, formatOffset, parseOffsetInput, scanSignatures } from "./hex";
 import { TargetHistory } from "./history";
-import { groupRecordFields, recordByteRange } from "./record";
+import { makeRecordField, recordByteRange } from "./record";
 import { bookmarkPointer, bookmarkSource, markDisabledReason } from "./reviewTarget";
 import { target } from "./testSupport";
 import { parseCueTime } from "./views/MediaView";
@@ -139,53 +139,20 @@ describe("decoded record", () => {
     expect(recordByteRange(row({ size: 10 }))).toBeNull();
     expect(recordByteRange(null)).toBeNull();
   });
-
-  it("groups fields into 핵심/출처/검증/기타", () => {
-    const groups = groupRecordFields(
-      row({
-        event_id: "4624",
-        timestamp: "t",
-        source_path: "C:/x",
-        source_hashes: { sha256: "abc" },
-        prefetch_parse_status: "parsed",
-        run_count: 3,
-        volume_candidate_count: 1,
-        empty: "",
-      }),
-    );
-    expect(groups.core.map((f) => f.key)).toEqual(["timestamp", "event_id", "run_count"]);
-    expect(groups.source.map((f) => f.key)).toEqual(["source_path", "source_hashes"]);
-    expect(groups.source[1]?.value).toBe('{"sha256":"abc"}');
-    expect(groups.validation.map((f) => f.key)).toEqual(["prefetch_parse_status"]);
-    expect(groups.other.map((f) => f.key)).toEqual(["volume_candidate_count"]);
-  });
 });
 
 describe("record long values (U-C3)", () => {
   it("clips the display value at 600 chars but keeps the full text, and marks details keys", () => {
     const long = "가".repeat(5000);
-    const groups = groupRecordFields({
-      rowKey: "artifacts:eventlog:/artifacts/1",
-      ref: { collection: "artifacts", kind: "eventlog", locator: "/artifacts/1" },
-      title: "t",
-      sourcePath: null,
-      timestamp: null,
-      artifactType: "eventlog-event",
-      provider: null,
-      sha256: null,
-      reviewStatus: null,
-      tags: [],
-      fields: { detail: "summary", details: { event_message: long, level: 4 } },
-    });
-    const message = groups.core.find((f) => f.key === "event_message");
-    expect(message?.truncated).toBe(true);
-    expect(message?.value).toHaveLength(601);
-    expect(message?.value.endsWith("…")).toBe(true);
-    expect(message?.full).toBe(long);
-    expect(message?.fromDetails).toBe(true);
-    const level = groups.core.find((f) => f.key === "level");
+    const message = makeRecordField("event_message", long, true);
+    expect(message.truncated).toBe(true);
+    expect(message.value).toHaveLength(601);
+    expect(message.value.endsWith("…")).toBe(true);
+    expect(message.full).toBe(long);
+    expect(message.fromDetails).toBe(true);
+    const level = makeRecordField("level", 4, true);
     expect(level).toMatchObject({ value: "4", full: "4", truncated: false, fromDetails: true });
-    // `detail` is a grid summary field, not a details key: never promotable.
-    expect(groups.other.find((f) => f.key === "detail")?.fromDetails).toBeUndefined();
+    // A grid summary field is not a details key: never promotable.
+    expect(makeRecordField("detail", "summary").fromDetails).toBeUndefined();
   });
 });
