@@ -190,7 +190,10 @@ def _hash_facts(
         label, read = ("디스크 내용의 해시", "디스크 내용을") if kind == "e01" else ("등록 때 계산한 해시", "파일을")
         facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다."))
     elif kind == "e01" and intake.get("hash_status") in _MEDIA_UNREAD_STATUSES:
-        facts.append(("디스크 내용의 해시", "해시하지 않음. 사건에 증거를 등록할 때 이미지에서 디스크 내용을 끝까지 읽지 못했습니다."))
+        # WHY: "failed" also means that the evidence file changed while it was read, so the reason is the recorded one.
+        reason = markdown_text(intake.get("hash_message")) if intake.get("hash_status") == "failed" else ""
+        reason = reason or "사건에 증거를 등록할 때 이미지에서 디스크 내용을 끝까지 읽지 못했습니다."
+        facts.append(("디스크 내용의 해시", f"해시하지 않음. {reason}"))
     status = str(intake.get("hash_status") or "")
     algorithm = str(intake.get("hash_compared_algorithm") or "").upper().replace("SHA", "SHA-").replace("--", "-")
     reference = "이미지에 저장된 취득 해시" if intake.get("hash_reference") == "ewf_embedded" else "의뢰 때 받은 해시"

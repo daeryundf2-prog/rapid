@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -240,6 +241,17 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             ["ParseError", "not-event-log-xml"],
         )
         self.assertEqual([row["details"]["record_id"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"], [])
+
+    def test_an_export_damaged_at_its_start_is_still_told(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            whole = json.dumps([{"EventID": 4624, "RecordNumber": index, "Channel": "Security"} for index in range(3000)]).encode()
+            (root / "damaged-event.json").write_bytes(b"\xff" * 65536 + whole[65536:])
+            (root / "cut-event.json").write_bytes(b'[ { "Even')
+            (root / "no-event.json").write_bytes(b"[]")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        named = {Path(str(row["details"].get("source_path"))).name for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"}
+        self.assertLessEqual({"damaged-event.json", "cut-event.json", "no-event.json"}, named)
 
     def test_xml_shape_is_read_from_the_first_element_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

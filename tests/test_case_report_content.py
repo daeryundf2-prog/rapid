@@ -195,6 +195,10 @@ class SegmentedImageTests(unittest.TestCase):
                 self.assertIn("비교한 기록은 없습니다", shown["해시 확인"])
         self.assertNotIn("디스크 내용의 해시", self.shown(hash_status="not-requested"))
 
+    def test_a_failed_hash_keeps_its_recorded_reason(self) -> None:
+        shown = self.shown(hash_status="failed", hash_message="해시를 계산하는 동안 원본 파일이 바뀌었습니다: disk.E01", hashes={})
+        self.assertEqual(shown["디스크 내용의 해시"], "해시하지 않음. 해시를 계산하는 동안 원본 파일이 바뀌었습니다: disk.E01")
+
     def test_a_missing_extraction_record_is_said(self) -> None:
         source = {"type": "e01", "source_path": IMAGE, "source_integrity": {"path": IMAGE, "size": 2048, "sha256": "a" * 64}}
         self.assertIn("첫 파일만의 크기", facts(report(summary={**SUMMARY, "source": source}))["크기"])

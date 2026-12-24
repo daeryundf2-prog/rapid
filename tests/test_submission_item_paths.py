@@ -76,6 +76,14 @@ class MissingOutputTargetTests(unittest.TestCase):
         self.assertTrue(matches_any("windows/prefetch/a.pf", ("*.pf",)))
         self.assertFalse(matches_any("_disk_image/filesystem/users/kim/a.docx", ("SYSTEM",)))
 
+    def test_folders_of_other_systems_are_no_registry_hives(self) -> None:
+        for path in ("system/library/coreservices/systemversion.plist", "etc/security/limits.conf",
+                     "windows/softwaredistribution/datastore/datastore.edb"):
+            self.assertFalse(any(matches_any(path, rule.patterns, rule.folders) for rule in ARTIFACT_TARGET_RULES), path)
+        store = "users/kim/appdata/local/google/chrome/user data/default/local storage/leveldb/000003.log"
+        self.assertTrue(any(matches_any(store, rule.patterns, rule.folders) for rule in ARTIFACT_TARGET_RULES))
+        self.assertTrue(_may_match(store))
+
     def test_every_pattern_passes_the_quick_check(self) -> None:
         for rule in ARTIFACT_TARGET_RULES:
             for pattern in rule.patterns:

@@ -17,6 +17,9 @@ from rapidtriage.artifacts.windows.execution import (
     collect_srum_dat_inventory,
     srum_schema_rows,
 )
+from rapidtriage.artifacts.windows.execution.summary import (
+    execution_group_correlation_status,
+)
 from rapidtriage.artifacts.windows.srum_ese import srum_id_map
 from rapidtriage.core.silent_failure import (
     build_artifact_gap_checks,
@@ -131,6 +134,11 @@ class SrumUsageRowTests(unittest.TestCase):
         self.assertEqual([check["level"] for check in build_artifact_gap_checks(targets, read) if check["level"] != "pass"], [])
         unread = {**read, "windows-execution": {"summary": {"artifact_count": 0}}}
         self.assertEqual([check["level"] for check in build_artifact_gap_checks(targets, unread) if check["level"] != "pass"], ["warning"])
+
+    def test_two_tables_of_one_database_are_one_signal(self) -> None:
+        both = ["srum-app-resource-usage", "srum-network-usage"]
+        self.assertEqual(execution_group_correlation_status(both), "single-signal-correlation-required")
+        self.assertEqual(execution_group_correlation_status([*both, "prefetch-file"]), "multi-signal-corroborated")
 
     def test_a_table_without_byte_columns_has_unknown_totals(self) -> None:
         row = self.usage(7, 9)

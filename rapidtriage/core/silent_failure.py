@@ -17,6 +17,7 @@ class ArtifactTargetRule:
     kind: str
     patterns: tuple[str, ...]
     description: str
+    folders: tuple[str, ...] = ()
 
 
 ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
@@ -47,13 +48,14 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "windows-search-index",
-        ("windows.edb", "*.edb"),
+        ("windows.edb", "windows.db"),
         "Windows 검색 색인이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "browser",
-        ("history", "places.sqlite", "cookies", "web data", "login data", "session storage", "local storage"),
+        ("history", "places.sqlite", "cookies", "web data", "login data"),
         "브라우저 저장소가 있는데 읽은 기록이 없습니다.",
+        folders=("session storage", "local storage"),
     ),
     ArtifactTargetRule(
         "recent-files",
@@ -64,6 +66,7 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
 
 
 _TARGET_PATTERNS = {pattern.lower() for rule in ARTIFACT_TARGET_RULES for pattern in rule.patterns}
+_TARGET_FOLDERS = {folder for rule in ARTIFACT_TARGET_RULES for folder in rule.folders}
 _TARGET_GLOB = re.compile("|".join(fnmatch.translate(pattern) for pattern in sorted(_TARGET_PATTERNS)))
 
 
@@ -133,7 +136,7 @@ def inventory_target_files(root: Path) -> dict[str, object]:
             scanned += 1
             normalized = normalize_path(path)
             for rule in ARTIFACT_TARGET_RULES if _may_match(normalized) else ():
-                if matches_any(normalized, rule.patterns):
+                if matches_any(normalized, rule.patterns, rule.folders):
                     counts[rule.kind] += 1
                     if len(samples[rule.kind]) < 5:
                         samples[rule.kind].append(str(path))
@@ -300,13 +303,17 @@ def normalize_path(path: Path) -> str:
 def _may_match(value: str) -> bool:
     """Whether any rule can match, found with one expression for the many files that no rule names."""
     parts = value.split("/")
-    return bool(_TARGET_GLOB.match(parts[-1]) or _TARGET_GLOB.match(value)) or not _TARGET_PATTERNS.isdisjoint(parts)
+    return bool(_TARGET_GLOB.match(parts[-1]) or _TARGET_GLOB.match(value)) or not _TARGET_FOLDERS.isdisjoint(parts[:-1])
 
 
-def matches_any(value: str, patterns: Sequence[str]) -> bool:
+def matches_any(value: str, patterns: Sequence[str], folders: Sequence[str] = ()) -> bool:
+    """Whether the file name or the whole path has one of ``patterns``, or a folder above the file one of the names in ``folders``."""
     parts = value.split("/")
+    # WHY: a macOS disk keeps System/ and a Linux one etc/security/; as folder names they were taken for registry evidence.
+    if not set(folders).isdisjoint(parts[:-1]):
+        return True
     for pattern in patterns:
         normalized = pattern.lower()
-        if fnmatch.fnmatch(parts[-1], normalized) or fnmatch.fnmatch(value, normalized) or normalized in parts:
+        if fnmatch.fnmatch(parts[-1], normalized) or fnmatch.fnmatch(value, normalized):
             return True
     return False

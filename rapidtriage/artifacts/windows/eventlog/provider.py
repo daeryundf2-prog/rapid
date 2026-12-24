@@ -280,15 +280,15 @@ _JSON_KEY_RE = re.compile(rb'"([^"\\]{1,60})"\s*:')
 def _names_no_event(path: Path, root: Path, stats: Mapping[str, object]) -> bool:
     """Whether a JSON file that gave no row is no event log at all, like a translation file named ``stoppedEvent``.
 
-    A damaged export still has the key of an event field in its first 64 KB and keeps its parser error."""
+    Without a single key the start of the file is empty or damaged: it keeps its row and its parser error."""
     if stats.get("rows_emitted") or strong_eventlog_location(path, root):
         return False
     try:
         head = read_prefix(path, 65536).replace(b"\x00", b"")
     except OSError:
         return False
-    keys = (normalize_key(key.decode("utf-8", "replace")) for key in _JSON_KEY_RE.findall(head))
-    return bool(head) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
+    keys = [normalize_key(key.decode("utf-8", "replace")) for key in _JSON_KEY_RE.findall(head)]
+    return bool(keys) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
 
 
 def candidate_eventlog_paths(root: Path) -> Iterable[Path]:

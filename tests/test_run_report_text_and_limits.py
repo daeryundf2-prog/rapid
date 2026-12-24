@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from rapidtriage.core.report_document import read_report
-from rapidtriage.core.run_report import build_run_report
+from rapidtriage.core.run_report import _reading_order, build_run_report
 
 FORGED = "a`b\n## Forged\n- forged | x |"
 
@@ -61,6 +63,17 @@ def test_a_users_own_documents_come_before_installed_ones() -> None:
     section = _section(build_run_report(summary, docs_payload={"results": results}), "검색어가 나온 문서")
     order = [next(name for name in ("계약", "list", "notes", "LICENSE", "a.zip") if name in line) for line in section.splitlines() if line.startswith("| `")]
     assert order == ["계약", "list", "notes", "LICENSE", "a.zip"]
+    assert "뒤에 적었습니다" in section
+
+
+@pytest.mark.parametrize(("own", "installed"), [
+    ("Windows.old/Users/kim/Documents/계약.docx", "Windows.old/Windows/readme.txt"),
+    ("C/Users/kim/Desktop/계약.docx", "C/Program Files/dotnet/LICENSE.txt"),
+    ("home/kim/계약.docx", "usr/share/doc/bash/README.txt"),
+])
+def test_the_reading_order_knows_moved_disks_and_other_systems(own: str, installed: str) -> None:
+    assert _reading_order(f"disk.E01 › /{own}") < _reading_order(f"disk.E01 › /{installed}")
+    assert _reading_order(own.replace("/", "\\")) == 0
 
 
 def test_complete_lists_claim_no_omission() -> None:
