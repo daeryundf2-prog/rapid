@@ -190,9 +190,10 @@ class ReviewRun:
             self.paths["indicators"].write_bytes(indicators)
         self.records = self.dir / f"{KIND}.jsonl"
         self.records.write_bytes(jsonl if jsonl is not None else b"".join(json.dumps(make_artifact(i)).encode() + b"\n" for i in range(9)))
+        count = len(self.records.read_bytes().splitlines())
         kind_path = self.dir / f"artifacts_{KIND}.json"
         kind_path.write_text(
-            json.dumps({"record_count": 9, "records_path": str(self.records), "artifacts": [], "summary": {"artifact_count": 9}}, indent=2),
+            json.dumps({"record_count": count, "records_path": str(self.records), "artifacts": [], "summary": {"artifact_count": count}}, indent=2),
             encoding="utf-8",
         )
         self.paths[f"artifacts_{KIND}"] = kind_path
