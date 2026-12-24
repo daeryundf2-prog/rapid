@@ -71,7 +71,9 @@ KAKAO_APP_DB_NAMES = {
     "wpi_v2.edb",
 }
 KAKAO_APP_DB_PREFIXES = ("chatlogs_",)
-KAKAO_FOLDER_NAMES = frozenset({"kakao", "kakaotalk"})
+# WHY: adjacent pairs of the KakaoTalk PC data path format (AppData/Local/Kakao/KakaoTalk) place an evidence root inside it;
+# a lone Kakao or KakaoTalk case folder above the evidence does not.
+KAKAO_FOLDER_PAIRS = frozenset({("kakao", "kakaotalk"), ("local", "kakao"), ("roaming", "kakao")})
 KAKAO_DEVICEINFO_KEY_SUFFIX = "kakaotalk\\deviceinfo"
 # Bare "deviceinfo" is dropped: it hits SetupDiEnumDeviceInfo and other generic Windows strings.
 # The KakaoTalk DeviceInfo key is still caught via "kakaotalk" and its hdd_/sys_uuid value names.
@@ -186,7 +188,7 @@ def is_kakaotalk_path(path: Path, root: Path | None = None) -> bool:
     below, above = evidence_folder_names(path, root)
     name = path.name.lower()
     parent = path.parent.name.lower()
-    if any("kakaotalk" in part for part in (*below, name)) or "kakao" in below or not KAKAO_FOLDER_NAMES.isdisjoint(above):
+    if any("kakaotalk" in part for part in (*below, name)) or "kakao" in below or is_inside_kakao_folder(above):
         return True
     if name in KAKAO_APP_DB_NAMES or name.startswith(KAKAO_APP_DB_PREFIXES):
         return True
@@ -194,19 +196,24 @@ def is_kakaotalk_path(path: Path, root: Path | None = None) -> bool:
 
 
 def evidence_folder_names(path: Path, root: Path | None) -> tuple[list[str], list[str]]:
-    """Lower-cased folder names of ``path``: from the evidence ``root`` folder down (its own name included), and above it.
+    """Lower-cased folder names of ``path`` below the evidence ``root``, and those of the root itself (its own name last).
 
-    Above the root only exact app folder names may count: a case folder (``kakaotalk_2024``) holding the
-    evidence says nothing about the files in it, while a root picked inside ``Kakao\\KakaoTalk`` still is KakaoTalk data.
+    The root's names are judged by exact names only: a case folder (``kakaotalk_2024``, ``cases\\Kakao\\image``) holding
+    the evidence says nothing about the files in it, while a root picked inside ``Kakao\\KakaoTalk`` still is KakaoTalk data.
     """
     if root is not None:
         try:
-            below = path.parent.relative_to(root.parent)
+            below = path.parent.relative_to(root)
         except ValueError:
             pass
         else:
-            return [part.lower() for part in below.parts], [part.lower() for part in root.parent.parts]
+            return [part.lower() for part in below.parts], [part.lower() for part in root.parts]
     return [part.lower() for part in path.parent.parts], []
+
+
+def is_inside_kakao_folder(names: Sequence[str]) -> bool:
+    """``names`` (folders of an evidence root) hold an adjacent :data:`KAKAO_FOLDER_PAIRS` pair."""
+    return any((names[index], names[index + 1]) in KAKAO_FOLDER_PAIRS for index in range(len(names) - 1))
 
 
 def find_registry_sources(root: Path) -> Iterable[Path]:

@@ -66,7 +66,7 @@ from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
-from .kakaotalk_windows import KAKAO_FOLDER_NAMES, evidence_folder_names
+from .kakaotalk_windows import evidence_folder_names, is_inside_kakao_folder
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -557,8 +557,8 @@ def deleted_state(message: Mapping[str, object], message_type: int | None) -> st
 def classify_picture(path: Path, root: Path | None = None) -> str:
     """``saved-file`` (KakaoTalk_<time>.ext), ``received-folder`` or ``app-cache``; "" = not a KakaoTalk picture.
 
-    Folders are read from the evidence ``root`` folder down; above it only exact folder names count, so a case
-    folder (``kakaotalk_2024``) holding the evidence says nothing about the picture.
+    Folders below the evidence ``root`` are read as they are; the root's own folders count only by exact names
+    (a ``Kakao\\KakaoTalk`` pair, ``AppData``), so a case folder (``kakaotalk_2024``) says nothing about the picture.
     """
     if path.suffix.lower() not in PICTURE_SUFFIXES:
         return ""
@@ -567,7 +567,7 @@ def classify_picture(path: Path, root: Path | None = None) -> str:
     below, above = evidence_folder_names(path, root)
     if not RECEIVED_FOLDER_NAMES.isdisjoint(below) or not RECEIVED_FOLDER_NAMES.isdisjoint(above):
         return "received-folder"
-    kakao = any("kakaotalk" in part or part == "kakao" for part in below) or not KAKAO_FOLDER_NAMES.isdisjoint(above)
+    kakao = any("kakaotalk" in part or part == "kakao" for part in below) or is_inside_kakao_folder(above)
     if kakao and ("appdata" in below or "appdata" in above):
         return "app-cache"
     return ""

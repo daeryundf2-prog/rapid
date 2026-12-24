@@ -162,9 +162,10 @@ def is_probably_kakao_container_root(path: Path) -> bool:
 
 
 def is_kakao_mac_store_root(root: Path) -> bool:
-    """The evidence root is a KakaoTalk folder (its own name) or lies inside one: below a folder named exactly like a
-    KakaoTalk container or ``Application Support/KakaoTalk``/``Kakao``. A case folder (``kakao_cases``) above it does not count."""
-    if "kakao" in root.name.lower():
+    """The evidence root is or lies inside a KakaoTalk folder, by exact names only: a root named ``Kakao``/``KakaoTalk``,
+    or one below a KakaoTalk container or ``Application Support/KakaoTalk``/``Kakao``. A case folder (``kakao_cases``,
+    ``kakaotalk_2024``) holding the evidence does not count."""
+    if root.name.lower() in {"kakao", "kakaotalk"}:
         return True
     parts = [part.lower() for part in root.parts]
     containers = {name.lower() for name in KAKAO_MAC_CONTAINER_NAMES}
@@ -263,13 +264,13 @@ def iter_files_bounded(
 
 
 def is_kakaotalk_macos_database_path(path: Path, evidence_root: Path | None = None) -> bool:
-    """Name test on the path from the evidence root folder down; folders above the root (a case folder) count only when
-    the root lies inside a KakaoTalk container (:func:`is_kakao_mac_store_root`)."""
+    """Name test on the path below the evidence root; the root's own folders count only when it lies inside a
+    KakaoTalk container (:func:`is_kakao_mac_store_root`)."""
     lowered = str(path).lower()
     inside_store = False
     if evidence_root is not None:
         try:
-            lowered = str(path.relative_to(evidence_root.parent)).lower()
+            lowered = str(path.relative_to(evidence_root)).lower()
         except ValueError:
             pass
         else:

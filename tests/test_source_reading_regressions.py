@@ -96,34 +96,44 @@ class RegistryExportTests(unittest.TestCase):
 
 
 class KakaoTalkCaseFolderTests(unittest.TestCase):
-    """A case folder named after KakaoTalk above the evidence root says nothing about the files below it."""
+    """A case folder named after KakaoTalk, as the evidence root or above it, says nothing about the files in it."""
 
-    def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name) / "kakaotalk_2024" / "image"
+    ROOTS = ("kakaotalk_2024", "kakaotalk_2024/image", "KakaoTalk-case", "kakao_cases/image", "cases/Kakao/image", "Evidence/KakaoTalk/PC1")
+    STORE = "Users/alice/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac"
 
     def test_windows_app_databases(self) -> None:
-        for relative in (
-            "Windows/System32/sru/SRUDB.dat",
-            "Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat",
-            "Users/alice/Documents/budget.db",
-        ):
-            touch(self.root / relative)
-        kakao = touch(self.root / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc/chat_data/chatLogs_42.edb")
-        self.assertEqual(list(find_kakaotalk_app_databases(self.root)), [kakao])
+        for relative in self.ROOTS:
+            with self.subTest(root=relative), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / relative
+                for name in (
+                    "Users/alice/NTUSER.DAT",
+                    "Windows/System32/sru/SRUDB.dat",
+                    "ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+                    "Users/alice/AppData/Local/Microsoft/Windows/Explorer/thumbcache_256.db",
+                    "Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat",
+                    "Users/alice/Documents/budget.db",
+                ):
+                    touch(root / name)
+                kakao = touch(root / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc/chat_data/chatLogs_42.edb")
+                self.assertEqual(list(find_kakaotalk_app_databases(root)), [kakao])
 
     def test_shared_pictures(self) -> None:
-        touch(self.root / "Users/alice/AppData/Local/Temp/photo.png")
-        thumb = touch(self.root / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc/cache/thumb/i_3f9a1c7e5b2d4086.jpg")
-        self.assertEqual(list(find_picture_paths(self.root)), [(thumb, "app-cache")])
+        for relative in self.ROOTS:
+            with self.subTest(root=relative), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / relative
+                touch(root / "Users/alice/AppData/Local/Temp/photo.png")
+                thumb = touch(root / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc/cache/thumb/i_3f9a1c7e5b2d4086.jpg")
+                self.assertEqual(list(find_picture_paths(root)), [(thumb, "app-cache")])
 
     def test_macos_databases(self) -> None:
-        touch(self.root / "Users/alice/Library/Application Support/Notes/notes.db")
-        store = "Users/alice/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac"
-        talk = touch(self.root / store / "abc" / "talk.db")
-        candidates = list(iter_kakaotalk_macos_candidate_roots(self.root))
-        self.assertEqual(list(iter_kakaotalk_macos_databases(candidates, self.root)), [talk])
+        for relative in self.ROOTS:
+            with self.subTest(root=relative), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / relative
+                touch(root / "Users/alice/Library/Application Support/Notes/notes.db")
+                touch(root / "Users/alice/Library/Application Support/Notes" / ("a" * 40))
+                talk = touch(root / self.STORE / "abc" / "talk.db")
+                candidates = list(iter_kakaotalk_macos_candidate_roots(root))
+                self.assertEqual(list(iter_kakaotalk_macos_databases(candidates, root)), [talk])
 
 
 class KakaoTalkRootInsideAppTests(unittest.TestCase):
@@ -135,15 +145,18 @@ class KakaoTalkRootInsideAppTests(unittest.TestCase):
         self.base = Path(folder.name)
 
     def test_windows_database_below_a_kakaotalk_root(self) -> None:
-        root = self.base / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc"
-        database = touch(root / "misc_v9.dat")
-        self.assertEqual(list(find_kakaotalk_app_databases(root)), [database])
+        for relative in ("a/Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc", "b/Users/alice/AppData/Local/Kakao", "c/u2/AppData/Roaming/Kakao"):
+            with self.subTest(root=relative):
+                root = self.base / relative
+                database = touch(root / "misc_v9.dat")
+                self.assertEqual(list(find_kakaotalk_app_databases(root)), [database])
 
     def test_pictures_of_a_kakaotalk_or_received_files_root(self) -> None:
-        kakao = self.base / "Users/alice/AppData/Local/Kakao/KakaoTalk"
-        thumb = touch(kakao / "users/abc/cache/thumb/i_3f9a1c7e5b2d4086.jpg")
+        thumb = touch(self.base / "Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc/cache/thumb/i_3f9a1c7e5b2d4086.jpg")
+        for relative in ("Users/alice/AppData", "Users/alice/AppData/Local/Kakao", "Users/alice/AppData/Local/Kakao/KakaoTalk"):
+            with self.subTest(root=relative):
+                self.assertEqual(list(find_picture_paths(self.base / relative)), [(thumb, "app-cache")])
         received = touch(self.base / "카카오톡 받은 파일" / "photo.jpg")
-        self.assertEqual(list(find_picture_paths(kakao)), [(thumb, "app-cache")])
         self.assertEqual(list(find_picture_paths(received.parent)), [(received, "received-folder")])
 
     def test_macos_root_inside_the_container(self) -> None:

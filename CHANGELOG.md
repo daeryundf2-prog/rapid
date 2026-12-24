@@ -861,10 +861,11 @@
   the container was marked normalized with 0 messages), and a tool that exits 0 without writing any export file
   is now `failed`, not `normalized`. A BOM-less UTF-8 or ANSI `REGEDIT4` export of even length is no longer read
   as UTF-16 by the KakaoTalk collectors (DeviceInfo and user-ID values were lost). KakaoTalk database, picture and
-  macOS container detection reads folder names from the evidence root folder down; above it only exact KakaoTalk,
-  Kakao, AppData, received-files or container folder names count, so a case folder named `kakaotalk_2024` no longer
-  turns every `.db`/`.edb`/`.dat` or AppData picture into KakaoTalk data, while a root picked inside the KakaoTalk
-  folders still is. The Firefox profile summary (Windows and macOS) now carries the places.sqlite downloads
+  macOS container detection reads folder names below the evidence root; the root's own folders count only as exact
+  KakaoTalk data folders (`Kakao\KakaoTalk`, `Local\Kakao`, `Roaming\Kakao`, `AppData`, the received-files folder, a
+  macOS container or `Application Support/KakaoTalk`), so a case folder such as `kakaotalk_2024` or `cases\Kakao` no
+  longer turns every `.db`/`.edb`/`.dat` or AppData picture into KakaoTalk data, while a root picked inside the
+  KakaoTalk folders still is. The Firefox profile summary (Windows and macOS) now carries the places.sqlite downloads
   (`download_count`, `downloads`, unified timeline; unreadable download annotations add a parse-error row and keep
   the history); on Windows it is then the `browser-history-downloads` aggregate, which the timeline skips beside the
   per-row download records. Chrome 16–25 download end times (Unix seconds) are no longer read as WebKit times (1601
