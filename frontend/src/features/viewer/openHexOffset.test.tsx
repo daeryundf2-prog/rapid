@@ -57,7 +57,7 @@ it("opens hex at the byte offset of the evidence section, although 메타 was ch
   const opened = openMeta();
   // The 헥스 tab exists only once the preview has loaded.
   await screen.findByRole("tab", { name: "헥스" });
-  const offset = screen.getByRole("button", { name: "0x2025 (8,229)" });
+  const offset = await screen.findByRole("button", { name: "0x2025 (8,229)" });
   offset.focus();
 
   fireEvent.click(offset);
@@ -72,7 +72,7 @@ it("opens hex once the preview arrives when the offset is clicked before that", 
       answer = resolve;
     }),
   );
-  const offset = screen.getByRole("button", { name: "0x2025 (8,229)" });
+  const offset = await screen.findByRole("button", { name: "0x2025 (8,229)" });
   offset.focus();
 
   fireEvent.click(offset);
