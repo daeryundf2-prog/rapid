@@ -78,6 +78,8 @@ def browser_row_record(
 
 
 def sqlite_failure_reason(error: Exception) -> str:
+    if isinstance(error, JSON_READ_ERRORS):
+        return "다운로드 metaData JSON 파싱 실패"
     return "changed during collection" if isinstance(error, SqliteSourceChangedError) else "SQLite 스냅숏/질의 실패"
 
 

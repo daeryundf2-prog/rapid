@@ -186,9 +186,10 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     if "id" not in columns:
         return []
 
-    # WHY: format: Chrome 8 to 25 has the file and the address in full_path and url, and Unix seconds in start_time.
+    # WHY: format: Chrome 8 to 25 has the file and the address in full_path and url, and Unix seconds (ToTimeT in
+    # download_database.cc) in start_time and, from Chrome 16, end_time.
     legacy = "full_path" in columns
-    start_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
+    download_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
     url_chains: dict[int, list[str]] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         for row in connection.execute(
@@ -227,8 +228,8 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],
                 "state": numbers["state"],
-                "started_at": start_iso(row["start_time"] or None),
-                "ended_at": isoformat_from_webkit_micros(row["end_time"]),
+                "started_at": download_iso(row["start_time"] or None),
+                "ended_at": download_iso(row["end_time"] or None),
                 "current_path": str(row["current_path"] or ""),
                 "received_bytes": numbers["received_bytes"],
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(numbers["state"], ""),
