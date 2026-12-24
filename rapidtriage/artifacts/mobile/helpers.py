@@ -302,6 +302,30 @@ _PARTICIPANT_IN_LIST_RE = re.compile(r'\s*(?:"[^"\r\n]*")?(?:[^,;|\r\n]|, )*')
 _PARTICIPANT_RE = re.compile(r'\s*(?:"[^"\r\n]*")?[^,]*')
 
 
+_BRACKETED_ADDRESS_RE = re.compile(r".*<[^<>]+>\s*")
+
+
+def _is_address(text: str) -> bool:
+    return is_email_address(text) or is_whatsapp_jid(text) or is_phone_number(text)
+
+
+def _split_at_addresses(item: str) -> list[str]:
+    """An item of a ``;`` list, cut at the commas beside an address: a comma inside a name has none on either side."""
+    parts = [part.strip() for part in _PARTICIPANT_RE.findall(item) if part.strip()]
+    if len(parts) < 2:
+        return parts
+    people: list[str] = []
+    closed = True
+    for part in parts:
+        address = _is_address(part)
+        if closed or address:
+            people.append(part)
+        else:
+            people[-1] += f", {part}"
+        closed = address or _BRACKETED_ADDRESS_RE.fullmatch(part) is not None
+    return people
+
+
 def split_participants(value: object) -> list[str]:
     parsed = value
     text = "" if isinstance(value, (list, Mapping)) else optional_text(value).strip()
@@ -313,9 +337,11 @@ def split_participants(value: object) -> list[str]:
     if isinstance(parsed, (list, Mapping)):
         members = parsed.values() if isinstance(parsed, Mapping) else parsed
         return [optional_text(item) for item in members if optional_text(item)]
+    text = text.strip(" ,;|\t\r\n")
     unquoted = re.sub(r'"[^"\r\n]*"', "", text)
-    pattern = _PARTICIPANT_IN_LIST_RE if re.search(r"[;|\r\n]", unquoted) else _PARTICIPANT_RE
-    return [item.strip() for item in pattern.findall(text) if item.strip()]
+    if not re.search(r"[;|\r\n]", unquoted):
+        return [item.strip() for item in _PARTICIPANT_RE.findall(text) if item.strip()]
+    return [person for item in _PARTICIPANT_IN_LIST_RE.findall(text) for person in _split_at_addresses(item)]
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
