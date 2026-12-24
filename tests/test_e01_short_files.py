@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
@@ -9,8 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
-from rapidtriage.core.e01.native_extraction import _native_coverage_warnings
+from rapidtriage.core.e01.native_extraction import (
+    _native_coverage_warnings,
+    native_recovered_manifest,
+)
 from rapidtriage.core.e01_extract_engine import load_extract_extension
+from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
 
 BODY = bytes(range(256)) * 16
@@ -60,6 +65,38 @@ class ShortFileTests(unittest.TestCase):
         warnings = _native_coverage_warnings(result["stats"])
         self.assertEqual(len(warnings), 1)
         self.assertIn("1 recovered files are shorter than", warnings[0])
+
+
+@unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
+class ReusedClusterTests(unittest.TestCase):
+    def test_deleted_file_whose_clusters_hold_another_file_is_named(self) -> None:
+        """In the CFReDS 2015 "Data Leakage Case" 60 of 912 deleted files had clusters in use again; a deleted cloud
+        database came back with the bytes of a Prefetch file."""
+        volume = VolumeBuilder()
+        for name in ("reused.db", "partly.db", "free.db"):
+            volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)
+        data = bytearray(volume.build_volume())  # its $Bitmap has every cluster in use
+        streams = NtfsMetadataStreams(io.BytesIO(bytes(data)))
+        (bitmap, _length), *_rest = streams.open_stream(6).runs
+        for name, kept in (("partly.db", 1), ("free.db", 0)):
+            first = data.index(name.encode() * 100) // CLUSTER
+            for cluster in range(first + kept, first + -(-len(name) * 1000 // CLUSTER)):
+                data[bitmap * CLUSTER + cluster // 8] &= ~(1 << cluster % 8)
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(bytes(data))
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
+            manifest = native_recovered_manifest(Path(temp) / "fs", result, [])
+        reused = manifest["deleted_reused"]
+        self.assertEqual((reused["count"], reused["wholly_reused"]), (2, 1))
+        self.assertEqual(
+            [(row["name"].partition("-")[2], row["clusters"], row["reused_clusters"]) for row in reused["files"]],
+            [("reused.db", 3, 3), ("partly.db", 3, 1)],
+        )
+        self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
 
 
 if __name__ == "__main__":

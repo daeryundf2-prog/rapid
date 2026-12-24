@@ -21,7 +21,7 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
-from .damaged_files import container_damage_report
+from .damaged_files import container_damage_report, reused_deleted_files
 from .fat_extraction import (
     FAT_FILESYSTEMS,
     extract_fat_partition,
@@ -55,7 +55,7 @@ from .ntfs_walk import (
     _sweep_deleted_mft_records,
     _walk_ntfs_dir,
 )
-from .output_names import _OutputNames
+from .output_names import DELETED_SWEEP_DIR, _OutputNames
 from .partitions import (
     identify_partition_filesystems,
     native_partition_table,
@@ -368,6 +368,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
+            "deleted_reused": reused_deleted_files(volume, extract_dir / DELETED_SWEEP_DIR) if include_deleted else {},
             "system_artifacts": system_artifacts,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
