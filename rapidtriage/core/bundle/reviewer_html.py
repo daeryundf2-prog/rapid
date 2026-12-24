@@ -6,6 +6,7 @@ import html
 from collections.abc import Mapping
 
 from ..case_report import report_export_csp
+from ..evidence_text import visible_direction
 from ..report_text import REVIEW_LABELS, event_text, label
 from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS
 
@@ -90,7 +91,7 @@ def render_reviewer_html(
 
 
 def escape(value: object) -> str:
-    return html.escape("" if value is None else str(value), quote=True)
+    return html.escape("" if value is None else visible_direction(str(value)), quote=True)
 
 
 def count_review_statuses(items: object) -> dict[str, int]:

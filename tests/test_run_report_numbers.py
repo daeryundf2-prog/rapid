@@ -5,9 +5,13 @@ Every count in the fixtures is a different number, so a count printed under the 
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from typing import ClassVar
 
+from rapidtriage.artifacts.windows.vss import collect_vss_shadow_copies
 from rapidtriage.core.run.markdown import (
     apply_report_disclosures,
     build_disclosure_section,
@@ -15,6 +19,8 @@ from rapidtriage.core.run.markdown import (
     build_plan_section,
     document_index_counts,
 )
+from rapidtriage.core.run.steps import _artifact_step
+from tests.vss_fixtures import CATALOG_FILE_NAME
 
 
 def section(markdown: str, heading: str) -> list[str]:
@@ -165,6 +171,23 @@ class DisclosureSectionTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
+
+    def test_evidence_path_in_a_collection_note_adds_no_line(self) -> None:
+        # WHY: a damaged shadow copy catalog is reported with its evidence path; only Windows refuses a line break in a folder name.
+        folder = "a\u202eb" if os.name == "nt" else "a\u202eb\n## 위조 제목\n- 위조 항목"
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = Path(tmp) / folder / "System Volume Information" / CATALOG_FILE_NAME
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(b"damaged")
+            notes: list[str] = []
+            list(collect_vss_shadow_copies(Path(tmp), "windows-filesystem", notes))
+        step = _artifact_step("windows-filesystem", {"summary": {"collection_notes": notes}}, output=Path("w.json"))
+        report = run_report(steps=[step], disclosures={**DISCLOSURES, "collection_notes": {"windows-filesystem": notes}})
+
+        shown = [line for line in report.splitlines() if "[U+202E]" in line]
+        self.assertEqual(len(shown), 2)
+        self.assertNotIn("\u202e", report)
+        self.assertFalse([line for line in report.splitlines() if line.startswith(("## 위조", "- 위조"))])
 
     def test_nothing_known_is_said_so(self) -> None:
         text = self.lines()

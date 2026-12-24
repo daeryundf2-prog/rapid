@@ -40,6 +40,7 @@ from .kakaotalk_residue_memory import (
     run_residue_pass,
 )
 from .memscan import PatternPlan, python_key_literals, python_offsets
+from .spreadsheet_cells import spreadsheet_csv_cell
 from .submission import compute_hashes
 
 KAKAOTALK_DECRYPT_VERSION = "kakaotalk-windows-decrypt-v1"
@@ -679,7 +680,7 @@ def write_collection_hash_manifest(root: Path, output: Path) -> list[dict[str, o
     with output.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["relative_path", "size", "mtime_utc", "sha256"])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({**row, "relative_path": spreadsheet_csv_cell(row["relative_path"])} for row in rows)
     return rows
 
 

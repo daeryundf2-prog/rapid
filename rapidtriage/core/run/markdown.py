@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Mapping
 
-from ..report_markdown import markdown_code, table_cell
+from ..report_markdown import markdown_code, markdown_line, table_cell
 from ..report_text import (
     CATEGORY_LABELS,
     SKIP_REASON_LABELS,
@@ -314,6 +314,6 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
         lines.append(f"- `{name}`: 다른 빌드가 만든 산출물 재사용 — 만든 빌드 {shown}")
     notes = disclosures.get("collection_notes") if isinstance(disclosures.get("collection_notes"), Mapping) else {}
     for kind, items in notes.items():
-        lines.append(f"- {step_text(kind)} 수집 메모: {'; '.join(str(item) for item in items)}")
+        lines.append(f"- {step_text(kind)} 수집 메모: {'; '.join(markdown_line(item) for item in items)}")
     lines.append("")
     return "\n".join(lines)

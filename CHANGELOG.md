@@ -886,6 +886,26 @@
 - `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
   success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
   failed copy ends with an error code, and folder import in the window works again.
+- The cover of the artifact workbook names the examined image instead of its extraction folder, and states the SHA-256
+  the run recorded for it. It always said `미확인` before. It does not call the hash verified.
+
+- Security: a line break or markup in evidence text (a PowerShell script, a mail subject) added rows to the timeline
+  report or an image link to it. Paths and summaries are encoded as in the run report, and so are collection notes that
+  name an evidence path.
+
+- Security: a direction control in a file name (U+202E) reversed what a report shows after it, up to the SHA-256 on the
+  same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is.
+- A line of an analyst note that starts with a no-break or ideographic space, or follows a bare CR, no longer becomes a
+  heading or list entry of the report. A name with U+FFFE or U+FFFF no longer makes the DOCX report unreadable.
+
+- The HTML viewer of `kakaotalk-macos-report` shows at most 5,000 messages and 20 cut tables, and now says so with the
+  totals and the file that holds the rest.
+
+- Security: `scripts/kakaotalk_zip_to_report.py` wrote chat text such as `=HYPERLINK(…)` as a live formula into its
+  workbook. Its XLSX and CSV files, and the hash list of a KakaoTalk collection, now follow the rules of the other exports.
+  The workbook also keeps every digit of long log IDs, and one control character in a message no longer stops the report:
+  `control_char_cells` and `cut_text_cells` on the Summary sheet count the changed cells.
+
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

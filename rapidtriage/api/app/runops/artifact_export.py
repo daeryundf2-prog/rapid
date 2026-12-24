@@ -7,28 +7,33 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.audit import audit_path_for, write_audit_record
+from ....core.deliverable_files import recorded_path
 from ....core.jobs import RunJobStore
+from ....core.report_run_record import (
+    HASH_STATUS_TEXT,
+    UNKNOWN,
+    load_run_audit,
+    mapping,
+    source_image_hashes,
+)
 from ..finished_runs import get_finished_job
 
 
-def _run_evidence_identity(summary: Mapping[str, object]) -> tuple[str, str]:
-    """Evidence name + its integrity state (표지 sheet fields) from the run summary.
-
-    # WHY: the run validation package (core/run_validation.py, served at
-    # /api/runs/{run_id}/validation-package) already records whether the source was hash-verified;
-    # this reads the same ``validation`` block the case report's accuracy gates read rather than
-    # recomputing a hash here.
-    """
-    root = str(summary.get("root") or summary.get("scan_scope_root") or "")
-    evidence_name = Path(root).name if root else ""
-    validation = summary.get("validation")
-    if isinstance(validation, Mapping) and validation.get("commercial_grade_ready"):
-        integrity_state = "검증됨(commercial_grade_ready)"
-    elif isinstance(validation, Mapping) and validation.get("validation_required"):
-        integrity_state = "추가 검증 필요"
-    else:
-        integrity_state = "미확인"
-    return evidence_name, integrity_state
+def _run_evidence_identity(
+    summary: Mapping[str, object], audit: Mapping[str, object] | None
+) -> tuple[str, str]:
+    """Evidence name and what the run recorded about its hash (표지 sheet fields)."""
+    # WHY: ``root`` of an image run is the extraction folder; ``source.source_path`` is the examined image.
+    # A recorded hash is not called verified: no record here compares it with the acquisition hash.
+    source = mapping(summary.get("source"))
+    evidence_name = recorded_path(str(source.get("source_path") or summary.get("root") or "")).name
+    hashes = [(recorded_path(str(path or "")).name, digest) for path, digest in source_image_hashes(summary, audit)]
+    if not hashes:
+        return evidence_name, "미확인"
+    not_hashed = (None, *HASH_STATUS_TEXT.values())
+    computed = sum(1 for _name, digest in hashes if digest not in not_hashed)
+    listed = ", ".join(f"{name} {digest or UNKNOWN}" for name, digest in hashes)
+    return evidence_name, f"원본 SHA-256 기록 {computed}/{len(hashes)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
 
 
 def build_run_artifact_export(
@@ -58,7 +63,7 @@ def build_run_artifact_export(
         read_artifact_output_head,
     )
     from ....core.json_stream import JsonStreamError
-    from ..helpers import default_artifact_export_path
+    from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
     outputs = job.summary.get("outputs")
@@ -98,7 +103,9 @@ def build_run_artifact_export(
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    evidence_name, evidence_integrity_state = _run_evidence_identity(job.summary)
+    evidence_name, evidence_integrity_state = _run_evidence_identity(
+        job.summary, load_run_audit(served_run_output_dir(job))
+    )
     cover = build_cover_fields(
         run_id=run_id,
         case_id=str(job.summary.get("case_id") or run_id),

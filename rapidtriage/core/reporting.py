@@ -514,7 +514,7 @@ def build_processing_decision_rows(steps: object, processing: Mapping[str, objec
             level = str(step.get("warning_level") or "none")
             level = label(LEVEL_LABELS, "notice" if level == "none" else level)
             shown = (message_text(message, step=step.get("name")) for message in warning_messages[:3])
-            rows.extend(f"{name} [{level}]: {message}" for message in shown if message != NO_ROWS_NOTICE)
+            rows.extend(f"{name} [{level}]: {markdown_line(message)}" for message in shown if message != NO_ROWS_NOTICE)
     return list(dict.fromkeys(rows))
 
 

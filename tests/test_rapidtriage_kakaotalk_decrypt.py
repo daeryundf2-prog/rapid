@@ -34,6 +34,7 @@ from rapidtriage.core.kakaotalk import (
     parse_tasklist_pids,
     probe_sqlcipher_database,
     run_kakaotalk_sqlcipher_probe,
+    write_collection_hash_manifest,
 )
 from rapidtriage.core.kakaotalk_algorithms import (
     build_sqlcipher_raw_key_with_salt,
@@ -1234,6 +1235,18 @@ class KakaoTalkMessageResidueCsvTests(unittest.TestCase):
                 rows = list(csv.DictReader(handle))
         self.assertEqual([row["message_text"] for row in rows], expected)
         self.assertEqual({row["chat_id"] for row in rows}, {"7"})
+
+    def test_formula_like_file_name_is_text_in_the_collection_hash_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "collected"
+            root.mkdir()
+            (root / "=1+1.txt").write_bytes(b"synthetic")
+            output = Path(tmp) / "hash_manifest.csv"
+            recorded = write_collection_hash_manifest(root, output)
+            with output.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual([row["relative_path"] for row in rows], ["'=1+1.txt"])
+        self.assertEqual([row["relative_path"] for row in recorded], ["=1+1.txt"])
 
 
 if __name__ == "__main__":

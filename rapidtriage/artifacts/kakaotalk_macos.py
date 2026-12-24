@@ -67,6 +67,8 @@ EMPTY_ACCOUNT_SHA512 = (
 SQLCIPHER_TIMEOUT_SECONDS = 6
 DEFAULT_MACOS_REPORT_MAX_MESSAGES = 100_000
 DEFAULT_MACOS_REPORT_MAX_CONTEXT_ROWS = 100_000
+VIEWER_MAX_MESSAGES = 5_000
+VIEWER_MAX_CONTEXT_WARNINGS = 20
 MACOS_REPORT_VERSION = "kakaotalk-macos-report-v1"
 
 
@@ -1831,7 +1833,7 @@ def render_kakaotalk_macos_viewer(
     max_context_rows: int,
 ) -> None:
     rendered_messages = []
-    for message in messages[:5_000]:
+    for message in messages[:VIEWER_MAX_MESSAGES]:
         text = str(message.get("message_text") or "")
         if not include_message_text:
             text = f"[redacted] sha256={message.get('message_text_sha256', '')}"
@@ -1848,7 +1850,7 @@ def render_kakaotalk_macos_viewer(
         )
     context_warnings = [item for item in context_row_coverage if item.get("truncated")]
     rendered_context_warnings = []
-    for item in context_warnings[:20]:
+    for item in context_warnings[:VIEWER_MAX_CONTEXT_WARNINGS]:
         rendered_context_warnings.append(
             "\n".join(
                 [
@@ -1863,6 +1865,11 @@ def render_kakaotalk_macos_viewer(
                     "</div>",
                 ]
             )
+        )
+    if len(context_warnings) > VIEWER_MAX_CONTEXT_WARNINGS:
+        rendered_context_warnings.append(
+            f'<div class="context-warning">전체 {len(context_warnings):,}개 중 처음 {VIEWER_MAX_CONTEXT_WARNINGS}개만 표시. '
+            "나머지는 kakaotalk_macos_report.json의 context_row_coverage에 있습니다.</div>"
         )
     html_text = "\n".join(
         [
@@ -1906,6 +1913,13 @@ def render_kakaotalk_macos_viewer(
             ),
             "</aside>",
             '<section class="timeline">',
+            (
+                '<section class="panel warning"><strong>일부만 표시</strong><br>'
+                f"전체 {len(messages):,}건 중 처음 {VIEWER_MAX_MESSAGES:,}건만 이 화면에 있습니다. "
+                "나머지는 kakaotalk_macos_messages.csv에서 확인하세요.</section>"
+                if len(messages) > VIEWER_MAX_MESSAGES
+                else ""
+            ),
             *rendered_messages,
             "</section>",
             "</main></body></html>",
