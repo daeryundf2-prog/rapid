@@ -16,6 +16,7 @@ ReadAt = Callable[[int, int], bytes]
 MAX_MEMBERS = 1_000_000
 # WHY: ZIP format: a size can stand behind the data of its member; this many bytes of one source are searched for them.
 MAX_DESCRIPTOR_SEARCH_BYTES = 2 * 1024 * 1024 * 1024
+UNKNOWN_END = 1 << 63
 _HEADER_BYTES = 30
 _MAX_NAME_AND_EXTRA = 2 * 0xFFFF
 _CHUNK = 1024 * 1024
@@ -27,39 +28,57 @@ _DOCUMENT_STARTS = (b"[Content_Types].xml", b"mimetype", b"_rels/", *(prefix.enc
 
 
 class ZipMembers:
-    """Member offsets of the archives met so far, in one pass over each archive."""
+    """Members of the archives met so far, in one pass over each archive."""
 
-    def __init__(self, read: ReadAt) -> None:
+    def __init__(self, read: ReadAt, source_size: int) -> None:
         self._read = read
-        self._offsets: set[int] = set()
-        self._judged = (-1, False)
+        self._source_size = source_size
+        self._ends: dict[int, int] = {}
+        self._judged = -1
+        self._covered_until = 0
         self._search_left = MAX_DESCRIPTOR_SEARCH_BYTES
 
-    def belongs_to_seen_archive(self, offset: int) -> bool:
-        """Whether the local header at ``offset`` is a later member of an archive; else its members are noted."""
-        if offset != self._judged[0]:
-            self._judged = (offset, offset in self._offsets)
-            if not self._judged[1] and len(self._offsets) < MAX_MEMBERS:
-                self._offsets.update(self._later_members(offset))
-        return self._judged[1]
+    def belongs_to_seen_archive(self, offset: int, *, generic: bool) -> bool:
+        """Whether the local header at ``offset`` is a later member of an archive; else its members are noted.
 
-    def _later_members(self, offset: int) -> Iterator[int]:
+        With ``generic`` (the plain ZIP signature) only when an accepted candidate holds the whole member: a candidate
+        ends at the carving limit, and what lies behind that needs a candidate of its own."""
+        end = self._ends.get(offset)
+        if end is None:
+            if offset != self._judged and len(self._ends) < MAX_MEMBERS:
+                self._judged = offset
+                self._ends.update(self._later_members(offset))
+            return False
+        return not generic or end <= self._covered_until
+
+    def cover(self, end: int) -> None:
+        """An accepted ZIP candidate reaches up to ``end``."""
+        # WHY: ZIP format: a member cut by the end of the evidence file says it ends behind it; no candidate can.
+        self._covered_until = max(self._covered_until, UNKNOWN_END if end >= self._source_size else end)
+
+    def _later_members(self, offset: int) -> Iterator[tuple[int, int]]:
+        """``(offset, end)`` of each member after the one at ``offset``; UNKNOWN_END when it cannot be told."""
+        first = True
         for _ in range(MAX_MEMBERS):
-            header = self._read(offset, _HEADER_BYTES)
-            if len(header) < _HEADER_BYTES or not header.startswith(b"PK\x03\x04"):
+            end = self._member_end(offset)
+            if not first:
+                yield offset, UNKNOWN_END if end is None else end
+            if end is None:
                 return
-            name_length, extra_length = int.from_bytes(header[26:28], "little"), int.from_bytes(header[28:30], "little")
-            header += self._read(offset + _HEADER_BYTES, min(name_length + extra_length, _MAX_NAME_AND_EXTRA))
-            data = offset + _HEADER_BYTES + name_length + extra_length
-            compressed = _local_sizes(header, 0)[0]
-            following = self._after_descriptor(data) if header[6] & 0x08 and not compressed else data + compressed
-            if following is None:
-                return
-            offset = following
+            first, offset = False, end
             start = self._read(offset, _HEADER_BYTES + 20)
             if not start.startswith(b"PK\x03\x04") or start[_HEADER_BYTES:].startswith(_DOCUMENT_STARTS):
                 return
-            yield offset
+
+    def _member_end(self, offset: int) -> int | None:
+        header = self._read(offset, _HEADER_BYTES)
+        if len(header) < _HEADER_BYTES or not header.startswith(b"PK\x03\x04"):
+            return None
+        name_length, extra_length = int.from_bytes(header[26:28], "little"), int.from_bytes(header[28:30], "little")
+        header += self._read(offset + _HEADER_BYTES, min(name_length + extra_length, _MAX_NAME_AND_EXTRA))
+        data = offset + _HEADER_BYTES + name_length + extra_length
+        compressed = _local_sizes(header, 0)[0]
+        return self._after_descriptor(data) if header[6] & 0x08 and not compressed else data + compressed
 
     def _after_descriptor(self, data: int) -> int | None:
         """End of a member whose size stands behind its data (APPNOTE 4.3.9), proven by that size."""

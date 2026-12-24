@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.carving import CarvingError, run_bounded_carving
@@ -86,6 +89,44 @@ class CarveCoverageTests(CarveTestCase):
             self.carve(extract=True, resume=True)
 
 
+    def test_a_junction_that_leaves_the_evidence_is_not_entered(self) -> None:
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "secret.jpg").write_bytes(JPEG)
+        (self.root / "inside.jpg").write_bytes(JPEG)
+        try:
+            (self.root / "junction").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("this account cannot create symbolic links")
+
+        class JunctionEntry:
+            def __init__(self, entry: os.DirEntry) -> None:
+                self.entry, self.name, self.path = entry, entry.name, entry.path
+
+            def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+                return self.name == "junction" or self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def __getattr__(self, name: str):
+                return getattr(self.entry, name)
+
+        scandir = os.scandir
+
+        @contextmanager
+        def scan(path):
+            with scandir(path) as listing:
+                yield [JunctionEntry(entry) for entry in listing]
+
+        # WHY: Windows calls a junction a directory and no symbolic link, so the walk went through it out of the evidence.
+        with (
+            patch("rapidtriage.core.carving.sources.os.path.islink", return_value=False),
+            patch("rapidtriage.core.carving.sources.os.scandir", scan),
+        ):
+            report = self.carve()
+
+        self.assertEqual([Path(entry["source_path"]).name for entry in report["entries"]], ["inside.jpg"])
+        self.assertEqual((report["skipped_links"], report["summary"]["skipped_link_count"]), ([str(self.root / "junction")], 1))
+
+
 class ZipCarveTests(CarveTestCase):
     def archive(self, name: str, members: dict[str, bytes], *, streamed: bool = False) -> Path:
         path = self.root / name
@@ -121,6 +162,24 @@ class ZipCarveTests(CarveTestCase):
                 report = run_bounded_carving(self.root, self.base / f"out-{streamed}")
                 self.assertEqual(report["summary"]["kind_counts"], {"zip": 1, "jpeg": 1})
                 self.assertLess(time.process_time() - started, 4)
+
+    def test_an_archive_longer_than_the_carving_limit_is_covered_to_its_end(self) -> None:
+        path = self.archive("a.zip", {f"{number}.bin": bytes([number]) * 9_000 for number in range(40)})
+        size = path.stat().st_size
+
+        report = self.carve(max_carve_bytes=100_000)
+
+        ranges = [(entry["offset"], entry["end_offset"]) for entry in report["entries"]]
+        self.assertEqual(ranges[0][0], 0)
+        for (_start, end), (start, _end) in zip(ranges, ranges[1:]):
+            self.assertLessEqual(start, end)
+        self.assertEqual(ranges[-1][1], size)
+        self.assertLess(len(ranges), 7)
+
+    def test_an_archive_cut_off_in_a_member_is_one_candidate(self) -> None:
+        path = self.archive("a.zip", {f"{number}.bin": b"\1" * 3_000 for number in range(9)})
+        path.write_bytes(path.read_bytes()[:20_000])
+        self.assertEqual(self.carve()["summary"]["kind_counts"], {"zip": 1})
 
     def test_a_document_stored_inside_or_behind_an_archive_is_still_found(self) -> None:
         inner = self.docx()
