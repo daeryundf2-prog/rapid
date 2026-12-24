@@ -67,6 +67,22 @@ class CarveCoverageTests(CarveTestCase):
         self.assertIn("카빙에서 일부만 본 파일", report)
         self.assertIn(f"앞 {carving['partly_searched'][0]['searched_bytes']:,}바이트", report)
 
+    def test_the_run_report_names_the_links_that_were_not_followed(self) -> None:
+        outside = self.base / "outside.jpg"
+        outside.write_bytes(JPEG)
+        (self.root / "inside.jpg").write_bytes(JPEG)
+        try:
+            (self.root / "leak.jpg").symlink_to(outside)
+        except OSError:
+            self.skipTest("this account cannot create symbolic links")
+        output = self.base / "run"
+        self.assertEqual(main(["run", str(self.root), "--mode", "recovery", "--carve", "--no-case-db", "--output-dir", str(output)]), 0)
+        carving = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))["carving"]
+        self.assertEqual([Path(path).name for path in carving["skipped_links"]], ["leak.jpg"])
+        report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        self.assertIn("카빙에서 따라가지 않은 링크 (1개)", report)
+        self.assertIn("leak.jpg", report.split("카빙에서 따라가지 않은 링크")[1])
+
     def test_links_that_leave_the_evidence_are_not_carved(self) -> None:
         outside = self.base / "outside.jpg"
         outside.write_bytes(JPEG)

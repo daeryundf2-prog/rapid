@@ -172,6 +172,7 @@ def run_report_stage(
             "skipped": results.carve["skipped"],
             "search_coverage": results.carve["search_coverage"],
             "partly_searched": results.carve["partly_searched"],
+            "skipped_links": results.carve["skipped_links"],
             "summary": results.carve.get("summary", {}),
             "limitation": (
                 "Signature carving over the scan root is a bounded triage aid; "

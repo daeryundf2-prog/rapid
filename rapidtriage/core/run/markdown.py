@@ -54,6 +54,8 @@ def build_markdown_report(
     return apply_report_disclosures(render_run_markdown_report(report_context), summary_payload)
 
 
+# WHY: rows of evidence links the report shows; the carving output has all of them.
+_SHOWN_LINKS = 200
 _DOC_MATCH_LINE_RE = re.compile(r"^- 문서 키워드 일치: (\d+)$", re.MULTILINE)
 
 
@@ -173,6 +175,13 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
             f"    {_quoted_path(row['path'])}: {row['size']:,}바이트 중 앞 {row['searched_bytes']:,}바이트"
             for row in carving["partly_searched"]
         ) + "\n"
+    if isinstance(carving, Mapping) and carving.get("skipped_links"):
+        links = carving["skipped_links"]
+        section += f"\n\n### 카빙에서 따라가지 않은 링크 ({len(links):,}개)\n\n"
+        section += "입력 폴더 밖을 가리켜 그 내용은 보지 않았습니다.\n\n"
+        section += "\n".join(f"    {_quoted_path(path)}" for path in links[:_SHOWN_LINKS]) + "\n"
+        if len(links) > _SHOWN_LINKS:
+            section += f"    … 외 {len(links) - _SHOWN_LINKS:,}개(카빙 결과의 skipped_links)\n"
     anchor = "\n## 처리 설정"
     if anchor in markdown:
         return markdown.replace(anchor, "\n" + section + anchor, 1)

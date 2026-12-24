@@ -144,6 +144,7 @@
         "skipped": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
         "search_coverage": {"type": "string", "enum": ["complete", "partial"]},
         "partly_searched": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+        "skipped_links": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "object", "additionalProperties": true},
         "limitation": {"type": "string"}
       }
