@@ -89,6 +89,13 @@ test("S3 history from another run cannot step the active grid at a matching row 
     await expect(nav).toContainText(/^1 \/ \d+/);
     const originalPath = (await title.getAttribute("title")) ?? "";
     expect(originalPath).not.toBe("");
+    // Both runs name the same place in the evidence; the location on this computer tells them apart.
+    const meta = viewer.getByRole("tab", { name: /메타/ });
+    const onThisPc = viewer.getByText(/rt-v2-e2e-detail-head-/).first();
+    await meta.click();
+    const originalPlace = (await onThisPc.textContent()) ?? "";
+    expect(originalPlace).not.toBe("");
+    expect(originalPlace).not.toContain(basename(outputDir));
 
     const secondGrid = page.waitForResponse(
       (res) => new URL(res.url()).pathname === `/api/runs/${second}/files`,
@@ -98,10 +105,13 @@ test("S3 history from another run cannot step the active grid at a matching row 
     }, second);
     expect((await secondGrid).ok()).toBe(true);
     await first.click();
-    await expect(title).toHaveAttribute("title", new RegExp(basename(outputDir)));
+    await meta.click();
+    await expect(onThisPc).toContainText(basename(outputDir));
     await expect(nav).toContainText(/^1 \/ \d+/);
     await viewer.getByRole("button", { name: "이전 대상 (Alt+←)" }).click();
     await expect(title).toHaveAttribute("title", originalPath);
+    await meta.click();
+    await expect(onThisPc).toHaveText(originalPlace);
     await expect(page).toHaveURL(new RegExp(`/case/${second}/`));
     await expect(nav).toContainText("–");
     await expect(nav.getByRole("button", { name: "다음 행 (J)" })).toHaveAttribute("aria-disabled", "true");

@@ -403,7 +403,11 @@ test("opening the same artifact index after re-import shows the replacement reco
       JSON.stringify({ artifacts: [], records_file: "records.jsonl", record_count: count }),
     );
 
-    await page.getByTestId("palette-button").click();
+    // The start screen has no palette button; the key works on every screen.
+    if (count === 1) {
+      await expect(page.getByTestId("landing")).toBeVisible();
+      await page.keyboard.press("Control+K");
+    } else await page.getByTestId("palette-button").click();
     await page.getByRole("combobox", { name: "명령 또는 검색어" }).fill("불러오기");
     await page.getByTestId("palette-case.import").click();
     const dialog = page.getByRole("dialog", { name: "불러오기" });
