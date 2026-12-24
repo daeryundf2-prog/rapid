@@ -293,6 +293,8 @@ def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state)
 
 
 def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case(fixture, tmp_path, monkeypatch):
+    # WHY: which image tools a computer has decides whether damaged evidence is refused before its run; here the run must fail.
+    monkeypatch.setattr("rapidtriage.api.app.routes_cases.case_runs.validate_run_evidence_source", lambda *_args: None)
     _, raw, _, local, app, _ = fixture
     monkeypatch.delenv(ENV)
     intake = app.state.case_workspace.intake
@@ -309,8 +311,10 @@ def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case
     assert second.status_code == 202 and second.json()["status"] == "completed", second.text
 
 
-def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path):
+def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path, monkeypatch):
     """A run that is let into a folder can be opened afterwards; one that could not is refused before it reads evidence."""
+    # WHY: which image tools a computer has decides whether damaged evidence is refused before its run; here the run must fail.
+    monkeypatch.setattr("rapidtriage.api.app.routes_cases.case_runs.validate_run_evidence_source", lambda *_args: None)
     runs, raw, _, local, app, grants = fixture
     store = app.state.case_workspace._store
     intake = app.state.case_workspace.intake
