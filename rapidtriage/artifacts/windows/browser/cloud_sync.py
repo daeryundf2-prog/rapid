@@ -21,6 +21,7 @@ from ..common import (
     open_sqlite_snapshot,
 )
 from .constants import (
+    CLOUD_SYNC_DB_CLIENTS,
     CLOUD_SYNC_DB_NAMES,
     CLOUD_SYNC_PATH_TERMS,
     DESKTOP_CLOUD_SYNC_ROW_LIMIT,
@@ -201,18 +202,30 @@ def desktop_cloud_sync_row_details(values: Mapping[str, str], semantic_hints: li
     }
 
 
+def _client_folder(root: Path) -> Path | None:
+    """The folder above the sync client folder that holds the evidence ``root``."""
+    names = [part.lower() for part in root.parts]
+    for index in range(len(names) - 1, 0, -1):
+        if names[index] == "drivefs" or names[index : index + 2] == ["onedrive", "settings"]:
+            return Path(*root.parts[:index])
+    return None
+
+
 def evidence_place(path: Path, root: Path) -> str:
-    """Lower-case ``path`` from the evidence root's own folder on, or from the evidence profile that holds the root.
+    r"""Lower-case ``path`` from the evidence root's own folder on, or from the evidence profile or client folder
+    (``DriveFS``, ``OneDrive\settings``) that holds the root.
 
     A folder above them is the examiner's, such as a OneDrive folder that holds the evidence copy.
     """
     source, place = path.resolve(), root.resolve()
     profile = evidence_profile_folder(source, place)
-    start = profile if profile is not None and place.is_relative_to(profile) else place.parent
+    start = profile if profile is not None and place.is_relative_to(profile) else _client_folder(place) or place.parent
     return (source.relative_to(start) if source.is_relative_to(start) else source).as_posix().lower()
 
 
 def is_cloud_sync_db_candidate(path: Path, root: Path) -> bool:
+    if path.name.lower() in CLOUD_SYNC_DB_CLIENTS:
+        return True
     if path.name.lower() not in CLOUD_SYNC_DB_NAMES and path.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
         return False
     place = evidence_place(path, root)
@@ -220,6 +233,9 @@ def is_cloud_sync_db_candidate(path: Path, root: Path) -> bool:
 
 
 def infer_cloud_sync_provider(path: Path, root: Path) -> str:
+    client = CLOUD_SYNC_DB_CLIENTS.get(path.name.lower())
+    if client:
+        return client
     lowered = evidence_place(path, root)
     if "onedrive" in lowered:
         return "onedrive"

@@ -44,6 +44,16 @@ class DamagedJsonTests(DamagedEvidenceTest):
                 self.assertEqual([f"question number {number}" in found for number in (1, 2, 3)], [True, False, True])
                 (self.root / name).unlink()
 
+    def test_a_byte_order_mark_is_no_damage(self) -> None:
+        for name in ("chatgpt/conversations.json", "chatgpt/a.jsonl"):
+            with self.subTest(name=name):
+                write(self.root / name, "\ufeff" + json.dumps({"title": "t", "messages": self.messages(1, 2)}))
+                clear_collect_cache()
+                kept, _summary, rows = self.collect("cloud-export")
+                self.assertEqual((kept["ai-service-export-conversation"], self.unread(rows)), (1, []))
+                self.assertIn("question number 2", self.conversation_texts(rows))
+                (self.root / name).unlink()
+
     def test_a_settings_file_that_is_no_json_is_no_missing_conversation(self) -> None:
         write(self.root / "claude/settings.json", '{\n  // comment\n  "theme": "dark",\n}\n')
         kept, summary, _rows = self.collect("cloud-export")

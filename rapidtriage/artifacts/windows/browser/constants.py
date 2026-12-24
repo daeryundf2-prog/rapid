@@ -130,6 +130,8 @@ WEBCACHE_TABLE_MARKERS = {
     "webview": ("webcache", "wininet", "webview", "iedownloadhistory"),
 }
 CLOUD_SYNC_DB_NAMES = {"sync_engine.db", "metadata_sqlite_db", "sync_config.db", "snapshot.db", "sync.db"}
+# WHY: format: only one client uses each of these database names, so the file is evidence of it wherever the copy lies.
+CLOUD_SYNC_DB_CLIENTS = {"metadata_sqlite_db": "google-drive", "syncenginedatabase.db": "onedrive"}
 CLOUD_SYNC_PATH_TERMS = ("onedrive", "drivefs", "google drive", "googledrive")
 DESKTOP_CLOUD_SYNC_ROW_LIMIT = 200
 DESKTOP_CLOUD_SYNC_TABLE_LIMIT = 8
