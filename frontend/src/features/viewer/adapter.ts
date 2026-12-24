@@ -164,9 +164,11 @@ export function useViewerRowContext(): GridRow | null {
 export function useHighlightTerms(): string[] {
   const routed = useAppStore((st) => (st.route.runId ? (st.route.q ?? "") : null));
   const mode = useSearchState((s) => s.options.mode);
-  if (routed !== null) return parseSearchQuery(routed, mode);
-  const hash = typeof window === "undefined" ? "" : window.location.hash;
-  return parseHighlightTerms(hash, mode);
+  const hash = routed !== null || typeof window === "undefined" ? "" : window.location.hash;
+  return useMemo(
+    () => (routed !== null ? parseSearchQuery(routed, mode) : parseHighlightTerms(hash, mode)),
+    [routed, hash, mode],
+  );
 }
 
 export function parseHighlightTerms(hash: string, mode: SearchOptions["mode"] = "exact"): string[] {
