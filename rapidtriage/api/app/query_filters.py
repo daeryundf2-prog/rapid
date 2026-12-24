@@ -16,6 +16,9 @@ from fastapi.dependencies.models import Dependant
 #: Paging / ordering / page-shape parameters: accepted where declared, never echoed as filters.
 PAGING_PARAMETERS = frozenset({"offset", "limit", "cursor", "after", "locate", "sort", "order", "view", "histogram_rows"})
 
+# WHY: the evidence path of the top folder is the empty text.
+BLANK_IS_A_VALUE = frozenset({"path_prefix"})
+
 
 def _query_names(dependant: Dependant) -> list[str]:
     names = [str(field.alias) for field in dependant.query_params]
@@ -62,6 +65,8 @@ def strict_query_filters(request: Request) -> dict[str, list[str]]:
         if name in PAGING_PARAMETERS:
             continue
         values = [value.strip() for value in request.query_params.getlist(name) if value.strip()]
+        if not values and name in BLANK_IS_A_VALUE:
+            continue
         if not values:
             raise HTTPException(
                 status_code=422, detail=f"조회 조건 {name}의 값이 비어 있습니다. 값을 지정하거나, 전체를 보려면 조건을 빼세요"

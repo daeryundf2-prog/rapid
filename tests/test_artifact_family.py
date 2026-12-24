@@ -68,7 +68,8 @@ class ArtifactFamilyFilterTests(unittest.TestCase):
             page = self.get_json("artifacts", params)["cross_kind"]
             ids.extend(tuple(pair) for pair in page["order"])
             if not page["has_more"]:
-                self.assertEqual(page["matched"], len(ids))
+                # WHY: the first output records 99 rows and its JSONL gives 3, so an exact number of matches is unknown.
+                self.assertEqual((page["matched"], page["unreadable_rows"], page["truncated"]), (None, 96, True))
                 return ids
             self.assertNotEqual(params.get("after"), page["next_after"])
             params["after"] = page["next_after"]
