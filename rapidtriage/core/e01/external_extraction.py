@@ -40,6 +40,7 @@ from .recovered_root import (
 )
 from .result import E01ExtractionResult
 from .segments import describe_source_integrity, discover_e01_segments
+from .stage_folder import refuse_other_partition
 from .tools import (
     command_record,
     e01_preflight_summary,
@@ -139,6 +140,7 @@ def extract_e01_external(
             partition_table, recommended_sector, start_sector = _enumerate_partitions(
                 context, checkpoint_payload, raw_image, partition_probe, runner
             )
+        refuse_other_partition(extract_dir, context.earlier_start_sector, start_sector)
         partition_selection = build_partition_selection_metadata(
             partition_table,
             selected_start_sector=start_sector,

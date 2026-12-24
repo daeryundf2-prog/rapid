@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ..e01_native import (
     native_e01_status,
     ntfs_engine_choice,
     ntfs_engine_label,
+    open_ewf_segments,
 )
 from ..extraction_failures import StreamRunner
 from ..failures import missing_tools_error
@@ -34,6 +36,7 @@ from .contract import (
     CommandRunner,
     E01ExtractionError,
     ToolResolver,
+    mapping_or_empty,
 )
 from .external_extraction import (
     DIRECT_EWF_STRATEGY,
@@ -47,15 +50,21 @@ from .gap_stage import (
     recorded_recovery_stderr,
     run_extraction_gap_stage,
 )
-from .native_extraction import _extract_e01_native_fallback
+from .native_extraction import _extract_e01_native_fallback, native_start_sector
 from .result import E01ExtractionResult
 from .segments import (
     build_e01_segment_set_profile,
     describe_source_integrity,
+    discover_e01_segments,
     e01_source_signature,
     is_e01_path,
 )
-from .stage_folder import claim_extraction_folder
+from .stage_folder import (
+    OtherPartitionError,
+    claim_extraction_folder,
+    holds_extracted_files,
+    refuse_other_partition,
+)
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
 from .workflow_records import table_sector_size
 
@@ -146,6 +155,12 @@ def extract_e01_to_directory(
         )
     resolved_engine = resolve_e01_engine(engine)
     native_enabled = native_e01_available()
+    if holds_extracted_files(stage, extract_dir):
+        context = replace(context, earlier_start_sector=_earlier_start_sector(checkpoint, source_path))
+    if context.earlier_start_sector is not None and native_enabled and resolved_engine != "external":
+        native_choice = _native_start_sector(source_path, partition_start_sector)
+        if native_choice is not None:
+            refuse_other_partition(extract_dir, context.earlier_start_sector, native_choice)
 
     if resolved_engine == "native":
         if not native_enabled:
@@ -164,6 +179,8 @@ def extract_e01_to_directory(
             return _extract_e01_native_fallback(context, engine_note="preferred", on_progress=on_progress)
         except E01ExtractionError as exc:
             native_failure = exc
+            if context.earlier_start_sector is None and holds_extracted_files(stage, extract_dir):
+                context = replace(context, earlier_start_sector=_native_start_sector(source_path, partition_start_sector))
             context.command_history.append(
                 {
                     "stage": "native-filesystem-recovery",
@@ -184,14 +201,34 @@ def extract_e01_to_directory(
         if partition_probe is None and volume_probe is None:
             raise _record_missing_tools(context, native_failure)
 
-    return extract_e01_external(
-        context,
-        partition_probe=partition_probe,
-        volume_probe=volume_probe,
-        runner=runner,
-        tool_resolver=tool_resolver,
-        stream_runner=stream_runner,
-    )
+    try:
+        return extract_e01_external(
+            context,
+            partition_probe=partition_probe,
+            volume_probe=volume_probe,
+            runner=runner,
+            tool_resolver=tool_resolver,
+            stream_runner=stream_runner,
+        )
+    except OtherPartitionError:
+        if checkpoint:
+            write_e01_stage_checkpoint(checkpoint_path, checkpoint)
+        raise
+
+
+def _native_start_sector(source_path: Path, requested: int | None) -> int | None:
+    return native_start_sector(lambda: open_ewf_segments(discover_e01_segments(source_path)), requested)
+
+
+def _earlier_start_sector(checkpoint: Mapping[str, object], source_path: Path) -> int | None:
+    """Start sector of the partition an earlier run of this image extracted, also when that run did not finish."""
+    selected = mapping_or_empty(checkpoint, "partition_selection").get("selected_start_sector")
+    if selected is None:
+        selected = checkpoint.get("earlier_start_sector")
+    if selected is None and checkpoint.get("mount_strategy") == NATIVE_MOUNT_STRATEGY:
+        requested = checkpoint.get("requested_start_sector")
+        selected = _native_start_sector(source_path, None if requested is None else int(str(requested)))
+    return None if selected is None else int(str(selected))
 
 
 def _resume_completed_extraction(

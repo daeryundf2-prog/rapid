@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows.filesystem import collect_recovered_ads_artifacts
-from rapidtriage.core import disk_image, e01, virtual_disk
+from rapidtriage.core import disk_image, e01, e01_native, virtual_disk
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.extraction_failures import parse_tsk_recover_stderr
 from rapidtriage.core.files import run_files_scan
@@ -22,7 +23,10 @@ from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionError,
     extract_virtual_disk_to_directory,
 )
+from rapidtriage.core.virtual_disk_references import disk_references
+from tests.fat_volume_gen import SECTOR, FatBuilder, mbr
 from tests.test_rapidtriage_extraction_gaps import fls_row, stream_runner_factory
+from tests.test_vhd_parent_disk import vhd, vhdx
 
 ZONE_LISTING = b"".join((
     fls_row("r/r 0-128-1", "$MFT", 4096),
@@ -236,6 +240,116 @@ class OneImagePerFolderTests(ImageCase):
         self.assertTrue((self.root / "stage-previous-1" / "filesystem" / "only-before.txt").is_file())
         self.assertIn("stage-previous-1", result.warnings[0])
 
+    def two_partitions(self) -> tuple[bytes, int]:
+        """An MBR disk with one file in each FAT partition, the first the larger, and the start sector of the second."""
+        fat = FatBuilder(16, 9000)
+        fat.add(fat.root, "P1_only.txt", b"x" * 2000)
+        second = FatBuilder(16, 5000)
+        second.add(second.root, "P2_only.txt", b"x" * 2000)
+        first_volume = fat.image()
+        return mbr([(6, first_volume), (6, second.image())]), 64 + len(first_volume) // SECTOR
+
+    def names(self, folder: Path) -> list[str]:
+        return sorted(path.name for path in folder.rglob("*_only.txt"))
+
+    def test_two_partitions_of_a_raw_image_are_never_in_one_folder(self) -> None:
+        data, second = self.two_partitions()
+        self.image.write_bytes(data)
+        self.absent = {"mmls", "tsk_recover"}
+        stage = self.root / "stage"
+        original = disk_image.extraction.recover_raw_image
+
+        def cut(*args, **options):
+            original(*args, **options)
+            raise KeyboardInterrupt
+
+        for label, interrupted, first, then in (
+            ("named, then not named", False, second, None),
+            ("not named, then named", False, None, second),
+            ("interrupted, then named", True, second, 64),
+            ("interrupted, then not named", True, second, None),
+        ):
+            with self.subTest(label):
+                shutil.rmtree(stage, ignore_errors=True)
+                if interrupted:
+                    with mock.patch.object(disk_image.extraction, "recover_raw_image", cut), self.assertRaises(KeyboardInterrupt):
+                        self.run_tools(self.image, partition_start_sector=first)
+                else:
+                    self.run_tools(self.image, partition_start_sector=first)
+                before = self.tree()
+                with self.assertRaisesRegex(disk_image.DiskImageExtractionError, "다른 파티션"):
+                    self.run_tools(self.image, partition_start_sector=then)
+                self.assertEqual(self.tree(), before)
+                self.assertEqual(len(self.names(stage)), 1)
+                self.assertEqual(self.names(self.run_tools(self.image, partition_start_sector=first).extract_dir), self.names(stage))
+
+    def test_the_tools_may_not_pick_another_partition_than_the_built_in_reader(self) -> None:
+        data, second = self.two_partitions()
+        self.image.write_bytes(data)
+        self.absent = {"mmls", "tsk_recover"}
+        self.run_tools(self.image)
+        self.absent = set()
+        with mock.patch.object(self, "tool", self.table(second)), self.assertRaisesRegex(disk_image.DiskImageExtractionError, "다른 파티션"):
+            self.run_tools(self.image)
+        self.assertNotIn("tsk_recover", self.workflow())
+
+    def table(self, start: int):
+        def tool(command):
+            result = ImageCase.tool(self, command)
+            if command[0] == "mmls" and result.stdout.startswith("001"):
+                result.stdout = f"001: {start:010d} 0000020000 NTFS\n"
+            return result
+
+        return tool
+
+    def test_a_named_partition_is_resumed_when_it_is_also_the_default_one(self) -> None:
+        self.run_tools(self.image, partition_start_sector=2048)
+        self.commands.clear()
+        self.run_tools(self.image)
+        self.assertEqual(self.workflow(), ["mmls"])
+
+    def test_an_e01_whose_engine_picks_another_partition_is_refused(self) -> None:
+        image = self.root / "disk.E01"
+        image.write_bytes(b"EVF")
+        self.absent = {"ewfmount"}
+        self.run_tools(image)
+        (self.root / "stage" / "fs" / "Users" / "setup.exe").write_bytes(b"changed copy")
+        before = self.tree()
+        with mock.patch.object(self, "tool", self.table(4096)), self.assertRaisesRegex(e01.E01ExtractionError, "다른 파티션"):
+            self.run_tools(image)
+        self.assertEqual(self.tree(), before)
+
+    def test_an_interrupted_built_in_e01_extraction_names_its_partition(self) -> None:
+        data, second = self.two_partitions()
+        image = self.root / "disk.E01"
+        image.write_bytes(data)
+        original = e01_native.extract_e01_native
+
+        def cut(*args, **options):
+            original(*args, **options)
+            raise KeyboardInterrupt
+
+        def run(sector: int | None):
+            return e01.extract_e01_to_directory(
+                image, self.root / "stage", partition_start_sector=sector, runner=self.tool, tool_resolver=lambda _name: None
+            )
+
+        def opened(paths):
+            return e01_native.RawMediaHandle(*paths)
+
+        with (
+            mock.patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=True),
+            mock.patch("rapidtriage.core.e01.extraction.open_ewf_segments", opened),
+            mock.patch("rapidtriage.core.e01_native.extraction.open_ewf_segments", opened),
+        ):
+            with mock.patch.object(e01_native, "extract_e01_native", cut), self.assertRaises(KeyboardInterrupt):
+                run(second)
+            before = self.tree()
+            with self.assertRaisesRegex(e01.E01ExtractionError, "다른 파티션"):
+                run(None)
+            self.assertEqual(self.tree(), before)
+            self.assertEqual(self.names(run(second).extract_dir), ["P2_only.txt"])
+
 
 def qcow2(backing: str = "", data_file: str = "") -> bytes:
     """Header of docs/interop/qcow2.txt, version 3."""
@@ -283,6 +397,114 @@ class VirtualDiskTests(ImageCase):
         result = self.convert("snapshot.qcow2", qcow2("base.qcow2"))
         self.assertTrue([text for text in result.warnings if "base.qcow2" in text])
         self.assertEqual(self.workflow()[:2], ["qemu-img", "qemu-img"])
+
+    def test_a_descriptor_qemu_reads_more_loosely_than_the_format_is_refused(self) -> None:
+        """block/vmdk.c: sscanf takes a sign, any white space, a line break, no space before a quote and no closing quote."""
+        head = b'# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\ncreateType="monolithicFlat"\n'
+        outside = str(self.root.parent).encode() + b"/hosts"
+        lines = {
+            "sign": b'RW +100 FLAT "%s" 0\n',
+            "vertical tab": b'RW 100\x0bFLAT "%s" 0\n',
+            "no space": b'RW 100 VMFSSPARSE"%s"\n',
+            "joined size": b'RW 100FLAT "%s" 0\n',
+            "line break": b'RW\n100 SPARSE "%s"\n',
+            "quote on the next line": b'RW 100 SPARSE\n"%s"\n',
+            "open quote": b'RW 100 SPARSE "%s\n',
+            "carriage return": b'RW 100 SPARSE "%s\r"\n',
+            "hint in a comment": b'#parentFileNameHint="%s"\n',
+            "hint with another separator": b'parentFileNameHint:"%s"\n',
+            "hint without an end": b'parentFileNameHint="%s\n',
+        }
+
+        def sparse(text: bytes, *, capacity: int = 0, at: int = 1, sectors: int = 0) -> bytes:
+            header = struct.pack("<4sIIQQQQ", b"KDMV", 1, 3, capacity, 128, at, sectors).ljust(512, b"\0")
+            return header + text.ljust(20 * 512, b"\0")
+
+        flat, hint = head + lines["sign"].replace(b"+", b"") % outside, head + b'parentFileNameHint="%s"\n' % outside
+        disks = {name: head + line % outside for name, line in lines.items()}
+        disks["sparse, descriptor size 0"] = sparse(flat)
+        disks["sparse, descriptor offset that overflows"] = sparse(flat, at=(1 << 55) + 1)
+        disks["sparse, parent, descriptor size 0"] = sparse(hint, capacity=2048)
+        disks["sparse, parent, descriptor elsewhere"] = sparse(hint, capacity=2048, at=900)
+        disks["old sparse format, parent"] = b"COWD" + sparse(hint)[4:]
+        for name, data in disks.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(VirtualDiskExtractionError, "변환하지 않았습니다"):
+                    self.convert("a.vmdk", data)
+                self.assertNotIn("qemu-img", self.workflow())
+
+    def test_names_behind_a_link_are_read_from_the_folder_of_the_link(self) -> None:
+        folder = self.root / "case" / "sub"
+        folder.mkdir(parents=True)
+        (folder / "base.qcow2").write_bytes(qcow2("../secret.qcow2"))
+        (self.root / "case" / "secret.qcow2").write_bytes(qcow2())
+        try:
+            (self.root / "case" / "link.qcow2").symlink_to(folder / "base.qcow2")
+        except OSError:
+            self.skipTest("this account cannot create links")
+        with self.assertRaisesRegex(VirtualDiskExtractionError, "secret.qcow2"):
+            self.convert("case/a.qcow2", qcow2("link.qcow2"))
+
+    def test_disks_of_common_programs_are_opened(self) -> None:
+        """Descriptors as VMware, VirtualBox and qemu-img write them; VMware Virtual Disk Format 5.0, "Descriptor"."""
+        vmware = (
+            '# Disk DescriptorFile\nversion=1\nencoding="UTF-8"\nCID=a1b2c3d4\nparentCID=ffffffff\nisNativeSnapshot="no"\n'
+            'createType="{kind}"\n\n# Extent description\n{extents}\n\n# Change Tracking File\nchangeTrackPath="vm-ctk.vmdk"\n\n'
+            '# The Disk Data Base \n#DDB\n\nddb.adapterType = "lsilogic"\nddb.geometry.cylinders = "261"\n'
+            'ddb.longContentID = "0123456789abcdef0123456789abcdef"\nddb.uuid = "60 00 C2 9c"\nddb.virtualHWVersion = "19"\n'
+        )
+        virtualbox = (
+            '# Disk DescriptorFile\nversion=1\nCID=1f2e3d4c\nparentCID=ffffffff\ncreateType="monolithicSparse"\n\n'
+            '# Extent description\nRW 4194304 SPARSE "disk.vmdk"\n\n# The disk Data Base \n#DDB\n\nddb.virtualHWVersion = "4"\n'
+            'ddb.adapterType="ide"\nddb.uuid.image="0c0c0c0c-0000-0000-0000-000000000000"\nddb.comment=""\n'
+        )
+        for name in ("disk.vmdk", "disk-flat.vmdk", "disk-s001.vmdk", "disk-s002.vmdk", "한글 디스크-flat.vmdk", "base.vmdk", "base.qcow2"):
+            (self.root / name).write_bytes(b"\xeb\x52\x90NTFS    ")
+
+        def embedded(text: str) -> bytes:
+            header = struct.pack("<4sIIQQQQ", b"KDMV", 1, 3, 4194304, 128, 1, 20).ljust(512, b"\0")
+            return header + text.encode().ljust(20 * 512, b"\0") + b"\x15\x00\x00\x00RW x\n\xff" * 90
+
+        split = 'RW 4192256 SPARSE "disk-s001.vmdk"\nRW 2048 SPARSE "disk-s002.vmdk"'
+        child = vmware.replace("parentCID=ffffffff", 'parentCID=1f2e3d4c\nparentFileNameHint="base.vmdk"')
+        table = struct.pack(">II", 0x6803F857, 48) + b"\0\0dirty bit".ljust(48, b"\0") + struct.pack(">II", 0xE2792ACA, 5) + b"qcow2\0\0\0"
+        version2 = struct.pack(">4sIQI", b"QFI\xfb", 2, 0, 0).ljust(72, b"\0") + bytes(440)
+        version3 = struct.pack(">4sIQI", b"QFI\xfb", 3, 400, 10).ljust(100, b"\0") + struct.pack(">I", 104) + table
+        disks = {
+            "flat.vmdk": (vmware.format(kind="monolithicFlat", extents='RW 4194304 FLAT "disk-flat.vmdk" 0').encode(), 1),
+            "crlf.vmdk": (vmware.format(kind="twoGbMaxExtentSparse", extents=split).replace("\n", "\r\n").encode(), 2),
+            "esx.vmdk": (vmware.format(kind="vmfs", extents='RW 4194304 VMFS "disk-flat.vmdk"').encode(), 1),
+            "korean.vmdk": (vmware.format(kind="monolithicFlat", extents='RW 63 ZERO\nRW 9 FLAT "한글 디스크-flat.vmdk" 0').encode(), 1),
+            "one-file.vmdk": (embedded(vmware.format(kind="monolithicSparse", extents='RW 4194304 SPARSE "one-file.vmdk"')), 0),
+            "ova.vmdk": (embedded(vmware.format(kind="streamOptimized", extents='RDONLY 4194304 SPARSE "generated-stream.vmdk"')), 0),
+            "snapshot.vmdk": (embedded(child.format(kind="monolithicSparse", extents='RW 4194304 SPARSE "snapshot.vmdk"')), 1),
+            "virtualbox.vmdk": (virtualbox.encode(), 1),
+            "qemu.vmdk": (embedded(virtualbox.replace("ddb.comment", "ddb.toolsVersion")), 0),
+            "old.qcow2": (version2, 0),
+            "new.qcow2": (version3.ljust(400, b"\0") + b"base.qcow2", 1),
+            "disk.vdi": (b"<<< Oracle VM VirtualBox Disk Image >>>\n".ljust(64, b"\0") + struct.pack("<I", 0xBEDA107F) + bytes(444), 0),
+            "dynamic.vhdx": (vhdx(0), 0),
+            "fixed.vhd": (vhd(2), 0),
+        }
+        for name, (data, references) in disks.items():
+            with self.subTest(name), tempfile.TemporaryDirectory(dir=self.root) as stage:
+                disk = self.root / name
+                disk.write_bytes(data)
+                result = extract_virtual_disk_to_directory(disk, Path(stage), runner=self.tool, tool_resolver=self.resolve)
+                self.assertTrue(result.converted_raw_path.is_file())
+                self.assertEqual(len(disk_references(disk).inside), references)
+
+    def test_a_result_of_an_older_version_is_not_said_to_be_of_a_changed_disk(self) -> None:
+        disk = self.root / "vm.qcow2"
+        self.convert(disk.name, qcow2())
+        status = self.root / "vm" / "raw-extract" / "rapidtriage-raw-image-stage-status.json"
+        older = json.loads(status.read_text(encoding="utf-8"))
+        older["source_signature"]["parts"][0]["path"] = str(self.root / "vm" / "converted" / "vm.raw")
+        status.write_text(json.dumps(older), encoding="utf-8")
+        warning = extract_virtual_disk_to_directory(disk, self.root / "vm", runner=self.tool, tool_resolver=self.resolve).warnings[0]
+        self.assertIn("raw-extract-previous-1", warning)
+        self.assertIn("이전 버전의 기록으로는", warning)
+        self.assertNotIn("달라", warning)
 
     def test_another_disk_of_the_same_name_is_refused_before_conversion(self) -> None:
         self.convert("vm.qcow2", qcow2())
