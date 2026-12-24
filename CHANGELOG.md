@@ -857,6 +857,8 @@
   complete coverage. Further candidates reach the end of the archive now.
 - Carving stopped altogether, or read files of the analysis PC, at a Windows junction that leads out of the evidence.
   The junction is not entered now and is listed in `skipped_links`.
+- A very long web log line, or a FileZilla settings file with many unfinished password tags, held the analysis for
+  seconds to minutes.
 - `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
   (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
 - 관련 항목 표시 around a row whose time zone is unknown read its clock as UTC and marked rows of another hour.

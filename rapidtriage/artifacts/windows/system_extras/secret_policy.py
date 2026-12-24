@@ -38,7 +38,7 @@ SECRET_REG_LINE = re.compile(
 # WinSCP session sections (``[Sessions\name]`` / ``[Sessions]``) mark a WinSCP INI whatever the file is called (portable copies).
 WINSCP_SESSION_SECTION = re.compile(r"(?im)^[^\S\n]*\[Sessions[\\\]]")
 # FileZilla saved passwords (``<Pass encoding="base64">…</Pass>``) in site manager / recent-server exports.
-FILEZILLA_PASS_ELEMENT = re.compile(r"(?is)(<Pass\b[^>]*>).*?(</Pass\s*>)")
+FILEZILLA_PASS_START = re.compile(r"(?i)<Pass\b")
 FILEZILLA_PASS_END = re.compile(r"(?i)</Pass\s*>")
 # Any PEM/OpenSSH/PGP private key armour: RSA, EC, OPENSSH, ENCRYPTED, PGP … ``PRIVATE KEY( BLOCK)``.
 PRIVATE_KEY_BLOCK = re.compile(
@@ -83,6 +83,22 @@ def is_secret_store_path(path: Path) -> bool:
     return False
 
 
+def _mask_filezilla_passwords(text: str) -> str:
+    """``text`` with the content of each ``<Pass …>…</Pass>`` masked, read once from start to end."""
+    kept: list[str] = []
+    position = 0
+    while (
+        (start := FILEZILLA_PASS_START.search(text, position))
+        and (opened := text.find(">", start.end()) + 1)
+        and (end := FILEZILLA_PASS_END.search(text, opened))
+    ):
+        kept += (text[position:opened], "(비밀번호 값 — 저장하지 않음)")
+        position = end.start()
+        kept.append(text[position : end.end()])
+        position = end.end()
+    return "".join((*kept, text[position:]))
+
+
 def redact_secret_store_text(path: Path, text: str) -> str:
     """Document text with secrets removed: secret-store files are withheld, saved-password lines of
     WinSCP ``.ini``/``.reg`` text, FileZilla ``<Pass>`` values and private-key blocks (PEM/OpenSSH/PGP/PuTTY)
@@ -98,8 +114,7 @@ def redact_secret_store_text(path: Path, text: str) -> str:
         redacted = SECRET_INI_LINE.sub(r"\1(비밀번호 값 — 저장하지 않음)", redacted)
     if name.endswith(".reg"):
         redacted = SECRET_REG_LINE.sub(r"\1(비밀번호 값 — 저장하지 않음)", redacted)
-    last = max((match.end() for match in FILEZILLA_PASS_END.finditer(redacted)), default=0)
-    redacted = FILEZILLA_PASS_ELEMENT.sub(r"\1(비밀번호 값 — 저장하지 않음)\2", redacted[:last]) + redacted[last:]
+    redacted = _mask_filezilla_passwords(redacted)
     redacted = PRIVATE_KEY_BLOCK.sub(lambda match: f"[{match.group('kind')} — 본문 저장하지 않음]", redacted)
     return PPK_PRIVATE_LINES.sub("Private-Lines: (본문 저장하지 않음)\n", redacted)
 
