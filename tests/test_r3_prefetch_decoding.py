@@ -512,7 +512,9 @@ class PrefetchReviewTests(unittest.TestCase):
         from unittest import mock
 
         from rapidtriage.artifacts.windows import prefetch
-        from rapidtriage.artifacts.windows.remote_access import WindowsRemoteAccessProvider
+        from rapidtriage.artifacts.windows.remote_access import (
+            WindowsRemoteAccessProvider,
+        )
 
         inner = build_pf(version=30, executable="ANYDESK.EXE", paths=tool_paths("ANYDESK.EXE"), run_times=BURST[:1], run_count=1, volumes=two_volumes())
         with tempfile.TemporaryDirectory() as tmp_dir:

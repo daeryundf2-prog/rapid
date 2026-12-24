@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from ....core.case_db import ACTIVE_MARK_SQL, CaseDatabase, CaseDatabaseError
+from ....core.case_db.base import normalize_identifier
 from ....core.case_db.run_attribution import run_is_imported
 from ....core.case_db.run_case import find_run_case
 from ....core.case_db.run_locator import canonical_run_case
@@ -153,7 +154,11 @@ def ensure_case_database(
     output_dir = served_run_output_dir(job)
     default_database, default_case_id = canonical_run_case(job.summary, run_id)
     database_path = Path(request.database).expanduser().resolve() if request.database else default_database
-    case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
+    if request.case_id:
+        # WHY: the import files the evidence rows under the normalized case ID, so the check for an earlier import asks for it.
+        case_id = normalize_identifier(request.case_id, fallback="case")
+    else:
+        case_id = default_case_id if not request.database else f"run-{run_id}"
     case_name = request.name or f"rapidtriage run {run_id}"
     try:
         # WHY: two requests at once would both import the run and hold every evidence row twice.
