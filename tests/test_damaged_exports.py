@@ -1,4 +1,4 @@
-"""A damaged export: what can be read stays, and the rest is named."""
+"""A damaged export or an unknown event name: what can be read stays, and the rest is named."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import json
 import unittest
 
 from rapidtriage.artifacts import clear_collect_cache
-from tests.test_damaged_evidence_rows import DamagedEvidenceTest, write
+from tests import cloud_sync_fixtures
+from tests.test_damaged_evidence_rows import DamagedEvidenceTest, database, write
 
 
 class DamagedJsonTests(DamagedEvidenceTest):
@@ -63,6 +64,26 @@ class DamagedJsonTests(DamagedEvidenceTest):
                 [notice] = self.unread(rows)
                 self.assertIn(reason, notice)
                 (self.root / name).unlink()
+
+
+class DropboxEventNameTests(DamagedEvidenceTest):
+    def test_an_event_of_unknown_name_is_kept_and_counted(self) -> None:
+        paths = cloud_sync_fixtures.build_dropbox(self.root)
+        database(
+            paths["sync_history"],
+            "UPDATE sync_history SET file_event_type = 'restored', direction = '' WHERE id IN (1, 2)",
+        )
+
+        kept, _summary, rows = self.collect("cloud-sync")
+
+        self.assertEqual(kept["cloud-sync-event"], 5)
+        events = [row["details"] for row in rows if row["artifact_type"] == "cloud-sync-event"]
+        unknown = [event for event in events if "operation" not in event]
+        self.assertEqual([event["event_type_raw"] for event in unknown], ["restored", "restored"])
+        self.assertEqual({event["operation_label"] for event in unknown}, {"알 수 없는 동작"})
+        self.assertTrue(all(event["item_path"] and event["timestamp"] for event in unknown))
+        [inventory] = [row["details"] for row in rows if row["artifact_type"] == "cloud-sync-inventory"]
+        self.assertTrue(any("restored 2건" in reason for reason in inventory["inventory_reasons"]), inventory["inventory_reasons"])
 
 
 if __name__ == "__main__":

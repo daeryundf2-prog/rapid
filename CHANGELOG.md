@@ -854,6 +854,8 @@
   and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
 - A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
+  their path and time, and the client's inventory row counts them by name.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
