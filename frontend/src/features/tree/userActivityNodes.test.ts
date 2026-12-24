@@ -131,6 +131,32 @@ describe("사용자 행위 tree node", () => {
     expect(node(domain, "ua-usb-connect").count).toBe(0);
   });
 
+  it("a category or view with an unread output is neither 0 nor hidden, and says why", () => {
+    const reason = "확인 못 함: windows-registry 내용이 잘렸거나 깨졌습니다";
+    const unread = {
+      unreadable_outputs: [{ kind: "windows-registry", reason: "내용이 잘렸거나 깨졌습니다" }],
+      reason,
+    };
+    const tree = runTree(true);
+    // WHY: the server leaves `count` out of a node without a readable evidence row (api/app/unread_outputs.py mark_unread_node).
+    for (const child of tree.nodes.find((n) => n.id === "user-activity")?.children ?? []) {
+      Object.assign(child, unread, { count: child.count || undefined });
+    }
+    tree.nodes.push({ id: "installed-programs", label: "설치 프로그램", ...unread } as never);
+    const domain = userActivityDomain(tree);
+    const lost = { count: "—", marker: "확인 못 함", note: reason };
+    expect(node(domain, "ua-document-open")).toMatchObject(lost);
+    expect(node(domain, "ua-document-open").hiddenReason).toBeUndefined();
+    expect(node(domain, "ua-program-presence")).toMatchObject({
+      count: 3,
+      marker: "일부만 읽음",
+      note: reason,
+    });
+    const programs = findTreeNode(buildTreeModel({ tree }), "domain:installed-programs");
+    expect(programs).toMatchObject(lost);
+    expect(programs?.disabledReason).toBeUndefined();
+  });
+
   it("is hidden with a Korean reason when the run has no user-activity node", () => {
     const domain = userActivityDomain(runTree(false));
     const webVisit = node(domain, "ua-web-visit");

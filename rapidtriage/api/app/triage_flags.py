@@ -28,9 +28,11 @@ import json
 import threading
 import time
 from array import array
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -482,13 +484,20 @@ def flag_rows_source(
 
 
 def kind_rows_for_flags(join: FlagsJoin, query: FlagQuery):
-    """``rows_for(kind, payload, path, start)`` for :func:`artifact_filter.filter_across_kinds` (flag filter only)."""
+    """``rows_for(kind, payload, path, start)`` and ``recorded_for(kind, start)`` for
+    :func:`artifact_filter.filter_across_kinds` (flag filter only)."""
+
+    @cache
+    def flagged(kind: str) -> list[int]:
+        return join.require_index().matching(kind, query.rule_ids, query.grade)
 
     def rows_for(kind: str, payload: Mapping[str, object], payload_path: Path, start: int) -> Iterator[tuple[int, dict[str, object]]]:
-        indices = [item for item in join.require_index().matching(kind, query.rule_ids, query.grade) if item >= start]
-        return iter_records_at(payload, payload_path, indices)
+        return iter_records_at(payload, payload_path, flagged(kind)[bisect_left(flagged(kind), start) :])
 
-    return rows_for
+    def recorded_for(kind: str, start: int) -> int:
+        return len(flagged(kind)) - bisect_left(flagged(kind), start)
+
+    return rows_for, recorded_for
 
 
 def filter_files_rows(

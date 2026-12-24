@@ -111,7 +111,7 @@ def _include_routers(
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
     api.include_router(build_memory_router(store, case_db_router, case_workspace))
-    api.include_router(build_runs_router(store, run_waits))
+    api.include_router(build_runs_router(store, run_waits, case_workspace))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))

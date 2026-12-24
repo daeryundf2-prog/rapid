@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -92,23 +93,74 @@ def _left_folder_alone(job: RunJob) -> bool:
 class _FolderEvidence:
     """Which evidence the runs of ``store`` wrote into which output folder, read once per request."""
 
-    def __init__(self, store: RunJobStore) -> None:
+    def __init__(self, store: RunJobStore, workspace: CaseWorkspace | None = None) -> None:
         self.keys = cache(path_keys)
-        self._writers: defaultdict[str, set[frozenset[str]]] = defaultdict(set)
+        self._workspace = workspace
+        self._writers: defaultdict[str, dict[str, frozenset[str]]] = defaultdict(dict)
+        self.case_of = cache(self._case_of)
         for job in store.list():
             output = None if _left_folder_alone(job) else job.output_dir()
             if output is not None:
                 evidence = self.keys(str(job.request.approved_root or job.request.root))
                 for key in self.keys(str(output)):
-                    self._writers[key].add(evidence)
+                    self._writers[key][job.run_id] = evidence
 
     def same(self, left: object, right: object) -> bool:
         return not self.keys(str(left)).isdisjoint(self.keys(str(right)))
 
-    def holds_other(self, output: Path, root: object) -> bool:
-        """Whether another evidence source than ``root`` was written into ``output``: its files are not only this case's."""
+    def other_writers(self, output: object, root: object) -> dict[str, frozenset[str]]:
+        """The runs of another evidence source than ``root`` that wrote into ``output``, with the keys of that evidence."""
         own = self.keys(str(root))
-        return any(own.isdisjoint(evidence) for key in self.keys(str(output)) for evidence in self._writers.get(key, ()))
+        return {
+            run_id: evidence
+            for key in self.keys(str(output))
+            for run_id, evidence in self._writers.get(key, {}).items()
+            if own.isdisjoint(evidence)
+        }
+
+    def _case_of(self, run_id: str, evidence: frozenset[str]) -> str | None:
+        """The case a run is linked to with the evidence it really read; ``None`` without such a link."""
+        snapshot = self._workspace.intake.get_snapshot(run_id) if self._workspace is not None else None
+        payload = snapshot.get("snapshot") if snapshot is not None else None
+        item = payload.get("evidence") if isinstance(payload, Mapping) else None
+        path = item.get("path") if isinstance(item, Mapping) else None
+        if snapshot is None or not isinstance(path, str) or not path or evidence.isdisjoint(self.keys(path)):
+            return None
+        return str(snapshot["case_id"])
+
+    def holds_other_case(self, output: object, root: object, case_id: object) -> bool:
+        """Whether evidence that is not known to belong to ``case_id`` was written into ``output``."""
+        return any(
+            not isinstance(case_id, str) or self.case_of(run_id, evidence) != case_id
+            for run_id, evidence in self.other_writers(output, root).items()
+        )
+
+
+def refuse_folder_of_another_case(
+    store: RunJobStore, workspace: CaseWorkspace, output_dir: str | None, root: str, case_id: str | None
+) -> None:
+    """409 before a run starts in a folder whose results could not be opened under case grants afterwards.
+
+    A run of a case may share a folder only with evidence of that case. A run without a case is refused
+    in a folder a run of a case wrote other evidence into.
+    """
+    if not output_dir:
+        return
+    folders = _FolderEvidence(store, workspace)
+    for run_id, evidence in folders.other_writers(output_dir, root).items():
+        try:
+            owner = folders.case_of(run_id, evidence)
+        except (OSError, CaseDatabaseError, sqlite3.Error) as exc:
+            raise HTTPException(status_code=409, detail=f"출력 폴더에 쓴 다른 처리 작업({run_id})의 사건을 확인할 수 없습니다: {exc}") from exc
+        if owner != case_id:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"출력 폴더에 다른 증거의 처리 작업({run_id})이 이미 썼습니다: {output_dir}. "
+                    + ("그 증거는 이 사건의 증거가 아닙니다. " if case_id is not None else "그 처리 작업은 사건에 연결되어 있습니다. ")
+                    + "결과가 섞이면 사건별 권한으로 열 수 없으므로 시작하지 않습니다. 다른 출력 폴더를 지정하세요"
+                ),
+            )
 
 
 def _snapshot_binds_run(snapshot: dict[str, object], store: RunJobStore, folders: _FolderEvidence | None = None) -> bool:
@@ -137,14 +189,14 @@ def _snapshot_binds_run(snapshot: dict[str, object], store: RunJobStore, folders
         folders.same(expected_output, output)
         and folders.same(expected_root, actual_root)
         and folders.same(evidence_path, actual_root)
-        and not folders.holds_other(output, actual_root)
+        and not folders.holds_other_case(output, actual_root, snapshot.get("case_id"))
     )
 
 
 def _visible_runs(workspace: CaseWorkspace, store: RunJobStore, cases: frozenset[str]) -> frozenset[str]:
     if not cases:
         return frozenset()
-    folders = _FolderEvidence(store)
+    folders = _FolderEvidence(store, workspace)
     try:
         return frozenset(
             str(snapshot["run_id"]) for snapshot in workspace.intake.snapshots_for_cases(cases)
@@ -192,7 +244,7 @@ def case_access_dependency(policy_file: Path, workspace: CaseWorkspace, store: R
             snapshot = workspace.intake.get_snapshot(request.path_params["run_id"])
             if (
                 snapshot is None or required not in grants.get(str(snapshot["case_id"]), ())
-                or not _snapshot_binds_run(snapshot, store)
+                or not _snapshot_binds_run(snapshot, store, _FolderEvidence(store, workspace))
             ):
                 raise _deny()
         except (OSError, CaseDatabaseError, sqlite3.Error):

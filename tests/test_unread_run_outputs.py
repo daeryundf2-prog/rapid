@@ -88,6 +88,27 @@ class UnreadRunOutputTests(unittest.TestCase):
             self.write_output(self.output)
             self.check(self.outside, "처리 작업 결과 폴더 밖을 가리킵니다")
 
+    def test_a_large_output_names_its_lost_rows_too(self) -> None:
+        # WHY: the 200 preview rows of browser evidence make the output larger than what is parsed for this check.
+        bait = 'x\n  "records_file": "elsewhere.jsonl"'
+        preview = [{"artifact_type": "windows-registry-value", "path": "값" * 2500, "details": {"text": bait}}] * 200
+
+        def write(**options: object) -> None:
+            self.write_output(self.output)
+            payload = json.loads(self.output.read_text(encoding="utf-8"))
+            payload = {**payload, "artifacts": preview, "records_file": self.records.name}
+            self.output.write_text(json.dumps(payload, ensure_ascii=False, **options), encoding="utf-8")
+            self.assertGreater(self.output.stat().st_size, 1024 * 1024)
+
+        for name, options in (("as a run writes it", {"indent": 2}), ("on one line", {})):
+            with self.subTest(name):
+                write(**options)
+                self.assertNotIn("output-unreadable", self.answers(self.output)[1])
+                self.records.write_bytes(self.records.read_bytes()[:-9])
+                self.check(self.output, "행 파일이 잘렸거나 깨졌습니다")
+                self.records.unlink()
+                self.check(self.output, "행 파일이 없습니다")
+
     def check(self, output: Path, reason: str) -> None:
         kind, problems, briefing = self.answers(output)
         self.assertTrue(kind["disabled"])

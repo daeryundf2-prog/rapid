@@ -5,6 +5,12 @@ import { ReadOnlyGrid } from "../../components/ReadOnlyGrid";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
+import {
+  EmptyRowsNote,
+  PagedRowsNote,
+  UnreadableOutputsNote,
+  usePagedRows,
+} from "../user-activity/pagedRows";
 import { ErrorState } from "../views/ViewState";
 import {
   fetchInstalledProgramsRows,
@@ -31,14 +37,12 @@ export function InstalledProgramsPane() {
     retry: false,
   });
 
-  const rows = useQuery({
-    queryKey: ["installed-programs-rows", runId, includeSystem],
-    queryFn: ({ signal }) => fetchInstalledProgramsRows(runId, { includeSystem }, signal),
-    enabled: Boolean(runId),
-    retry: false,
-  });
-
-  const rowList = rows.data?.rows ?? [];
+  const paged = usePagedRows(
+    ["installed-programs-rows", runId, includeSystem],
+    Boolean(runId),
+    (offset, signal) => fetchInstalledProgramsRows(runId, { includeSystem, offset }, signal),
+  );
+  const { query: rows, rows: rowList } = paged;
 
   if (!runId) return null;
 
@@ -74,6 +78,7 @@ export function InstalledProgramsPane() {
         testId="installed-programs-grid"
         columns={INSTALLED_PROGRAMS_COLUMNS}
         rows={rowList}
+        total={paged.total}
         rowKey={(row) => `${row.name}:${row.publisher}:${row.match_basis}`}
         cellText={(col, row) => col.text(row, timezone)}
         busy={rows.isFetching}
@@ -83,9 +88,9 @@ export function InstalledProgramsPane() {
             설치 프로그램을 불러오는 중…
           </p>
         ) : null}
-        {!rows.isPending && !rows.isError && rowList.length === 0 ? (
-          <p className="derived-hint">이 처리 작업에는 설치 프로그램 증거 행이 없습니다.</p>
-        ) : null}
+        <EmptyRowsNote paged={paged} text="이 처리 작업에는 설치 프로그램 증거 행이 없습니다." />
+        <UnreadableOutputsNote paged={paged} />
+        <PagedRowsNote paged={paged} />
       </ReadOnlyGrid>
     </section>
   );

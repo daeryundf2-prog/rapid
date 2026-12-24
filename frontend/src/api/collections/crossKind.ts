@@ -91,7 +91,6 @@ export async function fetchCrossKindPage(
       signal,
     );
     const page = window[kind] ?? {};
-    const unreadable = asNumber((page.pagination as CrossKindBlock | undefined)?.unreadable_rows) ?? 0;
     return {
       rows: asRows(page.artifacts).map((row, i) => withLocator(row, kind, offset + i)),
       total: kindTotal(page),
@@ -99,7 +98,6 @@ export async function fetchCrossKindPage(
       backend: "file",
       ...pageFlags([page]),
       elapsedMs: Math.round(now() - started),
-      ...(unreadable ? { meta: { unreadableRows: unreadable } } : {}),
       kinds,
     };
   }
@@ -166,8 +164,8 @@ export async function fetchCrossKindPage(
       matched: exhausted ? matched : null,
       crossKind: true,
       ...(truncated ? { lastWindowTruncated: true } : {}),
-      ...(unreadable ? { unreadableRows: unreadable } : {}),
     },
+    ...(unreadable ? { unreadableRows: unreadable } : {}),
     ...(kinds ? { kinds } : {}),
   };
 }
