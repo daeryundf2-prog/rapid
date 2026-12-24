@@ -519,13 +519,20 @@ def annotate_page_counts(page: dict[str, object], payload: Mapping[str, object],
 
 
 def parse_cross_kind_after(token: str | None) -> tuple[str, int, int] | None:
-    """``<kind>:<record_index>:<matched>`` continuation token -> parts (``None`` when absent)."""
+    """``<kind>:<record_index>:<matched>`` continuation token -> parts (``None`` when absent).
+
+    A ``+<rows>`` behind it counts the rows earlier pages could not read (:func:`_unread_before`)."""
     if not token:
         return None
-    parts = token.rsplit(":", 2)
+    parts = token.partition("+")[0].rsplit(":", 2)
     if len(parts) != 3 or not parts[0] or not parts[1].isdigit() or not parts[2].isdigit():
         raise ValueError("after 값은 <kind>:<record_index>:<matched> 형식(숫자는 0 이상 정수)이어야 합니다")
     return parts[0], int(parts[1]), int(parts[2])
+
+
+def _unread_before(token: str | None) -> int:
+    unread = (token or "").partition("+")[2]
+    return int(unread) if unread.isascii() and unread.isdigit() else 0
 
 
 def filter_across_kinds(
@@ -577,6 +584,9 @@ def filter_across_kinds(
     has_more = False
     exhausted = True
     last: tuple[str, int] | None = None
+    unread_before = _unread_before(after)
+    unread_kinds: dict[str, int] = {}
+    skipped = 0
     for position in range(start_pos, len(sources)):
         kind, payload, payload_path = sources[position]
         first = start_index if position == start_pos else 0
@@ -585,6 +595,7 @@ def filter_across_kinds(
             if rows_for is not None
             else iter_artifact_records(payload, payload_path=payload_path, start=first)
         )
+        scanned_before = scanned
         for record_index, row in kind_rows:
             if scanned >= scan_cap:
                 exhausted = False
@@ -599,13 +610,19 @@ def filter_across_kinds(
                     order.append([kind, record_index])
                 matched += 1
             last = (kind, record_index)
+            if rows_for is None:
+                skipped = record_index + 1 - first - (scanned - scanned_before)
         if not exhausted:
             break
-    next_after = f"{last[0]}:{last[1]}:{matched}" if not exhausted and last is not None else None
+        if rows_for is None:
+            unread_kinds[kind] = max(0, payload_record_count(payload) - first - (scanned - scanned_before))
+    unreadable = unread_before + sum(unread_kinds.values())
+    # WHY: the next page goes on behind the last evidence row; it counts the rest of that kind itself.
+    passed = unreadable - unread_kinds.get(last[0] if last is not None else "", 0) + skipped
+    next_after = f"{last[0]}:{last[1]}:{matched}{f'+{passed}' if passed else ''}" if not exhausted and last is not None else None
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)
-    unreadable = max(0, record_count - scanned) if exhausted and rows_for is None and resume is None else 0
     return {
         "artifacts": {
             kind: {"artifacts": rows_by_kind[kind], "record_count": payload_record_count(payload)}
@@ -628,7 +645,7 @@ def filter_across_kinds(
             **(wanted_channels.describe() if wanted_channels is not None else {}),
             **({"fields": {key: sorted(values) for key, values in fields.items()}} if fields else {}),
             "scanned": scanned,
-            "truncated": bool(unreadable) or (not exhausted and not has_more),
+            "truncated": not has_more and (bool(unreadable) or not exhausted),
             **({"unreadable_rows": unreadable} if unreadable else {}),
             **dict(extra or {}),
         },
