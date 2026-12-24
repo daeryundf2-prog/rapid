@@ -15,18 +15,21 @@ export function AnalysisFeature({ runId }: { runId: string | null }) {
   useEffect(() => registerAnalysisCommands(queryClient), [queryClient]);
   useAnalyses(runId);
   const dialog = useAnalysisStore((s) => s.dialog);
-  const closeDialog = useAnalysisStore((s) => s.closeDialog);
   // A dialog never outlives its case: its preset names that case's rows.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runId is the trigger
   useEffect(() => () => useAnalysisStore.getState().closeDialog(), [runId]);
   if (!dialog || !runId) return null;
   return (
     <AnalysisDialog
-      key={`${dialog.kind}:${JSON.stringify(dialog.preset ?? {})}`}
+      key={`${runId}:${dialog.kind}:${JSON.stringify(dialog.preset ?? {})}`}
       kind={dialog.kind}
       runId={runId}
       preset={dialog.preset}
-      onClose={closeDialog}
+      // A late answer closes the dialog it belongs to, not one opened since.
+      onClose={() => {
+        const store = useAnalysisStore.getState();
+        if (store.dialog === dialog) store.closeDialog();
+      }}
     />
   );
 }

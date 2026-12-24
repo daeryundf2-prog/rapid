@@ -1,5 +1,5 @@
 /** Analysis screens: a dialog belongs to its case, an unread job list is unknown, nothing is dropped silently. */
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetCommandRegistry } from "../../commands/registry";
 import { parseHash } from "../../router";
@@ -48,6 +48,31 @@ it("a run dialog with rows chosen in one case never carries over to another case
   view.rerender(<AnalysisFeature runId="run-2" />);
   await waitFor(() => expect(screen.queryByTestId("analysis-target")).toBeNull());
   expect(useAnalysisStore.getState().dialog).toBeNull();
+});
+
+it("a run started in one case does not move the next case's screen or close its dialog", async () => {
+  let answer = () => {};
+  const started = new Promise<Response>((resolve) => {
+    answer = () => resolve(jsonResponse({ analysis_id: "a-1", status: "queued" }, 202));
+  });
+  installFetch({
+    "/analyses": (_url, init) => (init?.method === "POST" ? started : jsonResponse({ analyses: [] })),
+  });
+  go("#/case/run-1/explore/files");
+  const view = renderWithClient(<AnalysisFeature runId="run-1" />);
+  act(() => useAnalysisStore.getState().openDialog({ kind: "ntfs-meta" }));
+  const submit = await screen.findByTestId("analysis-submit");
+  await waitFor(() => expect(submit.getAttribute("aria-disabled")).not.toBe("true"));
+  fireEvent.click(submit);
+  act(() => go("#/case/run-2/explore/files"));
+  view.rerender(<AnalysisFeature runId="run-2" />);
+  act(() => useAnalysisStore.getState().openDialog({ kind: "carve" }));
+  await act(async () => {
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(useAppStore.getState().route).toMatchObject({ runId: "run-2", collection: "files" });
+  expect(useAnalysisStore.getState().dialog?.kind).toBe("carve");
 });
 
 it("does not say an analysis never ran while the job list is loading or could not be read", async () => {
