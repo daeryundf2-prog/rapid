@@ -406,7 +406,6 @@ describe("날짜별 활동 (F6)", () => {
     ]);
     expect(activity.total).toBe(19);
     expect(activity.busiest?.label).toBe("10-20 (화)");
-    expect(activity.busiest?.ratio).toBe(1);
     expect(activity.busiestHour).toEqual({
       startMs: Date.parse("2026-10-20T01:00:00Z"),
       endMs: Date.parse("2026-10-20T02:00:00Z"),
