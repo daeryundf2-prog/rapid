@@ -248,7 +248,8 @@ export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
 export function fractionDigits(value: string | number | Date | null | undefined): string {
   if (value instanceof Date) return trimFraction(String(value.getUTCMilliseconds()).padStart(3, "0"));
   if (typeof value === "number") {
-    const ms = Math.round((value % 1) * 1000);
+    // WHY: rounding .9996 s up would print 1000 as ".100"; the digits are the milliseconds the clock itself shows.
+    const ms = parseInstant(value)?.getUTCMilliseconds() ?? 0;
     return trimFraction(String(ms).padStart(3, "0"));
   }
   if (typeof value !== "string") return "";

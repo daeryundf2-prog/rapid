@@ -10,6 +10,7 @@
 
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
+import { detailTimeZone, rowTimeZone } from "../../../utils/evidenceZone";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
@@ -31,13 +32,11 @@ import type { ColumnSpec } from "../types";
 import {
   cellTime,
   currentTimezone,
-  detailTimeZone,
   type EvidenceTimeCell,
   evidenceTimeColumnParts,
   exactBytes,
   formatBytes,
   isRecord,
-  rowTimeZone,
 } from "./common";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */

@@ -18,7 +18,8 @@ __all__ = ["field_time_zone"]
 def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str) -> str | None:
     """Zone label of the offset-free time ``details[key]``; ``None`` when nothing states one.
 
-    ``<key>_timezone`` names the zone of its own field, ``timestamp_timezone`` also that of a
+    ``<key>_timezone`` names the zone of its own field, ``timestamps_without_zone`` lists the fields
+    whose text the parser found without an offset, ``timestamp_timezone`` also names the zone of a
     field repeating the ``timestamp`` text. Another field takes its declaration, else an
     undetermined label of the row. A ``timestamp`` without a label takes the zone of the
     declared field it repeats.
@@ -29,6 +30,9 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     named = details.get(f"{key}_timezone")
     if isinstance(named, str) and named.strip():
         return named.strip()
+    without_zone = details.get("timestamps_without_zone")
+    if isinstance(without_zone, list) and key in without_zone:
+        return UNDECLARED_WALL_CLOCK_TIMEZONE
     if key.startswith("fs_"):
         zone = details.get("fs_timezone")
         return str(zone) if zone else None

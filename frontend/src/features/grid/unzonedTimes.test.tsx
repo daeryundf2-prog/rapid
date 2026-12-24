@@ -1,13 +1,13 @@
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../../state/store";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { evidenceTime, exactEvidenceTime, formatGridTime, parseInstant } from "../../utils/time";
 import { rowMatchesConditions } from "../filters/rowConditions";
 import type { CatalogColumn } from "../flags/catalog";
 import { EntryValue } from "../viewer/views/meta/EntryValue";
 import { COLLECTIONS } from "./columns";
 import { artifactsCollection } from "./columns/artifacts";
-import { rowTimeZone } from "./columns/common";
 import { catalogColumn } from "./columns/families";
 import { INSTALLED_PROGRAMS_COLUMNS } from "./columns/installedProgramsColumns";
 import { timelineCollection } from "./columns/timeline";

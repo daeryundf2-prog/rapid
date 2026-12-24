@@ -857,6 +857,13 @@
 
 ### Fixed
 
+- Times that name less than an instant. A document time stored without an offset (LibreOffice, some PDF writers) was shown
+  as UTC, nine hours off in Korea; it now stays the clock the document wrote, also in earlier results. A slash date in an
+  imported event log or Windows Search export (`03/05/2024 10:00:00`) became 5 March UTC in the timeline: an open
+  day/month order is now counted as unreadable, a certain one is a local time. An offset written as `+09` is applied once.
+  `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
+  of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
+  the others out of order.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

@@ -6,8 +6,8 @@
 
 import { api } from "../../api/client";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { wallClockOf } from "../../utils/time";
-import { rowTimeZone } from "../grid/columns/common";
 import { reviewLocatorTarget } from "../grid/reviewActions";
 
 export type Relation = "time_window" | "same_path" | "same_name";

@@ -1,10 +1,11 @@
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { preciseTimeOf } from "../../utils/time";
 import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
-import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
+import { isRecord, REVIEW_LABELS, rowSourceTicks, sha256Of } from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
 

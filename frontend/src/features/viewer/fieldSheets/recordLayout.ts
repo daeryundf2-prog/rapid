@@ -1,9 +1,9 @@
 import type { GridRow } from "../../../contracts/collection";
+import { detailTimeZone } from "../../../utils/evidenceZone";
 import { flatValue } from "../../../utils/flatValue";
 import { parseInstant } from "../../../utils/time";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { typeValueLabel } from "../../flags/catalog";
-import { detailTimeZone } from "../../grid/columns/common";
 import { sheetForRow } from "./catalog";
 import { isRecord, present } from "./fieldValues";
 import { fieldLabel } from "./keyLabels";

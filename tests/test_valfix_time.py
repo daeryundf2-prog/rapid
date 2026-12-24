@@ -93,7 +93,7 @@ class FieldZoneTests(unittest.TestCase):
         self.assertEqual(found, {"message": ("2024-05-05T22:08:10+00:00", "UTC"), "edited": ("2024-05-06T07:30:00", "local-unknown")})
 
     def test_console_knows_every_field_the_timeline_reads_as_a_wall_clock(self) -> None:
-        source = (REPO / "frontend/src/features/grid/columns/common.ts").read_text(encoding="utf-8")
+        source = (REPO / "frontend/src/utils/evidenceZone.ts").read_text(encoding="utf-8")
         listed = set(re.findall(r'"(\w+)"', source.split("WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([")[1].split("]")[0]))
         declared = {
             field.path

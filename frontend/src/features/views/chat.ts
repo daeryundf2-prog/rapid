@@ -8,6 +8,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { parseInstant } from "../../utils/time";
 
 export interface ChatMessage {
   row: GridRow;
@@ -160,10 +161,22 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   };
 }
 
+/** WHY: `Date.parse` reads text without an offset on the clock of the examiner's PC, so the order would depend on that PC. */
 function timeValue(value: string | null): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
+  return parseInstant(value)?.getTime() ?? null;
+}
+
+/** Timed messages in time order; one without a time stays behind the message it follows in the source. */
+function inTimeOrder(messages: readonly ChatMessage[]): ChatMessage[] {
+  const leading: ChatMessage[] = [];
+  const timed: { at: number; messages: ChatMessage[] }[] = [];
+  for (const message of messages) {
+    const at = timeValue(message.timestamp);
+    if (at !== null) timed.push({ at, messages: [message] });
+    else (timed.at(-1)?.messages ?? leading).push(message);
+  }
+  timed.sort((a, b) => a.at - b.at);
+  return [...leading, ...timed.flatMap((group) => group.messages)];
 }
 
 function accountOf(store: string): string {
@@ -173,9 +186,8 @@ function accountOf(store: string): string {
 }
 
 /**
- * Group message rows into conversations. Messages are in time order (rows
- * without a time keep their source order after the timed ones of the same
- * position); conversations are newest-first, then by label.
+ * Group message rows into conversations. Messages are in time order
+ * (`inTimeOrder`); conversations are newest-first, then by label.
  */
 export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const map = new Map<string, Conversation>();
@@ -206,20 +218,16 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     if (store && (labelCounts.get(conversation.label) ?? 0) > 1) {
       conversation.label = `${conversation.label} — ${accountOf(store)}`;
     }
-    const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
-    indexed.sort((a, b) => {
-      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
-      return a.i - b.i;
-    });
-    conversation.messages = indexed.map((x) => x.m);
+    conversation.messages = inTimeOrder(conversation.messages);
     // Participants in order of first appearance in the conversation.
     for (const message of conversation.messages) {
       for (const name of [message.sender, message.recipient]) {
         if (name && !conversation.participants.includes(name)) conversation.participants.push(name);
       }
     }
-    const timed = indexed.filter((x) => x.t !== null);
-    conversation.lastTimestamp = timed.length ? (timed[timed.length - 1]?.m.timestamp ?? null) : null;
+    conversation.lastTimestamp =
+      conversation.messages.filter((message) => timeValue(message.timestamp) !== null).at(-1)?.timestamp ??
+      null;
   }
   return conversations.sort((a, b) => {
     const ta = timeValue(a.lastTimestamp) ?? -1;

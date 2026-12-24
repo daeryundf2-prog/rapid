@@ -11,6 +11,7 @@ from .filetime import (
     FILETIME_TICKS_PER_SECOND,
     LOCAL_TIMEZONE_LABELS,
     bound_unit,
+    datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
 )
@@ -23,6 +24,7 @@ ZONE_UNDETERMINED = "wall-clock-zone-undetermined"
 # it can fall inside a UTC range [start, end] only when it lies in [start - 12 h, end + 14 h].
 _MAX_WEST_TICKS = 12 * 3600 * FILETIME_TICKS_PER_SECOND
 _MAX_EAST_TICKS = 14 * 3600 * FILETIME_TICKS_PER_SECOND
+_DAY_TICKS = 24 * 3600 * FILETIME_TICKS_PER_SECOND
 _OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 
 
@@ -89,6 +91,14 @@ def build_unified_timeline_export(
     for event in events:
         if not matches_filters(event, {**filters, "start": None, "end": None}):
             continue
+        day = event.get("day_ticks")
+        if ranged and isinstance(day, tuple):
+            first, last = (_ticks_in_range(ticks, start, end) for ticks in day)
+            if first and last:
+                kept.append(event)
+            elif not _outside_range(day, start, end):
+                undetermined.append(event)
+            continue
         candidates = event.get("assumed_utc_candidate_ticks")
         if ranged and isinstance(candidates, list):
             inside = [_ticks_in_range(ticks, start, end) for ticks in candidates]
@@ -114,6 +124,7 @@ def build_unified_timeline_export(
     for event in (*events, *undetermined):
         event.pop("assumed_utc_ticks", None)
         event.pop("assumed_utc_candidate_ticks", None)
+        event.pop("day_ticks", None)
 
     return {
         "command": "timeline-export",
@@ -141,7 +152,8 @@ def build_unified_timeline_export(
                     "시간대가 확정되지 않은 현지 시각은 UTC 범위로 판정하지 않습니다. 범위 밖으로 빼고, "
                     "UTC 오프셋 -12:00~+14:00 중 어느 값으로든 범위에 들 수 있는 행은 "
                     "zone_undetermined_events에 따로 둡니다. assume_local_timezone을 주면 그 가정으로 "
-                    "환산한 값(assumed_utc)으로 판정합니다."
+                    "환산한 값(assumed_utc)으로 판정합니다. 날짜만 기록된 행은 그날 0시가 아니라 하루 전체로 "
+                    "판정하고, 하루의 일부만 범위에 들면 zone_undetermined_events에 둡니다."
                 ),
             },
         },
@@ -180,7 +192,14 @@ def normalize_event(
         "details": event.get("details") if isinstance(event.get("details"), Mapping) else {},
         "raw": dict(event),
     }
-    if zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
+    if _is_recorded_day(event):
+        if zone_status == ZONE_UTC_INSTANT:
+            normalized["day_ticks"] = _day_ticks(timestamp, dt.timezone.utc)
+        elif assumed_zone is not None:
+            normalized["assumed_timezone"] = assumed_zone[1]
+            normalized["assumed_utc_status"] = "date-only-no-instant"
+            normalized["day_ticks"] = _day_ticks(timestamp, assumed_zone[0])
+    elif zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
         candidates = _assumed_utc_candidates(timestamp, assumed_zone[0])
         if candidates is not None:
             normalized["assumed_timezone"] = assumed_zone[1]
@@ -197,6 +216,24 @@ def normalize_event(
             else:
                 normalized["assumed_utc_status"] = "nonexistent-local-time"
     return normalized
+
+
+def _is_recorded_day(event: Mapping[str, object]) -> bool:
+    details = event.get("details")
+    return isinstance(details, Mapping) and details.get("time_precision") == "date"
+
+
+def _day_ticks(timestamp: str, zone: dt.tzinfo) -> tuple[int, int] | None:
+    """First and last UTC tick of the day ``timestamp`` names on a clock in ``zone``."""
+    try:
+        midnight = dt.datetime.fromisoformat(timestamp[:10])
+        following = midnight + dt.timedelta(days=1)
+        # WHY: at a midnight that daylight saving skips, fold 0 gives the instant of the change.
+        first = datetime_to_filetime(midnight.replace(tzinfo=zone))
+        last = max(datetime_to_filetime(following.replace(tzinfo=zone, fold=fold)) for fold in (0, 1)) - 1
+    except (OverflowError, ValueError):
+        return None
+    return first, last
 
 
 def stable_event_id(timestamp: str, source: str, event_type: str, path: str, summary: str, index: int) -> str:
@@ -298,16 +335,20 @@ def _not_before(event: Mapping[str, object], bound: str, *, strictly_after: bool
     return ticks > bound_ticks if strictly_after else ticks >= bound_ticks
 
 
+def _outside_range(span: tuple[int, int], start: str | None, end: str | None) -> bool:
+    """No tick of ``span`` (first and last) lies in ``[start, end]``."""
+    start_ticks = event_utc_ticks({"timestamp": start}) if start else None
+    end_ticks = _end_ticks(end) if end else None
+    return (start_ticks is not None and span[1] < start_ticks) or (end_ticks is not None and span[0] > end_ticks)
+
+
 def _may_fall_in_range(event: Mapping[str, object], start: str | None, end: str | None) -> bool:
-    """A wall clock that some UTC offset (-12:00..+14:00) puts inside ``[start, end]``."""
+    """A wall clock, or a recorded day, that some UTC offset (-12:00..+14:00) puts inside ``[start, end]``."""
     wall = event_timestamp_utc_ticks(event.get("timestamp"))[0]
     if wall is None:
         return False
-    start_ticks = event_utc_ticks({"timestamp": start}) if start else None
-    end_ticks = _end_ticks(end) if end else None
-    if start_ticks is not None and wall < start_ticks - _MAX_WEST_TICKS:
-        return False
-    return not (end_ticks is not None and wall > end_ticks + _MAX_EAST_TICKS)
+    last = wall + _DAY_TICKS - 1 if _is_recorded_day(event) else wall
+    return not _outside_range((wall - _MAX_EAST_TICKS, last + _MAX_WEST_TICKS), start, end)
 
 
 def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:

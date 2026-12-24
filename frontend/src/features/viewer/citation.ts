@@ -5,13 +5,13 @@
 import { isArchiveEntryPath } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { evidenceTime, exactEvidenceTime } from "../../utils/time";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { derivedOriginOf } from "../derived/store";
 import { DERIVED_TABLE_LABELS } from "../derived/tables";
 import { flagCitation, rowFlags } from "../flags/flags";
-import { rowTimeZone } from "../grid/columns/common";
 import { type ApplyResult, applyReviewAction, resetCaseDbHandles } from "../grid/reviewActions";
 import { fieldTimeZone, layoutFields, recordIdentifier, recordLayout } from "./fieldSheets";
 import { formatOffset } from "./hex";

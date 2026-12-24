@@ -1,5 +1,6 @@
 import { fetchFilesPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { rowTimeZone } from "../../../utils/evidenceZone";
 import { formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
@@ -14,7 +15,6 @@ import {
   makeRef,
   makeRow,
   recoveryFields,
-  rowTimeZone,
   sha256Of,
   str,
   strOrNull,
