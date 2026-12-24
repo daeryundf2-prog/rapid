@@ -46,6 +46,7 @@ from .windows.browser.row_records import (
     browser_parse_error_record,
     sqlite_failure_reason,
 )
+from .windows.browser.values import stored_int
 from .windows.common import open_sqlite_snapshot
 
 PARSER_VERSION = "macos-system-v3"
@@ -396,7 +397,7 @@ def extract_safari_history(
                     {
                         "url": row["url"],
                         "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
+                        "visit_count": stored_int(row["visit_count"]),
                         "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
                     }
                 )
@@ -635,12 +636,12 @@ def allowed_from_tcc(*, auth_value: object, allowed: object) -> bool | str:
     if auth_value not in (None, ""):
         try:
             return TCC_AUTH_VALUES.get(int(auth_value), "unknown")
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return "unknown"
     if allowed not in (None, ""):
         try:
             return bool(int(allowed))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return "unknown"
     return "unknown"
 

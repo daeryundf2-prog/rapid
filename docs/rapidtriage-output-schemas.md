@@ -35,7 +35,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
   - `target_platform`
   - `supported`
   - `artifacts`
-  - `collection_status` and `parser_errors` (only when the provider's collector raised and was isolated as `failed-isolated`)
+  - `collection_status` and `parser_errors` (only when the provider's collector raised: `failed-isolated`, or `unreadable-partial` when it had found rows before)
 - In a `rapidtriage run`, `rapidtriage-manifest.json` provider rows carry no `artifacts` array: each row is `{name, description, target_platform, supported, artifact_count, artifact_type_counts, records_path, artifacts_output}` (+ `collection_status`/`parser_errors` when isolated), where `records_path` is the provider's JSONL row stream and `artifacts_output` its per-kind summary JSON. Providers outside the run profile are collected the same way into a `manifest-only` subdirectory of the run's artifacts output directory (not listed as run `artifacts_<kind>` outputs). Standalone `rapidtriage manifest` still embeds `artifacts`.
 - `rapidtriage-docs.json` embeds a manifest *summary* under `manifest`: the same top-level keys, but each provider row carries `artifact_count` instead of the `artifacts` array. Full artifact rows live only in `artifacts/rapidtriage-artifacts-<kind>.jsonl` (older docs.json files with embedded `artifacts` still validate).
 
@@ -884,6 +884,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 - Image unpacked with 7-Zip or bsdtar: `extraction_status` `complete`, `partial` or `empty`.
 - NTFS metadata extraction: `extraction_status` `partial`, `outputs.<name>.incomplete_reason`, `partition.not_examined_start_sectors[]` (further NTFS partitions), `partition.selection_method` (`volume-image` for an image without a partition table).
 - Carved entries: `recovery.deletion_state` is `allocated` (inside a live file), `deleted`, `unallocated-candidate` (dump of free space) or `unknown`.
+- SQLite sources read only in part: a `collection-error` row with `reason` `sqlite-read-in-part`. `reason_ko` names each damaged table and the rows read.
 - URL carving in unallocated space: `image_unallocated_status` `partial` with `image_damaged_sector_count` when damaged image sectors read as zeros.
 - SQLite WAL: `checksum_valid` per frame and for the header; status `invalid-page-size`; anomaly `payload-continues-on-overflow-pages`; trusted-diff reason `rowid-mismatch`.
 

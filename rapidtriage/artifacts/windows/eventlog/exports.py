@@ -16,7 +16,7 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import CSV_EXTRA_FIELDS_KEY, file_hashes, local_name
+from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, file_hashes, local_name
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -439,7 +439,7 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 yield None, row
             else:
                 record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
-    except (OSError, UnicodeError, json.JSONDecodeError, NotStreamable) as exc:
+    except (OSError, NotStreamable, *JSON_READ_ERRORS) as exc:
         record_export_read_error(stats, exc)
 
 
@@ -454,8 +454,9 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                record_export_row_failure(stats, {"line": line_number, "error": f"JSONDecodeError: {exc.msg}"})
+            except JSON_READ_ERRORS as exc:
+                reason = exc.msg if isinstance(exc, json.JSONDecodeError) else exc
+                record_export_row_failure(stats, {"line": line_number, "error": f"{type(exc).__name__}: {reason}"})
                 continue
             if isinstance(row, Mapping):
                 yield line_number, row

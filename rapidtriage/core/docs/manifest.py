@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Protocol
 
-from ...artifacts import all_providers, collect_cached
+from ...artifacts import PARTIAL_ROWS_ATTR, all_providers, collect_cached
 from .. import collection_index
 from ..artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
 from ..collection_scope import scopes as collection_scopes
@@ -178,22 +178,25 @@ def build_manifest(
                 )
             return row
         row = _provider_identity(provider)
+        indexed = collection_index.index_for(root_path) is not None
+
+        def checked(items: Sequence[object]) -> list[object]:
+            return [checked_artifact_row(item.to_dict(), indexed=indexed) for item in items]
+
         try:
             if progress_key == "media-image" and media_hash_profile is not None:
                 provider = provider.with_options(media_hash_profile=media_hash_profile)
-            indexed = collection_index.index_for(root_path) is not None
-            row["artifacts"] = [
-                checked_artifact_row(item.to_dict(), indexed=indexed)
-                for item in collect_cached(provider, root_path)
-            ]
+            row["artifacts"] = checked(collect_cached(provider, root_path))
         except Exception as exc:
-            row["artifacts"] = []
-            row["collection_status"] = "failed-isolated"
+            row["artifacts"] = checked(getattr(exc, PARTIAL_ROWS_ATTR, ()))
+            row["collection_status"] = UNREADABLE_PARTIAL_STATUS if row["artifacts"] else "failed-isolated"
             row["parser_errors"] = [
                 collector_error_entry(exc, kind=progress_key, collector_name=str(provider.name))
             ]
             if progress is not None:
-                progress.provider_finished(progress_key, status="error", artifact_count=0)
+                progress.provider_finished(
+                    progress_key, status="partial" if row["artifacts"] else "error", artifact_count=len(row["artifacts"])
+                )
             return row
         if progress is not None:
             progress.provider_finished(progress_key, status="completed", artifact_count=len(row["artifacts"]))

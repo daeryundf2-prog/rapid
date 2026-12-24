@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import mapping_field
+from ..._shared import JSON_READ_ERRORS, mapping_field
 from ..common import isoformat_from_timestamp
 from .chromium_autofill import chromium_login_reader, chromium_web_data_reader
 from .chromium_history import (
@@ -251,7 +251,7 @@ def resolve_extension_message(value: object, extension_dir: Path, default_locale
         messages = extension_dir / "_locales" / locale / "messages.json"
         try:
             payload = json.loads(messages.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+        except (OSError, *JSON_READ_ERRORS):
             continue
         if isinstance(payload, Mapping):
             for name, entry in payload.items():
@@ -311,7 +311,7 @@ def installed_extension_manifests(
         for manifest_path in sorted(extensions_dir.glob("*/*/manifest.json"), key=extension_version_key):
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            except (OSError, ValueError) as exc:
+            except (OSError, *JSON_READ_ERRORS) as exc:
                 errors.append(browser_parse_error_record(context, manifest_path.resolve(), reason="확장 manifest.json 파싱 실패", error=exc))
                 continue
             if isinstance(manifest, Mapping):

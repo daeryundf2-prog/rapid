@@ -167,7 +167,7 @@ def _file_fields(lower: Mapping[str, object]) -> dict[str, object] | None:
         return None  # a bare "name" with a URL is usually a channel/link, not a file
     try:
         size_value: int | None = int(float(str(size))) if size not in (None, "") else None
-    except ValueError:
+    except (ValueError, OverflowError):
         size_value = None
     url_text = _scalar_text(url, limit=1000)
     return {

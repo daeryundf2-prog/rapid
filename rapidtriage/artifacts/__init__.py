@@ -5,10 +5,12 @@ import inspect
 import os
 import threading
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.sqlite_salvage import source_damage_sink
+from ._coverage import failed_source_record
 from .ai_agents import AiAgentProvider
 from .android import AndroidApkProvider
 from .cloud import CloudExportProvider
@@ -61,8 +63,23 @@ _COLLECT_CACHE_MAX_ENTRIES = 256
 _collect_cache: dict[tuple[str, str], list[object]] = {}
 _collect_failures: dict[tuple[str, str], Exception] = {}
 _collect_cache_lock = threading.Lock()
-#: Rows a collector produced before an unreadable path stopped it, carried on the exception.
+# WHY: names the evidence rows a collector gave before an error stopped it, carried on the exception.
 PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
+
+
+def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
+    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part."""
+    notes: dict[tuple[Path, str], None] = {}
+    failure: Exception | None = None
+    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))):
+        try:
+            yield from provider.collect(root_path)  # type: ignore[attr-defined]
+        except Exception as exc:
+            failure = exc
+    for source, reason_ko in notes:
+        yield failed_source_record(str(getattr(provider, "name", "")), source, reason_ko, reason="sqlite-read-in-part")
+    if failure is not None:
+        raise failure
 
 
 def collect_cached(provider: object, root_path: Path) -> list[object]:
@@ -82,14 +99,13 @@ def collect_cached(provider: object, root_path: Path) -> list[object]:
         raise failure
     # collect() may return a generator; materialize once so every caller of
     # the cached value sees the full list instead of an exhausted iterator.
-    # Rows are kept one by one: a path the collector cannot read (another user's profile on a
-    # live system) rides on the exception as PARTIAL_ROWS_ATTR so the caller can keep them.
+    # WHY: evidence rows found before an error ride on the exception as PARTIAL_ROWS_ATTR so the caller can keep them.
     items: list[object] = []
     try:
-        for item in provider.collect(root_path):
+        for item in collect_rows(provider, root_path):
             items.append(item)
     except Exception as exc:
-        if isinstance(exc, OSError) and items:
+        if items:
             setattr(exc, PARTIAL_ROWS_ATTR, items)
         with _collect_cache_lock:
             if len(_collect_failures) >= _COLLECT_CACHE_MAX_ENTRIES:

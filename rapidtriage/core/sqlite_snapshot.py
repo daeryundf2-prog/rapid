@@ -16,6 +16,7 @@ from pathlib import Path
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+from .sqlite_salvage import current_damage_sink, has_damaged_pages, readable_copy
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -154,6 +155,51 @@ def _scratch(path: Path) -> Path | None:
     return scratch
 
 
+def _decode_text(raw: bytes) -> str:
+    return raw.decode("utf-8", "replace")
+
+
+def _open_copy(working: Path, options: str, *, recursive_views: bool) -> sqlite3.Connection:
+    connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+    try:
+        connection.row_factory = sqlite3.Row
+        # WHY: SQLite stores text without checking its encoding; one undecodable value ended the read of every other row.
+        connection.text_factory = _decode_text
+        connection.execute("PRAGMA query_only=ON")
+        if not recursive_views:
+            # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
+            connection.set_authorizer(_refuse_recursion)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def _without_damage(
+    connection: sqlite3.Connection, source: Path, working: Path, options: str, provenance: dict[str, object]
+) -> sqlite3.Connection:
+    """``connection``, or one to a copy of the readable rows when the database has damaged pages.
+
+    Only for a collection that reports the damage: without a damage sink nothing would say that rows are missing."""
+    sink = current_damage_sink()
+    if sink is None or not has_damaged_pages(connection):
+        return connection
+    readable = working.with_name("readable.sqlite")
+    try:
+        notes = readable_copy(working, options, readable)
+    except (sqlite3.DatabaseError, OSError):
+        return connection
+    connection.close()
+    provenance["damaged_pages"] = notes or ["색인만 손상됨"]
+    if notes:
+        sink(
+            source,
+            f"SQLite DB가 일부 손상됐습니다. {' '.join(notes)} 건너뛴 부분에 있던 기록은 확인하지 못했습니다. "
+            "원본을 다시 확보할 수 있는지 확인하세요.",
+        )
+    return _open_copy(readable, "mode=ro&immutable=1", recursive_views=False)
+
+
 def _refuse_recursion(action: int, *_details: str | None) -> int:
     return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_RECURSIVE else sqlite3.SQLITE_OK
 
@@ -227,13 +273,9 @@ def open_sqlite_snapshot(
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.
             options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
-            connection = sqlite3.connect(f"{working.as_uri()}?{options}", uri=True)
+            connection = _open_copy(working, options, recursive_views=recursive_views)
             try:
-                connection.row_factory = sqlite3.Row
-                connection.execute("PRAGMA query_only=ON")
-                if not recursive_views:
-                    # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
-                    connection.set_authorizer(_refuse_recursion)
+                connection = _without_damage(connection, path, working, options, provenance)
                 yield connection
             finally:
                 connection.close()

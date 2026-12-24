@@ -21,6 +21,7 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
+from ._shared import JSON_READ_ERRORS, PLIST_READ_ERRORS
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
 
@@ -430,6 +431,7 @@ def build_kakaotalk_macos_identity_context(path: Path) -> dict[str, object]:
         plist_paths,
         user_directory_hashes=user_directory_hashes,
     )
+    unreadable = [str(item) for item in plist_paths if read_plist(item) is None]
     uuid = kakao_macos_uuid_for_path(path, home_root)
     derived_names: list[dict[str, object]] = []
     for candidate in user_id_candidates[:12]:
@@ -446,6 +448,7 @@ def build_kakaotalk_macos_identity_context(path: Path) -> dict[str, object]:
     return {
         "home_root": str(home_root) if home_root else "",
         "plist_paths": [str(item) for item in plist_paths[:8]],
+        **({"unreadable_plist_paths": unreadable} if unreadable else {}),
         "platform_uuid_available": bool(uuid),
         "platform_uuid_source": "env-or-live" if uuid else "",
         "user_id_candidate_count": len(user_id_candidates),
@@ -571,7 +574,7 @@ def read_plist(path: Path) -> object | None:
     try:
         with path.open("rb") as handle:
             return plistlib.load(handle)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except PLIST_READ_ERRORS:
         return None
 
 
@@ -593,7 +596,7 @@ def plist_revision_value_is_active(value: object) -> bool:
     if isinstance(value, bool):
         return bool(value)
     if isinstance(value, (int, float)):
-        return int(value) != 0
+        return abs(value) >= 1
     return value not in (None, "", b"")
 
 
@@ -1732,7 +1735,7 @@ def parse_attachment_summary(attachment: str) -> dict[str, object]:
         return {}
     try:
         parsed = json.loads(attachment)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return {"kind": "raw-text", "name": "", "url_present": "http" in attachment.lower()}
     if not isinstance(parsed, Mapping):
         return {"kind": type(parsed).__name__, "name": "", "url_present": False}

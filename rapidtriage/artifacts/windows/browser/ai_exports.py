@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
+from ..._coverage import failed_source_record
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
@@ -180,10 +181,20 @@ def build_ai_service_export_artifact_from_bytes(
     text = decode_storage_blob(data)
     if not text:
         return None
-    payloads = parse_ai_export_payloads(text, suffix=source_suffix)
-    if not payloads:
-        return None
+    problems: list[str] = []
+    payloads = parse_ai_export_payloads(text, suffix=source_suffix, problems=problems)
     archive_entry_name = str((archive_context or {}).get("archive_entry_name") or "")
+    if not payloads:
+        return (
+            failed_source_record(
+                provider,
+                path,
+                f"AI 대화 내보내기 {archive_entry_name or path.name}을(를) 해석하지 못했습니다({problems[0]}: 너무 깊게 겹쳤거나 "
+                "숫자가 너무 깁니다). 안에 대화가 있는지 확인하지 못했습니다. 원본 파일을 직접 확인하세요.",
+            )
+            if problems
+            else None
+        )
     service_hint = infer_ai_service_from_path(Path(archive_entry_name)) if archive_entry_name else ""
     service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
     rows: list[dict[str, object]] = []

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
+from .._shared import JSON_READ_ERRORS
 from .clients import (
     ClientInstance,
 )
@@ -110,7 +111,7 @@ def dropbox_rows(collector: CloudSyncCollector, instance: ClientInstance) -> Ite
 def dropbox_info(collector: CloudSyncCollector, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
     try:
         payload = json.loads(decode_text(collector.read_bounded(path, MAX_CONFIG_BYTES)))
-    except json.JSONDecodeError as exc:
+    except JSON_READ_ERRORS as exc:
         raise CloudSyncParseError(f"info.json JSON 오류: {exc}") from exc
     if not isinstance(payload, Mapping):
         raise CloudSyncParseError("info.json 최상위가 객체가 아님")

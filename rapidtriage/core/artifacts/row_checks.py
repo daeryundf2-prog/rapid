@@ -121,9 +121,9 @@ def _provider_header(collector: object) -> dict[str, object]:
     }
 
 
-#: A path the collector could not read (permission, I/O) ended the collection, but the rows found
-#: before it are kept: on a live Windows system another user's profile, ``C:\Windows\Prefetch``
-#: and locked hives are routinely unreadable, and dropping the whole collector loses real evidence.
+# WHY: an error (an unreadable path, a damaged file) ended the collection, but the evidence rows found before it are
+# kept: on a live Windows system another user's profile, ``C:\Windows\Prefetch`` and locked hives are
+# routinely unreadable, and dropping the whole collector loses real evidence.
 UNREADABLE_PARTIAL_STATUS = "unreadable-partial"
 
 

@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
 from ..core.models import ArtifactRecord
@@ -35,6 +36,12 @@ SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 _SNAPSHOT_CHUNK = 1024 * 1024
+# WHY: the JSON format limits neither nesting nor number length; Python answers the first with RecursionError and a
+# number over 4,300 digits with a plain ValueError, and one such file must not end the read of the other evidence.
+JSON_READ_ERRORS = (ValueError, RecursionError)
+# WHY: plistlib raises all of these for a damaged property list (ExpatError for cut XML, AttributeError for a bad
+# <date>, LookupError for an unknown encoding), and one damaged evidence file must not end the collection.
+PLIST_READ_ERRORS = (OSError, ValueError, LookupError, AttributeError, RecursionError, ExpatError)
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
 CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"

@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
+from ...artifacts import collect_rows
 from .. import collection_index
 from ..artifact_profiles import PROFILES_PAYLOAD_KEY, StreamingProfileBuilder
 from ..artifact_store import (
@@ -120,6 +121,13 @@ class _StreamTally:
             self.channels.observe(adapted if isinstance(adapted, dict) else {})
         return unreadable
 
+    def take_back(self, adapted: object) -> None:
+        """Uncount an observed row that could not be written, so the counts name written rows only."""
+        artifact_type = adapted.get("artifact_type") if isinstance(adapted, dict) else None
+        if artifact_type:
+            self.type_counts[str(artifact_type)] -= 1
+            self.type_counts += Counter()
+
 
 def _write_hoisted_rows(
     raw_path: Path,
@@ -193,8 +201,9 @@ def stream_artifact_collection(
     Pass 2 strips the type level and builds per-file contexts and code
     tables; pass 3 strips those and writes ``records_path``. Memory holds
     O(templates + preview) rows, never the provider's full row list. A
-    provider that raises is isolated exactly like the in-memory path
-    (``failed-isolated``, no rows).
+    provider that raises is isolated exactly like the in-memory path: the rows
+    it gave before are kept (``unreadable-partial``), without any it is
+    ``failed-isolated``.
     """
     collector_kind = str(getattr(collector, "collector_kind", kind))
     provider = _provider_header(collector)
@@ -218,6 +227,7 @@ def stream_artifact_collection(
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
     pump: _ProviderPump | None = None
+    unwritten: object = None
     evidence_root = guarded_evidence_root(input_root.root_path)
     try:
         with (
@@ -227,7 +237,7 @@ def stream_artifact_collection(
         ):
             source: Iterator[object] | tuple[()]
             if check_cancel is None:
-                generator = iter(collector.collect(evidence_root))  # type: ignore[attr-defined]
+                generator = collect_rows(collector, evidence_root)
                 source = generator
             elif check_cancel():
                 cancelled = True
@@ -251,7 +261,9 @@ def stream_artifact_collection(
                 )
                 if tally.observe(item, adapted, error, parser_errors):
                     collection_status = UNREADABLE_PARTIAL_STATUS
+                unwritten = adapted
                 raw.write(dump_row(adapted) + "\n")
+                unwritten = None
                 tally.record_count += 1
                 if (check_cancel is not None or on_rows is not None) and (
                     tally.record_count % CANCEL_CHECK_ROWS == 0 or time.monotonic() >= next_check
@@ -274,15 +286,15 @@ def stream_artifact_collection(
         cancelled = False
         if pump is not None:
             pump.request_stop()  # e.g. the writer failed: the provider must not keep running
-        unreadable_partial = isinstance(exc, OSError) and tally.record_count > 0
-        collection_status = UNREADABLE_PARTIAL_STATUS if unreadable_partial else "failed-isolated"
+        collection_status = UNREADABLE_PARTIAL_STATUS if tally.record_count else "failed-isolated"
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
-        if not unreadable_partial:
-            # Same as the in-memory path: an isolated failure keeps no rows.
+        if not tally.record_count:
             tally = new_tally()
             raw_path.write_text("", encoding="utf-8", errors="backslashreplace")
+        elif unwritten is not None:
+            tally.take_back(unwritten)
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
         # the provider thread and leave no temporary file behind.

@@ -64,6 +64,7 @@ from ..core.kakaotalk import (
 )
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
+from ._shared import JSON_READ_ERRORS
 from ._walk import iter_evidence_paths
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
@@ -517,7 +518,7 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
         return []
     try:
         parsed = json.loads(text)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return [{"parse_error": True, "attachment_json_sha256": sha256_text(text)}]
     items = parsed if isinstance(parsed, list) else [parsed]
     out: list[dict[str, object]] = []

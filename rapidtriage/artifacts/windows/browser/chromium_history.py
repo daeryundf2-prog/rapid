@@ -22,6 +22,7 @@ from .values import (
     select_columns,
     sqlite_table_columns,
     sqlite_table_exists,
+    stored_int,
     webkit_micros_to_iso,
 )
 
@@ -126,17 +127,17 @@ def extract_chromium_history_and_downloads(
             history_rows = [
                 {
                     "source_table": "urls",
-                    "source_row_id": int(row["source_row_id"]),
+                    "source_row_id": stored_int(row["source_row_id"]),
                     "url": row["url"],
                     "title": row["title"] or "",
-                    "visit_count": int(row["visit_count"] or 0),
-                    "typed_count": int(row["typed_count"] or 0),
+                    "visit_count": stored_int(row["visit_count"]),
+                    "typed_count": stored_int(row["typed_count"]),
                     "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
                     "last_visit_time_source": "urls.last_visit_time",
                     # 0 is Chromium's LINK core; only NULL is unknown.
                     "transition": "" if row["transition"] is None else str(row["transition"]),
                     "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-                    "visit_duration_micros": int(row["visit_duration"] or 0),
+                    "visit_duration_micros": stored_int(row["visit_duration"]),
                     "query_hint": extract_query_hint(row["url"] or ""),
                 }
                 for row in connection.execute(
@@ -183,7 +184,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         for row in connection.execute(
             "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
         ):
-            url_chains.setdefault(int(row["id"]), []).append(str(row["url"]))
+            url_chains.setdefault(stored_int(row["id"]), []).append(str(row["url"]))
     selected = [
         "id",
         *(
@@ -201,11 +202,11 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
 
     rows: list[dict[str, object]] = []
     for row in connection.execute(query):
-        download_id = int(row["id"])
+        download_id = stored_int(row["id"])
         target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
         url_chain = url_chains.get(download_id, [])
-        total_bytes = int(row["total_bytes"] or 0)
-        state = int(row["state"] or 0)
+        total_bytes = stored_int(row["total_bytes"])
+        state = stored_int(row["state"])
         danger_type = browser_int(row["danger_type"])
         rows.append(
             {
@@ -219,7 +220,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "started_at": start_iso(row["start_time"] or None),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
-                "received_bytes": int(row["received_bytes"] or 0),
+                "received_bytes": stored_int(row["received_bytes"]),
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(state, ""),
                 "danger_type": danger_type,
                 "danger_type_name": (
@@ -278,7 +279,7 @@ def chromium_url_rows(
     records: list[ArtifactRecord] = []
     url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
     for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
-        url_id = int(row["id"])
+        url_id = stored_int(row["id"])
         url = str(row["url"] or "")
         title = str(row["title"] or "")
         domain = normalize_host(safe_parse_url(url).netloc)
@@ -318,7 +319,7 @@ def chromium_visit_rows(
         ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
     )
     visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
-    visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
+    visit_url = {stored_int(row["id"]): browser_int(row["url"]) for row in visit_rows}
     records: list[ArtifactRecord] = []
     for row in visit_rows:
         url_id = browser_int(row["url"])
@@ -334,7 +335,7 @@ def chromium_visit_rows(
                 timestamp=webkit_micros_to_iso(row["visit_time"]),
                 timestamp_kind="visited",
                 source_table="visits",
-                source_row_id=int(row["id"]),
+                source_row_id=stored_int(row["id"]),
                 fields={
                     "url": url,
                     "title": title,
@@ -364,7 +365,7 @@ def chromium_search_rows(
         return []
     term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
     last_visit = {
-        int(row["id"]): browser_int(row["last_visit_time"])
+        stored_int(row["id"]): browser_int(row["last_visit_time"])
         for row in connection.execute("SELECT id, last_visit_time FROM urls")
     }
     records: list[ArtifactRecord] = []

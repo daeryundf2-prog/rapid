@@ -845,6 +845,16 @@
 
 ### Fixed
 
+- One damaged value, page or file no longer hides the readable evidence around it.
+  - A SQLite database with damaged pages lost every row of the table, for Skype and other messengers without
+    any notice. The rows before, between and after the damage are read now, and a `collection-error` row names
+    the table, the number of rows read, and that the rest could not be checked.
+  - A web address that is not valid UTF-8, or text in a number column, emptied the whole Chrome, Firefox or
+    Safari history. Only that value is affected now (undecodable bytes show as `�`, such a number as 0).
+  - A JSON file nested too deeply or a cut property list emptied all rows of its kind (file system, system,
+    media, KakaoTalk for Mac, cloud, event logs, memory). It is named as unread now. A collector that still
+    stops early keeps the rows it found: `collection_status` is `unreadable-partial`, no longer `failed-isolated`.
+  - A web log line with a very long address took minutes.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
