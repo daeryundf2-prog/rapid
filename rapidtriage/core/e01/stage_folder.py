@@ -12,6 +12,7 @@ from ..extraction_failures import (
     ZERO_BYTE_LISTING_NAME,
 )
 from .contract import E01ExtractionError
+from .partitions import default_mmls_partition
 
 
 def _image_files(signature: object) -> list[Mapping[str, object]]:
@@ -48,6 +49,15 @@ def refuse_other_partition(extract_dir: Path, earlier_sector: int | None, start_
     if earlier_sector is not None and earlier_sector != (start_sector or 0):
         found = f"이 이미지의 다른 파티션(시작 섹터 {earlier_sector})에서 추출한 파일이"
         raise OtherPartitionError(_refusal(found, extract_dir))
+
+
+def refuse_former_default(
+    extract_dir: Path, checkpoint: Mapping[str, object], requested_sector: int | None, selected: object
+) -> None:
+    """Refuse to go on with a partition only an earlier version took for a request that named none (an EFI partition)."""
+    table = checkpoint.get("partition_table")
+    if requested_sector is None and isinstance(table, list) and table:
+        refuse_other_partition(extract_dir, int(str(selected or 0)), default_mmls_partition(table))
 
 
 def claim_extraction_folder(

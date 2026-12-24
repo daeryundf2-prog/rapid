@@ -851,6 +851,9 @@
 
 - An E01 image whose media cannot be decoded is no longer shown as hashed ("계산만 됨"): the evidence says that the
   media hash could not be computed (`hash_status` `media-not-hashed`) and why. Evidence registered earlier is shown the same way.
+- E01 and raw images read with Sleuth Kit: without a named partition the EFI partition is no longer taken when a larger one
+  has a name that does not tell its type, and a large partition with a Korean or unreadable name wins over a small
+  "Basic data partition". A result an earlier version took from the EFI partition is refused instead of continued.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
