@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..run_summary_file import moved_output, outputs_as_recorded
 from .build_inputs import (
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
@@ -153,10 +154,10 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append(
             f"허용된 출력 루트 밖에 있는 처리 작업 출력 {outside_outputs:,}개는 색인하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
         )
-    if meta.get("source_summary_sha256") != summary_sha256(summary):
+    if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": outputs_as_recorded(summary)})):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}
-    changed = [name for name, signature in sources.items() if source_signature(Path(name)) != signature]
+    changed = [name for name, signature in sources.items() if source_signature(moved_output(summary, name)) != signature]
     if changed:
         reasons.append(f"색인한 뒤 바뀐 출력 파일이 있습니다({len(changed)}개)")
     indexed = {

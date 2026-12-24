@@ -12,10 +12,13 @@ import os
 import re
 import stat
 import uuid
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from collections.abc import Mapping
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
+RECORDED_OUTPUT_DIR_KEY = "recorded_output_dir"
+"""The folder a copied or moved run was made in, kept beside its new ``output_dir``: the case DB names it."""
 
 
 def imported_run_id(resolved_summary_path: str) -> str:
@@ -41,14 +44,19 @@ def confine_imported_output_dir(summary: dict[str, object], import_dir: Path) ->
     return True
 
 
+def recorded_path(text: str) -> PurePath:
+    """A path as the computer that recorded it reads it."""
+    # WHY: a run made on Windows can be read on Linux and the reverse; the recorded text decides its path format.
+    return PureWindowsPath(text) if "\\" in text or re.match(r"[A-Za-z]:", text) else PurePosixPath(text)
+
+
 def _rebased_output(recorded: object, declared: str, run_dir: Path) -> Path | None:
     """The file below ``run_dir`` that ``recorded`` was below ``declared``; ``None`` when it was not below it."""
     if not isinstance(recorded, str) or not recorded:
         return None
-    # WHY: a run made on Windows can be read on Linux and the reverse; the recorded text decides its path format.
-    flavour = PureWindowsPath if "\\" in declared or re.match(r"[A-Za-z]:", declared) else PurePosixPath
+    folder = recorded_path(declared)
     try:
-        return run_dir.joinpath(*flavour(recorded).relative_to(flavour(declared)).parts)
+        return run_dir.joinpath(*type(folder)(recorded).relative_to(folder).parts)
     except ValueError:
         return None
 
@@ -66,6 +74,7 @@ def relocate_imported_outputs(summary: dict[str, object], import_dir: Path, *, d
     outputs = summary.get("outputs")
     if not (replaced or declared) or not isinstance(folder, str) or not folder or not isinstance(outputs, dict):
         return replaced
+    summary.setdefault(RECORDED_OUTPUT_DIR_KEY, folder)
     relocated = dict(outputs)
     for name, recorded in outputs.items():
         if declared and Path(str(recorded)).is_relative_to(import_dir):
@@ -75,6 +84,28 @@ def relocate_imported_outputs(summary: dict[str, object], import_dir: Path, *, d
             relocated[name] = str(path)
     summary["outputs"] = relocated
     return replaced
+
+
+def outputs_as_recorded(summary: Mapping[str, object]) -> dict[str, object]:
+    """The outputs of a copied or moved run as they were written before it was moved."""
+    outputs = summary.get("outputs")
+    recorded = dict(outputs) if isinstance(outputs, Mapping) else {}
+    made_in, output_dir = summary.get(RECORDED_OUTPUT_DIR_KEY), summary.get("output_dir")
+    if not isinstance(made_in, str) or not isinstance(output_dir, str):
+        return recorded
+    for name, path in recorded.items():
+        try:
+            recorded[name] = str(recorded_path(made_in).joinpath(*Path(str(path)).relative_to(output_dir).parts))
+        except ValueError:
+            continue
+    return recorded
+
+
+def moved_output(summary: Mapping[str, object], recorded: str) -> Path:
+    """Where the output file ``recorded`` of a run lies now."""
+    made_in, output_dir = summary.get(RECORDED_OUTPUT_DIR_KEY), summary.get("output_dir")
+    moved = _rebased_output(recorded, made_in, Path(output_dir)) if isinstance(made_in, str) and isinstance(output_dir, str) else None
+    return moved or Path(recorded)
 
 
 def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
@@ -91,6 +122,7 @@ def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
         return
     if not confine_imported_output_dir(summary, run_dir):
         return
+    summary.setdefault(RECORDED_OUTPUT_DIR_KEY, declared)
     localized = dict(outputs)
     for name, recorded in outputs.items():
         if not isinstance(recorded, str) or not recorded:

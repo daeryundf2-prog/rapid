@@ -100,6 +100,8 @@ def search_docs(
         try:
             text = extract_text(path, kind)
         except Exception as exc:
+            if scan is not None:
+                scan.unread_documents += 1
             errors.append(
                 {
                     "path": str(path),
