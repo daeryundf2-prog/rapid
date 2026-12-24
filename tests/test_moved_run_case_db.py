@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import shutil
@@ -27,9 +28,23 @@ from tests import no_browser  # noqa: F401
 WORD = "계약서"
 
 
+def remove_tree(folder: Path) -> None:
+    """``rmtree`` that waits while Windows still counts a file as open."""
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return shutil.rmtree(folder)
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            gc.collect()
+            time.sleep(0.1)
+
+
 class MovedRunCase(unittest.TestCase):
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory()
+        # WHY: Windows counts the index of the evidence as open for a moment after the answer that read it.
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.source = self.base / "evidence"
@@ -247,7 +262,7 @@ class MovedSearchIndexTests(MovedRunCase):
         self.assertEqual(built[0], "ready")
         folder = self.base / "elsewhere" / "copy"
         shutil.copytree(self.output, folder)
-        shutil.rmtree(self.output)
+        remove_tree(self.output)
         shutil.rmtree(self.source)
         copy = self.open(folder)
         self.assertEqual(self.status(copy), built)
