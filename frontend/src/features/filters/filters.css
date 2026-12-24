@@ -225,12 +225,6 @@
   font-size: var(--fs-table-aux);
 }
 
-.filter-chip > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .filter-chip .chip-remove {
   display: inline-flex;
   align-items: center;
@@ -377,16 +371,6 @@
   color: var(--text-muted);
   font-size: var(--fs-aux);
   font-variant-numeric: tabular-nums;
-}
-
-/* U-F8: the applied condition replaces the 조건 label (bold, ellipsised). */
-.filter-trigger-applied {
-  min-width: 0;
-  max-width: 260px;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .filter-recent {

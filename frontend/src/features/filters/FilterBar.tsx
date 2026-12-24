@@ -302,17 +302,10 @@ export function FilterBar(props: FilterBarProps) {
             onClick={() => setPopoverOpen(!popoverOpen)}
           >
             <Icon name="filter" />
+            <span>조건</span>
             {count ? (
-              // An applied condition replaces the label (U-F8, bold); the name keeps "조건".
               <>
-                <span>조건</span>
                 <span className="sr-only">: {appliedSummary}</span>
-              </>
-            ) : (
-              <span>조건</span>
-            )}
-            {count ? (
-              <>
                 <span className="filter-count" aria-hidden="true">
                   {count}
                 </span>
