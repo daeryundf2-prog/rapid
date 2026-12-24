@@ -857,8 +857,8 @@
 - The run report names the links that carving did not follow because they lead out of the evidence.
 - Damage in a SQLite database with a text order of its own (Android `LOCALIZED`, `PHONEBOOK`) went unnoticed, and rows
   behind it were missing without a notice.
-- Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again to
-  correct them (`parser_version` `eventlog-normalized-v22` or later).
+- Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again or
+  use `--resume` to correct them (`parser_version` `eventlog-normalized-v22` or later).
   - Print jobs (PrintService 307) showed the job number as the document and the document as the printer.
   - A cleared log (104) was always named "System".
   - USB driver events (DriverFrameworks 2004, 2101, 2105) that are written when a device is plugged in were worded as
@@ -895,8 +895,11 @@
 - Character references in HTML mail and HTML documents (`&#50504;`) are read, and style sheets and scripts are no text.
 - MP4 times written on the Unix epoch were read as 1958. The duration of a streamed or cut WAV file is that of the
   sound in the file.
-- A resumed run collects the mail, mobile, cloud export and messenger rows of an earlier version again. Rows and search
-  indexes of finished runs keep the old values until the evidence is analysed again.
+- A resumed run kept wrong rows of an earlier version. `--resume` collects a kind again when the version of any parser
+  its rows come from has changed, for every collector (Windows, KakaoTalk, mail, mobile, macOS, plugins and so on).
+  The first resume after this update collects every kind again. Rows and search indexes of finished runs keep the old
+  values until then.
+- A desktop messenger message kept both in a SQLite table and in the LevelDB of the same app was listed twice.
 - Times the evidence records without a time zone were read as UTC after the parser and shown 9 hours late in KST:
   network profile connections, USB first install (SetupAPI), task registration, antivirus detections, saved KakaoTalk
   pictures. Lists, the record view, the selection CSV, citations, the map and 사용자 행위 now show them as written,
