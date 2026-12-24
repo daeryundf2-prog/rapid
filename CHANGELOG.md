@@ -1020,6 +1020,9 @@
 
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
+- After a verdict key the cursor stays on the judged row. It moved to the next row, so `R` followed by `Shift+R` put the
+  neighbouring item into the report. `판정 후 이동` in the key help still offers the next row; a stored choice is kept.
+- A document marked in the 문서 list shows the file's own time and whether it was deleted in the report, not the time of our copy.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
   the copy as `profile_modified_at`, and web shell candidates showed access and change times of the copy.
   These fields are empty for image input now.

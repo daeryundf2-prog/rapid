@@ -170,7 +170,7 @@ export const ADVANCE_STORAGE_KEY = "rapidtriage.verdictAdvance";
 
 function readAdvance(): AdvanceMode {
   const stored = readStored(ADVANCE_STORAGE_KEY);
-  return ADVANCE_MODES.includes(stored as AdvanceMode) ? (stored as AdvanceMode) : "next";
+  return ADVANCE_MODES.includes(stored as AdvanceMode) ? (stored as AdvanceMode) : "stay";
 }
 
 interface VerdictPrefs {

@@ -39,7 +39,7 @@ TASK_LABELS: dict[str, str] = {
     "cloud-export": "클라우드 내보내기",
     "cloud-sync": "클라우드 동기화 클라이언트",
     "media-image": "미디어 이미지",
-    "generic-documents": "문서",
+    "generic-documents": "문서 속성",
     "synthetic-media": "합성 미디어",
     "windows-remote-access": "원격 접속",
     "windows-system": "Windows 시스템",

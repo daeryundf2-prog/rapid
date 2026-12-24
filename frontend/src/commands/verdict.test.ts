@@ -159,6 +159,13 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     expect(useAppStore.getState().notice?.text).toBe("관련 있음 2건 · Z 되돌리기");
   });
 
+  it("stays on the judged row unless the analyst chose another setting: R then Shift+R mean one item", async () => {
+    vi.resetModules();
+    window.localStorage.removeItem(ADVANCE_STORAGE_KEY);
+    const fresh = await import("./verdict");
+    expect(fresh.useVerdictPrefs.getState().advance).toBe("stay");
+  });
+
   it("그대로 does not move; 다음 미판정 행 asks for the next unjudged row", async () => {
     useVerdictPrefs.getState().setAdvance("stay");
     await runCommand("review.mark.excluded");
