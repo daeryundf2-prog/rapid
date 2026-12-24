@@ -220,7 +220,7 @@ class EmailClientsProvider:
         if status is not None:
             # Only Mozilla's status flags say whether a message is live; without them the state stays empty.
             deleted = "deleted-or-recovered-candidate" if status & MOZ_EXPUNGED else (deleted or "live")
-        message = mbox_message(parsed, folder=folder, deleted=deleted)  # type: ignore[arg-type]
+        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw)  # type: ignore[arg-type]
         if status is not None:
             message["read_state"] = "읽음" if status & MOZ_READ else "읽지 않음"
             message["x_mozilla_status"] = f"{status:04x}"

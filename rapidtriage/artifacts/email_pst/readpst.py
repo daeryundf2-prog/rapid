@@ -25,41 +25,45 @@ from .records import (
 )
 from .values import HEADER_POLICY, iso, read_text_bounded, safe_folder
 
+MESSAGE_ATTACHMENT_LIMIT = 200
+
 # --- readpst -----------------------------------------------------------------------------------
 
 
-def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
-    """Attachment parts; inline parts (``Content-Disposition: inline``, or an image with a Content-ID) are marked ``inline``."""
+def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list[dict[str, object]]:
+    """Attachments of ``message`` as the ``.eml`` rows list them; an image shown in the body is marked ``inline``.
+
+    ``raw`` are the bytes ``message`` was parsed from; with them an enclosed message is hashed as stored in the source.
+    """
+    from ..email.message_parts import attachment_payloads
+
     attachments: list[dict[str, object]] = []
-    for part in message.iter_attachments():
-        try:
-            payload = part.get_payload(decode=True) or b""
-        except (LookupError, ValueError):
-            payload = b""
+    for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT):
         try:
             disposition = str(part.get_content_disposition() or "")
             filename = part.get_filename() or ""
         except (LookupError, ValueError, IndexError, AttributeError):
             disposition, filename = "", ""
         content_type = part.get_content_type()
-        content_id = header_text(part, "Content-ID").strip()  # type: ignore[arg-type]
+        content_id = header_text(part, "Content-ID").strip()
         attachments.append(
             {
                 "filename": filename,
                 "size": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
+                "hash_basis": provenance["hash_basis"],
                 "content_type": content_type,
                 "content_id": content_id,
                 "content_disposition": disposition,
-                "inline": disposition == "inline" or (bool(content_id) and content_type.startswith("image/")),
+                "inline": content_type.startswith("image/") and (disposition == "inline" or bool(content_id)),
             }
         )
-        if len(attachments) >= 200:
-            break
     return attachments
 
 
-def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
+def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None) -> dict[str, object]:
+    from ..email.message_parts import attachment_limit_fields
+
     body, charset, html = "", "", False
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
@@ -69,7 +73,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
             html = body_part.get_content_type() == "text/html"
     except (LookupError, ValueError, AttributeError):
         body = ""
-    attachments = mime_attachments(message)
+    attachments = mime_attachments(message, raw=raw)
     date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None
@@ -95,6 +99,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
         "received": "\n".join(str(value) for value in message.get_all("Received") or [])[:4000],
         **attachment_counts(attachments),
         "attachments": attachments,
+        **attachment_limit_fields(message, attachments, limit=MESSAGE_ATTACHMENT_LIMIT),
         "deleted_state": deleted,
         **body_fields(str(body), html=html),
         **({"body_unknown_charsets": [charset]} if charset else {}),
@@ -141,7 +146,7 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                             counts["truncated"] = 1
                             break
                         parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
-                        message = mbox_message(parsed, folder=folder, deleted=deleted)  # type: ignore[arg-type]
+                        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=chunk)  # type: ignore[arg-type]
                         message["export_item"] = f"{item}#{index + 1}"
                         rows = message_records(message, base=base)
                         counts["messages"] += 1

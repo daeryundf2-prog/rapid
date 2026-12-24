@@ -79,7 +79,7 @@ def sender_address_type(value: str) -> str:
 
 
 def attachment_payloads(
-    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0
+    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0, limit: int = MAX_MESSAGE_ATTACHMENTS
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
@@ -88,7 +88,7 @@ def attachment_payloads(
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
-    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw))
+    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit)
 
 
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
@@ -96,9 +96,11 @@ def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     return iter_attachment_parts(message, own_message_parts(message))
 
 
-def attachment_limit_fields(message: EmailMessage, attachments: list[dict[str, object]]) -> dict[str, object]:
+def attachment_limit_fields(
+    message: EmailMessage, attachments: list[dict[str, object]], *, limit: int = MAX_MESSAGE_ATTACHMENTS
+) -> dict[str, object]:
     """``attachments_truncated`` and the real count, only for a message with more than the listed attachments."""
-    if len(attachments) < MAX_MESSAGE_ATTACHMENTS:
+    if len(attachments) < limit:
         return {}
     total = sum(1 for _ in attachment_parts(message))
     return {"attachments_truncated": True, "attachment_total": total} if total > len(attachments) else {}
@@ -112,11 +114,15 @@ def stored_enclosure_spans(message: EmailMessage, raw: bytes | None) -> dict[int
 
 
 def _attachment_payloads(
-    message: EmailMessage, raw: bytes | None, raw_offset: int, stored: Mapping[int, tuple[int, int]]
+    message: EmailMessage,
+    raw: bytes | None,
+    raw_offset: int,
+    stored: Mapping[int, tuple[int, int]],
+    limit: int = MAX_MESSAGE_ATTACHMENTS,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
     for part in attachment_parts(message):
-        if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
+        if len(entries) >= limit:
             break
         if is_enclosed_message(part):
             payload, basis, offset = enclosed_message_bytes(part, part.get_payload(0), raw, raw_offset, stored)

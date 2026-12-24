@@ -112,6 +112,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "size": attachment.get("size"),
             "sha256": attachment.get("sha256", ""),
             "content_type": attachment.get("content_type", ""),
+            **({"hash_basis": attachment["hash_basis"]} if attachment.get("hash_basis") else {}),
             "inline": bool(attachment.get("inline")),
             "message_id": message.get("message_id", ""),
             "message_subject": message.get("subject", ""),
