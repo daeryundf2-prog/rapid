@@ -17,6 +17,8 @@ export interface ChatMessage {
   service: string;
   sender: string;
   recipient: string;
+  /** The other party when the record names only that (Android SMS `address`). */
+  counterpart: string;
   timestamp: string | null;
   text: string;
   attachments: string[];
@@ -109,17 +111,17 @@ function attachmentsOf(sources: Rec[]): string[] {
   return out;
 }
 
-function isOutgoing(sources: Rec[]): boolean {
+function directionOf(sources: Rec[]): "outgoing" | "incoming" | null {
   for (const source of sources) {
     const direction = text(source.direction).toLowerCase();
-    if (["outgoing", "sent", "out", "send", "발신"].includes(direction)) return true;
-    if (["incoming", "received", "in", "receive", "수신"].includes(direction)) return false;
+    if (["outgoing", "sent", "out", "send", "발신"].includes(direction)) return "outgoing";
+    if (["incoming", "received", "in", "receive", "수신"].includes(direction)) return "incoming";
     for (const key of ["is_from_me", "from_me", "outgoing"]) {
       const flag = source[key];
-      if (flag === true || flag === 1 || flag === "1" || flag === "true") return true;
+      if (flag === true || flag === 1 || flag === "1" || flag === "true") return "outgoing";
     }
   }
-  return false;
+  return null;
 }
 
 export function chatMessageFromRow(row: GridRow): ChatMessage {
@@ -137,7 +139,11 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
     "room_id",
   ]);
   const title = firstText(sources, ["conversation_title", "conversation_name", "chat_name", "room_name"]);
-  const fallback = participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화";
+  const counterpart = text(details.counterpart);
+  const direction = directionOf(sources);
+  const fallback = participants.length
+    ? participants.join(", ")
+    : counterpart || baseName(row.sourcePath) || "대화";
   const conversationId = explicitId || title || fallback;
   const label = title || explicitId || fallback;
   const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")
@@ -149,14 +155,18 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
     store: [text(details.user), database].filter(Boolean).join("\n"),
     service: serviceOf(details, row),
-    sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
-    recipient: firstText(sources, ["recipient", "to", "receiver"]),
+    sender:
+      firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]) ||
+      (direction === "incoming" ? counterpart : ""),
+    recipient:
+      firstText(sources, ["recipient", "to", "receiver"]) || (direction === "outgoing" ? counterpart : ""),
+    counterpart,
     timestamp: text(details.timestamp) || text(raw.timestamp) || text(raw.date) || row.timestamp || null,
     text:
       firstText(sources, ["message_text", "message_text_preview", "message", "text", "body", "content"]) ||
       row.title,
     attachments: attachmentsOf(sources),
-    outgoing: isOutgoing(sources),
+    outgoing: direction === "outgoing",
   };
 }
 
@@ -214,7 +224,7 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     conversation.messages = indexed.map((x) => x.m);
     // Participants in order of first appearance in the conversation.
     for (const message of conversation.messages) {
-      for (const name of [message.sender, message.recipient]) {
+      for (const name of [message.sender, message.recipient, message.counterpart]) {
         if (name && !conversation.participants.includes(name)) conversation.participants.push(name);
       }
     }

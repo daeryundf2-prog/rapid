@@ -125,10 +125,17 @@ function SidValue({ sid, runId }: { sid: string; runId: string }) {
       {name ? (
         <span
           className="meta-sid-name"
-          title={name.source === "sam" ? "이 처리 작업의 SAM 계정 행에서 확인" : "잘 알려진 SID"}
+          title={
+            name.source === "sam"
+              ? "이 처리 작업의 SAM 계정 행에서 확인"
+              : name.source === "sam-rid"
+                ? "SAM 계정 행의 RID만 같습니다. 컴퓨터 SID가 기록되지 않아 같은 계정인지 확인되지 않았습니다"
+                : "잘 알려진 SID"
+          }
         >
           {" "}
-          ({name.name})
+          ({name.name}
+          {name.source === "sam-rid" ? " · RID만 일치" : ""})
         </span>
       ) : null}
     </span>

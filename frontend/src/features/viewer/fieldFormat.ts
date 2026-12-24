@@ -94,6 +94,8 @@ export function hexLabel(value: unknown): string {
 }
 
 export function numberLabel(value: unknown): string {
-  if (typeof value === "number" && Number.isFinite(value)) return value.toLocaleString("ko-KR");
+  // WHY: evidence: three digits (the locale default) moves a GPS coordinate by up to 55 m.
+  if (typeof value === "number" && Number.isFinite(value))
+    return value.toLocaleString("ko-KR", { maximumFractionDigits: 20 });
   return flatValue(value);
 }
