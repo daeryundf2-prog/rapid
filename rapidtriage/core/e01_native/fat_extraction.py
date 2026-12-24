@@ -26,6 +26,7 @@ from ..extraction_failures.fat_listing import (
     STATUS_OVERWRITTEN,
     STATUS_RECOVERED,
 )
+from .cluster_owners import TimedFile, possibly_overwritten
 from .damaged_files import write_reused_list
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
@@ -135,10 +136,8 @@ class _FatWalk:
         """``_identity`` and path of each existing file and folder by its first cluster."""
         self.deleted: deque[tuple[FatNode, str, bool]] = deque()
         """Deleted entries still to recover: the entry, its folder, and whether that folder is an orphan."""
-        self.starts: dict[int, list[tuple[float, str]]] = {}
-        """Creation time and copy name of each deleted entry that states a start cluster, by that cluster."""
-        self.copies: list[tuple[str, int, float]] = []
-        """Copy name, start cluster and last known moment of each recovered deleted file."""
+        self.writers: list[tuple[FatNode, str, list[tuple[int, int]]]] = []
+        """Deleted entries with the name of the recovered copy (empty for a folder) and the clusters they are taken to have written."""
         self.queued = 0
         self.recovered: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
@@ -300,13 +299,13 @@ class _FatWalk:
         while self.deleted:
             node, parent, orphan = self.deleted.popleft()
             source = "/".join(filter(None, (parent, node.name)))
-            if node.created and node.first_cluster and not node.first_cluster_doubtful:
-                self.starts.setdefault(node.first_cluster, []).append((node.created.seconds(), self._deleted_name(node)))
             identity, current = self.live.get(node.first_cluster, (None, ""))
             if identity == self._identity(node):
                 stats["deleted_moved"] += 1
                 self._record(STATUS_MOVED, node, source, current_path=current, is_folder=node.is_dir)
             elif node.is_dir:
+                if node.first_cluster and not node.first_cluster_doubtful:
+                    self.writers.append((node, "", [(node.first_cluster, 1)]))
                 self._list_deleted_directory(node, source, listed, orphan=orphan)
             elif stats["deleted_files"] + stats["deleted_read_errors"] >= stats["file_limit"]:
                 stats["truncated"] += 1
@@ -399,20 +398,48 @@ class _FatWalk:
             checksum_failed=node.checksum_failed,
             orphan=orphan,
         )
-        if node.created and node.size and not node.first_cluster_doubtful:
+        if written and not node.first_cluster_doubtful:
             assert target.path is not None
-            alive = max(time.seconds() for time in (node.created, node.modified) if time)
-            self.copies.append((target.path.name, node.first_cluster, alive))
+            left = self.volume.clusters_for(written)
+            stored = []
+            for start, count in runs:
+                stored.append((start, min(count, left)))
+                left -= count
+                if left <= 0:
+                    break
+            self.writers.append((node, target.path.name, stored))
         if len(self.recovered) < FAT_REPORT_LIMIT:
             self.recovered.append(row)
 
-    def reused_copies(self) -> list[dict[str, object]]:
-        """Recovered deleted files whose first cluster a later file started on, itself deleted since."""
+    def possibly_reused(self) -> list[dict[str, object]]:
+        """Recovered deleted files on whose clusters another deleted file may have written later.
+
+        WHY: a FAT volume keeps no order of deletions and no chain of a deleted file, so nothing here is certain."""
+        writers: dict[tuple[object, ...], tuple[TimedFile, list[str]]] = {}
+        for index, (node, name, runs) in enumerate(self.writers):
+            created = node.created
+            clock = int(created is not None and created.utc_offset_minutes is not None)
+            times = [time for time in (created, node.modified) if time and (time.utc_offset_minutes is not None) == bool(clock)]
+            alive = max((time.seconds() for time in times), default=0.0)
+            # WHY: renaming leaves a second deleted entry with the same start and creation time; it is the same file.
+            key = (node.first_cluster, created) if created else (index,)
+            known, names = writers.setdefault(key, (TimedFile(runs, clock, created.seconds() if created else None, alive), []))
+            known.alive = max(known.alive, alive)
+            known.runs = max(known.runs, runs, key=lambda item: sum(count for _start, count in item))
+            names += [name] if name else []
+        files = list(writers.values())
         rows: list[dict[str, object]] = []
-        for name, cluster, alive in self.copies:
-            later = [other for created, other in self.starts[cluster] if created > alive]
-            if later:
-                rows.append({"name": name, "start_reused": True, "later_deleted": later[:10]})
+        for index, taken in sorted(possibly_overwritten([file for file, _names in files]).items()):
+            file, names = files[index]
+            shared = [
+                (start, count) for run in file.runs for start, count, (state, _) in taken.pieces(*run) if state
+            ]
+            row = {
+                "clusters": sum(count for _start, count in file.runs),
+                "possibly_reused_clusters": sum(count for _start, count in shared),
+                "start_reused": shared[0][0] == file.runs[0][0],
+            }
+            rows += [{"name": name, **row} for name in names]
         return rows
 
 
@@ -441,7 +468,7 @@ def extract_fat_partition(
         walk.walk(None, names.root)
         if include_deleted:
             walk.recover_deleted()
-    reused = write_reused_list(extract_dir.parent, walk.reused_copies(), None, limit=FAT_REPORT_LIMIT)
+    reused = write_reused_list(extract_dir.parent, [], walk.possibly_reused(), limit=FAT_REPORT_LIMIT)
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,

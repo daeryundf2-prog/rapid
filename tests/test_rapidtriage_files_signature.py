@@ -83,30 +83,53 @@ class FileSignatureMismatchTests(unittest.TestCase):
         flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "signature-mismatch-class:storage-reused" in row["risk_flags"]}
         self.assertEqual((len(payload["signature_mismatch_candidates"]), flagged), (3, {"100-old.txt"}))
 
-    def test_a_deleted_file_that_still_ends_as_its_extension_says_was_overwritten_at_its_start(self) -> None:
-        """NIST "Data Leakage Case": a deleted "drive-sync256.png" starts as a Prefetch file whose own record is gone."""
-        prefetch, png_end = b"\x17\x00\x00\x00SCCA" + bytes(range(1, 250)) * 20, b"\x00\x00\x00\x00IEND\xaeB`\x82"
-        program = b"MZ\x90\x00" + bytes(range(1, 250)) * 20
+    def test_an_end_mark_makes_an_overwritten_start_possible_and_clears_nothing(self) -> None:
+        """NIST "Data Leakage Case": a deleted "drive-sync256.png" starts as a Prefetch file whose own record is gone. Two bytes
+        put behind an archive give the same picture, so such a file stays a candidate."""
+        png_end, pad = b"\x00\x00\x00\x00IEND\xaeB`\x82", bytes(range(1, 250)) * 20
+        prefetch, archive = b"\x17\x00\x00\x00SCCA" + pad, b"PK\x03\x04\x14\x00\x00\x00" + pad
         files = {
-            "1-sync.png": prefetch + png_end, "2-renamed.png": prefetch, "3-program.png": program + png_end,
-            "6-zero.png": bytes(5000) + png_end,
-            "4-note.pdf": b"SQLite format 3\x00" + bytes(4000) + b"\n%%EOF\r\n",
+            "1-sync.png": (prefetch + png_end, "cross-category", True),
+            "2-renamed.png": (prefetch, "cross-category", False),
+            "3-archive.jpg": (archive + b"\xff\xd9", "cross-category", True),
+            "4-small.jpg": (archive[:140] + b"\xff\xd9", "cross-category", False),
+            "5-script.pdf": (b"%!PS-Adobe-3.0\n" + b"showpage\n" * 900 + b"%%EOF\n", "cross-category", False),
+            "6-zero.png": (bytes(5000) + png_end, "unidentified-content", False),
         }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "fs"
             (root / "_deleted_mft").mkdir(parents=True)
-            for name, content in files.items():
+            for name, (content, _class, _possible) in files.items():
                 (root / "_deleted_mft" / name).write_bytes(content)
-            (root / "5-live.png").write_bytes(files["1-sync.png"])
-            classes = {Path(row.path).name: row.details["mismatch_class"] for row in collect_signature_mismatch_artifacts(root)}
+            (root / "7-live.png").write_bytes(files["1-sync.png"][0])
+            rows = {Path(row.path).name: row.details for row in collect_signature_mismatch_artifacts(root)}
             payload = run_files_scan(root)
-        self.assertEqual(
-            classes,
-            {"1-sync.png": "storage-reused", "2-renamed.png": "cross-category", "3-program.png": "cross-category",
-             "4-note.pdf": "storage-reused", "6-zero.png": "unidentified-content", "5-live.png": "cross-category"},
-        )
-        flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "signature-mismatch-class:storage-reused" in row["risk_flags"]}
-        self.assertEqual(flagged, {"1-sync.png", "4-note.pdf"})
+        found = {name: (row["mismatch_class"], "deleted-storage-possibly-reused" in row["risk_flags"]) for name, row in rows.items()}
+        expected = {name: (kind, possible) for name, (_content, kind, possible) in files.items()}
+        self.assertEqual(found, {**expected, "7-live.png": ("cross-category", False)})
+        self.assertIn("signature-mismatch-disguise-candidate", rows["1-sync.png"]["risk_flags"])
+        self.assertIn("덮였을 가능성", rows["1-sync.png"]["deleted_storage_note"])
+        flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "deleted-storage-possibly-reused" in row["risk_flags"]}
+        self.assertEqual(flagged, {"1-sync.png", "3-archive.jpg"})
+
+    def test_an_unknown_order_of_writing_does_not_clear_a_disguise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            swept = Path(tmp) / "fs" / "_deleted_mft"
+            swept.mkdir(parents=True)
+            (swept / "9-photo.jpg").write_bytes(b"MZ\x90\x00" + bytes(200))
+            (Path(tmp) / "ads-map.json").write_text("{}", encoding="utf-8")
+            (Path(tmp) / "deleted-reused.json").write_text('{"files": [], "possible": [{"name": "9-photo.jpg", "start_reused": true}]}', encoding="utf-8")
+            [row] = collect_signature_mismatch_artifacts(swept.parent)
+            [candidate] = run_files_scan(swept.parent)["candidates"]
+        self.assertEqual(row.details["mismatch_class"], "cross-category")
+        self.assertIn("deleted-storage-possibly-reused", row.details["risk_flags"])
+        self.assertIn("확인되지 않습니다", candidate["recovery"]["limitations"][0])
+
+    def test_a_text_that_begins_with_the_letters_of_a_binary_format_is_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("notes.log", b"MDMP analysis notes\n"), ("hive.txt", b"regf header is 4096 bytes\n")):
+                (Path(tmp) / name).write_bytes(text * 9)
+            self.assertEqual(list(collect_signature_mismatch_artifacts(Path(tmp))), [])
 
     def test_recycle_bin_files_recovered_after_emptying_are_not_mismatches(self) -> None:
         """An $I file has the recycled file's extension and its own format, also as "<record>-$IXXXXXX.jpg"."""

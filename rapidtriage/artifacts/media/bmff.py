@@ -173,7 +173,10 @@ def heif_exif_range(buf: bytes, boxes: Sequence[Mapping[str, object]]) -> tuple[
         number(2)
         base = number(base_size)
         extents = []
-        for _extent in range(number(2)):
+        extent_count = number(2)
+        if extent_count > 1 and not index_size + offset_size + length_size:
+            return None  # WHY: extents without fields take no bytes, so a damaged count alone would be walked for hours.
+        for _extent in range(extent_count):
             if position >= end:
                 break
             number(index_size)

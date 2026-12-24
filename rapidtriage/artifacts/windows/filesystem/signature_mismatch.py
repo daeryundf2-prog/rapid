@@ -8,7 +8,11 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
-from ....core.deleted_storage import header_of_another_file
+from ....core.deleted_storage import (
+    POSSIBLY_REUSED_FLAG,
+    mismatch_reuse_note,
+    storage_reuse,
+)
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -161,7 +165,8 @@ def _signature_mismatch_record(
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
     # WHY: a deleted file recovered from a cluster that another file took since starts with the bytes of that file.
-    reused = header_of_another_file(path, detected_kind)
+    reused = storage_reuse(path) == "start"
+    reuse_note = "" if reused else mismatch_reuse_note(path, detected_kind)
     mismatch_class = "storage-reused" if reused else signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -200,7 +205,9 @@ def _signature_mismatch_record(
                 f"signature-mismatch-class:{mismatch_class}",
                 # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
                 *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+                *([POSSIBLY_REUSED_FLAG] if reuse_note else []),
             ],
+            **({"deleted_storage_note": reuse_note} if reuse_note else {}),
             "validation_required": True,
             "validation_guidance": (
                 "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "

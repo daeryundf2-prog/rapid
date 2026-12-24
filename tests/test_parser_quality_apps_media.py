@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -367,6 +368,18 @@ class MediaImageRecordTests(unittest.TestCase):
                 self.assertEqual(structure["exif_locator"], "heif-exif-item" if item_list else "")
                 if item_list:
                     self.assertEqual(structure["exif"]["fields"]["datetime_original"], "2024:08:21 22:55:34")
+
+    def test_an_item_list_of_counts_without_fields_does_not_stall(self) -> None:
+        """666 bytes took eight seconds: 100 items of 65,535 extents of no bytes each."""
+        ftyp = struct.pack(">I", 0x1C) + b"ftypheic" + b"\x00\x00\x00\x00" + b"mif1heicmiaf"
+        iinf = bmff_box(b"iinf", b"\x00" * 6)
+        iloc = bmff_box(b"iloc", b"\x00" * 6 + struct.pack(">H", 60_000) + struct.pack(">HHH", 1, 0, 0xFFFF) * 60_000)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "photo.heic"
+            path.write_bytes(ftyp + bmff_box(b"meta", b"\x00" * 4 + iinf + iloc))
+            started = time.process_time()
+            self.assertEqual(scan_image_structure(path)["exif_locator"], "")
+            self.assertLess(time.process_time() - started, 5)
 
     def test_gps_fields_a_camera_left_at_zero_are_no_place(self) -> None:
         zero = [(0, 1), (0, 1), (0, 1)]

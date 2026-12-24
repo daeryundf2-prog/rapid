@@ -7,7 +7,13 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from ...core import mediascan_engine
-from ...core.deleted_storage import STORAGE_REUSED_FLAG, storage_reuse
+from ...core.deleted_storage import (
+    POSSIBLY_REUSED_FLAG,
+    POSSIBLY_REUSED_NOTE,
+    STORAGE_REUSED_FLAG,
+    possibly_reused,
+    storage_reuse,
+)
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
@@ -159,11 +165,13 @@ def build_media_av_record(
 
 
 def _storage_reuse_fields(path: Path, risk_flags: Iterable[str]) -> dict[str, object]:
-    """The warning of a recovered deleted file whose storage other files have taken since; empty for every other file.
+    """The warning of a recovered deleted file whose storage other files have, or may have, taken since; empty for every other file.
 
     WHY: such a copy is often a whole, later picture, whose capture time and place would pass for those of the deleted one."""
     if not storage_reuse(path):
-        return {}
+        if not possibly_reused(path):
+            return {}
+        return {"risk_flags": sorted({*risk_flags, POSSIBLY_REUSED_FLAG}), "deleted_storage_note": POSSIBLY_REUSED_NOTE}
     return {
         "risk_flags": sorted({*risk_flags, STORAGE_REUSED_FLAG}),
         "deleted_storage_note": (

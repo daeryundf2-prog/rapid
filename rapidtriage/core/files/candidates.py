@@ -8,7 +8,7 @@ import stat as stat_module
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..deleted_storage import storage_reuse
+from ..deleted_storage import POSSIBLY_REUSED_NOTE, possibly_reused, storage_reuse
 from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
@@ -385,7 +385,8 @@ def apply_deleted_record(candidate: FileCandidate) -> None:
 
 def apply_storage_reuse(candidate: FileCandidate) -> None:
     """State on a recovered deleted file that other files have taken its storage since."""
-    limitation = _STORAGE_REUSE_LIMITATIONS.get(storage_reuse(Path(candidate.path)))
+    path = Path(candidate.path)
+    limitation = _STORAGE_REUSE_LIMITATIONS.get(storage_reuse(path)) or (POSSIBLY_REUSED_NOTE if possibly_reused(path) else "")
     if limitation:
         candidate.recovery["confidence"] = "low"
         candidate.recovery["limitations"] = [limitation, *candidate.recovery.get("limitations", ())]

@@ -78,6 +78,18 @@ class ExtractionCase(unittest.TestCase):
         lines = (self.out / "_system" / "fat_entries.jsonl").read_text(encoding="utf-8").splitlines()
         return {row["source_path"]: row for row in map(json.loads, lines)}
 
+    def possibly_reused(self, image: bytes) -> dict[str, tuple[int, bool]]:
+        """``(clusters another file may have written, whether the first is one of them)`` by file name."""
+        result = self.extract(image)
+        reused = result["deleted_reused"]
+        self.assertEqual(reused.get("files", []), [])
+        if reused:
+            self.assertIn("확인되지 않습니다", native_recovered_manifest(self.tree, result, [])["extraction_notes_ko"][-1])
+        return {
+            row["name"].partition("-")[2]: (row["possibly_reused_clusters"], row["start_reused"])
+            for row in reused.get("possible_files", [])
+        }
+
 
 class FatTests(ExtractionCase):
     def test_every_fat_width_gives_names_content_and_zone_less_times(self) -> None:
@@ -173,20 +185,26 @@ class FatTests(ExtractionCase):
         self.extract(image, include_deleted=False)
         self.assertEqual(set(self.files()), {"new.bin", "newer.bin"})
 
-    def test_a_place_that_a_later_deleted_file_took_is_listed_as_taken(self) -> None:
+    def test_a_place_that_a_later_deleted_file_took_may_not_hold_the_first_one(self) -> None:
         volume = FatBuilder(16, 5000)
         minute = dt.timedelta(minutes=1)
         first = volume.add(volume.root, "photo.png", content(1500, 1), deleted=True)
-        volume.add(volume.root, "later.db", content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
         # WHY: renaming leaves a second deleted entry with the same start and times; nothing was overwritten.
-        volume.add(volume.root, "later-old-name.db", content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
+        for name in ("later.db", "later-old-name.db"):
+            volume.add(volume.root, name, content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
         volume.add(volume.root, "alone.png", content(700, 3), deleted=True)
-        result = self.extract(volume.image())
-        [row] = result["deleted_reused"]["files"]
-        self.assertEqual(row["name"].partition("-")[2], "photo.png")
-        self.assertEqual((row["start_reused"], sorted(name.partition("-")[2] for name in row["later_deleted"])), (True, ["later-old-name.db", "later.db"]))
-        self.assertEqual(json.loads((self.out / "deleted-reused.json").read_text(encoding="utf-8")), {"files": [row]})
-        self.assertIn("삭제 파일 1개", native_recovered_manifest(self.tree, result, [])["extraction_notes_ko"][-1])
+        self.assertEqual(self.possibly_reused(volume.image()), {"photo.png": (2, True)})
+
+    def test_a_later_file_that_started_elsewhere_reaches_into_the_first_one(self) -> None:
+        minute = dt.timedelta(minutes=1)
+        for case, place, expected in (("before it", slice(0, 3), (1, True)), ("in the middle", slice(3, 5), (2, False))):
+            with self.subTest(case):
+                volume = FatBuilder(16, 5000)
+                clusters = volume.take(8)
+                volume.add(volume.root, "photo.png", content(1500, 1), clusters=clusters[2:5], deleted=True)
+                later = clusters[place]
+                volume.add(volume.root, "later.db", content(512 * len(later), 2), clusters=later, moment=STAMP + minute, deleted=True)
+                self.assertEqual(self.possibly_reused(volume.image()), {"photo.png": expected})
 
     def test_a_cluster_an_older_file_holds_is_passed_over(self) -> None:
         volume = FatBuilder(16, 5000)
@@ -368,6 +386,17 @@ class ExfatTests(ExtractionCase):
         self.assertEqual(rows["tail.bin"]["modified"], "2024-05-01T12:34:56.500000+09:00")
         self.assertEqual(rows["nozone.txt"]["modified"], "2024-05-01T12:34:56.500000")
         self.assertEqual(result["stats"]["fat_zoneless_time_files"], 1)
+
+    def test_an_order_between_two_clocks_is_not_stated_and_unwritten_space_does_not_count(self) -> None:
+        hour = dt.timedelta(hours=1)
+        volume = ExfatBuilder(600)
+        camera = volume.add(volume.root, "camera.jpg", content(6000, 1), offset_minutes=None, deleted=True)
+        volume.add(volume.root, "computer.db", content(6000, 2), clusters=camera.clusters, moment=STAMP + hour, deleted=True)
+        self.assertEqual(self.possibly_reused(volume.image()), {"camera.jpg": (2, True), "computer.db": (2, True)})
+        volume = ExfatBuilder(600)
+        photo = volume.add(volume.root, "photo.jpg", content(6000, 1), deleted=True)
+        volume.add(volume.root, "reserved.bin", content(6000, 1), clusters=photo.clusters, valid=0, moment=STAMP + hour, deleted=True)
+        self.assertEqual(self.possibly_reused(volume.image()), {})
 
     def test_deleted_entries_need_a_valid_checksum_or_name_hash(self) -> None:
         volume = ExfatBuilder(600)
@@ -601,8 +630,8 @@ class ImageRouteTests(ExtractionCase):
         for row in run_files_scan(root)["candidates"]:
             media = build_image_record(Path(row["path"])).details
             found[row["name"].partition("-")[2]] = (
-                row["recovery"]["confidence"], "나중에 다른 파일이" in row["recovery"]["limitations"][0],
-                "deleted_storage_note" in media, "signature-mismatch-class:storage-reused" in media["risk_flags"],
+                row["recovery"]["confidence"], "확인되지 않습니다" in row["recovery"]["limitations"][0],
+                "deleted_storage_note" in media, "deleted-storage-possibly-reused" in media["risk_flags"],
             )
         self.assertEqual(found, {"지운 사진.jpg": ("low", True, True, True), "나중 사진.jpg": ("medium", False, False, False)})
 

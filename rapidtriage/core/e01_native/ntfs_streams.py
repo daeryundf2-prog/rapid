@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
 from .ntfs_volume_facts import (
@@ -58,6 +59,25 @@ def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
                 yield int.from_bytes(value[:6], "little"), name
 
 
+def written_runs(attribute: _Attribute, cluster_size: int, end: int | None = None) -> Iterator[tuple[int, int]]:
+    """``(first cluster, count)`` stored by a non-resident ``attribute``, up to cluster ``end`` of its stream.
+
+    WHY: clusters behind the valid data length were given to the file but still hold what was there before."""
+    try:
+        runs = attribute.runs()
+    except NtfsUnallocError:
+        return
+    position = attribute.first_cluster()
+    if end is None and position == 0:
+        unit = 1 << attribute.raw[0x22]
+        end = -(-attribute.valid_data_length() // (cluster_size * unit)) * unit
+    for lcn, count in runs:
+        used = count if end is None else min(count, end - position)
+        position += count
+        if lcn is not None and used > 0:
+            yield lcn, used
+
+
 class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
 
@@ -78,10 +98,18 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                 attributes += self.record(extension)
         return [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
 
-    def data_clusters(self, number: int) -> list[tuple[int, int]]:
-        """``(first cluster, count)`` the content of MFT record ``number`` is stored on, compressed or not; none when resident."""
+    def content_clusters(self, number: int) -> tuple[list[tuple[int, int]], bool]:
+        """``(first cluster, count)`` that the content of MFT record ``number`` is read from, none when resident, and
+        whether the first of them holds the first byte of the file (a sparse file can start with a hole)."""
         parts = sorted((a for a in self._data_parts(number, "") if not a.resident), key=lambda part: part.first_cluster())
-        return [(lcn, count) for part in parts for lcn, count in part.runs() if lcn is not None]
+        if not parts:
+            return [], False
+        first = parts[0]
+        unit = 1 << first.raw[0x22]  # WHY: format: a compressed stream is stored in units of this many clusters.
+        end = -(-min(first.data_size(), first.valid_data_length()) // (self.cluster_size * unit)) * unit
+        runs = [run for part in parts for run in written_runs(part, self.cluster_size, end)]
+        pieces = first.runs()
+        return runs, not first.first_cluster() and bool(pieces) and pieces[0][0] is not None
 
     def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
         """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
