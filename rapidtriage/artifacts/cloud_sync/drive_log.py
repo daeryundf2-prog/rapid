@@ -117,9 +117,11 @@ class DriveChange:
         return self.direction, self.action, fields.get("inode") or fields.get("item_id") or fields.get("item_path")
 
     @property
-    def local_file(self) -> tuple[object, object]:
-        """The file by number and path: a number alone is given to another file once the first one is gone."""
-        return self.fields["inode"], self.fields["item_path"]
+    def local_file(self) -> tuple[object, object] | None:
+        """The file by number and path, ``None`` for a line without a number: two files can have the same name, and a number
+        is given to another file once the first one is gone."""
+        inode = self.fields["inode"]
+        return None if inode is None else (inode, self.fields["item_path"])
 
 
 @dataclass
@@ -133,7 +135,7 @@ class DriveLogState:
     sync_roots: list[str] = field(default_factory=list)
     checksums: dict[int, str] = field(default_factory=dict)
     documents: dict[int, str] = field(default_factory=dict)
-    local_facts: dict[tuple[object, object], tuple[object, object]] = field(default_factory=dict)
+    local_facts: dict[tuple[object, object] | None, tuple[object, object]] = field(default_factory=dict)
     inodes: dict[str, int] = field(default_factory=dict)
     pending: dict[tuple[object, ...], tuple[LogLine, DriveChange, str]] = field(default_factory=dict)
     lines: Counter[str] = field(default_factory=Counter)
@@ -336,8 +338,9 @@ def _line_rows(
 def _track_change(
     collector: CloudSyncCollector, instance: ClientInstance, state: DriveLogState, line: LogLine, change: DriveChange
 ) -> Iterator[ArtifactRecord]:
-    if change.direction == "UPLOAD" and change.fields["file_modified_at"]:
-        state.local_facts[change.local_file] = change.fields["size"], change.fields["file_modified_at"]
+    local_file = change.local_file
+    if local_file and change.direction == "UPLOAD" and change.fields["file_modified_at"]:
+        state.local_facts[local_file] = change.fields["size"], change.fields["file_modified_at"]
     if change.stage == STATE_STARTED:
         state.pending[change.key] = (line, change, state.account)
         return
@@ -363,8 +366,9 @@ def _change_row(
         fields["content_hash"] = state.checksums.get(inode)
         # WHY: an NTFS file reference holds the MFT record number in its low 48 bits and the sequence number above them.
         fields["mft_entry"], fields["mft_sequence"] = inode & 0xFFFFFFFFFFFF, inode >> 48
-    if change.operation == "delete" and not fields["file_modified_at"] and change.local_file in state.local_facts:
-        size, fields["file_modified_at"] = state.local_facts[change.local_file]
+    local_file = change.local_file
+    if change.operation == "delete" and not fields["file_modified_at"] and local_file in state.local_facts:
+        size, fields["file_modified_at"] = state.local_facts[local_file]
         fields["size"] = size if fields["size"] is None else fields["size"]
         fields["event_note"] = "파일 수정 시각은 삭제를 적은 줄이 아니라 같은 파일을 적은 앞선 줄의 값"
     fields["direction_raw"] = change.direction

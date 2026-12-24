@@ -153,6 +153,13 @@ class GoogleDriveLogTests(unittest.TestCase):
             ],
         )
 
+    def test_a_deletion_without_a_file_number_takes_nothing_from_a_file_of_the_same_name(self) -> None:
+        log = line("10:00:00", change("done", "UPLOAD", "CREATE", "name=report.docx, rid=D1, is_folder=False, modified=1714550000.5, size=2048"))
+        log += line("10:00:01", change("done", "UPLOAD", "DELETE", "name=report.docx, rid=D2, is_folder=False"))
+        (upload, deleted), _account, _inventory = collect({"sync_log.log": log})
+        self.assertEqual((upload["size"], deleted["operation"], deleted["item_id"]), (2048, "delete", "D2"))
+        self.assertFalse({"size", "file_modified_at", "event_note"} & set(deleted))
+
     def test_a_change_of_permissions_without_its_result_is_neither_shared_nor_unshared(self) -> None:
         log = line("10:00:00", change("done", "DOWNLOAD", "CHANGE_ACL", "ino=1, name=b.txt, rid=D9, is_folder=False"))
         [event], _account, _inventory = collect({"sync_log.log": log})
