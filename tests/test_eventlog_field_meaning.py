@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import eventlog
-
 from tests.test_parser_quality_eventlog import (
     BASE_TIME,
     SECURITY,
