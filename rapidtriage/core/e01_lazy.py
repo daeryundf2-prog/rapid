@@ -419,11 +419,21 @@ def ensure_lazy_tree(extract_dir: Path) -> bool:
     return True
 
 
+def _same_folder_text(left: Path, right: Path) -> bool:
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(os.path.abspath(right)))
+
+
 def ensure_lazy_trees_below(output_dir: Path) -> int:
     started = 0
     for plan in (*output_dir.glob(PLAN_FILE_NAME), *output_dir.glob(f"*/{PLAN_FILE_NAME}")):
         try:
-            started += ensure_lazy_tree(Path(str(read_plan_meta(plan)["extract_dir"])))
+            extract_dir = Path(str(read_plan_meta(plan)["extract_dir"]))
+            # WHY: the plan file names the folder it serves; opening a path from an imported run first could connect
+            # to a network share (UNC), so the evidence folder is compared as text and must be the plan's own.
+            if not _same_folder_text(extract_dir.parent, plan.parent):
+                _LOG.warning("on-demand tree plan %s names a folder outside its own run and is not served", plan)
+                continue
+            started += ensure_lazy_tree(extract_dir)
         except Exception as exc:
             _LOG.warning("on-demand tree for %s is not served: %s", plan.parent, exc)
     return started

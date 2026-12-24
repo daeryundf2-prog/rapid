@@ -170,6 +170,30 @@ class ImportedRunServingTests(unittest.TestCase):
             serve.assert_called_once_with(output)
 
 
+class PlanOwnerTests(unittest.TestCase):
+    def test_a_plan_that_names_another_folder_is_never_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp).resolve()
+            plan = output / "_e01" / e01_lazy.PLAN_FILE_NAME
+            plan.parent.mkdir()
+            plan.write_bytes(b"")
+            own = output / "_e01" / "fs"
+            for named, served in (
+                (own, True),
+                (output / "_e01" / "x" / ".." / "fs", True),
+                (Path("//attacker/share/fs"), False),
+                (output / "other" / "fs", False),
+                (output / "_e01" / ".." / "fs", False),
+            ):
+                with (
+                    self.subTest(named=str(named)),
+                    mock.patch.object(e01_lazy, "read_plan_meta", return_value={"extract_dir": str(named)}),
+                    mock.patch.object(e01_lazy, "ensure_lazy_tree", return_value=True) as serve,
+                ):
+                    self.assertEqual(e01_lazy.ensure_lazy_trees_below(output), int(served))
+                    self.assertEqual(serve.called, served)
+
+
 class AuditInventoryTests(unittest.TestCase):
     def test_an_on_demand_tree_is_left_out_of_the_output_inventory_but_its_catalog_stays(self) -> None:
         from rapidtriage.core import run
