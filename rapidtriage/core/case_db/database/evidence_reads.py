@@ -6,15 +6,23 @@ transaction it would keep every review mark waiting; the transaction itself only
 
 from __future__ import annotations
 
+import logging
+import os
+import re
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
+from ...audit import try_lock_file
 from ...docs.archive_members import split_member_path
+from ...private_files import OWNER_ONLY
 from ..helpers import hash_existing_file, safe_extract_text
 from .run_rows import iter_output_member
 
 NOT_ALLOWED = "document outside the run's allowed roots was not read"
+
+LOGGER = logging.getLogger(__name__)
+_TEXTS_SUFFIX = ".texts.tmp"
 
 _Stamp = tuple[int, int] | None
 """Size and modification time; ``None`` for a file that cannot be read."""
@@ -29,6 +37,7 @@ class EvidenceReader:
         self._hashes: dict[str, tuple[_Stamp, dict[str, str]]] = {}
         self._documents: dict[str, _Stamp] = {}
         self._texts: Path | None = None
+        self._held: int | None = None
 
     def allowed(self, path: str) -> bool:
         return self._allowed is None or self._allowed(path)
@@ -51,7 +60,9 @@ class EvidenceReader:
                     stamp = self._stamp(path)
                     self._hashes[path] = (stamp, hash_existing_file(self._locate(path)))
         if texts:
-            self._texts = database.with_name(f".{database.name}.{uuid.uuid4().hex}.texts.tmp")
+            _remove_left_texts(database)
+            self._texts = database.with_name(f".{database.name}.{uuid.uuid4().hex}{_TEXTS_SUFFIX}")
+            self._held = _create_held(self._texts)
             with DocumentTextSpool(self._texts) as spool:
                 for row in _rows(outputs, "docs"):
                     path = str(row.get("path") or "")
@@ -59,6 +70,9 @@ class EvidenceReader:
                     spool.write(path, *self.extract(path, str(row.get("kind") or "")))
 
     def close(self) -> None:
+        if self._held is not None:
+            os.close(self._held)
+            self._held = None
         if self._texts is not None:
             self._texts.unlink(missing_ok=True)
 
@@ -81,6 +95,33 @@ class EvidenceReader:
 
     def extract(self, path: str, kind: str) -> tuple[str, str]:
         return safe_extract_text(Path(self._locate(path)), kind) if self.allowed(path) else ("", NOT_ALLOWED)
+
+
+def _create_held(path: Path) -> int:
+    """Create ``path`` for this account only. While the descriptor is open, no other import takes the file for a left one:
+    Windows refuses to delete an open file, elsewhere the lock says so."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, OWNER_ONLY)
+    if os.name != "nt":
+        import fcntl
+
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return descriptor
+
+
+def _remove_left_texts(database: Path) -> None:
+    """Delete the evidence texts a killed import of ``database`` left; those of a running one stay."""
+    name = re.compile(re.escape(f".{database.name}.") + "[0-9a-f]{32}" + re.escape(_TEXTS_SUFFIX))
+    for path in database.parent.iterdir():
+        if name.fullmatch(path.name) is None or path.is_symlink():
+            continue
+        try:
+            descriptor = try_lock_file(path) if os.name != "nt" else None
+            if os.name == "nt" or descriptor is not None:
+                path.unlink(missing_ok=True)
+            if descriptor is not None:
+                os.close(descriptor)
+        except OSError as exc:
+            LOGGER.warning("texts of an unfinished import stay in %s: %s", path, exc)
 
 
 def _rows(outputs: Mapping[str, object], name: str) -> Iterator[Mapping[str, object]]:

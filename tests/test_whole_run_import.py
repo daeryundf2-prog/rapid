@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -16,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
 from rapidtriage.core.case_db import CaseDatabase, helpers, open_case_database
+from rapidtriage.core.case_db.database import evidence_reads
 from rapidtriage.core.case_db.database.run_import import RunImports
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search import load_run_summary
@@ -111,6 +114,26 @@ class WholeRunImportTests(unittest.TestCase):
         self.assertEqual(len(marked), 6)
         self.assertEqual(self.counts(), (2, 6, 3))
         self.assertEqual(list(self.database.parent.glob("*.texts.tmp")), [])
+
+    def test_texts_a_killed_import_left_are_removed_by_the_next(self) -> None:
+        folder = self.database.parent
+        left, foreign = folder / f".{self.database.name}.{'a' * 32}.texts.tmp", folder / f".other.db.{'a' * 32}.texts.tmp"
+        # WHY: a killed process leaves its evidence texts behind without closing anything.
+        script = (
+            "import os, sys; from pathlib import Path; from rapidtriage.core.case_db.database import evidence_reads as reads\n"
+            "reads._create_held(Path(sys.argv[1])); print('ready', flush=True); sys.stdin.readline(); os._exit(1)"
+        )
+        foreign.write_text("other", encoding="utf-8")
+        with subprocess.Popen([sys.executable, "-c", script, str(left)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+            self.assertEqual(other.stdout.readline().strip(), "ready")
+            if os.name != "nt":
+                self.assertEqual(left.stat().st_mode & 0o777, 0o600)
+            evidence_reads._remove_left_texts(self.database)
+            self.assertTrue(left.exists())
+            other.communicate("\n")
+        self.assertTrue(left.exists())
+        self.assertTrue(self.ensure().json()["imported"])
+        self.assertEqual([path.name for path in folder.glob(".*.texts.tmp")], [foreign.name])
 
     def test_a_file_that_changes_before_its_rows_are_written_is_read_again(self) -> None:
         begin = CaseDatabase.atomic_run_import
