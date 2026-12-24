@@ -1,5 +1,6 @@
 """Ordinary synthetic requests conform to a server-administered permissions matrix."""
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -182,6 +183,8 @@ def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
     foreign = str(raw[OTHER].parent)
     reader = client_for(app, "reader")
     own, other = ({"path": str(raw[case])} for case in (OWN, OTHER))
+    # WHY: a Windows drive path is looked up below the run's own evidence folder too, and that folder does not hold it.
+    refused = 404 if os.name == "nt" else 403
     for name, change in {
         "scan scope": {"scan_scope_root": foreign},
         "root": {"root": foreign},
@@ -190,9 +193,10 @@ def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
         summary = job.summary
         job.summary = {**summary, **change}
         try:
-            assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 403, name
             exporter = client_for(app, "exporter")
-            assert exporter.get(f"/api/runs/{runs[OWN]}/source-file", params=other).status_code == 403, name
+            for client, route in ((reader, "source-text"), (exporter, "source-file")):
+                answer = client.get(f"/api/runs/{runs[OWN]}/{route}", params=other)
+                assert answer.status_code == refused and "synthetic contents" not in answer.text, (name, route)
             assert exporter.post(f"/api/runs/{runs[OWN]}/extract", json={"rows": [other]}).status_code == 403, name
             assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200, name
             # WHY: without case grants the server keeps reading the evidence folders the run recorded.

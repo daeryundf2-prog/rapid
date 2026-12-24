@@ -321,6 +321,10 @@ def build_artifact_export_workbook(
                 # WHY: defensive only — the source's artifact row stream ran dry before its declared row_count.
                 break
             part += 1
+        # WHY: a source left before its end keeps its evidence rows' file open while the workbook is saved.
+        close = getattr(row_iter, "close", None)
+        if close is not None:
+            close()
 
     # WHY: the count is known only after every evidence row streamed; write-only mode still accepts a late row on the earlier cover sheet.
     cover_sheet.append(
