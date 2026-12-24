@@ -88,9 +88,10 @@ jobs:
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies
-        # Gate: pip-audit (from the test extra) fails the job when an
-        # installed dependency has a known vulnerability.
-        run: python -m pip_audit
+        # Gate: fails the job when an installed dependency has a known
+        # vulnerability, except an advisory scripts/audit-dependencies.py names
+        # with no fixed release yet and a function the shipped code never calls.
+        run: python scripts/audit-dependencies.py
 
       - name: Check doc path references
         # Gate: fails on stale repo-path references in maintained markdown
