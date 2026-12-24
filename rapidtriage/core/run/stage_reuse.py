@@ -21,6 +21,7 @@ from ..docs import OFFICE_SEARCH_TEXT_VERSION
 from ..mediascan_engine import build_ref
 from ..rules import RuleSet
 from .incremental_indexing import build_stage_reuse_binding, load_reusable_json
+from .parser_versions import parser_versions
 from .plan import MEMORY_RESIDUE_TASK
 
 NON_REUSABLE_COLLECTION_STATUSES = frozenset(
@@ -48,25 +49,6 @@ def known_good_feed_sha256(path: Path) -> str | None:
     except OSError:
         return None
     return digest.hexdigest()
-
-
-def _parser_versions() -> dict[str, str]:
-    """Kinds whose corrected row values make the output of an older parser version not reusable."""
-    from ...artifacts.cloud.constants import PARSER_VERSION as cloud
-    from ...artifacts.email.constants import PARSER_VERSION as email
-    from ...artifacts.email_clients.constants import PARSER_VERSION as email_clients
-    from ...artifacts.email_pst.constants import ICS_PARSER_VERSION as calendar
-    from ...artifacts.email_pst.constants import PARSER_VERSION as outlook
-    from ...artifacts.mobile.constants import PARSER_VERSION as mobile
-    from ...artifacts.windows.messenger.app_run import PARSER_VERSION as messenger
-
-    return {
-        "cloud-export": cloud,
-        "email": f"{email} {outlook} {calendar}",
-        "email-clients": email_clients,
-        "mobile-export": mobile,
-        "windows-messenger": messenger,
-    }
 
 
 def run_stage_reuse_bindings(
@@ -128,12 +110,12 @@ def run_stage_reuse_bindings(
         for kind in artifact_kinds
     }
     # WHY: a resumed run must not keep the evidence rows of a parser whose values have since been corrected.
-    parser_versions = {kind: version for kind, version in _parser_versions().items() if kind in artifact_kinds}
-    for kind, version in parser_versions.items():
-        stage_options[f"artifacts-{kind}"] = {**stage_options[f"artifacts-{kind}"], "parser_version": version}
+    versions = parser_versions(artifact_kinds)
+    for kind, declared in versions.items():
+        stage_options[f"artifacts-{kind}"] = {**stage_options[f"artifacts-{kind}"], "parser_versions": declared}
     manifest = {
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
-        **({"parser_versions": parser_versions} if parser_versions else {}),
+        **({"parser_versions": versions} if versions else {}),
     }
     downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(

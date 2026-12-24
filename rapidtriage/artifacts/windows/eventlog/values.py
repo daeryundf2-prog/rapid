@@ -246,9 +246,14 @@ def first_value(row: Mapping[str, object], *keys: str) -> object:
     return ""
 
 
+def _data_text(value: object) -> str:
+    """Text of an event field: a number 0 is a value, while JSON ``false`` and an empty list or object hold none."""
+    return "" if value is False or value in ([], {}) else str(value)
+
+
 def first_data_text(row: Mapping[str, object], *keys: str) -> str:
     lowered = {normalize_key(key): value for key, value in row.items()}
-    return str(first_value(lowered, *keys))
+    return _data_text(first_value(lowered, *keys))
 
 
 def data_text_picker(row: Mapping[str, object]):
@@ -256,7 +261,7 @@ def data_text_picker(row: Mapping[str, object]):
     lowered = {normalize_key(key): value for key, value in row.items()}
 
     def pick(*keys: str) -> str:
-        return str(first_value(lowered, *keys))
+        return _data_text(first_value(lowered, *keys))
 
     return pick
 
