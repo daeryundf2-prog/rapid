@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -12,6 +11,7 @@ from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import (
     filetime_to_iso,
+    hashed_source_or_refusal,
     normalize_key,
     read_prefix,
     sha256_text,
@@ -23,6 +23,7 @@ from .constants import (
     EMAIL_RE,
     PARSER_VERSION,
     PROVIDER_NAME,
+    STICKY_NOTE_COMPOUND_MAX_BYTES,
     STICKY_NOTE_RECOVERY_LIMIT,
     STICKY_NOTE_RECOVERY_SCAN_BYTES,
     STICKY_NOTE_ROW_LIMIT,
@@ -51,22 +52,30 @@ def collect_sticky_notes(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
-    """Notes of ``StickyNotes.snt``, the store Windows 7 to 10 1511 used: one storage per note, its text in stream ``3``."""
+    """Notes of ``StickyNotes.snt``, the store Windows 7 to 10 1511 used: one storage per note, its text in stream ``3``.
+
+    Of a file over the limit only the first bytes are read; every row then says so.
+    """
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",), retain=STICKY_NOTE_COMPOUND_MAX_BYTES)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    with source:
+        data, hashes, size = source.read(), source.hashes, source.size
     base: dict[str, object] = {
         "parser": "sticky-notes-snt",
         "parser_version": PARSER_VERSION,
         "source_path": str(path.resolve()),
         "source_format": "compound-file",
-        "source_hashes": {},
+        "source_hashes": hashes,
+        **({"source_size": size, "source_bytes_read": len(data)} if len(data) < size else {}),
         "validation_required": True,
         "commercial_grade_ready": False,
         "commercial_grade_blockers": sticky_notes_blockers(),
     }
     try:
-        data = path.read_bytes()
-        base["source_hashes"] = {"sha256": hashlib.sha256(data).hexdigest()}
         compound = CompoundFile(data)
-    except (OSError, CompoundFileError) as exc:
+    except CompoundFileError as exc:
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="sticky-note-db-unreadable",
@@ -78,6 +87,8 @@ def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
     storages = [(name, compound.entries[index]) for name, index in compound.paths.items() if compound.entries[index]["type"] == 1]
     for index, (name, storage) in enumerate(storages):
         raw = compound.read_stream(f"{name}/3")
+        stated = compound.stream_size(f"{name}/3")
+        cut = raw is not None and len(raw) < stated
         text = (raw or b"").decode("utf-16le", errors="replace").rstrip("\x00").strip()
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -94,7 +105,8 @@ def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
                 "text_preview": redact_note_preview(text),
                 "text_sha256": sha256_text(text),
                 "text_length": len(text),
-                "coverage_status": "snt-note-text-missing" if raw is None else "snt-note-storage-decoded",
+                "coverage_status": "snt-note-text-missing" if raw is None else "snt-note-text-cut" if cut else "snt-note-storage-decoded",
+                **({"text_stream_bytes": stated, "text_stream_bytes_read": len(raw or b"")} if cut else {}),
                 "risk_flags": sticky_note_risk_flags(text, False, account_hint=""),
             },
         )

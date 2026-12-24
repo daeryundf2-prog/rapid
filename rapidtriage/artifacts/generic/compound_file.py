@@ -131,6 +131,10 @@ class CompoundFile:
         index = self.paths.get(name)
         return index is not None and self.entries[index]["type"] == 2
 
+    def stream_size(self, name: str) -> int:
+        """Bytes the directory states for a stream; ``read_stream`` gives fewer when its sector chain ends early."""
+        return int(self.entries[self.paths[name]]["size"]) if self.has_stream(name) else 0
+
     def read_stream(self, name: str) -> bytes | None:
         index = self.paths.get(name)
         if index is None:
