@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import os
 import struct
-from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +49,7 @@ def _stream_label(attribute: Any) -> str:
     return f"{label}:{name}" if name else label
 
 
-def _used_clusters(bitmap: bytes, lcn: int, length: int, later: Sequence[tuple[int, int]] = ()) -> int:
+def _used_clusters(bitmap: bytes, lcn: int, length: int, later: Iterable[tuple[int, int]] = ()) -> int:
     """One bit for each cluster of the run that the volume uses or that lies in one of the ``later`` runs."""
     length = min(length, len(bitmap) * 8 - lcn)  # WHY: a damaged run can state more clusters than the volume has.
     if lcn < 0 or length <= 0:
@@ -72,7 +70,8 @@ class _DeletedCopy:
     segment: int
     runs: list[tuple[int, int]]
     last_alive: int
-    later: list[tuple[int, int]] = field(default_factory=list)
+    later: dict[int, set[tuple[int, int]]] = field(default_factory=dict)
+    """Runs of later files, by the first cluster of the run of this file they reach into."""
     later_segments: set[int] = field(default_factory=set)
 
 
@@ -91,52 +90,69 @@ def _record_moments(record: bytes) -> tuple[int, int]:
     return created, latest
 
 
-def _mark_later_deleted(volume: NtfsMetadataStreams, copies: Sequence[_DeletedCopy]) -> None:
+_SPAN_BLOCK = 4096
+
+
+def _creation_time(volume: NtfsMetadataStreams, record: bytes) -> int:
+    """When the file that the deleted ``record`` belongs to was made; 0 when that is not known."""
+    base = int.from_bytes(record[0x20:0x26], "little")
+    if not base:
+        return _record_moments(record)[0]
+    owner = apply_fixups(volume.read_mft(base * volume.record_size, volume.record_size))
+    if owner is None or owner[0x16] & 1:
+        return 0
+    # WHY: deleting a file raises the sequence number of its base record by one; any other number is another file.
+    raised = int.from_bytes(owner[0x10:0x12], "little") - int.from_bytes(record[0x26:0x28], "little")
+    return _record_moments(owner)[0] if raised in (0, 1) else 0
+
+
+def _written_runs(volume: NtfsMetadataStreams, record: bytes) -> Iterator[tuple[int, int]]:
+    """``(first cluster, count)`` of what the streams of ``record`` had written.
+
+    WHY: clusters behind the valid data length were given to the file but still hold what was there before."""
+    for attribute in record_attributes(record):
+        if attribute.resident:
+            continue
+        try:
+            runs = attribute.runs()
+        except NtfsUnallocError:
+            continue
+        position = attribute.first_cluster()
+        written = -(-attribute.valid_data_length() // volume.cluster_size) if position == 0 else None
+        for lcn, count in runs:
+            used = count if written is None else min(count, written - position)
+            position += count
+            if lcn is not None and used > 0:
+                yield lcn, used
+
+
+def _mark_later_deleted(volume: NtfsMetadataStreams, copies: Sequence[_DeletedCopy], clusters: int) -> None:
     """Note on each copy the clusters that a file made after it, and deleted since, had written.
 
     WHY: ``$Bitmap`` shows those clusters free again, yet they hold the bytes of the later file."""
-    spans = sorted((lcn, lcn + count, index) for index, copy in enumerate(copies) for lcn, count in copy.runs)
-    starts = [start for start, _end, _index in spans]
-    furthest = list(accumulate((end for _start, end, _index in spans), max))
-    size = volume.record_size
+
+    def blocks(lcn: int, count: int) -> range:
+        # WHY: a damaged run can lie outside the volume or state more clusters than it has.
+        return range(max(lcn, 0) // _SPAN_BLOCK, -(-min(lcn + count, clusters) // _SPAN_BLOCK))
+
+    spans: dict[int, list[tuple[int, int, _DeletedCopy]]] = {}
+    for copy in copies:
+        for lcn, count in copy.runs:
+            for block in blocks(lcn, count):
+                spans.setdefault(block, []).append((lcn, lcn + count, copy))
     for number, record in volume.iter_records(deleted=True):
+        segment = int.from_bytes(record[0x20:0x26], "little") or number
         created: int | None = None
-        base = int.from_bytes(record[0x20:0x26], "little")
-        for attribute in record_attributes(record):
-            if attribute.resident:
-                continue
-            try:
-                runs = attribute.runs()
-            except NtfsUnallocError:
-                continue
-            position = attribute.first_cluster()
-            # WHY: clusters behind the valid data length were given to the file but still hold what was there before.
-            written = -(-attribute.valid_data_length() // volume.cluster_size) if position == 0 else None
-            for lcn, count in runs:
-                used = count if written is None else min(count, max(written - position, 0))
-                position += count
-                if lcn is None or used <= 0:
-                    continue
-                at = bisect_left(starts, lcn + used) - 1
-                while at >= 0 and furthest[at] > lcn:
-                    _start, end, index = spans[at]
-                    at -= 1
-                    copy = copies[index]
-                    if end <= lcn or copy.segment == (base or number):
+        for lcn, count in _written_runs(volume, record):
+            for block in blocks(lcn, count):
+                for start, end, copy in spans.get(block, ()):
+                    if start >= lcn + count or end <= lcn or copy.segment == segment:
                         continue
                     if created is None:
-                        owner = record
-                        if base:
-                            owner = apply_fixups(volume.read_mft(base * size, size)) or b""
-                            # WHY: deleting a file raises the sequence number of its base record by one.
-                            if len(owner) < 0x18 or owner[0x16] & 1 or (
-                                int.from_bytes(owner[0x10:0x12], "little") - int.from_bytes(record[0x26:0x28], "little") not in (0, 1)
-                            ):
-                                owner = b""
-                        created = _record_moments(owner)[0] if owner else 0
+                        created = _creation_time(volume, record)
                     if created > copy.last_alive:
-                        copy.later.append((lcn, used))
-                        copy.later_segments.add(base or number)
+                        copy.later.setdefault(start, set()).add((lcn, count))
+                        copy.later_segments.add(segment)
 
 
 def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, stage: Path, *, limit: int = 1000) -> dict[str, object]:
@@ -162,19 +178,19 @@ def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, stage: 
         if runs and record is not None:
             copies.append(_DeletedCopy(name, number, runs, _record_moments(record)[1]))
     if copies:
-        _mark_later_deleted(volume, copies)
+        _mark_later_deleted(volume, copies, len(bitmap) * 8)
     files: list[dict[str, object]] = []
     whole = 0
     for copy in copies:
         clusters = sum(length for _lcn, length in copy.runs)
-        reused = sum(_used_clusters(bitmap, lcn, length, copy.later).bit_count() for lcn, length in copy.runs)
+        reused = sum(_used_clusters(bitmap, lcn, length, copy.later.get(lcn, ())).bit_count() for lcn, length in copy.runs)
         if not reused:
             continue
         whole += reused == clusters
         files.append(
             {
                 "name": copy.name, "mft_segment": copy.segment, "clusters": clusters, "reused_clusters": reused,
-                "start_reused": _used_clusters(bitmap, copy.runs[0][0], 1, copy.later) == 1,
+                "start_reused": _used_clusters(bitmap, copy.runs[0][0], 1, copy.later.get(copy.runs[0][0], ())) == 1,
                 **({"later_deleted_segments": sorted(copy.later_segments)[:10]} if copy.later_segments else {}),
             }
         )

@@ -368,6 +368,18 @@ class MediaImageRecordTests(unittest.TestCase):
                 if item_list:
                     self.assertEqual(structure["exif"]["fields"]["datetime_original"], "2024:08:21 22:55:34")
 
+    def test_gps_fields_a_camera_left_at_zero_are_no_place(self) -> None:
+        zero = [(0, 1), (0, 1), (0, 1)]
+        for longitude, status in ((zero, "gps-coordinates-zero-no-fix"), ([(6, 1), (0, 1), (0, 1)], "parsed")):
+            tiff = build_tiff("<", [(0x010F, 2, "Cam")], gps=[(1, 2, "N"), (2, 5, zero), (3, 2, "E"), (4, 5, longitude)])
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                path = Path(tmp_dir) / "photo.jpg"
+                path.write_bytes(jpeg_with_exif(tiff))
+                details = build_image_record(path).details
+                self.assertEqual(details["exif_gps_profile"]["status"], status)
+                self.assertEqual("gps_latitude" in details, status == "parsed")
+                self.assertEqual("exif-gps-location-candidate" in details["risk_flags"], status == "parsed")
+
     def test_exif_and_gps_directories_behind_ifd_type_pointers_are_read(self) -> None:
         """libtiff writes these pointers as type 13 (IFD), not as LONG."""
         tiff = camera_tiff("<")
