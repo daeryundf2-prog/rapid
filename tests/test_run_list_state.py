@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -93,6 +94,40 @@ class FailedWriteTests(RunListTests):
         self.assertEqual(job.status, "failed")
         self.assertEqual(job.failure["code"], "disk_full")
         self.assertIn("job-state-save-failed", [entry["event_type"] for entry in job.transition_log])
+
+    def test_a_step_that_cannot_be_saved_does_not_stop_a_working_run(self) -> None:
+        store = self.store()
+        real, calls = store_module.write_text_atomic, []
+
+        def fail_once_while_the_run_works(path: Path, text: str, **options: object) -> None:
+            calls.append(path)
+            disk_full() if len(calls) == 3 else real(path, text, **options)
+
+        with mock.patch(WRITE, fail_once_while_the_run_works), mock.patch(RUN, return_value={}):
+            job = store.submit(self.request())
+            self.assertIsNone(self.finish(store, job.run_id))
+        self.assertEqual(job.status, "completed")
+        self.assertIn("job-state-save-failed", [entry["event_type"] for entry in job.transition_log])
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["runs"][0]["status"], "completed")
+
+    def test_a_running_run_is_cancelled_when_the_list_cannot_be_saved(self) -> None:
+        store = self.store()
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def work(*_args: object, **_kwargs: object) -> dict[str, object]:
+            started.set()
+            release.wait(30)
+            return {}
+
+        with mock.patch(RUN, work):
+            job = store.submit(self.request())
+            self.assertTrue(started.wait(30))
+            with mock.patch(WRITE, disk_full):
+                store.cancel(job.run_id)
+            release.set()
+            self.finish(store, job.run_id)
+        self.assertIn("cancel_all", "".join(path.read_text(encoding="utf-8") for path in (self.base / "out").iterdir()))
 
     def test_a_finished_run_stays_finished_when_only_the_list_cannot_be_saved(self) -> None:
         store = self.store()

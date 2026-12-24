@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import datetime as dt
 import hashlib
 import sqlite3
 from collections.abc import Mapping, Sequence
-from itertools import islice
+from itertools import islice, takewhile
 from pathlib import Path
+from typing import BinaryIO
 
+from ..doc_text import detect_and_decode_text
 from ..sqlite_snapshot import open_sqlite_snapshot
 from ..textnorm import FoldedText, normalize_nfc, normalize_search_term
 from ..zip_members import SourceReadError
@@ -25,7 +28,7 @@ from .sqlite_tables import (
     is_sqlite_text_type,
     quote_sqlite_identifier,
     sqlite_holds_text,
-    sqlite_table_has_rowid,
+    sqlite_table_rowid_name,
     sqlite_text_only_sql,
 )
 from .values import (
@@ -34,6 +37,9 @@ from .values import (
     is_probably_binary_bytes,
     normalize_limit,
 )
+
+_CHARACTER_LOOKBACK_BYTES = 4096
+_MAX_CHARACTER_BYTES = 12  # WHY: evidence from macOS holds a Hangul syllable as up to three characters of three bytes; UTF-32 needs 3 x 4.
 
 
 def run_source_search(
@@ -155,6 +161,54 @@ def can_stream_search_source(source_path: Path, preview: object) -> bool:
     return not is_probably_binary(source_path)
 
 
+def _read_text_window(handle: BinaryIO, head: bytes, offset: int, size: int, margin: int) -> tuple[int, bytes, bytes, str]:
+    """``(offset, window, up to margin following bytes, codec)`` of the text file that starts with ``head``.
+
+    The codec is the one the document reader chooses for ``head``. ``offset`` moves back to the start of the
+    character it falls into. CP949 names no character starts, so they are counted from the last byte before
+    ``offset`` that is never half of a character (below 0x41).
+    """
+    codec = detect_and_decode_text(head, final=False)[1]
+    if codec in {"utf-16", "utf-32"}:
+        codec += "-be" if head[:2] in {b"\xfe\xff", b"\x00\x00"} else "-le"
+    elif codec == "utf-8-sig":
+        codec = "utf-8"
+    size = max(4, size)
+    left = max(0, offset - _CHARACTER_LOOKBACK_BYTES)
+    handle.seek(left)
+    data = handle.read(offset - left + size + margin)
+    before, window = data[: offset - left], data[offset - left :]
+    if codec in {"utf-8", "cp949"}:
+        # WHY: logs mix encodings; evidence that starts as ASCII or UTF-8 can go on in CP949.
+        damage = _damage(before, window, codec)
+        other = "cp949" if codec == "utf-8" else "utf-8"
+        if damage and _damage(before, window, other) < damage:
+            codec = other
+        back = _cut_character_bytes(before, codec)
+    else:
+        back = offset % (4 if codec.startswith("utf-32") else 2)
+    window = before[len(before) - back :] + window
+    return offset - back, window[: back + size], window[back + size :], codec
+
+
+def _cut_character_bytes(before: bytes, codec: str) -> int:
+    """How many last bytes of ``before`` begin a character that goes on behind it."""
+    if codec == "cp949":
+        start = next((index + 1 for index in range(len(before) - 1, -1, -1) if before[index] < 0x41), 0)
+        before = before[start:]
+    else:
+        before = before[-3:]
+    decoder = codecs.getincrementaldecoder(codec)(errors="replace")
+    decoder.decode(before)
+    return len(decoder.getstate()[0])
+
+
+def _damage(before: bytes, window: bytes, codec: str) -> int:
+    back = _cut_character_bytes(before, codec)
+    data = before[len(before) - back :] + window
+    return codecs.getincrementaldecoder(codec)(errors="replace").decode(data).count("\ufffd")
+
+
 def search_plain_text_source_stream(
     source_path: Path,
     keywords: Sequence[str],
@@ -174,8 +228,10 @@ def search_plain_text_source_stream(
     try:
         total_size = source_path.stat().st_size
         with source_path.open("rb") as handle:
-            handle.seek(min(normalized_offset, total_size))
-            blob = handle.read(normalized_bytes)
+            head = handle.read(DEFAULT_SOURCE_SEARCH_BYTES)
+            normalized_offset, blob, following, codec = _read_text_window(
+                handle, head, min(normalized_offset, total_size), normalized_bytes, _MAX_CHARACTER_BYTES * max(map(len, keywords), default=0)
+            )
     except OSError as exc:
         return [], {
             "plain_text_stream_search": True,
@@ -187,7 +243,7 @@ def search_plain_text_source_stream(
             "stream_truncated": False,
         }
 
-    if is_probably_binary_bytes(blob):
+    if codec[:6] not in {"utf-16", "utf-32"} and is_probably_binary_bytes(blob):
         return [], {
             "plain_text_stream_search": True,
             "stream_status": "binary-window-skipped",
@@ -198,13 +254,18 @@ def search_plain_text_source_stream(
             "stream_truncated": normalized_offset + len(blob) < total_size,
         }
 
-    text = blob.decode("utf-8", errors="replace")
+    decoder = codecs.getincrementaldecoder(codec)(errors="replace")
+    inside = decoder.decode(blob, not following)
+    # WHY: a character or keyword of the evidence that the window's end cuts is read to its end; one that starts
+    # behind the end is found by the next window.
+    blob = blob[: len(blob) - len(decoder.getstate()[0])]
     matches = search_preview_text(
-        text,
+        inside + decoder.decode(following, final=True),
         keywords,
         relative_path=relative_path,
         limit=limit,
         context=context,
+        stop=len(inside),
     )
     for match in matches:
         local_offset = int_or_default(match.get("offset"), 0)
@@ -225,6 +286,7 @@ def search_plain_text_source_stream(
         "bytes_read": len(blob),
         "max_search_bytes": normalized_bytes,
         "next_byte_offset": next_offset,
+        "text_encoding": codec,
         "stream_truncated": next_offset < total_size,
         "offset_semantics": "decoded-character-offset-from-byte-window",
     }
@@ -237,13 +299,18 @@ def search_preview_text(
     relative_path: str,
     limit: int,
     context: int,
+    stop: int | None = None,
 ) -> list[dict[str, object]]:
+    """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere)."""
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     folded = FoldedText(text)
     matches: list[dict[str, object]] = []
     for keyword in keywords:
-        for offset, end in islice(folded.find(normalize_search_term(keyword)), normalized_limit - len(matches)):
+        found = folded.find(normalize_search_term(keyword))
+        if stop is not None:
+            found = takewhile(lambda span: span[0] < stop, found)
+        for offset, end in islice(found, normalized_limit - len(matches)):
             line = text.count("\n", 0, offset) + 1
             line_start = text.rfind("\n", 0, offset) + 1
             snippet_start = max(0, offset - normalized_context)
@@ -323,8 +390,8 @@ def search_sqlite_source(
             select_columns = ", ".join(
                 quote_sqlite_identifier(column) if is_text else sqlite_text_only_sql(column) for column, is_text in columns.items()
             )
-            has_rowid = sqlite_table_has_rowid(connection, table)
-            rowid_select = "rowid AS __rapid_rowid, " if has_rowid else ""
+            rowid_name = sqlite_table_rowid_name(connection, table)
+            rowid_select = f"{rowid_name} AS __rapid_rowid, " if rowid_name else ""
             try:
                 rows = connection.execute(
                     f"SELECT {rowid_select}{select_columns} "
@@ -339,7 +406,7 @@ def search_sqlite_source(
                         scan_truncated = True
                         break
                     scanned_rows += 1
-                    rowid = row["__rapid_rowid"] if has_rowid and "__rapid_rowid" in row.keys() else ""
+                    rowid = row["__rapid_rowid"] if rowid_name else ""
                     for column in columns:
                         value = row[column]
                         if value is None:

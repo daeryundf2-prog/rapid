@@ -313,13 +313,15 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
 
 def _write_submission_manifest(
     store: RunJobStore, run_id: str, *, include_all: bool, max_items: int
-) -> tuple[Path, dict[str, object]]:
-    """Build the submission manifest and write it with its audit record."""
+) -> tuple[Path, dict[str, object], bytes]:
+    """Build the submission manifest and write it with its audit record: its path, content and file bytes."""
     manifest_path = default_submission_manifest_path(store, run_id)
-    manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-    write_json_file(manifest_path, manifest)
-    write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
-    return manifest_path, manifest
+    # WHY: a report being generated is moved and rewritten under this lock; the manifest must not describe half of that evidence.
+    with run_deliverable_lock(run_id):
+        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        write_json_file(manifest_path, manifest)
+        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+        return manifest_path, manifest, manifest_path.read_bytes()
 
 
 def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
@@ -350,9 +352,13 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
         run_id: str,
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
-    ) -> FileResponse:
-        manifest_path, _ = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-        return FileResponse(manifest_path, filename=manifest_path.name)
+    ) -> Response:
+        manifest_path, _, content = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{manifest_path.name}"'},
+        )
 
 
     @router.get("/api/runs/{run_id}/validation-package")
@@ -476,6 +482,10 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         output_path = default_artifact_export_path(store, run_id)
         manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
         if not manifest_path.is_file():
+            raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
+        # WHY: the running export job writes this evidence hash list row by row.
+        latest = ANALYSIS_RUNNER.latest(run_scope(store, run_id, require_ready=False).output_dir, [ARTIFACT_EXPORT_KIND])
+        if latest is not None and latest.get("status") in ACTIVE_STATUSES:
             raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
         return FileResponse(manifest_path, filename=manifest_path.name, media_type="text/csv")
 

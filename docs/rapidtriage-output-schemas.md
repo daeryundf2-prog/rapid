@@ -830,7 +830,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 
 - Run summary `tool_version`: version of the program that made the run.
 - `disclosures.reused_from_other_builds`: outputs a `--resume` kept from another build (collected provider rows, extracted copies, carved entries). `stage_reuse` binds the build (`package_source_sha256`, `python_version`); manifest, docs, files, timeline and indicators of another build are built again.
-- Run audit: `inventory_truncated`, `inventory_unreadable_count` (folders and files the input inventory could not read).
+- Run audit: `inventory_truncated`, `inventory_unreadable_count` (folders and files the input inventory could not read),
+  `inventory_inside_link_count` (links to other places of the input: not followed, and left out of `file_count` and `total_size`).
 - Case import: `unread_outputs[]`; the audit result of `run.imported` is then `partial`.
 - Case DB table `evidence_row_link`: after a resume that imported new rows, the new row that is the same evidence as the row a decision was made on. Decisions whose row is gone or ambiguous stay where they are and are listed in the run summary (`case_db.review_marks.not_linked[]`, `case_db.bookmarks.not_moved`), a step warning and the audit events `review.rows-linked` / `review.bookmarks-linked`.
 - Case DB artifact rows: `shared_details` holds the values all rows of a type share, so that a search finds them.
