@@ -122,6 +122,11 @@ def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]
         yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
 
 
+def is_ansi_export(lines: Sequence[str]) -> bool:
+    """A ``REGEDIT4`` file, whose string octets are in the ANSI code page."""
+    return next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+
+
 def iter_export_keys(
     lines: Sequence[str], stats: DepthStats | None = None
 ) -> Iterable[tuple[str, dict[str, object], int]]:
@@ -132,7 +137,7 @@ def iter_export_keys(
     current = ""
     current_line = 0
     values: dict[str, object] = {}
-    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+    ansi = is_ansi_export(lines)
     for number, stripped in iter_logical_lines(lines):
         if stripped is None:
             if stats is not None:

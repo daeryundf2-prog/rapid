@@ -134,6 +134,33 @@ class UsbJoinTests(unittest.TestCase):
         self.assertEqual(usb["ZZ99&0"]["usb_join_method"], "container-id")
 
 
+class UaspDiskTests(unittest.TestCase):
+    def test_usb_attached_scsi_disk_is_a_usb_device_and_an_internal_disk_is_not(self) -> None:
+        """An external SSD on the UASPStor driver has keys below Enum\\USB and Enum\\SCSI, tied by ContainerID, but no USBSTOR key."""
+        container = "{5e2f1c1a-1111-5222-8333-944455556666}"
+        root = Key("ROOT")
+        root.path("Select").value("Current", 4, (1).to_bytes(4, "little"))
+        enum = "ControlSet001\\Enum"
+        root.path(f"{enum}\\USB\\VID_04E8&PID_4001\\S5T7NS0R123456").value("Service", REG_SZ, sz("UASPStor")).value("ContainerID", REG_SZ, sz(container))
+        root.path(f"{enum}\\SCSI\\Disk&Ven_Samsung&Prod_Portable_SSD_T7\\5&2f6dcb51&0&000000").value("ContainerID", REG_SZ, sz(container)).value(
+            "FriendlyName", REG_SZ, sz("Samsung Portable SSD T7")
+        )
+        root.path(f"{enum}\\SCSI\\Disk&Ven_NVMe&Prod_Internal\\5&1&0&000000").value("ContainerID", REG_SZ, sz("{00000000-0000-0000-ffff-ffffffffffff}"))
+        device = "\\??\\SCSI#Disk&Ven_Samsung&Prod_Portable_SSD_T7#5&2f6dcb51&0&000000#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+        root.path("MountedDevices").value("\\DosDevices\\F:", REG_BINARY, device.encode("utf-16-le"))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SYSTEM", HiveWriter().build(root))
+            records = list(WindowsRegistryProvider().collect(Path(tmp)))
+        [usb] = [record.details for record in records if record.artifact_type == "windows-usb-device"]
+        self.assertEqual(
+            [usb[key] for key in ("serial_number", "vid", "pid", "vendor", "product", "usb_join_method", "drive_letters")],
+            ["S5T7NS0R123456", "04E8", "4001", "Samsung", "Portable SSD T7", "container-id", ["F:"]],
+        )
+        self.assertIn("\\Enum\\SCSI\\", usb["key_path"])
+        [mount] = [record.details for record in records if record.artifact_type == "windows-mounted-device"]
+        self.assertEqual((mount["removable_usb"], mount["usb_serial_number"]), (True, "S5T7NS0R123456"))
+
+
 def amcache_hive() -> bytes:
     root = Key("{11517B7C-E79D-4e20-961B-75A811715ADD}")
     inventory = root.path("Root")

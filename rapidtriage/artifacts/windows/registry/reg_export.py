@@ -10,6 +10,7 @@ from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..registry_depth import (
     SECRET_PLACEHOLDER,
+    is_ansi_export,
     is_secret_value,
     iter_logical_lines,
     read_export_snapshot,
@@ -29,6 +30,7 @@ from .user_activity import (
 from .values import clean_reg_value
 
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
+RUN_KEY_PATTERN = re.compile(r"\\run(?:once(?:ex)?|services(?:once)?)?(?:\\|$)", re.IGNORECASE)
 REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"(?:[^"\\]|\\.)+")=(?P<value>.*)$')
 
 
@@ -46,6 +48,7 @@ def collect_reg_export(
     if not lines:
         return
 
+    ansi = is_ansi_export(lines)
     current_key = ""
     values: dict[str, str] = {}
     oversized = 0
@@ -56,7 +59,7 @@ def collect_reg_export(
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+                yield from _export_key_records(path, current_key, values, source_hashes, oversized, ansi=ansi)
             current_key = key_match.group("key")
             values, oversized = {}, 0
             continue
@@ -66,16 +69,16 @@ def collect_reg_export(
             name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
             values[name] = value_match.group("value")
     if current_key:
-        yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+        yield from _export_key_records(path, current_key, values, source_hashes, oversized, ansi=ansi)
 
 
 def _export_key_records(
-    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, *, ansi: bool
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
     records = [
-        build_registry_record(path, key, values, source_hashes),
-        build_registry_user_activity_from_reg(path, key, values, source_hashes),
+        build_registry_record(path, key, values, source_hashes, ansi=ansi),
+        build_registry_user_activity_from_reg(path, key, values, source_hashes, ansi=ansi),
     ]
     for record in records:
         if record is not None:
@@ -89,6 +92,8 @@ def build_registry_record(
     key: str,
     values: dict[str, str],
     source_hashes: Mapping[str, str] | None = None,
+    *,
+    ansi: bool = False,
 ) -> ArtifactRecord:
     resolved_hashes = dict(source_hashes or file_hashes(path))
     # R5 L2: PuTTY/WinSCP password values of a .reg export are never copied.
@@ -97,11 +102,12 @@ def build_registry_record(
     artifact_type = "registry-key"
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
-    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+    if RUN_KEY_PATTERN.search(lowered_key):
         artifact_type = "registry-run-key"
-    persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
-    usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
-    risk_flags = registry_risk_flags(key, values)
+    texts = {name: clean_reg_value(value, ansi=ansi) for name, value in values.items()}
+    persistence_values = registry_persistence_values(texts) if artifact_type == "registry-run-key" else []
+    usb_device = registry_usb_device(key, texts) if artifact_type == "registry-usb" else {}
+    risk_flags = registry_risk_flags(key, texts)
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -144,11 +150,13 @@ def build_registry_user_activity_from_reg(
     key: str,
     values: Mapping[str, str],
     source_hashes: Mapping[str, str],
+    *,
+    ansi: bool = False,
 ) -> ArtifactRecord | None:
     classification = classify_user_activity_key(key)
     if classification is None:
         return None
-    decoded_values = decode_user_activity_values(key, values)
+    decoded_values = decode_user_activity_values(key, values, ansi=ansi)
     normalized_rows = build_normalized_user_activity_rows(
         key=key,
         classification=classification,
@@ -209,10 +217,9 @@ def build_registry_user_activity_from_reg(
     )
 
 
-def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, object]]:
+def registry_persistence_values(texts: Mapping[str, str]) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
-    for name, raw_value in sorted(values.items()):
-        command = clean_reg_value(raw_value)
+    for name, command in sorted(texts.items()):
         entries.append(
             {
                 "value_name": name,
@@ -224,7 +231,7 @@ def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, obj
     return entries
 
 
-def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object]:
+def registry_usb_device(key: str, texts: Mapping[str, str]) -> dict[str, object]:
     parts = [part for part in key.split("\\") if part]
     try:
         usbstor_index = next(index for index, part in enumerate(parts) if part.upper() == "USBSTOR")
@@ -235,6 +242,6 @@ def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object
     return {
         "device_class": device_class,
         "serial_hint": serial,
-        "friendly_name": clean_reg_value(values.get("FriendlyName", "")),
-        "parent_id_prefix": clean_reg_value(values.get("ParentIdPrefix", "")),
+        "friendly_name": texts.get("FriendlyName", ""),
+        "parent_id_prefix": texts.get("ParentIdPrefix", ""),
     }
