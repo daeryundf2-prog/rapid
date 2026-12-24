@@ -853,8 +853,8 @@
   file as `destination-exists` and drops the earlier digests; the earlier copies move to `<folder>-previous-<n>` with
   their manifest rewritten to the moved paths (`moved_from`, `moved_to`), and fresh copies are hashed; a run without
   extraction leaves such a folder in place, with a warning, when it cannot be moved. Skipping only one
-  of the two extract tasks no longer copies both. `--resume --carve` after the evidence changed carves again instead of
-  failing the run. A failed run renames the earlier run's summary, report and audit to `…-previous-<n>`, so the folder
+  of the two extract tasks no longer copies both. A failed run renames the earlier run's summary, report and audit to
+  `…-previous-<n>`, so the folder
   is not taken for that run's finished result. Before Sleuth Kit extracts an E01 or raw image into a folder the
   built-in readers wrote (a failed or blocked attempt that wrote files, an earlier run, or a move that stopped part way;
   found by its files as well as by the stage record), their files, `_system` entry log, stream copies and map, catalog,

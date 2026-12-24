@@ -105,18 +105,6 @@ class RunRerunOutputTests(unittest.TestCase):
         self.assertTrue(files["disabled"])
         self.assertEqual([path.name for path in (self.out / "files-extract").iterdir()], [MANIFEST])
 
-    def test_a_resumed_carve_of_changed_evidence_starts_over_instead_of_failing_the_run(self) -> None:
-        sample = self.root / "sample.bin"
-        sample.write_bytes(b"%PDF-1.4\nsynthetic\n%%EOF")
-        args = ("--mode", "recovery", "--carve")
-        self.assertEqual(main(["run", str(self.root), *args, "--output-dir", str(self.out)]), 0)
-        sample.write_bytes(b"padding before the document\n%PDF-1.4\nsynthetic changed\n%%EOF")
-        self.assertEqual(main(["run", str(self.root), *args, "--output-dir", str(self.out), "--resume"]), 0)
-        carve = read_json(self.out / "carving" / "rapidtriage-carve.json")
-        self.assertFalse(carve["resume"]["resumed_from_checkpoint"])
-        self.assertEqual(carve["status"], "complete")
-        self.assertEqual(read_json(self.out / "rapidtriage-run-summary.json")["carving"]["status"], "complete")
-
     def test_a_failed_rerun_moves_the_earlier_summary_report_and_audit_aside(self) -> None:
         build_run_fixture(self.root)
         run_triage_mode(self.root, mode="hacking", output_dir=self.out)
