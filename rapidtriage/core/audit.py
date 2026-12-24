@@ -18,7 +18,7 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
-from .link_safe_walk import RootLinkGuard
+from .link_safe_walk import RootLinkGuard, info_is_link, lstat_is_link
 from .private_files import OWNER_ONLY
 
 LOGGER = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def build_input_root_record(
     digest = hashlib.sha256()
     file_count = 0
     total_size = 0
+    inside_links = 0
     truncated = False
     gaps: Counter[str] = Counter()
 
@@ -63,13 +64,18 @@ def build_input_root_record(
             truncated = True
             break
         try:
-            stat_result = path.stat()
+            stat_result = path.lstat()
+            link_target = os.readlink(path) if info_is_link(stat_result) else None
         except OSError:
             gaps["unreadable"] += 1
             continue
         relative = path.relative_to(input_root.root_path).as_posix()
         digest.update(relative.encode("utf-8", errors="surrogatepass"))
         digest.update(b"\0")
+        if link_target is not None:
+            digest.update(b"link\0" + os.fsencode(link_target) + b"\n")
+            inside_links += 1
+            continue
         digest.update(str(stat_result.st_size).encode("ascii"))
         digest.update(b"\0")
         digest.update(str(stat_result.st_mtime_ns).encode("ascii"))
@@ -90,6 +96,8 @@ def build_input_root_record(
         # WHY: folders and files the walk could not list or stat are missing from this evidence inventory and its digest.
         "inventory_unreadable_count": gaps["unreadable"],
         **({"inventory_outside_link_count": gaps["outside_link"]} if gaps["outside_link"] else {}),
+        # WHY: a link and the evidence file it leads to are one file; the digest names the link, the counts leave it out.
+        **({"inventory_inside_link_count": inside_links} if inside_links else {}),
         "inventory_limits": {
             "max_files": max_files,
             "max_dirs": max_dirs,
@@ -98,9 +106,10 @@ def build_input_root_record(
 
 
 def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter[str]) -> Iterable[Path]:
-    """Files under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``, ``outside_link``).
+    """Files and links under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``, ``outside_link``).
 
     A link whose target lies outside ``root`` is not evidence and is not followed, as in every other evidence walk.
+    A link inside ``root`` is yielded itself, also when it leads to a folder: its files are listed where they are.
     """
     guard = RootLinkGuard(root)
     pending = [root]
@@ -124,7 +133,10 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter
                 continue
             try:
                 if entry.is_dir():
-                    pending.append(entry)
+                    if lstat_is_link(entry):
+                        yield entry
+                    else:
+                        pending.append(entry)
                     continue
                 if entry.is_file():
                     yield entry

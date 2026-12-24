@@ -1023,6 +1023,8 @@
   (`text_encoding`). Korean words in CP949 files were not found. A word that the end of a byte window cuts is found too.
 - The SQLite viewer, its search and `source-read` show SQLite's own row number when a table has a column named `rowid`,
   and stored infinities as `Infinity` and `-Infinity`; they were shown as empty.
+- The input inventory of the run audit counts a file once when links inside the evidence lead to it again. A link to a
+  parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
   running runs as interrupted, and the two servers overwrote each other's list.
 - The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not

@@ -88,6 +88,27 @@ def test_inventory_leaves_out_files_a_link_reaches_outside_the_evidence(tmp_path
     linked = audit.build_input_root_record(root)
 
     assert "inventory_outside_link_count" not in plain
-    assert (plain["file_count"], linked["file_count"], linked["inventory_outside_link_count"]) == (3, 4, 1)
+    # WHY: the evidence file below "in" is the one below "a"; this expected 4 when it was counted twice.
+    assert (plain["file_count"], linked["file_count"], linked["inventory_outside_link_count"]) == (3, 3, 1)
+    assert linked["inventory_inside_link_count"] == 1
     (outside / "other.txt").write_text("changed later", encoding="utf-8")
     assert audit.build_input_root_record(root)["inventory_sha256"] == linked["inventory_sha256"]
+
+
+def test_linked_folders_and_files_are_counted_once(tmp_path: Path) -> None:
+    root = _tree(tmp_path / "evidence")
+    plain = audit.build_input_root_record(root)
+    try:
+        for folder in ("a", "b"):
+            for number in range(3):
+                (root / folder / f"up{number}").symlink_to(root, target_is_directory=True)
+        file = next(path for path in root.rglob("*") if path.is_file() and not path.is_symlink())
+        (root / "same.txt").symlink_to(file)
+    except OSError:
+        pytest.skip("links cannot be created here")
+
+    linked = audit.build_input_root_record(root)
+
+    assert [linked[key] for key in ("file_count", "total_size", "inventory_truncated")] == [plain["file_count"], plain["total_size"], False]
+    assert linked["inventory_inside_link_count"] == 7
+    assert linked["inventory_sha256"] != plain["inventory_sha256"]
