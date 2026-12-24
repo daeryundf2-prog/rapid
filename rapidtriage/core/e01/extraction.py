@@ -42,6 +42,7 @@ from .external_extraction import (
     probe_direct_ewf,
     run_e01_extraction_gap_stage,
 )
+from .fat_times import complete_fat_times
 from .native_extraction import _extract_e01_native_fallback
 from .result import E01ExtractionResult
 from .segments import (
@@ -218,6 +219,8 @@ def _resume_completed_extraction(
                 command_history=command_history,
             )
         )
+    else:
+        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
     return E01ExtractionResult(
         source_path=context.source_path,
         stage_dir=context.stage,

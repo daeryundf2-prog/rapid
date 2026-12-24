@@ -1018,6 +1018,13 @@
 
 ### Fixed
 
+- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
+  nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
+  the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
+  virtual disks on a computer with Sleuth Kit, and E01 images with `RAPIDTRIAGE_E01_ENGINE=external` or where the
+  built-in reader could not be used; `--resume` corrects earlier results.
+- A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
+  as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - After a verdict key the cursor stays on the judged row. It moved to the next row, so `R` followed by `Shift+R` put the

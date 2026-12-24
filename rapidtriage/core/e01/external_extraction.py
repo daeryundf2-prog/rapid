@@ -34,6 +34,7 @@ from .contract import (
     ToolResolver,
 )
 from .damage_warnings import UNCHECKED_CHUNKS_WARNING, acquisition_error_warnings
+from .fat_times import record_fat_times
 from .partitions import (
     build_partition_selection_metadata,
     fsstat_filesystem_description,
@@ -144,6 +145,8 @@ def run_e01_extraction_gap_stage(
                     command_history.append({"stage": "extraction-gap-recovery", **dict(row)})
             gap_row = {key: value for key, value in summary.items() if key != "commands"}
             warnings.extend(str(item) for item in summary.get("warnings") or ())
+            first_part = raw_image if isinstance(raw_image, Path) else raw_image[0]
+            warnings.extend(record_fat_times(stage, first_part, start_sector * sector_size))
             long_path = summary.get("long_path") if isinstance(summary.get("long_path"), Mapping) else {}
             if long_path and int(long_path.get("recovered_count") or 0):
                 warnings.append(
