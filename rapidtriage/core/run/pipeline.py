@@ -44,7 +44,13 @@ from .plan import (
     iter_tasks,
     utc_now,
 )
-from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
+from .profiles import (
+    RUN_PROFILES,
+    OutputFolderRefused,
+    RunModeError,
+    RunProfile,
+    resolve_scan_root,
+)
 from .progress import RunProgress, read_run_progress
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
@@ -174,7 +180,7 @@ def run_triage_mode(
         source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
     )
     if output_check.level == BLOCK:
-        raise RunModeError(output_check.message)
+        raise OutputFolderRefused(output_check.message)
     output_dir.mkdir(parents=True, exist_ok=True)
     with _claimed_output_dir(output_dir):
         # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
@@ -320,7 +326,7 @@ def _claimed_output_dir(output_dir: Path) -> Iterator[None]:
         with claimed_output_dir(output_dir):
             yield
     except OutputFolderBusy as exc:
-        raise RunModeError(str(exc)) from exc
+        raise OutputFolderRefused(str(exc)) from exc
 
 
 def _with_verified_message_catalog(

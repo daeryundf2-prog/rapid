@@ -16,6 +16,8 @@ interface CrossKindBlock {
   next_after?: unknown;
   scanned?: unknown;
   truncated?: unknown;
+  /** WHY: recorded evidence rows the result files no longer give, counted from the first page on. */
+  unreadable_rows?: unknown;
 }
 
 async function crossKindRequest(
@@ -89,6 +91,7 @@ export async function fetchCrossKindPage(
       signal,
     );
     const page = window[kind] ?? {};
+    const unreadable = asNumber((page.pagination as CrossKindBlock | undefined)?.unreadable_rows) ?? 0;
     return {
       rows: asRows(page.artifacts).map((row, i) => withLocator(row, kind, offset + i)),
       total: kindTotal(page),
@@ -96,6 +99,7 @@ export async function fetchCrossKindPage(
       backend: "file",
       ...pageFlags([page]),
       elapsedMs: Math.round(now() - started),
+      ...(unreadable ? { meta: { unreadableRows: unreadable } } : {}),
       kinds,
     };
   }
@@ -111,6 +115,7 @@ export async function fetchCrossKindPage(
   const rows: RawRow[] = [];
   let scanned = 0;
   let truncated = false;
+  let unreadable = 0;
   let exhausted = false;
   let matched: number | null = null;
   for (let request = 0; request < CROSS_KIND_MAX_REQUESTS; request += 1) {
@@ -133,6 +138,7 @@ export async function fetchCrossKindPage(
     });
     scanned += asNumber(cross.scanned) ?? 0;
     truncated = cross.truncated === true;
+    unreadable = asNumber(cross.unreadable_rows) ?? 0;
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
     if (nextAfter) rememberCursor(cursors, nextPos, nextAfter);
@@ -140,7 +146,8 @@ export async function fetchCrossKindPage(
     after = nextAfter ?? undefined;
     if (!nextAfter) {
       exhausted = true;
-      matched = asNumber(cross.matched) ?? pos;
+      // WHY: what unreadable evidence rows held is unknown, so the rows found are no exact count.
+      matched = unreadable ? null : (asNumber(cross.matched) ?? pos);
       break;
     }
     if (rows.length >= limit) break;
@@ -152,13 +159,14 @@ export async function fetchCrossKindPage(
     offset,
     backend: "file",
     hasMore: !exhausted,
-    truncated: !exhausted && rows.length < limit,
+    truncated: unreadable > 0 || (!exhausted && rows.length < limit),
     scanned: scanned || undefined,
     elapsedMs: Math.round(now() - started),
     meta: {
       matched: exhausted ? matched : null,
       crossKind: true,
       ...(truncated ? { lastWindowTruncated: true } : {}),
+      ...(unreadable ? { unreadableRows: unreadable } : {}),
     },
     ...(kinds ? { kinds } : {}),
   };

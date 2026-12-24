@@ -9,7 +9,7 @@ import type { RawPage, RawRow } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
-import { searchPlan } from "./queryModel";
+import { scanLimitation, searchPlan } from "./queryModel";
 
 type SearchPageQuery = Pick<CollectionQuery, "search" | "extension" | "offset" | "limit">;
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
@@ -27,9 +27,14 @@ function isRecord(value: unknown): value is RawRow {
 /** Cursor that resumes an index search at a row offset, per run and query. */
 const cursors = new Map<string, Map<number, string>>();
 
+type Backend = "index" | "scan";
+const firstBackends = new Map<string, Promise<Backend | null>>();
+
 /** Forget every cursor: a rebuilt index does not accept the old ones. */
 export function resetSearchCursors(): void {
   cursors.clear();
+  firstBackends.clear();
+  lastScan = null;
 }
 
 /** One index page and the server's notes on the query. */
@@ -119,6 +124,13 @@ function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[])
   params.set("search_mode", spec.mode);
   for (const source of spec.sources ?? []) params.append("source", source);
   for (const extension of extensions) params.append("extension", extension);
+  if (spec.mode === "fuzzy" && spec.fuzzyDistance !== undefined) {
+    params.set("fuzzy_distance", String(spec.fuzzyDistance));
+  }
+  if (spec.pathContains) params.set("path_contains", spec.pathContains);
+  if (spec.proximityWindow) params.set("proximity_window", String(spec.proximityWindow));
+  if (spec.ocr === false) params.set("ocr", "false");
+  for (const pack of spec.keywordPacks ?? []) params.append("keyword_pack", pack);
   if (spec.hideKnownGood) params.set("hide_known_good", "true");
   return `/api/runs/${enc(runId)}/search?${params}`;
 }
@@ -148,7 +160,21 @@ async function scanPage(
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<ScanResult> {
-  const url = scanUrl(runId, spec, query.extension ?? []);
+  const limitation = scanLimitation(spec);
+  if (limitation) throw new Error(limitation);
+  const bare = (extension: string) => extension.trim().replace(/^\./, "").toLowerCase();
+  const option = spec.extensions ?? [];
+  const grid = query.extension ?? [];
+  const allowed = new Set(option.map(bare));
+  const extensions =
+    grid.length && option.length ? grid.filter((ext) => allowed.has(bare(ext))) : [...grid, ...option];
+  if (grid.length && option.length && extensions.length === 0) {
+    return {
+      page: { rows: [], total: 0, offset: query.offset, backend: "scan", truncated: false, elapsedMs: 0 },
+      warnings: [],
+    };
+  }
+  const url = scanUrl(runId, spec, extensions);
   // The first page asks the server; the later ones cut the same response.
   if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
   const { page, warnings } = await lastScan.response;
@@ -156,8 +182,53 @@ async function scanPage(
   return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
-function isMissingIndex(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 404 || error.status === 409);
+function isMissingIndex(error: unknown): error is ApiError {
+  // WHY: search/query also answers 404 / 409 for a missing hash set or an unfinished run; only NO_INDEX and CORRUPT_INDEX (rapidtriage/api/app/search_index_service.py) leave the artifacts to the scan.
+  return (
+    error instanceof ApiError &&
+    ((error.status === 404 && error.message.startsWith("검색 색인이 없습니다")) ||
+      (error.status === 409 && error.message.startsWith("검색 색인을 읽을 수 없습니다")))
+  );
+}
+
+async function searchPage(
+  runId: string,
+  spec: SearchSpec,
+  query: SearchPageQuery,
+  first: Backend | null,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly page: RawPage; readonly backend: Backend }> {
+  const plan = searchPlan(spec, query.extension);
+  const indexQuery = plan.kind === "index" && first !== "scan" ? plan.q : null;
+  const activity = query.offset === 0 ? useSearchActivity.getState() : null;
+  const search =
+    activity?.begin(
+      runId,
+      indexQuery === null ? "scan" : "index",
+      plan.kind === "scan" ? plan.reason : null,
+    ) ?? 0;
+  try {
+    if (indexQuery !== null) {
+      try {
+        const { page, warnings } = await indexPage(runId, indexQuery, query, signal);
+        activity?.arrive(search, "index", warnings);
+        return { page, backend: "index" };
+      } catch (error) {
+        // No usable index (none yet, or unreadable): the bounded scan still answers.
+        if (!isMissingIndex(error)) throw error;
+        if (first === "index") {
+          throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
+        }
+        activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
+      }
+    }
+    const { page, warnings } = await scanPage(runId, spec, query, signal);
+    activity?.arrive(search, "scan", warnings);
+    return { page, backend: "scan" };
+  } catch (error) {
+    activity?.settle(search);
+    throw error;
+  }
 }
 
 /** One grid page of the search collection. */
@@ -170,26 +241,19 @@ export async function fetchSearchPage(
   if (!spec || spec.keywords.length === 0) {
     return { rows: [], total: 0, offset: 0, backend: "none", truncated: false, elapsedMs: 0 };
   }
-  const plan = searchPlan(spec, query.extension);
-  const activity = query.offset === 0 ? useSearchActivity.getState() : null;
-  try {
-    if (plan.kind === "index") {
-      activity?.begin("index", null);
-      try {
-        const { page, warnings } = await indexPage(runId, plan.q, query, signal);
-        activity?.arrive("index", warnings);
-        return page;
-      } catch (error) {
-        // No usable index (none yet, or unreadable): the bounded scan still answers.
-        if (!isMissingIndex(error)) throw error;
-      }
-    }
-    activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
-    const { page, warnings } = await scanPage(runId, spec, query, signal);
-    activity?.arrive("scan", warnings);
-    return page;
-  } catch (error) {
-    activity?.settle();
-    throw error;
+  // WHY: the index and the scan order evidence rows differently, so an offset only continues the list of the backend that answered the first page.
+  const key = JSON.stringify([runId, spec, query.extension ?? []]);
+  if (query.offset > 0) {
+    const first = (await firstBackends.get(key)) ?? null;
+    return (await searchPage(runId, spec, query, first, signal)).page;
   }
+  const answer = searchPage(runId, spec, query, null, signal);
+  firstBackends.set(
+    key,
+    answer.then(
+      ({ backend }) => backend,
+      () => null,
+    ),
+  );
+  return (await answer).page;
 }

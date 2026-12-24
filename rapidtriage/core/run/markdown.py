@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Mapping
 
+from ..evidence_text import visible_direction
 from ..report_markdown import markdown_code, markdown_line, table_cell
 from ..report_text import (
     CATEGORY_LABELS,
@@ -125,6 +126,11 @@ def attachment_and_archive_lines(documents: Mapping[str, object]) -> str:
     return lines
 
 
+def _quoted_path(path: object) -> str:
+    """A path as one JSON string on its line; a direction control is shown, so it cannot reverse the numbers behind it."""
+    return visible_direction(json.dumps(path, ensure_ascii=False))
+
+
 def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object]) -> str:
     """Insert the processing-limit section and fold the keyword-hit line into the document counts.
 
@@ -152,19 +158,19 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
     section = build_disclosure_section(disclosures)
     for step in summary_payload.get("steps") or []:
         if isinstance(step, Mapping) and step.get("name") == "persist" and step.get("warning_messages"):
-            section = section.rstrip("\n") + "\n" + "\n".join(f"- 케이스 DB: {message}" for message in step["warning_messages"]) + "\n"
+            section = section.rstrip("\n") + "\n" + "\n".join(f"- 케이스 DB: {markdown_line(message)}" for message in step["warning_messages"]) + "\n"
     plan_section = build_plan_section(summary_payload.get("plan"))
     if plan_section:
         section = section.rstrip("\n") + "\n\n" + plan_section
     carving = summary_payload.get("carving")
     if isinstance(carving, Mapping) and carving.get("skipped"):
-        paths = [json.dumps(row["path"], ensure_ascii=False) for row in carving["skipped"]]
+        paths = [_quoted_path(row["path"]) for row in carving["skipped"]]
         section += "\n\n### 카빙에서 건너뛴 경로\n\n"
         section += "\n".join(f"    {path}" for path in paths) + "\n"
     if isinstance(carving, Mapping) and carving.get("partly_searched"):
         section += "\n\n### 카빙에서 일부만 본 파일\n\n"
         section += "\n".join(
-            f"    {json.dumps(row['path'], ensure_ascii=False)}: {row['size']:,}바이트 중 앞 {row['searched_bytes']:,}바이트"
+            f"    {_quoted_path(row['path'])}: {row['size']:,}바이트 중 앞 {row['searched_bytes']:,}바이트"
             for row in carving["partly_searched"]
         ) + "\n"
     anchor = "\n## 처리 설정"
@@ -230,12 +236,12 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
         )
     if isinstance(evidence_tz, Mapping) and evidence_tz:
         lines.append(
-            f"- 증거 시스템 시간대: `{evidence_tz.get('name') or evidence_tz.get('label')}`"
+            f"- 증거 시스템 시간대: {markdown_code(evidence_tz.get('name') or evidence_tz.get('label'))}"
             f" (UTC 오프셋 {evidence_tz.get('utc_offset') or evidence_tz.get('bias_minutes')}, 레지스트리 TimeZoneInformation)"
         )
     else:
         lines.append("- 증거 시스템 시간대: 레지스트리에서 확인되지 않음")
-    lines.extend(f"- 이미지 추출: {item}" for item in disclosures.get("image_extraction_notes") or ())
+    lines.extend(f"- 이미지 추출: {markdown_line(item)}" for item in disclosures.get("image_extraction_notes") or ())
     note = str(disclosures.get("acquisition_copy_note") or "")
     if note:
         lines.append(f"- 취득 사본 시각: {note}")
@@ -253,7 +259,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
     }
     for key, label in labels.items():
         if registry.get(key) not in (None, "", [], {}):
-            lines.append(f"- {label}: `{registry.get(key)}`")
+            lines.append(f"- {label}: {markdown_code(registry.get(key))}")
     tools = disclosures.get("missing_tools") if isinstance(disclosures.get("missing_tools"), Mapping) else {}
     missing = [f"{name} — {info.get('note')}" for name, info in tools.items() if isinstance(info, Mapping) and not info.get("available")]
     if tools:

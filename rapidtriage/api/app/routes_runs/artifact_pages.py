@@ -475,5 +475,9 @@ def _artifacts_across_kinds(
             fields=filters.fields,
             row_filter=filters.row_filter,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

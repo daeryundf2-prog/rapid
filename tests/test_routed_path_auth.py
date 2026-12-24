@@ -29,8 +29,8 @@ class RoutedPathTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        app = create_app(RunJobStore(), auth_token=TOKEN, cases_db_path=Path(temp.name) / "cases.db")
-        self.client = TestClient(app)
+        self.app = create_app(RunJobStore(), auth_token=TOKEN, cases_db_path=Path(temp.name) / "cases.db")
+        self.client = TestClient(self.app)
 
     def test_a_crafted_host_header_never_skips_the_token(self) -> None:
         with mock.patch.object(HTTPConnection, "url", property(url_from_host_header)):
@@ -46,12 +46,28 @@ class RoutedPathTests(unittest.TestCase):
                 self.assertEqual(self.client.get(path).status_code, 401)
 
     def test_an_install_cannot_keep_a_starlette_with_a_known_advisory(self) -> None:
-        (starlette,) = [item for item in project_requirements([]) if canonicalize_name(item.name) == "starlette"]
-        for version, allowed in (("1.0.0", False), ("1.11.1", False), ("1.11.2", True)):
-            self.assertEqual(starlette.specifier.contains(version), allowed, version)
+        def allowed(python: str, version: str) -> bool:
+            (starlette,) = [
+                item for item in project_requirements([])
+                if canonicalize_name(item.name) == "starlette"
+                and (item.marker is None or item.marker.evaluate({"python_version": python}))
+            ]
+            return starlette.specifier.contains(version)
+
+        for python in ("3.11", "3.12", "3.14"):
+            for version, expected in (("1.0.0", False), ("1.11.1", False), ("1.11.2", True)):
+                self.assertEqual(allowed(python, version), expected, (python, version))
+        # WHY: Starlette 1.8 and later need Python 3.11, so an artifact install on the promised 3.10 gets 1.7.0 at most.
+        for version, expected in (("1.0.0", False), ("1.6.0", False), ("1.7.0", True)):
+            self.assertEqual(allowed("3.10", version), expected, version)
         lock = (REPO_ROOT / "scripts/windows-bundle/requirements-cp312-win_amd64.txt").read_text(encoding="utf-8")
         pinned = next(line.split("==")[1].split()[0] for line in lock.splitlines() if line.startswith("starlette=="))
-        self.assertTrue(starlette.specifier.contains(pinned), pinned)
+        self.assertTrue(allowed("3.12", pinned), pinned)
+
+    def test_no_route_needs_what_the_python_310_starlette_leaves_open(self) -> None:
+        paths = list(self.app.openapi()["paths"])
+        self.assertIn("/api/runs/{run_id}/outputs/{output_name}/file", paths)
+        self.assertEqual([path for path in paths if any(part.count("{") > 1 for part in path.split("/"))], [])
 
 
 if __name__ == "__main__":

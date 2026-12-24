@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -23,6 +24,8 @@ from .jsonl_records import (
     payload_profiles,
 )
 from .text_filter import nfc_fold
+
+LOGGER = logging.getLogger(__name__)
 
 ARTIFACT_PATH_FILTER_SCAN_CAP = 2_000_000
 # Rows scanned per request by the all-kinds ``artifact_type=`` pager.
@@ -535,6 +538,14 @@ def _unread_before(token: str | None) -> int:
     return int(unread) if unread.isascii() and unread.isdigit() else 0
 
 
+def _rows_while_readable(kind: str, rows: Iterator[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
+    """``rows`` up to where their file cannot be read: the other kinds stay listed, and the page counts the missing rows."""
+    try:
+        yield from rows
+    except OSError as exc:
+        LOGGER.warning("rows of artifact kind %s could not be read: %s", kind, exc)
+
+
 def filter_across_kinds(
     sources: Sequence[tuple[str, dict[str, object], Path]],
     *,
@@ -593,7 +604,7 @@ def filter_across_kinds(
         kind_rows = (
             rows_for(kind, payload, payload_path, first)
             if rows_for is not None
-            else iter_artifact_records(payload, payload_path=payload_path, start=first)
+            else _rows_while_readable(kind, iter_artifact_records(payload, payload_path=payload_path, start=first))
         )
         scanned_before = scanned
         for record_index, row in kind_rows:

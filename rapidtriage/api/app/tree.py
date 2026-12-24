@@ -225,11 +225,11 @@ def kind_facets(store: RunJobStore, run_id: str, kind: str) -> dict[str, Any]:
     try:
         path = get_output_path(store, run_id, name)
         payload = store.read_output(run_id, name)
+        if not isinstance(payload, dict):
+            return {}
+        key = (kind, *_file_signature(path), *_file_signature(jsonl_records_path(payload, path)))
     except (HTTPException, RuntimeError, OSError, ValueError):
         return {}
-    if not isinstance(payload, dict):
-        return {}
-    key = (kind, *_file_signature(path), *_file_signature(jsonl_records_path(payload, path)))
     with _FACET_LOCK:
         cached = _FACET_CACHE.get(key)
         if cached is not None:

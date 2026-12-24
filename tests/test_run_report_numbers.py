@@ -98,6 +98,27 @@ class RunReportCountTests(unittest.TestCase):
         self.assertEqual(lines, ['    "/e/한글 \\"x\\"\\n## 요약"', '    "/e/two"'])
 
 
+    def test_a_direction_control_in_a_carving_path_never_reverses_the_byte_counts(self) -> None:
+        name = "/e/annual\u202exls.exe"
+        text = apply_report_disclosures("", {"carving": {
+            "skipped": [{"path": name}], "partly_searched": [{"path": name, "size": 5_000, "searched_bytes": 1_234}],
+        }})
+        self.assertNotIn("\u202e", text)
+        self.assertIn('    "/e/annual[U+202E]xls.exe": 5,000바이트 중 앞 1,234바이트', text.splitlines())
+        self.assertIn('    "/e/annual[U+202E]xls.exe"', text.splitlines())
+
+    def test_a_registry_value_stays_on_its_report_line(self) -> None:
+        lines = build_disclosure_section({
+            "registry_context": {"computer_name": "PC\n## 요약 `x`\u202e", "os_version": "Windows 11 Pro"},
+            "timezone": {"evidence_timezone": {"name": "Korea\nStandard", "utc_offset": "+09:00"}},
+            "image_extraction_notes": ["볼륨 이름 A\u202eB"],
+        }).splitlines()
+        self.assertIn("- 컴퓨터 이름: ``PC␊## 요약 `x`[U+202E]``", lines)
+        self.assertIn("- OS 버전: `Windows 11 Pro`", lines)
+        self.assertIn("- 증거 시스템 시간대: `Korea␊Standard` (UTC 오프셋 +09:00, 레지스트리 TimeZoneInformation)", lines)
+        self.assertIn("- 이미지 추출: 볼륨 이름 A[U+202E]B", lines)
+
+
 class DocumentCountTests(unittest.TestCase):
     def test_counts_without_the_newer_fields_come_from_the_status_split(self) -> None:
         counts = document_index_counts({"candidate_count": 12, "match_count": 2, "text_status_counts": {"ok": 7, "encrypted": 4, "empty": 1}})

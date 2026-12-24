@@ -5,6 +5,7 @@ import { resetAppStore, useAppStore } from "../../state/store";
 import { useSearchState } from "../case/searchState";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import { useSearchActivity } from "./activity";
+import { fetchSearchPage } from "./rows";
 import { SearchWorkspace } from "./SearchWorkspace";
 
 // Async waits must not depend on machine speed (CI under load).
@@ -173,10 +174,54 @@ describe("SearchWorkspace status", () => {
           signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     });
-    act(() => useSearchActivity.getState().begin("scan", null));
+    act(() => void useSearchActivity.getState().begin("r1", "scan", null));
     fireEvent.click(await screen.findByRole("button", { name: "검색 취소" }));
     await expect(page).rejects.toBeTruthy();
     expect(await screen.findByTestId("search-cancelled")).toBeTruthy();
     expect(screen.getByRole("button", { name: "다시 검색" })).toBeTruthy();
+  });
+
+  it("says the rows come from a scan when the index refuses a search its status calls ready", async () => {
+    mount("급여대장");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/search/query")
+          ? jsonResponse(
+              { detail: "검색 색인을 읽을 수 없습니다(손상). 처리 단계에서 색인을 다시 만드세요" },
+              409,
+            )
+          : jsonResponse({ matches: [], truncated: false }),
+      ),
+    );
+    await act(async () => {
+      await fetchSearchPage("r1", {
+        search: { keywords: ["급여대장"], mode: "exact" },
+        offset: 0,
+        limit: 250,
+      });
+    });
+    const notice = await screen.findByTestId("search-index-notice");
+    expect(notice.textContent).toContain("검색 색인을 읽을 수 없어 원본을 스캔합니다");
+    expect(screen.getByRole("button", { name: "색인 다시 만들기" })).toBeTruthy();
+  });
+
+  it("does not carry another run's scan reason or cancelled search over", async () => {
+    const { begin, cancel } = useSearchActivity.getState();
+    begin("r9", "scan", "다른 처리 작업의 이유");
+    cancel();
+    mount("급여대장");
+    expect(await chip("급여대장 283건", true)).toBeTruthy();
+    expect(screen.queryByText("다른 처리 작업의 이유")).toBeNull();
+    expect(screen.queryByTestId("search-cancelled")).toBeNull();
+  });
+
+  it("an aborted older search does not end the wait of the search that replaced it", () => {
+    const { begin, settle, arrive } = useSearchActivity.getState();
+    const older = begin("r1", "index", null);
+    begin("r1", "index", null);
+    settle(older);
+    arrive(older, "index", ["이전 검색의 알림"]);
+    expect(useSearchActivity.getState()).toMatchObject({ pending: "index", arrived: null });
   });
 });
