@@ -15,7 +15,7 @@ from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_recor
 from ..._coverage import isolated_files, unreadable_path_record
 from ..._walk import iter_evidence_paths
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .source_files import hashes_or_refusal, read_prefix
+from .source_files import hashes_or_refusal, read_hashed_prefix, read_prefix
 from .values import filetime_to_iso
 
 # WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
@@ -47,13 +47,13 @@ def _index_file_rows(
 ) -> Iterator[ArtifactRecord]:
     if not metadata_path.is_file():
         return
-    source_hashes, refusals = hashes_or_refusal(metadata_path)
     try:
-        parsed = parse_recycle_bin_i_file(metadata_path)
+        blob, source_hashes, refusals = read_hashed_prefix(metadata_path, RECYCLE_INDEX_MAX_BYTES)
     except OSError as exc:
         # WHY: the $R file of an index that cannot be opened is still evidence of a deletion.
-        parsed = parse_recycle_bin_i_data(b"")
+        blob, source_hashes = b"", {}
         refusals = [unreadable_path_record(PROVIDER_NAME, metadata_path, exc, subject_ko="휴지통 색인($I)을")]
+    parsed = parse_recycle_bin_i_data(blob)
     metadata_status = str(parsed["metadata_status"])
     metadata_complete = metadata_status == "parsed"
     suffix = index_name[2:]
@@ -249,6 +249,7 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, 
 
 RECYCLE_V1_PATH_BYTES = 520
 RECYCLE_V2_MAX_PATH_CHARS = 32767
+RECYCLE_INDEX_MAX_BYTES = 28 + RECYCLE_V2_MAX_PATH_CHARS * 2
 
 
 def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
@@ -258,7 +259,7 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
     is present; ``partial`` keeps the fixed header but withholds the path;
     ``unreadable`` keeps nothing.
     """
-    return parse_recycle_bin_i_data(read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2))
+    return parse_recycle_bin_i_data(read_prefix(path, RECYCLE_INDEX_MAX_BYTES))
 
 
 def parse_recycle_bin_i_data(blob: bytes) -> dict[str, object]:

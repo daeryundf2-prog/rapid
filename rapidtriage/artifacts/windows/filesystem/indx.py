@@ -21,7 +21,7 @@ from ..._shared import flag_names
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES, PARSER_VERSION, PROVIDER_NAME
-from .source_files import hashes_or_refusal, read_prefix
+from .source_files import read_hashed_prefix
 
 INDX_SCAN_LIMIT = 64 * 1024 * 1024
 INDX_ENTRY_LOCATOR_MIN_BYTES = 0x52  # entry header + $FILE_NAME header: enough to see the entry
@@ -63,8 +63,7 @@ def _indx_file_rows(path: Path) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
     source_size = path.stat().st_size
-    blob = read_prefix(path, INDX_SCAN_LIMIT)
-    source_hashes, refusals = hashes_or_refusal(path)
+    blob, source_hashes, refusals = read_hashed_prefix(path, INDX_SCAN_LIMIT)
     directory_name = indx_directory_name(path)
     if not has_indx_signature(blob):
         empty = IndxScan(source_size=source_size, scan_bytes=len(blob))

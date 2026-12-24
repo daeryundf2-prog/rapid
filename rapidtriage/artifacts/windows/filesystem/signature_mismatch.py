@@ -18,7 +18,7 @@ from ..._coverage import failed_source_record
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
-from .source_files import hashes_or_refusal, read_prefix
+from .source_files import read_hashed_prefix
 
 SHOWN_UNREADABLE = 5
 
@@ -72,8 +72,12 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         memory_file = path.name.lower() in WINDOWS_MEMORY_FILE_NAMES
         expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
+
+        def mismatched(blob: bytes, extension: str = actual_extension, kinds: frozenset[str] | None = expected_kinds) -> bool:
+            return bool(blob and _signature_mismatch_direction(extension, kinds, sniff_content_kind(blob)))
+
         try:
-            blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
+            blob, hashes, refused = read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
         except OSError:
             unreadable.append(path)
             continue
@@ -89,7 +93,6 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        hashes, refused = hashes_or_refusal(path)
         pending.append(_signature_mismatch_record(path, hashes, blob, content, expected_kinds, mismatch_direction))
         refusals += refused
     summary = {
