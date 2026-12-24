@@ -494,6 +494,18 @@ class VirtualDiskTests(ImageCase):
                 self.assertTrue(result.converted_raw_path.is_file())
                 self.assertEqual(len(disk_references(disk).inside), references)
 
+    def test_a_result_of_an_older_version_is_not_said_to_be_of_a_changed_disk(self) -> None:
+        disk = self.root / "vm.qcow2"
+        self.convert(disk.name, qcow2())
+        status = self.root / "vm" / "raw-extract" / "rapidtriage-raw-image-stage-status.json"
+        older = json.loads(status.read_text(encoding="utf-8"))
+        older["source_signature"]["parts"][0]["path"] = str(self.root / "vm" / "converted" / "vm.raw")
+        status.write_text(json.dumps(older), encoding="utf-8")
+        warning = extract_virtual_disk_to_directory(disk, self.root / "vm", runner=self.tool, tool_resolver=self.resolve).warnings[0]
+        self.assertIn("raw-extract-previous-1", warning)
+        self.assertIn("이전 버전의 기록으로는", warning)
+        self.assertNotIn("달라", warning)
+
     def test_another_disk_of_the_same_name_is_refused_before_conversion(self) -> None:
         self.convert("vm.qcow2", qcow2())
         other = self.root / "other" / "vm.qcow2"

@@ -61,8 +61,8 @@ def claim_extraction_folder(
 ) -> list[str]:
     """Refuse a folder that holds another image's files, before anything is written into it.
 
-    The same image goes on as before. When the image at the same path has changed, its earlier
-    result is moved aside whole; the returned warning names where to. ``former_path`` is what earlier
+    The same image goes on as before. When the files of the image differ from the record, or an older
+    record cannot tell, the earlier result is moved aside whole; the returned warning names where to. ``former_path`` is what earlier
     versions recorded as the path of this image.
     """
     if not holds_extracted_files(stage, extract_dir):
@@ -80,6 +80,11 @@ def claim_extraction_folder(
         raise E01ExtractionError(_refusal(found, extract_dir))
     if earlier == current:
         return []
+    reason = (
+        "이전 버전의 기록으로는 지난 추출 뒤에 이미지가 그대로인지 확인할 수 없어"
+        if earlier[0].get("path") != current[0].get("path")
+        else "이미지 파일의 구성, 크기나 수정 시각이 지난 추출 때와 달라"
+    )
     aside = next(
         path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-previous-{number}")).exists()
     )
@@ -87,6 +92,6 @@ def claim_extraction_folder(
         stage.rename(aside)
     except OSError as exc:
         raise E01ExtractionError(
-            f"이미지가 지난 추출 뒤에 바뀌었는데 이전 결과를 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
+            f"{reason} 이전 결과를 옮기려 했지만 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
-    return [f"이미지가 지난 추출 뒤에 바뀌어 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
+    return [f"{reason} 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
