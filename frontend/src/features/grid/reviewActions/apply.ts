@@ -3,7 +3,7 @@ import type { ReviewMarkBody } from "../../../api/collections";
 import { extractRows, type RunExtractBody } from "../../../api/extract";
 import type { GridRow } from "../../../contracts/collection";
 import { emit, type TagSurface, tagApplied } from "../../../telemetry/telemetry";
-import { recordMark } from "../../review/undoLog";
+import { type MarkPlace, recordMark } from "../../review/undoLog";
 import { str } from "../columns/common";
 import {
   type BatchAction,
@@ -67,7 +67,12 @@ export async function applyReviewAction(
   runId: string,
   rows: GridRow[],
   action: BatchAction,
-  options: ApplyOptions & { tag?: string; surface?: TagSurface; focusKey?: string | null } = {},
+  options: ApplyOptions & {
+    tag?: string;
+    surface?: TagSurface;
+    focusKey?: string | null;
+    place?: MarkPlace;
+  } = {},
 ): Promise<ApplyResult> {
   if (action === "extract") {
     const items = extractSources(rows);
@@ -84,6 +89,7 @@ export async function applyReviewAction(
       label: verdictLabel(action, options.tag),
       patch: optimisticPatch(action, options.tag),
       focusKey: options.focusKey,
+      place: options.place,
     },
     () =>
       applyBody(

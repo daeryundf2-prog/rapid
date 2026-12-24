@@ -859,7 +859,9 @@
 
 - Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
   viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
-  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash) is said instead. A verdict from the separate viewer window marks
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash, viewer window
+  closed before the answer) is said instead. The viewer window and the main window no longer take each
+  other's marks for another examiner's. A verdict from the separate viewer window marks
   only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
   rows after a filter or sort change. Marks from the viewer menu show in the list at once.
 - Console: messages that name only the other party (Android SMS) are one conversation per person and

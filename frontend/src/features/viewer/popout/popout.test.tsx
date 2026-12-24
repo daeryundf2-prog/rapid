@@ -7,7 +7,8 @@ import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { renderWithQuery } from "../../case/testUtils";
-import { undoReason, useVerdictUndo } from "../../review/undoLog";
+import { noteOwnWrite, resetMarkVersions, resolvePin } from "../../review/markVersions";
+import { ANSWER_LOST_UNDO_REASON, resetUndoLog, undoEntries, undoReason } from "../../review/undoLog";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
 import { applyMark } from "../citation";
 import { installFetch, preview } from "../testSupport";
@@ -223,7 +224,7 @@ describe("main window host (U-F2)", () => {
     setChannelFactory(bus.factory);
     vi.stubGlobal("BroadcastChannel", class {});
     vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
-    useVerdictUndo.getState().clear();
+    resetUndoLog();
     openViewerPopout();
     const other = bus.peer();
     const entry = {
@@ -231,17 +232,42 @@ describe("main window host (U-F2)", () => {
       action: "include-in-report",
       label: "보고서 포함",
       before: [row],
+      after: [row],
       focusKey: null,
     };
     other.postMessage({ type: "marking", seq: 1, runId: "r1" });
     expect(undoReason("r1")).toBeUndefined();
     other.postMessage({ type: "marked", seq: 1, entry });
-    await waitFor(() => expect(useVerdictUndo.getState().entries).toEqual([entry]));
-    // A window closed in the middle of a save does not hold this window's marks up.
+    await waitFor(() => expect(undoEntries()).toEqual([entry]));
+    // A window closed in the middle of a save: whether it was saved is not known, and Z says so.
     other.postMessage({ type: "marking", seq: 2, runId: "r1" });
     other.postMessage({ type: "return" });
-    await waitFor(() => expect(useVerdictUndo.getState().saving.r1).toBe(0));
-    useVerdictUndo.getState().clear();
+    expect(undoEntries()).toMatchObject([entry, { blocked: ANSWER_LOST_UNDO_REASON }]);
+    other.postMessage({ type: "marked", seq: 2, entry: null });
+    expect(undoEntries()).toHaveLength(2);
+    resetUndoLog();
+  });
+
+  it("the two windows are one console: neither takes the other's write for a conflict", () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    resetMarkVersions();
+    openViewerPopout();
+    const other = bus.peer();
+    const received: unknown[] = [];
+    other.onmessage = (event) => received.push(event.data);
+    const step = (from: number) => [
+      { target_type: "file", target_id: "1", previous_version: from, version: from + 1 },
+    ];
+    other.postMessage({ type: "written", runId: "r1", marks: step(0) });
+    expect(resolvePin("r1", { target: "file:1" }, 0)).toBe(1);
+    // Only its own writes go back.
+    expect(received).toEqual([]);
+    noteOwnWrite("r1", step(1));
+    expect(received).toMatchObject([{ type: "written", runId: "r1", marks: step(1) }]);
+    resetMarkVersions();
   });
 
   it("takes a new byte range on the same row from the window and keeps the row's fields", () => {
@@ -424,7 +450,11 @@ describe("viewer window (PopoutApp)", () => {
       "source-preview": () => preview({}),
       "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
       ensure: () => ({ database: "/d.db", case_id: "c" }),
-      "review-batch": () => ({ updated_count: 1, targets: [], marks: [] }),
+      "review-batch": () => ({
+        updated_count: 1,
+        targets: [],
+        marks: [{ target_type: "file", target_id: "1", version: 4, previous_version: 3 }],
+      }),
     });
     setAuthToken("t");
     const bus = makeBus();
@@ -439,9 +469,10 @@ describe("viewer window (PopoutApp)", () => {
     await act(async () => {
       await applyMark({ ...target, ref }, "include-in-report", { ...row, ref });
     });
-    const sent = fromPopout.filter((message) => String(message.type).startsWith("mark"));
+    const sent = fromPopout.filter((message) => /^(mark|written)/.test(String(message.type)));
     expect(sent).toMatchObject([
       { type: "marking", seq: 1, runId: "r1" },
+      { type: "written", runId: "r1", marks: [{ target_id: "1", previous_version: 3, version: 4 }] },
       { type: "marked", seq: 1, entry: { action: "include-in-report", before: [{ rowKey: row.rowKey }] } },
     ]);
     window.history.replaceState(null, "", "/");

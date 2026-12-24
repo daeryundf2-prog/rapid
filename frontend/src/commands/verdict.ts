@@ -273,6 +273,11 @@ async function refresh(queryClient: QueryClient | null, runId: string): Promise<
   await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
+/** The list on screen, while it shows `runId` (an answer can come after another case was opened). */
+function listOf(runId: string) {
+  return useAppStore.getState().route.runId === runId ? currentRowSource() : null;
+}
+
 function tell(text: string): void {
   announce(text);
   useAppStore.getState().showNotice(text);
@@ -339,8 +344,9 @@ export async function runVerdict(
     // The write failed: the selection and the cursor go back too, so the analyst retries the same
     // rows (review P3-3).
     if (moves && mode !== "stay") {
-      if (scope.kind === "selection") source?.setSelection?.(selectedKeys);
-      if (focusKey) source?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
+      const list = listOf(runId);
+      if (scope.kind === "selection") list?.setSelection?.(selectedKeys);
+      if (focusKey) list?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
     }
     throw error;
   }
@@ -360,18 +366,15 @@ export async function runVerdict(
  * Z: put the last mark back (status / report flag / tags as they were). Each row expects the
  * version the mark wrote; a row another examiner changed since opens the conflict prompt, and
  * "그대로 두기" leaves it (announced). The entry is used up either way: a second Z never retries
- * over a kept change (review P1-1).
+ * over a kept change (review P1-1). A Z that waited for a save can run after another case was
+ * opened: it still writes to its own case, and leaves the list on screen alone.
  */
-export function undoLastVerdict(queryClient: QueryClient | null, runId: string): Promise<string> {
-  return undoLastMark(runId, async (entry) => {
-    if (entry.blocked) {
-      tell(entry.blocked);
-      return entry.blocked;
-    }
-    const source = currentRowSource();
+export async function undoLastVerdict(queryClient: QueryClient | null, runId: string): Promise<string> {
+  const text = await undoLastMark(runId, async (entry) => {
+    if (entry.blocked) return { text: entry.blocked, kept: 0 };
     const byKey = new Map(entry.before.map((row) => [row.rowKey, row]));
     const rollback =
-      source?.patchRows?.([...byKey.keys()], (row) => {
+      listOf(runId)?.patchRows?.([...byKey.keys()], (row) => {
         const before = byKey.get(row.rowKey);
         return before ? restoredPatch(before, entry.action)(row) : row;
       }) ?? (() => {});
@@ -383,13 +386,12 @@ export function undoLastVerdict(queryClient: QueryClient | null, runId: string):
       throw error;
     }
     // Back to the row that was judged, so the right key can follow at once.
-    if (entry.focusKey) source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
+    if (entry.focusKey) listOf(runId)?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
     const undone = entry.before.length - kept.length;
-    const text = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)]
-      .filter(Boolean)
-      .join(" · ");
-    tell(text);
-    await refresh(queryClient, entry.runId);
-    return text;
+    const done = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)];
+    return { text: done.filter(Boolean).join(" · "), kept: kept.length };
   });
+  tell(text);
+  await refresh(queryClient, runId);
+  return text;
 }
