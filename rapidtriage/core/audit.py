@@ -11,8 +11,9 @@ import shutil
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from .approved_inputs import FileIdentity, input_record, open_approved
@@ -220,17 +221,25 @@ def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> Non
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        for attempt in range(REPLACE_ATTEMPTS):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                if attempt == REPLACE_ATTEMPTS - 1:
-                    raise
-                time.sleep(REPLACE_RETRY_SECONDS)
+        _replace_file(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    _flush_folder_entry(path)
+
+
+def _replace_file(temporary: Path, path: Path) -> None:
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS)
+
+
+def _flush_folder_entry(path: Path) -> None:
     # WHY: Windows cannot open a folder for fsync; on POSIX the rename of the evidence record is durable only after its folder entry is flushed.
     if os.name != "nt":
         try:
@@ -242,6 +251,28 @@ def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> Non
         except OSError as exc:
             # WHY: some mounts (FUSE, vboxsf, WSL) refuse a folder fsync with EINVAL after the evidence record was already replaced; the write itself succeeded.
             LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
+
+
+@contextmanager
+def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
+    """Paths to write the files of one deliverable to; they replace ``targets`` (all in one folder) when the block ends.
+
+    Nothing changes when the block raises: the previous files stay whole and belong together. ``targets`` are
+    replaced in their order, so the hash list of the others comes last.
+    """
+    folder = targets[0].parent / f".{uuid.uuid4().hex[:12]}.part"
+    folder.mkdir(parents=True)
+    try:
+        staged = [folder / target.name for target in targets]
+        yield staged
+        for path in staged:
+            with path.open("rb+") as handle:
+                os.fsync(handle.fileno())
+        for path, target in zip(staged, targets, strict=True):
+            _replace_file(path, target)
+        _flush_folder_entry(targets[0])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:

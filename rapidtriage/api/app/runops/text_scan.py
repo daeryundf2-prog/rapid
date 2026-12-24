@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import codecs
+import heapq
 import io
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from itertools import islice
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ....core.doc_text import decode_text_bytes, detect_and_decode_text
 from ....core.docs import redact_document_text
-from ....core.textnorm import FoldedText, normalize_search_term, normalize_search_text
+from ....core.textnorm import (
+    FoldedText,
+    first_hits,
+    normalize_search_term,
+    normalize_search_text,
+)
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
 from ..search import snippet_around
@@ -30,19 +36,15 @@ MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
     matches: list[dict[str, object]] = []
     folded = FoldedText(text)
-    for keyword in keywords:
-        for begin, end in islice(folded.find(normalize_search_term(keyword)), limit - len(matches)):
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": text.count("\n", 0, begin) + 1,
-                    "offset": begin,
-                    "snippet": snippet_around(text, begin, end - begin, context=context),
-                }
-            )
-        if len(matches) >= limit:
-            break
-    matches.sort(key=lambda item: int(item["offset"]))
+    for begin, end, keyword in islice(first_hits(folded, keywords), limit):
+        matches.append(
+            {
+                "keyword": keyword,
+                "line": text.count("\n", 0, begin) + 1,
+                "offset": begin,
+                "snippet": snippet_around(text, begin, end - begin, context=context),
+            }
+        )
     return matches
 
 
@@ -58,20 +60,18 @@ def search_plain_text_file(
     text = redact_document_text(source_path, decode_text_bytes(source_path.read_bytes()))
     with io.StringIO(text, newline=None) as handle:
         for line_number, line in enumerate(handle, start=1):
-            folded = FoldedText(line)
-            for keyword in keywords:
-                for begin, end in folded.find(normalize_search_term(keyword)):
-                    matches.append(
-                        {
-                            "keyword": keyword,
-                            "line": line_number,
-                            "offset": begin,
-                            "snippet": snippet_around(line.rstrip("\n"), begin, end - begin, context=context),
-                        }
-                    )
-                    if len(matches) >= limit:
-                        truncated = True
-                        return matches, truncated
+            for begin, end, keyword in first_hits(FoldedText(line), keywords):
+                matches.append(
+                    {
+                        "keyword": keyword,
+                        "line": line_number,
+                        "offset": begin,
+                        "snippet": snippet_around(line.rstrip("\n"), begin, end - begin, context=context),
+                    }
+                )
+                if len(matches) >= limit:
+                    truncated = True
+                    return matches, truncated
     return matches, truncated
 
 
@@ -98,25 +98,22 @@ def search_binary_file(
 ) -> tuple[list[dict[str, object]], bool]:
     data = source_path.read_bytes()
     lowered = data.lower()
-    matches: list[dict[str, object]] = []
     # WHY: evidence bytes hold a Korean name composed (Windows) or decomposed (macOS); both forms are the keyword.
     needles = dict.fromkeys(
         (keyword, unicodedata.normalize(form, keyword).encode("utf-8", errors="ignore").lower())
         for keyword in keywords
         for form in ("NFC", "NFD")
     )
-    for keyword, needle in needles:
-        if not needle:
-            continue
-        start = 0
-        while len(matches) < limit:
-            index = lowered.find(needle, start)
-            if index < 0:
-                break
-            matches.append(_byte_match(data, index, keyword, needle, context=context))
-            start = index + max(len(needle), 1)
-    matches.sort(key=lambda item: int(item["offset"]))
-    return matches[:limit], len(matches) >= limit
+
+    def hits(keyword: str, needle: bytes) -> Iterator[tuple[int, str, bytes]]:
+        index = lowered.find(needle) if needle else -1
+        while index >= 0:
+            yield index, keyword, needle
+            index = lowered.find(needle, index + len(needle))
+
+    found = heapq.merge(*(hits(keyword, needle) for keyword, needle in needles), key=lambda hit: hit[0])
+    matches = [_byte_match(data, index, keyword, needle, context=context) for index, keyword, needle in islice(found, limit)]
+    return matches, len(matches) >= limit
 
 
 class _Encoding(NamedTuple):

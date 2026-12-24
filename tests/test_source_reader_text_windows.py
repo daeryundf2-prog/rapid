@@ -64,6 +64,18 @@ class TextWindowTests(unittest.TestCase):
         self.assertEqual(self.search(200, 100_000)[1]["text_encoding"], "cp949")
         self.assertGreater(len(self.search(200, 100_000)[0]), 50)
 
+    def test_a_file_that_mixes_code_pages_is_read_line_by_line(self) -> None:
+        quoted = "He said \u201cHello\u201d to her\n".encode("cp1252")
+        self.path.write_bytes(quoted * 100 + "송금 확인\n".encode() * 3 + "비밀번호 b\n".encode("cp949") * 4)
+        for size in (50, 333, 1_000_000):
+            for keyword, count in (("송금", 3), ("비밀번호", 4), ("hello", 100), ("said", 100)):
+                with self.subTest(size=size, keyword=keyword):
+                    self.assertEqual(self.hits(size, keyword), count)
+        self.assertEqual(self.search(0, 1_000_000)[1]["text_encoding"], "cp949+utf-8")
+        found = self.search(0, 1_000_000, "송금")[0]
+        self.assertEqual([match["line"] for match in found], [101, 102, 103])
+        self.assertEqual(len({match["match_id"] for match in found}), 3)
+
     def test_utf8_with_a_damaged_byte_stays_utf8(self) -> None:
         self.path.write_bytes(TEXT.encode() + b"\xff\n" + TEXT.encode())
         matches, summary = self.search(0, 100_000)

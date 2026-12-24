@@ -5,16 +5,19 @@ from __future__ import annotations
 import codecs
 import contextlib
 import datetime as dt
+import functools
 import hashlib
+import re
 import sqlite3
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
-from itertools import islice, takewhile
+from itertools import accumulate, islice
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
 
 from ..doc_text import detect_and_decode_text
 from ..sqlite_snapshot import open_sqlite_snapshot
-from ..textnorm import FoldedText, normalize_nfc, normalize_search_term
+from ..textnorm import FoldedText, first_hits, normalize_nfc
 from ..zip_members import SourceReadError
 from .constants import (
     DEFAULT_MAX_HEX_BYTES,
@@ -39,6 +42,7 @@ from .values import (
 )
 
 _CHARACTER_LOOKBACK_BYTES = 4096
+_ESCAPED_BYTE = re.compile("[\udc80-\udcff]")
 _MAX_CHARACTER_BYTES = 12  # WHY: evidence from macOS holds a Hangul syllable as up to three characters of three bytes; UTF-32 needs 3 x 4.
 
 
@@ -161,8 +165,10 @@ def can_stream_search_source(source_path: Path, preview: object) -> bool:
     return not is_probably_binary(source_path)
 
 
-def _read_text_window(handle: BinaryIO, head: bytes, offset: int, size: int, margin: int) -> tuple[int, bytes, bytes, str]:
-    """``(offset, window, up to margin following bytes, codec)`` of the text file that starts with ``head``.
+def _read_text_window(handle: BinaryIO, head: bytes, offset: int, size: int, margin: int) -> tuple[int, bytes, bytes, str, bool]:
+    """``(offset, window, up to margin following bytes, codec, damaged)`` of the text file that starts with ``head``.
+
+    ``damaged``: the window is neither whole UTF-8 nor whole CP949.
 
     The codec is the one the document reader chooses for ``head``. ``offset`` moves back to the start of the
     character it falls into. CP949 names no character starts, so they are counted from the last byte before
@@ -178,17 +184,18 @@ def _read_text_window(handle: BinaryIO, head: bytes, offset: int, size: int, mar
     handle.seek(left)
     data = handle.read(offset - left + size + margin)
     before, window = data[: offset - left], data[offset - left :]
+    damage = 0
     if codec in {"utf-8", "cp949"}:
         # WHY: logs mix encodings; evidence that starts as ASCII or UTF-8 can go on in CP949.
         damage = _damage(before, window, codec)
         other = "cp949" if codec == "utf-8" else "utf-8"
-        if damage and _damage(before, window, other) < damage:
-            codec = other
+        if damage and (other_damage := _damage(before, window, other)) < damage:
+            codec, damage = other, other_damage
         back = _cut_character_bytes(before, codec)
     else:
         back = offset % (4 if codec.startswith("utf-32") else 2)
     window = before[len(before) - back :] + window
-    return offset - back, window[: back + size], window[back + size :], codec
+    return offset - back, window[: back + size], window[back + size :], codec, damage > 0
 
 
 def _cut_character_bytes(before: bytes, codec: str) -> int:
@@ -207,6 +214,64 @@ def _damage(before: bytes, window: bytes, codec: str) -> int:
     back = _cut_character_bytes(before, codec)
     data = before[len(before) - back :] + window
     return codecs.getincrementaldecoder(codec)(errors="replace").decode(data).count("\ufffd")
+
+
+class _MixedLine(NamedTuple):
+    """A line read in the encoding that damages it less, and as the ``other`` one reads it (the same for UTF-8)."""
+
+    raw: bytes
+    text: str
+    codec: str
+    other: str
+    other_codec: str
+
+    def offset_in_text(self, other_offset: int) -> int:
+        """Where in ``text`` the bytes at ``other_offset`` of ``other`` are."""
+        if self.other is self.text:
+            return other_offset
+        before = self.raw.decode(self.other_codec, "surrogateescape")[:other_offset].encode(self.other_codec, "surrogateescape")
+        return len(self.raw[: len(before)].decode(self.codec, "replace"))
+
+
+def _read_mixed_line(raw: bytes) -> _MixedLine:
+    text, codec, other_codec = raw.decode("utf-8", "replace"), "utf-8", "cp949"
+    if "\ufffd" not in text:
+        return _MixedLine(raw, text, codec, text, codec)
+    korean = raw.decode("cp949", "replace")
+    if korean.count("\ufffd") < text.count("\ufffd"):
+        text, codec, other_codec = korean, "cp949", "utf-8"
+    # WHY: this handler keeps each undecodable byte of the evidence as one character, so a match is traced to its bytes.
+    other = _ESCAPED_BYTE.sub("\ufffd", raw.decode(other_codec, "surrogateescape"))
+    return _MixedLine(raw, text, codec, other, other_codec)
+
+
+def _search_mixed_text(
+    blob: bytes, following: bytes, keywords: Sequence[str], *, relative_path: str, limit: int, context: int
+) -> tuple[list[dict[str, object]], int, str]:
+    """``(matches that start in blob, bytes of blob read, encodings)`` of a window no single encoding reads.
+
+    Each line is read on its own and searched in both encodings: the single bytes of another code page (a cp1252
+    quote) take the letter behind them along in CP949. Offsets are those of the reading with less damage.
+    """
+    lines = [_read_mixed_line(raw) for raw in (blob + following).split(b"\n")]
+    last = blob.count(b"\n")
+    decoder = codecs.getincrementaldecoder(lines[last].codec)(errors="replace")
+    inside = decoder.decode(blob[blob.rfind(b"\n") + 1 :], not following)
+    starts = list(accumulate((len(line.text) + 1 for line in lines), initial=0))
+    other_starts = list(accumulate((len(line.other) + 1 for line in lines), initial=0))
+    stop = starts[last] + len(inside)
+    search = functools.partial(search_preview_text, keywords=keywords, relative_path=relative_path, limit=limit, context=context)
+    matches = search("\n".join(line.text for line in lines), stop=stop)
+    found = {(match["keyword"], match["offset"]) for match in matches}
+    for match in search("\n".join(line.other for line in lines), stop=other_starts[last + 1]):
+        number = bisect_right(other_starts, int(match["offset"])) - 1
+        line_offset = lines[number].offset_in_text(int(match["offset"]) - other_starts[number])
+        offset = starts[number] + line_offset
+        if offset < stop and (match["keyword"], offset) not in found:
+            matches.append({**match, "match_id": _match_id(relative_path, str(match["keyword"]), offset), "offset": offset, "line_offset": line_offset})
+    matches.sort(key=lambda match: int(match["offset"]))
+    used = sorted({line.codec for line in lines if not line.raw.isascii()})
+    return matches[: normalize_limit(limit, default=100, maximum=10_000)], len(blob) - len(decoder.getstate()[0]), "+".join(used)
 
 
 def search_plain_text_source_stream(
@@ -229,7 +294,7 @@ def search_plain_text_source_stream(
         total_size = source_path.stat().st_size
         with source_path.open("rb") as handle:
             head = handle.read(DEFAULT_SOURCE_SEARCH_BYTES)
-            normalized_offset, blob, following, codec = _read_text_window(
+            normalized_offset, blob, following, codec, damaged = _read_text_window(
                 handle, head, min(normalized_offset, total_size), normalized_bytes, _MAX_CHARACTER_BYTES * max(map(len, keywords), default=0)
             )
     except OSError as exc:
@@ -254,19 +319,28 @@ def search_plain_text_source_stream(
             "stream_truncated": normalized_offset + len(blob) < total_size,
         }
 
-    decoder = codecs.getincrementaldecoder(codec)(errors="replace")
-    inside = decoder.decode(blob, not following)
     # WHY: a character or keyword of the evidence that the window's end cuts is read to its end; one that starts
     # behind the end is found by the next window.
-    blob = blob[: len(blob) - len(decoder.getstate()[0])]
-    matches = search_preview_text(
-        inside + decoder.decode(following, final=True),
-        keywords,
-        relative_path=relative_path,
-        limit=limit,
-        context=context,
-        stop=len(inside),
-    )
+    if damaged:
+        if following and b"\n" in blob:
+            cut = blob.rindex(b"\n") + 1
+            blob, following = blob[:cut], blob[cut:] + following
+        matches, length, codec = _search_mixed_text(
+            blob, following, keywords, relative_path=relative_path, limit=limit, context=context
+        )
+        blob = blob[:length]
+    else:
+        decoder = codecs.getincrementaldecoder(codec)(errors="replace")
+        inside = decoder.decode(blob, not following)
+        blob = blob[: len(blob) - len(decoder.getstate()[0])]
+        matches = search_preview_text(
+            inside + decoder.decode(following, final=True),
+            keywords,
+            relative_path=relative_path,
+            limit=limit,
+            context=context,
+            stop=len(inside),
+        )
     for match in matches:
         local_offset = int_or_default(match.get("offset"), 0)
         match["offset"] = normalized_offset + local_offset
@@ -292,6 +366,10 @@ def search_plain_text_source_stream(
     }
 
 
+def _match_id(relative_path: str, keyword: str, offset: int) -> str:
+    return hashlib.sha256(f"{relative_path}:{keyword}:{offset}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
 def search_preview_text(
     text: str,
     keywords: Sequence[str],
@@ -306,31 +384,26 @@ def search_preview_text(
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     folded = FoldedText(text)
     matches: list[dict[str, object]] = []
-    for keyword in keywords:
-        found = folded.find(normalize_search_term(keyword))
-        if stop is not None:
-            found = takewhile(lambda span: span[0] < stop, found)
-        for offset, end in islice(found, normalized_limit - len(matches)):
-            line = text.count("\n", 0, offset) + 1
-            line_start = text.rfind("\n", 0, offset) + 1
-            snippet_start = max(0, offset - normalized_context)
-            snippet_end = min(len(text), end + normalized_context)
-            matches.append(
-                {
-                    "match_id": f"{hashlib.sha256(f'{relative_path}:{keyword}:{offset}'.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}",
-                    "keyword": keyword,
-                    "line": line,
-                    "offset": offset,
-                    "line_offset": offset - line_start,
-                    "snippet": text[snippet_start:snippet_end].replace("\n", "\\n"),
-                    "citation": f"{relative_path} line {line} offset {offset} keyword {keyword}",
-                    "source_path": relative_path,
-                }
-            )
-        if len(matches) >= normalized_limit:
+    for offset, end, keyword in islice(first_hits(folded, keywords), normalized_limit):
+        if stop is not None and offset >= stop:
             break
-    matches.sort(key=lambda item: int(item["offset"]))
-    return matches[:normalized_limit]
+        line = text.count("\n", 0, offset) + 1
+        line_start = text.rfind("\n", 0, offset) + 1
+        snippet_start = max(0, offset - normalized_context)
+        snippet_end = min(len(text), end + normalized_context)
+        matches.append(
+            {
+                "match_id": _match_id(relative_path, keyword, offset),
+                "keyword": keyword,
+                "line": line,
+                "offset": offset,
+                "line_offset": offset - line_start,
+                "snippet": text[snippet_start:snippet_end].replace("\n", "\\n"),
+                "citation": f"{relative_path} line {line} offset {offset} keyword {keyword}",
+                "source_path": relative_path,
+            }
+        )
+    return matches
 
 
 def search_sqlite_source(

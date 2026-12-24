@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import threading
@@ -314,14 +315,34 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
 def _write_submission_manifest(
     store: RunJobStore, run_id: str, *, include_all: bool, max_items: int
 ) -> tuple[Path, dict[str, object], bytes]:
-    """Build the submission manifest and write it with its audit record: its path, content and file bytes."""
+    """The run's submission manifest, its path and file bytes; the evidence is hashed at every call.
+
+    The file and its audit record are written only when something but the time differs from the stored one, so
+    repeated requests serve one file and its audit record stays that of the first."""
     manifest_path = default_submission_manifest_path(store, run_id)
     # WHY: a report being generated is moved and rewritten under this lock; the manifest must not describe half of that evidence.
     with run_deliverable_lock(run_id):
         manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        stored = _stored_submission_manifest(manifest_path, manifest)
+        if stored is not None:
+            return manifest_path, *stored
         write_json_file(manifest_path, manifest)
         write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
         return manifest_path, manifest, manifest_path.read_bytes()
+
+
+def _stored_submission_manifest(manifest_path: Path, manifest: dict[str, object]) -> tuple[dict[str, object], bytes] | None:
+    """The stored manifest and its bytes when only its time differs from ``manifest`` and its audit record names it."""
+    try:
+        content = manifest_path.read_bytes()
+        stored = json.loads(content)
+        outputs = json.loads(audit_path_for(manifest_path).read_bytes())["integrity"]["generated_outputs"]
+        if [item["sha256"] for item in outputs] != [hashlib.sha256(content).hexdigest()]:
+            return None
+        same = json.loads(json.dumps({**manifest, "generated_at": stored["generated_at"]})) == stored
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (stored, content) if same else None
 
 
 def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:

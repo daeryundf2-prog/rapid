@@ -149,9 +149,13 @@ def _restore_variant(source: Path, path: Path, variant: str, files: dict) -> Non
         restored = directory / path.name
         with BytesIO() as verified_md:
             _verify(source, files.get("md"), verified_md)
+            windows_lines = b"\r\n" in verified_md.getvalue()
             verified_md.seek(0)
             with TextIOWrapper(verified_md, encoding="utf-8") as markdown:
                 write_case_report_variant(markdown.read(), restored, variant)
+        if windows_lines and variant == "html":
+            # WHY: earlier versions wrote both text formats of an evidence report with CRLF on Windows.
+            restored.write_bytes(restored.read_bytes().replace(b"\n", b"\r\n"))
         _verify(restored, files.get(variant))
         restored.replace(path)
 
