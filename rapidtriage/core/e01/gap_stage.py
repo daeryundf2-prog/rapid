@@ -19,6 +19,10 @@ from ..extraction_failures import (
 from .checkpoint import set_checkpoint_stage, write_e01_stage_checkpoint
 from .contract import CommandRunner, ToolResolver, mapping_or_empty
 from .fat_times import record_fat_times
+from .recovered_root import (
+    build_recovered_root_manifest,
+    recovered_inventory_fingerprint,
+)
 from .tools import default_runner
 
 GAP_STAGE_NAME = "extraction-gap-recovery"
@@ -110,6 +114,11 @@ def run_extraction_gap_stage(
                 )
     notes = gap_notes(gap_row)
     manifest = mapping_or_empty(checkpoint_payload, "recovered_root_manifest")
+    deleted_files = gap_row.get("deleted_files")
+    if isinstance(deleted_files, Mapping) and deleted_files.get("separated_path_count"):
+        # WHY: a resume compares the tree with this manifest's digests, and separating the versions rewrote files.
+        manifest = {**manifest, **build_recovered_root_manifest(extract_dir)}
+        checkpoint_payload["recovered_inventory_fingerprint"] = recovered_inventory_fingerprint(manifest)
     checkpoint_payload["recovered_root_manifest"] = {**manifest, "extraction_notes_ko": notes}
     set_checkpoint_stage(checkpoint_payload, GAP_STAGE_NAME, gap_row)
     checkpoint_payload["command_history"] = command_history

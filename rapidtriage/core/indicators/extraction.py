@@ -8,9 +8,14 @@ from collections.abc import Iterable, Mapping, MutableMapping
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ..artifact_profiles import iter_payload_records, resolve_records_path
+from ..artifact_profiles import (
+    iter_payload_records,
+    payload_record_count,
+    resolve_records_path,
+)
 from ..indicator_kernel import FieldPolicy, IndicatorBatch, Span
-from ..json_stream import LazyArray, LazyObject, Scalar, open_json
+from ..json_stream import LazyArray, LazyObject, Scalar, file_mentions, open_json
+from ..provider_progress import stage_tick
 from .field_policy import (
     EVIDENCE_HASH_KEYS,
     EVIDENCE_NAMED_MAPS,
@@ -47,10 +52,14 @@ from .tokens import (
     hash_type,
     indicator_compare_key,
     ipv4_indicator_status,
+    may_hold_indicator,
     normalize_url,
     standalone_hash_blob_reason,
     url_indicator_status,
 )
+
+PROGRESS_ROWS = 1_000
+"""Rows between two progress reports."""
 
 
 def collect_indicators_from_artifact_records(
@@ -71,8 +80,9 @@ def collect_indicators_from_artifact_records(
     are scanned once there instead of once per row.
     """
     head = {key: value for key, value in payload.items() if key != "artifacts"}
+    wanted = may_hold_indicator if batch is None else None
     nested_hits = list(iter_ioc_hit_contexts(head, pointer="", include_root=False))
-    for pointer, value, context in iter_scalar_contexts(head):
+    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -82,13 +92,17 @@ def collect_indicators_from_artifact_records(
             batch=batch,
         )
 
+    records_path = resolve_records_path(payload, payload_path)
+    rows_hold_hits = records_path is None or not records_path.is_file() or file_mentions(records_path, "ioc_hits")
+
     def scan_row(index: int, row: Mapping[str, object], row_batch: IndicatorBatch | None) -> int:
         if str(row.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
             return 0
         row_pointer = f"/artifacts/{index}"
-        nested_hits.extend(iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False))
+        if rows_hold_hits:
+            nested_hits.extend(iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False))
         scalars = 0
-        for pointer, value, context in iter_scalar_contexts(row, row_pointer):
+        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted):
             scalars += 1
             collect_indicators_from_text(
                 value,
@@ -110,13 +124,15 @@ def collect_indicators_from_artifact_records(
             spans=spans,
         )
 
-    records_path = resolve_records_path(payload, payload_path) if batch is not None else None
     if batch is not None and records_path is not None and records_path.is_file():
         # Rows the worker returns are scanned here with Python, unbatched,
         # so they stay in file order between natively matched rows.
         batch.scan_jsonl(records_path, NATIVE_FIELD_POLICY, apply_hit, lambda index, row: scan_row(index, row, None))
     else:
+        row_count = payload_record_count(payload)
         for index, row in enumerate(iter_payload_records(payload, payload_path=payload_path, expand=False)):
+            if index % PROGRESS_ROWS == 0:
+                stage_tick(f"지표 찾는 중 · {source['output'].removeprefix('artifacts_')} 행", index, row_count)
             scan_row(index, row, batch)
     hit_contexts = nested_hits or list(iter_ioc_hit_contexts(head, pointer="", include_root=True))
     for pointer, hit, context in hit_contexts:

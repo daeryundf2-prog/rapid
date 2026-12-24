@@ -115,7 +115,7 @@ export function ChoiceListField({
           <strong title={runId}>
             {currentRun ? runDisplayName(currentRun) : runId.slice(0, 8)} ({runId.slice(0, 8)})
           </strong>{" "}
-          — 항상 비교에 포함됩니다.
+          : 항상 비교에 포함됩니다.
         </p>
       ) : null}
       <div className="analysis-choices">

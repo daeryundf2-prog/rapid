@@ -64,7 +64,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   const caseNumber = `E2E-${Date.now()}`;
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page.getByTestId("landing")).toBeVisible();
-  await expect(page.getByTestId("landing-run")).toHaveText("케이스 없이 빠른 처리 작업");
+  await expect(page.getByTestId("landing-run")).toHaveText("케이스 없이 바로 처리");
   const opener = page.getByTestId("landing-create");
   await opener.click();
 
@@ -76,7 +76,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   await expect(dialog.getByText("사건 번호를 입력하세요.").first()).toBeVisible();
   await dialog.getByLabel("사건 번호").fill(caseNumber);
   await dialog.getByLabel("사건명").fill("E2E 법인 자금 유출");
-  await dialog.getByLabel("검사관").fill("홍길동");
+  await dialog.getByLabel("분석관").fill("홍길동");
   await dialog.getByLabel("의뢰처").fill("서울중앙지검");
   expect(await quickAudit(page)).toEqual([]);
   // Enter in a one-line field moves on (review item 12: real browser, not only jsdom).
@@ -98,20 +98,37 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   // Step 3: options + summary; the request the UI sends must match the summary 1:1.
   await expect(dialog.getByTestId("wizard-step-options")).toBeVisible();
   await dialog.getByLabel("모드").selectOption("fraud");
-  const summaryKeys = await dialog
-    .getByTestId("wizard-summary")
-    .locator("tr[data-key]")
-    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-key")));
+  // WHY: the evidence is processed with these options, so everything the request carries is on this step as the examiner sees it.
+  await dialog.getByRole("button", { name: "고급 옵션 펼치기" }).click();
+  await dialog.getByLabel("최대 파일 수 (0 = 제한 없음)").fill("5000");
+  const value = (label: string) => dialog.getByLabel(label).inputValue();
+  const checked = (label: string) => dialog.getByRole("checkbox", { name: label }).isChecked();
+  const partition = await value("E01 파티션 시작 섹터 (비우면 자동)");
+  const shown = {
+    mode: await value("모드"),
+    output_dir: (await dialog.getByRole("textbox", { name: /^출력 폴더/ }).inputValue()) || null,
+    read_only: await checked("읽기 전용 (증거 원본 파일을 바꾸지 않음)"),
+    input_kind: (await value("입력 종류")) || null,
+    max_extract_size_bytes: Number(await value("최대 추출 크기 (MB, 0 = 제한 없음)")) * 1024 * 1024,
+    max_file_count: Number(await value("최대 파일 수 (0 = 제한 없음)")),
+    e01_partition_start_sector: partition ? Number(partition) : null,
+    known_good_hash_feeds: (await value("알려진 정상(known-good) 해시 목록 경로 (한 줄에 하나)"))
+      .split("\n")
+      .filter(Boolean),
+    hide_known_good: await checked("알려진 정상 항목 숨기기"),
+    dry_run: await checked("모의 실행 (결과를 쓰지 않음)"),
+    overwrite: await checked("기존 출력 덮어쓰기"),
+    extract: await checked("파일 추출"),
+  };
+  expect(shown.max_file_count).toBe(5000);
   const runRequest = page.waitForRequest(
     (req) => /\/api\/cases\/[^/]+\/runs$/.test(req.url()) && req.method() === "POST",
   );
   await dialog.getByTestId("wizard-submit").click();
   const sent = (await runRequest).postDataJSON() as Record<string, unknown>;
-  expect(
-    Object.keys(sent)
-      .filter((key) => !["wait", "evidence_citation_id"].includes(key))
-      .sort(),
-  ).toEqual([...summaryKeys].sort());
+  const { wait: _wait, evidence_citation_id: evidenceId, ...options } = sent;
+  expect(evidenceId).toBeTruthy();
+  expect(options).toEqual(shown);
 
   // Lands on the new run's 접수 stage.
   await expect(page).toHaveURL(/#\/case\/[0-9a-f]+\/intake/);
@@ -170,7 +187,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   }, runId);
   const snapshot = page.getByTestId("process-snapshot");
   await expect(snapshot.getByText("처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeVisible();
-  await expect(snapshot.getByText("문서·부정 조사 (fraud)")).toBeVisible();
+  await expect(snapshot.getByText(/^처리 모드 문서·부정 조사,/)).toBeVisible();
   await expect(
     page.getByTestId("process-problems").locator(".dash-problems, .dash-empty").first(),
   ).toBeVisible({

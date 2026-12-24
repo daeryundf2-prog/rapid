@@ -30,6 +30,8 @@ from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
 from ...core.case_db.review_verdict import verdict_select_sql
 from ...core.case_db.run_locator import RunLocatorIndex
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ...core.report_evidence import file_name
+from ...core.report_items import record_heading
 from .case_workspace import checked_output_path
 
 
@@ -128,6 +130,14 @@ def _mark_entry(row: Sequence[object]) -> dict[str, object]:
     }
 
 
+def _row_title(entry: Mapping[str, object], data: Mapping[str, object]) -> str:
+    """The stored title of an artifact without its type code; a stored path is shortened, so its file is named instead."""
+    text = str(entry["title"]).removeprefix(str(data.get("artifact_type") or "")).lstrip(": ")
+    if "\\" in text or "/" in text:
+        return file_name(entry["path"]) or text
+    return f"이벤트 {text}" if text[:1].isdigit() else text or str(entry["title"])
+
+
 def review_map_entries(
     connection: sqlite3.Connection,
     case_id: str,
@@ -186,7 +196,7 @@ def review_map_entries(
                     entry["report"] = {"size": metadata.get("size_bytes"), "source": {"hashes": metadata.get("source_hashes")}}
                 # A file has no event time; the board shows the copy's mtime as such (F12).
                 entry["file_modified_at"] = str(metadata.get("modified_at") or "")
-            elif target_type == "artifact" and target_id.isdigit() and (project or not entry["timestamp"]):
+            elif target_type == "artifact" and target_id.isdigit():
                 if artifact_columns is None:
                     artifact_columns = artifact_data_select_sql(connection)
                 record = connection.execute(
@@ -194,7 +204,9 @@ def review_map_entries(
                 ).fetchone()
                 if record is not None:
                     data = parse_json_object(artifact_row_data_json(record))
-                    entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "")
+                    title, time = record_heading(data, str(entry["kind"]))
+                    entry["title"] = title or _row_title(entry, data)
+                    entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "") or time
                     if project:
                         name = "artifacts_" + str(entry["kind"])
                         if data.get("profile_ref") and name not in templates:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -124,6 +124,7 @@ class CaseDatabase(RunImports):
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
         self._unread_outputs: set[str] = set()
+        self._locate: Callable[[str], str] = str
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
 

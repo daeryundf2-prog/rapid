@@ -49,6 +49,7 @@ from ..analysis_state import (
 from ..artifact_profiles import read_artifact_output_head, resolve_records_path
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
 from ..json_stream import JsonStreamError, iter_array_items
+from ..moved_run import evidence_locator
 from .build_inputs import (
     ANALYSIS_ID_RE,
     CANCEL_EVERY_ROWS,
@@ -68,6 +69,7 @@ from .build_inputs import (
     run_outputs,
     source_signature,
     summary_sha256,
+    unfiled_document_key,
 )
 from .flatteners import flatten_doc, flatten_file, flatten_indicator
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
@@ -156,6 +158,7 @@ def _index_documents(
         return
     sources[str(docs_path)] = source_signature(docs_path)
     bodies = load_document_bodies(case_db)
+    locate = evidence_locator(summary)
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
@@ -163,7 +166,7 @@ def _index_documents(
             ctx.skipped["invalid-record"] += 1
             continue
         path = str(row.get("path") or "")
-        stored = bodies.get(os.path.normcase(path))
+        stored = bodies.get(os.path.normcase(path)) or bodies.get(unfiled_document_key(index, Path(path).name))
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
@@ -171,11 +174,11 @@ def _index_documents(
             admitted = source_allowed is None or source_allowed(path)
             if not admitted:
                 ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
-            loaded = extract_document_body(path, kind) if admitted else None
+            loaded = extract_document_body(locate(path), kind) if admitted else None
             if loaded is None and stored is not None:
                 # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                 loaded = stored[:2]
-                ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
+                ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
             elif loaded is None and admitted:
                 ctx.skipped["doc-body-unavailable"] += 1
         body, body_cut = loaded if loaded is not None else (None, False)

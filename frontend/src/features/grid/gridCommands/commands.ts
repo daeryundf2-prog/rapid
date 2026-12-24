@@ -3,6 +3,7 @@ import { SELECTION_SCOPE_MIN, verdictDisabledReason } from "../../../commands/ve
 import type { GridRow } from "../../../contracts/collection";
 import type { Command, CommandContext } from "../../../contracts/command";
 import type { MarkAction, ViewerMode } from "../../../contracts/viewer";
+import { shownPath } from "../../../state/evidenceView";
 import { useAppStore } from "../../../state/store";
 import { copyText } from "../../../utils/clipboard";
 import { caseRoute, otherCaseIds } from "../../analysis/crossCase";
@@ -171,7 +172,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
       run: async () => {
         const row = focused();
         if (!row?.sourcePath) return;
-        await copyText(row.sourcePath);
+        await copyText(shownPath(row.sourcePath));
         host().toast("경로를 복사했습니다.", "info");
       },
     },
@@ -209,7 +210,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
       disabledReason: rowDisabled(true),
       run: () => {
         const row = focused();
-        if (row?.sourcePath) host().setFilter(row.sourcePath);
+        if (row?.sourcePath) host().setFilter(shownPath(row.sourcePath));
       },
     },
     {

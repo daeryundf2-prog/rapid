@@ -159,17 +159,26 @@ def is_environment_block_value(text: str, index: int) -> bool:
     return bool(ENVIRONMENT_ASSIGNMENT_RE.search(window))
 
 
-def first_non_environment_index(term: str, text: str, start: int, end: int) -> int:
-    """First case-insensitive ``term`` index in ``text[start:end]`` outside an environment-block entry.
+def fold_case(text: str) -> str:
+    """``text`` in lower case with every index kept, equal to what ``re.IGNORECASE`` compares for ASCII letters.
 
-    The search runs on ``text`` itself (not ``text.lower()``, whose length can differ for some
-    characters), so the returned index is valid for ``text`` and its byte offset.
+    The four characters replaced first are the ones ``re`` also takes for ``i``, ``s`` and ``k``; U+0130 is
+    also the only character whose lower case is longer than one character.
     """
-    for match in re.finditer(re.escape(term), text, re.IGNORECASE):
-        if match.start() >= end:
-            break
-        if match.start() >= start and not is_environment_block_value(text, match.start()):
-            return match.start()
+    for character, letter in (("\u0130", "i"), ("\u0131", "i"), ("\u017f", "s"), ("\u212a", "k")):
+        text = text.replace(character, letter)
+    return text.lower()
+
+
+def first_non_environment_index(term: str, text: str, folded: str, start: int, end: int) -> int:
+    """First case-insensitive index in ``text[start:end]`` of the lower-case ASCII ``term`` outside an
+    environment-block entry; the term may end after ``end``. ``folded`` is ``fold_case(text)``.
+    """
+    index = folded.find(term)
+    while 0 <= index < end:
+        if index >= start and not is_environment_block_value(text, index):
+            return index
+        index = folded.find(term, index + len(term))
     return -1
 
 

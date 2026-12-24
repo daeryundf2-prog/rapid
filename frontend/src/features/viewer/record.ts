@@ -12,7 +12,8 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
-import { clipValue, flatValue } from "../../utils/flatValue";
+import { shownValue } from "../../state/evidenceView";
+import { clipValue } from "../../utils/flatValue";
 
 export type RecordGroupId = "core" | "source" | "validation" | "other";
 
@@ -77,7 +78,7 @@ export interface RecordField {
 export type RecordGroups = Record<RecordGroupId, RecordField[]>;
 
 export function makeRecordField(key: string, raw: unknown, fromDetails = false): RecordField {
-  const full = flatValue(raw);
+  const full = shownValue(raw);
   const value = clipValue(full);
   return { key, value, full, truncated: value !== full, raw, ...(fromDetails ? { fromDetails } : {}) };
 }

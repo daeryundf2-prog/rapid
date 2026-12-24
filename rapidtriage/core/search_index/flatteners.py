@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..docs.mail_text import UNTITLED_MAIL, document_title
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
@@ -32,6 +33,8 @@ from .row_values import (
     walk_values,
 )
 from .textutil import fold, normalize_hash
+
+MESSAGE_TYPES = frozenset({"email-message", "cloud-mail"})
 
 ANALYSIS_DOMAINS = {
     "carve": "filesystem",
@@ -70,7 +73,13 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     computer = details.get("computer") or details.get("computer_name") or details.get("workstation_name")
     doc.computer = str(computer).strip() if isinstance(computer, str) and computer.strip() not in ("", "-") else ""
     doc.size = _int_or_none(details.get("size") if details.get("size") is not None else details.get("source_size"))
-    doc.title = _first_text(details, TITLE_KEYS) or Path(raw_path.replace("\\", "/")).name or artifact_type
+    doc.title = (
+        (_first_text(details, ("subject",)) or UNTITLED_MAIL if artifact_type in MESSAGE_TYPES else "")
+        or (_first_text(details, ("filename",)) if artifact_type == "email-attachment" else "")
+        or _first_text(details, TITLE_KEYS)
+        or Path(raw_path.replace("\\", "/")).name
+        or artifact_type
+    )
     doc.path2 = target_path(details)
     lowered = artifact_type.lower()
     if "deleted" in lowered or details.get("deleted") is True or details.get("is_deleted") is True:
@@ -250,7 +259,7 @@ def flatten_messenger(ctx: BuildContext, kind: str, record_index: int, row: Mapp
     parts = [part for part in (body, partner) if part]
     walk_values(text, parts, set(parts), doc.text_cap, list_cap=doc.list_cap, cuts=doc.cuts)
     doc.body = parts
-    doc.fields = _compact_fields(text, preferred=("sender", "from", "to", "subject", "chat_name"))
+    doc.fields = _compact_fields(text, preferred=("sender", "from", "to", "subject", "filename", "message_subject", "chat_name"))
     return doc
 
 
@@ -286,6 +295,7 @@ KIND_FLATTENERS: dict[str, Callable[[BuildContext, str, int, Mapping[str, object
     "kakaotalk-macos": flatten_messenger,
     "windows-messenger": flatten_messenger,
     "email": flatten_messenger,
+    "email-clients": flatten_messenger,
     "mobile-export": flatten_messenger,
     "media-image": flatten_media,
     "synthetic-media": flatten_media,
@@ -343,7 +353,7 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
-    doc.title = Path(raw_path.replace("\\", "/")).name
+    doc.title = document_title(row)
     doc.size = _int_or_none(row.get("size"))
     doc.text_cap = TEXT_MAX_CHARS
     if body_cut:
@@ -352,7 +362,7 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     doc.body = [*(value for value in meta.values()), body or ""]
     for name, value in meta.items():
         doc.search_fields.append((name, fold(value), None))
-    doc.fields = {key: row.get(key) for key in ("kind", "size", "text_status", "extraction_method", "text_length", "encrypted") if row.get(key) not in (None, "")}
+    doc.fields = {key: row.get(key) for key in ("kind", "item_kind", "size", "text_status", "extraction_method", "text_length", "encrypted", "attachments_indexed") if row.get(key) not in (None, "")}
     doc.fields.update(meta)
     if row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]

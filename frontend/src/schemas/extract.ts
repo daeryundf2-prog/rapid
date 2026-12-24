@@ -33,6 +33,7 @@ extracted_count: number
 skipped_count: number
 }
 entries: {
+evidence_path?: string
 original_path: string
 extracted_path: string
 relative_path: string
@@ -47,6 +48,7 @@ recovery?: {
 }
 }[]
 skipped: {
+evidence_path?: string
 original_path: string
 reason: string
 }[]

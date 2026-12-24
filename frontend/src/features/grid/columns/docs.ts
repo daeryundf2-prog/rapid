@@ -1,7 +1,10 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { isRecovered } from "../../../state/evidenceView";
 import type { CollectionDef } from "../types";
 import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import { fileNameCell } from "./FileCells";
+import { mailItemLabel, mailItemTitle } from "./mail";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
 export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -86,16 +89,21 @@ export const docsCollection: CollectionDef = {
     return makeRow(
       makeRef("docs", `/${list}/${index}`),
       {
-        title: baseName(path) || `문서 ${index + 1}`,
+        title: mailItemTitle(raw) ?? (baseName(path) || `문서 ${index + 1}`),
         sourcePath: path,
         artifactType: strOrNull(raw.kind),
       },
       {
         kind: str(raw.kind),
+        ...(isRecovered(path) ? { deletion: "deleted" } : {}),
+        namedMail: mailItemTitle(raw) !== null,
+        kindLabel: mailItemLabel(raw.item_kind) ?? str(raw.kind),
         keywords: joinList(raw.matched_keywords),
         keywordCount: keywords.length,
         preview: str(raw.preview),
-        size: typeof raw.size === "number" ? raw.size : null,
+        // WHY: the documents output writes size 0 for an item of a mailbox, which has no byte size of its own.
+        size:
+          typeof raw.size === "number" && !(raw.size === 0 && mailItemTitle(raw) !== null) ? raw.size : null,
         matched,
         textStatus: str(raw.text_status),
         textReason: str(raw.text_reason),
@@ -109,9 +117,11 @@ export const docsCollection: CollectionDef = {
     );
   },
   columns: [
-    col.title("이름", 260),
+    { ...col.title("이름", 260), render: fileNameCell },
     col.review(),
-    col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kind")),
+    col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
+      tooltip: (r) => fieldStr(r, "kind"),
+    }),
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
       format: (r) => (r.fields.matched === true ? "일치" : "—"),
       tooltip: (r) =>
@@ -125,7 +135,7 @@ export const docsCollection: CollectionDef = {
       tooltip: (r) =>
         [textStatusLabel(fieldStr(r, "textStatus"), fieldStr(r, "textReason")), fieldStr(r, "textReason")]
           .filter(Boolean)
-          .join(" — "),
+          .join(": "),
     }),
     // Next to 본문 so the state and the amount read together: 본문 있음 · 12 글자 is a stub.
     col.field(
@@ -145,13 +155,13 @@ export const docsCollection: CollectionDef = {
         tooltip: (r) => {
           const length = r.fields.textLength;
           if (typeof length === "number")
-            return `추출한 본문 ${length.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
+            return `추출한 본문 ${length.toLocaleString("ko-KR")}자: 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
           const status = fieldStr(r, "textStatus");
           if (!status) return "본문 글자 수를 기록하지 않은 행입니다";
           const why = [textStatusLabel(status, fieldStr(r, "textReason")), fieldStr(r, "textReason")]
             .filter(Boolean)
             .join(": ");
-          return `본문을 추출하지 못해 글자 수를 모릅니다 — ${why}`;
+          return `본문을 추출하지 못해 글자 수를 모릅니다. ${why}`;
         },
       },
     ),

@@ -79,6 +79,7 @@ export const TEXT_EXTENSIONS = new Set([
 ]);
 
 export const REASONS = {
+  noRow: "선택된 행이 없습니다.",
   noPath: "원본 파일 경로가 없는 행입니다(파생 항목).",
   loading: "원본 정보를 불러오는 중입니다.",
   emptyFile: "빈 파일(0바이트)입니다.",
@@ -231,7 +232,7 @@ function hexState(preview: SourcePreview | null, target: ViewerTarget): ViewerMo
 export function resolveModes(input: ResolveInput): ResolvedModes {
   const { target, preview, previewError, loading } = input;
   if (!target) {
-    return { modes: MODE_ORDER.map((mode) => state(mode, "선택된 행이 없습니다.")), best: null };
+    return { modes: MODE_ORDER.map((mode) => state(mode, REASONS.noRow)), best: null };
   }
   const recordFirst = isRecordTarget(target);
   if (!target.sourcePath) {

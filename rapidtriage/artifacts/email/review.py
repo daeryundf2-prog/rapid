@@ -82,7 +82,7 @@ def email_mailbox_strategy_profile(
     if native_container:
         blockers.extend(
             [
-                "native-mapi-container-object-decode-not-implemented",
+                "native-mapi-container-object-decode-not-complete",
                 "folder-tree-message-flags-deleted-items-not-validated",
             ]
         )
@@ -182,7 +182,7 @@ def email_forensic_review(*, source_format: str, primary_evidence: list[str]) ->
         blockers=EMAIL_REPORT_GRADE_BLOCKERS,
         caveats=[
             "EML/MBOX rows are parsed for triage and require broad corpus validation for testimony.",
-            "PST/OST/MSG rows are bounded candidate inventory until native mailbox object decoding is implemented.",
+            "PST/OST/MSG rows of this type are only strings found in a file that could not be read.",
         ],
     )
 

@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import sqlite3
 
+from ...docs.mail_text import attachment_at, indexed_attachments
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ..regex_guard import GuardedRegex
 from ..row_values import ORIGINAL_PATH_FIELD
@@ -28,8 +29,8 @@ def build_snippet(
     regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
     *,
     highlight: bool,
-) -> tuple[dict[str, object], list[dict[str, str]]]:
-    """``{text, marks:[[start,end]…]}`` around the first match, and the terms that matched.
+) -> tuple[dict[str, object], list[dict[str, str]], int | None]:
+    """``{text, marks:[[start,end]…]}`` around the first match, the terms that matched and where the first match starts.
 
     Regex spans come from the pre-pass (the same guarded matcher); highlighting inside the
     window re-runs the guarded matcher on that short window only.
@@ -49,7 +50,7 @@ def build_snippet(
     if not spans:
         body = text.split("\n", 1)
         excerpt = (body[1] if len(body) > 1 else body[0])[: SNIPPET_AFTER + SNIPPET_BEFORE]
-        return {"text": " ".join(excerpt.split()), "marks": []}, matched
+        return {"text": " ".join(excerpt.split()), "marks": []}, matched, None
     first = min(spans)[0]
     start = max(0, first - SNIPPET_BEFORE)
     end = min(len(text), first + SNIPPET_AFTER)
@@ -71,7 +72,7 @@ def build_snippet(
     prefix = "…" if start > 0 else ""
     suffix = "…" if end < len(text) else ""
     shift = len(prefix)
-    return {"text": prefix + window.replace("\n", " ") + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched
+    return {"text": prefix + window.replace("\n", " ") + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched, first
 
 
 def _row_payload(
@@ -84,7 +85,7 @@ def _row_payload(
     ts_kinds: list[str] | None,
 ) -> dict[str, object]:
     text = str(row["ptext"] or "")
-    snippet, matched = build_snippet(text, terms, regexes, highlight=highlight)
+    snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight)
     try:
         fields = json.loads(row["pfields"] or "{}")
     except ValueError:
@@ -93,6 +94,7 @@ def _row_payload(
     # WHY: the database column holds plain text; the JSON field keeps the evidence path itself.
     path = str(fields.pop(ORIGINAL_PATH_FIELD, row["path"]))
     fields.pop(INVALID_UNICODE_FIELD, None)
+    names = indexed_attachments(fields) if first is not None else []
     ts = row["ts"]
     payload: dict[str, object] = {
         "doc_id": int(row["doc_id"]),
@@ -119,6 +121,7 @@ def _row_payload(
         "truncated": bool(row["truncated"]),
         "snippet": snippet,
         "matched": matched,
+        "matched_attachment": attachment_at(text, first, names) or None if names else None,
         "fields": fields,
         "review": None,
         "pii": None,

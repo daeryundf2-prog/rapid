@@ -192,7 +192,7 @@ export function ViewerToolbar({
           data-status-button={action}
           aria-pressed={pressed}
           aria-keyshortcuts={shortcut}
-          title={reason ? undefined : pressed ? `${label} — 다시 누르면 판정을 해제합니다` : undefined}
+          title={reason ? undefined : pressed ? `${label}: 다시 누르면 판정을 해제합니다` : undefined}
           onClick={onClick}
         >
           <span>{label}</span>

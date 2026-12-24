@@ -39,7 +39,7 @@ from .ti_validation import (
     attach_ioc_ti_indicator_manifests,
     build_ioc_ti_evidence_fields,
 )
-from .tokens import classify_indicator, indicator_risk_flags
+from .tokens import classify_indicator, indicator_risk_flags, may_hold_indicator
 
 DEFAULT_MAX_INDICATORS = 1000
 INDICATOR_NATIVE_CAPABILITIES = {
@@ -254,7 +254,7 @@ def _scan_output(
         source=source,
         max_sources_per_hit=max_sources_per_indicator,
     )
-    for pointer, value, context in iter_scalar_contexts(payload):
+    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None):
         collect_indicators_from_text(
             value,
             accumulator,

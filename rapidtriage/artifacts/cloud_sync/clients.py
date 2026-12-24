@@ -9,6 +9,7 @@ from pathlib import Path
 from ..windows.common import evidence_profile_folder
 from .constants import (
     BROWSER_SEGMENTS,
+    DRIVE_LOG_NAME_RE,
     EXECUTABLE_TRACES,
     INSTALL_ANCHORS,
     MAX_CLIENT_FILES,
@@ -97,8 +98,8 @@ def classify_client_path(path: Path, root: Path | None = None) -> tuple[str, str
     """``(client, instance key, instance root, role)`` of a client file, else ``None``.
 
     Roles: ``sqlite`` (decided later by header), ``ini``, ``odl``, ``obfuscation-map``,
-    ``keystore``, ``info-json``, ``host-db``, ``dbx``, ``content-cache``, ``sync-root``,
-    ``other``.
+    ``keystore``, ``info-json``, ``host-db``, ``dbx``, ``content-cache``, ``drive-log``,
+    ``sync-root``, ``other``.
     """
     prefix = Path()
     original = list(path.parts)
@@ -176,10 +177,7 @@ def classify_client_path(path: Path, root: Path | None = None) -> tuple[str, str
     index = _index_of(parts, "drive", ("google",))
     if index > 0 and "appdata" in parts[:index] and index + 1 < len(parts) - 1 and parts[index + 1].startswith("user_default"):
         base = prefix.joinpath(*original[: index + 2])
-        if name.startswith("sync_log"):
-            role = "sync-log"
-        else:
-            role = "sqlite" if name in ("sync_config.db", "snapshot.db") else "other"
+        role = "sqlite" if name in ("sync_config.db", "snapshot.db") else "drive-log" if DRIVE_LOG_NAME_RE.match(name) else "other"
         return "google-drive", f"google-drive|{profile}|backup-and-sync", str(base), role
     # --- Naver MYBOX ---------------------------------------------------------------
     for index, part in enumerate(parts[:-1]):

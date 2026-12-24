@@ -6,7 +6,7 @@
 // typed; the payloads carry many more profile fields.
 
 import { pathArgument } from "../contracts/evidenceText";
-import { api, apiResponse } from "./client";
+import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -121,6 +121,16 @@ export interface EmailAttachment {
   sha256?: string;
   exportable?: boolean;
   truncated?: boolean;
+  enclosed_attachments?: EnclosedAttachment[];
+}
+
+export interface EnclosedAttachment {
+  within: number[];
+  index: number;
+  filename?: string;
+  content_type?: string;
+  size?: number | null;
+  enclosed_in?: string;
 }
 
 /** A cloud-storage link found in a message body (email.body_share_links). */
@@ -137,6 +147,7 @@ export interface EmailMessage {
   cc?: string;
   bcc?: string;
   date?: string;
+  date_iso?: string;
   message_id?: string;
   in_reply_to?: string;
   references?: string;
@@ -633,6 +644,25 @@ export function fetchEmailAttachment(
       message_index: messageIndex,
       attachment_index: attachmentIndex,
     })}`,
+  );
+}
+
+export function saveEmailAttachment(
+  runId: string,
+  path: string,
+  messageIndex: number,
+  attachmentIndex: number,
+  fallbackName: string,
+  within: readonly number[] = [],
+): Promise<DownloadedFile> {
+  return downloadFileWithDigest(
+    `${runBase(runId)}/source-email-attachment?${query({
+      path,
+      message_index: messageIndex,
+      attachment_index: attachmentIndex,
+      download: 1,
+    })}${within.map((number) => `&within=${number}`).join("")}`,
+    fallbackName,
   );
 }
 

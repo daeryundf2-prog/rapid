@@ -1,6 +1,6 @@
 /**
  * WHY: 검토 (console-ia §3): the left panel filters the review board by 판정 (only the ones
- * present), by 판정자 (the people who decided, and 이름 없음), by 특이사항 grade (each explained in
+ * present), by 검토자 (the people who decided, and 이름 없음), by 특이사항 grade (each explained in
  * one line) and by tags / bookmarks. The centre stays the review grid.
  */
 
@@ -134,7 +134,7 @@ export function ReviewPanel() {
       ) : null}
       {reviewers.length > 0 ? (
         <>
-          <h2 id="review-reviewer-title">판정자</h2>
+          <h2 id="review-reviewer-title">검토자</h2>
           <ul aria-labelledby="review-reviewer-title" data-testid="review-reviewer-links">
             {reviewers.map(({ label, count }) => (
               <li key={label}>

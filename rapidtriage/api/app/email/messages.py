@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from ....artifacts.email import (
     attachment_payloads,
+    email_date_to_utc,
     message_body_parts,
     unknown_body_charsets,
 )
@@ -25,6 +26,7 @@ from ..constants import (
     EMAIL_PREVIEW_MESSAGE_LIMIT,
     EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
 )
+from .enclosed import enclosed_files, part_attachment
 
 
 class EmailSource(NamedTuple):
@@ -158,8 +160,14 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     for attachment_index, (part, payload, provenance) in enumerate(
         attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
     ):
+        enclosed = enclosed_files(
+            part_attachment(part.get_filename() or "", part.get_content_type(), payload),
+            attachment_index,
+            message_limit=EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
+        )
         attachments.append(
             {
+                **({"enclosed_attachments": enclosed} if enclosed else {}),
                 "index": attachment_index,
                 "filename": part.get_filename() or "",
                 "content_type": part.get_content_type(),
@@ -191,6 +199,8 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         # leak case asks first, and the header was parsed away before the viewer saw it.
         "bcc": str(message.get("bcc") or ""),
         "date": str(message.get("date") or ""),
+        # WHY: the console converts this UTC timestamp; without an offset the header names no time zone (RFC 5322 3.3).
+        "date_iso": email_date_to_utc(str(message.get("date") or "")),
         "message_id": str(message.get("message-id") or ""),
         "in_reply_to": str(message.get("in-reply-to") or ""),
         "references": str(message.get("references") or ""),

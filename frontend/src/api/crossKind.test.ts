@@ -130,7 +130,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     expect(later.every((q) => q.getAll("artifact_type").join() === "web-server-log")).toBe(true);
   });
 
-  it("follows truncated (scan-capped) windows — even ones that return 0 rows — until the page is full", async () => {
+  it("follows truncated (scan-capped) windows: even ones that return 0 rows: until the page is full", async () => {
     // eventlog-logon-session style: the first kind has no match, every window scans 2 rows.
     const records: Record<string, Rec[]> = {
       "windows-system": Array.from({ length: 6 }, (_, i) => ({
@@ -208,6 +208,55 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     });
     const found = await fetchCrossKindPage("r1", ["browser"], 0, 5, undefined, undefined, ["x"], 0);
     expect(found).toMatchObject({ total: null, truncated: true, unreadableRows: 2 });
+  });
+
+  it("a time-sorted listing keeps the server's order across kinds and pages by offset", async () => {
+    const queries: URLSearchParams[] = [];
+    installFetch({
+      "/artifacts": (url) => {
+        if (!url.searchParams.has("sort"))
+          return jsonResponse({
+            artifacts: Object.fromEntries(KINDS.map((k) => [k, { artifacts: [], total: 5 }])),
+          });
+        queries.push(url.searchParams);
+        return jsonResponse({
+          artifacts: {
+            "windows-system": { artifacts: [{ ...RECORDS["windows-system"]?.[4], record_index: 4 }] },
+            browser: {
+              artifacts: [3, 1].map((index) => ({ ...RECORDS.browser?.[index], record_index: index })),
+            },
+          },
+          cross_kind: {
+            order: [
+              ["browser", 3],
+              ["windows-system", 4],
+              ["browser", 1],
+            ],
+            matched: 9,
+            has_more: true,
+            sort: { key: "timestamp", order: "asc", status: "ready", progress: 1 },
+          },
+        });
+      },
+    });
+    const sorted = await fetchArtifactsPage(
+      "run-1",
+      undefined,
+      3,
+      3,
+      undefined,
+      undefined,
+      (available) => available.filter((k) => KINDS.includes(k)),
+      { key: "timestamp", order: "asc" },
+      ["web-server-log"],
+    );
+    expect(keys(sorted.rows)).toEqual(["browser:3", "windows-system:4", "browser:1"]);
+    expect([sorted.total, sorted.sort?.status]).toEqual([9, "ready"]);
+    expect([queries[0]?.get("offset"), queries[0]?.get("sort"), queries[0]?.has("after")]).toEqual([
+      "3",
+      "timestamp",
+      false,
+    ]);
   });
 
   it("a category view sends its kinds (repeated kind=) and pages the same way", async () => {

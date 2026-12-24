@@ -22,7 +22,7 @@ import {
   storeNotice,
 } from "../grid/reviewActions";
 import { noteKey, setSessionNote } from "../grid/sessionNotes";
-import { currentReviewer, DEFAULT_REVIEWER, setReviewer, undoText } from "./author";
+import { currentReviewer, DEFAULT_REVIEWER, reviewerLabel, setReviewer, undoText } from "./author";
 import type { NotePanelTarget } from "./uiStore";
 import "./review.css";
 
@@ -137,10 +137,11 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const save = async () => {
     setBusy(true);
     setError(null);
-    setReviewer(author);
+    if (author.trim()) setReviewer(author);
     const saved = async (notice: string) => {
+      setAuthor(currentReviewer() === DEFAULT_REVIEWER ? "" : currentReviewer());
       setSessionNote(noteKey(runId, row.ref), text.trim());
-      announce(`메모를 저장했습니다 (작성자 ${currentReviewer()}).${notice}`);
+      announce(`메모를 저장했습니다 (작성자 ${reviewerLabel(currentReviewer())}).${notice}`);
       await queryClient.invalidateQueries({ queryKey: ["review-history", runId, row.rowKey] });
     };
     try {
@@ -171,7 +172,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
 
   return (
     <Modal
-      title={`메모·이력 — ${row.title || row.sourcePath || row.rowKey}`}
+      title={`메모·이력: ${row.title || row.rowKey}`}
       wide
       onClose={onClose}
       footer={
@@ -201,7 +202,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
               id={authorId}
               type="text"
               value={author}
-              placeholder={DEFAULT_REVIEWER}
+              placeholder="이름 없음"
               maxLength={60}
               onChange={(event) => setAuthor(event.target.value)}
             />

@@ -21,7 +21,7 @@ FILE_SIGNATURES: tuple[dict[str, object], ...] = (
     {"kind": "jpeg", "signature": b"\xff\xd8\xff", "expected_extensions": {".jpg", ".jpeg", ".jpe"}},
     {"kind": "gif", "signature": (b"GIF87a", b"GIF89a"), "expected_extensions": {".gif"}},
     {"kind": "zip-ooxml", "signature": b"PK\x03\x04", "expected_extensions": {".zip", ".docx", ".xlsx", ".pptx", ".jar", ".odt", ".ods", ".odp"}},
-    {"kind": "ole-cfb", "signature": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "expected_extensions": {".doc", ".xls", ".ppt", ".msg", ".msi"}},
+    {"kind": "ole-cfb", "signature": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "expected_extensions": {".doc", ".xls", ".ppt", ".msg", ".oft", ".msi"}},
     {"kind": "rar", "signature": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00"), "expected_extensions": {".rar"}},
     {"kind": "7zip", "signature": b"7z\xbc\xaf\x27\x1c", "expected_extensions": {".7z"}},
     {"kind": "sqlite", "signature": b"SQLite format 3\x00", "expected_extensions": {".sqlite", ".sqlite3", ".db"}},

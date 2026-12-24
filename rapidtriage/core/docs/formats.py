@@ -11,7 +11,20 @@ from ..doc_text import (
     extract_xls_text,
 )
 
+SAME_FORMAT_KINDS = {
+    "docm": "docx",
+    "dot": "doc",
+    "dotx": "docx",
+    "hwt": "hwp",
+    "pps": "ppt",
+    "ppsx": "pptx",
+    "pptm": "pptx",
+    "xlsm": "xlsx",
+    "xlt": "xls",
+}
+"""Templates, slide shows and macro-enabled files: other names of formats that are read."""
 SUPPORTED_DOC_EXTS = {
+    *(f".{kind}" for kind in SAME_FORMAT_KINDS),
     ".cell",
     ".cfg",
     ".conf",
@@ -33,6 +46,7 @@ SUPPORTED_DOC_EXTS = {
     ".md",
     ".mbox",
     ".msg",
+    ".oft",
     ".odp",
     ".ods",
     ".odt",
@@ -48,6 +62,9 @@ SUPPORTED_DOC_EXTS = {
     ".yaml",
     ".yml",
 }
+LISTED_ONLY_KINDS = {"nxl", "xlsb"}
+"""Documents of the evidence whose text is not read: they stay in the document list and say so."""
+LISTED_DOC_EXTS = SUPPORTED_DOC_EXTS | {f".{kind}" for kind in LISTED_ONLY_KINDS}
 TEXT_EXTS = {
     "cfg",
     "conf",

@@ -12,6 +12,7 @@
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import { INVALID_UNICODE_MARK, isInvalidUnicode, plainText } from "../../contracts/evidenceText";
+import { citedPath } from "../../state/evidenceView";
 import { isRecord, str } from "../grid/columns/common";
 import type { ColumnSpec } from "../grid/types";
 import { evidenceInfo } from "../viewer/evidenceInfo";
@@ -74,7 +75,7 @@ export function locationOf(row: GridRow): string {
 
 export function trailingValues(row: GridRow, context: Partial<ExportContext> | null): string[] {
   return [
-    filled(row.sourcePath),
+    filled(row.sourcePath && citedPath(row.sourcePath)),
     locationOf(row),
     filled(evidenceInfo(row).recovery),
     filled(context?.evidence_number),

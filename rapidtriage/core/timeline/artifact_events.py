@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from ..artifact_profiles import iter_payload_records
+from ..artifact_profiles import iter_payload_records, payload_record_count
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks, is_date_only
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
@@ -20,6 +20,7 @@ from .field_map import (
     TIMELINE_AGGREGATE_TYPES,
     TIMELINE_BUILD_STAMP_FIELDS,
 )
+from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, normalize_event_time
@@ -38,15 +39,27 @@ def extract_artifact_events(
     *,
     stats: TimelineStats | None = None,
 ) -> list[dict[str, object]]:
-    events: list[dict[str, object]] = []
+    return list(iter_artifact_events(payload, input_path, stats=stats))
+
+
+def iter_artifact_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+    mft_records: ListedMftRecords | None = None,
+) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
     present_types = _payload_artifact_types(payload)
     # JSONL-backed run payloads keep only a preview inline; stream every row
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
+    row_count = payload_record_count(payload)
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
+            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
+        ):
             break
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         artifact_path = str(artifact.get("path", ""))
@@ -83,6 +96,10 @@ def extract_artifact_events(
             if normalized is None:
                 continue
             timestamp, timezone, source_timezone = normalized
+            listed = None
+            if mft_records is not None and artifact_type == "mft-record":
+                listed = mft_records.same_event(artifact_path, details.get("record_number"), timestamp)
+                timestamp = listed[1] if listed else timestamp
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -132,7 +149,7 @@ def extract_artifact_events(
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
-                "record_key": f"{artifact_path}|{identity}|{element_identity}",
+                "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",
             }
             if detail_event.get("scope") == "key":
@@ -147,9 +164,8 @@ def extract_artifact_events(
                 event["labels"] = [event["timestamp_kind"], *dict.fromkeys(extra_labels)]
                 if stats is not None:
                     stats.label_merges[event_type] += len(event["labels"]) - 1
-            events.append(event)
-    events.extend(inventory.events(stats))
-    return events
+            yield event
+    yield from inventory.events(stats)
 
 
 def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:
@@ -179,7 +195,13 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         ) if item)
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
-        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}"
+        copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
+        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
+    if artifact_type == "cloud-sync-event" and context.get("operation_label"):
+        what = context.get("item_path") or context.get("account") or ""
+        return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
+    if artifact_type == "windows-search-missing-file":
+        return f"지금 증거에 없는 파일(Windows 검색 색인 기록): {context.get('item_path') or ''}"
     if artifact_type == "linux-journald-entry":
         return f"journald #{context.get('sequence_number', '')}"
     if artifact_type in EVENTLOG_TYPES:
@@ -219,7 +241,7 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         bits = [
             "SetupAPI device install section start:",
             str(context.get("device_id") or Path(artifact_path).name),
-            f"— 원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
+            f"원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
             "(시간대 미확정: UTC 오프셋 없음)",
         ]
         return " ".join(bit for bit in bits if bit)

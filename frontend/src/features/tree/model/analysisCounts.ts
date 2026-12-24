@@ -53,12 +53,12 @@ function subViewValues(target: DomainTarget, col: string): string[] {
 }
 
 const LOGFILE_STATUS_REASONS: Readonly<Record<string, string>> = {
-  absent: "$LogFile 입력 없음 — 이미지에서 $LogFile을 추출하지 못했거나 추출한 $MFT 옆에 $LogFile이 없습니다",
-  disabled: "$LogFile 파싱 꺼짐 — NTFS 메타 분석을 $LogFile 파싱을 켜고 다시 실행하면 나타납니다",
+  absent: "$LogFile 입력 없음: 이미지에서 $LogFile을 추출하지 못했거나 추출한 $MFT 옆에 $LogFile이 없습니다",
+  disabled: "$LogFile 파싱 꺼짐: NTFS 메타 분석을 $LogFile 파싱을 켜고 다시 실행하면 나타납니다",
 };
 
 const MISMATCH_STATUS_REASONS: Readonly<Record<string, string>> = {
-  disabled: "타임스탬프 불일치 판정 꺼짐 — NTFS 메타 분석을 불일치 판정을 켜고 다시 실행하면 나타납니다",
+  disabled: "타임스탬프 불일치 판정 꺼짐: NTFS 메타 분석을 불일치 판정을 켜고 다시 실행하면 나타납니다",
   "no-mft": "$MFT를 파싱하지 못해 타임스탬프 불일치를 판정하지 않았습니다",
   "too-large": "$MFT가 파싱 한도를 넘어 타임스탬프 불일치를 판정하지 않았습니다(추출 파일은 보존됨)",
   too_large: "$MFT가 파싱 한도를 넘어 타임스탬프 불일치를 판정하지 않았습니다(추출 파일은 보존됨)",
@@ -91,28 +91,16 @@ const EXTRACTION_TARGET_LABELS: Readonly<Record<string, string>> = {
   boot: "$Boot",
 };
 
-/** Reason of an ntfs-meta job that read only $Boot because Sleuth Kit is missing (R6 S2). */
-export const BOOT_ONLY_NATIVE_REASON =
-  "Sleuth Kit이 없어 $Boot만 읽음 — $MFT·USN·$LogFile 미추출. Sleuth Kit(mmls·fls·icat)을 PATH에 설치한 뒤 NTFS 메타 분석을 다시 실행하세요";
-
-/**
- * Why an ntfs-meta sub-view is empty because its input was never extracted: the Sleuth Kit-less
- * $Boot-only fallback (`extraction_status: "boot-only-native"`), else the job's `summary.skipped`
- * entry of the source's target ("$MFT 추출 안 됨 — <사유>").
- */
 function skippedExtraction(summary: Record<string, unknown>, sources: readonly string[]): string | undefined {
   const targets = new Set(sources.flatMap((source) => SOURCE_EXTRACTION_TARGETS[source] ?? []));
   if (!targets.size) return undefined;
-  if (summary.extraction_status === "boot-only-native" && !(targets.size === 1 && targets.has("boot"))) {
-    return BOOT_ONLY_NATIVE_REASON;
-  }
   const skipped = Array.isArray(summary.skipped) ? summary.skipped : [];
   for (const entry of skipped) {
     if (!entry || typeof entry !== "object") continue;
     const { target, reason } = entry as Record<string, unknown>;
     if (typeof target === "string" && targets.has(target)) {
       const name = EXTRACTION_TARGET_LABELS[target] ?? target;
-      return `${name} 추출 안 됨${typeof reason === "string" && reason ? ` — ${reason}` : ""}`;
+      return `${name} 추출 안 됨${typeof reason === "string" && reason ? `: ${reason}` : ""}`;
     }
   }
   return undefined;
@@ -142,7 +130,7 @@ export function analysisEmptyReason(
     const status = typeof summary.logfile_status === "string" ? summary.logfile_status : "";
     if (status === "failed") {
       const error = typeof summary.logfile_error === "string" ? summary.logfile_error : "";
-      return `$LogFile 읽기 실패${error ? ` — ${error}` : ""}`;
+      return `$LogFile 읽기 실패${error ? `: ${error}` : ""}`;
     }
     if (LOGFILE_STATUS_REASONS[status]) return LOGFILE_STATUS_REASONS[status];
   }
@@ -165,7 +153,7 @@ export function analysisEmptyReason(
   // An empty selection carves every signature kind.
   if (kinds.length && selected.length && !kinds.some((kind) => selected.includes(kind))) {
     const names = kinds.map((kind) => CARVE_KINDS.find((choice) => choice.id === kind)?.label ?? kind);
-    return `카빙에서 이 서명 종류(${names.join(", ")})를 선택하지 않았습니다 — 카빙을 이 종류를 포함해 다시 실행하면 나타납니다`;
+    return `카빙에서 이 서명 종류(${names.join(", ")})를 선택하지 않았습니다. 카빙을 이 종류를 포함해 다시 실행하면 나타납니다`;
   }
   return undefined;
 }

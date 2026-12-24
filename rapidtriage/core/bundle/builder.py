@@ -14,6 +14,7 @@ from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
+from ..moved_run import evidence_locator
 from ..submission import (
     REPORT_MAX_ITEMS,
     build_submission_manifest,
@@ -92,6 +93,15 @@ def archive_sha256_path(archive: Path) -> Path:
     return archive.with_name(f"{archive.name}.sha256")
 
 
+def recorded_archive_sha256(archive: Path) -> str | None:
+    """The SHA-256 recorded when ``archive`` was built (``None`` for a bundle without the ``.sha256`` file)."""
+    try:
+        digest = archive_sha256_path(archive).read_text(encoding="utf-8").split(maxsplit=1)[0]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return None
+    return digest if len(digest) == 64 else None
+
+
 def build_submission_bundle(
     *,
     case_json: Path,
@@ -105,6 +115,9 @@ def build_submission_bundle(
     history_dir: Path | None = None,
     run_summary: Mapping[str, object] | None = None,
     run_audit: Mapping[str, object] | None = None,
+    report_details: Mapping[str, object] | None = None,
+    intake_evidence: Mapping[str, object] | None = None,
+    acquisitions: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -114,7 +127,8 @@ def build_submission_bundle(
     manifest cannot carry stops the bundle (:class:`BundleError`).
 
     ``run_summary`` and ``run_audit`` are the records of the run the evidence came from; without
-    them the report states tool, source and processing limits as unknown.
+    them the report states tool, source and processing limits as unknown. ``report_details``,
+    ``intake_evidence`` and ``acquisitions`` fill the report cover and the evidence table (:func:`build_case_report_markdown`).
 
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
@@ -129,6 +143,7 @@ def build_submission_bundle(
         allowed_roots=allowed_roots,
         include_all=include_all,
         max_items=max_items,
+        locate=evidence_locator(run_summary) if run_summary else str,
     )
     missing = missing_submission_message(manifest)
     if missing:
@@ -158,12 +173,14 @@ def build_submission_bundle(
         run_audit=run_audit,
         case_payload=case_payload,
         submission_manifest=manifest,
-        metadata={"title": title or case_payload.get("title") or "디지털 증거 검토 번들"},
+        metadata={**(report_details or {}), "title": title},
+        intake_evidence=intake_evidence,
+        acquisitions=acquisitions,
         attachments=BUNDLE_MEMBERS,
         attachments_note=BUNDLE_CONTENT_NOTE,
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8", errors=PLAIN_ERRORS)
+    reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8", errors=PLAIN_ERRORS)
     outputs = {
         "manifest": str(manifest_path),
         "selected_evidence": str(selected_path),

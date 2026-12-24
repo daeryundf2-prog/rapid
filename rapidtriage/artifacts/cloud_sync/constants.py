@@ -21,6 +21,8 @@ OPERATION_LABELS: dict[str, str] = {
     "rename": "이름 변경·이동",
     "share": "공유",
     "unshare": "공유 해제",
+    "sign-in": "계정 로그인",
+    "sign-out": "계정 로그아웃",
 }
 
 # --- caps -------------------------------------------------------------------------
@@ -70,6 +72,7 @@ ASCII_RUN_RE = re.compile(rb"[\x20-\x7e]{3,1024}")
 # UTF-16LE runs of ASCII and Hangul syllables (U+AC00-U+D7A3): Korean file names in log parameters.
 UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00|[\x00-\xff][\xac-\xd7]){4,512}")
 LOG_KEYWORDS = (b"upload", b"download", b"hydrat", b"delete", b"recycle", b"rename", b"move", b"share", b"sharing")
+DRIVE_LOG_NAME_RE = re.compile(r"^sync_log.*\.log(?:\.\d+)?$")
 SOURCE_SUFFIX_EXCLUDED = ("-wal", "-shm", "-journal")
 # URL-like row fields: credential query values are replaced, the raw value's sha256 kept in ``<field>_sha256``.
 URL_FIELDS = ("site_url", "item_path", "url")

@@ -34,7 +34,7 @@ from rapidtriage.artifacts.windows.recent_files.lnk import (
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.artifacts.windows.registry_depth.network import channel_hints_ssid
 from rapidtriage.artifacts.windows.system.tasks import task_temporal_profile
-from rapidtriage.core.run.markdown import build_disclosure_section
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.windows_versions import windows_os_name
@@ -168,9 +168,9 @@ class RegistryValueTests(unittest.TestCase):
 
     def test_report_of_an_older_run_names_windows_11(self) -> None:
         stored = {"product_name": "Windows 10 Pro", "display_version": "23H2", "current_build": "22631"}
-        section = build_disclosure_section({"registry_context": {"os_version": stored}})
-        self.assertIn("'os_name': 'Windows 11 Pro'", section)
-        self.assertIn("'product_name': 'Windows 10 Pro'", section)
+        report = build_run_report({"disclosures": {"registry_context": {"os_version": stored}}})
+        self.assertIn("| 운영체제 | Windows 11 Pro 23H2 22631 |", report)
+        self.assertNotIn("Windows 10", report)
 
     def test_korean_wireless_network_name(self) -> None:
         def hint(name: bytes) -> dict[str, str]:

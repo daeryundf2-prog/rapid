@@ -1,5 +1,6 @@
 import { isArchiveEntryPath, type SourceMetadata, type SourcePreview } from "../../../../api/viewer";
 import type { ViewerTarget } from "../../../../contracts/viewer";
+import { shownPath, useEvidenceView } from "../../../../state/evidenceView";
 import { zipTimeLabel } from "../ArchiveView";
 import { HashValue } from "./CopyButton";
 import { TimeValue } from "./EntryValue";
@@ -26,14 +27,21 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps & { targ
   const size = file?.size ?? preview?.size;
   const mime = file?.mime_type ?? preview?.mime_type;
   const modified = file?.modified_at ?? preview?.modified_at;
+  const view = useEvidenceView(target.runId);
+  const shown = target.sourcePath ? shownPath(target.sourcePath, target.runId) : "";
   return (
     <dl className="viewer-dl">
       <Fact term="경로" className="mono viewer-break">
-        {target.sourcePath ?? "원본 경로 없음(파생 항목)"}
+        {shown || "원본 경로 없음(파생 항목)"}
       </Fact>
       {preview?.container_path ? (
         <Fact term="컨테이너" className="mono viewer-break">
-          {preview.container_path}
+          {shownPath(preview.container_path, target.runId)}
+        </Fact>
+      ) : null}
+      {target.sourcePath && shown !== target.sourcePath ? (
+        <Fact term={view?.extracted ? "추출 사본 위치" : "이 PC의 위치"} className="mono viewer-break">
+          {target.sourcePath}
         </Fact>
       ) : null}
       {typeof size === "number" ? <Fact term="크기">{`${size.toLocaleString("ko-KR")}바이트`}</Fact> : null}
@@ -77,12 +85,7 @@ export function ValidationFacts({ preview, metadata }: FileFactsProps) {
   const status = preview?.viewer_metadata?.preview_status;
   return (
     <dl className="viewer-dl">
-      {status ? (
-        <Fact term="미리보기">
-          {PREVIEW_STATUS[status] ?? status}
-          {preview?.viewer_metadata?.parser ? ` (${preview.viewer_metadata.parser})` : ""}
-        </Fact>
-      ) : null}
+      {status ? <Fact term="미리보기">{PREVIEW_STATUS[status] ?? status}</Fact> : null}
       <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
     </dl>
   );

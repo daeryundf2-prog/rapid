@@ -304,6 +304,7 @@ def _resume_completed_extraction(
         complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
         warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
     else:
+        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
         warnings.extend(gap_notes({"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))
     return E01ExtractionResult(
         source_path=context.source_path,

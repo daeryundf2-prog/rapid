@@ -12,7 +12,7 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.deleted_storage import storage_reuse
 from rapidtriage.core.e01.native_extraction import (
-    _native_coverage_warnings,
+    native_coverage_notes,
     native_recovered_manifest,
 )
 from rapidtriage.core.e01_extract_engine import load_extract_extension
@@ -64,9 +64,9 @@ class ShortFileTests(unittest.TestCase):
                     self.assertEqual(result["stats"]["short_files"], 1)
                     if engine == "rust":
                         self.assertEqual(result["extract_engine"]["active"], "rust")
-        warnings = _native_coverage_warnings(result["stats"])
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("1 recovered files are shorter than", warnings[0])
+        missing, reading = native_coverage_notes(result["stats"])
+        self.assertEqual((len(missing), reading), (1, []))
+        self.assertIn("파일 1개는 기록된 크기보다 짧게", missing[0])
 
 
 @unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")

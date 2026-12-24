@@ -55,7 +55,7 @@
     1,
     "The caller passes the hive instance status after decoding, including fallback."
   ],
-  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|9a038e044c10b47d60a0": [
+  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|e24a41a4b08a42d955d4": [
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
@@ -162,10 +162,6 @@
   "split-open|rapidtriage/artifacts/windows/filesystem/recycle_bin.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/signature_mismatch.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
   "split-open|rapidtriage/artifacts/windows/filesystem/usn_rows.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
     1,

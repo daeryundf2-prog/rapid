@@ -12,7 +12,17 @@ from ..json_safe import json_default
 
 # WHY: only these collectors have byte-identical JSONL and profiles on both row writers
 # (tests/test_artifact_row_kernels.py).
-ROW_KERNEL_KINDS = frozenset({"windows-prefetch", "windows-registry", "recent-files", "windows-shellbags"})
+ROW_KERNEL_KINDS = frozenset(
+    {
+        "email",
+        "recent-files",
+        "windows-execution",
+        "windows-filesystem",
+        "windows-prefetch",
+        "windows-registry",
+        "windows-shellbags",
+    }
+)
 
 
 def _native_row_kernels(collector: object, collector_kind: str) -> object:

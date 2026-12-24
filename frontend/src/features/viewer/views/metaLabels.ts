@@ -11,6 +11,7 @@
  * 검증 계획 해시").
  */
 
+import { artifactTypeLabel } from "../../filters/typeLabels";
 import { FIELD_LABELS } from "../../grid/columns/fieldColumns";
 
 export const META_LABELS: Record<string, string> = {
@@ -73,7 +74,7 @@ export const META_LABELS: Record<string, string> = {
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
   // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
-  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
+  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",
   sourceRecord: "원본 레코드 위치",
@@ -265,7 +266,7 @@ export const META_LABELS: Record<string, string> = {
   translation_plan: "번역 계획",
   thumbnail_preview: "썸네일 미리보기",
   visual_classification: "자동 분류(규칙 기반 추정)",
-  similarity_bucket: "유사도 묶음(pHash 앞 8자리 — 검증 필요)",
+  similarity_bucket: "유사도 묶음(pHash 앞 8자리: 검증 필요)",
   color_signature: "색 분포 서명(2×2 평균 RGB)",
   color_signature_method: "색 분포 서명 방식",
   gallery_review_mode: "갤러리 검토 방식",
@@ -498,6 +499,95 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "dimension-channel-rule": "크기·채널 규칙",
   "triage-hint": "선별 힌트(검증 안 됨)",
   "rgb-mean-2x2": "2×2 평균 RGB",
+  "deleted-entry": "삭제된 항목",
+  "orphan-record": "상위 폴더 기록이 없는 항목",
+  "mft-record-not-in-use": "사용하지 않는 MFT 레코드(삭제됨)",
+  "mft-file-record-not-in-use": "사용하지 않는 MFT 레코드(삭제됨)",
+  "mft-extension-record": "MFT 확장 레코드",
+  "content-free": "내용이 있던 자리가 비어 있음",
+  "content-resident": "내용이 MFT 안에 있음",
+  "signature-matches-extension": "확장자와 일치",
+  "extension-signature-mismatch": "확장자와 다름",
+  "extension-expected-signature-missing": "확장자에 맞는 서명이 없음",
+  "magic-not-expected-for-extension": "확장자와 다른 서명이 있음",
+  "not-applicable": "해당 없음",
+  "not-applied": "적용 안 함",
+  "not-configured": "설정 안 함",
+  "not-required": "필요 없음",
+  "valid-with-warnings": "유효(경고 있음)",
+  "parse-error": "해석 오류",
+  "read-error": "읽기 오류",
+  "empty-or-unreadable": "비었거나 읽을 수 없음",
+  "content-not-image": "이미지가 아닌 내용",
+  "present-not-replayed": "있음(반영하지 않음)",
+  "present-but-unrecognized": "있음(알 수 없는 형식)",
+  "partial-parent-reference-missing": "일부(상위 폴더 기록 없음)",
+  "not-present-in-record": "레코드에 없음",
+  "not-applied-trailer-mismatch": "적용 안 함(끝 표식 불일치)",
+  "sia-earlier-than-fna": "$SI 시각이 $FN 시각보다 이름",
+  "category-not-selected": "선택한 범주가 아님",
+  "filesystem-scan": "파일 시스템 검사",
+  "ntfs-deleted-record": "NTFS 삭제 레코드",
+  "native-ads-stream": "숨은 스트림(ADS)",
+  "native-recovered-ads-stream": "복구한 숨은 스트림(ADS)",
+  "native-pst-reader": "내장 PST 판독기",
+  "recycle-bin-i-file": "휴지통 정보 파일($I)",
+  "ntfs-mft": "NTFS $MFT",
+  "ntfs-logfile": "NTFS $LogFile",
+  "by-value": "파일 내용 첨부",
+  "file-content": "파일 내용",
+  "registry-hive": "레지스트리 하이브",
+  "named-data-stream": "이름 있는 데이터 스트림",
+  "skipped-optional-dependency": "필요한 모듈이 없어 건너뜀",
+  "bounded-scan-parent-cache": "읽은 범위 안의 상위 폴더 기록으로 확인",
+  "filename-plus-parent-reference-only": "파일 이름과 상위 폴더 번호만 확인",
+  "decoded-preview": "앞부분 해석",
+  "resident-data-no-runlist": "MFT 안에 저장(별도 자리 없음)",
+};
+
+const DELETION = {
+  deleted: "삭제됨",
+  allocated: "삭제되지 않음",
+  active: "삭제되지 않음",
+  existing: "삭제되지 않음",
+  orphan: "상위 폴더 기록 없음",
+};
+const SIGNATURE_KINDS = {
+  "7zip": "7z 압축 파일",
+  "binary-unknown": "알 수 없는 이진 파일",
+  empty: "빈 파일",
+  gif: "GIF 이미지",
+  "high-entropy-binary": "암호화나 압축으로 보이는 이진 파일",
+  "hwp-v3": "한글 3.0 문서",
+  jpeg: "JPEG 이미지",
+  "ole-cfb": "OLE 문서(이전 Office·한글)",
+  pdf: "PDF 문서",
+  png: "PNG 이미지",
+  rar: "RAR 압축 파일",
+  sqlite: "SQLite 데이터베이스",
+  webp: "WebP 이미지",
+  "windows-evtx": "이벤트 로그(EVTX)",
+  "windows-minidump": "메모리 덤프(미니덤프)",
+  "windows-pe": "Windows 실행 파일",
+  "windows-prefetch-mam": "Prefetch(압축)",
+  "windows-prefetch-scca": "Prefetch",
+  "windows-registry-hive": "레지스트리 하이브",
+  "windows-shell-link": "바로 가기(LNK)",
+  "zip-ooxml": "ZIP·Office 문서",
+};
+const VALIDITY = {
+  valid: "유효",
+  rejected: "제외됨",
+  unverified: "검증 안 됨",
+  match: "일치",
+  mismatch: "불일치",
+  unrecognized: "알 수 없는 형식",
+  unreadable: "읽을 수 없음",
+  absent: "없음",
+  applied: "적용함",
+  normalized: "정리함",
+  consistent: "일치",
+  summarized: "요약함",
 };
 
 /**
@@ -516,6 +606,45 @@ export const META_KEYED_VALUE_LABELS: Record<string, Record<string, string>> = {
     ef: "외부 저장소(앱)",
     k: "키-값 백업",
     obb: "확장 파일(OBB)",
+  },
+  deletionState: DELETION,
+  deletion_state: DELETION,
+  is_deleted: DELETION,
+  attributes: {
+    archive: "보관",
+    compressed: "압축",
+    encrypted: "암호화",
+    hidden: "숨김",
+    "not-content-indexed": "색인 제외",
+    offline: "오프라인",
+    readonly: "읽기 전용",
+    "reparse-point": "재분석 지점",
+    sparse: "스파스",
+    system: "시스템",
+    temporary: "임시",
+  },
+  detected: SIGNATURE_KINDS,
+  expected: SIGNATURE_KINDS,
+  detected_signature_kind: SIGNATURE_KINDS,
+  expected_signature_kinds: SIGNATURE_KINDS,
+  status: VALIDITY,
+  state: VALIDITY,
+  signature_status: VALIDITY,
+  metadata_status: VALIDITY,
+  validation_status: VALIDITY,
+  record_validation_status: VALIDITY,
+  sequence_validation_status: VALIDITY,
+  timestamp_validation_status: VALIDITY,
+  transaction_log_status: VALIDITY,
+  usa_fixup_application_status: VALIDITY,
+  content_state: { free: "비어 있음", resident: "MFT 안에 저장", overwritten: "다른 파일이 덮어씀" },
+  original_path_state: { unnamed: "이름 없음" },
+  zone_name: {
+    internet: "인터넷",
+    "local-intranet": "로컬 인트라넷",
+    "local-machine": "이 컴퓨터",
+    "restricted-sites": "제한된 사이트",
+    "trusted-sites": "신뢰할 수 있는 사이트",
   },
   inner_extract_skipped: { cap: "상한 도달" },
   inner_extract_skipped_reason: {
@@ -554,9 +683,20 @@ export function isRawToken(value: string): boolean {
  */
 export function metaValueLabel(value: unknown, key?: string): string | null {
   if (typeof value === "boolean") return value ? "예" : "아니요";
+  if (Array.isArray(value)) {
+    const parts = value.map((part) => (typeof part === "string" ? metaValueLabel(part, key) : null));
+    return parts.length && parts.every((part) => part !== null) ? parts.join(", ") : null;
+  }
   if (typeof value !== "string") return null;
-  const keyed = key ? META_KEYED_VALUE_LABELS[key]?.[value] : undefined;
+  const last = key
+    ?.split(".")
+    .at(-1)
+    ?.replace(/\[\d+\]$/, "");
+  const readings = last ? META_KEYED_VALUE_LABELS[last] : undefined;
+  const keyed = readings?.[value];
   if (keyed) return keyed;
+  if (readings && value.includes(", ")) return metaValueLabel(value.split(", "), key);
+  if (last === "artifact_type" || last === "profile_ref") return artifactTypeLabel(value);
   const direct = META_VALUE_LABELS[value] ?? META_VALUE_LABELS[value.toLowerCase()];
   if (direct) return direct;
   if (!isRawToken(value)) return null;

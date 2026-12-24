@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
+from ..docs.mail_text import document_hit
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
 from ..search_budget import SourceScan
@@ -124,14 +125,13 @@ def search_docs(
                 "source": "documents",
                 "kind": kind,
                 "path": str(path),
-                "title": path.name,
+                **document_hit(candidate, text, matched[0]),
                 "matched_keywords": matched,
                 "preview": build_preview(text, matched[0]),
                 "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                 # WHY: A document outside the run's keyword hits (docs.json ``results``) is still a docs.json
                 # candidate; its candidates ordinal names the source record the case DB resolves for a verdict.
                 "pointer": f"/results/{result_index_by_path[str(path)]}" if str(path) in result_index_by_path else f"/candidates/{index}",
-                "metadata": dict(candidate),
             },
         )
         if reached:

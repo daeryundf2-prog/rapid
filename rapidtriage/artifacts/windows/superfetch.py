@@ -314,8 +314,8 @@ def decompress_mem0(raw: bytes) -> tuple[bytes, dict[str, object]]:
     Each block decompresses to 64 KiB (or the remaining declared size). Output is bounded by
     :data:`MAX_SUPERFETCH_SCAN_BYTES`; a short or corrupt block ends the walk and is disclosed.
     """
+    from .prefetch.mam import xpress_huffman_decompress
     from .xpress_huffman import MAX_OUTPUT_BYTES, XpressHuffmanError
-    from .xpress_huffman import decompress as xpress_huffman_decompress
 
     declared = int.from_bytes(raw[4:8], "little") if len(raw) >= 8 else 0
     detail: dict[str, object] = {"declared_uncompressed_size": declared, "blocks_decompressed": 0}

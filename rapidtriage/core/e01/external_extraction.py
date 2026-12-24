@@ -223,7 +223,7 @@ def extract_e01_external(
             command_history=tuple(command_history),
             warnings=tuple(warnings),
             resume_status=build_e01_resume_status(checkpoint_path, checkpoint_payload, resumed=False),
-            recovered_root_manifest=recovered_manifest,
+            recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
             segment_set_profile=context.segment_set_profile,
             recovery_scope=recovery_scope,
             mount_strategy=mount_strategy,

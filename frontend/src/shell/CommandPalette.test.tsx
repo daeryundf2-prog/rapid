@@ -98,7 +98,8 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(input());
     const listbox = screen.getByRole("listbox");
     expect(input().getAttribute("aria-controls")).toBe(listbox.id);
-    expect(screen.getAllByRole("group").length).toBe(3);
+    expect(screen.getAllByRole("group").length).toBe(1);
+    expect(screen.queryByText("처리 작업 취소")).toBeNull();
     expect(activeOption()?.getAttribute("aria-selected")).toBe("true");
   });
 
@@ -109,6 +110,9 @@ describe("CommandPalette", () => {
       "테마 전환",
       "‘테마’ 전체 검색케이스를 먼저 선택하세요",
     ]);
+    act(() => {
+      registerCommand({ id: "app.second", label: "둘째 명령", group: "app", run: vi.fn() });
+    });
     fireEvent.change(input(), { target: { value: "" } });
     const first = activeOption()?.textContent;
     fireEvent.keyDown(input(), { key: "ArrowDown" });
@@ -175,9 +179,9 @@ describe("CommandPalette", () => {
 
   it("lists runnable commands of a group before the disabled ones", () => {
     setup();
-    registerCommand({ id: "case.open.a", label: "하 케이스 열기", group: "case", run: vi.fn() });
-    fireEvent.change(input(), { target: { value: " " } });
-    const caseOptions = options().filter((o) => /케이스 열기|처리 작업 취소/.test(o.textContent ?? ""));
+    registerCommand({ id: "case.open.a", label: "하 처리 작업 열기", group: "case", run: vi.fn() });
+    fireEvent.change(input(), { target: { value: "처리 작업" } });
+    const caseOptions = options().filter((o) => /처리 작업 (열기|취소)/.test(o.textContent ?? ""));
     expect(caseOptions.map((o) => o.getAttribute("aria-disabled"))).toEqual([null, "true"]);
   });
 

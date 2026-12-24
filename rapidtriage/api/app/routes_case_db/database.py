@@ -7,12 +7,14 @@ import sqlite3
 import threading
 import weakref
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
 from ....core.case_db import ACTIVE_MARK_SQL, CaseDatabase, CaseDatabaseError
 from ....core.case_db.run_attribution import run_is_imported
+from ....core.case_db.run_case import find_run_case
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.jobs import RunJobStore
 from ....core.keyword_packs import KeywordPackError, resolve_keyword_packs
@@ -106,7 +108,8 @@ def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
     """Review tallies of the run's case DB and case JSON."""
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
-    database_path, case_id = canonical_run_case(job.summary, run_id)
+    found = find_run_case(job.summary, run_id)
+    database_path, case_id = found.database, found.case_id
     db_exists = database_path.is_file()
     by_status, db_include, cleared = _mark_counts(database_path, case_id) if db_exists else ({}, 0, 0)
     bookmarks, bookmarks_in_report = _bookmark_counts(output_dir / "rapidtriage-case.json")
@@ -121,6 +124,7 @@ def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
         "include_in_report": db_include,
         "case_json": {"bookmarks": bookmarks, "include_in_report": bookmarks_in_report},
         "report_candidates": db_include + bookmarks_in_report,
+        "other_cases": [asdict(case) for case in found.others],
     }
 
 
@@ -160,7 +164,7 @@ def ensure_case_database(
             import_result = None
             if not already_imported:
                 import_result = database.import_run_output(
-                    output_dir, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                    job.summary, case_id=case_id, case_name=case_name, api_run_id=run_id,
                     source_allowed=run_source_filter(job.summary),
                     actor=resolve_request_reviewer(None) or "local-user",
                     only_once=True,

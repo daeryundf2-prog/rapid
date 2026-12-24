@@ -897,9 +897,9 @@ Units are in 512-byte sectors
                     root / "stage",
                     tool_resolver=lambda _: None,
                 )
-            cap_warning = next(warning for warning in result.warnings if "safety cap" in warning)
+            cap_warning = next(warning for warning in result.warnings if "파일 수 상한" in warning)
             # The active (env-overridable) cap and the variable that raises it, not a fixed 200,000.
-            self.assertIn("50,000-file safety cap", cap_warning)
+            self.assertIn("상한 50,000개", cap_warning)
             self.assertIn("RAPIDTRIAGE_NATIVE_MAX_EXTRACT_FILES", cap_warning)
             checkpoint = json.loads(
                 (root / "stage" / "rapidtriage-e01-stage-status.json").read_text(encoding="utf-8")

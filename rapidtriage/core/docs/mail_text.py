@@ -5,15 +5,61 @@ from __future__ import annotations
 import email
 import html
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
+from ..pst.mailbox import MAIL_KINDS
+from ..text_runs import ascii_runs, utf16le_runs
+from ..textnorm import locate_normalized
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
+UNTITLED_MAIL = "제목 없는 메일"
+_ATTACHMENT_LINE = re.compile(r"^\[첨부: (.*)\]$", re.MULTILINE)
+
+
+def attachment_heading(name: str) -> str:
+    """The line that starts the text of an attached file in the text of its mail."""
+    return f"[첨부: {name}]"
+
+
+def attachment_at(text: str, position: int, names: Sequence[str]) -> str:
+    """Which of ``names`` (the attachments with text, in order) holds ``position`` of a mail's text; empty for the mail's own text.
+
+    Headings are paired from the end, so a line of the mail body that looks like one is no attachment.
+    """
+    headings = [(found[1], found.start()) for found in _ATTACHMENT_LINE.finditer(text)]
+    for name in reversed(names):
+        start = -1
+        while headings and start < 0:
+            heading, at = headings.pop()
+            start = at if heading == name else -1
+        if 0 <= start <= position:
+            return name
+    return ""
+
+
+def indexed_attachments(row: Mapping[str, object]) -> list[str]:
+    """Attachments of a document row whose text is part of its text; none for an mbox, where the next message follows them."""
+    names = row.get("attachments_indexed")
+    return [str(name) for name in names] if isinstance(names, list) and row.get("item_kind") != "mailbox" else []
+
+
+def document_title(row: Mapping[str, object]) -> str:
+    """How a document row is named in lists: the subject of a mail, else the last part of its path."""
+    name = Path(str(row.get("path") or "").replace("\\", "/")).name
+    return str(row.get("title") or "") or (UNTITLED_MAIL if row.get("item_kind") in MAIL_KINDS else name)
+
+
+def document_hit(row: Mapping[str, object], text: str, keyword: str) -> dict[str, object]:
+    """``title`` and ``metadata`` of a search hit on a document row; the metadata names the attachment that holds the first match."""
+    names = indexed_attachments(row)
+    located = locate_normalized(text, keyword) if names else None
+    attachment = attachment_at(located[0], located[1], names) if located else ""
+    return {"title": document_title(row), "metadata": {**row, **({"matched_attachment": attachment} if attachment else {})}}
 
 
 def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
@@ -81,35 +127,13 @@ def _email_part_to_text(part: EmailMessage) -> str:
 
 
 def _extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            strings.append(current.decode("ascii", errors="ignore"))
-        current.clear()
-    if len(current) >= min_chars:
-        strings.append(current.decode("ascii", errors="ignore"))
-    return strings
+    return [text for _offset, text in ascii_runs(blob, min_chars=min_chars)]
 
 
 def _extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
-    strings: list[str] = []
-    for start in (0, 1):
-        current = bytearray()
-        for index in range(start, len(blob) - 1, 2):
-            value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-            if 32 <= value <= 126:
-                current.extend(blob[index : index + 2])
-                continue
-            if len(current) >= min_chars * 2:
-                strings.append(current.decode("utf-16le", errors="ignore").strip())
-            current.clear()
-        if len(current) >= min_chars * 2:
-            strings.append(current.decode("utf-16le", errors="ignore").strip())
-    return strings
+    return [
+        text.strip() for start in (0, 1) for _offset, text in utf16le_runs(blob, min_chars=min_chars, start=start)
+    ]
 
 
 def _unique_strings(values: list[str]) -> list[str]:

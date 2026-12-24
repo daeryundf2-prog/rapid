@@ -11,7 +11,7 @@ import pytest
 from rapidtriage.cli import case as cli_case
 from rapidtriage.cli import main
 from rapidtriage.core import case
-from rapidtriage.core.case_report import bookmark_record_time_line
+from rapidtriage.core.report_items import included_items
 
 
 def _source(tmp_path: Path, count: int = 3) -> Path:
@@ -110,5 +110,5 @@ def test_bookmark_time_is_never_the_extraction_time(tmp_path: Path, times: dict[
 
     assert bookmark["snapshot"]["timestamp"] == expected
     assert len(again) == 1
-    line = bookmark_record_time_line(bookmark)
-    assert line == (f"- 기록 시각: `{expected}`" if expected else "")
+    [reported] = included_items({"items": [bookmark]}, {})
+    assert reported.time == expected

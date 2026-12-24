@@ -151,7 +151,7 @@ describe("record-field columns: discovery and promotion", () => {
     expect(col.value(row)).toBe(12);
     expect(promotedColumn("list").format?.(row)).toBe("a, b");
     expect(promotedColumn("long_text").format?.(row)).toHaveLength(601);
-    expect(promotedColumn("volume_serial").header).toBe("volume_serial");
+    expect(promotedColumn("zz_unlabelled").header).toBe("zz unlabelled");
     expect(promotedColumn("file_sha256").mono).toBe(true);
     expect(promotedColumn("run_count").mono).toBe(false);
   });
@@ -530,7 +530,7 @@ describe("summary rules (§4.3)", () => {
       ).detail,
     ).toBe("dori · @reboot");
   });
-  it('systemd: exec_start is a list — the command, never `["…"]` or `[]`', () => {
+  it('systemd: exec_start is a list: the command, never `["…"]` or `[]`', () => {
     expect(
       summarizeArtifact(
         "linux-systemd-service",
@@ -691,7 +691,7 @@ describe("review fixes: list keys, unshareable keys, header collisions, time key
     expect(promotedColumn("header_executable_name", { takenHeaders: taken }).header).toBe(
       "실행 파일 (header_executable_name)",
     );
-    expect(promotedColumn("volume_serial", { takenHeaders: taken }).header).toBe("volume_serial");
+    expect(promotedColumn("volume_serial", { takenHeaders: taken }).header).toBe("볼륨 시리얼");
   });
 
   it("keys with whitespace / comma / colon are flagged unshareable, like the URL", () => {

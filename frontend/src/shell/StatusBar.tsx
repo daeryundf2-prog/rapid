@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { announce } from "../a11y";
-import { normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../api/runs";
+import { normalizeRunStatus, RETRYABLE_RUN_STATUSES, shownRunStatus } from "../api/runs";
 import type { RunWithProgress } from "../api/runsProgress";
 import { runDisplayName } from "../app/collections";
 import { CommandButton } from "../commands/CommandButton";
@@ -51,15 +51,16 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   // Announce stage / status transitions only (not every poll).
   const stage = run.progress?.stage ?? "";
   const status = normalizeRunStatus(run.status);
+  const shown = shownRunStatus(run);
   const name = runDisplayName(run);
   const retryable = RETRYABLE_RUN_STATUSES.has(status);
   const announced = useRef<string | null>(null);
   useEffect(() => {
-    const sentence = `처리 작업 ${name}: ${stage || statusLabel(status)}`;
+    const sentence = `처리 작업 ${name}: ${stage || statusLabel(shown)}`;
     // Skip the first render (opening a case is not news); announce transitions only.
     if (announced.current !== null && announced.current !== sentence) announce(sentence);
     announced.current = sentence;
-  }, [status, stage, name]);
+  }, [shown, stage, name]);
 
   const [staleHead, ...staleAge] = stale.split(" · ");
 
@@ -68,7 +69,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group" title={`처리 작업 ${run.run_id}`}>
-        <StatusBadge status={String(run.status)} />
+        <StatusBadge status={shown} />
         {text ? (
           <span className="status-text status-plan" title={text}>
             <span>
@@ -83,7 +84,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
             className="status-progress"
             max={total}
             value={Math.min(done, total)}
-            aria-label={planTotal ? "태스크 진행률" : "provider 진행률"}
+            aria-label="처리 진행률"
           />
         ) : null}
         {stale ? (
@@ -149,7 +150,7 @@ function StatusSep({ className }: { className?: string }) {
 
 const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
   ["utc", "UTC"],
-  ["local", "브라우저 로컬"],
+  ["local", "이 PC의 시간대"],
   ["Asia/Seoul", "서울 (Asia/Seoul)"],
   ["America/New_York", "뉴욕"],
   ["Europe/London", "런던"],

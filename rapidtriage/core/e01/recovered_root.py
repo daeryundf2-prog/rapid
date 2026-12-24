@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections import Counter
 from collections.abc import Iterator, Mapping
+from itertools import islice
 from pathlib import Path
 
 from ..audit import compute_sha256
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
 from ..e01_lazy import lazy_requested
+from ..read_ahead import read_ahead
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES
 
 
@@ -76,64 +79,43 @@ def build_recovered_root_manifest(
     entries: list[dict[str, object]] = []
     cataloged = _catalog_digests(root) if lazy_requested() else {}
     total_size = 0
-    visited_count = 0
-    hashed_count = 0
-    skipped_large_count = 0
-    error_count = 0
-    truncated = False
-    for path in _files_in_fixed_order(root):
-        if not path.is_file():
-            continue
-        if visited_count >= max_files:
-            truncated = True
-            break
-        visited_count += 1
+    counts: Counter[str] = Counter()
+
+    def describe(path: Path) -> dict[str, object]:
         try:
             stat = path.stat()
         except OSError as exc:
-            error_count += 1
-            entries.append(
-                {
-                    "relative_path": str(path.relative_to(root)),
-                    "hash_status": "stat-error",
-                    "error": str(exc),
-                }
-            )
-            continue
-        total_size += stat.st_size
+            return {"relative_path": str(path.relative_to(root)), "hash_status": "stat-error", "error": str(exc)}
         row: dict[str, object] = {
             "relative_path": str(path.relative_to(root)),
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
         }
+        if stat.st_size > max_hash_bytes:
+            return {**row, "hash_status": "skipped-large-file", "hash_limit_bytes": max_hash_bytes}
         cataloged_digest = cataloged.get(path.relative_to(root).as_posix())
-        if stat.st_size <= max_hash_bytes and cataloged_digest is not None and cataloged_digest[0] == stat.st_size:
-            row["sha256"] = cataloged_digest[1]
-            row["hash_status"] = "computed"
-            hashed_count += 1
-        elif stat.st_size <= max_hash_bytes:
-            try:
-                row["sha256"] = compute_sha256(path)
-                row["hash_status"] = "computed"
-                hashed_count += 1
-            except OSError as exc:
-                row["hash_status"] = "hash-error"
-                row["error"] = str(exc)
-                error_count += 1
-        else:
-            row["hash_status"] = "skipped-large-file"
-            row["hash_limit_bytes"] = max_hash_bytes
-            skipped_large_count += 1
+        if cataloged_digest is not None and cataloged_digest[0] == stat.st_size:
+            return {**row, "sha256": cataloged_digest[1], "hash_status": "computed"}
+        try:
+            return {**row, "sha256": compute_sha256(path), "hash_status": "computed"}
+        except OSError as exc:
+            return {**row, "hash_status": "hash-error", "error": str(exc)}
+
+    files = (path for path in _files_in_fixed_order(root) if path.is_file())
+    for _path, row in read_ahead(islice(files, max_files), describe):
+        counts[str(row["hash_status"])] += 1
+        total_size += int(row.get("size") or 0)  # type: ignore[call-overload]
         entries.append(row)
+    truncated = next(files, None) is not None
     return {
         "profile_version": "e01-recovered-root-manifest-v1",
         "root": str(root),
         "max_files": max_files,
         "max_hash_bytes": max_hash_bytes,
-        "visited_file_count": visited_count,
-        "hashed_file_count": hashed_count,
-        "skipped_large_file_count": skipped_large_count,
-        "error_count": error_count,
+        "visited_file_count": len(entries),
+        "hashed_file_count": counts["computed"],
+        "skipped_large_file_count": counts["skipped-large-file"],
+        "error_count": counts["stat-error"] + counts["hash-error"],
         "total_size_bytes": total_size,
         "truncated": truncated,
         "files": entries,

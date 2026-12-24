@@ -38,12 +38,11 @@ from pathlib import Path
 from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
-from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
 from .row_links import RowLinks
-from .run_attribution import existing_run_case
+from .run_case import find_run_case
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -64,35 +63,9 @@ SOURCE_ALIASES = {
 
 
 def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path, str]:
-    """The run's canonical case DB path and case id.
-
-    The persist step builds ``<output_dir>/rapidtriage-case.db`` with case id
-    ``run_case_id(output_dir)``; ``/case-db/ensure`` creates ``run-<run_id>``
-    when no persisted case exists. Prefer an existing ``run-<run_id>`` case
-    (older ensure calls), then the persisted case, then a case persisted
-    under an older id form (:func:`legacy_run_case_ids`, e.g.
-    ``run-run-subset7``), then the case that holds the run's rows (the id of a
-    renamed folder names the old one), else ``run-<run_id>``. A case of the run
-    that holds verdicts or notes comes before one without any.
-    """
-    output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
-    database = output_dir / CASE_DB_FILE_NAME
-    legacy = f"run-{run_id}"
-    if not database.is_file():
-        return database, legacy
-    persisted = run_case_id(output_dir)
-    older = legacy_run_case_ids(output_dir)
-    try:
-        connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return database, legacy
-    try:
-        found = existing_run_case(connection, summary, (legacy, persisted, *older))
-    except sqlite3.Error:
-        found = None
-    finally:
-        connection.close()
-    return database, found or legacy
+    """The run's canonical case DB path and case id (:func:`~.run_case.find_run_case`)."""
+    found = find_run_case(summary, run_id)
+    return found.database, found.case_id
 
 
 def normalize_collection(collection: str, kind: str = "") -> tuple[str, str]:

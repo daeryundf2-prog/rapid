@@ -50,7 +50,6 @@ export interface RunCurrentTask {
 export interface RunWithProgress extends RunListItem {
   /** Present for queued/running runs (and interrupted ones since R4 V1). */
   progress?: RunProgressCompact | null;
-  error?: string;
 }
 
 export const RUNS_QUERY_KEY = ["runs"] as const;

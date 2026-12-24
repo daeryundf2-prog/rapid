@@ -132,6 +132,28 @@ def build_archived_source_preview(
     return preview, entry_metadata
 
 
+def build_mailbox_item_preview(
+    container: Path, name: str, *, max_chars: int
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Text of one item of an Outlook mailbox (``folder/0x200024``) with its attached documents."""
+    path = f"{container}{ARCHIVED_SOURCE_SEPARATOR}{name}"
+    try:
+        text = extract_text(Path(path), container.suffix.lower().lstrip("."))
+    except (ValueError, OSError) as exc:
+        raise SourceReadError(f"failed to read mailbox item {name}: {exc}") from exc
+    preview = text_preview_payload(text, max_chars=max_chars, strategy="outlook-item-text")
+    entry = {
+        "container_type": "outlook-mailbox",
+        "archive_path": str(container),
+        "archive_entry_name": name,
+        "archive_entry_size": len(text.encode("utf-8", errors="replace")),
+        "archive_entry_modified_at": "",
+        "source_path": path,
+    }
+    preview.update(entry)
+    return preview, entry
+
+
 def text_preview_payload(text: str, *, max_chars: int, strategy: str) -> dict[str, object]:
     preview = text[:max_chars]
     return {

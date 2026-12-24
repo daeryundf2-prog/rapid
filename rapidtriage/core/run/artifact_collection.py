@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -13,8 +14,9 @@ from concurrent.futures import (
     ThreadPoolExecutor,
     wait,
 )
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..artifacts import (
     UNREADABLE_PARTIAL_STATUS,
@@ -34,13 +36,15 @@ from ..incremental import (
 from ..input_root import InputRoot, derive_child_input_root
 from ..native_engines import engine_statuses, package_source_identity
 from ..rules import RuleSet
-from .artifact_processes import (
-    artifact_processes_enabled,
-    collect_in_worker,
-    merge_scope_records,
-    worker_context,
-)
 from .artifact_processes import cancel_events as artifact_cancel_events
+from .artifact_processes import (
+    collect_in_worker,
+    forward_reports,
+    merge_scope_records,
+    slowest_first,
+    worker_context,
+    worker_process_count,
+)
 from .artifact_processes import init_worker as init_artifact_worker
 from .artifact_processes import worker_state as artifact_worker_state
 from .incremental_indexing import other_build_producer, stage_reuse_binding_matches
@@ -79,9 +83,11 @@ def collect_artifact_stages(
     rule_set: RuleSet | None,
     delta: EvidenceDeltaContext | None = None,
     progress: RunProgress | None = None,
-    memory_check: Callable[[str], None] | None = None,
+    memory_check: Callable[..., None] | None = None,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     reuse_bindings: Mapping[str, Mapping[str, str]] | None = None,
+    large_evidence: bool = False,
+    memory_cap_bytes: int = 0,
 ) -> tuple[dict[str, tuple[dict[str, object], Path, bool, bool]], dict[str, object]]:
     """Collect artifact kinds on the bounded worker pool.
 
@@ -95,7 +101,9 @@ def collect_artifact_stages(
     ``memory_check`` runs after every provider and fails the run fast when
     it raises (memory cap). With ``reuse_bindings`` (``run_stage_reuse_bindings``)
     a stored output is reused only for the same evidence, input fingerprint
-    and options, and every new output is stamped with its binding.
+    and options, and every new output is stamped with its binding. Providers of
+    ``large_evidence`` run in as many worker processes as the PC's memory and
+    ``memory_cap_bytes`` allow (:func:`worker_process_count`).
     """
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     stage = _ArtifactStage(
@@ -108,6 +116,8 @@ def collect_artifact_stages(
         memory_check=memory_check,
         collector_options=collector_options,
         reuse_bindings=reuse_bindings,
+        large_evidence=large_evidence,
+        memory_cap_bytes=memory_cap_bytes,
     )
     stage.reuse_or_queue(resume=resume)
     if stage.pending or stage.delta_pending:
@@ -133,9 +143,11 @@ class _ArtifactStage:
         rule_set: RuleSet | None,
         delta: EvidenceDeltaContext | None,
         progress: RunProgress | None,
-        memory_check: Callable[[str], None] | None,
+        memory_check: Callable[..., None] | None,
         collector_options: Mapping[str, Mapping[str, object]] | None,
         reuse_bindings: Mapping[str, Mapping[str, str]] | None,
+        large_evidence: bool,
+        memory_cap_bytes: int,
     ) -> None:
         self.input_root = input_root
         self.kinds = list(kinds)
@@ -145,6 +157,8 @@ class _ArtifactStage:
         self.progress = progress
         self.memory_check = memory_check
         self.reuse_bindings = reuse_bindings
+        self.large_evidence = large_evidence
+        self.memory_cap_bytes = memory_cap_bytes
         self.max_workers = artifact_scheduler_workers(kinds)
         self.options_by_kind = dict(collector_options or {})
         # R6 S2: adb backup inner databases are copied under the run output (never the evidence
@@ -158,6 +172,8 @@ class _ArtifactStage:
         self.delta_pending: list[_QueuedKind] = []
         self.delta_input_root = input_root
         self.use_processes = False
+        self.worker_started = False
+        self.worker_rss: dict[int, int] = {}
 
     def reuse_or_queue(self, *, resume: bool) -> None:
         """Take over the stored outputs that still apply and queue every other kind."""
@@ -193,63 +209,114 @@ class _ArtifactStage:
                 self.pending.append(_QueuedKind("full", kind, path, None))
         if delta is not None and self.delta_pending:
             self.delta_input_root = derive_child_input_root(self.input_root, delta.scope_root)
-        # WHY: providers are CPU-bound Python sharing one interpreter lock on threads; a delta run keeps
-        # threads (its scope is the narrowed delta root, not the run's evidence index).
-        self.use_processes = artifact_processes_enabled() and not self.delta_pending
+        # WHY: a delta run keeps threads: its evidence scope is the narrowed delta root, not the run's.
+        processes = (
+            0 if self.delta_pending
+            else worker_process_count(
+                len(self.pending), self.max_workers,
+                large_evidence=self.large_evidence, memory_cap_bytes=self.memory_cap_bytes,
+            )
+        )
+        if processes:
+            self.use_processes, self.max_workers = True, processes
 
     def collect_queued(self) -> None:
         """Run the queued providers on the worker pool until every one has an output."""
-        progress = self.progress
-        spawn = worker_context()
-        cancel_events = (
-            artifact_cancel_events((item.kind for item in self.pending), spawn)
-            if self.use_processes and progress is not None
-            else {}
-        )
-        executor = (
-            ProcessPoolExecutor(
-                max_workers=self.max_workers, mp_context=spawn,
-                initializer=init_artifact_worker, initargs=(artifact_worker_state(), cancel_events),
-            )
-            if self.use_processes
-            else ThreadPoolExecutor(
+        queue = list(self.pending)
+        for item in self.delta_pending:
+            if self.delta.scope_file_count:
+                queue.append(item)
+            else:
+                # Removal-only delta: no scope files to recollect.
+                self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
+        if self.progress is not None:
+            queue.sort(key=lambda item: self.progress.task_order(item.kind))
+        if self.use_processes:
+            queue.sort(key=lambda item: slowest_first(item.kind))
+        while queue and self.use_processes:
+            lost = self._drain_processes(queue, workers=self.max_workers)
+            if lost and not self.worker_started:
+                # WHY: a PC whose security software ends every worker process still gets its artifacts, on threads.
+                self.use_processes = False
+                queue = [*lost, *queue]
+                break
+            for item in lost:
+                # WHY: a worker process that ended (a crash in a native decoder, no memory left) takes the whole
+                # pool with it; each evidence provider that was running is collected again alone, which names the one at fault.
+                if self._drain_processes([item], workers=1):
+                    self._handle_failed(item, RuntimeError("the worker process of this collector ended unexpectedly"))
+                    _remove_unfinished_rows(item.path)
+        if queue:
+            executor = ThreadPoolExecutor(
                 max_workers=self.max_workers, thread_name_prefix="rapidtriage-artifact",
                 initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
             )
+            self._drain(executor, queue, max_workers=self.max_workers)
+
+    def _drain_processes(self, queue: list[_QueuedKind], *, workers: int) -> list[_QueuedKind]:
+        """:meth:`_drain` on a pool of worker processes; the providers left without a result when a worker died."""
+        spawn = worker_context()
+        cancel_events = (
+            artifact_cancel_events((item.kind for item in queue), spawn) if self.progress is not None else {}
         )
+        reports = spawn.SimpleQueue()
+        self.worker_rss.clear()
+        executor = ProcessPoolExecutor(
+            max_workers=workers, mp_context=spawn,
+            initializer=init_artifact_worker, initargs=(artifact_worker_state(), cancel_events, reports),
+        )
+        lost = self._drain(executor, queue, max_workers=workers, cancel_events=cancel_events, reports=reports)
+        self.worker_started |= forward_reports(reports, self.progress)
+        return lost
+
+    def _drain(
+        self,
+        executor: Executor,
+        queue: list[_QueuedKind],
+        *,
+        max_workers: int,
+        cancel_events: Mapping[str, Any] | None = None,
+        reports: Any = None,
+    ) -> list[_QueuedKind]:
+        """Collect ``queue`` on ``executor`` and shut it down.
+
+        Returns the providers that were running when a worker process died; the ones not submitted stay in ``queue``.
+        """
+        progress = self.progress
+        cancel_events = cancel_events or {}
+        futures: dict[Future, _QueuedKind] = {}
+        lost: list[_QueuedKind] = []
         try:
-            futures: dict[Future, _QueuedKind] = {}
             # Run plan (P2 §3.3 b): only ``max_workers`` providers are submitted
             # at a time and the next queued one when a worker frees up, so a
             # skip/cancel of a queued task lands before it is ever submitted.
-            queue = list(self.pending)
-            for item in self.delta_pending:
-                if self.delta.scope_file_count:
-                    queue.append(item)
-                else:
-                    # Removal-only delta: no scope files to recollect.
-                    self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
-            if progress is not None:
-                queue.sort(key=lambda item: progress.task_order(item.kind))
-            for _slot in range(self.max_workers):
+            for _slot in range(max_workers):
                 if not self._submit_next(executor, queue, futures):
                     break
             while futures:
                 # A 1 s timeout keeps the main thread responsive to Ctrl+C on Windows.
                 done, _not_done = wait(list(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+                if reports is not None:
+                    self.worker_started |= forward_reports(reports, progress)
                 for running in futures.values():
                     event = cancel_events.get(running.kind)
                     if event is not None and progress is not None and progress.task_cancel_requested(running.kind):
                         event.set()
                 for future in done:
-                    self._handle_completed(future, futures.pop(future))
-                    self._submit_next(executor, queue, futures)
+                    item = futures.pop(future)
+                    if isinstance(future.exception(), BrokenProcessPool):
+                        lost.append(item)
+                        continue
+                    self._handle_completed(future, item)
+                    if not lost:
+                        self._submit_next(executor, queue, futures)
         except BaseException:
             # Fail fast (e.g. memory cap): drop queued providers instead of
             # waiting for the whole pool; running workers finish on their own.
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         executor.shutdown(wait=True)
+        return lost
 
     def _submit_next(self, executor: Executor, queue: list[_QueuedKind], futures: dict[Future, _QueuedKind]) -> bool:
         progress = self.progress
@@ -258,16 +325,20 @@ class _ArtifactStage:
             if progress is not None and not progress.task_should_run(item.kind):
                 continue  # skipped/cancelled before it started: never submitted
             if self.use_processes:
+                try:
+                    future = executor.submit(
+                        collect_in_worker,
+                        self.input_root,
+                        kind=item.kind,
+                        rule_set=self.rule_set,
+                        records_path=artifact_records_path(item.path),
+                        collector_options=dict(self.options_by_kind.get(item.kind) or {}) or None,
+                    )
+                except BrokenProcessPool:
+                    queue.insert(0, item)
+                    return False
                 if progress is not None:
                     progress.provider_running(item.kind)
-                future = executor.submit(
-                    collect_in_worker,
-                    self.input_root,
-                    kind=item.kind,
-                    rule_set=self.rule_set,
-                    records_path=artifact_records_path(item.path),
-                    collector_options=dict(self.options_by_kind.get(item.kind) or {}) or None,
-                )
             else:
                 future = executor.submit(
                     tracked_artifact_collection,
@@ -290,6 +361,7 @@ class _ArtifactStage:
                 return  # the plan cancelled the task between submit and start
             if self.use_processes:
                 outcome, scope_records = outcome
+                self.worker_rss.update(scope_records["worker_rss"])
                 merge_scope_records(scope_records)
             payload, started_at, completed_at, duration_ms = outcome
             status = "completed"
@@ -320,6 +392,24 @@ class _ArtifactStage:
                 status = "completed"
             except Exception as exc:
                 payload, started_at, completed_at, duration_ms = _failed_collection(kind, self.input_root, exc)
+        self._keep(item, payload, status, started_at=started_at, completed_at=completed_at, duration_ms=duration_ms)
+
+    def _handle_failed(self, item: _QueuedKind, exc: Exception) -> None:
+        payload, started_at, completed_at, duration_ms = _failed_collection(item.kind, self.input_root, exc)
+        self._keep(item, payload, "error", started_at=started_at, completed_at=completed_at, duration_ms=duration_ms)
+
+    def _keep(
+        self,
+        item: _QueuedKind,
+        payload: dict[str, object],
+        status: str,
+        *,
+        started_at: str | None,
+        completed_at: str | None,
+        duration_ms: int,
+    ) -> None:
+        """Store the finished collection of ``item`` and report it."""
+        kind, progress = item.kind, self.progress
         self.results[kind] = (payload, item.path, False, False)
         # Persist each provider the moment it finishes (I4); the run does not
         # rewrite these files later. A cancelled provider's output holds the
@@ -329,12 +419,14 @@ class _ArtifactStage:
         if progress is not None:
             count = artifact_payload_count(payload)
             summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
+            ended = ("partial" if count else "cancelled") if cancelled else artifact_payload_progress_status(payload, status)
             progress.provider_finished(
                 kind,
-                status=("partial" if count else "cancelled") if cancelled else artifact_payload_progress_status(payload, status),
+                status=ended,
                 artifact_count=count,
                 output=artifact_output_ref(item.path),
                 parser_error_count=int(summary.get("parser_error_count") or 0),
+                message=_failure_message(payload) if ended == "error" else "",
                 stuck_thread=str(summary.get("provider_thread") or "") if summary.get("provider_stop_timeout") else None,
             )
         self._record_event(
@@ -423,8 +515,21 @@ class _ArtifactStage:
         )
 
     def _check_memory(self, kind: str) -> None:
-        if self.memory_check is not None:
-            self.memory_check(f"artifacts:{kind}")
+        if self.memory_check is None:
+            return
+        stage = f"artifacts:{kind}"
+        if self.worker_rss:
+            self.memory_check(stage, sum(self.worker_rss.values()))
+        else:
+            self.memory_check(stage)
+
+
+def _remove_unfinished_rows(path: Path) -> None:
+    """Delete the temporary row files of a provider whose worker process could not do it."""
+    records_path = artifact_records_path(path)
+    for suffix in (".raw.tmp", ".tmp"):
+        with contextlib.suppress(OSError):
+            records_path.with_name(records_path.name + suffix).unlink(missing_ok=True)
 
 
 def _failed_collection(kind: str, input_root: InputRoot, exc: Exception) -> CollectionOutcome:
@@ -486,6 +591,13 @@ def artifact_payload_cancelled(payload: Mapping[str, object]) -> bool:
     """The provider was cancelled through the run plan (rows before the cancel are kept)."""
     summary = payload.get("summary")
     return isinstance(summary, Mapping) and summary.get("collection_status") == "cancelled-partial"
+
+
+def _failure_message(payload: Mapping[str, object]) -> str:
+    """The error a collector that failed as a whole recorded last."""
+    errors = payload.get("parser_errors")
+    entry = errors[-1] if isinstance(errors, list) and errors else None
+    return f"{entry.get('error_type')}: {entry.get('message')}"[:300] if isinstance(entry, Mapping) else ""
 
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:

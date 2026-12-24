@@ -19,13 +19,19 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
-from ..evidence_text import PLAIN_ERRORS
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
-from ..timeline import build_timeline_report, run_timeline, write_timeline_result
+from ..json_stream import RowSpool, StoredArray
+from ..report_grade import as_mapping
+from ..timeline import (
+    EventSpool,
+    run_timeline,
+    write_timeline_report,
+    write_timeline_result,
+)
 from ..triage_rules.stage import run_triage_stage
 from .artifact_collection import (
     artifact_payload_cancelled,
@@ -122,11 +128,18 @@ def _run_triage_stages(
     reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
-    files_payload, files_profile_reused = _run_files_stage(input_root, scan_input_root, options, state, proof, reuse)
-    carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
+    with RowSpool(paths.inventory_spool) as inventory_spool:
+        files_payload, files_profile_reused = _run_files_stage(
+            input_root, scan_input_root, options, state, proof, reuse, inventory_spool
+        )
+        carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
-    write_result(docs_payload, paths.docs)
-    write_result(files_payload, paths.files)
+        write_result(docs_payload, paths.docs)
+        write_result(files_payload, paths.files)
+        # WHY: a file row takes about 4,000 bytes of memory; the later stages read the rows from the output instead.
+        for member in ("candidates", "inventory"):
+            if member in files_payload:
+                files_payload[member] = StoredArray(paths.files, member, len(files_payload[member]))
 
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
     timeline_payload, partial_kinds = _run_timeline_stage(
@@ -153,7 +166,16 @@ def _run_triage_stages(
             **{f"artifacts_{kind}": payload for kind, payload in artifacts.payloads.items()},
         },
     )
-    case_db_record = _run_persist_stage(input_root, options, state, proof, stage_outputs, partial_kinds)
+    case_db_record = _run_persist_stage(
+        input_root, options, state, proof, stage_outputs, partial_kinds,
+        expected_rows={
+            "files": _listed_file_count(files_payload),
+            "docs": len(docs_payload["candidates"]),
+            "artifacts": sum(map(artifact_payload_count, artifacts.payloads.values())),
+            "indicators": len(indicators_payload["indicators"]) + len(indicators_payload["ioc_scanner_hits"]),
+            "timeline": _event_count(timeline_payload),
+        },
+    )
     # triage-flags (plan viewer-families §3.1): rule engine over the run's own outputs into
     # a new analyses/run-triage-flags-<time>/ generation under the output dir; a failure is isolated to the step row.
     triage_step = _run_analysis_stage(
@@ -256,6 +278,9 @@ def _run_artifacts_stage(
         memory_check=state.record_memory_cap,
         collector_options=options.collector_options,
         reuse_bindings=bindings,
+        # WHY: the fingerprint lists the first 5,000 evidence files; a cut list means more than that.
+        large_evidence=bool(as_mapping(proof.fingerprint.get("summary")).get("truncated")),
+        memory_cap_bytes=options.effective_memory_cap,
     )
     write_result(scheduler_manifest, paths.scheduler)
     for kind in RUN_PROFILES[options.mode].artifacts_kinds:
@@ -437,6 +462,7 @@ def _run_files_stage(
     state: StageState,
     proof: InputProof,
     reuse: StageReuse,
+    inventory_spool: RowSpool,
 ) -> tuple[dict[str, object], bool]:
     """The files payload, and whether its duplicate-text profile comes from an earlier run."""
     paths, profile = state.paths, options.profile
@@ -463,6 +489,7 @@ def _run_files_stage(
                     scan_input_root,
                     categories=profile.file_scan_categories,
                     path_contains=profile.file_scan_path_contains or None,
+                    keep_deleted_files=profile.file_scan_keeps_deleted,
                     limit=options.scan_limit,
                     rule_set=options.rule_set,
                     known_good_hash_feeds=options.known_good_hash_feeds,
@@ -470,6 +497,7 @@ def _run_files_stage(
                     hide_known_good=options.hide_known_good,
                     known_good_max_hash_bytes=options.known_good_max_hash_bytes,
                     inventory_all_files=profile.inventory_all_files,
+                    inventory_spool=inventory_spool,
                 ),
                 _listed_file_count,
             ),
@@ -514,6 +542,7 @@ def _merge_files_delta(
                 duplicate_report_root=context.source_root,
                 categories=options.profile.file_scan_categories,
                 path_contains=options.profile.file_scan_path_contains or None,
+                keep_deleted_files=options.profile.file_scan_keeps_deleted,
                 limit=options.scan_limit,
                 rule_set=options.rule_set,
             ),
@@ -713,46 +742,49 @@ def _run_timeline_stage(
         *partial_provider_kinds(state.progress.plan_snapshot()),
         *cancelled_stage_names({"docs": docs_payload, "files": files_payload}),
     ]
-    if planned is not None:
-        payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
-    else:
-        payload, reused = load_or_build_json(
-            paths.timeline,
-            resume=reuse.resume,
-            expected_command="timeline",
-            required_keys=("summary", "events"),
-            reuse_binding=reuse.bindings["timeline"],
-            producer=lambda: state.run_cancellable(
-                "timeline",
-                lambda: run_timeline(
-                    root=input_root.root_path,
-                    input_kind=input_root.kind,
-                    files_inputs=[paths.files],
-                    docs_inputs=[paths.docs],
-                    artifacts_inputs=list(artifacts.outputs.values()),
-                    rule_set=options.rule_set,
-                    reference_time=reference_time,
-                    reference_basis=reference_basis,
-                    input_payloads={
-                        str(paths.files.expanduser().resolve()): files_payload,
-                        str(paths.docs.expanduser().resolve()): docs_payload,
-                        **{
-                            str(path.expanduser().resolve()): artifacts.payloads[kind]
-                            for kind, path in artifacts.outputs.items()
+    with EventSpool(paths.timeline_spool) as spool:
+        if planned is not None:
+            payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
+        else:
+            payload, reused = load_or_build_json(
+                paths.timeline,
+                resume=reuse.resume,
+                expected_command="timeline",
+                required_keys=("summary", "events"),
+                reuse_binding=reuse.bindings["timeline"],
+                producer=lambda: state.run_cancellable(
+                    "timeline",
+                    lambda: run_timeline(
+                        root=input_root.root_path,
+                        input_kind=input_root.kind,
+                        files_inputs=[paths.files],
+                        docs_inputs=[paths.docs],
+                        artifacts_inputs=list(artifacts.outputs.values()),
+                        rule_set=options.rule_set,
+                        reference_time=reference_time,
+                        reference_basis=reference_basis,
+                        input_payloads={
+                            str(paths.files.expanduser().resolve()): files_payload,
+                            str(paths.docs.expanduser().resolve()): docs_payload,
+                            **{
+                                str(path.expanduser().resolve()): artifacts.payloads[kind]
+                                for kind, path in artifacts.outputs.items()
+                            },
                         },
-                    },
+                        spool=spool,
+                    ),
+                    _event_count,
                 ),
-                _event_count,
-            ),
-        )
-        if reused:
-            state.reused_outputs.add("timeline")
-        mark_inputs_partial(payload, partial_kinds)
-        planned = _plan_status(payload)
-    partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
-    state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
-    write_timeline_result(payload, paths.timeline)
-    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
+            )
+            if reused:
+                state.reused_outputs.add("timeline")
+            mark_inputs_partial(payload, partial_kinds)
+            planned = _plan_status(payload)
+        partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
+        state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
+        write_timeline_result(payload, paths.timeline)
+        payload["events"] = StoredArray(paths.timeline, "events", _event_count(payload))
+    write_timeline_report(payload, paths.timeline_report)
     state.finish_cancellable("timeline", payload, _event_count(payload))
     return payload, partial_kinds
 
@@ -773,21 +805,22 @@ def _run_indicators_stage(
     if planned is not None:
         payload, reused = planned_out_indicators_payload(status=planned[0], reason=planned[1]), False
     else:
-        payload, reused = load_or_build_json(
-            paths.indicators,
-            resume=reuse.resume,
-            expected_command="indicators",
-            required_keys=("summary", "indicators"),
-            reuse_binding=reuse.bindings["indicators"],
-            producer=lambda: build_indicator_summary(
-                {"outputs": {key: str(path) for key, path in stage_outputs.items()}},
-                rule_set=options.rule_set,
-                # Uncapped in a run (parser-quality r2): the CLI ``indicators
-                # --limit`` caps explicitly; the cap policy is disclosed.
-                max_indicators=RUN_MAX_INDICATORS,
-                output_payloads=output_payloads,
-            ),
-        )
+        with state.reporting("indicators"):
+            payload, reused = load_or_build_json(
+                paths.indicators,
+                resume=reuse.resume,
+                expected_command="indicators",
+                required_keys=("summary", "indicators"),
+                reuse_binding=reuse.bindings["indicators"],
+                producer=lambda: build_indicator_summary(
+                    {"outputs": {key: str(path) for key, path in stage_outputs.items()}},
+                    rule_set=options.rule_set,
+                    # Uncapped in a run (parser-quality r2): the CLI ``indicators
+                    # --limit`` caps explicitly; the cap policy is disclosed.
+                    max_indicators=RUN_MAX_INDICATORS,
+                    output_payloads=output_payloads,
+                ),
+            )
         if reused:
             state.reused_outputs.add("indicators")
         mark_inputs_partial(payload, partial_kinds)
@@ -804,6 +837,8 @@ def _run_persist_stage(
     proof: InputProof,
     stage_outputs: Mapping[str, Path],
     partial_kinds: Sequence[str],
+    *,
+    expected_rows: Mapping[str, int],
 ) -> dict[str, object]:
     """Build the run-local case DB; its record, also when it was skipped or failed."""
     progress, paths = state.progress, state.paths
@@ -829,6 +864,7 @@ def _run_persist_stage(
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,
             on_progress=lambda rows, message: progress.task_progress("persist", rows=rows, message=message),
+            expected_rows=expected_rows,
         )
     else:
         paths.docs_text_spool.unlink(missing_ok=True)
@@ -869,12 +905,16 @@ def _run_analysis_stage(
     if planned is not None:
         step = planned_out_step(stage, status=planned[0], reason=planned[1])
     else:
-        step = analyse(
-            state.paths.output_dir,
-            artifact_outputs=artifacts.outputs,
-            artifact_payloads=artifacts.payloads,
-            files_path=state.paths.files,
-            files_payload=files_payload,
-        )
-    state.finish(stage, {key: step[key] for key in details if key in step})
+        with state.reporting(stage):
+            step = analyse(
+                state.paths.output_dir,
+                artifact_outputs=artifacts.outputs,
+                artifact_payloads=artifacts.payloads,
+                files_path=state.paths.files,
+                files_payload=files_payload,
+            )
+    record = {key: step[key] for key in details if key in step}
+    if step.get("status") == "failed_isolated":
+        record["error"] = " ".join(str(message) for message in step.get("warning_messages") or [])
+    state.finish(stage, record)
     return step

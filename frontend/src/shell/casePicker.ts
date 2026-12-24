@@ -3,7 +3,7 @@
  * first, narrowed by the search text — and the wrap-around keyboard move.
  */
 
-import type { RunListItem } from "../api/runs";
+import { type RunListItem, shownRunStatus } from "../api/runs";
 import { RUN_MODE_LABEL, runDisplayName } from "../app/collections";
 import { statusTone } from "../components/Badge";
 import { formatTimestamp, parseInstant, type TimezoneChoice } from "../utils/time";
@@ -48,13 +48,14 @@ function timeOf(run: RunListItem): number {
 
 export function toCaseOption(run: RunListItem, tz: TimezoneChoice): CaseOption {
   const mode = run.request?.mode ?? "";
-  const tone = statusTone(run.status);
+  const status = shownRunStatus(run);
+  const tone = statusTone(status);
   return {
     runId: run.run_id,
     name: runDisplayName(run),
     mode: RUN_MODE_LABEL[mode] ?? (mode || "케이스"),
     date: shortDateTime(run.created_at ?? run.updated_at, tz),
-    status: run.status,
+    status,
     tone: tone === "muted" ? "" : tone,
   };
 }

@@ -46,7 +46,12 @@ def iter_extracted_files(root: Path) -> Iterator[ExtractedFile]:
             continue
 
 
-def _wildcard_regex(key: str) -> re.Pattern[str]:
+def is_deleted_file(entry: FlsEntry) -> bool:
+    """A deleted name whose record is known; ``tsk_recover -e`` writes the content of only these."""
+    return entry.meta_type == "r" and entry.inode > 0 and not entry.is_ads and (entry.deleted or entry.is_orphan)
+
+
+def lossy_name_pattern(key: str) -> re.Pattern[str]:
     # TSK replaces each unrepresentable UTF-16 unit with '?'; a surrogate pair
     # may become one or two '?'.
     parts = [re.escape(part) for part in key.split("?")]
@@ -83,6 +88,7 @@ def match_extracted_to_listing(
     used: set[int] = set()
     unmatched: list[ExtractedFile] = []
     deleted_paths = {normalize_relative_key(entry.name_hint) for entry in entries if entry.deleted and entry.is_regular}
+    recovered_paths = {normalize_relative_key(entry.name_hint) for entry in entries if is_deleted_file(entry)}
     conflicts: list[ExtractedFile] = []
     for item in extracted:
         key = normalize_relative_key(item.relative_path)
@@ -98,6 +104,9 @@ def match_extracted_to_listing(
             choice = next((row for row in rows if id(row) not in used), rows[0])
             used.add(id(choice))
             matches[item.relative_path] = (choice, "path-exact")
+        elif key in recovered_paths:
+            # WHY: the tiers below infer an existing evidence file from its size; this path is known to be a deleted one.
+            conflicts.append(item)
         else:
             unmatched.append(item)
 
@@ -106,7 +115,7 @@ def match_extracted_to_listing(
         buckets: dict[int, list[tuple[re.Pattern[str], FlsEntry]]] = {}
         for entry in lossy_rows:
             key = normalize_relative_key(entry.name_hint)
-            buckets.setdefault(key.count("/"), []).append((_wildcard_regex(key), entry))
+            buckets.setdefault(key.count("/"), []).append((lossy_name_pattern(key), entry))
         still: list[ExtractedFile] = []
         for item in unmatched:
             key = normalize_relative_key(item.relative_path)

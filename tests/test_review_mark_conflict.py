@@ -18,6 +18,7 @@ batches answer the versions they stored (P3-2).
 from __future__ import annotations
 
 import contextlib
+import itertools
 import shutil
 import sqlite3
 import tempfile
@@ -80,6 +81,14 @@ def _history_count(path: Path) -> int:
 
 class ReviewConflictCoreTests(unittest.TestCase):
     def setUp(self) -> None:
+        # WHY: measured on Windows, two writes within one 15.6 ms clock tick got one timestamp and hid the conflict evidence.
+        ticks = itertools.count()
+        clock = mock.patch(
+            "rapidtriage.core.case_db.database.review_marks.now_iso",
+            side_effect=lambda: f"2026-11-28T00:00:00.{next(ticks):06d}+00:00",
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.path = _make_case_db(Path(self.temp.name))
         self.database = CaseDatabase(self.path)

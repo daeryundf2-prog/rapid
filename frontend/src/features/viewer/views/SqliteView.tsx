@@ -15,7 +15,7 @@ function formatCell(value: unknown) {
   if (value === undefined) return "—";
   if (value === null)
     return (
-      <em className="viewer-note" title="SQL NULL — 값 없음">
+      <em className="viewer-note" title="SQL NULL: 값 없음">
         NULL
       </em>
     );
@@ -63,7 +63,7 @@ function WalBanner({
     >
       <p className="sqlite-wal-title">
         {requiresReview
-          ? "WAL/저널 사이드카가 있습니다 — 아래 행은 체크포인트 전 변경을 포함하지 않을 수 있습니다."
+          ? "WAL/저널 사이드카가 있습니다. 아래 행은 체크포인트 전 변경을 포함하지 않을 수 있습니다."
           : "WAL/SHM/저널 사이드카가 발견되지 않았습니다."}
       </p>
       <p className="viewer-note">

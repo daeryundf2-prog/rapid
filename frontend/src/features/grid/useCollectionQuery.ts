@@ -4,6 +4,7 @@ import { ApiError } from "../../api/client";
 import type { RawPage } from "../../api/collections";
 import type { TreeNode } from "../../api/runs";
 import type { CollectionQuery, GridRow, ReviewStatus, ServerSortState } from "../../contracts/collection";
+import { loadEvidenceView } from "../../state/evidenceView";
 import { useArtifactRunRevision, useTimezone } from "../../state/hooks";
 import { emit, gridLoaded, surfaceOf } from "../../telemetry/telemetry";
 import { applyColumnFilters } from "../filters/columnFilters";
@@ -18,7 +19,7 @@ import {
 } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useSearchTotal } from "../search/counts";
-import { categoryInfo, isArtifactCategoryId } from "../tree/categories";
+import { categoryLabel } from "../tree/categories";
 import { useRoute } from "./adapter";
 import { collectionQueryKey, serverSortOf } from "./collectionQueryKey";
 import { collectionDef } from "./columns";
@@ -254,11 +255,11 @@ export function useCollectionQuery(
       queryKey: [...baseKey, "page", p] as const,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const started = performance.now();
-        const page = await def.fetch(
-          runId as string,
-          { ...query, offset: p * pageSize, limit: pageSize },
-          signal,
-        );
+        const [page] = await Promise.all([
+          def.fetch(runId as string, { ...query, offset: p * pageSize, limit: pageSize }, signal),
+          // WHY: rows are named once per page, so the original names of recovered evidence files come with the first one.
+          loadEvidenceView(runId as string),
+        ]);
         if (p === 0 && !passive && runId && markReportedLoad(keyString)) {
           emit(
             gridLoaded({
@@ -438,7 +439,7 @@ export function useCollectionQuery(
       categoryId
         ? {
             id: categoryId,
-            label: isArtifactCategoryId(categoryId) ? categoryInfo(categoryId).label : categoryId,
+            label: categoryLabel(categoryId),
             kindCount: categoryKinds,
           }
         : null,

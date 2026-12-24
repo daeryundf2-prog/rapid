@@ -8,9 +8,19 @@ export const TABBABLE_SELECTOR = [
   "[contenteditable='true']",
 ].join(",");
 
+function skippedRadio(el: HTMLElement): boolean {
+  if (!(el instanceof HTMLInputElement) || el.type !== "radio" || el.checked || !el.name) return false;
+  const group = (el.form ?? document).querySelectorAll<HTMLInputElement>("input[type=radio]:checked");
+  return Array.from(group).some((other) => other.name === el.name);
+}
+
 export function getTabbables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true" && !el.closest("[inert]"),
+    (el) =>
+      !el.hasAttribute("hidden") &&
+      el.getAttribute("aria-hidden") !== "true" &&
+      !el.closest("[inert]") &&
+      !skippedRadio(el),
   );
 }
 

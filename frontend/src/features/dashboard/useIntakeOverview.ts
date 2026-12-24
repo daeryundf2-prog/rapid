@@ -5,6 +5,7 @@ import { isRunActive } from "../../state/slices/runs";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { reviewMapKey } from "../grid/reviewMap";
+import { planTaskStates } from "../tree/model/questions";
 import { useTreeState } from "../tree/useTreeModel";
 import { useCaseIntakeData } from "./caseCards";
 import { keywordRows } from "./model";
@@ -54,8 +55,8 @@ export function useIntakeOverview(runId: string) {
     [seal, intake.problems.data, counts?.indicators, marks.data],
   );
   const cards = useMemo(
-    () => (treeState.treeSettled ? questionCards(treeState.model) : undefined),
-    [treeState.treeSettled, treeState.model],
+    () => (treeState.treeSettled ? questionCards(treeState.model, planTaskStates(summary.data)) : undefined),
+    [treeState.treeSettled, treeState.model, summary.data],
   );
 
   const known = (query: { data?: unknown; isError: boolean }) => query.data !== undefined || query.isError;

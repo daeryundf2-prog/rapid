@@ -5,6 +5,7 @@ import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import { registerRowSource } from "../review/rowSource";
 import { COLLECTIONS } from "./columns";
+import { makeRef, makeRow } from "./columns/common";
 import { buildRowMarkCommands, type GridCommandHost } from "./gridCommands";
 import {
   applyReviewAction,
@@ -58,6 +59,13 @@ describe("applyReviewAction", () => {
       status: "relevant",
       targets: [{ collection: "files", locator: "/candidates/3" }],
     });
+  });
+
+  it("a deleted file that only the scanned inventory lists can be judged too", async () => {
+    const calls = installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({}) });
+    const row = makeRow(makeRef("files", "/inventory/8"), { title: "stale-entry.tmp" });
+    await applyReviewAction("r1", [row], "relevant");
+    expect(calls[1]?.body).toMatchObject({ targets: [{ collection: "files", locator: "/inventory/8" }] });
   });
 
   it("artifact rows send their kind; search hits resolve through their pointer", async () => {

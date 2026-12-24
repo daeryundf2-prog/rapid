@@ -100,6 +100,7 @@ TIME_KEYS: tuple[str, ...] = (
     "normalized_time",
     "created_at",
     "target_modified_at",
+    "sent_at",
 )
 SORT_ORDERS = frozenset({"asc", "desc"})
 SORT_CACHE_MAX_ENTRIES = 8
@@ -415,6 +416,8 @@ class SortIndex:
     invalid: array = field(default_factory=lambda: array("q"))
 
     engine: str = "python"
+    # WHY: the UTC timestamp ticks in ascending order; several kinds merge by them without reading a row.
+    ticks: array = field(default_factory=lambda: array("q"))
 
     @property
     def total(self) -> int:
@@ -422,7 +425,7 @@ class SortIndex:
 
     @property
     def nbytes(self) -> int:
-        return sum(item.itemsize * len(item) for item in (self.ascending, self.descending, self.offsets, self.invalid))
+        return sum(item.itemsize * len(item) for item in (self.ascending, self.descending, self.offsets, self.invalid, self.ticks))
 
     def order(self, order: str) -> array:
         return self.descending if order == "desc" else self.ascending
@@ -566,6 +569,7 @@ def build_sort_index(
         mtime_ns=mtime_ns,
         invalid=invalid,
         engine=engine,
+        ticks=array("q", sorted(collector.ints)) if collector.mode == "chronological" else array("q"),
     )
 
 

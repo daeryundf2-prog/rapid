@@ -13,6 +13,7 @@ from ....core.e01_lazy import ensure_lazy_trees_below
 from ....core.jobs import (
     ACTIVE_JOB_STATUSES,
     RunControlConflict,
+    RunJob,
     RunJobStore,
     RunOutputDirBusy,
 )
@@ -36,6 +37,7 @@ from ..models import (
 )
 from ..routes_cases.case_runs import case_link_of, link_retry_to_case
 from ..run_inputs import check_retry_paths, run_output_check, run_request_from_body
+from ..run_problems import problem_level_counts
 from ..run_wait import RunWaits
 from ..search_index_service import search_index_available
 
@@ -92,6 +94,14 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
 
 def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits, workspace: CaseWorkspace) -> None:
     """Create, import, list, read, remove, cancel and retry runs."""
+    counted: dict[str, tuple[object, dict[str, int]]] = {}
+
+    def problem_counts(job: RunJob) -> dict[str, int]:
+        summary, counts = counted.get(job.run_id, (None, {}))
+        if summary is not job.summary:
+            counts = problem_level_counts(job.summary or {})
+            counted[job.run_id] = (job.summary, counts)
+        return counts
 
     @router.post("/api/runs", status_code=202)
     async def create_run(request: RunCreateRequest) -> dict[str, Any]:
@@ -150,6 +160,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             # Cross-case dialog filter (plan P1 §3.2 cross-case): one stat, no DB open.
             row.update(cross_case_eligibility(job))
             row["search_index_available"] = search_index_available(job)
+            if job.summary is not None:
+                row["problem_counts"] = problem_counts(job)
             if job.status in PROGRESS_RUN_STATUSES:
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.

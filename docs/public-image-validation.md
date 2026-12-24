@@ -524,3 +524,340 @@ The answer sheet itself differs from the raw data in places. Answers 6 and 10 le
 Other work ran on the machine, so the shorter time is no measurement of the changes. Peak memory footprint was 3.0 GB before and 3.1 GB after. The downloads take 7.6 GiB. The extracted tree is 21 GiB, or 10 GiB as stored here. The results add 3.5 GiB, of which the case database is 2.3 GiB. RM#2 took 29 seconds.
 
 This round adds one scenario on one Windows version, with staged activity and no acquisition damage. `commercial_claim_allowed=false` stays.
+
+The `Windows.edb` rows and the Google Drive log rows above came from readers that were replaced later by those measured in "Mail copies in the Windows Search index and the Google Drive log" and "Files, pages and notes in the Windows Search index" below. This round's tables were not measured again with them.
+
+## Round three — Windows 7
+
+The source is the NIST CFReDS Data Leakage Case: one Windows 7 disk and three removable media, published with the case questions and their answers. This round adds two things to the earlier ones. A single script runs every comparison on a full disk run, and a second script checks the run against the published answers. [Case page](https://cfreds-archive.nist.gov/data_leakage_case/data-leakage-case.html) · [Published hashes](https://cfreds-archive.nist.gov/data_leakage_case/hash_values.html) · [Published answers](https://cfreds-archive.nist.gov/data_leakage_case/leakage-answers.pdf)
+
+Every segment matched its published SHA-1 before use.
+
+| Image segment | Bytes | Published SHA-1 |
+| --- | ---: | --- |
+| PC, segment 1 | 2,147,463,521 | `72432916933f5a309a8c456b40c9601d1f8d2a4f` |
+| PC, segment 2 | 2,147,452,984 | `0caf4261ed8432a8b3baa019b1b28fdf96f79130` |
+| PC, segment 3 | 2,147,469,124 | `be836c891736c4c0c2253c6803399bf0f2a599ba` |
+| PC, segment 4 | 1,382,823,825 | `9159bffd56097495f73fbbf967b75eb288b1e3de` |
+| Removable medium 1 | 78,186,742 | `ffd0f3cba3dfe3291f786b845a06a8aa56c1cd8c` |
+| Removable medium 2 | 255,051,328 | `2228554cd6fdd3c85bb80e0a0cd7f21a2364dc99` |
+| Removable medium 3, type 3 | 94,594,894 | `75c106fdb2fd2f8068190e951589ff1f9860257e` |
+
+The decoded PC disk matched the published media MD5 `a49d1254c873808c58e6f1bcd60b5bde` and SHA-1 `afe5c9ab487bd47a8a9856b1371c2384d44fd785`.
+
+### Windows 7 tools and commands
+
+The Rapid run used commit `4a538c439` on Windows 11 with Python 3.11.0. The reference side used Python 3.11.9 and Sleuth Kit 4.15.0 for Windows. Its archive has SHA-256 `c2ebab8105b893d97bd8ce35b88e01985e2a106efc97f03adf95840a631b20ce` and a valid release signature. The reference parsers were regipy 6.6.0, python-registry 1.3.1, python-evtx 0.8.1, LnkParse3 1.7.0, olefile 0.47, windowsprefetch 4.0.3, dissect.esedb 3.18, dissect.ntfs 3.16, libfwsi-python 20260522 and libfwps-python 20260522. They need their own environment, which also needs Rapid's dependencies. dissect.ntfs is AGPL-licensed and was used for measurement only. Rapid does not include it.
+
+Replace the paths. `WORK` receives listings, exported files and per-row reports and must be outside the repository. The run took 8,800 seconds on a disk shared with other jobs.
+
+```powershell
+python -m rapidtriage run "$IMAGES\cfreds_2015_data_leakage_pc.E01" --mode fraud --read-only --no-case-db `
+  --e01-partition-start-sector 206848 --memory-cap-bytes 6000000000 `
+  --skip-task kakaotalk-windows --skip-task kakaotalk-macos --output-dir "$RUN"
+# From here on: the Python environment with the reference parsers.
+python scripts/public-image-eval.py --image "$IMAGES\cfreds_2015_data_leakage_pc.E01" --sector 206848 `
+  --tools "$SLEUTHKIT\bin" --work "$WORK" --run "$RUN" --all-content `
+  --sha1 "$IMAGES\cfreds_2015_data_leakage_pc.E01=72432916933f5a309a8c456b40c9601d1f8d2a4f" `
+  --sha1 "$IMAGES\cfreds_2015_data_leakage_pc.E02=0caf4261ed8432a8b3baa019b1b28fdf96f79130" `
+  --sha1 "$IMAGES\cfreds_2015_data_leakage_pc.E03=be836c891736c4c0c2253c6803399bf0f2a599ba" `
+  --sha1 "$IMAGES\cfreds_2015_data_leakage_pc.E04=9159bffd56097495f73fbbf967b75eb288b1e3de"
+python scripts/public-nist-leakage-answers.py --run "$RUN" --output "$WORK\answers.json"
+```
+
+### Windows 7 results of the full run
+
+These rows compare what an analyst gets from the run with what the independent tools read from the same disk.
+
+| Rows of the run | Reference | Rapid | Matched | Differing | Reference only | Rapid only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Allocated file with content, path and size | 79,892 | 79,881 | 79,881 | 0 | 11 | 0 |
+| Allocated file, every byte | 79,891 | 79,880 | 79,814 | 66 | 11 | 0 |
+| Allocated empty file | 190 | 190 | 190 | 0 | 0 | 0 |
+| Named data stream | 4 | 0 | 0 | 0 | 4 | 0 |
+| $MFT record | 78,080 | 5,000 | 5,000 | 0 | 73,080 | 0 |
+| $UsnJrnl record | 317,137 | 0 | 0 | 0 | 317,137 | 0 |
+| Registry account | 6 | 6 | 6 | 0 | 0 | 0 |
+| Installed program | 59 | 59 | 59 | 0 | 0 | 0 |
+| USB storage device | 2 | 2 | 2 | 0 | 0 | 0 |
+| RecentDocs entry | 34 | 34 | 34 | 0 | 0 | 0 |
+| Run key, timezone, computer name | 5 | 5 | 5 | 0 | 0 | 0 |
+| UserAssist entry | 108 | 105 | 105 | 0 | 3 | 0 |
+| ShimCache entry | 305 | 0 | 0 | 0 | 305 | 0 |
+| ShellBag node | 125 | 125 | 124 | 1 | 0 | 0 |
+| Prefetch file | 95 | 95 | 95 | 0 | 0 | 0 |
+| LNK file | 216 | 203 | 203 | 0 | 13 | 0 |
+| Jump list stream | 42 | 42 | 42 | 0 | 0 | 0 |
+| Event record, ID and time | 5,199 | 5,212 | 5,199 | 0 | 0 | 13 |
+| Chromium history, download, cookie and login rows | 542 | 542 | 542 | 0 | 0 | 0 |
+| Internet Explorer WebCache row | 10,209 | 2,628 | 2,628 | 0 | 7,581 | 0 |
+
+### Windows 7 defects and gaps
+
+- **66 files contain bytes that do not belong to them.** NTFS records how much of a file was ever written. Rapid copies the clusters behind that point as they are on the disk. Windows and Sleuth Kit show zeros there. All 66 files differ only at bytes where the reference has zeros. The leftover bytes can come from other files, so a search hit in them must not be attributed to the file.
+- **No $UsnJrnl rows.** The extraction reads only the unnamed data stream. The journal and the four named streams (three Zone.Identifier, one icon) are not extracted. The run report does not say so.
+- **5,000 of 78,080 $MFT records.** The collector stops at a fixed limit. The run report does not say so.
+- **No ShimCache rows.** Rapid finds the Windows 7 cache and marks its layout as unsupported.
+- **13 LNK files are not read.** The collector covers user profiles and the common Start Menu. The 13 are in the Program Files folders (9), winsxs (3) and System32 (1). The run report does not say so.
+- **11 files are missing.** Each is a second hard link in the same folder. The content is present under the other name.
+- The byte comparison has one reference file fewer than the path comparison because `tsk_recover` wrote one file fewer than the listing names. The file was not identified.
+- **One ShellBag node lacks its modified time.** It belongs to the Google Drive shell extension.
+- **7,581 WebCache rows are left out on purpose.** They belong to Internet Explorer's own compatibility lists, not to pages a user visited. The three UserAssist rows are a Windows counter, not a program.
+- **13 additional event records** come from unused space inside the log files. Rapid labels them as candidates. 12 have no event ID and one has neither ID nor time.
+
+### Windows 7 parser checks
+
+These comparisons give Rapid's parser and the reference parser the same exported file. They show whether a value is decoded correctly, not whether a run reaches it.
+
+| Parser | Reference | Rapid | Matched | Differing | Reference only | Rapid only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| $MFT record number | 78,034 | 78,080 | 78,033 | 0 | 1 | 47 |
+| $MFT allocation flag | 78,033 | 78,033 | 78,033 | 0 | 0 | 0 |
+| $MFT path | 77,816 | 77,816 | 77,584 | 232 | 0 | 0 |
+| $MFT file size | 59,925 | 59,925 | 59,922 | 3 | 0 | 0 |
+| $UsnJrnl record | 317,137 | 317,137 | 317,137 | 0 | 0 | 0 |
+| Registry key, time and value names | 217,091 | 217,091 | 217,083 | 8 | 0 | 0 |
+| Prefetch file | 95 | 95 | 95 | 0 | 0 | 0 |
+| LNK file | 216 | 216 | 210 | 6 | 0 | 0 |
+| Jump list destination | 33 | 42 | 33 | 0 | 0 | 9 |
+| Windows.edb row | 2,546 | 2,546 | 1,466 | 0 | 1,080 | 1,080 |
+| WebCacheV01 row | 12,693 | 12,693 | 10,311 | 0 | 2,382 | 2,382 |
+
+- The 47 additional $MFT numbers are extension records, which Sleuth Kit does not list. The one reference-only number is the virtual folder Sleuth Kit adds for orphan files.
+- 224 $MFT paths use the short 8.3 name of a parent folder. The other 8 use another valid name of the same record.
+- The three file sizes belong to deleted temporary files. Their records hold size 0, which Rapid reports. Sleuth Kit reports the allocated size.
+- The 8 registry times differ by one millisecond of rounding.
+- LnkParse3 printed 8.3 names for 6 LNK targets and failed on 9 jump list destinations.
+- All database differences are in the catalog tables `MSysObjects` and `MSysObjectsShadow`. Rapid returns only the object name there. All other tables match.
+
+A second event log comparison checked the payload fields of the Security and System logs. All 141 logon, 21 logoff and 20 USB records hold the same values in a different spelling, for example `0x4` and `0x0000000000000004`. The scripts still count them as differing. All 19 service installations match. Of the 2,632 other records in these two logs, 9 times differ by one microsecond across a millisecond boundary.
+
+### Windows 7 published answers
+
+The answers were turned into 274 items. An item is found when a row carries the published values, and wrong when a row for the same object carries another value. Program execution must match in time and count.
+
+| Published answer | Items | Found | Missing | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| System, accounts and network | 11 | 11 | 0 | 0 |
+| USB devices and installed programs | 14 | 14 | 0 | 0 |
+| Browser searches and pages, Explorer search | 57 | 57 | 0 | 0 |
+| Mail account | 1 | 1 | 0 | 0 |
+| Mail messages in the OST file | 12 | 0 | 12 | 0 |
+| Mail messages found only in Windows.edb | 4 | 0 | 4 | 0 |
+| Execution in Prefetch and UserAssist | 30 | 30 | 0 | 0 |
+| Execution in ShimCache | 11 | 0 | 11 | 0 |
+| Logon, power and CD burning events | 39 | 39 | 0 | 0 |
+| Folders and files opened | 26 | 26 | 0 | 0 |
+| Renamed files in $UsnJrnl | 48 | 0 | 48 | 0 |
+| Deleted Recycle Bin files recovered | 14 | 14 | 0 | 0 |
+| Volume shadow copy | 1 | 1 | 0 | 0 |
+| Google Drive log as parsed rows | 3 | 0 | 3 | 0 |
+| Google Drive log by document search | 3 | 3 | 0 | 0 |
+| **Total** | **274** | **196** | **78** | **0** |
+
+The OST messages need the external program `pffexport` or `readpst`, which was not installed. The answer document prints event ID 113 for CD burning. The log holds ID 133 at the four published times, so the script checks for 133. The items and their UTC conversion were written for this project and have not been reviewed by NIST.
+
+### Windows 7 removable media
+
+These runs used the older commit `273d5818e` and were not repeated.
+
+- **Medium 1, exFAT:** all 5 published documents were extracted with the published SHA-1.
+- **Medium 2, FAT32:** all 17 deleted documents were recovered with the published SHA-1. Rapid labels them as existing files and shows no times for them. Both are defects.
+- **Medium 3, CD:** Rapid cannot open its UDF file system and stops with an error that names no reason. Sleuth Kit cannot read it either.
+
+### Not covered by round three
+
+The disk has no SRUM database, BAM entries or Amcache hive, so this round says nothing about them. Deleted files were checked only where the published answers name them. The $MFT and $UsnJrnl parser checks do not show that a run delivers those rows. All comparisons on file content depend on Sleuth Kit as the only reference. No independent examiner has reviewed the scripts or the results. Release status remains `commercial_claim_allowed=false`.
+
+### Changed after round three
+
+The tables above describe commit `4a538c439`. The full run and the count of 196 found answers were not repeated since. These gaps were closed later:
+
+- Bytes behind the point a file was written to are zeros now, and named streams up to 1 MB are extracted.
+- The ShimCache of Windows 7 is decoded.
+- The messages of the OST file, the mails that exist only in `Windows.edb` and the Google Drive log are read, each with its own comparison below.
+- The files of media 2 and 3 are read, and deleted ones are labelled with their times. See "USB sticks, camera cards and discs" below.
+- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records and no $UsnJrnl rows; the NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
+
+## Outlook mailboxes (PST and OST)
+
+On 2026-12-23 the built-in PST/OST reader (`rapidtriage/core/pst`) was compared with libpff 20261030 (`libpff-python`, reference only, not a dependency) on public files. Every item was paired by node id, and these values were compared: subject, sender name, conversation topic, the four stored times as FILETIME integers, transport headers, plain, HTML and RTF body (SHA-256), every recipient (type, name, address), and size and SHA-256 of every attached file.
+
+Sources: the OST inside the NIST CFReDS Data Leakage PC image (`iaman.informant@nist.gov.ost`, extracted with Sleuth Kit `icat`), and test files of the repositories microsoft/outlook-pst-rs, apache/tika, rjohnsondev/java-libpst, epfromer/pst-extractor, mooijtech/go-pst (`32-bit.pst`, `enron.pst`), log2timeline/plaso and aspose-email/Aspose.Email-for-Java. The files are not in this repository.
+
+| File | Format | Items, Rapid | Items, libpff | Attached files equal | Recipients equal |
+| --- | --- | ---: | ---: | ---: | ---: |
+| CFReDS data leakage OST | OST 4K, wVer 36 | 14 | 14 | 0 of 0 | 14 of 14 |
+| java-libpst `example-2013.ost` | OST 4K, wVer 36 | 3 | 3 | 0 of 0 | 3 of 3 |
+| pst-extractor `pstextractortest` | OST 4K, wVer 36 | 183 | 183 | 34 of 34 | 26 of 26 |
+| pst-extractor `pstextractortestpdf` | OST 4K, wVer 36 | 162 | 162 | 12 of 12 | 2 of 2 |
+| pst-extractor `mtnman1965` | OST 4K, wVer 36 | 214 | 214 | 11 of 11 | 9 of 9 |
+| go-pst `32-bit.pst` | ANSI, wVer 14 | 1 | 1 | 0 of 0 | 7 of 7 |
+| go-pst `enron.pst` | Unicode, wVer 23 | 2,178 | 2,178 | 168 of 168 | 4,029 of 4,029 |
+| plaso `nromanoff` | Unicode, wVer 23 | 544 | 544 | 6 of 6 | 556 of 556 |
+| tika `testPST.pst`, `testPST_variousBodyTypes.pst` | Unicode, wVer 23 | 11 | 11 | 0 of 0 | 12 of 12 |
+| java-libpst `dist-list.pst`, `passworded.pst` | Unicode, wVer 23 | 7 | 7 | 0 of 0 | 0 of 0 |
+| Aspose examples (11 files) and Microsoft `Empty.pst` | Unicode, wVer 23 | 445 | 445 | 428 of 428 | 393 of 393 |
+
+All 3,743 items that libpff opens as messages have the same subject, sender, topic, times, headers, plain body and HTML body. The differences are:
+
+- RTF body: 551 of 559 are equal. libpff refuses the other eight (all in one Aspose file) because they are stored uncompressed with checksum 0, which [MS-OXRTFCP] prescribes for that form; Rapid reads them. libpff also appends one NUL byte to every RTF body, which was removed before the comparison.
+- One plain body starts with a byte order mark in the file. Both readers drop it.
+- 19 items (free/busy data and Outlook.com people cards) have no message type in libpff, so only their presence was compared.
+- libpff reports an error for the message list of 17 folders in two Aspose files; their items were still paired through other folders.
+- libpff names one "orphan" item in the `mtnman1965` OST that it cannot open itself.
+- 96 embedded messages were compared by the stored bytes of their message object (96 equal). Their decoded fields were not, because the Python binding does not expose them.
+
+The CFReDS answer sheet lists 12 e-mails for this OST. Rapid shows 11 of them in the listed folder, with the listed times and subjects, and three "Synchronization Log" items the sheet leaves out. The twelfth, `It's me`, exists only in unallocated space of the OST, which Rapid does not search.
+
+Cyclic encoding, damaged files and Korean code page 949 strings are covered by synthetic mailboxes only (`tests/pst_builder.py`): no public sample with them was found.
+
+A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.
+
+## Outlook item files (MSG and OFT)
+
+On 2026-12-23 the built-in MSG reader (`rapidtriage/core/pst/msg.py`) was compared with extract-msg 0.59.0 (GPL, reference only in a separate environment, no code used) on 285 public test files. Compared for every item, embedded messages included: message class, subject, sender and author with name, address and SMTP address, conversation topic, displayed recipients, transport headers, Message-ID, In-Reply-To, the four stored times as FILETIME integers, plain body, HTML and compressed RTF body (SHA-256), unpacked RTF (SHA-256), every recipient (type, name, address, SMTP address), eleven calendar, contact and task properties, and name, method, content id, type and SHA-256 of every attachment.
+
+Sources, all MSG and OFT files of these repositories: [apache/poi](https://github.com/apache/poi) and [apache/tika](https://github.com/apache/tika) (Apache-2.0), [Sicos1977/MSGReader](https://github.com/Sicos1977/MSGReader) (MIT), [HiraokaHyperTools/msgreader](https://github.com/HiraokaHyperTools/msgreader) (Apache-2.0), [aspose-email/Aspose.Email-for-.NET](https://github.com/aspose-email/Aspose.Email-for-.NET) and [Aspose.Email-for-Java](https://github.com/aspose-email/Aspose.Email-for-Java) (MIT), [vikramarsid/msg_parser](https://github.com/vikramarsid/msg_parser) (BSD-2-Clause), [hfig/MAPI](https://github.com/hfig/MAPI) (MIT) and [bbottema/outlook-message-parser](https://github.com/bbottema/outlook-message-parser) (Apache-2.0). The files are not in this repository.
+
+| Repository | Files compared | Items | Stored values equal | Recipients equal | Attached files equal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| apache/poi | 42 of 43 | 44 | 592 of 601 | 1,399 of 1,400 | 25 of 26 |
+| apache/tika | 14 of 15 | 15 | 218 of 224 | 10 of 11 | 14 of 14 |
+| Sicos1977/MSGReader | 15 of 15 | 17 | 283 of 283 | 16 of 16 | 11 of 11 |
+| HiraokaHyperTools/msgreader | 45 of 47 | 78 | 1,036 of 1,041 | 250 of 250 | 22 of 22 |
+| Aspose .NET and Java examples | 131 of 131 | 142 | 1,773 of 1,773 | 247 of 247 | 74 of 74 |
+| vikramarsid/msg_parser | 3 of 3 | 11 | 185 of 185 | 14 of 14 | 5 of 5 |
+| hfig/MAPI | 2 of 2 | 2 | 28 of 28 | 1 of 1 | 3 of 3 |
+| bbottema/outlook-message-parser | 29 of 29 | 31 | 503 of 503 | 46 of 46 | 21 of 23 |
+| Total | 281 of 285 | 340 | 4,618 of 4,638 | 1,983 of 1,985 | 175 of 178 |
+
+The differences are:
+
+- 20 values, the two recipients and one contact name are 8-bit strings of six files without a stored message code page. extract-msg reads them as Western text; Rapid takes the code page of the locale (1251, 950, 932) or, in one file, of the Internet code page, and gets readable Russian, Chinese and Japanese. One of these files, a Japanese contact, exists as a Unicode file too, and Rapid gives the same contact row for both.
+- The three attachments that differ belong to clear-signed S/MIME mails. extract-msg shows the files inside the signed part; Rapid lists the signed part as the one attachment that is stored.
+- Fourteen appointments hold an empty place name. Rapid gives an empty text, extract-msg no value.
+- Two of the files are fuzzer output with broken directories. Both readers lose the same attachment data there; Rapid says what is damaged. The method and the name of an attachment whose property list is lost differ.
+- extract-msg refuses four files. Rapid reads two of them (one with an overwritten message class, one written by hand without a name map) and refuses the two whose directory loops back on itself, with that reason.
+
+`rapidtriage run` on the folder of all 285 files gave 250 mail, 238 attachment, 23 calendar and 14 contact rows, and two string inventories for the two refused files. Eight files are named as damaged: the fuzzer output and files whose property list names values or attachments that are not stored.
+
+About 16,000 damaged copies of the files under 200 KB (changed bytes, overwritten or cut parts) gave rows or a reason, never an unhandled error; the slowest took 1.8 s. A MSG file with a 200 MB attachment took 2 s for the rows, hashes included, with a peak of 100 MB, on Windows with Python 3.12.
+
+No public MSG file with Korean 8-bit strings was found; code page 949 is covered by synthetic files only (`tests/msg_builder.py`), like broken sector chains and OLE objects with one content stream.
+
+## Mail copies in the Windows Search index and the Google Drive log
+
+On 2026-12-23 `Windows.edb` and `sync_log.log` of the CFReDS Data Leakage PC image (extracted with Sleuth Kit `icat`) were read and compared with the published answers and with a second reader.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| Published e-mails that exist only in `Windows.edb`, with subject, sent time and body | 0 of 4 | 4 of 4 |
+| Published Google Drive answers in parsed rows (account, two deleted files) | 0 of 3 | 3 of 3 |
+| Index mail items decoded (17 messages, 1 attachment) | 0 | 18 of 18 |
+| Values of those items equal to dissect.esedb 3.18 with a separate unpacking of the summary | - | 280 of 280 |
+
+- The index also holds `It's me`, the published mail that the OST reader does not list because it is only in unallocated space of the OST. Twelve mails are in both places.
+- The answer sheet gives sender addresses that the index does not store: received mails carry the Exchange directory name instead.
+- The answer sheet swaps the modified times of the two deleted files. The log lines it quotes give 2015-01-29 20:35:14 UTC for `happy_holiday.jpg` and 2015-01-30 16:49:20 UTC for `do_u_wanna_build_a_snow_man.mp3`; Rapid follows the log.
+- Property values of later indexes were compared with the reports in the SIDR repository (Apache-2.0): 19,175 of 19,175 for its Windows 11 `Windows.db`, 6,972 of 6,973 for its Windows 10 `Windows.edb`. The one difference is a summary cut in the middle of a character pair: SIDR writes a replacement character, Rapid the two bytes. Neither index holds mail, so mail rows of these versions are covered by synthetic tests only.
+- The log reader was also run on the Backup and Sync 3.38 log of the plaso repository (Apache-2.0): 17 events, no line in an unknown format.
+
+## Files, pages and notes in the Windows Search index
+
+On 2026-12-23 every item of the same `Windows.edb` was read as a row. The image was extracted with the built-in reader (80,997 files, 5 of them unreadable) and the paths were checked against the Sleuth Kit `fls -rpl` listing.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| File and folder items as rows | 0 of 364 | 364 of 364 |
+| Files of the index that `fls` does not list, marked 지금 증거에 없는 파일 | 0 of 28 | 28 of 28 |
+| Files that `fls` lists, marked missing by mistake | - | 0 of 241 |
+| Published Internet Explorer addresses of the index with their visit time | 0 of 46 | 46 of 46 |
+| Published Sticky Note text | 0 of 1 | 1 of 1 |
+| Values equal to dissect.esedb 3.18 (NIST index) | - | 4,916 of 4,916 |
+
+- Among the missing files are the seven secret project documents that were on the desktop, with the first 1,024 characters of their text.
+- Fifteen folders stay open because an extracted image keeps no empty folders: 12 are in `fls` and 3 are not.
+- In a folder that `tsk_recover` wrote, the same 28 files are marked, and 4 registry log files of zero bytes too, because that tool does not write empty files.
+- The published times are rounded to the second; Rapid's differ by at most one second.
+- The remaining items are 48 Outlook items (18 in mail rows, 30 folders) and 5 folders that stand for a store.
+- Three other public indexes agree as well: the plaso test file (3,868 of 3,868 values), the Windows 10 index of the SIDR repository (13,186 of 13,186) and the LoneWolf Windows 10 index (11,686 of 11,686), all with dissect.esedb. Against the SIDR reports, 10,342 of 10,343 values of file and page items agree; the one difference is the cut summary named above.
+- Summaries of Windows 7 indexes were not compared with dissect.esedb, which returns them packed.
+
+## USB sticks, camera cards and discs (FAT, exFAT, UDF, ISO 9660)
+
+On 2026-12-23 the built-in readers (`rapidtriage/core/e01_native`) extracted public images without Sleuth Kit on the PATH. The result was compared with the Sleuth Kit 4.15.0 listing and content (`mmls`, `fsstat`, `fls -r -p -m`, `icat`, `icat -r` for deleted files) of the same image. Files were paired by the position of their directory entry, so a wrong name or a missing entry shows as a difference. To repeat it for one image:
+
+```bash
+python scripts/public-fat-diff.py IMAGE.E01 --tools SLEUTHKIT/bin --work EMPTY_DIR
+```
+
+Sources, checked against the publisher's hash (image 1 of the last item has none):
+
+- NIST CFReDS Data Leakage Case removable media 1 (exFAT), 2 (FAT32) and 3 (CD-R, UDF 2.01).
+- Digital Corpora `nps-2009-canon2` generations 1 to 6 and `nps-2013-canon1` (camera cards, FAT12 and FAT16), and the 2009 M57-Patents sticks `jo-work`, `jo-favorites` and `terry-work` (FAT16 and FAT32, written by macOS).
+- Digital Forensics Tool Testing images 1 (extended partitions), 2, 5, 6 and 9 (FAT12 and FAT16).
+
+### NIST Data Leakage removable media
+
+| Medium | Published answer | SHA-1 equal to the published seed files, before | After |
+| --- | --- | ---: | ---: |
+| 1, exFAT | 5 documents | 5 | 5 |
+| 2, FAT32, quick formatted | 17 deleted documents | 0 | 17 |
+| 3, CD-R with UDF 2.01 | 17 deleted documents, one of them recovered only in part | 0 (the disc was refused) | 17 |
+
+"Before" is the first version of the built-in reader. On medium 3 the 17 documents come from the older file tables the disc still holds, so they have their names, folders and times. Those tables also show that the folders were renamed (for example `technical review` to `tr`) before the files were deleted.
+
+### Item by item against Sleuth Kit
+
+| Compared value | Equal | Files |
+| --- | ---: | ---: |
+| Partition list (17 images) | 17 | 17 |
+| Deleted or not | 7,363 | 7,363 |
+| Modification, access and creation time as stored | 7,363 | 7,363 |
+| Size | 7,362 | 7,363 |
+| Name | 7,356 | 7,363 |
+| Content (SHA-256) | 7,205 | 7,363 |
+
+- Names: Rapid shows the long name of six deleted files where Sleuth Kit shows the 8.3 name, and names one deleted exFAT entry that Sleuth Kit lists as `OrphanFile` with size 0.
+- Content: 156 files are deleted ones that Rapid lists without content. In 91 another file holds the first cluster, 41 are old names of renamed files, 23 belong to a folder of an earlier format, and one has no recorded location. `icat -r` writes the clusters another file holds now in those cases.
+- Content: two deleted files differ. Rapid ends them where a newer file has overwritten them; `icat -r` passes over the newer file in one and writes 512 bytes of the other. The camera images show how far such recovery can be trusted, because the lost pictures are known from an earlier generation: of 12 recovered pictures, seven are equal to the original in both tools and five hold other data in both.
+- Sleuth Kit lists one more entry, an empty deleted file in a fragment of an old root folder (image 1).
+- Rapid writes out the two files hidden behind volume label entries (image 9); their MD5 values are the published ones.
+- Image 6: the three unfragmented deleted files have the published MD5. The three fragmented ones have the MD5 the publisher gives for tools that assume contiguous storage.
+- Sleuth Kit drops the hundredths of a second and the UTC offsets that exFAT records. Rapid keeps both.
+
+UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read from images written by the Windows disc writer (IMAPI2): all files were equal to their sources, Korean names included. Sleuth Kit does not read UDF.
+
+Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.
+
+## Existing NTFS files and the change journal (NIST data leakage PC)
+
+The same partition, extracted on 2026-12-23 with the built-in engine, against the `fls -m` body file (allocated names, times in whole seconds). Names are paired by path and MFT record.
+
+| Compared | Equal | Differences |
+| --- | ---: | --- |
+| Files and folders in the log | 97,728 of 97,728 | `fls` also has 15 named streams and its own `$OrphanFiles`; the log also has 5 system files without an unnamed stream |
+| Four record times | 97,379 of 97,728 | In all 349, the change time in the record is in 1601, which `fls` prints as zero; Rapid keeps it |
+| Sizes of files | 80,097 of 80,097 | |
+| File rows of the file stage, by exact path | 80,081 of 80,081 | The 349 above count as equal; 8 more rows differ from `fls` in the case of the path only |
+| `$UsnJrnl:$J`, stored part | 36,737,024 bytes | Same SHA-256 as the reference copy |
+
+Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key.
+
+## Deleted NTFS files (NIST data leakage PC)
+
+`cfreds_2015_data_leakage_pc.E01`, partition at sector 206848, extracted with the built-in engine and compared with `fls -r -p -l` of Sleuth Kit 4.15.0. The denominator is regular files with a FILE record of their own that `fls` marks deleted and not `realloc`.
+
+| Compared | Equal | Differences |
+| --- | ---: | --- |
+| Deleted files | 911 of 911 | Rapid lists one more: record 77871, a nameless extension record |
+| Names | 911 of 911 | |
+| Original paths | 556 of 556 | `fls` puts the other 355 under `$OrphanFiles`; Rapid names the reused parent record and keeps the folders below it |
+| Four record times | 902 of 911 | In all nine, `$STANDARD_INFORMATION` holds 1601-01-01, which `fls` prints as zero; Rapid keeps it and adds the `$FILE_NAME` times in a note |
+| Sizes | 908 of 911 | `fls` shows the allocated size (16,384) of three `~DF*.TMP` files whose records hold size 0 |
+| Marked deleted by Rapid but in use in `fls` | 0 | |
+
+Of the 912, 717 have free clusters now, 32 partly reused, 28 fully reused, 110 are resident and 25 empty; in 12 less than the file size was ever written. The file stage marked the same 912 rows deleted and the other 80,089 existing.
+
+The Sleuth Kit route on the same image listed 905 deleted files. All 887 non-empty files of the built-in route are among them, with equal modification times, and 876 are equal byte for byte. The other 14 of the 890 compared are the three `~DF*.TMP` files and 11 files where Sleuth Kit writes zeros past the valid data length and the built-in engine of that run the bytes on disk; the built-in engine writes zeros there too since then (not compared again). 133 paths held more than one file and were read again; 19 deleted versions with a record of their own were written apart. The file stage marked those 905 rows deleted, the other 80,089 existing and none unknown.

@@ -12,13 +12,19 @@ from unittest.mock import patch
 from rapidtriage.artifacts.windows.recent_files import RECENT_ROOT
 from rapidtriage.core import artifacts, native_accel
 from rapidtriage.core.schema_validation import load_schema, validate
+from tests.ntfs_r3_fixtures import mft_record_times
 from tests.windows_artifact_fixtures import (
+    _write_execution_fixtures,
     _write_prefetch_fixture,
+    _write_srum_database_fixture,
     build_minimal_lnk,
     build_minimal_shellbags_registry_hive,
 )
 
-KINDS = ("windows-prefetch", "windows-registry", "recent-files", "windows-shellbags")
+KINDS = (
+    "windows-prefetch", "windows-registry", "recent-files", "windows-shellbags",
+    "windows-execution", "windows-filesystem", "email",
+)
 
 
 class RowKernelSelectionTests(unittest.TestCase):
@@ -32,7 +38,7 @@ class RowKernelSelectionTests(unittest.TestCase):
                 with self.subTest(kind=kind):
                     self.assertIs(artifacts._native_row_kernels(object(), kind), module)
             self.assertIsNone(artifacts._native_row_kernels(object(), "eventlog"))
-            self.assertIsNone(artifacts._native_row_kernels(object(), "windows-execution"))
+            self.assertIsNone(artifacts._native_row_kernels(object(), "browser"))
 
     def test_python_pin_and_broken_builds_use_reference_writer(self):
         with patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "python"}), patch.object(native_accel, "extension") as load:
@@ -65,6 +71,28 @@ class RowWriterParityTests(unittest.TestCase):
                 (recent / f"{name}.lnk").write_bytes(build_minimal_lnk(rf"C:\data\{name}.txt", stamp))
             hive = root / "Users/test/UsrClass.dat"
             hive.write_bytes(build_minimal_shellbags_registry_hive(stamp))
+            _write_execution_fixtures(root / "exports/execution.reg", root / "history.txt", root / "Amcache.hve")
+            srum = root / "exports/srum-network.csv"
+            srum.write_text(
+                "Timestamp,Application,User,BytesSent,BytesReceived,EnergyUsage\n"
+                "2024-04-01T05:06:07Z,한글 앱.exe,홍길동,9007199254740993,1,0.1\n"
+                "2024-04-01T05:06:08Z,\"a\"\"b\\c.exe\",alice,abc,,1e-7\n",
+                encoding="utf-8",
+            )
+            _write_srum_database_fixture(root / "Windows/System32/sru/SRUDB.dat")
+            times = (stamp.isoformat(),) * 4
+            names = ("보고서.docx", "a.txt", "image.jpg")
+            (root / "$MFT").write_bytes(
+                b"".join(mft_record_times(name=name, parent=5, si=times, fn=times, in_use=name != "a.txt") for name in names)
+            )
+            (root / "image.jpg").write_text("not a jpeg", encoding="utf-8")
+            (root / "mail.eml").write_bytes(
+                "From: 홍길동 <a@example.invalid>\r\nTo: b@example.invalid\r\nSubject: =?utf-8?b?6rOE7JW9?=\r\n"
+                "Date: Mon, 01 Apr 2024 05:06:07 +0900\r\nMessage-ID: <1@example.invalid>\r\n\r\n본문\t\x01끝\r\n".encode()
+            )
+            (root / "reply.eml").write_bytes(
+                b"From: b@example.invalid\r\nIn-Reply-To: <1@example.invalid>\r\nSubject: Re\r\n\r\n\xff\xfe body\r\n"
+            )
 
             for kind in KINDS:
                 with self.subTest(kind=kind):

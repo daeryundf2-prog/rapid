@@ -83,7 +83,7 @@ describe("responsive default columns (files, 분석 기본)", () => {
 
     const menu = openColumnMenu();
     const pathRow = within(menu).getByTestId("grid-autohidden-path");
-    expect(pathRow.textContent).toContain("폭 부족으로 숨김 — 표시");
+    expect(pathRow.textContent).toContain("폭 부족으로 숨김: 표시");
     expect((within(pathRow).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
     expect(within(menu).queryByTestId("grid-autohidden-title")).toBeNull();
 
@@ -116,12 +116,10 @@ describe("responsive default columns (files, 분석 기본)", () => {
     // empty 시각 (review #9, F27) and named in the column note.
     expect(hasHeader("판정")).toBe(false);
     expect(hasHeader("NTFS 생성")).toBe(false);
-    expect(screen.getByTestId("grid-column-note").textContent).toContain("NTFS 생성");
     const menu = openColumnMenu();
+    expect(within(menu).getByTestId("grid-column-note").textContent).toContain("NTFS 생성");
     expect(within(menu).queryByText(/폭 부족으로 숨김/)).toBeNull();
-    const review = within(menu).getByTestId("grid-autohidden-review");
-    expect(review.textContent).toContain("값이 없어 숨김 — 표시");
-    fireEvent.click(within(review).getByRole("button", { name: "판정 표시 (값이 없어 숨김)" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "판정 열 다시 표시 (값 없음)" }));
     await waitFor(() => expect(hasHeader("판정")).toBe(true));
   });
 
@@ -136,9 +134,7 @@ describe("responsive default columns (files, 분석 기본)", () => {
     });
     await waitFor(() => expect(hasHeader("수정")).toBe(false));
     const menu = openColumnMenu();
-    const row = within(menu).getByTestId("grid-autohidden-timestamp");
-    expect(row.textContent).toContain("값이 없어 숨김 — 표시");
-    fireEvent.click(within(row).getByRole("checkbox"));
+    fireEvent.click(within(menu).getByRole("button", { name: /^수정.* 열 다시 표시 \(값 없음\)$/ }));
     await waitFor(() => expect(hasHeader("수정")).toBe(true));
   });
 
@@ -148,7 +144,7 @@ describe("responsive default columns (files, 분석 기본)", () => {
     await renderFiles();
     expect(hasHeader("경로")).toBe(true);
     const menu = openColumnMenu();
-    expect(within(menu).queryByText(/숨김 — 표시/)).toBeNull();
+    expect(within(menu).queryByText(/숨김: 표시/)).toBeNull();
     window.localStorage.removeItem("rapidtriage.grid.preset");
   });
 });

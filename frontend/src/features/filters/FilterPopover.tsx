@@ -3,6 +3,7 @@ import { announce } from "../../a11y";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
+import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { emit, filterApplied } from "../../telemetry/telemetry";
@@ -188,7 +189,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
         />
         <CommitInput
           label="경로 포함"
-          value={filters.path}
+          value={shownPath(filters.path)}
           stacked
           className="filter-wide"
           placeholder="경로 일부"

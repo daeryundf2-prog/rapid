@@ -291,7 +291,7 @@ class ContainerRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pst = Path(tmp) / "alice.pst"
             pst.write_bytes(PST_HEADER)
-            return Rows(collect_outlook_container(pst, tool_resolver=lambda name: "/usr/bin/readpst" if name == "readpst" else None, command_runner=runner, environ=TOOLS_ON))
+            return Rows(list(collect_outlook_container(pst, tool_resolver=lambda name: "/usr/bin/readpst" if name == "readpst" else None, command_runner=runner, environ=TOOLS_ON)))
 
     @staticmethod
     def write_mbox(command: list[str]) -> None:
@@ -314,7 +314,8 @@ class ContainerRunTests(unittest.TestCase):
     def test_tool_failure_without_output_gives_exit_code_and_message(self) -> None:
         rows = self.collect(lambda command, **_kwargs: subprocess.CompletedProcess(command, 3, "", "file is damaged"))
         inventory = rows.of("email-container-inventory")[0]
-        self.assertEqual((inventory["status"], inventory["message_count"]), ("failed", None))
+        # WHY: the built-in reader takes over after the tool, and this file is only the header of a mailbox format.
+        self.assertEqual((inventory["status"], inventory["message_count"]), ("blocked", None))
         self.assertIn("3", inventory["reason"])
         self.assertIn("file is damaged", inventory["reason"])
 

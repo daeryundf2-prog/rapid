@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,6 +79,7 @@ class RunPaths:
         self.docs_index = output_dir / "rapidtriage-docs-index.json"
         self.docs_text_spool = output_dir / DOCS_TEXT_SPOOL_NAME
         self.files = output_dir / "rapidtriage-files.json"
+        self.inventory_spool = output_dir / "rapidtriage-files-inventory.tmp.jsonl"
         self.artifacts_dir = output_dir / "artifacts"
         self.docs_extract_dir = output_dir / "docs-extract"
         self.files_extract_dir = output_dir / "files-extract"
@@ -85,6 +87,7 @@ class RunPaths:
         self.files_extract_manifest = self.files_extract_dir / DEFAULT_EXTRACT_MANIFEST_NAME
         self.carve = output_dir / "carving" / "rapidtriage-carve.json"
         self.timeline = output_dir / "rapidtriage-timeline.json"
+        self.timeline_spool = output_dir / "rapidtriage-timeline-events.tmp.sqlite3"
         self.timeline_report = output_dir / "rapidtriage-timeline-report.md"
         self.indicators = output_dir / "rapidtriage-indicators.json"
         self.case_db = output_dir / CASE_DB_FILE_NAME
@@ -109,7 +112,7 @@ class StageState:
     """Progress of a run's stages and the record of what each one reused and wrote."""
 
     progress: RunProgress
-    record_memory_cap: Callable[[str], None]
+    record_memory_cap: Callable[..., None]
     paths: RunPaths
     reused_outputs: set[str] = field(default_factory=set)
     reused_decoder_history: dict[str, object] = field(default_factory=dict)
@@ -137,6 +140,10 @@ class StageState:
             reason = str((self.progress.task_record(task_id) or {}).get("reason") or REASON_RUNNING_CANCEL)
             mark_stage_cancelled(payload, reason, kept_rows=kept_rows(payload))
         return payload
+
+    def reporting(self, task_id: str) -> AbstractContextManager[object]:
+        """Show the row counts of ``task_id``'s loops while the block runs; the stage always runs to its end."""
+        return stage_control(lambda: False, self.progress.message_reporter(task_id))
 
     def finish_cancellable(self, stage: str, payload: Mapping[str, object], kept_rows: int) -> None:
         """:meth:`finish` with the partial state and kept row count when a cancel cut ``payload`` short."""

@@ -159,7 +159,7 @@ class WithoutDissectProcessTests(unittest.TestCase):
             self.assertEqual(self.child["result"]["serial"], volume.serial)
             self.assertEqual(self.child["result"]["stats"]["mft_record_count"], volume.mft.fh.size // gen.RECORD)
             self.assertEqual(dumped.stat().st_mtime_ns, _record_times_ns(record)[1])
-        self.assertEqual(self.child["result"]["system_artifacts"], {"mft": str(dumped)})
+        self.assertEqual(self.child["result"]["system_artifacts"]["mft"], str(dumped))
         self.assertEqual(self.child["result"]["volume_name"], "SYNTHETIC")
 
     def test_every_record_names_the_engine_that_ran(self) -> None:

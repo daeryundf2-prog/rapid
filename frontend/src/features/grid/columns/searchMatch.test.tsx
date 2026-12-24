@@ -23,6 +23,13 @@ const documentHit = {
     matched_keywords: ["invoice"],
   },
 };
+const mailHit = {
+  ...documentHit,
+  kind: "pst",
+  path: "D:/a.pst::보낸 편지함/0x8064",
+  title: "견적 송부",
+  metadata: { title: "견적 송부", item_kind: "message" },
+};
 const fileHit = {
   source: "files",
   kind: "documents",
@@ -177,5 +184,53 @@ describe("review P3-2 / P3-3", () => {
     const nfd = "/Users/a/보고서.docx".normalize("NFD");
     const context = contextAround(nfd, keywordFinder(["보고서"], "text"), "path");
     expect(context?.hit).toBe("보고서");
+  });
+});
+
+describe("메일 검색 결과", () => {
+  const cells = (raw: Record<string, unknown>) => {
+    const row = searchCollection.mapRow(raw, 0, { ref: { id: "search" } });
+    const text = (id: string) => {
+      const column = searchCollection.columns.find((c) => c.id === id);
+      return column?.format?.(row) ?? column?.value(row);
+    };
+    return [row.title, text("kind"), text("source")];
+  };
+
+  it("names a mail by its subject and an attachment by its file, with the mail as its source", () => {
+    expect(cells(mailHit)).toEqual(["견적 송부", "메일", "문서"]);
+    const attachment = { ...mailHit.metadata, matched_attachment: "계약.docx" };
+    expect(cells({ ...mailHit, metadata: attachment })).toEqual(["계약.docx", "메일 첨부", "견적 송부"]);
+    expect(cells({ ...mailHit, metadata: { item_kind: "message", title: "" } })[0]).toBe("제목 없는 메일");
+    const row = {
+      source: "artifacts",
+      kind: "email",
+      path: mailHit.path,
+      title: "email-attachment",
+      metadata: {
+        artifact_type: "email-attachment",
+        details: { filename: "계약.docx", message_subject: "견적 송부" },
+      },
+    };
+    expect(cells(row)).toEqual(["계약.docx", "메일 첨부", "견적 송부"]);
+  });
+
+  it("reads an index hit the same way", () => {
+    const hit = {
+      doc_id: 3,
+      collection: "docs",
+      kind: "",
+      locator: "/candidates/3",
+      artifact_type: "document-pst",
+      path: mailHit.path,
+      title: "견적 송부",
+      fields: { item_kind: "message" },
+    };
+    expect(cells(hit).slice(0, 2)).toEqual(["견적 송부", "메일"]);
+    expect(cells({ ...hit, matched_attachment: "계약.docx" })).toEqual([
+      "계약.docx",
+      "메일 첨부",
+      "견적 송부",
+    ]);
   });
 });

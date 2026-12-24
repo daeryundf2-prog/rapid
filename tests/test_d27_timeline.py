@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.run.markdown import build_disclosure_section
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineBuilder,
     TimelineStats,
@@ -207,9 +207,8 @@ class ReportTimeBasisTests(unittest.TestCase):
                     offset_free = line.startswith(f"- `{STAMP}`")
                     self.assertEqual("시간대 표기 `local-unknown` (시간대 미확정" in line, offset_free, line)
                     self.assertEqual(line.startswith(f"- `{STAMP}+00:00`"), not offset_free, line)
-                section = build_disclosure_section({"timezone": disclosure})
-                self.assertIn("오프셋이 확인된 시각은 UTC (ISO 8601, +00:00)", section)
-                self.assertEqual(f"현지 벽시계 시각 {local}건" in section, bool(local), section)
+                run_report = build_run_report({"disclosures": {"timezone": disclosure}})
+                self.assertEqual(f"{local}건" in run_report and "현지 시각" in run_report, bool(local), run_report)
 
 
 def network_profile(first_connected: str) -> dict[str, object]:

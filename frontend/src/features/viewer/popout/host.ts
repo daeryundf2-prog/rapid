@@ -40,7 +40,7 @@ export const POPOUT_COMMAND_ID = "viewer.popout";
 export const POPOUT_RETURN_COMMAND_ID = "viewer.popout.return";
 export const NOT_POPPED_REASON = "뷰어가 새 창에 열려 있지 않습니다";
 export const DRAWER_REASON =
-  "좁은 화면(1200px 미만)에서는 뷰어가 서랍으로 열립니다 — 창을 넓히면 뷰어를 새 창으로 열 수 있습니다";
+  "좁은 화면(1200px 미만)에서는 뷰어가 서랍으로 열립니다. 창을 넓히면 뷰어를 새 창으로 열 수 있습니다";
 /** The popup's `closed` flag is polled as a backstop for a crashed / killed popout. */
 const CLOSED_POLL_MS = 1000;
 

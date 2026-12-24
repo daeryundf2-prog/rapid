@@ -63,12 +63,18 @@ class DocumentCandidate:
     matched_keywords: list[str] = field(default_factory=list)
     modified_at_origin: str = ""
     attachments: list[dict[str, object]] = field(default_factory=list)
-    """Mail only: ``{name, kind, size, status, reason}``; ``ok`` ones are part of the mail's text."""
+    """Mail only: ``{name, kind, size, status, reason}``; ``ok`` ones are part of the mail's text, under a heading when ``has_text``."""
+    title: str = ""
+    item_kind: str = ""
+    """Mail and Outlook items only, as in ``DocumentText``."""
 
     def to_dict(self) -> dict[str, object]:
         attachments = {
             "attachment_count": len(self.attachments),
-            "attachments_not_indexed": [item for item in self.attachments if item["status"] != "ok"],
+            "attachments_not_indexed": [
+                {key: value for key, value in item.items() if key != "has_text"} for item in self.attachments if item["status"] != "ok"
+            ],
+            "attachments_indexed": [item["name"] for item in self.attachments if item.get("has_text")],
         }
         payload = {
             "path": self.path,
@@ -84,6 +90,7 @@ class DocumentCandidate:
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,
             **(attachments if self.attachments else {}),
+            **({"title": self.title, "item_kind": self.item_kind} if self.item_kind else {}),
         }
         return flagged(payload, self.path)
 
@@ -138,9 +145,13 @@ class DocumentMatch:
     # (``desktop.ini`` ``[.ShellClassInfo]``/``shell32.dll`` for "shell"):
     # a legitimate substring hit the report groups apart.
     noise_hint: str = ""
+    title: str = ""
+    item_kind: str = ""
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
         if not self.noise_hint:
             payload.pop("noise_hint")
+        if not self.item_kind:
+            del payload["title"], payload["item_kind"]
         return flagged(payload, self.path)

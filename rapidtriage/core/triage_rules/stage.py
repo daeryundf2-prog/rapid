@@ -28,7 +28,9 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..analysis_state import STATE_FILE_NAME
+from ..artifact_profiles import payload_record_count
 from ..json_safe import json_default
+from ..provider_progress import stage_tick
 from .engine import (
     FLAGS_FILE_NAME,
     Progress,
@@ -84,6 +86,14 @@ def _write_state(path: Path, state: Mapping[str, object]) -> None:
         raise
 
 
+def new_stage_analysis_id(root: Path, prefix: str) -> str:
+    """``<prefix>-<UTC time>`` of no folder in ``root`` yet: two stages can start within one tick of the Windows clock."""
+    while True:
+        analysis_id = f"{prefix}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')}"
+        if not (root / analysis_id).exists():
+            return analysis_id
+
+
 def _remove_older_generations(root: Path, *, keep: str) -> None:
     """Delete earlier run-stage generations (best effort: one an API reader holds open stays until next time)."""
     try:
@@ -93,6 +103,18 @@ def _remove_older_generations(root: Path, *, keep: str) -> None:
     for child in children:
         if child.name != keep and (child.name == RUN_STAGE_ANALYSIS_PREFIX or child.name.startswith(f"{RUN_STAGE_ANALYSIS_PREFIX}-")):
             shutil.rmtree(child, ignore_errors=True)
+
+
+def stage_progress(
+    label: str, sources: list[str], artifact_payloads: Mapping[str, Mapping[str, object]]
+) -> Progress:
+    """Adds every source an engine pass begins to ``sources`` and reports its rows to the run."""
+
+    def rows(kind: str, done: int) -> None:
+        payload = artifact_payloads.get(kind)
+        stage_tick(f"{label} · {kind} 행", done, payload_record_count(payload) if payload is not None else None)
+
+    return Progress(begin=lambda kind, _index, _count: sources.append(kind), rows=rows)
 
 
 def limit_messages(summary: Mapping[str, object]) -> list[str]:
@@ -123,7 +145,7 @@ def run_triage_stage(
 ) -> dict[str, object]:
     """Run the engine over a run's outputs into a new ``analyses/run-triage-flags-<time>/``; returns the run-summary step row."""
     root = Path(output_dir) / ANALYSES_DIR_NAME
-    analysis_id = f"{RUN_STAGE_ANALYSIS_PREFIX}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')}"
+    analysis_id = new_stage_analysis_id(root, RUN_STAGE_ANALYSIS_PREFIX)
     directory = root / analysis_id
     state_path = directory / STATE_FILE_NAME
     started_at = _utc_now()
@@ -143,7 +165,7 @@ def run_triage_stage(
             ),
             directory,
             source_label="run-stage",
-            progress=Progress(begin=lambda kind, _index, _count: sources.append(kind)),
+            progress=stage_progress("특이사항 규칙 적용 중", sources, artifact_payloads or {}),
         )
     except Exception as exc:  # the run never fails on the triage pass
         LOGGER.exception("triage-flags run step failed")

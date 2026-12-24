@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ....core.text_runs import utf16le_runs
 from ..._shared import normalized_diff_value
 from ..row_values import first_alias
 from .constants import EXECUTABLE_SUFFIXES, PREFETCH_HEADER_NAME_CHARS
@@ -97,20 +98,7 @@ def normalize_prefetch_list_item(value: object) -> str:
 
 
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for offset in range(0, len(blob) - 1, 2):
-        pair = blob[offset : offset + 2]
-        value = int.from_bytes(pair, "little")
-        if 32 <= value <= 126:
-            current.extend(pair)
-            continue
-        if len(current) >= min_chars * 2:
-            strings.append(current.decode("utf-16le", errors="ignore").strip("\x00"))
-        current = bytearray()
-    if len(current) >= min_chars * 2:
-        strings.append(current.decode("utf-16le", errors="ignore").strip("\x00"))
-    return [item for item in strings if item]
+    return [text for _offset, text in utf16le_runs(blob, min_chars=min_chars)]
 
 
 def parse_iso_datetime(value: str) -> datetime | None:

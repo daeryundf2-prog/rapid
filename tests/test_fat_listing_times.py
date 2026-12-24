@@ -15,6 +15,7 @@ from rapidtriage.core.extraction_failures import (
     classify_listing_entry,
     parse_fls_listing_bytes,
 )
+from rapidtriage.core.extraction_failures.deleted_listing import deleted_log_path
 from rapidtriage.core.extraction_failures.stage_files import (
     E01_STAGE_STATUS_NAME,
     FLS_LISTING_NAME,
@@ -105,8 +106,9 @@ class FatListingTimeTests(unittest.TestCase):
 
     def times(self, root: Path) -> dict[str, tuple[object, ...]]:
         payload = run_files_scan(root, categories=["documents"], inventory_all_files=True)
-        rows = {Path(row["path"]).name: row for row in (*payload["candidates"], *payload["inventory"])}
-        return {name: tuple(rows[name].get(field) or None for field in TIME_FIELDS) for name in ("note.txt", "zero.txt")}
+        # WHY: the built-in reader puts a number before the name of a deleted evidence file.
+        rows = {Path(row["path"]).name.rpartition("-")[2]: row for row in (*payload["candidates"], *payload["inventory"])}
+        return {name: tuple(rows[name].get(field) or None for field in TIME_FIELDS) for name in ("note.txt", "zero.txt", "gone.txt")}
 
     def test_both_ways_of_extraction_give_the_same_times_and_zone(self) -> None:
         for number, (label, image) in enumerate(images().items()):
@@ -140,6 +142,11 @@ class FatListingTimeTests(unittest.TestCase):
             older["files"][0]["timestamps"] = {"mtime": "2024-05-01T12:34:56+00:00", "atime": "2024-05-01T00:00:00+00:00"}
             zero_path.write_text(json.dumps(older), encoding="utf-8")
             (root.parent / FAT_TIMES_NAME).unlink(missing_ok=True)
+            deleted_log = deleted_log_path(root.parent)
+            header, gone = map(json.loads, deleted_log.read_text(encoding="utf-8").splitlines())
+            self.assertEqual((gone["modified"], gone.pop("timezone")), ("2024-05-01T12:34:56", "local-unknown"))
+            gone["modified"] += "+00:00"
+            deleted_log.write_text(f"{json.dumps(header)}\n{json.dumps(gone)}\n", encoding="utf-8")
             with self.subTest(label, image="gone"):
                 for row in self.times(root).values():
                     self.assertEqual((row[0], row[1], row[4]), ("2024-05-01T12:34:56", "2024-05-01", "local-unknown"))

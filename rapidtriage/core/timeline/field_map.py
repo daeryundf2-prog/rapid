@@ -333,6 +333,12 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("modified_at", "indexed-modified"),
         F("accessed_at", "indexed-accessed"),
     ),
+    # WHY: the evidence dates a file it still holds and browser history dates its visits, so of the decoded
+    # index items only files that are gone add events.
+    "windows-search-missing-file": (F("created_at", "indexed-created"), F("modified_at", "indexed-modified")),
+    "windows-search-indexed-file": (),
+    "windows-search-indexed-page": (),
+    "windows-search-indexed-note": (),
     "windows-filesystem-usn": (),
     # 오늘 추가한 유형 중 자체 사건 시각이 없는 것들. 행의 timestamp/timestamp_kind 가 있는
     # 유형(hosts-entry, vss-shadow-copy, browser-session-tab 등)은 그 계약으로 이미 타임라인에

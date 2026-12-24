@@ -94,7 +94,7 @@ function RecordXml({ fields }: { fields: Record<string, unknown> }) {
   const xml = eventRecordXml(fields);
   return (
     <details className="viewer-details meta-record-group" data-testid="record-xml">
-      <summary>원본 레코드 — {RECONSTRUCTED_LABEL}</summary>
+      <summary>원본 레코드: {RECONSTRUCTED_LABEL}</summary>
       {/* "헥스에서 레코드 보기" stood here too: 레코드 요약의 원본 위치 열기가 같은 오프셋을 연다. */}
       <p className="meta-hint">
         서버는 원본 XML을 보내지 않습니다. 파서가 해석한 System·EventData 값으로 Event XML을 재구성했습니다.

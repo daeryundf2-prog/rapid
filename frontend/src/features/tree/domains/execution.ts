@@ -1,4 +1,4 @@
-import { AMCACHE_EVIDENCE_TYPES, AMCACHE_TYPE_LABELS, pickLabels } from "./labels";
+import { AMCACHE_EVIDENCE_TYPES, AMCACHE_TYPE_LABELS, pickLabels, SEARCH_INDEX_ITEM_LABELS } from "./labels";
 import { a, CARVED_KINDS, CARVED_LABEL, carved, type DomainDef, PCA_CROSS_NOTE } from "./targets";
 
 export const EXECUTION_DOMAIN: DomainDef = {
@@ -37,7 +37,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
       id: "exec-superfetch",
       label: "SuperFetch(Ag*.db)",
       target: a("windows-prefetch", ["superfetch-db"]),
-      note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다 — 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
+      note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다. 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
     },
     {
       id: "exec-superfetch-candidates",
@@ -166,6 +166,36 @@ export const EXECUTION_DOMAIN: DomainDef = {
     { id: "exec-orca-bots", label: "Orca 봇·작업 기록", target: a("orca-bots") },
     { id: "exec-search-index", label: "Windows 검색 색인", target: a("windows-search-index") },
     {
+      id: "exec-search-index-items",
+      label: "Windows 검색 색인의 파일·웹 페이지·메모",
+      target: a("windows-search-index", Object.keys(SEARCH_INDEX_ITEM_LABELS)),
+      typeLabels: SEARCH_INDEX_ITEM_LABELS,
+      children: [
+        {
+          id: "exec-search-index-missing",
+          label: "지금 증거에 없는 파일",
+          target: a("windows-search-index", ["windows-search-missing-file"]),
+          note: "검색 색인에는 이름·시각·본문 앞부분이 남았지만 지금 증거의 폴더에는 없는 파일입니다",
+        },
+        {
+          id: "exec-search-index-files",
+          label: "색인된 파일·폴더",
+          target: a("windows-search-index", ["windows-search-indexed-file"]),
+          note: "증거에 그대로 있는 파일과, 있는지 확인하지 못한 파일입니다",
+        },
+        {
+          id: "exec-search-index-pages",
+          label: "색인된 웹 페이지",
+          target: a("windows-search-index", ["windows-search-indexed-page"]),
+        },
+        {
+          id: "exec-search-index-notes",
+          label: "색인된 메모",
+          target: a("windows-search-index", ["windows-search-indexed-note"]),
+        },
+      ],
+    },
+    {
       id: "exec-powershell",
       label: "PowerShell 히스토리",
       target: a("windows-execution", ["powershell-history-command"]),
@@ -190,7 +220,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
       id: "exec-recent-apps",
       label: "RecentApps 실행 프로그램",
       target: { ...a("windows-registry", ["recent-apps-entry"]), cols: ["details.user"] },
-      note: "Windows 10 1607~1709에서만 기록되는 키입니다 — 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
+      note: "Windows 10 1607~1709에서만 기록되는 키입니다. 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
     },
     {
       id: "exec-recent-apps-items",

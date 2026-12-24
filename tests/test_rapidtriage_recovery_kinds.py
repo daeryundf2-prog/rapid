@@ -23,7 +23,7 @@ from rapidtriage.core.recovery import (
     normalize_candidate_kind,
     recovery_record_from_payload,
 )
-from rapidtriage.core.reporting import artifact_reading_label
+from rapidtriage.core.timeline.artifact_events import build_artifact_summary
 
 
 class RecoveryModelUnitTests(unittest.TestCase):
@@ -266,7 +266,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
                 self.assertEqual(row["recycle_body_status"], status)
                 self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
-                self.assertNotIn("본문 있음", artifact_reading_label(row) if status != "present" else "")
+                self.assertNotIn("본문 있음", build_artifact_summary("recycle-bin-entry", "", row) if status != "present" else "")
 
     def test_a_recovered_body_whose_storage_another_file_uses_is_not_the_content(self) -> None:
         original = "C:\\Users\\kim\\flower.jpg"
@@ -280,7 +280,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
             (Path(tmp_dir) / "deleted-reused.json").write_text('{"files": [{"name": "74700-$RKXD1U3.jpg", "start_reused": false}]}', encoding="utf-8")
             [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
         self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("reused", {}))
-        self.assertIn("원래 내용 아님", artifact_reading_label(row))
+        self.assertIn("원래 내용 아님", build_artifact_summary("recycle-bin-entry", "", row))
 
     def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
         for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):

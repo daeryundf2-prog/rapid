@@ -400,11 +400,11 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual(report.status_code, 200, report.text)
         markdown = report.json()["markdown"]
         appendix = markdown[markdown.index("## 부록. 분석 메모(참고)"):]
-        self.assertIn("증거가 아니다", appendix)
+        self.assertIn("증거가 아닙니다", appendix)
         self.assertIn("`agent:triage-bot`", appendix)
         self.assertIn("메모상 사실(근거 행 1건) · 관찰(observed)", appendix)
         self.assertIn("가설(의심 후보", appendix)
-        self.assertIn("재확인 ok", appendix)
+        self.assertIn("다시 확인: 작성 당시와 같음", appendix)
         self.assertIn("철회된 항목 1건", appendix)
         self.assertNotIn("철회할 결정", appendix)
         self.assertLess(appendix.index("A. 메모상 사실"), appendix.index("C. 분석관 해석"))

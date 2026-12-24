@@ -10,10 +10,13 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .deleted_listing import SOURCE_FLS, write_deleted_log
+from .deleted_versions import deleted_log_rows, separate_deleted_versions
 from .fls_listing import FlsEntry, classify_listing_entry, iter_fls_listing
 from .incomplete_copies import add_incomplete_copies, incomplete_copy_summary
 from .listing_match import (
@@ -623,8 +626,29 @@ def run_extraction_gap_recovery(
         cls = classify_listing_entry(entry)
         class_counts[cls] = class_counts.get(cls, 0) + 1
 
+    def read_file(entry: FlsEntry, target: Path) -> str:
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), target)
+        return "" if result.returncode == 0 else f"icat exit {result.returncode}"
+
+    separated = separate_deleted_versions(entries, extract_dir=extract_dir, read_file=read_file, workers=workers)
+    warnings.extend(separated.warnings)
     extracted = list(iter_extracted_files(extract_dir))
-    matches, unmatched = match_extracted_to_listing(extracted, entries)
+    one_version: list[ExtractedFile] = []
+    set_apart: list[ExtractedFile] = []
+    for item in extracted:
+        known = item.relative_path in separated.deleted or normalize_relative_key(item.relative_path) in separated.mixed
+        (set_apart if known else one_version).append(item)
+
+    matches, unmatched = match_extracted_to_listing(one_version, entries)
+    unmatched += set_apart
+    deleted_content: Counter[str] = Counter()
+
+    def deleted_rows() -> Iterator[dict[str, object]]:
+        for row in deleted_log_rows(entries, unmatched, separated):
+            deleted_content[str(row["content"])] += 1
+            yield row
+
+    deleted_count = write_deleted_log(stage, SOURCE_FLS, deleted_rows())
     match_counts = write_extraction_inode_map(stage, matches, unmatched)
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
@@ -690,6 +714,12 @@ def run_extraction_gap_recovery(
             "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "size_mismatch_count", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
             "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count", "failed_count")},
+            "deleted_files": {
+                "count": deleted_count,
+                "content_counts": dict(deleted_content),
+                "separated_path_count": separated.rewritten,
+                "unseparated_path_count": len(separated.mixed),
+            },
             "outputs": {
                 "extraction_failures": str(stage / EXTRACTION_FAILURES_NAME),
                 "inode_map": str(stage / EXTRACTION_INODE_MAP_NAME),

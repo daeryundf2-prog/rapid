@@ -640,7 +640,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("source-search", payload["search_url"])
             download_query = parse_qs(urlparse(payload["download_url"]).query)
             self.assertEqual(Path(download_query["path"][0]).resolve(), archive_path.resolve())
-            self.assertIn("Archive completeness", " ".join(payload["viewer_limitations"]))
+            self.assertIn("압축 파일이 온전한지", " ".join(payload["viewer_limitations"]))
             self.assertEqual(
                 {action["id"] for action in payload["viewer_actions"]},
                 {"download-container", "hash-container", "search-current-entry", "pin-compare", "save-review"},
@@ -1965,7 +1965,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("password", preview_payload["text"])
             self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
             self.assertIn("source-search", preview_payload["search_url"])
-            self.assertIn("Preview is read-only", preview_payload["viewer_limitations"][0])
+            self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
             self.assertEqual(
                 preview_payload["source_viewer_specialization_profile"]["profile_version"],
                 "source-viewer-specialization-v1",
@@ -2398,7 +2398,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("trusted large SQLite/FTS query-plan diff pass", fts_gates[0]["satisfied_checks"])
             self.assertEqual(sqlite_preview["sqlite"]["table_profiles"][0]["name"], "notes")
             self.assertGreaterEqual(sqlite_preview["sqlite"]["table_profiles"][0]["searchable_text_column_count"], 1)
-            self.assertTrue(any("SQLite previews show bounded" in item for item in sqlite_preview["viewer_limitations"]))
+            self.assertTrue(any("SQLite 미리보기는" in item for item in sqlite_preview["viewer_limitations"]))
             sqlite_search_response = client.get(
                 f"/api/runs/{run_id}/source-search",
                 params={"path": str(sqlite_path), "keyword": "password"},
@@ -3346,7 +3346,7 @@ class RapidTriageApiTests(unittest.TestCase):
             paged_artifacts_response = client.get(f"/api/runs/{run_id}/artifacts", params={"offset": 0, "limit": 1})
 
             self.assertEqual(report_response.status_code, 200)
-            self.assertIn("# Rapid 자동 분석 보고서", report_response.text)
+            self.assertIn("# 자동 분석 보고서", report_response.text)
             self.assertEqual(artifacts_response.status_code, 200)
             self.assertIn("artifacts", artifacts_response.json())
             self.assertEqual(paged_artifacts_response.status_code, 200)
@@ -3662,25 +3662,22 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             self.assertEqual(report_response.status_code, 200, report_response.text)
             report_payload = report_response.json()
-            self.assertIn("디지털 포렌식 분석 보고서", report_payload["markdown"])
-            self.assertIn("보고서 양식: 기술 부록 포함", report_payload["markdown"])
-            self.assertIn("담긴 내용:", report_payload["markdown"])
-            self.assertIn("## 9. 기술 부록", report_payload["markdown"])
+            self.assertIn("# Incident report", report_payload["markdown"])
+            self.assertIn("## 부록 5. 처리 설정", report_payload["markdown"])
             self.assertIn("추출 크기 상한", report_payload["markdown"])
-            self.assertIn("입력 경로", report_payload["markdown"])
-            self.assertIn("검토한 지표(IOC)", report_payload["markdown"])
+            self.assertIn("증거 원본", report_payload["markdown"])
+            self.assertIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
             self.assertIn("Review this indicator pivot.", report_payload["markdown"])
-            self.assertIn("원문 검색에서 인용한 결과", report_payload["markdown"])
-            self.assertIn("credentials.txt line 3 offset 12 keyword password", report_payload["markdown"])
-            self.assertIn("검색 위치: 원본 파일", report_payload["markdown"])
+            self.assertIn("검색 인용", report_payload["markdown"])
+            self.assertIn("credentials.txt line 3 offset 12 keyword password (원본 파일)", report_payload["markdown"])
             self.assertIn("상세 인용: SQLite row citation", report_payload["markdown"])
-            self.assertIn("원본 위치: `abc123`", report_payload["markdown"])
+            self.assertIn("원본 위치: abc123", report_payload["markdown"])
             self.assertIn("원문 일부: admin password found", report_payload["markdown"])
             self.assertIn("확인할 점: verify source hashes before report inclusion", report_payload["markdown"])
             self.assertIn("docs-index://document/7", report_payload["markdown"])
-            self.assertIn("검색 위치: 문서 색인", report_payload["markdown"])
+            self.assertIn("(문서 색인)", report_payload["markdown"])
             self.assertIn("일치한 검색어: password:2, admin:1", report_payload["markdown"])
-            self.assertIn("결과 해시: `deadbeef1234`", report_payload["markdown"])
+            self.assertIn("결과 해시: deadbeef1234", report_payload["markdown"])
             self.assertIn("CASE-001", report_payload["markdown"])
             self.assertIn(evidence["hashes"]["sha256"], report_payload["markdown"])
             self.assertIn("html", report_payload["exports"])
@@ -3704,14 +3701,14 @@ class RapidTriageApiTests(unittest.TestCase):
 
             report_file_response = client.get(f"/api/runs/{run_id}/case-report/file")
             self.assertEqual(report_file_response.status_code, 200)
-            self.assertIn("디지털 포렌식 분석 보고서", report_file_response.text)
+            self.assertIn("# Incident report", report_file_response.text)
             # The download must serve the report written by the POST above —
             # regenerating with a default request would clobber the chosen
             # template (previously this endpoint rebuilt with legal-handoff).
-            self.assertIn("보고서 양식: 기술 부록 포함", report_file_response.text)
+            self.assertIn("## 부록 5. 처리 설정", report_file_response.text)
             html_report_response = client.get(f"/api/runs/{run_id}/case-report/file/html")
             self.assertEqual(html_report_response.status_code, 200)
-            self.assertIn("<h1>디지털 포렌식 분석 보고서</h1>", html_report_response.text)
+            self.assertIn("<h1>Incident report</h1>", html_report_response.text)
             docx_report_response = client.get(f"/api/runs/{run_id}/case-report/file/docx")
             self.assertEqual(docx_report_response.status_code, 200)
             self.assertGreater(len(docx_report_response.content), 500)
@@ -3846,7 +3843,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
             report_download = restored_client.get(f"/api/runs/{run_id}/outputs/report/file")
             self.assertEqual(report_download.status_code, 200)
-            self.assertIn("# Rapid 자동 분석 보고서", report_download.text)
+            self.assertIn("# 자동 분석 보고서", report_download.text)
 
             delete_response = restored_client.delete(f"/api/runs/{run_id}")
             self.assertEqual(delete_response.status_code, 204)
@@ -5425,10 +5422,10 @@ class RapidTriageApiTests(unittest.TestCase):
 
             report = client.post(f"/api/runs/{run_id}/case-report", json={})
             self.assertEqual(report.status_code, 200, report.text)
-            self.assertIn("분석자: 홍길동", report.json()["markdown"])
+            self.assertIn("| 분석관 | 홍길동 |", report.json()["markdown"])
             self.assertIn("법인 계좌 이체 경위 확인", report.json()["markdown"])
             explicit = client.post(f"/api/runs/{run_id}/case-report", json={"investigator": "김분석"})
-            self.assertIn("분석자: 김분석", explicit.json()["markdown"])
+            self.assertIn("| 분석관 | 김분석 |", explicit.json()["markdown"])
 
             too_long = client.put(f"/api/runs/{run_id}/case-notes", json={"examiner": "x" * 201})
             self.assertEqual(too_long.status_code, 422)

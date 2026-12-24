@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
@@ -197,7 +197,9 @@ describe("MetaView 증거 정보", () => {
     show({
       details: { recovery_method: "carved", source_offset: 1024, offset: 1024, signature_kind: "wav" },
     });
-    const recovery = screen.getByText("복구 방법").nextElementSibling?.textContent ?? "";
+    const recovery =
+      within(screen.getByTestId("evidence-info")).getByText("복구 방법").nextElementSibling?.textContent ??
+      "";
     expect(recovery).toContain("카빙 · 오프셋 0x400");
     expect(screen.getByTestId("evidence-info").textContent).toContain("0x400 (1,024)");
     const info = evidenceInfo(row({ details: { recovery_method: "carved", offset: 2048 } }));
@@ -227,7 +229,9 @@ describe("MetaView 증거 정보", () => {
         onOpenHex={() => undefined}
       />,
     );
-    expect(screen.getByTestId("source-missing").textContent).toContain("소스를 찾을 수 없습니다");
+    expect(screen.getByTestId("source-missing").textContent).toContain(
+      "원본 파일이 이 PC의 다음 위치에 없습니다",
+    );
     expect(screen.getByTestId("source-missing").textContent).toContain("C:/e/History");
   });
 
@@ -474,7 +478,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     render4624(LOGON);
     const core = screen.getByRole("region", { name: "레코드 핵심" });
     const text = core.textContent ?? "";
-    expect(text).toContain("로그온 유형10 — 원격 대화형(RDP)");
+    expect(text).toContain("로그온 유형10: 원격 대화형(RDP)");
     expect(text).toContain("출발지 IP10.0.0.5");
     expect(text).toContain("로그온 ID0x3e7");
     expect(text).toContain("레벨로그 항상(0)");

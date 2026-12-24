@@ -25,29 +25,39 @@ member at near I/O speed.
 from __future__ import annotations
 
 import io
+import itertools
 import json
+import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "ARRAY_TYPES",
     "JsonStreamError",
     "LazyArray",
     "LazyObject",
+    "RowSpool",
     "Scalar",
+    "StoredArray",
+    "file_mentions",
     "iter_array_items",
     "iter_jsonl_items",
     "iter_jsonl_lines",
     "open_json",
     "parse_jsonl_line",
     "read_member",
+    "update_rows",
 ]
 
 _WS = " \t\r\n"
-_SPECIAL = re.compile(r'["{}\[\]\\]')
+_FLAT = re.compile(r'''[^"{}\[\]]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^"{}\[\]]*)*''', re.DOTALL)
+"""Everything up to the next bracket outside a string; a string cut off by the end of the buffer is left out."""
 _NUMBER_TAIL = re.compile(r"[.eE][+-]?")
+_SPOOL_BUFFER_BYTES = 1 << 20
+_encode_row = json.JSONEncoder(separators=(",", ":")).encode
 
 
 class JsonStreamError(ValueError):
@@ -173,42 +183,16 @@ class _Reader:
     def _skip_container(self) -> None:
         """Skip a container whose opening bracket was already consumed."""
         depth = 1
-        in_string = False
-        skip_first = False
         while True:
             buf = self._buf
-            pos = self._pos
-            if skip_first:
-                # A "\\" was the last char of the previous chunk; the escaped
-                # char is the first char of this buffer and must not be
-                # interpreted (e.g. '"' would wrongly toggle in_string).
+            pos = _FLAT.match(buf, self._pos).end()  # type: ignore[union-attr]
+            while pos < len(buf) and buf[pos] != '"':
+                depth += 1 if buf[pos] in "{[" else -1
                 pos += 1
-                skip_first = False
-            while True:
-                match = _SPECIAL.search(buf, pos)
-                if match is None:
-                    pos = len(buf)
-                    break
-                ch = buf[match.start()]
-                pos = match.end()
-                if in_string:
-                    if ch == "\\":
-                        pos += 1
-                        if pos > len(buf):
-                            skip_first = True
-                            pos = len(buf)
-                            break
-                    elif ch == '"':
-                        in_string = False
-                elif ch == '"':
-                    in_string = True
-                elif ch in "{[":
-                    depth += 1
-                else:
-                    depth -= 1
-                    if depth == 0:
-                        self._pos = pos
-                        return
+                if depth == 0:
+                    self._pos = pos
+                    return
+                pos = _FLAT.match(buf, pos).end()  # type: ignore[union-attr]
             self._pos = pos
             if not self._more():
                 raise self._fail("truncated JSON container")
@@ -356,6 +340,101 @@ def read_member(path: Path, member: str, *, chunk_size: int = 1 << 22) -> Any:
             if key == member:
                 return node.materialize()
     raise JsonStreamError(f"member {member!r} not found")
+
+
+def file_mentions(path: Path, key: str) -> bool:
+    """Whether the quoted ASCII ``key`` occurs in a JSON or JSON Lines file written by this package."""
+    needle = f'"{key}"'.encode("ascii")
+    tail = b""
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 22):
+            if needle in tail + chunk:
+                return True
+            tail = chunk[-len(needle):]
+    return False
+
+
+class StoredArray(Sequence):
+    """The ``member`` array of a JSON object file, read from the file on every use.
+
+    ``count`` is its length, known to the writer. An index or slice reads from
+    the start of the array: use it for the first rows.
+    """
+
+    def __init__(self, path: Path, member: str, count: int) -> None:
+        self.path = path
+        self.member = member
+        self._count = count
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter_array_items(self.path, self.member)
+
+    def mentions(self, key: str) -> bool:
+        """Whether the file holds ``key`` (plain ASCII) as a JSON string; ``False`` rules it out of every row."""
+        return file_mentions(self.path, key)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return list(itertools.islice(self, *index.indices(self._count)))
+        return next(itertools.islice(self, range(self._count)[index], None))
+
+
+class RowSpool:
+    """JSON object rows in a JSON Lines file, read in the order they were added."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._rewritten = path.with_name(path.name + ".new")
+        self._count = 0
+        self._writer = path.open("w", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES)
+
+    def __enter__(self) -> RowSpool:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._writer.close()
+        self.path.unlink(missing_ok=True)
+        self._rewritten.unlink(missing_ok=True)
+
+    def append(self, row: dict[str, Any]) -> None:
+        self._writer.write(_encode_row(row) + "\n")
+        self._count += 1
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        self._writer.flush()
+        with self.path.open("r", encoding="ascii", buffering=_SPOOL_BUFFER_BYTES) as lines:
+            yield from map(json.loads, lines)
+
+    def rewrite(self, rows: Iterable[dict[str, Any]]) -> None:
+        """Keep ``rows``, made from the present ones, instead of them."""
+        with self._rewritten.open("w", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES) as output:
+            for row in rows:
+                output.write(_encode_row(row) + "\n")
+        self._writer.close()
+        os.replace(self._rewritten, self.path)
+        self._writer = self.path.open("a", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES)
+
+
+ARRAY_TYPES = (list, StoredArray, RowSpool)
+"""What an array of a run payload can be: a list, or rows left in a file."""
+
+
+def update_rows(
+    rows: list[dict[str, Any]] | RowSpool,
+    changed: Callable[[Iterable[dict[str, Any]]], Iterator[dict[str, Any]]],
+) -> None:
+    """Run every row through ``changed``, which edits and yields the rows it is given, in order."""
+    if isinstance(rows, RowSpool):
+        rows.rewrite(changed(rows))
+        return
+    for _row in changed(rows):
+        pass
 
 
 def iter_jsonl_items(

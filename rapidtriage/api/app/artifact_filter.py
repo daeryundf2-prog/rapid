@@ -50,13 +50,13 @@ def normalize_channel_filter(values: Collection[str], groups: Collection[str] = 
         text = str(value).strip()
         if text not in GROUP_LABELS:
             known = ", ".join(sorted(GROUP_LABELS))
-            raise ValueError(f"channel_group 값 '{text[:64]}'을(를) 알 수 없습니다 — 다음 중 하나: {known}")
+            raise ValueError(f"channel_group 값 '{text[:64]}'을(를) 알 수 없습니다. 다음 중 하나: {known}")
         wanted_groups.append(text)
     cleaned: list[str] = []
     for value in values:
         text = str(value).strip()
         if not text:
-            raise ValueError("channel 값이 비어 있습니다 — 채널 이름을 정확히 지정하세요(예: Security)")
+            raise ValueError("channel 값이 비어 있습니다. 채널 이름을 정확히 지정하세요(예: Security)")
         if len(text) > MAX_CHANNEL_CHARS:
             raise ValueError(f"channel 값은 {MAX_CHANNEL_CHARS}자 이하여야 합니다")
         if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
@@ -108,7 +108,7 @@ def parse_field_filters(values: Mapping[str, Sequence[str]]) -> dict[str, frozen
         for raw in raw_values:
             value = str(raw).strip()
             if not value:
-                raise ValueError(f"{field} 값이 비어 있습니다 — 정확한 값을 지정하세요")
+                raise ValueError(f"{field} 값이 비어 있습니다. 정확한 값을 지정하세요")
             if len(value) > FIELD_FILTER_MAX_LENGTH:
                 raise ValueError(f"{field} 값이 너무 깁니다(최대 {FIELD_FILTER_MAX_LENGTH}자)")
             if any(ord(char) < 32 for char in value):

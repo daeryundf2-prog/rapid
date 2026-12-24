@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
 export const TOKEN = "e2e-token";
+export const reviewerAsked = (origin: string) => ({
+  cookies: [],
+  origins: [{ origin, localStorage: [{ name: "rapidtriage.reviewer.asked", value: "1" }] }],
+});
 export const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 export async function runSampleCase(

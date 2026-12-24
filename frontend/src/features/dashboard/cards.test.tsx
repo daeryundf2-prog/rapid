@@ -28,8 +28,8 @@ describe("EvidenceCard partition-gap lines", () => {
       <EvidenceCard
         source={source({
           partition_gap_lines: [
-            "파티션 밖 영역 섹터 34–2047 (1007.0 KB): 빈 영역 — 데이터 없음",
-            "파티션 밖 영역 섹터 4062–4095 (17.0 KB): 데이터 있음 — 0 아닌 섹터 3개",
+            "파티션 밖 영역 섹터 34–2047 (1007.0 KB): 빈 영역: 데이터 없음",
+            "파티션 밖 영역 섹터 4062–4095 (17.0 KB): 데이터 있음: 0 아닌 섹터 3개",
           ],
         })}
         counts={undefined}
@@ -38,9 +38,9 @@ describe("EvidenceCard partition-gap lines", () => {
     );
     const list = screen.getByRole("list", { name: "파티션 밖 영역" });
     expect(list).toBeTruthy();
-    expect(screen.getByText("파티션 밖 영역 섹터 34–2047 (1007.0 KB): 빈 영역 — 데이터 없음")).toBeTruthy();
+    expect(screen.getByText("파티션 밖 영역 섹터 34–2047 (1007.0 KB): 빈 영역: 데이터 없음")).toBeTruthy();
     expect(
-      screen.getByText("파티션 밖 영역 섹터 4062–4095 (17.0 KB): 데이터 있음 — 0 아닌 섹터 3개"),
+      screen.getByText("파티션 밖 영역 섹터 4062–4095 (17.0 KB): 데이터 있음: 0 아닌 섹터 3개"),
     ).toBeTruthy();
   });
 

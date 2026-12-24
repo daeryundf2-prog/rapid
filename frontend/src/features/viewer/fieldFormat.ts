@@ -51,7 +51,7 @@ export function logonTypeLabel(value: unknown): string {
   const text = flatValue(value).trim();
   if (!text) return "—";
   const label = LOGON_TYPES[String(Number(text))] ?? LOGON_TYPES[text];
-  return label ? `${text} — ${label}` : text;
+  return label ? `${text}: ${label}` : text;
 }
 
 /** Detection rule level (Sigma: informational · low · medium · high · critical). */

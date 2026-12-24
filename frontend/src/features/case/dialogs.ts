@@ -11,6 +11,7 @@ export type CaseDialogName =
   | "create"
   | "link"
   | "case-edit"
+  | "case-remove"
   | "evidence-add"
   | "run-add"
   | "problems";

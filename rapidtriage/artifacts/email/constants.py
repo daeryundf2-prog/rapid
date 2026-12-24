@@ -7,7 +7,7 @@ import re
 PROVIDER_NAME = "email-artifacts"
 PARSER_VERSION = "email-artifacts-v3"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
-EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".pst", ".ost"}
+EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".oft", ".pst", ".ost"}
 MAX_MBOX_MESSAGES = 200_000
 # Maildir 판정: 부모 폴더 이름(cur/new)만 보면 소스 트리의 new/ 디렉터리가 걸린다.
 # 앞부분만 읽어 RFC 5322 머리글을 확인한다.
@@ -52,15 +52,14 @@ EMAIL_NATIVE_CAPABILITIES = {
     "mbox_bounded_message_parse": True,
     "pst_ost_msg_bounded_string_inventory": True,
     "source_hashing": True,
-    "native_pst_ost_msg_object_decode": False,
-    "folder_hierarchy_decode": False,
+    "native_pst_ost_object_decode": True,
+    "native_msg_object_decode": True,
+    "folder_hierarchy_decode": True,
     "deleted_item_recovery": False,
     "conversation_thread_reconstruction": False,
     "broad_mailbox_known_answer_corpus": False,
 }
 EMAIL_REPORT_GRADE_BLOCKERS = [
-    "native-pst-ost-msg-object-decoding-not-implemented",
-    "folder-hierarchy-and-message-flags-not-implemented",
     "deleted-item-recovery-not-implemented",
     "conversation-threading-and-dedup-validation-required",
     "broad-mailbox-known-answer-corpus-required",
@@ -98,12 +97,13 @@ EMAIL_QC_PREP_CONTRACT = {
     "goal": EMAIL_QC_PREP_GOAL,
     "implemented_outputs": [
         "EML/EMLX/MBOX/Maildir message parsing with hashes, headers, body hash, attachments, and citation manifest",
-        "PST/OST/MSG bounded mailbox inventory with candidate folders, subjects, email addresses, attachments, and source viewer locator",
+        "PST/OST folders, messages, attachments, calendar and contacts read natively, cited by container, folder and node id",
+        "MSG and OFT items with recipients, attachments and embedded messages read natively",
+        "Unreadable MSG/PST/OST bounded inventory with candidate subjects, email addresses, attachments, and source viewer locator",
         "Mailbox strategy, reportability decision, attachment locator profile, and trusted-diff blocker metadata",
     ],
     "commercial_blockers": [
-        "native PST/OST/MSG MAPI object decode",
-        "folder hierarchy, message flags, deleted/recoverable items, and corrupt-store recovery",
+        "recovery of deleted items from unallocated mailbox space",
         "conversation threading/deduplication and attachment byte validation",
         "trusted libpff/readpst/Outlook/Purview diff plus broad mailbox known-answer corpus",
     ],

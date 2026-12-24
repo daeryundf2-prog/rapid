@@ -39,6 +39,7 @@ from ...core.jobs import RunJobStore, read_output_json
 from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
+from .deleted_files import deleted_file_count
 from .derived import tree_derived_node
 from .finished_runs import get_finished_job
 from .helpers import (
@@ -52,6 +53,7 @@ from .helpers import (
 )
 from .json_rows import JsonLayoutError, file_revision, large_output_index
 from .jsonl_records import iter_artifact_records, jsonl_records_path
+from .questions import question_answers
 from .routes_installed_programs import tree_installed_programs_node
 from .routes_user_activity import tree_user_activity_node
 from .triage_flags import kind_flag_counts, tree_flags_section
@@ -513,6 +515,13 @@ def build_live_run_tree(store: RunJobStore, run_id: str, job: Any) -> dict[str, 
             "status": live["run_status"],
         },
         "nodes": nodes,
+        "questions": question_answers(
+            {kind: _type_counts(kind_summaries[kind]) for kind in live["available_kinds"]},
+            browser=int(kind_summaries.get("browser", {}).get("artifact_count") or 0),
+            deleted=0,
+            documents=None,
+            events=None,
+        ),
         "live": live,
     }
 
@@ -701,6 +710,13 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
             "status": job.status,
         },
         "nodes": nodes,
+        "questions": question_answers(
+            {kind: _type_counts(kind_summary) for kind, kind_summary in kind_summaries.items()},
+            browser=int(kind_summaries.get("browser", {}).get("artifact_count") or 0),
+            deleted=deleted_file_count(store, run_id, files_summary) if "files" in outputs else 0,
+            documents=int(counts.get("document_candidates") or 0),
+            events=int(counts.get("timeline_events") or 0),
+        ),
     }
     # 특이사항 (viewer-families U-F4): absent while the run has no completed triage-flags set.
     if flags_section is not None:

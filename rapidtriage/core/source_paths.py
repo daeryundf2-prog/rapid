@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .local_paths import lexically_within, names_remote_or_device
 
@@ -145,6 +146,12 @@ def source_path_resolution_diagnostics(
         "candidates": candidate_rows[:10],
         "candidate_limit": 10,
     }
+
+
+def recorded_path(value: str) -> PureWindowsPath | PurePosixPath:
+    """A path written on the analysis PC, read by that PC's rules whichever system opens the run."""
+    windows = re.match(r"[A-Za-z]:[\\/]|\\\\", value)
+    return PureWindowsPath(value) if windows else PurePosixPath(value)
 
 
 def windows_path_tail(raw_path: str) -> list[str]:

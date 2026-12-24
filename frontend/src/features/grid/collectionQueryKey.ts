@@ -1,11 +1,11 @@
-import { type CollectionQuery, recordFieldsKey } from "../../contracts/collection";
+import { type CollectionQuery, recordFieldsKey, sortsAcrossKinds } from "../../contracts/collection";
 import { TEXT_SERVER_COLLECTIONS, TYPE_SERVER_COLLECTIONS } from "../filters/filterModel";
 import { collectionDef } from "./columns";
 
 /** The sort the server applies: artifacts of exactly one kind, one analysis job's rows, or the timeline. */
 export function serverSortOf(query: CollectionQuery): CollectionQuery["sort"] {
   if (!query.sort) return undefined;
-  if (query.ref.id === "artifacts" && query.ref.kind) return query.sort;
+  if (query.ref.id === "artifacts" && (query.ref.kind || sortsAcrossKinds(query.ref))) return query.sort;
   if (query.ref.id === "analysis" && query.ref.analysisId) return query.sort;
   if (query.ref.id === "timeline") return query.sort;
   return undefined;

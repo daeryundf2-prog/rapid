@@ -240,7 +240,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       label: "입력 종류",
       autoLabel: "자동 감지",
       choices: [
-        { id: "image", label: "디스크 이미지(Sleuth Kit으로 추출)" },
+        { id: "image", label: "디스크 이미지($MFT·USN·$LogFile을 꺼내 파싱)" },
         { id: "mft", label: "추출한 $MFT 파일(바로 파싱)" },
       ],
       help: "자동 감지는 파일 첫 레코드가 FILE 서명이면 $MFT로 읽습니다. $MFT 파일에는 USN 저널이 없어 MFT 행만 나옵니다.",

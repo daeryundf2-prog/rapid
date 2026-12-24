@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
+from ..docs.extraction import UNREAD_OUTLOOK_FILE
 from ..extract import extract_manifest_disabled
 from ..report_text import NO_ROWS_NOTICE
 from ..rules import RuleSet, skipped_rules_message
@@ -322,6 +323,11 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
             _add_step_warning(
                 row, f"ZIP 안의 압축 파일 {nested:,}개는 열지 않음 — 압축을 푼 폴더를 다시 분석해야 함", cap="docs:zip-nested"
             )
+    _add_mailbox_warnings(row, summary.get("mailboxes"))
+    methods = summary.get("extraction_method_counts")
+    unread_msg = int(methods.get(UNREAD_OUTLOOK_FILE) or 0) if isinstance(methods, Mapping) else 0
+    if unread_msg:
+        _add_step_warning(row, f"MSG 파일 {unread_msg:,}개를 메일로 읽지 못해 찾은 문자열만 색인함", cap="docs:msg-unreadable")
     attachments = summary.get("attachments")
     counts = attachments.get("not_indexed_status_counts") if isinstance(attachments, Mapping) else None
     unread = {name: int(counts.get(name) or 0) for name in UNREAD_ATTACHMENT_STATUSES} if isinstance(counts, Mapping) else {}
@@ -330,13 +336,30 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
         _add_step_warning(row, f"메일 첨부 {sum(unread.values()):,}개의 본문을 색인하지 못함 ({reasons})", cap="docs:attachments")
 
 
+def _add_mailbox_warnings(row: dict[str, object], mailboxes: object) -> None:
+    if not isinstance(mailboxes, Mapping):
+        return
+    messages = (
+        ("unreadable_count", "Outlook 메일함 {:,}개를 열지 못해 안의 메일을 색인하지 못함", "docs:mailbox-unreadable"),
+        ("unread_item_count", "Outlook 메일함의 항목 {:,}개를 읽지 못함(메일 컨테이너 행에 위치가 있음)", "docs:mailbox-items"),
+        ("damaged", "손상이 있는 Outlook 메일함 {:,}개: 빠진 메일이 있을 수 있음(메일 컨테이너 행에 내용이 있음)", "docs:mailbox-damaged"),
+        ("truncated", "Outlook 메일함 {:,}개는 항목 상한까지만 색인함", "docs:mailbox-limit"),
+    )
+    for key, message, cap in messages:
+        value = mailboxes.get(key)
+        count = len(value) if isinstance(value, list) else int(value or 0)
+        if count:
+            _add_step_warning(row, message.format(count), cap=cap)
+
+
 NTFS_METADATA_SCAN_FLAGS = {"mft-file.scan_truncated": "$MFT", "usn-journal-file.scan_truncated": "$UsnJrnl"}
 
 
 def _bounded_ntfs_scan_message(flags: Mapping[str, object]) -> str:
     names = "·".join(label for flag, label in NTFS_METADATA_SCAN_FLAGS.items() if flags.get(flag))
+    renames = " $UsnJrnl은 나머지 부분에서 문서, 사진 등의 이름 변경만 더 찾아 넣음." if "$UsnJrnl" in names else ""
     return (
-        f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음. "
+        f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음.{renames} "
         "전체는 콘솔의 'NTFS 메타 분석'이나 `rapidtriage ntfs-meta`로 확인하세요"
     )
 
@@ -346,7 +369,7 @@ def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet
     message = skipped_rules_message(rule_set)
     for row in rows:
         if message and row.get("name") == "indicators":
-            _add_step_warning(row, message, cap="rules-skipped")
+            _add_step_warning(row, message, cap="indicators:rules-skipped")
 
 
 def apply_other_build_warnings(rows: list[dict[str, object]], other_builds: Mapping[str, object]) -> None:

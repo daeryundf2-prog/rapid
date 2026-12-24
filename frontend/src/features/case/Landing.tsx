@@ -9,11 +9,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
 import { setAuthToken } from "../../api/client";
+import { shownRunStatus } from "../../api/runs";
 import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { MiddlePath } from "../../components/MiddlePath";
+import { RunIssues } from "../../components/RunFailure";
 import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
 import { BrandMark } from "../../shell/BrandMark";
@@ -154,7 +156,7 @@ function RecentCases() {
           </p>
         ) : (
           <p className="landing-note">
-            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 처리 작업·샘플로 시작하세요.
+            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 바로 처리·샘플로 시작하세요.
           </p>
         )
       ) : (
@@ -173,7 +175,7 @@ function RecentCases() {
                     {row.number ? <span className="landing-case-number">{row.number}</span> : null}
                     <span className="landing-case-name">{row.name}</span>
                   </span>
-                  <StatusBadge status={String(run.status)} />
+                  <StatusBadge status={shownRunStatus(run)} />
                   <span className="landing-case-meta">
                     {when ? <span>마지막 활동 {when}</span> : null}
                     {row.mode ? <span>{row.mode}</span> : null}
@@ -188,6 +190,7 @@ function RecentCases() {
                     </span>
                   ) : null}
                 </a>
+                <RunIssues run={run} name={row.name} />
                 {/* Remove the row from the list (the output folder stays; 케이스 열기 reopens it).
                     A queued/running run is not offered for removal (D30-12): deleting it would drop
                     its status and output-folder claim while the worker still runs. The reason is the
@@ -261,7 +264,7 @@ export function Landing({
                 />
                 <CommandButton
                   command="case.run"
-                  label="케이스 없이 빠른 처리 작업"
+                  label="케이스 없이 바로 처리"
                   variant="ghost"
                   className="roomy"
                   testId="landing-run"

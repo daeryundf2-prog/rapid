@@ -1,0 +1,386 @@
+"""The included items of a report in plain words: what each one is, where it was, when, and what the examiner said.
+
+What a kind of record shows comes from the family catalogue the console's record view uses
+(``triage_rules/catalog``), so a new kind of record needs a catalogue entry and no code here.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
+from .image_thumbnail import report_picture
+from .report_codes import comparison_text
+from .report_evidence import file_name, size_text
+from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
+from .report_run_record import mapping, rows
+from .report_text import CATEGORY_LABELS, REVIEW_LABELS, event_text, label
+from .report_times import instant, time_cell, time_lines
+from .submission import cited_row
+from .triage_rules.catalog import load_catalog
+from .zip_members import ARCHIVED_SOURCE_SEPARATOR
+
+EXCERPT_LIMIT = 400
+VALUE_LIMIT = 600
+LIST_LIMIT = 20
+PICTURE_SIZE = 640
+PICTURE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp"})
+_TITLE_KEYS = (
+    "subject", "title", "conversation_title", "friendly_name", "target_name", "host_file_name", "original_name",
+    "executable_hint", "application_name", "value_name", "entry_name", "display_name", "name", "url",
+)
+_EXCERPT_KEYS = ("body_preview", "body_excerpt", "preview", "message_text")
+_ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_recipient"})
+_BARE_TIME = "시각"
+_TIME_KINDS = {
+    "sent": "보낸 시각",
+    "received": "받은 시각",
+    "event": "발생 시각",
+    "visited": "방문 시각",
+    "run": "실행 시각",
+    "created": "만든 시각",
+    "modified": "수정 시각",
+    "accessed": "접근 시각",
+    "last-written": "마지막 기록 시각",
+}
+_HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
+_FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
+_INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
+_MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
+_COPY_TIME = "분석한 사본의 수정 시각"
+_COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
+_UNITS = (("_seconds", "초"), ("_minutes", "분"), ("_micros", "µs"), ("_ms", "밀리초"))
+
+
+@dataclass(slots=True)
+class ReportItem:
+    """One included item. Texts are encoded Markdown, except ``title`` and ``tags``."""
+
+    citation: str
+    title: str
+    place: str
+    kind: str = ""
+    time_label: str = ""
+    time: object = None
+    time_zone: object = None
+    time_note: str = ""
+    copy_time: bool = False
+    state: str = ""
+    deleted: bool = False
+    recovered_record: bool = False
+    size: object = None
+    details: list[tuple[str, str]] = field(default_factory=list)
+    excerpt: str = ""
+    picture: bytes | None = None
+    status: str = ""
+    reviewer: str = ""
+    reviewed_at: str = ""
+    note: str = ""
+    quotes: list[str] = field(default_factory=list)
+    tags: tuple[str, ...] = ()
+    hashes: Mapping[str, object] = field(default_factory=dict)
+    hash_note: str = ""
+    file_place: str = ""
+    step: str = ""
+
+    @property
+    def sort_key(self) -> tuple[bool, str]:
+        """In time order; an item without an instant of the evidence comes after the others."""
+        moment = None if self.copy_time else instant(self.time, self.time_zone)
+        return moment is None, moment.isoformat() if moment else str(self.time or "")
+
+
+def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, object], *, pictures: bool = False) -> list[ReportItem]:
+    """The items of a submission manifest, in the order the report numbers them.
+
+    Tagged items are grouped by their first tag, the groups and the items in each by time."""
+    display = EvidenceDisplay.for_run(run_summary)
+    cache: dict[str, object] = {}
+    items = sorted((_item(row, display, cache, pictures=pictures) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
+    groups: dict[str, list[ReportItem]] = {}
+    for item in items:
+        groups.setdefault(item.tags[0] if item.tags else "", []).append(item)
+    untagged = groups.pop("", [])
+    return [item for group in (*groups.values(), untagged) for item in group]
+
+
+def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, pictures: bool) -> ReportItem:
+    evidence, snapshot = mapping(entry.get("evidence")), mapping(entry.get("snapshot"))
+    review, reference = mapping(entry.get("review")), mapping(entry.get("reference"))
+    row = mapping(cited_row(reference, cache)) if reference else {}
+    command = str(reference.get("command") or "files")
+    stored = str(evidence.get("path") or entry.get("path") or "")
+    subject = str(evidence.get("item_path") or stored)
+    located = display.locate(subject)
+    note, quotes = _note_parts(str(entry.get("note") or ""))
+    item = ReportItem(
+        citation=str(entry.get("bookmark_id") or ""),
+        title=located.name if located else str(evidence.get("name") or file_name(subject)),
+        place=_place(located, subject),
+        size=evidence.get("size"),
+        status=label(REVIEW_LABELS, review.get("status") or "unreviewed"),
+        reviewer=str(mapping(reference.get("case_db")).get("reviewer") or ""),
+        reviewed_at=str(review.get("reviewed_at") or ""),
+        note=markdown_lines(note),
+        quotes=quotes,
+        tags=tuple(str(tag) for tag in entry.get("tags") or () if tag),  # type: ignore[union-attr]
+        hashes=mapping(evidence.get("hashes")) or {"sha256": entry.get("sha256") or ""},
+        file_place=_place(located if evidence.get("item_path") and display.locate(stored) is None else display.locate(stored), stored),
+        step=_step_of(command, reference),
+    )
+    if command in ("files", "docs"):
+        _fill_file(item, row, evidence, stored)
+    elif command == "indicators":
+        _fill_indicator(item, row, entry)
+    else:
+        _fill_record(item, row, command, display, subject)
+        item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
+        if command == "compare":
+            item.kind, item.hash_note = "파일 비교", ""
+        recorded = comparison_text(event_text(entry.get("summary")))
+        if not item.details and recorded and recorded != item.title:
+            item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
+    if located and located.recovered and not item.deleted:
+        item.deleted = True
+        item.state = "삭제된 파일에서 복구한 사본 안의 기록"
+    if not item.time and snapshot.get("timestamp"):
+        item.time, item.time_label = snapshot["timestamp"], "기록 시각"
+    _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
+    if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
+        item.picture = report_picture(Path(stored), PICTURE_SIZE)
+    return item
+
+
+def _step_of(command: str, reference: Mapping[str, object]) -> str:
+    name = file_name(reference.get("file"))
+    prefix = "rapidtriage-artifacts-"
+    return f"artifacts-{name.removeprefix(prefix).removesuffix('.json')}" if name.startswith(prefix) else command
+
+
+def _place(located: EvidencePath | None, stored: str) -> str:
+    """The evidence and the path inside it; a path outside the evidence as it is."""
+    if located is None:
+        return markdown_code(stored)
+    parts = (located.evidence, located.path, located.member)
+    return EVIDENCE_SEPARATOR.join(markdown_code(part) for part in parts if part)
+
+
+def _add_record_state(item: ReportItem, state: str) -> None:
+    if state == "live":
+        item.state = "활성 기록"
+    elif state:
+        item.recovered_record = True
+        item.state = "지워졌거나 비활성인 영역에서 복원한 후보 기록이며 활성 기록이 아님"
+
+
+def _holder_note(item_path: str, stored: str, display: EvidenceDisplay) -> str:
+    if item_path and ARCHIVED_SOURCE_SEPARATOR not in item_path:
+        return "이 항목의 내용만 따로 추출한 파일의 해시"
+    return f"이 기록이 들어 있는 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
+
+
+def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object], stored: str) -> None:
+    deleted = mapping(evidence.get("deleted_file"))
+    item.deleted = bool(deleted)
+    original = str(deleted.get("original_path") or "")
+    if original:
+        item.title = file_name(original)
+        if EVIDENCE_SEPARATOR not in item.place:
+            item.place = markdown_code("\\" + original.replace("/", "\\"))
+    suffix = Path(item.title or stored).suffix.lower()
+    category = next((CATEGORY_LABELS[name] for name in row.get("categories") or () if name in CATEGORY_LABELS), "")  # type: ignore[union-attr]
+    what = category if category.endswith("파일") else f"{category} 파일".strip()
+    item.kind = markdown_text(f"{what}({suffix})" if suffix else what)
+    if deleted:
+        limits = " ".join(str(limit).removeprefix("삭제된 파일입니다. ") for limit in deleted.get("limits") or ())  # type: ignore[union-attr]
+        item.state = markdown_text(f"삭제된 파일이며 복구한 사본을 분석했습니다. {limits}".strip())
+    elif row.get("is_deleted") is False:
+        item.state = "삭제되지 않은 파일"
+    _fill_file_time(item, row, evidence)
+    zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
+    item.details += [(name, time_cell(row[key], zone)) for key, name in _FILE_TIMES if row.get(key)]
+    if row.get("matched_keywords"):
+        item.details.append(("일치한 검색어", markdown_text(", ".join(map(str, row["matched_keywords"])))))  # type: ignore[call-overload]
+    item.excerpt = _excerpt(row)
+
+
+def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
+    original = evidence.get("original_modified_at") or row.get("fs_modified_at")
+    if original:
+        item.time_label, item.time = "파일 수정 시각", original
+        item.time_zone = evidence.get("original_modified_at_timezone") or row.get("fs_timezone")
+        item.time_note = _MODIFIED_BASIS.get(str(evidence.get("original_modified_at_origin") or ""), "")
+    elif evidence.get("modified_at"):
+        item.time_label, item.time = "파일 수정 시각", evidence["modified_at"]
+        if evidence.get("modified_at_subject") != "original-filesystem":
+            item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
+
+
+def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[str, object]) -> None:
+    kind = str(row.get("type") or "")
+    item.kind = markdown_text(f"지표 후보({_INDICATOR_KINDS.get(kind, kind.upper() or '종류 기록 없음')})")
+    item.title = str(row.get("value") or event_text(entry.get("summary")))
+    if isinstance(row.get("count"), int):
+        item.details.append(("나온 횟수", f"{row['count']:,}회"))
+
+
+def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
+    """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
+    item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
+    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
+    own_time = isinstance(item.time, str) and item.time_label != _HOST_FILE_TIME[1]
+    return item.title, str(item.time) if own_time else ""
+
+
+def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str) -> None:
+    fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
+    catalog = load_catalog()
+    family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
+    family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
+    item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")
+    title = next((str(fields[key]) for key in _TITLE_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    if title:
+        item.title = _shortened(title, 120)
+    zone = fields.get("timestamp_timezone") or fields.get("timezone")
+    columns = _columns(family)
+    for name, column, value in _present(fields, columns):
+        if column.get("format") == "time":
+            shown = _time_label(column, name, family)
+            if not item.time and time_lines(value) and not isinstance(value, list):
+                item.time, item.time_label, item.time_zone = value, shown, zone
+                continue
+            values = value if isinstance(value, list) else [value]
+            cell = LINE_BREAK.join(time_cell(moment, zone) for moment in values[:8])
+        else:
+            shown = str(column["label"])
+            cell = _value_cell(value, column, display, subject)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
+        if cell:
+            item.details.append((markdown_text(shown), cell))
+    if not item.time:
+        path, shown = _HOST_FILE_TIME
+        item.time, item.time_label = _field(fields, path), shown
+    if command == "timeline" and fields.get("summary"):
+        item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
+    item.excerpt = _excerpt(fields)
+
+
+def _columns(family: Mapping[str, object] | None) -> list[Mapping[str, object]]:
+    if family is None:
+        return []
+    extra = [column for column in rows(family.get("aux_columns")) if column.get("semantic") in _ALWAYS_SHOWN]
+    # WHY: the listed attachments name the files; the count alone would hide which evidence was attached.
+    listed = {str(column["key"]) for column in extra if column.get("semantic") == "attachment"}
+    core = [column for column in rows(family.get("core_columns")) if not listed.intersection(column.get("aliases") or ())]  # type: ignore[arg-type]
+    return [*core, *extra]
+
+
+def _present(fields: Mapping[str, object], columns: Sequence[Mapping[str, object]]) -> Iterator[tuple[str, Mapping[str, object], object]]:
+    """``(field, column, value)`` of every column the record has a value for; one field is shown once."""
+    used: set[str] = set()
+    for column in columns:
+        for name in (str(column["key"]), *(str(alias) for alias in column.get("aliases") or ())):  # type: ignore[union-attr]
+            value = _field(fields, name)
+            if value in (None, "", [], {}) or name in used or name in _EXCERPT_KEYS:
+                continue
+            used.add(name)
+            yield name, column, value
+            break
+
+
+def _field(fields: Mapping[str, object], path: str) -> object:
+    value: object = fields
+    for part in path.split("."):
+        if isinstance(value, Mapping):
+            value = value.get(part)
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return None
+    return value
+
+
+def _time_label(column: Mapping[str, object], name: str, family: Mapping[str, object] | None) -> str:
+    """What the time is of: the column's own name, or the kind of time when that says only ``시각``."""
+    known = [*rows((family or {}).get("core_columns")), *rows((family or {}).get("aux_columns"))]
+    own = next((entry for entry in known if entry["key"] == name), column)
+    shown = str(own["label"])
+    if shown == _BARE_TIME:
+        return _TIME_KINDS.get(str(column.get("ts_kind") or ""), "기록 시각")
+    return shown if _BARE_TIME in shown else f"{shown} 시각"
+
+
+def _value_cell(value: object, column: Mapping[str, object], display: EvidenceDisplay, subject: str) -> str:
+    """One catalogue value as an encoded cell; empty for a nested object that has no name of its own."""
+    named = mapping(column.get("value_labels")).get(str(value).lower() if isinstance(value, bool) else str(value))
+    if named:
+        return markdown_text(named)
+    if isinstance(value, bool):
+        return "예" if value else "아니요"
+    if isinstance(value, list):
+        cells = [_value_cell(part, column, display, subject) for part in value[:LIST_LIMIT]]
+        more = f"{LINE_BREAK}외 {len(value) - LIST_LIMIT:,}개" if len(value) > LIST_LIMIT else ""
+        return LINE_BREAK.join(cell for cell in cells if cell) + more
+    if isinstance(value, Mapping):
+        name = next((str(value[key]) for key in ("filename", "name", "display_name", "address", "path") if value.get(key)), "")
+        size = size_text(value.get("size"))
+        return markdown_code(name) + (f" ({size})" if size else "") if name else ""
+    return _scalar_cell(value, str(column.get("format") or ""), display, subject)
+
+
+def _scalar_cell(value: object, kind: str, display: EvidenceDisplay, subject: str) -> str:
+    if isinstance(value, int):
+        return size_text(value) if kind == "bytes" else f"{value:,}"
+    if kind == "path":
+        if str(value) == subject:
+            return ""
+        located = display.locate(str(value))
+        shown = EVIDENCE_SEPARATOR.join(part for part in (located.path, located.member) if part) if located else str(value)
+        return markdown_code(shown)
+    text = _shortened(str(value), VALUE_LIMIT)
+    return markdown_code(text) if kind in ("mono", "url", "hex", "sid") else markdown_lines(text)
+
+
+def _excerpt(fields: Mapping[str, object]) -> str:
+    text = next((str(fields[key]) for key in _EXCERPT_KEYS if isinstance(fields.get(key), str) and str(fields[key]).strip()), "")
+    return markdown_lines(_shortened(text, EXCERPT_LIMIT))
+
+
+def _shortened(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else f"{text[:limit].rstrip()}… (이하 생략)"
+
+
+_HIT = re.compile(r"^(?P<where>current-file|docs-index) hit:\s*(?P<citation>.+)$", re.IGNORECASE)
+_HIT_PLACES = {"docs-index": "문서 색인", "current-file": "원본 파일"}
+_HIT_FIELDS = (
+    ("snippet:", "원문 일부"),
+    ("structured citation:", "상세 인용"),
+    ("source locator:", "원본 위치"),
+    ("matched terms:", "일치한 검색어"),
+    ("result hash:", "결과 해시"),
+    ("review hint:", "확인할 점"),
+)
+
+
+def _note_parts(note: str) -> tuple[str, list[str]]:
+    """The examiner's own words, and each search hit the console copied into the note as one encoded cell."""
+    own: list[str] = []
+    quotes: list[list[str]] = []
+    for line in note.splitlines():
+        text = line.strip()
+        hit = _HIT.match(text)
+        if hit:
+            quotes.append([f"{markdown_text(hit['citation'])} ({_HIT_PLACES[hit['where'].lower()]})"])
+            continue
+        known = next(((prefix, name) for prefix, name in _HIT_FIELDS if text.lower().startswith(prefix)), None)
+        if quotes and known:
+            value = re.sub(r"\s+", " ", text[len(known[0]) :]).strip()
+            quotes[-1].append(f"{known[1]}: {markdown_text(_shortened(value, 360))}")
+        else:
+            own.append(line)
+    return "\n".join(own).strip(), [LINE_BREAK.join(quote) for quote in quotes]

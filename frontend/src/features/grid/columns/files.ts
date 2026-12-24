@@ -1,5 +1,6 @@
 import { fetchFilesPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { shownName } from "../../../state/evidenceView";
 import { formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
@@ -23,6 +24,7 @@ import {
   COPY_TIME_TITLE,
   DELETION_UNKNOWN_TITLE,
   deletionCell,
+  fileNameCell,
   modifiedCell,
   signatureCell,
 } from "./FileCells";
@@ -347,7 +349,7 @@ export const filesCollection: CollectionDef = {
     return makeRow(
       makeRef("files", `/${inventoryOnly ? "inventory" : "candidates"}/${index}`),
       {
-        title: strOrNull(raw.name) ?? (baseName(path) || `파일 ${index + 1}`),
+        title: shownName(str(raw.name), path) || baseName(path) || `파일 ${index + 1}`,
         sourcePath: path,
         // A copy's host mtime is not an evidence time: it never feeds time filters / views.
         timestamp: modified.origin === "acquisition-copy" ? null : modified.value,
@@ -397,7 +399,11 @@ export const filesCollection: CollectionDef = {
   // out of view. Default width = minimum width; 이름 takes the slack and a narrow grid hides
   // columns by FILES_PRIORITY.
   columns: [
-    { ...col.title("이름", 220), minWidth: 220 },
+    {
+      ...col.title("이름", 220),
+      minWidth: 220,
+      render: fileNameCell,
+    },
     // 특이사항 (U-F4): hidden while no loaded row carries a flag (FILES_PRIORITY empty-column rule).
     flagsColumn(["analysis", "compact"]),
     {
@@ -448,7 +454,6 @@ export const filesCollection: CollectionDef = {
     ntfsTime("ntfsSiModified", "NTFS $SI 수정", "si_modified_at"),
     fsTime("fsCreated", "생성(파일 시스템)", "fsCreated"),
     fsTime("fsAccessed", "접근(파일 시스템)", "fsAccessed"),
-    col.field("originalPath", "삭제 전 경로", 280, ["source"], (r) => strOrNull(r.fields.originalPath)),
     col.field("deleted", "삭제", 96, ["source"], (r) => strOrNull(r.fields.deletion), {
       format: (r) => {
         const state = r.fields.deletion as DeletionState | null | undefined;

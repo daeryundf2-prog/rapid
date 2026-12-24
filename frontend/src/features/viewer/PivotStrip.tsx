@@ -80,9 +80,6 @@ const SHORT_LABELS: Partial<Record<PivotId, string>> = {
   "same-source": "같은 원본",
 };
 
-/** All three pivots are dead ends on this row. */
-export const NOTHING_TO_PIVOT = "함께 볼 것 없음";
-
 /** The count box: a fixed-width glyph while it is unknown, the spoken wording for the name. */
 function countChip(state: CountState | undefined): { text: string; spoken: string } {
   if (state === "loading") return { text: "…", spoken: "세는 중" };
@@ -102,10 +99,8 @@ export function PivotStrip({ row, runId }: { row: GridRow | null; runId: string 
     );
   }, [row, runId, tz, source?.row]);
   const counts = usePivotCounts(pivots, row, runId);
-  if (!row) return null;
-  // A pivot without a route cannot be pressed: it leaves the strip and its reason goes in the fold.
   const live = pivots.filter((pivot) => pivot.route);
-  const dead = pivots.filter((pivot) => !pivot.route);
+  if (!row || !live.length) return null;
   return (
     <nav className="viewer-pivots" aria-label="함께 볼 것" data-testid="viewer-pivots">
       {live.map((pivot) => {
@@ -129,19 +124,6 @@ export function PivotStrip({ row, runId }: { row: GridRow | null; runId: string 
           </button>
         );
       })}
-      {dead.length ? (
-        <details className="viewer-details viewer-pivot-why" data-testid="viewer-pivots-none">
-          <summary>{live.length ? `볼 것 없음 ${dead.length}` : NOTHING_TO_PIVOT}</summary>
-          <dl className="viewer-dl">
-            {dead.map((pivot) => (
-              <Fragment key={pivot.id}>
-                <dt>{PIVOT_LABELS[pivot.id]}</dt>
-                <dd>{pivot.reason}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        </details>
-      ) : null}
     </nav>
   );
 }

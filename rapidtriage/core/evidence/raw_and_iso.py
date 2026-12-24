@@ -15,6 +15,7 @@ from ..disk_image import (
     build_raw_split_report_grade_validation_plan,
     build_split_set_profile,
     discover_split_image_parts,
+    is_disc_image_path,
     missing_raw_image_tools,
     native_raw_filesystems,
 )
@@ -164,7 +165,8 @@ class IsoAdapter:
     def identify(self, source: Path) -> EvidenceAdapterResult:
         supported = source.suffix.lower() in self.supported_suffixes
         suffix = source.suffix.lower().lstrip(".")
-        missing = missing_archive_image_tools(source.suffix.lower())
+        builtin = supported and is_disc_image_path(source)
+        missing = [] if builtin else missing_archive_image_tools(source.suffix.lower())
         ready = supported and not missing
         return EvidenceAdapterResult(
             adapter=self.name,
@@ -176,7 +178,9 @@ class IsoAdapter:
             required_tools=list(ARCHIVE_IMAGE_TOOLS),
             missing_tools=missing,
             message=(
-                f"{suffix.upper()} image can be extracted with available archive tooling and scanned automatically."
+                "외부 도구 없이 내장 판독기로 디스크의 파일과 이전 상태에 남은 파일을 추출합니다."
+                if builtin
+                else f"{suffix.upper()} image can be extracted with available archive tooling and scanned automatically."
                 if ready
                 else f"{suffix.upper()} image detected, but archive extraction tools are missing. Mount/export it first."
             ),

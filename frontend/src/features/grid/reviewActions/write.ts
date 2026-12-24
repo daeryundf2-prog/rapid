@@ -12,7 +12,7 @@ import {
 } from "../../../api/collections";
 import type { RunExtractResult } from "../../../api/extract";
 import type { GridRow } from "../../../contracts/collection";
-import { currentReviewer } from "../../review/author";
+import { currentReviewer, nameReviewerOnce } from "../../review/author";
 import {
   currentVersion,
   noteSeenVersion,
@@ -262,15 +262,16 @@ export async function applyBody(
   let versions: Array<number | undefined> | undefined;
   if (handle) {
     /*
-     * WHY: Each verdict needs reviewer attribution (E3), including the web-ui default when no author was
-     * configured.
-     */
-    const authored: ReviewMarkBody = { ...mark, reviewer: currentReviewer() };
-    /*
      * WHY: F14/P1-1 protects newer verdicts from silent overwrites. The version pin advances only for
      * edits this console observed.
      */
     const pins = expected ?? pinExpected(runId, rows);
+    await nameReviewerOnce();
+    /*
+     * WHY: Each verdict needs reviewer attribution (E3), including the web-ui default when no author was
+     * configured.
+     */
+    const authored: ReviewMarkBody = { ...mark, reviewer: currentReviewer() };
     const checked = (targets as ReviewBatchTarget[]).map((target, index) => {
       const version = resolvePin(runId, markAddress(target), pins[index]);
       const undone = undoOf?.[index];

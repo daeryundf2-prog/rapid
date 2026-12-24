@@ -499,14 +499,14 @@ def parse_tz(raw: str | None) -> tuple[dt.tzinfo, str]:
     try:
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     except ImportError as exc:  # pragma: no cover - stdlib on 3.9+
-        raise ValueError("이 서버는 시간대 이름을 해석할 수 없습니다 — +09:00 같은 UTC 오프셋을 쓰세요") from exc
+        raise ValueError("이 서버는 시간대 이름을 해석할 수 없습니다. +09:00 같은 UTC 오프셋을 쓰세요") from exc
     try:
         return ZoneInfo(text), text
     except (ZoneInfoNotFoundError, ValueError, OSError, UnicodeDecodeError) as exc:
         # OSError: a directory such as "Asia" (PermissionError / IsADirectoryError on Windows) or
         # a missing zoneinfo database (tzdata); UnicodeDecodeError: a file that is not TZif.
         raise ValueError(
-            f"tz '{text[:64]}'을(를) 시간대로 읽을 수 없습니다 — UTC, Asia/Seoul 같은 IANA 이름 또는 "
+            f"tz '{text[:64]}'을(를) 시간대로 읽을 수 없습니다. UTC, Asia/Seoul 같은 IANA 이름 또는 "
             "+09:00 같은 UTC 오프셋을 쓰세요(이 서버에서 시간대 이름을 못 읽으면 ±HH:MM 오프셋을 쓰세요)"
         ) from exc
 
@@ -537,7 +537,7 @@ def parse_weekdays(values: Sequence[str]) -> frozenset[int] | None:
     for part in parts:
         key = _check_text("weekday", part).lower()
         if key not in WEEKDAY_NAMES:
-            raise ValueError(f"weekday 값 '{part[:32]}'을(를) 알 수 없습니다 — mon, tue, wed, thu, fri, sat, sun 중에서 고르세요")
+            raise ValueError(f"weekday 값 '{part[:32]}'을(를) 알 수 없습니다. mon, tue, wed, thu, fri, sat, sun 중에서 고르세요")
         days.add(WEEKDAY_NAMES[key])
     return frozenset(days)
 
@@ -548,13 +548,13 @@ def parse_hours(raw: str | None) -> tuple[int, int] | None:
         return None
     match = _HOURS.match(text)
     if not match:
-        raise ValueError("hours 값은 'HH-HH'(시작-끝 시, 0~24) 형식이어야 합니다 — 예: 18-09")
+        raise ValueError("hours 값은 'HH-HH'(시작-끝 시, 0~24) 형식이어야 합니다. 예: 18-09")
     start, end = int(match.group(1)), int(match.group(2))
     if start > 24 or end > 24:
         raise ValueError("hours 값의 시는 0~24여야 합니다")
     start, end = start % 24, end % 24
     if start == end:
-        raise ValueError("hours 시작과 끝이 같습니다 — 하루 전체라면 hours를 빼세요")
+        raise ValueError("hours 시작과 끝이 같습니다. 하루 전체라면 hours를 빼세요")
     return start, end
 
 
@@ -566,7 +566,7 @@ def parse_content(values: Sequence[str]) -> frozenset[str] | None:
         _check_text("content", part)
         if part not in CONTENT_TYPES:
             known = ", ".join(f"{key}({spec.label})" for key, spec in CONTENT_TYPES.items())
-            raise ValueError(f"content 값 '{part[:32]}'을(를) 알 수 없습니다 — {known}")
+            raise ValueError(f"content 값 '{part[:32]}'을(를) 알 수 없습니다. {known}")
     return frozenset(parts)
 
 
@@ -610,10 +610,10 @@ def parse_geo(raw: str | None) -> tuple[float, float, float, float] | None:
         raise ValueError("geo 값은 '위도최소,경도최소,위도최대,경도최대' 숫자 4개여야 합니다")
     lat0, lon0, lat1, lon1 = (float(number) for number in numbers)  # type: ignore[arg-type]
     if not -90 <= lat0 < lat1 <= 90:
-        raise ValueError("geo 위도 범위가 잘못되었습니다 — 위도는 -90~90, 위도최소 < 위도최대여야 합니다")
+        raise ValueError("geo 위도 범위가 잘못되었습니다. 위도는 -90~90, 위도최소 < 위도최대여야 합니다")
     if not (-180 <= lon0 <= 180 and -180 <= lon1 <= 180) or lon0 == lon1:
         raise ValueError(
-            "geo 경도 범위가 잘못되었습니다 — 경도는 -180~180이고 최소와 최대가 달라야 합니다"
+            "geo 경도 범위가 잘못되었습니다. 경도는 -180~180이고 최소와 최대가 달라야 합니다"
             "(경도최소 > 경도최대이면 날짜 변경선(180°)을 넘는 상자로 읽습니다)"
         )
     return lat0, lon0, lat1, lon1
@@ -807,7 +807,7 @@ def parse_row_conditions(
     start = parse_bound("from", time_from, zone)
     end = parse_bound("to", time_to, zone)
     if start is not None and end is not None and start > end:
-        raise ValueError("from이 to보다 늦습니다 — 시작 시각을 종료 시각 이전으로 지정하세요")
+        raise ValueError("from이 to보다 늦습니다. 시작 시각을 종료 시각 이전으로 지정하세요")
     until: dt.datetime | None = None
     if end is not None:
         try:

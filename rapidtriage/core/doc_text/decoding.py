@@ -19,6 +19,10 @@ class DocumentText:
     warnings: list[str] = field(default_factory=list)
     attachments: list[dict[str, object]] = field(default_factory=list)
     """Mail only: ``{name, kind, size, status, reason}`` of every attachment; ``ok`` ones are part of ``text``."""
+    title: str = ""
+    """Mail and Outlook items only: the subject, else the name the item was stored under."""
+    item_kind: str = ""
+    """Mail and Outlook items only: ``message``, ``mailbox`` (an mbox file) or a kind of ``pst.mailbox.item_kind``."""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {
@@ -50,6 +54,9 @@ _REPLACEMENT_CHAR = "�"
 _NONCHARACTERS = "￾￿"
 
 
+_BINARY_RUN_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ue000-\uf8ff\ufffe\uffff]+")
+
+
 def _is_binary_char(char: str) -> bool:
     code = ord(char)
     return (code < 32 and char not in "\n\r\t") or 0xE000 <= code <= 0xF8FF or char in _NONCHARACTERS
@@ -66,7 +73,7 @@ def printable_ratio(text: str) -> float:
     total = len(text) - text.count(_REPLACEMENT_CHAR)
     if total <= 0:
         return 0.0
-    bad = sum(1 for char in text if _is_binary_char(char))
+    bad = len(text) - len(_BINARY_RUN_RE.sub("", text))
     return 1.0 - bad / total
 
 

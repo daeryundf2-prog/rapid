@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -12,13 +12,20 @@ from fastapi import HTTPException
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.case import CaseBookmarkError, build_empty_case_payload, load_case_payload
 from ....core.case_db.case_memory import case_memory_markdown, case_memory_report
+from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
 from ....core.jobs import RunJobStore
+from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
 from ....core.review_submission import review_mark_bookmarks, with_review_marks
-from ....core.submission import build_submission_manifest, missing_submission_message
+from ....core.source_handling import acquisition_records
+from ....core.submission import (
+    bookmarks_here,
+    build_submission_manifest,
+    missing_submission_message,
+)
 from ..dashboard import apply_case_notes_to_report_metadata
 from ..finished_runs import get_finished_job
 from ..helpers import (
@@ -75,7 +82,8 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
         )
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
-    return with_review_marks(case_payload, marks) if marks else case_payload
+    payload = with_review_marks(case_payload, marks) if marks else case_payload
+    return bookmarks_here(payload, evidence_locator(job.summary))
 
 
 def build_run_submission_manifest(
@@ -93,6 +101,7 @@ def build_run_submission_manifest(
             allowed_roots=allowed_source_roots(job.summary, job=job),
             include_all=include_all,
             max_items=max_items,
+            locate=evidence_locator(job.summary),
         )
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -106,18 +115,49 @@ class CaseReportDraft:
     tagged_rows: int
 
 
+@dataclass(frozen=True, slots=True)
+class LinkedCase:
+    """What the case of a run records for its report: the cover fields, the registered evidence and its acquisition."""
+
+    details: Mapping[str, object] = field(default_factory=dict)
+    evidence: Mapping[str, object] | None = None
+    acquisitions: Sequence[Mapping[str, object]] = ()
+
+
+def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object]) -> LinkedCase:
+    try:
+        acquisitions = acquisition_records(*canonical_run_case(summary, run_id))
+    except CaseDatabaseUnreadableError as exc:
+        raise unreadable_case_database(exc) from exc
+    snapshot = intake.get_snapshot(run_id)
+    if snapshot is None:
+        return LinkedCase(acquisitions=acquisitions)
+    case_id, citation = str(snapshot["case_id"]), str(snapshot["evidence_citation_id"] or "")
+    case = intake.get_case(case_id)
+    details = {
+        "case_number": case["case_number"],
+        "case_name": case["name"],
+        "investigator": case["examiner"],
+        "requester": case["requester"],
+        "organization": case["organization"],
+    }
+    evidence = intake.get_evidence(case_id, citation) if citation else None
+    return LinkedCase({key: value for key, value in details.items() if value}, evidence, acquisitions)
+
+
 def build_run_case_report(
     store: RunJobStore,
     run_id: str,
     request: CaseReportCreateRequest,
-    *,
-    source_handling: Mapping[str, object] | None = None,
+    intake: CaseIntake,
 ) -> CaseReportDraft:
     """Case report markdown of the run's review payload.
 
     Refuses (409, Korean list of the items and reasons) while any report
-    candidate cannot be carried: a report never leaves a marked item out."""
+    candidate cannot be carried: a report never leaves a marked item out.
+    Empty request fields are filled from the linked case, then from the dashboard case notes."""
     job = get_finished_job(store, run_id)
+    linked = linked_case(intake, run_id, job.summary)
     case_path = default_case_path(store, run_id)
     case_payload = load_run_review_payload(store, run_id)
     manifest = build_run_submission_manifest(
@@ -139,14 +179,16 @@ def build_run_case_report(
     missing = missing_submission_message(manifest)
     if missing:
         raise HTTPException(status_code=409, detail=missing)
-    # 접수 dashboard case notes fill an empty 분석자 / 범위 (explicit request fields win).
-    metadata = apply_case_notes_to_report_metadata(dict(model_to_dict(request)), case_path.parent)
+    asked = {key: value for key, value in dict(model_to_dict(request)).items() if value}
+    metadata = apply_case_notes_to_report_metadata({**linked.details, **asked}, case_path.parent)
     markdown = build_case_report_markdown(
         run_summary=job.summary,
-        case_payload={**case_payload, "source_handling": dict(source_handling)} if source_handling else case_payload,
+        case_payload=case_payload,
         submission_manifest=manifest,
         metadata=metadata,
         run_audit=load_run_audit(served_run_output_dir(job)),
+        intake_evidence=linked.evidence,
+        acquisitions=linked.acquisitions,
     )
     if request.include_case_memory:
         markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"

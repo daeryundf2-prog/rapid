@@ -124,9 +124,10 @@ class RunPipelineTests(unittest.TestCase):
 
             def recording_write(payload, path):
                 original_write(payload, path)
-                writes.setdefault(str(path), []).append(
-                    json.dumps(payload, ensure_ascii=False, sort_keys=True, default=json_default)
-                )
+                if path.parent.name == "artifacts":
+                    writes.setdefault(str(path), []).append(
+                        json.dumps(payload, ensure_ascii=False, sort_keys=True, default=json_default)
+                    )
 
             def spy_timed(input_root, *, kind, rule_set, **kwargs):
                 cache_states.append(files_module._EVIDENCE_PATH_CACHE_ENABLED)

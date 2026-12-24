@@ -164,7 +164,7 @@ it("a mailbox record inside the preview opens on its own message only", async ()
 it("a whole-mailbox record (no message position) opens on every parsed message", async () => {
   installFetch({ "source-preview": mailPreview, "source-metadata": () => metadata(mboxPath, 4000) });
   render(<Viewer />);
-  publish(artifact(0, "email", mboxPath, { source_format: "mbox", subject: "synthetic.mbox — 메일함" }));
+  publish(artifact(0, "email", mboxPath, { source_format: "mbox", subject: "synthetic.mbox: 메일함" }));
   expect(await screen.findByText("Body marker 01")).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(10);
   expect(screen.queryByTestId("email-selection")).toBeNull();

@@ -5,54 +5,16 @@ import { NO_RUN_REASON } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
 import { focusGridWhenReady, GLOBAL_SEARCH_ID } from "../commands/paneFocus";
 import { useCommandState } from "../commands/registry";
-import { MenuButton, type MenuItem } from "../components/MenuButton";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
 import { formatSearchQuery, parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
-import { effectiveTheme, THEME_LABEL, THEMES, type Theme, themeAnnouncement } from "../state/slices/prefs";
 import { useAppStore } from "../state/store";
 import { Brand } from "./BrandMark";
 import { CasePickerCombobox } from "./CasePickerCombobox";
+import { SettingsMenu } from "./SettingsMenu";
 import { Slot } from "./slots";
-
-function ThemeMenu() {
-  const theme = useAppStore((s) => s.theme);
-  const system = useAppStore((s) => s.systemTheme);
-  const setTheme = useAppStore((s) => s.setTheme);
-  const choose = (value: Theme | null) => {
-    setTheme(value);
-    announce(themeAnnouncement(value, system));
-  };
-  const items: MenuItem[] = [
-    {
-      id: "system",
-      label: `시스템 설정 따르기 (${THEME_LABEL[system]})`,
-      radio: true,
-      checked: theme === null,
-      icon: "monitor",
-      onSelect: () => choose(null),
-    },
-    ...THEMES.map(
-      (value, index): MenuItem => ({
-        id: value,
-        label: THEME_LABEL[value],
-        radio: true,
-        checked: theme === value,
-        icon: "contrast",
-        separator: index === 0,
-        onSelect: () => choose(value),
-      }),
-    ),
-  ];
-  const shown = THEME_LABEL[effectiveTheme(theme, system)];
-  return (
-    <MenuButton label={`색상 모드: ${shown}`} items={items} testId="theme-menu">
-      <Icon name="contrast" />
-    </MenuButton>
-  );
-}
 
 /** Default case picker (S4 may register a richer "case-picker" slot): the case combobox (review #5). */
 export function CasePickerFallback() {
@@ -174,11 +136,15 @@ export function TopBar() {
         <Slot name="integrity-seal" />
       </div>
       <div className="topbar-search">
-        {hasCase ? <GlobalSearch /> : null}
-        <PaletteButton />
+        {hasCase ? (
+          <>
+            <GlobalSearch />
+            <PaletteButton />
+          </>
+        ) : null}
       </div>
       <div className="topbar-actions">
-        <ThemeMenu />
+        <SettingsMenu />
         <CommandButton command="app.help" iconOnly variant="ghost" testId="help-button" />
       </div>
     </header>

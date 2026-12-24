@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { reviewerAsked } from "./helpers";
 
 /**
  * Same specs against the Vite dev server (current sources, no `npm run build`): the API runs on
@@ -33,5 +34,6 @@ export default defineConfig({
   ],
   use: {
     baseURL: `http://127.0.0.1:${vitePort}`,
+    storageState: reviewerAsked(`http://127.0.0.1:${vitePort}`),
   },
 });

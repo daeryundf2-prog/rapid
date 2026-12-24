@@ -10,6 +10,7 @@
 import type { GridRow } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import type { Route } from "../../router";
+import { shownPath } from "../../state/evidenceView";
 import { flatValue } from "../../utils/flatValue";
 import { shiftIso, wallClockOf } from "../../utils/time";
 import { eventHeaderTime } from "./eventMeaning";
@@ -282,7 +283,7 @@ export function recordPivots(
   const source = row.sourcePath
     ? {
         key: "source_path",
-        value: row.sourcePath,
+        value: shownPath(row.sourcePath, runId),
         route: {
           runId,
           collection: row.ref.collection,

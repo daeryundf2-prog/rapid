@@ -226,7 +226,10 @@ class ArtifactSortApiTests(unittest.TestCase):
 
     def test_one_kind_constraint_and_order_validation(self) -> None:
         url = f"/api/runs/{self.run_id}/artifacts"
-        for params in ({"sort": "timestamp", "limit": 5}, {"sort": "timestamp", "limit": 5, "kind": ["eventlog", "browser"]}):
+        for params in (
+            {"sort": "timestamp", "limit": 5},
+            {"sort": "details.event_id", "limit": 5, "kind": ["eventlog", "browser"]},
+        ):
             response = self.client.get(url, params=params)
             self.assertEqual(response.status_code, 400)
             self.assertEqual(response.json(), {"detail": "sort requires exactly one kind"})

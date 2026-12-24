@@ -15,6 +15,11 @@ from .contract import (
     stable_manifest_sha256,
 )
 
+try:
+    import pyewf  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - environment dependent
+    pyewf = None
+
 # WHY: an EWF file format 1 section list runs forward from the start: about 1 TB of evidence in one segment file.
 _PROFILE_SECTIONS = 6000
 
@@ -232,6 +237,27 @@ def e01_source_signature(path: Path) -> dict[str, object]:
     }
 
 
+def stored_acquisition_hashes(source_path: Path) -> dict[str, str] | None:
+    """The digests the acquisition tool stored in the image, by algorithm; ``None`` when they cannot be read.
+
+    They cover the decoded media, never the bytes of the segment files."""
+    if pyewf is None or not is_e01_path(source_path):
+        return None
+    segments = discover_e01_segments(source_path)
+    if _expects_next_segment(segments[-1]):
+        # WHY: EWF keeps the digests in the last segment file; libewf opens a set without it and reports no digests.
+        return None
+    handle = pyewf.handle()
+    try:
+        handle.open([str(path) for path in segments])
+        try:
+            return {str(name).lower(): str(value).lower() for name, value in dict(handle.get_hash_values() or {}).items() if value}
+        finally:
+            handle.close()
+    except OSError:
+        return None
+
+
 def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES) -> dict[str, object]:
     resolved = path.expanduser().resolve()
     try:
@@ -244,6 +270,8 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
         "modified_at": stat_result.st_mtime,
         "hash_algorithm": "sha256",
     }
+    if (stored := stored_acquisition_hashes(resolved)) is not None:
+        payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
         payload["sha256"] = compute_sha256(resolved)
         payload["hash_status"] = "computed"

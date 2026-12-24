@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import heapq
 from collections.abc import Mapping, Sequence
+
+from ...json_stream import ARRAY_TYPES
 
 # WHY: generic Windows/profile boilerplate matches the same evidence-free text in every run
 # (desktop.ini, thumbs.db, default-profile layout XML); demoting it keeps real hits visible
@@ -50,13 +53,20 @@ def summarize_document_hits(results: object, *, limit: int) -> list[dict[str, ob
     return items
 
 
-def _wall_clock_label(candidate: Mapping[str, object]) -> dict[str, object]:
-    """``fs_timezone`` of a row whose filesystem times have no UTC offset (FAT)."""
-    return {"fs_timezone": candidate["fs_timezone"]} if candidate.get("fs_timezone") else {}
+def _row_facts(candidate: Mapping[str, object]) -> dict[str, object]:
+    """What a reader must know of the row: times without a UTC offset (FAT), and that the file was deleted."""
+    facts: dict[str, object] = {}
+    if candidate.get("fs_timezone"):
+        facts["fs_timezone"] = candidate["fs_timezone"]
+    if candidate.get("is_deleted") is True:
+        recovery = candidate.get("recovery")
+        original = recovery.get("original_relative_path") if isinstance(recovery, Mapping) else None
+        facts.update(is_deleted=True, **({"original_path": original} if original else {}))
+    return facts
 
 
 def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
-    if not isinstance(candidates, list):
+    if not isinstance(candidates, ARRAY_TYPES):
         return []
     items: list[dict[str, object]] = []
     for candidate in candidates[:limit]:
@@ -71,21 +81,22 @@ def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[st
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
-                **_wall_clock_label(candidate),
+                **_row_facts(candidate),
             }
         )
     return items
 
 
 def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
-    if not isinstance(candidates, list):
+    if not isinstance(candidates, ARRAY_TYPES):
         return []
-    sorted_candidates = sorted(
+    largest = heapq.nsmallest(
+        limit,
         (candidate for candidate in candidates if isinstance(candidate, dict)),
         key=lambda item: (-int(item.get("size", 0)), str(item.get("path", ""))),
     )
     items: list[dict[str, object]] = []
-    for candidate in sorted_candidates[:limit]:
+    for candidate in largest:
         items.append(
             {
                 "path": candidate.get("path"),
@@ -94,14 +105,14 @@ def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[d
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
-                **_wall_clock_label(candidate),
+                **_row_facts(candidate),
             }
         )
     return items
 
 
 def collect_preferred_candidates(candidates: object, *, preferred_locations: Sequence[str]) -> list[dict[str, object]]:
-    if not isinstance(candidates, list) or not preferred_locations:
+    if not isinstance(candidates, ARRAY_TYPES) or not preferred_locations:
         return []
     normalized_locations = [value.lower() for value in preferred_locations]
     selected = []
@@ -119,7 +130,7 @@ def collect_preferred_candidates(candidates: object, *, preferred_locations: Seq
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
-                **_wall_clock_label(candidate),
+                **_row_facts(candidate),
             }
         )
     return selected

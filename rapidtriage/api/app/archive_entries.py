@@ -24,8 +24,11 @@ from ...core.evidence_text import plain_text
 from ...core.evidence_text import quote_path as quote
 from ...core.jobs import RunJobStore
 from ...core.memory_file import MemoryFile
+from ...core.pst.mailbox import split_item_path, split_mailbox_path
+from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
+from .mailbox_items import mailbox_item_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
 _RANGE_PATTERN = re.compile(r"bytes=(\d*)-(\d*)")
@@ -39,11 +42,14 @@ def resolve_allowed_source_target(
     analysis_id: str | None = None,
     locator: str | None = None,
 ) -> SourceFile:
-    """A run source file, or one member of a ZIP that is itself a run source file.
+    """A run source file, one member of a ZIP or one item of an Outlook mailbox that is such a file or member.
 
     The container goes through the same allowlist as every file route; the member is then
     looked up by its exact name inside it and refused (Korean reason) when a guard trips.
     """
+    item = resolve_mailbox_item(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
+    if item is not None:
+        return mailbox_item_file(*item)
     archive_request = parse_source_preview_archive_request(raw_path)
     if archive_request is None:
         return resolve_allowed_source_file(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
@@ -51,6 +57,19 @@ def resolve_allowed_source_target(
         store, run_id, archive_request["archive_path"], analysis_id=analysis_id, locator=locator
     )
     return resolve_entry_or_raise(archive_path, archive_request["entry_name"])
+
+
+def resolve_mailbox_item(
+    store: RunJobStore, run_id: str, raw_path: str, *, analysis_id: str | None = None, locator: str | None = None
+) -> tuple[Path, str] | None:
+    """``(mailbox, folder/0x200024)`` of an Outlook item path under the run's allowlist; ``None`` for any other path."""
+    item = split_item_path(raw_path)
+    if item is None:
+        return None
+    file, member = split_mailbox_path(item[0])
+    container = resolve_allowed_source_file(store, run_id, file, analysis_id=analysis_id, locator=locator)
+    mailbox = Path(f"{container}{ARCHIVED_SOURCE_SEPARATOR}{member}") if member else container
+    return mailbox, raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :]
 
 
 def resolve_entry_or_raise(archive_path: Path, entry_name: str) -> ArchiveEntry:
