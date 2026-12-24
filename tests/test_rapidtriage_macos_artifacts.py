@@ -25,6 +25,7 @@ from rapidtriage.artifacts.kakaotalk_macos import (
     hashed_macos_device_uuid,
     recover_user_id_from_sha512_directory_hash,
     run_kakaotalk_macos_report,
+    sqlcipher_table_names,
     write_dict_csv,
 )
 from rapidtriage.artifacts.kakaotalk_windows import inspect_sqlite_database
@@ -754,6 +755,15 @@ class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
         self.assertEqual(payload["databases"][0]["source_path"], str(self.database.resolve()))
         self.assertEqual(evidence_folder_state(self.evidence), before)
         self.assert_evidence_path_never_passed(log_path)
+
+    @unittest.skipUnless(shutil.which("sqlcipher"), "real sqlcipher binary is not installed on PATH")
+    def test_a_table_name_that_is_not_utf8_leaves_the_other_tables_readable(self) -> None:
+        tool = shutil.which("sqlcipher") or ""
+        database = self.tmp / "names.db"
+        script = b"PRAGMA cipher_default_compatibility = 4;\nPRAGMA key = 'k';\nCREATE TABLE messages(message);\n"
+        script += b'CREATE TABLE "\xb0\xa1"(x);\n'
+        subprocess.run([tool, "-batch", str(database)], input=script, capture_output=True, check=True)
+        self.assertEqual(sqlcipher_table_names(tool, database, "k", 4), ["messages"])
 
     @unittest.skipUnless(shutil.which("sqlcipher"), "real sqlcipher binary is not installed on PATH")
     def test_real_sqlcipher_detection_leaves_wal_evidence_folder_unchanged(self) -> None:
