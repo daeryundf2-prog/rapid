@@ -224,11 +224,11 @@ def ai_service_export_records(
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
     name = archive_entry_name or path.name
     if problems and (rows or TOO_DEEP in problems[0] or _may_hold_conversations(name, text)):
-        kind = "AI 대화 내보내기" if rows or "conversation" in name.lower() else "AI 대화일 수 있는 파일"
+        title = "AI 대화 내보내기" if rows or "conversation" in name.lower() else "AI 대화일 수 있는 파일"
         yield failed_source_record(
             provider,
             path,
-            f"{kind} {name}에서 {len(problems):,}곳을 끝까지 해석하지 못했습니다(첫 번째: "
+            f"{title} {name}에서 {len(problems):,}곳을 끝까지 해석하지 못했습니다(첫 번째: "
             f"{problems[0]}). 메시지 {len(rows):,}개는 읽었고, 나머지 부분에 대화가 더 있는지 확인하지 못했습니다. "
             "원본 파일을 직접 확인하세요.",
             rows_read=len(rows),
