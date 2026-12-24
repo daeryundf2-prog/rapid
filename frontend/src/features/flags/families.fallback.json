@@ -1,5 +1,5 @@
 {
- "version": "2dda8769162ce408",
+ "version": "94ab6f7ed72dd985",
  "families": [
   {
    "id": "sam-account",
@@ -4341,6 +4341,17 @@
     {
      "key": "index_note_ko",
      "label": "검색 색인 안내"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
     }
    ],
    "rules": [
@@ -4444,6 +4455,17 @@
     {
      "key": "body_excerpt",
      "label": "색인에 남은 본문(앞부분)"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
     },
     {
      "key": "export_item",
@@ -11397,11 +11419,42 @@
      "format": "path"
     },
     {
+     "key": "recycle_body_status",
+     "label": "$R 파일 상태",
+     "value_labels": {
+      "present": "대응 $R 본문 있음",
+      "missing": "대응 본문 없음",
+      "empty": "대응 $R 파일이 비어 있음(본문 없음)",
+      "zero-filled": "대응 $R 파일의 내용이 전부 0",
+      "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
+      "reused": "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)",
+      "unreadable": "대응 $R 파일을 읽지 못함",
+      "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
+     }
+    },
+    {
      "key": "format_version",
      "label": "형식 버전"
     }
    ],
-   "aux_columns": [],
+   "aux_columns": [
+    {
+     "key": "original_path_in_evidence",
+     "label": "원래 경로가 증거에 있음",
+     "value_labels": {
+      "true": "있음(되돌렸거나 같은 이름으로 다시 만든 파일)",
+      "false": "없음"
+     }
+    },
+    {
+     "key": "presence_note_ko",
+     "label": "증거 확인 설명"
+    },
+    {
+     "key": "paired_payload_candidates",
+     "label": "이름이 같은 $R 파일"
+    }
+   ],
    "rules": [
     "ntfs.deletion_trace"
    ]
@@ -16817,7 +16870,11 @@
      "value_labels": {
       "plum-sqlite-row-normalized": "DB 행 정규화",
       "plum-sqlite-bounded-string-recovery-candidate": "문자열 복구 후보",
-      "sqlite-open-failed": "DB 열기 실패"
+      "sqlite-open-failed": "DB 열기 실패",
+      "snt-note-storage-decoded": "메모 파일(.snt) 해석",
+      "snt-note-text-missing": "메모 본문 없음",
+      "snt-note-text-cut": "메모 본문이 중간에 끊김",
+      "compound-file-open-failed": "메모 파일 열기 실패"
      }
     },
     {
@@ -17657,6 +17714,17 @@
      "format": "number"
     },
     {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
+    },
+    {
      "key": "source_path",
      "label": "색인 파일",
      "format": "path"
@@ -17726,6 +17794,17 @@
      "format": "number"
     },
     {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
+    },
+    {
      "key": "source_path",
      "label": "색인 파일",
      "format": "path"
@@ -17778,6 +17857,17 @@
      "key": "index_item_id",
      "label": "색인 항목 번호",
      "format": "number"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
     },
     {
      "key": "source_path",
@@ -21228,7 +21318,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "tolerance_seconds": 60

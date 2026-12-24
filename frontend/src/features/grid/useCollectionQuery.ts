@@ -102,6 +102,7 @@ export interface CollectionQueryResult {
   truncated: boolean;
   /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
   unreadableRows: number;
+  timeUndecidedRows: number;
   elapsedMs: number;
   /** True when no page has total info for server-side text filtering: text is applied to loaded rows. */
   textFilterIsClientSide: boolean;
@@ -531,6 +532,7 @@ export function useCollectionQuery(
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
     unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
+    timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
     textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),
     canLoadMore,

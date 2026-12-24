@@ -115,6 +115,8 @@ export function histogramCounts(data: TimelineHistogramPayload, basis: string) {
     `이벤트 ${n(data.matched_events ?? data.total_events ?? data.parsed_events)}건 중 막대 ${n(data.parsed_events)}건`,
   ];
   if (data.unconfirmed_events) counts.push(`시간대 미확정 현지 시각 ${n(data.unconfirmed_events)}건 제외`);
+  if (data.time_undecided_rows)
+    counts.push(`시간대가 없어 기간 안인지 정할 수 없는 ${n(data.time_undecided_rows)}건 제외`);
   if (data.unparsed_events) counts.push(`시각을 해석할 수 없는 이벤트 ${n(data.unparsed_events)}건 제외`);
   if (data.out_of_range_count) counts.push(`표시 기간 밖 ${n(data.out_of_range_count)}건 제외`);
   if (data.partial_events) counts.push(`집계 대상 중 부분 결과 ${n(data.partial_events)}건`);

@@ -227,10 +227,18 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
         order: [["browser", 0]],
         matched: null,
         unreadable_rows: 3,
+        time_undecided_rows: 1,
         next_after: "browser:0:1+3",
         has_more: true,
       },
-      { order: [["browser", 1]], matched: null, unreadable_rows: 3, next_after: null, truncated: true },
+      {
+        order: [["browser", 1]],
+        matched: null,
+        unreadable_rows: 3,
+        time_undecided_rows: 4,
+        next_after: null,
+        truncated: true,
+      },
     ];
     installFetch({
       "/artifacts": (url) => {
@@ -244,6 +252,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
       expect(found.rows).toHaveLength(1);
       expect(found).toMatchObject({ total: null, truncated: true, hasMore: offset === 0 });
       expect(found).toMatchObject({ unreadableRows: 3, meta: { matched: null } });
+      expect(found.timeUndecidedRows).toBe(offset === 0 ? 1 : 4);
     }
   });
 
@@ -252,7 +261,13 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
       "/artifacts": () =>
         jsonResponse({
           artifacts: { browser: { artifacts: [{ record_index: 0 }] }, email: { artifacts: [] } },
-          cross_kind: { order: [["browser", 0]], matched: null, unreadable_rows: 2, has_more: true },
+          cross_kind: {
+            order: [["browser", 0]],
+            matched: null,
+            unreadable_rows: 2,
+            time_undecided_rows: 5,
+            has_more: true,
+          },
         }),
     });
     const sort = { key: "timestamp", order: "asc" } as const;
@@ -260,6 +275,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     const none = undefined;
     const found = await fetchCrossKindPage("r1", kinds, 0, 1, none, none, ["x"], 0, none, none, none, sort);
     expect(found).toMatchObject({ total: null, truncated: true, hasMore: true, unreadableRows: 2 });
+    expect(found.timeUndecidedRows).toBe(5);
   });
 
   it("one kind names its unreadable rows too", async () => {

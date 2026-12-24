@@ -34,6 +34,7 @@ export async function filteredTimelineHistogram(
   let matched = 0;
   let parsed = 0;
   let partial = 0;
+  let undecided: number | undefined;
   const excluded = { out_of_range: 0, unconfirmed: 0, unparsed: 0 };
   let offset = 0;
   for (;;) {
@@ -51,6 +52,7 @@ export async function filteredTimelineHistogram(
         timezone,
       ),
     );
+    undecided = page.timeUndecidedRows;
     page.histogramRows.forEach((fact, i) => {
       const row = rows[i];
       if (!row || !accepted.has(row) || !matchesFilter(row, text)) return;
@@ -79,6 +81,7 @@ export async function filteredTimelineHistogram(
     out_of_range_count: excluded.out_of_range,
     unconfirmed_events: excluded.unconfirmed,
     unparsed_events: excluded.unparsed,
+    time_undecided_rows: undecided,
     max_bucket_count: Math.max(0, ...buckets.map((bucket) => bucket.count)),
   };
 }

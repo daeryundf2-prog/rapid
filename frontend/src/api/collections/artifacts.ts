@@ -168,6 +168,7 @@ async function firstFilteredWindow(
     truncated: flags.truncated || flags.hasMore,
     scanned: flags.scanned,
     unreadableRows: flags.unreadableRows,
+    timeUndecidedRows: flags.timeUndecidedRows,
   };
 }
 

@@ -14,7 +14,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
-import { TRUNCATED_NOTICE, unreadableRowsNotice } from "./GridToolbar";
+import { TRUNCATED_NOTICE, timeUndecidedNotice, unreadableRowsNotice } from "./GridToolbar";
 import {
   fileCandidates,
   filesHandler,
@@ -143,6 +143,54 @@ it("rows that could not be read are named as such, not as a cap", async () => {
   await advance(10);
   expect(screen.getByText(unreadableRowsNotice(301)).textContent).toContain("301행 이상을 읽지 못해");
   expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
+});
+
+it.each([
+  { name: "a scan that reached the end", matched: 1, has_more: false, atLeast: false },
+  { name: "more rows to scan", matched: null, has_more: true, atLeast: true },
+])(
+  "rows whose time names no zone are named beside the count: $name",
+  async ({ matched, has_more, atLeast }) => {
+    const pagination = { filtered: true, total: matched, matched, has_more, time_undecided_rows: 1204 };
+    installFetch({
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            eventlog: {
+              artifacts: [{ artifact_type: "e", path: "C:/x/a.evtx", details: {}, record_index: 4 }],
+              matched,
+              pagination,
+            },
+          },
+        }),
+    });
+    renderWithClient(<DataGrid collection={{ id: "artifacts", kind: "eventlog" }} />);
+    await advance(10);
+    expect(screen.getByText(timeUndecidedNotice(1204, atLeast)).textContent).toContain(
+      atLeast ? "1,204행 이상을" : "1,204행을",
+    );
+    expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
+  },
+);
+
+it("a files list names them too, and a list without one says nothing", async () => {
+  let undecided: number | undefined = 7;
+  installFetch({
+    "/files": () =>
+      jsonResponse({
+        candidates: [{ path: "C:/a.txt", name: "a.txt" }],
+        matched: 1,
+        pagination: { total: 1, matched: 1, filtered: true, time_undecided_rows: undecided },
+      }),
+  });
+  const shown = renderWithClient(<DataGrid collection={{ id: "files" }} />);
+  await advance(10);
+  expect(screen.getByText(timeUndecidedNotice(7))).toBeTruthy();
+  shown.unmount();
+  undecided = undefined;
+  renderWithClient(<DataGrid collection={{ id: "files" }} />);
+  await advance(10);
+  expect(screen.queryByText(/정할 수 없는/)).toBeNull();
 });
 
 const filesView = (dir?: string) => (

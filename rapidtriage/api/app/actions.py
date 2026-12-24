@@ -69,6 +69,8 @@ class Resolved:
     targets: list[dict[str, str]]
     # (record index, event) of every timeline row in the selection, in timeline order.
     events: list[tuple[int, Mapping[str, object]]]
+    # WHY: timeline rows whose timestamp has no known zone, and only that zone decides about the time condition.
+    time_undecided: int = 0
 
 
 def event_index(target: RowTarget) -> int | None:
@@ -107,7 +109,7 @@ def _refuse_blank_conditions(selection: TimelineSelection) -> None:
         )
 
 
-def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, object]], bool]:
+def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, object]], bool | None]:
     conditions = row_conditions_or_422(
         time_from=selection.time_from,
         time_to=selection.time_to,
@@ -122,7 +124,7 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
     needle = normalize_search_text((selection.contains or "").strip())
     types = {item.strip() for item in selection.event_types}
 
-    def keep(event: Mapping[str, object]) -> bool:
+    def keep(event: Mapping[str, object]) -> bool | None:
         if types and types.isdisjoint(event_types(event)):
             return False
         if needle and not any(needle in normalize_search_text(str(event.get(key) or "")) for key in ("summary", "path", "event_type")):
@@ -167,7 +169,9 @@ def _anchor_time(related: RelatedSelection, anchor: Mapping[str, object]) -> dt.
     return at
 
 
-def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> Callable[[Mapping[str, object]], bool]:
+def _related_predicate(
+    related: RelatedSelection, events: Sequence[object]
+) -> Callable[[Mapping[str, object]], bool | None]:
     anchor = _anchor_event(related, events)
     match related.relation:
         case "time_window":
@@ -216,10 +220,16 @@ def resolve_selection(selection: ActionSelection, load_events: Callable[[], Sequ
     raise AssertionError("unreachable: exactly one selection form is set")
 
 
-def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object]], bool]) -> Resolved:
-    picked = [(i, event) for i, event in enumerate(events) if isinstance(event, Mapping) and keep(event)]
+def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object]], bool | None]) -> Resolved:
+    picked: list[tuple[int, Mapping[str, object]]] = []
+    undecided = 0
+    for i, event in enumerate(events):
+        verdict = keep(event) if isinstance(event, Mapping) else False
+        undecided += verdict is None
+        if verdict:
+            picked.append((i, event))
     targets = [{"collection": "timeline", "kind": "", "locator": f"{EVENTS_PREFIX}{i}"} for i, _ in picked]
-    return Resolved(targets, picked)
+    return Resolved(targets, picked, undecided)
 
 
 def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
@@ -233,6 +243,7 @@ def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
         "over_limit": len(resolved.targets) > MAX_TARGETS,
         "by_collection": dict(Counter(target["collection"] for target in resolved.targets)),
         "timeline_rows": len(rows),
+        **({"time_undecided_rows": resolved.time_undecided} if resolved.time_undecided else {}),
         "time_range": {"first": instants[0].isoformat(), "last": instants[-1].isoformat()} if instants else None,
         "by_source": dict(Counter(str(event.get("source") or "") for event in rows).most_common(10)),
         "by_event_type": dict(Counter(str(event.get("event_type") or "") for event in rows).most_common(10)),

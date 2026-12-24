@@ -70,6 +70,12 @@ export function summarize(profile: SelectionProfile, tz: TimezoneChoice): FactLi
     const { first, last } = profile.time_range;
     lines.push({ label: "기간", value: spanText(first, last, tz) });
   }
+  if (profile.time_undecided_rows) {
+    lines.push({
+      label: "빠진 행",
+      value: `${formatCount(profile.time_undecided_rows)}건: 시간대가 기록되지 않아 이 기간 안인지 정할 수 없습니다`,
+    });
+  }
   if (Object.keys(profile.by_source).length) {
     lines.push({
       label: "출처",

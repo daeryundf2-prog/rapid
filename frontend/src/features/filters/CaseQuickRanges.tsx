@@ -52,7 +52,7 @@ export function CaseQuickRanges() {
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
   );
-  // WHY: A time-bounded listing cannot select timestamps whose source zone is unknown; omit them from counts too.
+  // WHY: timestamps whose source zone is unknown have no place on the day axis; the counts leave them out.
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "instants"] as const,
     queryFn: ({ signal }) =>
@@ -128,8 +128,8 @@ export function CaseQuickRanges() {
       {rangeBody}
       {onTimeline && undetermined > 0 ? (
         <span className="filter-empty" data-testid="quick-undetermined">
-          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 시간 범위에 들지 않습니다(위 건수에서
-          뺐습니다).
+          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 위 건수에서 뺐습니다. 어느 시간대로 읽어도
+          범위 안인 것만 목록에 나옵니다.
         </span>
       ) : null}
       {onTimeline && unit === "range" && ranges.length ? (

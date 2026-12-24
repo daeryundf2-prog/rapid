@@ -209,16 +209,24 @@ def file_row_extension(row: Mapping[str, object]) -> str:
 
 
 def combine_predicates(
-    *predicates: Callable[[Mapping[str, object]], bool] | None,
-) -> Callable[[Mapping[str, object]], bool] | None:
+    *predicates: Callable[[Mapping[str, object]], bool | None] | None,
+) -> Callable[[Mapping[str, object]], bool | None] | None:
+    """All of ``predicates`` as one: ``None`` (undecided) when none answers ``False`` and one leaves the row undecided."""
     active = [pred for pred in predicates if pred is not None]
     if not active:
         return None
     if len(active) == 1:
         return active[0]
 
-    def combined(row: Mapping[str, object]) -> bool:
-        return all(pred(row) for pred in active)
+    def combined(row: Mapping[str, object]) -> bool | None:
+        verdict: bool | None = True
+        for pred in active:
+            answer = pred(row)
+            if answer is None:
+                verdict = None
+            elif not answer:
+                return False
+        return verdict
 
     return combined
 

@@ -11,7 +11,7 @@ import {
   withLocator,
 } from "./artifactRequests";
 import { type ChannelQuery, channelParams, type FlagFilter, flagQuery } from "./listingFilters";
-import { asNumber, asRows, enc, now, type RawPage, type RawRow } from "./page";
+import { asNumber, asRows, enc, now, type RawPage, type RawRow, timeUndecided } from "./page";
 
 /** `cross_kind` block of a typed request over 0 / 2+ kinds (cursor paging, `after=`). */
 interface CrossKindBlock {
@@ -27,6 +27,7 @@ interface CrossKindBlock {
   sort?: unknown;
   /** WHY: recorded evidence rows the result files no longer give, counted from the first page on. */
   unreadable_rows?: unknown;
+  time_undecided_rows?: unknown;
 }
 
 async function crossKindRequest(
@@ -115,6 +116,7 @@ async function sortedCrossKindPage(
     meta: { matched: total, crossKind: true },
     sort: sortStateOf({ sort: cross.sort }, sort),
     ...(unreadable ? { unreadableRows: unreadable } : {}),
+    ...timeUndecided(cross),
     ...(kinds ? { kinds } : {}),
   };
 }
@@ -190,6 +192,7 @@ export async function fetchCrossKindPage(
   let scanned = 0;
   let truncated = false;
   let unreadable = 0;
+  let undecided = {};
   let exhausted = false;
   let matched: number | null = null;
   for (let request = 0; request < CROSS_KIND_MAX_REQUESTS; request += 1) {
@@ -213,6 +216,7 @@ export async function fetchCrossKindPage(
     scanned += asNumber(cross.scanned) ?? 0;
     truncated = cross.truncated === true;
     unreadable = asNumber(cross.unreadable_rows) ?? 0;
+    undecided = timeUndecided(cross);
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
     if (nextAfter) rememberCursor(cursors, nextPos, nextAfter);
@@ -242,6 +246,7 @@ export async function fetchCrossKindPage(
       ...(truncated ? { lastWindowTruncated: true } : {}),
     },
     ...(unreadable ? { unreadableRows: unreadable } : {}),
+    ...undecided,
     ...(kinds ? { kinds } : {}),
   };
 }

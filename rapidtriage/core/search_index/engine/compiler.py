@@ -130,8 +130,24 @@ class CompileContext:
         if message not in self.warnings:
             self.warnings.append(message)
 
+    def warn_undecided_range(self, windows: Sequence[int | None]) -> None:
+        """Say how many indexed times of unknown zone cross a limit of ``windows`` (``sx_wall``), whatever else is asked."""
+        if self.fixed_offset_note:
+            self.warn(self.fixed_offset_note)
+        if not self.zone_undetermined:
+            return
+        marks = ", ".join("?" for _ in windows)
+        count = self.connection.execute(
+            f"SELECT COUNT(*) FROM search_doc WHERE ts_wall > '' AND sx_wall(ts_wall, {marks}) IS NULL", windows
+        ).fetchone()[0]
+        if count:
+            self.warn(
+                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {count:,}건은 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
+                "(다른 검색 조건은 따지지 않은 수)"
+            )
+
     def warn_undetermined_times(self) -> None:
-        """A time condition decides UTC instants only; say how many indexed times it cannot decide."""
+        """The hour of the evidence clock and gaps need UTC instants; say how many indexed times are none."""
         if self.fixed_offset_note:
             self.warn(self.fixed_offset_note)
         if self.zone_undetermined:
@@ -343,7 +359,6 @@ class Compiler:
                 self.ctx.warn("시간 범위의 길이가 0입니다(그 한 순간만 찾습니다)")
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (low, high)
-        self.ctx.warn_undetermined_times()
         clauses = ["d.ts IS NOT NULL"]
         params: list[object] = []
         if low is not None:
@@ -352,7 +367,20 @@ class Compiler:
         if high is not None:
             clauses.append("d.ts <= ?")
             params.append(high)
-        return " AND ".join(clauses), params
+        return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
+
+    def _with_wall_clocks(
+        self, instants: str, params: list[object], windows: list[int | None], negated: bool
+    ) -> tuple[str, list[object]]:
+        """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
+        if self.mode == "set":
+            self.ctx.warn_undecided_range(windows)
+        if not self.ctx.zone_undetermined:
+            return instants, params
+        marks = ", ".join("?" for _ in windows)
+        # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
+        wall = f"d.ts_wall > '' AND COALESCE(sx_wall(d.ts_wall, {marks}), {int(negated)})"
+        return f"(({instants}) OR ({wall}))", [*params, *windows]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         items = _items(value)
@@ -364,7 +392,6 @@ class Compiler:
             raise QueryError("around: 기간은 최대 7d입니다", items[-1].pos)
         if window == 0:
             self.ctx.warn("around: 기간이 0이라 기준 행과 같은 시각만 찾습니다")
-        self.ctx.warn_undetermined_times()
         times = self.reference_times(reference, items[0].pos or term.pos)
         clauses = []
         params: list[object] = []
@@ -373,7 +400,7 @@ class Compiler:
             params.extend([millis - window * 1000, millis + window * 1000])
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (min(times) - window * 1000, max(times) + window * 1000)
-        return " OR ".join(clauses), params
+        return self._with_wall_clocks(" OR ".join(clauses), params, list(params), negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
         connection = self.ctx.connection

@@ -159,5 +159,6 @@ export const RECYCLE_CORE: FieldDef[] = [
   { key: ["sid_hint", "user_sid"], label: "사용자 SID", format: "sid" },
   { key: ["recycle_id"], label: "휴지통 ID", format: "mono" },
   { key: ["paired_payload_path"], label: "$R 파일", format: "path" },
+  { key: ["recycle_body_status"], label: "$R 파일 상태" },
   { key: ["format_version"], label: "형식 버전" },
 ];

@@ -1025,6 +1025,16 @@
 
 ### Fixed
 
+- A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
+  when the evidence is unchanged. A mark whose row cannot be told for certain is still listed as not carried over.
+- A time without a known zone is listed under `from`/`to` when every UTC offset puts it inside, in the lists, the
+  timeline, the action API and the search. The lists count the rows only their zone decides about as `time_undecided_rows`,
+  the search names their number for the asked range.
+- A review mark no longer waits while an import into the same case database hashes files and extracts texts. If the
+  database stays locked, the mark is refused with 503 and what to do, not with an error 500.
+- Another USB stick at the same drive letter is no longer processed into the output folder of the first one.
+- A message without a time zone no longer hides that the messages around it run backwards; comparisons its missing zone
+  leaves open are counted in the run warnings.
 - A OneDrive folder in the evidence ended the whole run, because it carries a reparse point that is no link. Its files
   are read and counted now.
 - One unreadable `$R` file emptied the whole Windows file system kind. Its row stays with the state 읽지 못함, and the

@@ -37,6 +37,8 @@ export interface SelectionProfile {
   over_limit: boolean;
   by_collection: Record<string, number>;
   timeline_rows: number;
+  /** WHY: events left out because their timestamp names no zone, so nothing decides whether they lie in the asked range. */
+  time_undecided_rows?: number;
   time_range: { first: string; last: string } | null;
   by_source: Record<string, number>;
   by_event_type: Record<string, number>;

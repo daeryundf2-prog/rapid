@@ -25,7 +25,7 @@ from ..filetime import (
     LOCAL_TIMEZONE_LABELS,
     UNDECLARED_WALL_CLOCK_TIMEZONE,
     WALL_CLOCK_MAX_EAST,
-    WALL_CLOCK_MAX_WEST,
+    clock_in_window,
     is_date_only,
 )
 
@@ -326,17 +326,10 @@ class FlagContext:
         if moment is None or (self.incident_start is None and self.incident_end is None):
             return False
         if is_wall_clock(moment):
-            first = moment - WALL_CLOCK_MAX_EAST
-            last = moment + WALL_CLOCK_MAX_WEST + (_DAY if is_day_only(moment) else dt.timedelta(0))
-            if self._in_window(first) and self._in_window(last):
-                return True
-            start, end = self.incident_start, self.incident_end
-            if (end is None or first <= end) and (start is None or last >= start):
+            inside = clock_in_window(moment, self.incident_start, self.incident_end, day_only=is_day_only(moment))
+            if inside is None:
                 self._count_undetermined(moment, ref)
-            return False
-        return self._in_window(moment)
-
-    def _in_window(self, moment: dt.datetime) -> bool:
+            return bool(inside)
         if self.incident_start is not None and moment < self.incident_start:
             return False
         return not (self.incident_end is not None and moment > self.incident_end)

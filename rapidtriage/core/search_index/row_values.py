@@ -108,7 +108,7 @@ class DocTime(NamedTuple):
 
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
-    time of day stay as written, so no time condition decides them."""
+    time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
         return DocTime(None, label, labels, str(value).strip()[:10])
     if is_undetermined_time(value, zone):

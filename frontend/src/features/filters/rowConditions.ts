@@ -332,6 +332,18 @@ export function timeWindow(
   };
 }
 
+const HOUR_MS = 3_600_000;
+
+/** WHY: a wall clock of undetermined zone lies in a range only when every UTC offset (-12 to +14 hours) puts the timestamp there; the server rule (core/filetime clock_in_window) is the same. */
+export function wallClockInWindow(
+  clockMs: number,
+  dayOnly: boolean,
+  { from, until }: { from: number | null; until: number | null },
+): boolean {
+  const latest = clockMs + 12 * HOUR_MS + (dayOnly ? 24 * HOUR_MS - 1 : 0);
+  return (from === null || clockMs - 14 * HOUR_MS >= from) && (until === null || latest < until);
+}
+
 /**
  * The server `to` value: a minute-precision input (`YYYY-MM-DDTHH:mm`) goes as a minute-precision
  * UTC instant (`…T00:00Z`) so the server includes that whole minute; other forms as ISO.

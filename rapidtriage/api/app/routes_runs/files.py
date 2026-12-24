@@ -217,7 +217,7 @@ def _deleted_page(store: RunJobStore, run_id: str, query: FilesQuery) -> dict[st
         raise HTTPException(status_code=422, detail="scope=deleted는 path_prefix·special과 함께 쓸 수 없습니다")
     join = flags_join(run_output_dir_or_none(get_job(store, run_id)))
     payload = get_named_output(store, run_id, "files") if query.conditions is not None else {}
-    found, matched, lists = deleted_file_rows(
+    found, matched, undecided, lists = deleted_file_rows(
         store,
         run_id,
         join,
@@ -244,6 +244,7 @@ def _deleted_page(store: RunJobStore, run_id: str, query: FilesQuery) -> dict[st
         "has_more": query.offset + len(rows) < matched,
         "filtered": True,
         "truncated": False,
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
     if query.flag_query.active:
         mark_flag_page(page, query.flag_query, record_count=matched, other_filters=True)
@@ -335,7 +336,7 @@ def _files_listing(
 
 def _files_row_filter(
     store: RunJobStore, run_id: str, query: FilesQuery, payload: Mapping[str, object]
-) -> Callable[[Mapping[str, object]], bool] | None:
+) -> Callable[[Mapping[str, object]], bool | None] | None:
     """The row conditions, extensions and text query as one predicate (``None`` when none is set)."""
     conditions, extensions, text_tokens = query.conditions, query.extensions, query.text_tokens
     condition_filter = None
@@ -364,7 +365,7 @@ def _selected_files_page(
     query: FilesQuery,
     join: FlagsJoin,
     restrict: Sequence[int] | None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None,
 ) -> dict[str, object]:
     """The page of a flag query and/or a folder / special node (``restrict``: its row positions)."""
     collection, flag_query = query.collection, query.flag_query

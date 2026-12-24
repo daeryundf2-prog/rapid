@@ -20,7 +20,7 @@ import {
   strOrNull,
 } from "./common";
 import { fileCategoryLabel } from "./files";
-import { isMailMessage, mailItemLabel, mailItemTitle, UNTITLED_MAIL } from "./mail";
+import { isMailMessage, mailItemLabel, mailItemTitle, mailTimeZone, UNTITLED_MAIL } from "./mail";
 import { matchContextCell } from "./SearchCells";
 import {
   contextText,
@@ -228,12 +228,14 @@ function scanRow(raw: RawRow, index: number): GridRow {
   // A hit with no readable context (a fuzzy match) reads its own text, never the JSON preview.
   const fallback = searchHitTexts(raw).body[0] ?? "";
   const title = searchTitle(raw, index);
+  const timestamp = strOrNull(raw.timestamp) ?? strOrNull(metadata.timestamp);
+  const mailZone = isMailRow(metadata.artifact_type) ? mailTimeZone(timestamp) : null;
   const row = makeRow(
     ref,
     {
       title: title.text,
       sourcePath: path,
-      timestamp: strOrNull(raw.timestamp) ?? strOrNull(metadata.timestamp),
+      timestamp,
       artifactType: kind,
       provider: strOrNull(source),
       sha256: sha256Of(metadata.sha256, hashes.sha256),
@@ -251,6 +253,7 @@ function scanRow(raw: RawRow, index: number): GridRow {
       serverTitle: str(raw.title),
       targetDisplay: title.display,
       targetKind: title.kind,
+      ...(mailZone ? { tsZone: mailZone } : {}),
     },
   );
   row.rowKey = `search:${[source, kind, locator].filter(Boolean).join(":")}`;

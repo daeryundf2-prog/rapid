@@ -154,12 +154,22 @@ class SearchIndexZoneTests(unittest.TestCase):
         self.assertEqual(found, {(None, None, "2025-05-28T14:00:00"), (None, None, "2025-05-02"), (None, None, "2025-05-28")})
 
     def test_time_conditions_do_not_decide_it_and_say_so(self) -> None:
-        for condition in ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", "time:[2025-05-28T13:55 .. 2025-05-28T14:05]", "afterhours:true", "afterhours:false"):
+        # WHY: the timestamp of 05-02 lies outside this range at every UTC offset; the three of 05-28 do not say.
+        for condition, undecided in (
+            ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", 3), ("time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3),
+            ("NOT time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3), ("afterhours:true", 4), ("afterhours:false", 4),
+        ):
             with self.subTest(condition=condition):
                 result = self.query(f"WALLSTICK {condition}")
-                self.assertEqual(result["rows"], [])
+                self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-02"] if condition.startswith("NOT") else [])
                 warnings = result["query"]["parsed"]["warnings"]
-                self.assertTrue(any("시간대를 알 수 없는" in warning and "4건" in warning for warning in warnings), warnings)
+                self.assertTrue(any("시간대를 알 수 없는" in warning and f"{undecided}건" in warning for warning in warnings), warnings)
+
+    def test_a_range_that_holds_it_in_every_zone_finds_it(self) -> None:
+        result = self.query("WALLSTICK time:[2025-05-27 .. 2025-05-30]")
+        self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-28T14:00:00"])
+        self.assertFalse(any("시간대를 알 수 없는" in warning for warning in result["query"]["parsed"]["warnings"]))
+        self.assertEqual(self.query("WALLSTICK NOT time:[2025-05-01 .. 2025-05-30]")["rows"], [])
 
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
         old = {**self.meta, "index_version": "search-index-v2"}
@@ -377,6 +387,19 @@ class RecordedDayRuleTests(unittest.TestCase):
         self.assertEqual(self.hits("mobile.call_burst_event", days, FlagContext()), 0)
         self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15"], FlagContext()), 0)
         self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15", "2024-01-15T09:30:00"], FlagContext()), 1)
+
+    def test_a_message_without_a_zone_hides_no_reversed_order(self) -> None:
+        def flagged(*stamps: str) -> tuple[int, list[str]]:
+            ctx = FlagContext()
+            hits = self.hits("messenger.time_regression", list(stamps), ctx)
+            return hits, limit_messages({"rule_limits": ctx.shared.get("rule_limits")})
+
+        hits, said = flagged("2024-01-15T10:00:00Z", "2024-01-15T12:00:00", "2024-01-15T09:00:00Z")
+        self.assertEqual((hits, len(said)), (1, 1))
+        self.assertIn("messenger.time_regression 2건", said[0])
+        # WHY: no UTC offset moves a timestamp by more than 14 hours, so a distance of two days is decided.
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-13T10:00:00"), (1, []))
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-17T10:00:00"), (0, []))
 
     def test_a_day_is_inside_a_window_only_as_a_whole(self) -> None:
         day = RowView(kind="k", collection="artifacts", source_kind="k", index=0, row={"details": {"timestamp": "2024-01-15", "timestamp_timezone": "local-unknown"}}).time("timestamp")

@@ -41,7 +41,9 @@ the joined row (none without the join; the ``/files`` route resolves it per row 
 never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges).
 A wall clock whose zone the evidence does not establish -- offset-free ``YYYY-MM-DD[T ]HH:MM:SS``
 text whose zone label (timeline ``timezone``, files ``fs_timezone``, else ``details.timestamp_timezone``) is one of
-``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- never passes ``from``/``to``, and the clock
+``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- passes ``from``/``to`` only when every UTC offset puts it
+inside (``filetime.clock_in_window``). When only some do, the predicate answers ``None``: the row is not listed, and
+the page counts it as ``time_undecided_rows`` if it meets every other condition. The clock
 conditions read its written weekday and hour, never shifted into ``tz`` (the console's
 ``rowWallClock``). A recorded day without a time of day (``time_precision: date``, ``YYYY-MM-DD``) meets a
 weekday but never an hour. The zone of an artifact row's time is ``core.evidence_zone.field_time_zone``. Any other row time without an offset (naive text) is read as UTC -- never in
@@ -62,7 +64,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.evidence_zone import field_time_zone
-from ...core.filetime import LOCAL_TIMEZONE_LABELS, bound_unit, is_date_only
+from ...core.filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    bound_unit,
+    clock_in_window,
+    is_date_only,
+)
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
@@ -687,19 +694,22 @@ class RowConditions:
             return day.weekday() in (self.weekdays if self.weekdays is not None else DEFAULT_WEEKEND)
         return self.hours is None and self.weekdays is not None and day.weekday() in self.weekdays
 
-    def matches_moment(self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False) -> bool:
+    def matches_moment(
+        self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False
+    ) -> bool | None:
         """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`);
-        ``day_only``: it is the midnight of a recorded day."""
+        ``day_only``: it is the midnight of a recorded day. ``None``: its zone decides, and nobody stated it."""
         if moment is None:
             return False
         if day_only and self.clock:
             unbounded = replace(self, weekdays=None, hours=None, offhours=False)
-            return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock)
+            return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock, day_only=True)
         if wall_clock:
-            # WHY: an undetermined wall clock is no UTC instant for from/to; its written timestamp fields are its clock.
-            if self.time_from is not None or self.time_to is not None:
+            # WHY: the written timestamp fields of an undetermined wall clock are its clock.
+            if self.clock and not self._clock_matches(moment, dt.timezone.utc):
                 return False
-            return not self.clock or self._clock_matches(moment, dt.timezone.utc)
+            last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
+            return clock_in_window(moment, self.time_from, last, day_only=day_only)
         try:
             if self.time_from is not None and moment < self.time_from:
                 return False
@@ -709,13 +719,16 @@ class RowConditions:
             return False
         return not self.clock or self._clock_matches(moment)
 
-    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
+    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool | None:
+        """``None``: every other condition holds, and the unknown zone of the row's time decides about ``from``/``to``."""
+        in_time: bool | None = True
         if self.catalog_family is not None and not self.catalog_family.matches(row):
             return False
         if self.uses_time:
             moment, wall_clock = row_reading(row, collection, ntfs_time)
-            midnight = self.clock and moment is not None and moment.time() == dt.time.min
-            if not self.matches_moment(moment, wall_clock, day_only=midnight and _records_day_only(row, collection)):
+            midnight = (self.clock or wall_clock) and moment is not None and moment.time() == dt.time.min
+            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and _records_day_only(row, collection))
+            if in_time is False:
                 return False
         if self.partial and not row_is_partial(row):
             return False
@@ -729,9 +742,11 @@ class RowConditions:
                 return False
         if self.family is not None and event_family(row) not in self.family:
             return False
-        return True
+        return in_time
 
-    def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
+    def predicate(
+        self, collection: str, ntfs_time: NtfsTime | None = None
+    ) -> Callable[[Mapping[str, object]], bool | None]:
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def without_family(self) -> RowConditions | None:
@@ -906,14 +921,33 @@ def output_stamp(*paths: object) -> tuple[object, ...]:
     return tuple(stamp)
 
 
+NumberedRows = Iterable[tuple[int, object]]
+
+
 def matched_indices(
-    rows: Sequence[object], predicate: Callable[[Mapping[str, object]], bool], cache_key: tuple[object, ...] | None = None
-) -> array:
-    """Positions of ``rows`` passing ``predicate`` (cached under ``cache_key`` when given)."""
-    return MATCH_CACHE.get_or_compute(
-        cache_key,
-        lambda: (index for index, row in enumerate(rows) if isinstance(row, Mapping) and predicate(row)),
-    )
+    source: Callable[[], tuple[NumberedRows, NumberedRows]],
+    predicate: Callable[[Mapping[str, object]], bool | None],
+    cache_key: tuple[object, ...] | None = None,
+) -> tuple[array, array]:
+    """Positions of the rows ``predicate`` lists, and of those it leaves undecided (``None``); cached under
+    ``cache_key`` when given. ``source`` (read only without a cached answer) gives ``(position, row)`` pairs: the rows
+    to decide, and rows an earlier condition left undecided, which stay so when they pass."""
+
+    def scan() -> array:
+        listed, unknown = array("L"), array("L")
+        rows, undecided = source()
+        for index, row in rows:
+            verdict = predicate(row) if isinstance(row, Mapping) else False
+            if verdict:
+                listed.append(index)
+            elif verdict is None:
+                unknown.append(index)
+        unknown.extend(index for index, row in undecided if isinstance(row, Mapping) and predicate(row) in (True, None))
+        return array("L", [len(unknown)]) + unknown + listed
+
+    found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    start = 1 + found[0]
+    return found[start:], found[1:start]
 
 
 # WHY: Reading through short gaps saves indexed reads; sparse source record offsets should not
