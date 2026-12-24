@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import stat
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -93,10 +94,12 @@ def copy_database(source: Path, destination: Path) -> None:
 
     SQLite's online backup copies one read snapshot, also while another process writes. The
     copy uses a rollback journal, so it needs no ``-wal``/``-shm`` of its own, and it appears
-    under its final name only when complete.
+    under its final name only when complete. Accounts that cannot read ``source`` cannot read the
+    copy either (POSIX file mode).
     """
     partial = destination.with_name(f".{destination.name}.{uuid.uuid4().hex[:8]}.part")
     try:
+        os.close(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(source.stat().st_mode) | 0o600))
         with closing(open_read_only(source)) as reader, closing(sqlite3.connect(partial)) as writer:
             reader.backup(writer)
             writer.execute("PRAGMA journal_mode = DELETE").fetchone()

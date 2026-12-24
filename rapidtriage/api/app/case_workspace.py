@@ -9,6 +9,7 @@ snapshot of every run started for a case. Runs keep their own per-run
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -34,8 +35,10 @@ from ...core.e01_hash import run_e01_streaming_hash
 from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
+from ...core.private_files import ensure_owner_only, restrict_to_owner
 from ...core.run.profiles import RUN_PROFILES
 from ...core.run_summary_file import RUN_SUMMARY_NAME
+from ...core.sqlite_files import SIDECAR_SUFFIXES, sidecar
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -335,7 +338,14 @@ class CaseWorkspace:
     def intake(self) -> CaseIntake:
         with self._lock:
             if self._intake is None:
-                database = CaseDatabase(self.path())
+                path = self.path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                ensure_owner_only(path)
+                for suffix in SIDECAR_SUFFIXES:
+                    restrict_to_owner(sidecar(path, suffix))
+                for backup in path.parent.glob(f"{glob.escape(path.name)}.schema-v*.bak"):
+                    restrict_to_owner(backup)
+                database = CaseDatabase(path)
                 database.initialize()
                 with database.connect() as connection:
                     ensure_intake_schema(connection)

@@ -18,6 +18,7 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .private_files import OWNER_ONLY
 
 LOGGER = logging.getLogger(__name__)
 
@@ -174,7 +175,11 @@ def _remove_stale_temps(path: Path) -> None:
         return
 
 
-def write_text_atomic(path: Path, text: str) -> None:
+def _open_owner_only(name: str, flags: int) -> int:
+    return os.open(name, flags, OWNER_ONLY)
+
+
+def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one.
 
     The text goes to a uniquely named temp file in the same folder (concurrent writers never
@@ -183,12 +188,14 @@ def write_text_atomic(path: Path, text: str) -> None:
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
     A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
-    the escape that reads back as the same character.
+    the escape that reads back as the same character. ``owner_only``: no other account can read the
+    file (POSIX mode 0600; Windows keeps the folder's access list).
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8", errors="backslashreplace") as handle:
+        opener = _open_owner_only if owner_only else None
+        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", opener=opener) as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
