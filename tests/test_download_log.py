@@ -60,7 +60,9 @@ class DownloadLogTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(client.get(f"{url}/source-file", params={"path": str(self.source)}).status_code, 200)
         self.assertEqual(client.get(f"{url}/outputs/summary/file").status_code, 200)
-        self.assertEqual(client.get(f"{url}/source-file", params={"path": str(self.base / "elsewhere.txt")}).status_code, 403)
+        # WHY: on Windows a drive path is looked up below the evidence root, so it is missing (404), not outside (403).
+        refused = client.get(f"{url}/source-file", params={"path": str(self.base / "elsewhere.txt")})
+        self.assertIn(refused.status_code, (403, 404))
         self.assertEqual(client.get(f"{url}/summary").status_code, 200)
         lee = client.get(f"{url}/source-file", params={"path": str(self.source)}, headers={"X-RapidTriage-Token": LEE})
         self.assertEqual(lee.status_code, 200)
