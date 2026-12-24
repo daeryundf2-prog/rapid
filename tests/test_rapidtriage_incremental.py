@@ -14,6 +14,7 @@ from rapidtriage.core.incremental import (
     EVIDENCE_DELTA_SCOPE_MANIFEST_NAME,
     build_evidence_delta,
 )
+from rapidtriage.core.run.parser_versions import parser_versions
 from tests.test_d14_artefacts import build_wal_only_history
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
@@ -32,7 +33,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
         files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2}
-        manifest = {**common, "artifact_kinds": [kind], "collector_options": {}}
+        manifest = {**common, "artifact_kinds": [kind], "collector_options": {}, "parser_versions": parser_versions()}
         derived = {**files, "manifest": manifest}
         prior_options = {
             f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}},

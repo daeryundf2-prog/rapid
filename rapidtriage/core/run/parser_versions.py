@@ -10,10 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import logging
 import re
-from collections.abc import Iterable, Mapping
+import uuid
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
+
+from ... import artifacts
+
+logger = logging.getLogger(__name__)
 
 PACKAGE = "rapidtriage"
 PACKAGE_DIR = Path(__file__).resolve().parents[2]
@@ -31,20 +37,47 @@ _VERSION_LITERAL = re.compile(r"parser_version(?:[\"']\s*:|\s*=)\s*[\"']([^\"']+
 _CORE_VERSION_SUFFIXES = ("PARSER_VERSION", "DECRYPT_VERSION")
 
 
-def parser_versions(kinds: Iterable[str]) -> dict[str, dict[str, str]]:
-    """``{kind: {declared version: value}}`` of the registered collectors among ``kinds``."""
-    from ...artifacts import artifact_collectors
-
-    collectors = artifact_collectors()
-    return {kind: _collector_versions(collectors[kind]) for kind in kinds if kind in collectors}
+class _SourceMissing(LookupError):
+    """A module of the package has no ``.py`` file (a build that ships byte code only)."""
 
 
-def _collector_versions(collector: object) -> dict[str, str]:
-    module = type(collector).__module__
-    if not module.startswith(f"{PACKAGE}."):
-        return _plugin_version(collector)
+def parser_versions() -> dict[str, dict[str, str]]:
+    """``{kind: {declared version: value}}`` of every registered collector.
+
+    The versions of a collector that cannot be read are replaced by a value no other run has: its rows are collected
+    again rather than taken over from a parser nobody can compare.
+    """
+    versions: dict[str, dict[str, str]] = {}
+    unknown: list[str] = []
+    for kind, collector in artifacts.artifact_collectors().items():
+        try:
+            versions[kind] = _collector_versions(type(collector))
+        except _SourceMissing:
+            versions[kind] = {}
+        if not versions[kind]:
+            versions[kind] = {"unverified": uuid.uuid4().hex}
+            unknown.append(kind)
+    if unknown:
+        logger.warning(
+            "수집기 %d종의 해석기 판 번호를 읽지 못해 --resume 때 재사용하지 않고 다시 수집합니다: %s", len(unknown), ", ".join(unknown)
+        )
+    return versions
+
+
+def _collector_versions(collector: type) -> dict[str, str]:
+    """Versions behind the collector class, the classes it extends and, for a plugin, what its file imports."""
     versions: dict[str, str] = {}
-    for reached in sorted(_reached_modules(module)):
+    for owner in collector.__mro__:
+        if owner.__module__.startswith(f"{PACKAGE}."):
+            versions.update(_module_versions(owner.__module__))
+        elif owner.__module__.startswith(artifacts.PLUGIN_MODULE_PREFIX):
+            versions.update(_plugin_versions(owner.__module__))
+    return versions
+
+
+def _module_versions(start: str) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for reached in sorted(_reached_modules(start)):
         names, literals = _declared_versions(reached)
         if names:
             loaded = importlib.import_module(reached)
@@ -56,12 +89,21 @@ def _collector_versions(collector: object) -> dict[str, str]:
     return versions
 
 
-def _plugin_version(collector: object) -> dict[str, str]:
-    """The SHA-256 of an out-of-tree plugin file: the provider contract asks for no version."""
-    code = getattr(type(collector).collect, "__code__", None)  # type: ignore[attr-defined]
-    if code is None or not Path(code.co_filename).is_file():
-        return {}
-    return {"plugin-file-sha256": hashlib.sha256(Path(code.co_filename).read_bytes()).hexdigest()}
+def _plugin_versions(module: str) -> dict[str, str]:
+    """SHA-256 of an out-of-tree plugin file (the provider contract asks for no version) and what it imports from here."""
+    versions: dict[str, str] = {}
+    for directory in artifacts.plugin_search_dirs():
+        path = directory / f"{module.removeprefix(artifacts.PLUGIN_MODULE_PREFIX)}.py"
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        versions[f"plugin:{path}"] = hashlib.sha256(data).hexdigest()
+        for name in _imported_names(data.decode("utf-8", errors="replace"), module):
+            if name != COLLECTORS and _module_file(name):
+                versions.update(_module_versions(name))
+    if not versions:
+        raise _SourceMissing(module)
+    return versions
 
 
 @cache
@@ -84,16 +126,26 @@ def _reached_modules(start: str) -> frozenset[str]:
 
 @cache
 def _imports(module: str) -> frozenset[str]:
-    found: set[str] = set()
+    return frozenset(name for name in _imported_names(_source(module), module) if _module_file(name))
+
+
+def _imported_names(source: str, module: str) -> set[str]:
+    """Names of this package that ``source`` imports: modules, and ``module.name`` for each name taken from one."""
+    modules: set[str] = set()
+    names: set[str] = set()
     # WHY: Python source format: a comment inside an import list may hold a parenthesis or a comma.
-    for match in _IMPORT.finditer(re.sub(r"#.*", "", _source(module))):
+    for match in _IMPORT.finditer(re.sub(r"#.*", "", source)):
         if match["modules"]:
-            found.update(_names(match["modules"]))
+            modules.update(_names(match["modules"]))
             continue
         base = _absolute(module, len(match["dots"]), match["base"])
-        found.add(base)
-        found.update(f"{base}.{name}" for name in _names(match["block"] or match["line"] or ""))
-    return frozenset(name for name in found if name.startswith((f"{COLLECTORS}.", f"{SHARED}.")) and _module_file(name))
+        modules.add(base)
+        names.update(f"{base}.{name}" for name in _names(match["block"] or match["line"] or ""))
+    prefixes = (f"{COLLECTORS}.", f"{SHARED}.")
+    modules = {name for name in modules if name.startswith(prefixes)}
+    if missing := next((name for name in modules if _module_file(name) is None), None):
+        raise _SourceMissing(missing)
+    return modules | {name for name in names if name.startswith(prefixes)}
 
 
 def _names(text: str) -> list[str]:
@@ -118,7 +170,9 @@ def _module_file(module: str) -> Path | None:
 @cache
 def _source(module: str) -> str:
     file = _module_file(module)
-    return file.read_text(encoding="utf-8") if file is not None else ""
+    if file is None:
+        raise _SourceMissing(module)
+    return file.read_text(encoding="utf-8")
 
 
 @cache
