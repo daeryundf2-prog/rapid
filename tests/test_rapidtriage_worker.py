@@ -4,11 +4,13 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.worker import RustWorkerClient, WorkerError, parse_jsonl_records
@@ -321,6 +323,111 @@ class RapidTriageWorkerClientTests(unittest.TestCase):
 
         with self.assertRaises(WorkerError):
             client.parse(kind="noop", source=Path("source.bin"))
+
+    def test_worker_output_is_read_as_utf8_and_a_bad_line_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            worker = write_worker_script(
+                Path(tmp_dir),
+                """
+                sys.stdout.buffer.write(b'\\xff\\xfe{"bad": 1}\\n')
+                sys.stdout.buffer.write('{"name": "홍길동"}\\n'.encode("utf-8"))
+                sys.stderr.buffer.write('경고\\n'.encode("utf-8"))
+                """,
+            )
+            result = RustWorkerClient(executable=worker, timeout_seconds=5).parse(kind="noop", source=Path("source.bin"))
+
+        self.assertEqual(result.records, [{"name": "홍길동"}])
+        self.assertEqual([(error["type"], error["line_number"]) for error in result.errors], [("invalid-utf8-jsonl", 1)])
+        self.assertEqual(result.stderr, "경고\n")
+
+    @unittest.skipIf(os.name == "nt", "the host code page is set by Windows itself, not by LC_ALL")
+    def test_cp949_host_reads_every_utf8_record(self) -> None:
+        # A Korean Windows default (CP949) used to decode the worker's UTF-8 output: the reader thread died on
+        # the first Hangul line and the run ended "ok" with 0 records. A CP949 locale reproduces it here.
+        probe = subprocess.run(
+            [sys.executable, "-X", "utf8=0", "-c", "import locale; print(locale.getencoding())"],
+            env={**os.environ, "LC_ALL": "ko_KR.CP949", "PYTHONUTF8": "0"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.stdout.strip().upper() != "CP949":
+            self.skipTest("no ko_KR.CP949 locale on this host")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            worker = write_worker_script(
+                Path(tmp_dir),
+                """
+                for name in ("가나다", "홍길동", "한글 이름"):
+                    sys.stdout.buffer.write(('{"name": "' + name + '"}\\n').encode("utf-8"))
+                """,
+            )
+            child = (
+                "import json, sys; from pathlib import Path; from rapidtriage.core.worker import RustWorkerClient; "
+                "result = RustWorkerClient(executable=Path(sys.argv[1]), timeout_seconds=10).parse(kind='noop', source=Path('s')); "
+                "print(json.dumps({'ok': result.ok, 'names': [r['name'] for r in result.records]}, ensure_ascii=True))"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-X", "utf8=0", "-c", child, str(worker)],
+                env={**os.environ, "LC_ALL": "ko_KR.CP949", "PYTHONUTF8": "0", "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout), {"ok": True, "names": ["가나다", "홍길동", "한글 이름"]})
+
+    def test_reader_failure_ends_the_run_as_failed(self) -> None:
+        class FailingStdout:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __iter__(self):
+                yield self.stream.readline()
+                raise OSError("synthetic pipe read failure")
+
+            def close(self):
+                self.stream.close()
+
+        real_popen = subprocess.Popen
+
+        def popen_with_failing_stdout(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            process.stdout = FailingStdout(process.stdout)
+            return process
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            worker = write_worker_script(Path(tmp_dir), 'print(\'{"n": 1}\')\nprint(\'{"n": 2}\')')
+            with mock.patch.object(subprocess, "Popen", popen_with_failing_stdout):
+                result = RustWorkerClient(executable=worker, timeout_seconds=10).parse(kind="noop", source=Path("source.bin"))
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.records, [{"n": 1}])
+        self.assertEqual([error["type"] for error in result.errors], ["worker-stream-read-failed"])
+
+    @unittest.skipIf(os.name == "nt", "the fake worker runs behind a .bat launcher whose pid differs")
+    def test_failing_record_callback_kills_and_reaps_the_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            pid_file = Path(tmp_dir) / "worker.pid"
+            worker = write_worker_script(
+                Path(tmp_dir),
+                f"""
+                import os, time
+                open({str(pid_file)!r}, "w").write(str(os.getpid()))
+                print('{{"n": 1}}', flush=True)
+                time.sleep(60)
+                """,
+            )
+            client = RustWorkerClient(executable=worker, timeout_seconds=60)
+
+            def reject(_record):
+                raise ValueError("synthetic rejected record")
+
+            with self.assertRaisesRegex(ValueError, "synthetic rejected record"):
+                client._run_worker(
+                    kind="noop", source=Path("source.bin"), case_id="CASE", source_id="SRC", extra_args=(), on_record=reject
+                )
+            pid = int(pid_file.read_text(encoding="utf-8"))
+        with self.assertRaises(ProcessLookupError):  # killed and reaped, not a zombie left behind
+            os.kill(pid, 0)
 
 
 def write_worker_script(root: Path, body: str) -> Path:

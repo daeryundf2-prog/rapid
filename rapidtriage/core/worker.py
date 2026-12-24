@@ -135,9 +135,10 @@ class RustWorkerClient:
         stderr_len = 0
         streamed_record_count = 0
         try:
+            # WHY: binary pipes, decoded here as UTF-8 per line: text=True decoded with the locale (cp949 on a
+            # Korean Windows host), so a record's non-ASCII values were garbled or the pump thread died on them.
             process = subprocess.Popen(
                 command,
-                text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=env,
@@ -145,61 +146,83 @@ class RustWorkerClient:
         except OSError as exc:
             raise WorkerError(f"failed to execute rapid-worker: {exc}") from exc
 
-        events: queue.Queue[tuple[str, str | None]] = queue.Queue()
+        events: queue.Queue[tuple[str, bytes | Exception | None]] = queue.Queue()
         threads = [
             threading.Thread(target=_pump_stream, args=("stdout", process.stdout, events), daemon=True),
             threading.Thread(target=_pump_stream, args=("stderr", process.stderr, events), daemon=True),
         ]
-        for thread in threads:
-            thread.start()
-
-        stdout_done = False
-        stderr_done = False
         timed_out = False
-        deadline = time.monotonic() + self.timeout_seconds
-        line_number = 0
-        while not (stdout_done and stderr_done):
-            if not timed_out and time.monotonic() > deadline:
-                timed_out = True
+        try:
+            for thread in threads:
+                thread.start()
+            stdout_done = False
+            stderr_done = False
+            deadline = time.monotonic() + self.timeout_seconds
+            line_number = 0
+            while not (stdout_done and stderr_done):
+                if not timed_out and time.monotonic() > deadline:
+                    timed_out = True
+                    process.kill()
+                    errors.append(
+                        {
+                            "type": "worker-timeout",
+                            "message": f"worker exceeded {self.timeout_seconds:.3f}s timeout",
+                        }
+                    )
+                try:
+                    stream_name, raw = events.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if isinstance(raw, Exception):
+                    errors.append({"type": "worker-stream-read-failed", "stream": stream_name, "message": f"{type(raw).__name__}: {raw}"})
+                    continue
+                if stream_name == "stdout":
+                    if raw is None:
+                        stdout_done = True
+                        continue
+                    line_number += 1
+                    try:
+                        line = raw.decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        errors.append(
+                            {
+                                "type": "invalid-utf8-jsonl",
+                                "line_number": line_number,
+                                "message": str(exc),
+                                "line_preview": raw[:500].decode("utf-8", errors="replace"),
+                            }
+                        )
+                        continue
+                    record, error = parse_jsonl_record_line(line, line_number)
+                    if error is not None:
+                        errors.append(error)
+                        continue
+                    if record is None:
+                        continue
+                    streamed_record_count += 1
+                    if collect_records is not None:
+                        records.append(record)
+                    if on_record is not None:
+                        on_record(record)
+                    continue
+                if raw is None:
+                    stderr_done = True
+                    continue
+                if stderr_len < MAX_CAPTURED_STDERR_CHARS:
+                    text = raw.decode("utf-8", errors="replace")
+                    remaining = MAX_CAPTURED_STDERR_CHARS - stderr_len
+                    stderr_parts.append(text[:remaining])
+                    stderr_len += min(len(text), remaining)
+            return_code = process.wait()
+        finally:
+            # WHY: when a record callback raised (a rejected record, a cancel) the worker was left running with
+            # full pipes and never reaped; it is killed and waited for on every exit path.
+            if process.poll() is None:
                 process.kill()
-                errors.append(
-                    {
-                        "type": "worker-timeout",
-                        "message": f"worker exceeded {self.timeout_seconds:.3f}s timeout",
-                    }
-                )
-            try:
-                stream_name, line = events.get(timeout=0.05)
-            except queue.Empty:
-                continue
-            if stream_name == "stdout":
-                if line is None:
-                    stdout_done = True
-                    continue
-                line_number += 1
-                record, error = parse_jsonl_record_line(line, line_number)
-                if error is not None:
-                    errors.append(error)
-                    continue
-                if record is None:
-                    continue
-                streamed_record_count += 1
-                if collect_records is not None:
-                    records.append(record)
-                if on_record is not None:
-                    on_record(record)
-                continue
-            if line is None:
-                stderr_done = True
-                continue
-            if stderr_len < MAX_CAPTURED_STDERR_CHARS:
-                remaining = MAX_CAPTURED_STDERR_CHARS - stderr_len
-                stderr_parts.append(line[:remaining])
-                stderr_len += min(len(line), remaining)
-
-        return_code = process.wait()
-        for thread in threads:
-            thread.join(timeout=1)
+            process.wait()
+            for thread in threads:
+                if thread.is_alive():
+                    thread.join(timeout=1)
         stderr = "".join(stderr_parts)
         if return_code != 0 and not timed_out:
             errors.append(
@@ -298,13 +321,19 @@ def parse_jsonl_record_line(raw_line: str, line_number: int) -> tuple[dict[str, 
     return payload, None
 
 
-def _pump_stream(name: str, stream: IO[str] | None, events: queue.Queue[tuple[str, str | None]]) -> None:
+def _pump_stream(
+    name: str, stream: IO[bytes] | None, events: queue.Queue[tuple[str, bytes | Exception | None]]
+) -> None:
     if stream is None:
         events.put((name, None))
         return
     try:
         for line in stream:
             events.put((name, line))
+    except Exception as exc:
+        # WHY: a reader thread that died used to look like the end of the output, so the run ended "ok"
+        # with the records read so far (0 on a CP949 host); the failure is passed on as an error event.
+        events.put((name, exc))
     finally:
         stream.close()
         events.put((name, None))
