@@ -888,7 +888,8 @@
 - A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
   the same at a damaged table name.
 - A virtual disk could name any file of the analysis PC, or a network address, as its parent and have it read as evidence.
-  Such a disk is refused with the reason.
+  Such a disk is refused with the reason, as is one with a missing parent file or a VMDK descriptor line that cannot be
+  interpreted.
 - `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
   success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
   failed copy ends with an error code, and folder import in the window works again.

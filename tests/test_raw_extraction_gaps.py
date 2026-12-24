@@ -23,8 +23,10 @@ from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionError,
     extract_virtual_disk_to_directory,
 )
+from rapidtriage.core.virtual_disk_references import disk_references
 from tests.fat_volume_gen import SECTOR, FatBuilder, mbr
 from tests.test_rapidtriage_extraction_gaps import fls_row, stream_runner_factory
+from tests.test_vhd_parent_disk import vhd, vhdx
 
 ZONE_LISTING = b"".join((
     fls_row("r/r 0-128-1", "$MFT", 4096),
@@ -395,6 +397,102 @@ class VirtualDiskTests(ImageCase):
         result = self.convert("snapshot.qcow2", qcow2("base.qcow2"))
         self.assertTrue([text for text in result.warnings if "base.qcow2" in text])
         self.assertEqual(self.workflow()[:2], ["qemu-img", "qemu-img"])
+
+    def test_a_descriptor_qemu_reads_more_loosely_than_the_format_is_refused(self) -> None:
+        """block/vmdk.c: sscanf takes a sign, any white space, a line break, no space before a quote and no closing quote."""
+        head = b'# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\ncreateType="monolithicFlat"\n'
+        outside = str(self.root.parent).encode() + b"/hosts"
+        lines = {
+            "sign": b'RW +100 FLAT "%s" 0\n',
+            "vertical tab": b'RW 100\x0bFLAT "%s" 0\n',
+            "no space": b'RW 100 VMFSSPARSE"%s"\n',
+            "joined size": b'RW 100FLAT "%s" 0\n',
+            "line break": b'RW\n100 SPARSE "%s"\n',
+            "quote on the next line": b'RW 100 SPARSE\n"%s"\n',
+            "open quote": b'RW 100 SPARSE "%s\n',
+            "carriage return": b'RW 100 SPARSE "%s\r"\n',
+            "hint in a comment": b'#parentFileNameHint="%s"\n',
+            "hint with another separator": b'parentFileNameHint:"%s"\n',
+            "hint without an end": b'parentFileNameHint="%s\n',
+        }
+
+        def sparse(text: bytes, *, capacity: int = 0, at: int = 1, sectors: int = 0) -> bytes:
+            header = struct.pack("<4sIIQQQQ", b"KDMV", 1, 3, capacity, 128, at, sectors).ljust(512, b"\0")
+            return header + text.ljust(20 * 512, b"\0")
+
+        flat, hint = head + lines["sign"].replace(b"+", b"") % outside, head + b'parentFileNameHint="%s"\n' % outside
+        disks = {name: head + line % outside for name, line in lines.items()}
+        disks["sparse, descriptor size 0"] = sparse(flat)
+        disks["sparse, descriptor offset that overflows"] = sparse(flat, at=(1 << 55) + 1)
+        disks["sparse, parent, descriptor size 0"] = sparse(hint, capacity=2048)
+        disks["sparse, parent, descriptor elsewhere"] = sparse(hint, capacity=2048, at=900)
+        disks["old sparse format, parent"] = b"COWD" + sparse(hint)[4:]
+        for name, data in disks.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(VirtualDiskExtractionError, "변환하지 않았습니다"):
+                    self.convert("a.vmdk", data)
+                self.assertNotIn("qemu-img", self.workflow())
+
+    def test_names_behind_a_link_are_read_from_the_folder_of_the_link(self) -> None:
+        folder = self.root / "case" / "sub"
+        folder.mkdir(parents=True)
+        (folder / "base.qcow2").write_bytes(qcow2("../secret.qcow2"))
+        (self.root / "case" / "secret.qcow2").write_bytes(qcow2())
+        try:
+            (self.root / "case" / "link.qcow2").symlink_to(folder / "base.qcow2")
+        except OSError:
+            self.skipTest("this account cannot create links")
+        with self.assertRaisesRegex(VirtualDiskExtractionError, "secret.qcow2"):
+            self.convert("case/a.qcow2", qcow2("link.qcow2"))
+
+    def test_disks_of_common_programs_are_opened(self) -> None:
+        """Descriptors as VMware, VirtualBox and qemu-img write them; VMware Virtual Disk Format 5.0, "Descriptor"."""
+        vmware = (
+            '# Disk DescriptorFile\nversion=1\nencoding="UTF-8"\nCID=a1b2c3d4\nparentCID=ffffffff\nisNativeSnapshot="no"\n'
+            'createType="{kind}"\n\n# Extent description\n{extents}\n\n# Change Tracking File\nchangeTrackPath="vm-ctk.vmdk"\n\n'
+            '# The Disk Data Base \n#DDB\n\nddb.adapterType = "lsilogic"\nddb.geometry.cylinders = "261"\n'
+            'ddb.longContentID = "0123456789abcdef0123456789abcdef"\nddb.uuid = "60 00 C2 9c"\nddb.virtualHWVersion = "19"\n'
+        )
+        virtualbox = (
+            '# Disk DescriptorFile\nversion=1\nCID=1f2e3d4c\nparentCID=ffffffff\ncreateType="monolithicSparse"\n\n'
+            '# Extent description\nRW 4194304 SPARSE "disk.vmdk"\n\n# The disk Data Base \n#DDB\n\nddb.virtualHWVersion = "4"\n'
+            'ddb.adapterType="ide"\nddb.uuid.image="0c0c0c0c-0000-0000-0000-000000000000"\nddb.comment=""\n'
+        )
+        for name in ("disk.vmdk", "disk-flat.vmdk", "disk-s001.vmdk", "disk-s002.vmdk", "한글 디스크-flat.vmdk", "base.vmdk", "base.qcow2"):
+            (self.root / name).write_bytes(b"\xeb\x52\x90NTFS    ")
+
+        def embedded(text: str) -> bytes:
+            header = struct.pack("<4sIIQQQQ", b"KDMV", 1, 3, 4194304, 128, 1, 20).ljust(512, b"\0")
+            return header + text.encode().ljust(20 * 512, b"\0") + b"\x15\x00\x00\x00RW x\n\xff" * 90
+
+        split = 'RW 4192256 SPARSE "disk-s001.vmdk"\nRW 2048 SPARSE "disk-s002.vmdk"'
+        child = vmware.replace("parentCID=ffffffff", 'parentCID=1f2e3d4c\nparentFileNameHint="base.vmdk"')
+        table = struct.pack(">II", 0x6803F857, 48) + b"\0\0dirty bit".ljust(48, b"\0") + struct.pack(">II", 0xE2792ACA, 5) + b"qcow2\0\0\0"
+        version2 = struct.pack(">4sIQI", b"QFI\xfb", 2, 0, 0).ljust(72, b"\0") + bytes(440)
+        version3 = struct.pack(">4sIQI", b"QFI\xfb", 3, 400, 10).ljust(100, b"\0") + struct.pack(">I", 104) + table
+        disks = {
+            "flat.vmdk": (vmware.format(kind="monolithicFlat", extents='RW 4194304 FLAT "disk-flat.vmdk" 0').encode(), 1),
+            "crlf.vmdk": (vmware.format(kind="twoGbMaxExtentSparse", extents=split).replace("\n", "\r\n").encode(), 2),
+            "esx.vmdk": (vmware.format(kind="vmfs", extents='RW 4194304 VMFS "disk-flat.vmdk"').encode(), 1),
+            "korean.vmdk": (vmware.format(kind="monolithicFlat", extents='RW 63 ZERO\nRW 9 FLAT "한글 디스크-flat.vmdk" 0').encode(), 1),
+            "one-file.vmdk": (embedded(vmware.format(kind="monolithicSparse", extents='RW 4194304 SPARSE "one-file.vmdk"')), 0),
+            "ova.vmdk": (embedded(vmware.format(kind="streamOptimized", extents='RDONLY 4194304 SPARSE "generated-stream.vmdk"')), 0),
+            "snapshot.vmdk": (embedded(child.format(kind="monolithicSparse", extents='RW 4194304 SPARSE "snapshot.vmdk"')), 1),
+            "virtualbox.vmdk": (virtualbox.encode(), 1),
+            "qemu.vmdk": (embedded(virtualbox.replace("ddb.comment", "ddb.toolsVersion")), 0),
+            "old.qcow2": (version2, 0),
+            "new.qcow2": (version3.ljust(400, b"\0") + b"base.qcow2", 1),
+            "disk.vdi": (b"<<< Oracle VM VirtualBox Disk Image >>>\n".ljust(64, b"\0") + struct.pack("<I", 0xBEDA107F) + bytes(444), 0),
+            "dynamic.vhdx": (vhdx(0), 0),
+            "fixed.vhd": (vhd(2), 0),
+        }
+        for name, (data, references) in disks.items():
+            with self.subTest(name), tempfile.TemporaryDirectory(dir=self.root) as stage:
+                disk = self.root / name
+                disk.write_bytes(data)
+                result = extract_virtual_disk_to_directory(disk, Path(stage), runner=self.tool, tool_resolver=self.resolve)
+                self.assertTrue(result.converted_raw_path.is_file())
+                self.assertEqual(len(disk_references(disk).inside), references)
 
     def test_another_disk_of_the_same_name_is_refused_before_conversion(self) -> None:
         self.convert("vm.qcow2", qcow2())
