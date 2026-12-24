@@ -244,7 +244,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -300,7 +300,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -354,7 +354,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -390,7 +390,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -426,7 +426,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -462,7 +462,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
@@ -511,9 +511,9 @@
                 "visit_count": 3,
                 "last_visited_at": "2026-04-06T08:00:00+00:00",
                 "last_visit_time_source": "moz_historyvisits.visit_date",
-                "typed_count": 0,
+                "typed_count": null,
                 "transition": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
                 "query_hint": "",
                 "sqlite_snapshot": {
                   "profile_version": "sqlite-working-snapshot-v1",
@@ -647,7 +647,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -789,10 +789,10 @@
                 "title": "Firefox Support",
                 "domain": "support.mozilla.org",
                 "visit_count": 3,
-                "typed_count": 0,
+                "typed_count": null,
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
                 "ai_service": "",
                 "query_hint": "",
                 "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
@@ -897,7 +897,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -1563,7 +1563,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -1579,7 +1579,8 @@
             "title": "Firefox Support",
             "domain": "support.mozilla.org",
             "visit_count": 3,
-            "typed_count": 0,
+            "typed_count": null,
+            "url_typed": false,
             "hidden": false,
             "source_snapshot_id": "6e8c577c2ab203378f409c1ff221eacec561f03cdbbf1d6f0114a621923e0b7c",
             "source_snapshot_files": [
@@ -1598,7 +1599,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -1930,7 +1931,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -2294,7 +2295,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -2972,7 +2973,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
@@ -3229,7 +3230,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -3537,7 +3538,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v9",
+              "parser_version": "windows-browser-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -4210,7 +4211,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v9",
+            "parser_version": "windows-browser-v10",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -4257,7 +4258,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v9",
+            "parser_version": "windows-recent-files-v10",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4745,7 +4746,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v9",
+              "parser_version": "windows-recent-files-v10",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -4902,7 +4903,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v9",
+            "parser_version": "windows-recent-files-v10",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5390,7 +5391,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v9",
+              "parser_version": "windows-recent-files-v10",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -5547,7 +5548,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v9",
+            "parser_version": "windows-recent-files-v10",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5595,7 +5596,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v9",
+            "parser_version": "windows-recent-files-v10",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5643,7 +5644,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v9",
+            "parser_version": "windows-recent-files-v10",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5956,7 +5957,7 @@
             "artifact_type": "recent-shortcut",
             "lnk_target_context_citation_profile": {
               "profile_version": "lnk-target-context-citation-profile-v1",
-              "parser_version": "windows-recent-files-v9",
+              "parser_version": "windows-recent-files-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6176,9 +6177,9 @@
                   "LECmd or known-answer corpus attached for critical shortcuts"
                 ]
               },
-              "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405"
+              "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc"
             },
-            "lnk_target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+            "lnk_target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
               "item_numbers": [
@@ -6213,11 +6214,11 @@
                 "source_sha256:9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d",
                 "target_path:C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "artifact_type:recent-shortcut",
-                "target_context_profile_sha256:b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405"
+                "target_context_profile_sha256:a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc"
               ],
               "implemented_controls": {
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+                "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1
               },
@@ -6294,7 +6295,7 @@
                 "max_extra_data_blocks": 64,
                 "max_shell_items": 128,
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+                "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
                 "property_store_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Finish Shell Item property store semantics and tracker/LinkInfo known-answer corpus validation.",
@@ -6327,7 +6328,7 @@
                 "target_modified_at",
                 "target_accessed_at"
               ],
-              "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+              "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
               "source_field_values": {
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "working_dir": "C:\\Users\\alice\\Documents",
@@ -6369,7 +6370,7 @@
             },
             "lnk_metadata_depth_manifest": {
               "manifest_version": "lnk-metadata-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v9",
+              "parser_version": "windows-recent-files-v10",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6463,7 +6464,7 @@
               },
               "target_context_citation_profile": {
                 "profile_version": "lnk-target-context-citation-profile-v1",
-                "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+                "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1,
                 "viewer": "lnk-shell-link"
@@ -6503,7 +6504,7 @@
                 },
                 {
                   "kind": "lnk-target-context-profile",
-                  "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
+                  "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
                   "target_identity_hash": "77fc2b6f245a33fef9db6f91bb2056cb01e033595ad499cb4a1c8b49b099932d"
                 }
               ],
@@ -6555,7 +6556,7 @@
           "supported": true,
           "details": {
             "parser": "windows-mounted-device-reg-export",
-            "parser_version": "windows-os-account-v11",
+            "parser_version": "windows-os-account-v12",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -6586,7 +6587,7 @@
           "supported": true,
           "details": {
             "parser": "windows-os-account-reg-export",
-            "parser_version": "windows-os-account-v11",
+            "parser_version": "windows-os-account-v12",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -6619,7 +6620,7 @@
           "supported": true,
           "details": {
             "parser": "windows-user-profile-inventory",
-            "parser_version": "windows-os-account-v11",
+            "parser_version": "windows-os-account-v12",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice",
@@ -6648,7 +6649,7 @@
           "supported": false,
           "details": {
             "parser": "windows-srum-ese-inventory",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7063,7 +7064,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-database-file",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7798,7 +7799,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7989,7 +7990,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8538,7 +8539,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8729,7 +8730,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9278,7 +9279,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9469,7 +9470,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10015,7 +10016,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10206,7 +10207,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10752,7 +10753,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11010,7 +11011,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11623,7 +11624,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11879,7 +11880,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12505,7 +12506,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12694,7 +12695,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13217,7 +13218,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13397,7 +13398,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13919,7 +13920,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14101,7 +14102,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v15",
+              "parser_version": "windows-execution-v16",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14623,7 +14624,7 @@
           "supported": true,
           "details": {
             "parser": "windows-execution-summary",
-            "parser_version": "windows-execution-v15",
+            "parser_version": "windows-execution-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15145,7 +15146,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-builtin-rulepack",
-            "parser_version": "eventlog-normalized-v21",
+            "parser_version": "eventlog-normalized-v22",
             "rulepack_version": "eventlog-builtin-rules-v2",
             "coverage_status": "detected-by-rule",
             "reportability": "triage",
@@ -15265,7 +15266,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-xml",
-            "parser_version": "eventlog-normalized-v21",
+            "parser_version": "eventlog-normalized-v22",
             "coverage_status": "mapped",
             "reportability": "reportable",
             "parser_confidence": 0.9,
@@ -15517,7 +15518,7 @@
           "supported": false,
           "details": {
             "parser": "windows-eventlog-export-inventory",
-            "parser_version": "eventlog-normalized-v21",
+            "parser_version": "eventlog-normalized-v22",
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
@@ -15551,7 +15552,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-logon-session-builder",
-            "parser_version": "eventlog-normalized-v21",
+            "parser_version": "eventlog-normalized-v22",
             "coverage_status": "logon-events-correlated-by-logon-id-or-pivots",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15643,7 +15644,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-summary",
-            "parser_version": "eventlog-normalized-v21",
+            "parser_version": "eventlog-normalized-v22",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15887,7 +15888,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -15954,7 +15955,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -16019,7 +16020,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16096,7 +16097,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-summary",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -16318,7 +16319,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16388,7 +16389,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -16647,7 +16648,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -27827,7 +27828,7 @@
           "supported": true,
           "details": {
             "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -28086,7 +28087,7 @@
           "supported": true,
           "details": {
             "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v14",
+            "parser_version": "registry-native-walk-v15",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -28161,7 +28162,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-inventory",
-            "parser_version": "prefetch-inventory-v10",
+            "parser_version": "prefetch-inventory-v11",
             "artifact_type": "prefetch-file",
             "coverage_status": "detected",
             "reportability": "triage",
@@ -28262,7 +28263,7 @@
             },
             "prefetch_section_bounds_profile": {
               "profile_version": "prefetch-section-bounds-profile-v1",
-              "parser_version": "prefetch-inventory-v10",
+              "parser_version": "prefetch-inventory-v11",
               "prefetch_version": 30,
               "layout_name": "windows-10",
               "actual_file_size": 512,
@@ -28327,7 +28328,7 @@
                 }
               ],
               "decode_boundary": "file metrics, filename strings and volume records are decoded natively (not corpus-validated); trace chains are counted only",
-              "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6"
+              "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
             },
             "prefetch_validation_checks": {
               "has_scca_signature": true,
@@ -28588,7 +28589,7 @@
                 "source_index:",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-file",
-                "section_profile_hash:cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6"
+                "section_profile_hash:24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -28653,7 +28654,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6",
+                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
@@ -28722,7 +28723,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6",
+                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
                 "run_count": 3,
                 "last_run_at": "2024-04-01T09:10:11+00:00",
                 "referenced_path_count": 1
@@ -28760,7 +28761,7 @@
             },
             "prefetch_execution_depth_manifest": {
               "manifest_version": "prefetch-execution-depth-manifest-v1",
-              "parser_version": "prefetch-inventory-v10",
+              "parser_version": "prefetch-inventory-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 16,
               "gap_id": "#16",
@@ -28806,7 +28807,7 @@
                 "declared_file_size": 512,
                 "actual_file_size": 512,
                 "file_size_matches_declared": true,
-                "section_bounds_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6",
+                "section_bounds_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false
@@ -28864,7 +28865,7 @@
                 "bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false,
-                "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6",
+                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
                 "sections": [
                   {
                     "section": "file_metrics_array",
@@ -28952,7 +28953,7 @@
                 {
                   "kind": "prefetch-section-bounds",
                   "bounds_status": "section-locators-recorded",
-                  "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6"
+                  "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
                 },
                 {
                   "kind": "prefetch-compression-state",
@@ -28992,7 +28993,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-reference",
-            "parser_version": "prefetch-inventory-v10",
+            "parser_version": "prefetch-inventory-v11",
             "artifact_type": "prefetch-reference",
             "coverage_status": "native-reference-string",
             "reportability": "triage",
@@ -29195,7 +29196,7 @@
                 "source_index:0",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-reference",
-                "section_profile_hash:cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6"
+                "section_profile_hash:24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -29260,7 +29261,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "cd25c108f2ac03cd539128468edd3fde0d9878a26c0d491aa0708db78d1059d6",
+                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",

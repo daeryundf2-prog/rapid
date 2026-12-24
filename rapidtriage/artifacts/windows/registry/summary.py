@@ -386,7 +386,7 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
         elif artifact_type == "windows-os-version" and not facts["os_version"]:
             facts["os_version"] = {
                 key: details.get(key)
-                for key in ("product_name", "display_version", "current_build", "edition_id", "install_date")
+                for key in ("os_name", "product_name", "display_version", "current_build", "edition_id", "install_date")
             }
         elif artifact_type == "registry-persistence-entry":
             persistence.append(

@@ -3865,7 +3865,9 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
 
             winxp = next(row for row in rows if row["details"]["layout"] == "winxp")
             self.assertEqual(winxp["details"]["decoded_name"], r"C:\Legacy\tool.exe")
-            self.assertEqual(winxp["details"]["run_counter"], 7)
+            # WHY: changed expectation (was 7): the Windows XP value format counts from 5, so a stored 7 is two runs. RegRipper's
+            # userassist.pl subtracts 5 as well; https://www.aldeid.com/wiki/Windows-userassist-keys .
+            self.assertEqual((winxp["details"]["run_counter"], winxp["details"]["run_counter_raw"]), (2, 7))
             self.assertEqual(winxp["details"]["timestamp"], "2025-05-30T01:44:31+00:00")
 
             truncated = next(row for row in rows if row["details"]["layout"] == "unrecognized")
@@ -4179,7 +4181,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             details = prefetch_file["details"]
 
             self.assertEqual(details["prefetch_parse_status"], "parsed-common-header")
-            self.assertEqual(details["parser_version"], "prefetch-inventory-v10")
+            self.assertEqual(details["parser_version"], "prefetch-inventory-v11")
             self.assertFalse(details["commercial_grade_ready"])
             self.assertIn("Full file metrics array decoding", details["commercial_readiness_blockers"][0])
             self.assertIn("#16", details["prefetch_report_grade_assessment"]["commercial_gap_ids"])

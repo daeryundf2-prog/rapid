@@ -325,7 +325,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "memory-minidump": (F("dump_time", "crash"), F("process_create_time", "process-created")),
     "notification-row-candidate": (F("normalized_time", "notification", timezone=""),),
     "webshell-source-candidate": (F("normalized_time", "event", timezone=""),),
-    "task-scheduler-task": (F("registration_date", "registered", timezone="local-unknown"),),
+    "task-scheduler-task": (F("task_temporal_profile.registration_date", "registered", timezone="local-unknown"),),
     "windows-search-index-entry": (
         F("created_at", "indexed-created"),
         F("modified_at", "indexed-modified"),

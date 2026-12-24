@@ -20,6 +20,7 @@ from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
 )
+from ..windows_versions import windows_os_name
 
 __all__ = [
     "apply_report_disclosures",
@@ -267,8 +268,12 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
         "cap_disclosure": "레지스트리 상한",
     }
     for key, label in labels.items():
-        if registry.get(key) not in (None, "", [], {}):
-            lines.append(f"- {label}: {markdown_code(registry.get(key))}")
+        value = registry.get(key)
+        if key == "os_version" and isinstance(value, Mapping) and value.get("product_name"):
+            # WHY: provenance: runs made before os_name existed hold the registry's ProductName and build only.
+            value = {**value, "os_name": windows_os_name(str(value["product_name"]), str(value.get("current_build") or ""))}
+        if value not in (None, "", [], {}):
+            lines.append(f"- {label}: {markdown_code(value)}")
     tools = disclosures.get("missing_tools") if isinstance(disclosures.get("missing_tools"), Mapping) else {}
     missing = [f"{name} — {info.get('note')}" for name, info in tools.items() if isinstance(info, Mapping) and not info.get("available")]
     if tools:

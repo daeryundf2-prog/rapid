@@ -404,7 +404,9 @@ def unread_note(names: Iterable[str]) -> dict[str, object]:
 def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, int | None], dict[str, object]]:
     """Numbers and note of a row made with :func:`read_numbers`, for a row derived from it."""
     unread = [name for name in names if name in (row.get("unread_fields") or ())]  # type: ignore[operator]
-    return {name: None if name in unread else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
+    # WHY: evidence: a present None says the source does not record the number; it is not a count of 0.
+    absent = {name for name in names if name in unread or (name in row and row[name] is None)}
+    return {name: None if name in absent else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
 
 
 def normalize_key(value: object) -> str:

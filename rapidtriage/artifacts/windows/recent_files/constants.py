@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 RECENT_ROOT = ("AppData", "Roaming", "Microsoft", "Windows", "Recent")
-PARSER_VERSION = "windows-recent-files-v9"
+PARSER_VERSION = "windows-recent-files-v10"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
