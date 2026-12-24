@@ -55,6 +55,12 @@ def build_unified_timeline_export(
     """
     if limit < 0:
         raise TimelineExportError("limit must be 0 (every event) or a positive number of events")
+    if reviewed_status:
+        # WHY: provenance: the timeline of a run is written before any review, so every event would count as unreviewed.
+        raise TimelineExportError(
+            "a run timeline cannot be filtered by review status: its events carry no review marks, the case database "
+            "holds them (use case-search --review-status)"
+        )
     for name, bound in (("start", start), ("end", end)):
         if bound and event_utc_ticks({"timestamp": bound}) is None:
             raise TimelineExportError(f"{name} is not an ISO 8601 time: {bound!r}")
@@ -239,8 +245,6 @@ def matches_filters(event: Mapping[str, object], filters: Mapping[str, object]) 
     if filters.get("source") and str(event.get("source") or "") != str(filters["source"]):
         return False
     if filters.get("event_type") and str(filters["event_type"]) not in event_types(_source_event(event)):
-        return False
-    if filters.get("reviewed_status") and str(event.get("review_status") or "unreviewed") != str(filters["reviewed_status"]):
         return False
     return True
 

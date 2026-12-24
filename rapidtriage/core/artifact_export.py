@@ -18,7 +18,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from openpyxl import Workbook
@@ -27,7 +27,12 @@ from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
-from .evidence_text import INVALID_UNICODE_FIELD, PLAIN_ERRORS, plain_text
+from .evidence_text import (
+    INVALID_UNICODE_FIELD,
+    PLAIN_ERRORS,
+    json_text,
+    plain_text,
+)
 from .hash_cache import compute_hashes_fresh
 from .task_labels import TASK_LABELS
 
@@ -47,6 +52,7 @@ __all__ = [
     "build_artifact_export_workbook",
     "build_cover_fields",
     "infer_header_pairs",
+    "rows_with_detail_columns",
     "rows_with_evidence_paths",
     "unique_sheet_title",
     "with_evidence_paths",
@@ -63,6 +69,9 @@ MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 EXCEL_SHEET_NAME_MAX = 31
 # WHY: a spreadsheet number holds 15 decimal digits, so a longer evidence ID (file reference, SteamID, FILETIME ticks) is written as text.
 EXCEL_EXACT_INTEGER_MAX = 999_999_999_999_999
+# WHY: format: a sheet has 16,384 columns, and an event log names its own fields (thousands of names over a whole log), so
+# the details most rows have get a column each and the others stay together in one cell.
+MAX_DETAIL_COLUMNS = 256
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
 CUT_TEXT_COVER_KEY = "긴 글자 잘림"
@@ -350,6 +359,8 @@ def build_artifact_export_workbook(
 
 
 EVIDENCE_PATH_KEY = "_evidence_path"
+DETAILS_KEY = "details"
+_DETAIL_PREFIX = f"{DETAILS_KEY}."
 # WHY: an unlisted artifact field keeps its raw key as its header (never dropped) so a provider-specific field still shows in the sheet.
 FIELD_LABELS: Mapping[str, str] = {
     "timestamp_utc": "시각(UTC)",
@@ -363,17 +374,42 @@ FIELD_LABELS: Mapping[str, str] = {
     "hash_sha256": "SHA-256",
     "type": "유형",
     "source": "출처",
+    DETAILS_KEY: "그 밖의 세부 항목",
 }
 
 
-def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]]:
+def infer_header_pairs(sample_row: Mapping[str, object], detail_rows: Mapping[str, int] | None = None) -> list[tuple[str, str]]:
     """Header columns (field key, Korean header) from one sample row's keys: no per-type Korean
     column catalog exists server-side yet, so a field missing from FIELD_LABELS keeps its raw key.
+
+    ``detail_rows``: how many rows have each key of ``details``. The :data:`MAX_DETAIL_COLUMNS` most frequent get a
+    column (field key ``details.<key>``, for :func:`rows_with_detail_columns`), the others share the ``details`` one.
     """
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
+    split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
+    if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
+        keys.append(DETAILS_KEY)
+    # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.
+    headers = {f"{_DETAIL_PREFIX}{key}": FIELD_LABELS.get(key, key) for key in split if key not in sample_row}
+    keys += [f"{_DETAIL_PREFIX}{key}" for key in split]
     # WHY: a timestamp column is the report's time basis and reads left-most by forensic report convention.
     keys.sort(key=lambda key: (0 if "timestamp" in key or key.endswith("_utc") else 1, key))
-    return [(key, FIELD_LABELS.get(key, key)) for key in keys]
+    return [(key, headers.get(key) or FIELD_LABELS.get(key, key)) for key in keys]
+
+
+def rows_with_detail_columns(rows: Iterable[Mapping[str, object]], pairs: Sequence[tuple[str, str]]) -> Iterator[Mapping[str, object]]:
+    """Each row with the ``details`` that have a column in ``pairs`` moved to it; the others stay in ``details``."""
+    columns = {key.removeprefix(_DETAIL_PREFIX): key for key, _ in pairs if key.startswith(_DETAIL_PREFIX)}
+    for row in rows:
+        details = row.get(DETAILS_KEY)
+        if not isinstance(details, Mapping):
+            yield row
+            continue
+        split = {key: value for key, value in row.items() if key != DETAILS_KEY}
+        split |= {columns[key]: value for key, value in details.items() if key in columns}
+        if rest := {key: value for key, value in details.items() if key not in columns}:
+            split[DETAILS_KEY] = rest
+        yield split
 
 
 def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) -> list[tuple[str, str]]:
@@ -386,22 +422,34 @@ def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) ->
 
 def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: EvidenceDisplay) -> Iterator[Mapping[str, object]]:
     """Each row with :data:`EVIDENCE_PATH_KEY`; paths in its other values start at the evidence too, ``path`` stays."""
-    # WHY: a nested value is written as its Python text, in which a backslash of the evidence path is doubled.
-    prefixes = [(str([root])[2:-2], f"{display.evidence}{EVIDENCE_SEPARATOR}") for root in display.roots]
+    # WHY: provenance: a whole drive ("C:\\") or "/" is no working folder of this computer; the paths a record quotes there are its evidence.
+    places = [(root.rstrip("\\/"), f"{display.evidence}{EVIDENCE_SEPARATOR}") for root in display.roots if PureWindowsPath(root).name]
     if display.stage:
         # WHY: a hidden stream is extracted next to the file system, at a place that is not in the evidence.
-        prefixes.append((str([display.stage])[2:-2], "추출 사본"))
+        places.append((display.stage, "추출 사본"))
+    plain = [(_folder_pattern(folder), place) for folder, place in places]
+    # WHY: format: a nested value is written as JSON, in which a backslash of the evidence path is doubled.
+    nested = [(_folder_pattern(json_text(folder)[1:-1]), place) for folder, place in places]
     for row in rows:
         shown = dict(row)
         for key, value in row.items():
             if key == "path" or not isinstance(value, (str, dict, list)):
                 continue
-            text = display.show(value) if isinstance(value, str) else str(value)
-            for prefix, place in prefixes:
-                text = text.replace(prefix, place)
+            if isinstance(value, str):
+                # WHY: format: Windows records device paths ("\\Device\\HarddiskVolume3\\..."); they do not start at the root of the evidence.
+                text, patterns = value if value[:1] in ("", "\\") else display.show(value), plain
+            else:
+                text, patterns = json_text(value), nested
+            for pattern, place in patterns:
+                text = pattern.sub(lambda _match, place=place: place, text)
             shown[key] = text
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown
+
+
+def _folder_pattern(folder: str) -> re.Pattern[str]:
+    # WHY: provenance: a folder next to the evidence may only begin with its name ("PC01" and "PC011").
+    return re.compile(re.escape(folder) + r'(?=[\\/"]|\Z)')
 
 
 def artifact_export_is_whole(output_path: Path, manifest_path: Path) -> bool:

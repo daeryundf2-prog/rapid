@@ -135,7 +135,14 @@ def test_the_workbook_names_the_evidence_first_and_this_computer_last() -> None:
     assert with_evidence_paths([("path", "경로")], extracted=False)[-1] == ("path", "이 PC의 위치")
     [row] = rows_with_evidence_paths([{"path": stored, "name": "a.docx", "details": {"source_path": stored, "count": 1, "stream": "D:\\out\\_disk_image\\ads\\31.bin"}}], display)
     assert (row[EVIDENCE_PATH_KEY], row["path"]) == ("kim.dd › \\Users\\kim\\a.docx", stored)
-    assert "D:" not in str(row["details"]) and "'count': 1" in str(row["details"])
+    assert "D:" not in str(row["details"]) and '"count": 1' in str(row["details"])
+
+
+def test_the_workbook_keeps_a_command_line_of_an_examined_drive() -> None:
+    row = {"command": r'cmd /c "C:\Users\a.exe"', "nested": {"command": r'cmd /c "C:\Users\a.exe"'}}
+    [shown] = rows_with_evidence_paths([row], EvidenceDisplay("C:", ("C:\\",)))
+    assert shown["command"] == row["command"]
+    assert json.loads(str(shown["nested"])) == row["nested"]
 
 
 def test_a_marked_record_is_named_as_the_report_names_it() -> None:

@@ -37,15 +37,22 @@ HASH_STATUS_TEXT = {
 
 
 def load_run_audit(output_dir: Path) -> dict[str, object] | None:
-    """The audit of the run in ``output_dir`` without its output list; ``None`` when absent or unreadable.
+    """The audit of the run in ``output_dir`` without its output list and media hash list; ``None`` when absent or unreadable.
 
-    WHY: the output list holds one entry per extracted evidence file and can reach hundreds of
-    megabytes, so reading stops at that key (the writer indents the top level by two spaces)."""
+    WHY: each of the two lists holds one entry per evidence file and can reach hundreds of megabytes, so reading
+    skips the media list and stops at the output list (format: the writer indents each level by two spaces)."""
     head: list[str] = []
     size = 0
+    in_media_list = False
     try:
         with (output_dir / RUN_AUDIT_NAME).open(encoding="utf-8") as handle:
             for line in handle:
+                if in_media_list:
+                    in_media_list = line != "    ],\n"
+                    continue
+                if line.startswith('    "media_hash_files":'):
+                    in_media_list = line.endswith("[\n")
+                    continue
                 if line.startswith('  "integrity":'):
                     head.append('  "integrity": {}\n}')
                     break

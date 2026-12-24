@@ -219,6 +219,7 @@ class RunImports:
         ``only_once`` adds nothing when the case already holds this run (another request
         may have finished the import meanwhile); the result is then ``{"already_imported": True}``.
         """
+        case_id = normalize_identifier(case_id, fallback="case")
         summary = load_run_summary(run_summary)
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):

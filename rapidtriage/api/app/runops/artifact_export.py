@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from collections.abc import Callable, Mapping
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJobStore
-from ....core.report_evidence import file_name, source_parts
+from ....core.report_evidence import evidence_timezone, file_name, source_parts
 from ....core.report_run_record import (
     HASH_STATUS_TEXT,
     UNKNOWN,
@@ -57,6 +58,7 @@ def build_run_artifact_export(
         build_artifact_export_workbook,
         build_cover_fields,
         infer_header_pairs,
+        rows_with_detail_columns,
         rows_with_evidence_paths,
         with_evidence_paths,
         write_artifact_export_manifest,
@@ -94,6 +96,7 @@ def build_run_artifact_export(
         # WHY: legacy inline evidence can lack a row count and only later records may have
         # matched_rules or ioc_hits. Count the stream and keep just its keys before writing headers.
         fields: set[str] = set()
+        detail_rows: Counter[str] = Counter()
         head: Mapping[str, object] = {}
         row_count = 0
         try:
@@ -103,6 +106,10 @@ def build_run_artifact_export(
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
+                details = row.get("details")
+                if isinstance(details, Mapping):
+                    detail_rows.update(details.keys())
+                    row = {key: None for key in row if key != "details"}
                 fields.update(row)
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
@@ -114,8 +121,8 @@ def build_run_artifact_export(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields)), extracted=bool(display.stage))
-        rows = rows_with_evidence_paths(iter_artifact_output_rows(path), display)
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows), extracted=bool(display.stage))
+        rows = rows_with_evidence_paths(rows_with_detail_columns(iter_artifact_output_rows(path), header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 
@@ -126,7 +133,7 @@ def build_run_artifact_export(
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
-        time_zone_label=str(job.summary.get("time_zone") or "UTC"),
+        time_zone_label=f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
         evidence_name=display.evidence,
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
