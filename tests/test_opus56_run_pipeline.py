@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import (
+    hash_cache,
     jobs,
+)
+from rapidtriage.core.files import (
+    run_files_scan,
 )
 from rapidtriage.core.jobs import RunJobStore, RunRequest
 
@@ -50,6 +55,22 @@ class RunListTests(FolderCase):
         before = len(job.transition_log)
         store.cancel(job.run_id)
         self.assertEqual((job.status, job.cancellation_requested, len(job.transition_log)), ("completed", False, before))
+
+
+class HashCacheScopeTests(FolderCase):
+    def test_file_names_of_another_case_never_reach_a_run(self) -> None:
+        hash_cache.reset_hash_cache()
+        self.addCleanup(hash_cache.reset_hash_cache)
+        payloads = {}
+        for case in ("a", "b"):
+            folder = self.root / case
+            folder.mkdir()
+            for number in range(2):
+                (folder / f"{case}-secret-{number}.txt").write_text(f"same bytes {case}", encoding="utf-8")
+            payloads[case] = json.dumps(run_files_scan(folder, categories=["documents"]))
+        self.assertIn("a-secret", payloads["a"])
+        self.assertGreater(hash_cache.build_hash_cache_manifest(scope=(self.root / "a").resolve())["entry_count"], 0)
+        self.assertNotIn("a-secret", payloads["b"])
 
 
 if __name__ == "__main__":
