@@ -298,6 +298,14 @@ class CollectionRunTests(unittest.TestCase):
             self.run_manifest(self.request("ok"), {"url": "ftp://a.example/"})
         self.assertEqual(self.server.requests, [])
 
+    def test_a_folder_with_earlier_responses_is_not_reused(self) -> None:
+        self.run_manifest(self.request("ok"))
+        saved = sorted((self.base / "out" / "responses").iterdir())
+        with self.assertRaisesRegex(CloudApiCollectionError, "earlier collection"):
+            self.run_manifest(self.request("ok"))
+        self.assertEqual((len(self.server.requests), sorted((self.base / "out" / "responses").iterdir())), (1, saved))
+        self.assertEqual(self.run_manifest(self.request("ok"), out="second")["summary"]["collected_count"], 1)
+
 
 class NextPageAddressTests(unittest.TestCase):
     """RFC 3986 5.2 reference resolution; an opaque token (base64 has "/", RFC 4648 4) replaces the old one in the query."""

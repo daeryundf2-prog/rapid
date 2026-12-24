@@ -229,6 +229,10 @@ def run_cloud_api_collection(
     output_dir.mkdir(parents=True, exist_ok=True)
     responses_dir = output_dir / "responses"
     if not dry_run:
+        if responses_dir.is_dir() and any(responses_dir.iterdir()):
+            raise CloudApiCollectionError(
+                f"{responses_dir} already holds responses of an earlier collection; choose a new --output-dir so that they are not mixed"
+            )
         responses_dir.mkdir(parents=True, exist_ok=True)
 
     collected, skipped = collect_request_rows(

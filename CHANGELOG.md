@@ -853,6 +853,7 @@
   `redirected_responses` names the real address, and an HTML page after a redirect counts as an error.
 - One refused address ended a whole `cloud-collect` run and left the responses received so far without a hash
   record. Only that request fails now, and the manifest is checked before the first request is sent.
+- `cloud-collect` into a folder with responses of an earlier collection mixed both. Such a folder is refused.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

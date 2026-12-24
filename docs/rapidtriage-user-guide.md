@@ -545,7 +545,7 @@ RAPIDTRIAGE_CLOUD_BEARER_TOKEN=... rapidtriage cloud-collect ./cloud-api-manifes
 rapidtriage artifacts ./cloud-api-raw/responses --kind cloud-export --output cloud-artifacts.json
 ```
 
-By default, non-local plain HTTP is refused, only `GET` and `POST` are supported, and responses are capped by `--max-response-bytes`. Treat the API manifest, authorization basis, and original provider records as part of the case documentation.
+By default, non-local plain HTTP is refused, only `GET` and `POST` are supported, and responses are capped by `--max-response-bytes`. Use a new `--output-dir` for every collection: a folder that already holds responses is refused. Treat the API manifest, authorization basis, and original provider records as part of the case documentation.
 
 ## Review Workflow
 
