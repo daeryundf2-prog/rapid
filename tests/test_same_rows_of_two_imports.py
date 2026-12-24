@@ -1,0 +1,154 @@
+"""The case search leaves an earlier import's row out only when a later import holds the very same row."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.rules import load_rule_set
+from rapidtriage.core.run import run_triage_mode
+from tests import no_browser  # noqa: F401
+
+RULES = {
+    "yara": ("a.yar", 'rule {name} {{ strings: $a = "{value}" condition: any of them }}'),
+    "yaml": ("a.yaml", 'rules:\n  - name: {name}\n    keywords: ["{value}"]\n'),
+    "indicators": ("a.json", '{{"rules": [{{"name": "{name}", "domains": ["{value}"], "hashes": ["{digest}"]}}]}}'),
+}
+KEYWORDS = ("AlphaCase", "BetaCase", "site3.example", "site4.example", "memo", "계약서", "a0@site3.example", "2024")
+
+
+class SameRowsOfTwoImportsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.source = self.base / "evidence"
+        self.source.mkdir()
+        for index, site in enumerate(("site3.example", "site4.example")):
+            (self.source / f"memo{index}.txt").write_text(f"계약서 https://{site}/page", encoding="utf-8")
+            (self.source / f"mail{index}.eml").write_text(
+                f"From: a{index}@{site}\nTo: b@y.example\nSubject: memo\nDate: Mon, 01 Jan 2024 00:00:0{index} +0000\n\nhttps://{site}/x\n",
+                encoding="utf-8",
+            )
+        history = self.source / "Users/kim/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        history.parent.mkdir(parents=True)
+        history.write_text("Invoke-WebRequest https://site3.example/tool.ps1\n", encoding="utf-8")
+        self.output = self.base / "out"
+
+    def run_with(self, **options: object) -> dict[str, object]:
+        options = {"mode": "fraud", **options}
+        record = run_triage_mode(self.source, output_dir=self.output, resume=True, **options)["case_db"]
+        self.assertEqual(record["status"], "completed", record)
+        return record
+
+    def rule_set(self, kind: str, name: str, value: str) -> object:
+        file_name, text = RULES[kind]
+        path = self.base / name / file_name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text.format(name=name, value=value, digest=("a" if name == "AlphaCase" else "b") * 64), encoding="utf-8")
+        return load_rule_set(path)
+
+    def imports(self) -> int:
+        with closing(sqlite3.connect(self.output / "rapidtriage-case.db")) as connection:
+            return connection.execute("SELECT COUNT(*) FROM evidence_source").fetchone()[0]
+
+    def shown(self, *keywords: str) -> list[str]:
+        """What the search shows of every hit, without the numbers that only name the import."""
+        database = CaseDatabase(self.output / "rapidtriage-case.db")
+        (case,) = database.list_cases()
+        found = []
+        for keyword in keywords:
+            for match in database.search_case(case_id=case.case_id, keywords=[keyword], limit=0)["matches"]:
+                metadata = {key: value for key, value in dict(match.get("metadata") or {}).items() if key != "source_locator"}
+                values = [match.get(key) for key in ("source", "kind", "title", "path", "timestamp", "preview")]
+                found.append(json.dumps([keyword, *values, metadata], ensure_ascii=False, sort_keys=True, default=str))
+        return sorted(found)
+
+    def assert_nothing_is_missing(self) -> None:
+        """Every hit is still shown when the record of the left-out rows is dropped, and none is new then."""
+        shown = self.shown(*KEYWORDS)
+        with closing(sqlite3.connect(self.output / "rapidtriage-case.db")) as connection:
+            connection.execute("DROP TABLE IF EXISTS superseded_row")
+            connection.commit()
+        everything = self.shown(*KEYWORDS)
+        self.assertEqual(set(shown), set(everything))
+        self.assertLess(len(shown), len(everything))
+
+    def test_other_rules(self) -> None:
+        for kind in RULES:
+            with self.subTest(kind=kind):
+                self.output = self.base / f"out-{kind}"
+                self.run_with(rule_set=self.rule_set(kind, "AlphaCase", "site3.example"))
+                alpha = self.shown("AlphaCase")
+                self.assertTrue(alpha)
+                record = self.run_with(rule_set=self.rule_set(kind, "BetaCase", "site4.example"))
+                self.assertEqual(self.imports(), 2)
+                self.assertEqual(self.shown("AlphaCase"), alpha)
+                self.assertTrue(self.shown("BetaCase"))
+                self.assertGreater(record["same_rows_of_earlier_imports"], 0)
+                self.assert_nothing_is_missing()
+
+    def test_another_mode(self) -> None:
+        self.run_with()
+        fraud = set(self.shown(*KEYWORDS))
+        self.run_with(mode="recovery")
+        self.assertEqual(self.imports(), 2)
+        self.assertLessEqual(fraud, set(self.shown(*KEYWORDS)))
+        self.assert_nothing_is_missing()
+
+    def test_the_first_rules_again(self) -> None:
+        for name, value in (("AlphaCase", "site3.example"), ("BetaCase", "site4.example"), ("AlphaCase", "site3.example")):
+            self.run_with(rule_set=self.rule_set("yara", name, value))
+        self.assertEqual(self.imports(), 3)
+        self.assert_nothing_is_missing()
+
+    def test_another_program_version(self) -> None:
+        self.run_with()
+        changed = "UPDATE artifact SET parser_version = 'next' WHERE evidence_source_id = ? AND artifact_type LIKE 'email%'"
+
+        def next_version(connection: sqlite3.Connection, _previous: int, current: int) -> bool:
+            connection.execute(changed, (current,))
+            connection.execute("UPDATE event SET description = description || ' (UTC)' WHERE evidence_source_id = ?", (current,))
+            return False
+
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", side_effect=next_version):
+            self.run_with()
+        self.assertEqual(self.imports(), 2)
+        self.assert_nothing_is_missing()
+
+    def test_the_answer_says_how_many_rows_are_left_out(self) -> None:
+        self.run_with()
+        database = CaseDatabase(self.output / "rapidtriage-case.db")
+        (case,) = database.list_cases()
+
+        def left_out() -> int:
+            return database.search_case(case_id=case.case_id, keywords=["memo"])["summary"]["same_row_in_later_import_count"]
+
+        self.assertEqual(left_out(), 0)
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", return_value=False):
+            record = self.run_with()
+        self.assertEqual(left_out(), record["same_rows_of_earlier_imports"])
+        self.assertGreater(left_out(), 0)
+
+    def test_a_row_the_earlier_import_held_twice_is_left_out_once(self) -> None:
+        self.run_with()
+        with closing(sqlite3.connect(self.output / "rapidtriage-case.db")) as connection:
+            columns = "case_id, evidence_source_id, path, normalized_path, extension, mime_type, size_bytes, hash_sha256, modified_at"
+            connection.execute(
+                f"INSERT INTO file_record (citation_id, {columns}) SELECT 'TWICE-1', {columns} FROM file_record WHERE path LIKE '%memo0.txt'"
+            )
+            connection.commit()
+        twice = len(self.shown("memo0"))
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", return_value=False):
+            self.run_with()
+        self.assertEqual(len(self.shown("memo0")), twice)
+
+
+if __name__ == "__main__":
+    unittest.main()

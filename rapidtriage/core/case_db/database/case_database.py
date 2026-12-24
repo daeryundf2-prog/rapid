@@ -515,6 +515,8 @@ class CaseDatabase(RunImports):
                 "match_count": len(matches),
                 "returned_count": len(matches),
                 "total_returnable_count": total_returnable_count,
+                # WHY: rows of earlier imports that a later import holds with the same values are left out; the evidence is shown once.
+                "same_row_in_later_import_count": row_filter.superseded_count,
                 "has_more": has_more,
                 "next_cursor": next_cursor,
                 **counts,

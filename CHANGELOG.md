@@ -952,8 +952,10 @@
 - A copied, moved or renamed run folder is searched through its own case DB and search index, also on a computer
   without the evidence and when the folder was made on Windows. The review board of a renamed folder shows its
   verdicts; they were missing before. A search that has to read the documents again says how many it could not read.
-  A case with verdicts comes before the empty one that earlier versions made for the new name. Case search shows a row
-  once when a resumed run was imported next to its earlier import; both imports stay in the case DB.
+  A case with verdicts comes before the empty one that earlier versions made for the new name. After a resume
+  with other rules, another mode or another program version, case search shows a row once when both imports hold it with
+  the same values, and says how many it left out (`same_row_in_later_import_count`). Rows that differ, and rows only the
+  earlier import holds, are all shown. Both imports stay in the case DB.
 - A rows file that ends between two rows is noticed by its recorded row count: the search index, the import into the case
   DB, the search without an index and the cover of the artifact export name the output. Totals of such an index are not called exact.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the

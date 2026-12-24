@@ -272,53 +272,6 @@ def _has_rows(connection: sqlite3.Connection, case_id: str, table: str) -> bool:
     return connection.execute(f"SELECT 1 FROM {table} WHERE case_id = ? LIMIT 1", (case_id,)).fetchone() is not None
 
 
-def superseded_rows(connection: sqlite3.Connection, case_id: str) -> dict[str, list[str]]:
-    """``{table: earlier imports}`` whose rows a later import of the same evidence into the case holds again.
-
-    A resumed run whose outputs changed (another program version, another output folder) is imported next to its
-    earlier import. An import is named ``<evidence source id>``, for ``artifact`` ``<id>:<artifact type>``, and only
-    where the later import holds at least as many rows, so that a cut or cancelled run hides nothing.
-    """
-    paths = {
-        int(row[0]): str(row[1])
-        for row in connection.execute("SELECT id, original_path FROM evidence_source WHERE case_id = ?", (case_id,))
-    }
-    groups: dict[tuple[str, str], list[int]] = {}
-    whole: set[int] = set()
-    for _summary, params in _import_records(connection, case_id):
-        source_id, fingerprint = params.get("evidence_source_id"), params.get("input_fingerprint")
-        if isinstance(source_id, int) and source_id in paths and fingerprint:
-            groups.setdefault((paths[source_id], str(fingerprint)), []).append(source_id)
-            if not params.get("unread_outputs"):
-                whole.add(source_id)
-    found: dict[str, list[str]] = {}
-    for sources in groups.values():
-        if len(sources) < 2:
-            continue
-        held = _rows_by_import(connection, case_id, sources)
-        for (table, source_id, artifact_type), rows in held.items():
-            if any(later > source_id and held.get((table, later, artifact_type), 0) >= rows for later in whole.intersection(sources)):
-                found.setdefault(table, []).append(f"{source_id}:{artifact_type}" if table == "artifact" else str(source_id))
-    return found
-
-
-def _rows_by_import(connection: sqlite3.Connection, case_id: str, sources: Sequence[int]) -> dict[tuple[str, int, str], int]:
-    """``{(table, evidence source id, artifact type): rows}``; of the documents only those with a text count."""
-    held: dict[tuple[str, int, str], int] = {}
-    wanted = f"case_id = ? AND evidence_source_id IN ({', '.join('?' for _ in sources)})"
-    for table, group, rows in (
-        ("file_record", "''", "COUNT(*)"),
-        ("event", "''", "COUNT(*)"),
-        ("indexed_document", "''", "SUM(body <> '')"),
-        ("artifact", "artifact_type", "COUNT(*)"),
-    ):
-        for source_id, name, count in connection.execute(
-            f"SELECT evidence_source_id, {group}, {rows} FROM {table} WHERE {wanted} GROUP BY 1, 2", (case_id, *sources)
-        ):
-            held[(table, int(source_id), str(name))] = int(count)
-    return held
-
-
 def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_id: int | None = None) -> str:
     """That an import (``source_id``, else any of the case) could not read some run outputs (empty: it read all)."""
     names: set[str] = set()
