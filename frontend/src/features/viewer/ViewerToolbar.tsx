@@ -29,7 +29,7 @@ import {
   storeNotice,
   unmarkActionOf,
 } from "../grid/reviewActions";
-import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
+import { getNoteDraft, getSessionNote, noteKey, setNoteDraft, setSessionNote } from "../grid/sessionNotes";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
@@ -88,7 +88,8 @@ export function ViewerToolbar({
 
   const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
 
-  // A different row closes the form and returns the menu to its first level.
+  // A different row closes the form (its unsaved text waits in 메모… of its own row) and returns the
+  // menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
   useEffect(() => {
     setNoteForm(null);
@@ -123,6 +124,11 @@ export function ViewerToolbar({
   const openNote = () => {
     const current = noteRow();
     if (!target || !current) return;
+    const draft = getNoteDraft(key);
+    if (draft) {
+      setNoteForm({ pin: draft.pin, initial: draft.text });
+      return;
+    }
     const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
     setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
   };
@@ -132,6 +138,7 @@ export function ViewerToolbar({
     if (!target || !current || !noteForm) return;
     const saved = (notice: string) => {
       setSessionNote(key, text.trim());
+      setNoteDraft(key, null);
       setNoteForm(null);
       announce(`메모를 저장했습니다.${notice}`);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -352,7 +359,11 @@ export function ViewerToolbar({
         <NoteForm
           initial={noteForm.initial}
           onSave={(text) => void saveNote(text)}
-          onCancel={() => setNoteForm(null)}
+          onEdit={(text) => setNoteDraft(key, text === noteForm.initial ? null : { text, pin: noteForm.pin })}
+          onCancel={() => {
+            setNoteDraft(key, null);
+            setNoteForm(null);
+          }}
         />
       ) : null}
     </>

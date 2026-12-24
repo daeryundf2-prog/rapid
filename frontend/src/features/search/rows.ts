@@ -203,7 +203,7 @@ async function scanPage(
   return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
-function isMissingIndex(error: unknown): error is ApiError {
+export function isMissingIndex(error: unknown): error is ApiError {
   // WHY: search/query also answers 404 / 409 for a missing hash set or an unfinished run; only NO_INDEX and CORRUPT_INDEX (rapidtriage/api/app/search_index_service.py) leave the artifacts to the scan.
   return (
     error instanceof ApiError &&

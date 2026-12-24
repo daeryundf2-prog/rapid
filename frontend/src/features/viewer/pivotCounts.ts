@@ -5,7 +5,7 @@
  * row) and cached per run, so J / K back and forth costs nothing.
  *
  *  - ±5분: `GET /timeline?from&to&limit=1` → `pagination.matched` (server row conditions).
- *  - 같은 대상: `GET /search?keyword=<value>&search_mode=exact&limit=1` → `summary.match_count`.
+ *  - 같은 대상: `POST /search/count` on the run's index, else the rows of `GET /search`.
  *  - 같은 원본 파일: artifacts `path_contains` pages (server filter; counted up to a cap), the
  *    timeline by one capped scan per run that counts every source path at once (the timeline API
  *    has no path filter), files / docs by their own path.
@@ -18,6 +18,9 @@ import type { GridRow } from "../../contracts/collection";
 import type { Route } from "../../router";
 import { isRecord } from "../grid/columns/common";
 import { timelinePathOf } from "../grid/columns/timeline";
+import { countSearch } from "../search/api";
+import { searchPlan } from "../search/queryModel";
+import { isMissingIndex } from "../search/rows";
 import type { Pivot } from "./pivots";
 
 export interface PivotCount {
@@ -53,13 +56,23 @@ async function timelineWindowCount(runId: string, route: Route, signal: AbortSig
 export const SEARCH_LIST_LIMIT = 1000;
 
 /**
- * 같은 대상: exactly the request the search grid makes when the pivot opens it (`searchSpec(q)`:
- * the routed keywords with the analyst's search options, up to 1,000 rows), so the count is the
- * number of rows the list will show. (`summary.match_count` is capped by the request's `limit`.)
+ * 같은 대상: what the search grid runs when the pivot opens it (`searchSpec(q)`: the routed keywords
+ * with the analyst's search options) — the run's index when it has one, else the scan of up to
+ * 1,000 rows — so the count is the number of rows the list will show. (`summary.match_count` is capped by the request's `limit`.)
  */
 async function searchCount(runId: string, route: Route, signal: AbortSignal): Promise<PivotCount | null> {
   const search = searchSpec(route.q);
   if (!search) return null;
+  const plan = searchPlan(search);
+  if (plan.kind === "index") {
+    try {
+      const counted = await countSearch(runId, plan.q, signal);
+      if (counted.error) throw new Error(counted.error);
+      return counted.count === null ? null : { count: counted.count, capped: !counted.exact };
+    } catch (error) {
+      if (!isMissingIndex(error)) throw error;
+    }
+  }
   const page = await fetchSearchRows(runId, { search }, SEARCH_LIST_LIMIT, signal);
   return { count: page.rows.length, capped: page.truncated || page.rows.length >= SEARCH_LIST_LIMIT };
 }

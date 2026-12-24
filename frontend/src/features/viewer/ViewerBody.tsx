@@ -36,6 +36,8 @@ export interface ViewerBodyProps {
   /** Preview still loading and no mode chosen yet (artifact rows resolve to 메타 immediately). */
   resolving: boolean;
   highlight: ViewerTarget["highlight"];
+  /** Bumped by every "원본 위치 열기": the view starts again at the location. */
+  openSeq?: number;
   previewState: AsyncState<SourcePreview>;
   metadata: SourceMetadata | null;
   metadataError: string | null;
@@ -54,13 +56,13 @@ export interface ViewerBodyProps {
 
 /** The active mode's view of the target: loading and error states first, then one view per mode. */
 export function ViewerBody(props: ViewerBodyProps) {
-  const { target, mode, previewState, metadata, highlight } = props;
+  const { target, mode, previewState, metadata, highlight, openSeq = 0 } = props;
   // Fetch the mode's view chunk alongside the preview (a deep link knows its mode before the
   // preview arrives), so the view renders as soon as the preview does.
   useEffect(() => {
     FORMAT_VIEWS[mode]?.preload();
   }, [mode]);
-  const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}`;
+  const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}|${openSeq}`;
   const recordKey = `${target.ref.collection}:${target.ref.locator}`;
   const preview = previewState.status === "ok" ? previewState.data : null;
   if (
@@ -164,7 +166,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       // table, never the previous row's page (D30-2).
       return (
         <SqliteView
-          key={`${preview.path}|${recordKey}`}
+          key={`${preview.path}|${recordKey}|${openSeq}`}
           runId={target.runId}
           preview={preview}
           highlight={highlight}
