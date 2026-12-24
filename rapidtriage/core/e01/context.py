@@ -21,6 +21,8 @@ class ExtractionContext:
     tool_preflight: list[dict[str, object]]
     missing_tools: list[str]
     command_history: list[dict[str, object]]
+    # WHY: start sector of the partition whose evidence files an earlier extraction left in extract_dir.
+    earlier_start_sector: int | None = None
 
     def checkpoint_payload(self, **fields: object) -> dict[str, object]:
         """A checkpoint of a run that has not completed yet, with the run's own ``fields``."""
@@ -28,6 +30,7 @@ class ExtractionContext:
             "profile_version": E01_STAGE_CHECKPOINT_VERSION,
             "source_signature": self.source_signature,
             "requested_start_sector": self.requested_start_sector,
+            "earlier_start_sector": self.earlier_start_sector,
             "segment_set_profile": self.segment_set_profile,
             "completed": False,
             "resume_ready": False,

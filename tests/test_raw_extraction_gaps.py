@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows.filesystem import collect_recovered_ads_artifacts
-from rapidtriage.core import disk_image, e01, virtual_disk
+from rapidtriage.core import disk_image, e01, e01_native, virtual_disk
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.extraction_failures import parse_tsk_recover_stderr
 from rapidtriage.core.files import run_files_scan
@@ -22,6 +23,7 @@ from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionError,
     extract_virtual_disk_to_directory,
 )
+from tests.fat_volume_gen import SECTOR, FatBuilder, mbr
 from tests.test_rapidtriage_extraction_gaps import fls_row, stream_runner_factory
 
 ZONE_LISTING = b"".join((
@@ -235,6 +237,116 @@ class OneImagePerFolderTests(ImageCase):
         self.assertFalse((result.extract_dir / "only-before.txt").exists())
         self.assertTrue((self.root / "stage-previous-1" / "filesystem" / "only-before.txt").is_file())
         self.assertIn("stage-previous-1", result.warnings[0])
+
+    def two_partitions(self) -> tuple[bytes, int]:
+        """An MBR disk with one file in each FAT partition, the first the larger, and the start sector of the second."""
+        fat = FatBuilder(16, 9000)
+        fat.add(fat.root, "P1_only.txt", b"x" * 2000)
+        second = FatBuilder(16, 5000)
+        second.add(second.root, "P2_only.txt", b"x" * 2000)
+        first_volume = fat.image()
+        return mbr([(6, first_volume), (6, second.image())]), 64 + len(first_volume) // SECTOR
+
+    def names(self, folder: Path) -> list[str]:
+        return sorted(path.name for path in folder.rglob("*_only.txt"))
+
+    def test_two_partitions_of_a_raw_image_are_never_in_one_folder(self) -> None:
+        data, second = self.two_partitions()
+        self.image.write_bytes(data)
+        self.absent = {"mmls", "tsk_recover"}
+        stage = self.root / "stage"
+        original = disk_image.extraction.recover_raw_image
+
+        def cut(*args, **options):
+            original(*args, **options)
+            raise KeyboardInterrupt
+
+        for label, interrupted, first, then in (
+            ("named, then not named", False, second, None),
+            ("not named, then named", False, None, second),
+            ("interrupted, then named", True, second, 64),
+            ("interrupted, then not named", True, second, None),
+        ):
+            with self.subTest(label):
+                shutil.rmtree(stage, ignore_errors=True)
+                if interrupted:
+                    with mock.patch.object(disk_image.extraction, "recover_raw_image", cut), self.assertRaises(KeyboardInterrupt):
+                        self.run_tools(self.image, partition_start_sector=first)
+                else:
+                    self.run_tools(self.image, partition_start_sector=first)
+                before = self.tree()
+                with self.assertRaisesRegex(disk_image.DiskImageExtractionError, "다른 파티션"):
+                    self.run_tools(self.image, partition_start_sector=then)
+                self.assertEqual(self.tree(), before)
+                self.assertEqual(len(self.names(stage)), 1)
+                self.assertEqual(self.names(self.run_tools(self.image, partition_start_sector=first).extract_dir), self.names(stage))
+
+    def test_the_tools_may_not_pick_another_partition_than_the_built_in_reader(self) -> None:
+        data, second = self.two_partitions()
+        self.image.write_bytes(data)
+        self.absent = {"mmls", "tsk_recover"}
+        self.run_tools(self.image)
+        self.absent = set()
+        with mock.patch.object(self, "tool", self.table(second)), self.assertRaisesRegex(disk_image.DiskImageExtractionError, "다른 파티션"):
+            self.run_tools(self.image)
+        self.assertNotIn("tsk_recover", self.workflow())
+
+    def table(self, start: int):
+        def tool(command):
+            result = ImageCase.tool(self, command)
+            if command[0] == "mmls" and result.stdout.startswith("001"):
+                result.stdout = f"001: {start:010d} 0000020000 NTFS\n"
+            return result
+
+        return tool
+
+    def test_a_named_partition_is_resumed_when_it_is_also_the_default_one(self) -> None:
+        self.run_tools(self.image, partition_start_sector=2048)
+        self.commands.clear()
+        self.run_tools(self.image)
+        self.assertEqual(self.workflow(), ["mmls"])
+
+    def test_an_e01_whose_engine_picks_another_partition_is_refused(self) -> None:
+        image = self.root / "disk.E01"
+        image.write_bytes(b"EVF")
+        self.absent = {"ewfmount"}
+        self.run_tools(image)
+        (self.root / "stage" / "fs" / "Users" / "setup.exe").write_bytes(b"changed copy")
+        before = self.tree()
+        with mock.patch.object(self, "tool", self.table(4096)), self.assertRaisesRegex(e01.E01ExtractionError, "다른 파티션"):
+            self.run_tools(image)
+        self.assertEqual(self.tree(), before)
+
+    def test_an_interrupted_built_in_e01_extraction_names_its_partition(self) -> None:
+        data, second = self.two_partitions()
+        image = self.root / "disk.E01"
+        image.write_bytes(data)
+        original = e01_native.extract_e01_native
+
+        def cut(*args, **options):
+            original(*args, **options)
+            raise KeyboardInterrupt
+
+        def run(sector: int | None):
+            return e01.extract_e01_to_directory(
+                image, self.root / "stage", partition_start_sector=sector, runner=self.tool, tool_resolver=lambda _name: None
+            )
+
+        def opened(paths):
+            return e01_native.RawMediaHandle(*paths)
+
+        with (
+            mock.patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=True),
+            mock.patch("rapidtriage.core.e01.extraction.open_ewf_segments", opened),
+            mock.patch("rapidtriage.core.e01_native.extraction.open_ewf_segments", opened),
+        ):
+            with mock.patch.object(e01_native, "extract_e01_native", cut), self.assertRaises(KeyboardInterrupt):
+                run(second)
+            before = self.tree()
+            with self.assertRaisesRegex(e01.E01ExtractionError, "다른 파티션"):
+                run(None)
+            self.assertEqual(self.tree(), before)
+            self.assertEqual(self.names(run(second).extract_dir), ["P2_only.txt"])
 
 
 def qcow2(backing: str = "", data_file: str = "") -> bytes:

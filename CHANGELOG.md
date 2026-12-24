@@ -880,8 +880,10 @@
 - A file Sleuth Kit could not copy in full was listed as a complete file, often with 0 bytes. Its row now says that the
   content was not read and gives the size in the file system, and the run report counts and names such files.
 - A second image extracted into the same output folder (E01, raw, virtual disk) was mixed with the files of the first.
-  It is refused now, as is another partition of the same image; choose an empty output folder. Resuming the same image
-  works as before. When the image itself has changed, the earlier result is moved to `<folder>-previous-1` first.
+  It is refused now, as is another partition of the same image, also when no partition was named, when the first
+  extraction was cut off, or when another extraction tool picks another one; choose an empty output folder. Resuming
+  the same image works as before. When the image itself has changed, the earlier result is moved to
+  `<folder>-previous-1` first.
 - Large raw and virtual disks stopped after one hour. The time limit grows with the size, as for E01 images.
 - A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
   the same at a damaged table name.

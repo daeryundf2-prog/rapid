@@ -6,6 +6,11 @@ import itertools
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..extraction_failures import (
+    ADS_MAP_NAME,
+    LONG_PATH_MAP_NAME,
+    ZERO_BYTE_LISTING_NAME,
+)
 from .contract import E01ExtractionError
 
 
@@ -15,6 +20,34 @@ def _image_files(signature: object) -> list[Mapping[str, object]]:
         return []
     rows = signature.get("segments") or signature.get("parts")
     return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+
+
+class OtherPartitionError(E01ExtractionError):
+    """The folder holds the files of another partition of the image."""
+
+
+def _refusal(found: str, extract_dir: Path) -> str:
+    return (
+        f"출력 폴더에 {found} 이미 있어 추출하지 않았습니다. 두 증거의 파일이 한 결과에 섞이기 때문입니다. "
+        f"기존 결과는 그대로 있습니다. 비어 있는 다른 출력 폴더를 지정하세요: {extract_dir}"
+    )
+
+
+def holds_extracted_files(stage: Path, extract_dir: Path) -> bool:
+    """Whether an earlier extraction left files, or files known from a listing only, in ``stage``."""
+    if extract_dir.is_dir() and next(extract_dir.iterdir(), None) is not None:
+        return True
+    return any((stage / name).is_file() for name in (ADS_MAP_NAME, LONG_PATH_MAP_NAME, ZERO_BYTE_LISTING_NAME))
+
+
+def refuse_other_partition(extract_dir: Path, earlier_sector: int | None, start_sector: int | None) -> None:
+    """Refuse to extract ``start_sector`` over the files of ``earlier_sector`` (``None``: the folder holds none).
+
+    Called when the partition is known: without an examiner's choice the engines can pick different ones.
+    """
+    if earlier_sector is not None and earlier_sector != (start_sector or 0):
+        found = f"이 이미지의 다른 파티션(시작 섹터 {earlier_sector})에서 추출한 파일이"
+        raise OtherPartitionError(_refusal(found, extract_dir))
 
 
 def claim_extraction_folder(
@@ -32,7 +65,7 @@ def claim_extraction_folder(
     result is moved aside whole; the returned warning names where to. ``former_path`` is what earlier
     versions recorded as the path of this image.
     """
-    if not extract_dir.is_dir() or next(extract_dir.iterdir(), None) is None:
+    if not holds_extracted_files(stage, extract_dir):
         return []
     earlier, current = _image_files(checkpoint.get("source_signature")), _image_files(source_signature)
     if not earlier:
@@ -44,10 +77,7 @@ def claim_extraction_folder(
     else:
         found = ""
     if found:
-        raise E01ExtractionError(
-            f"출력 폴더에 {found} 이미 있어 추출하지 않았습니다. 두 증거의 파일이 한 결과에 섞이기 때문입니다. "
-            f"기존 결과는 그대로 있습니다. 비어 있는 다른 출력 폴더를 지정하세요: {extract_dir}"
-        )
+        raise E01ExtractionError(_refusal(found, extract_dir))
     if earlier == current:
         return []
     aside = next(
