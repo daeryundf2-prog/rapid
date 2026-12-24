@@ -98,12 +98,12 @@ def test_pages_of_another_database_never_become_rows(tmp_path: Path, rows: int) 
 @pytest.mark.parametrize("still_there", [True, False])
 def test_a_journal_that_names_another_file_never_reaches_that_file(tmp_path: Path, still_there: bool) -> None:
     database = _unfinished_write(tmp_path / "evidence", "History")
-    victim = tmp_path / "analyst.txt"
+    victim = tmp_path / "분석관.txt"
     victim.write_text("keep", encoding="utf-8")
     if still_there:
         (database.parent / victim.name).write_bytes(b"")
     name = str(victim).encode()
-    record = bytes(4) + name + len(name).to_bytes(4, "big") + sum(name).to_bytes(4, "big") + JOURNAL_MAGIC
+    record = bytes(4) + name + len(name).to_bytes(4, "big") + (sum(byte - 256 if byte > 127 else byte for byte in name) % 2**32).to_bytes(4, "big") + JOURNAL_MAGIC
     with Path(f"{database}-journal").open("ab") as journal:
         journal.write(record)
 

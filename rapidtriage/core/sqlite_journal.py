@@ -7,12 +7,14 @@ another database, and applying them destroys the copy, so both states are read a
 
 from __future__ import annotations
 
+import filecmp
 import shutil
 import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from .sqlite_salvage import find_damage
 
@@ -40,14 +42,14 @@ def read_with_journal(working: Path, journal: Path, *, wal_present: bool, open_c
     shutil.copyfile(working, undone)
     if not _copy_journal(journal, undone.with_name(undone.name + "-journal")):
         return JournalOutcome(NO_CHANGE, working)
-    misfit = _misfit(journal.read_bytes(), working)
+    misfit = _misfit(journal, working)
     try:
         with closing(open_copy(undone, "mode=rw")) as connection:
             connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
             undone_rows, sound = _row_counts(connection), not find_damage(connection)
     except sqlite3.Error:
         undone_rows, sound = {}, False
-    if sound and undone.read_bytes() == working.read_bytes():
+    if sound and filecmp.cmp(undone, working, shallow=False):
         return JournalOutcome(NO_CHANGE, working)
     try:
         with closing(open_copy(working, "mode=ro&immutable=1")) as connection:
@@ -83,7 +85,7 @@ def _different_rows(read: Mapping[str, int], other: Mapping[str, int], other_ko:
     return f" 건수가 달라지는 표: {shown}{' 등' if len(tables) > _MAX_DIFFERENT_TABLES else ''}."
 
 
-def _misfit(journal: bytes, database: Path) -> str:
+def _misfit(journal: Path, database: Path) -> str:
     """Why the journal cannot be shown to belong to the database; empty when its numbers agree with the header of the database.
 
     WHY: evidence claim: the pages of another database passed the structure check of SQLite and gave six visits nobody made.
@@ -91,12 +93,14 @@ def _misfit(journal: bytes, database: Path) -> str:
     (offsets 24 and 92), and the journal states the size before the write."""
     with database.open("rb") as handle:
         stored = handle.read(100)
-    page_size, pages = int.from_bytes(journal[24:28], "big"), int.from_bytes(journal[16:20], "big")
+    with journal.open("rb") as handle:
+        header = handle.read(28)
+        page_size, pages = int.from_bytes(header[24:28], "big"), int.from_bytes(header[16:20], "big")
+        before = _journaled_first_page(handle, header, page_size) or stored
     # WHY: SQLite file format, offset 16: 1 stands for a page of 65,536 bytes.
     stored_page_size = int.from_bytes(stored[16:18], "big")
     if page_size != (65536 if stored_page_size == 1 else stored_page_size):
         return "저널의 쪽 크기가 DB와 달라 이 DB의 저널이 아닙니다"
-    before = _journaled_first_page(journal, page_size) or stored
     if before[24:28] != before[92:96] or int.from_bytes(before[28:32], "big") != pages:
         return (
             f"저널에 적힌 DB 크기({pages:,}쪽)가 DB 머리말({int.from_bytes(before[28:32], 'big'):,}쪽)과 맞지 않아 "
@@ -107,21 +111,26 @@ def _misfit(journal: bytes, database: Path) -> str:
     return ""
 
 
-def _journaled_first_page(journal: bytes, page_size: int) -> bytes:
-    """Page 1 as it was before the write, or empty when the journal does not hold it."""
-    sector = int.from_bytes(journal[20:24], "big")
+def _journaled_first_page(journal: BinaryIO, header: bytes, page_size: int) -> bytes:
+    """The first 100 bytes of page 1 as they were before the write, or empty when the journal does not hold it."""
+    sector = int.from_bytes(header[20:24], "big")
     if sector < 32 or sector > 65536 or sector & (sector - 1):
         sector = 512
+    size = journal.seek(0, 2)
     offset = 0
-    while journal[offset : offset + 8] == JOURNAL_MAGIC:
-        records = int.from_bytes(journal[offset + 8 : offset + 12], "big")
+    while header[:8] == JOURNAL_MAGIC:
+        records = int.from_bytes(header[8:12], "big")
         position = offset + sector
-        while records and position + 4 + page_size <= len(journal):
-            if journal[position : position + 4] == b"\0\0\0\1":
-                return journal[position + 4 : position + 104]
+        while records and position + 4 + page_size <= size:
+            journal.seek(position)
+            record = journal.read(104)
+            if record[:4] == b"\0\0\0\1":
+                return record[4:]
             position += page_size + 8
             records -= 1
         offset = -(-position // sector) * sector
+        journal.seek(offset)
+        header = journal.read(12)
     return b""
 
 
@@ -130,24 +139,33 @@ def _copy_journal(source: Path, target: Path) -> bool:
 
     WHY: SQLite file format: a write to several databases ends when their super-journal is deleted, and the journal ends
     with the path of that file. SQLite looks for the path and deletes the file, here a path of the evidence on this PC."""
-    data = source.read_bytes()
-    while (start := _super_journal_start(data)) is not None:
-        name = data[start + 4 : -16].decode("utf-8", "replace").replace("\\", "/").rsplit("/", 1)[-1]
-        if not name or not source.with_name(name).is_file():
-            return False
-        data = data[:start]
-    target.write_bytes(data)
+    shutil.copyfile(source, target)
+    with target.open("r+b") as journal:
+        while (record := _super_journal(journal)) is not None:
+            start, name = record
+            if not name or not source.with_name(name).is_file():
+                return False
+            journal.truncate(start)
     return True
 
 
-def _super_journal_start(data: bytes) -> int | None:
-    if len(data) < 28 or data[-8:] != JOURNAL_MAGIC:
+def _super_journal(journal: BinaryIO) -> tuple[int, str] | None:
+    """``(where the record starts, name without folder)`` of the super-journal named at the end of the journal."""
+    size = journal.seek(0, 2)
+    if size < 28:
         return None
-    length, checksum = int.from_bytes(data[-16:-12], "big"), int.from_bytes(data[-12:-8], "big")
-    start = len(data) - 16 - length - 4
-    if not length or start < 28 or sum(data[start + 4 : -16]) & 0xFFFFFFFF != checksum:
+    journal.seek(size - 16)
+    tail = journal.read(16)
+    length, checksum = int.from_bytes(tail[:4], "big"), int.from_bytes(tail[4:8], "big")
+    start = size - 16 - length - 4
+    if tail[8:] != JOURNAL_MAGIC or not length or start < 28:
         return None
-    return start
+    journal.seek(start + 4)
+    name = journal.read(length)
+    # WHY: SQLite adds the bytes of the name as signed characters, so a Korean path of the evidence gives another sum.
+    if checksum not in {sum(name) & 0xFFFFFFFF, sum(byte - 256 if byte > 127 else byte for byte in name) & 0xFFFFFFFF}:
+        return None
+    return start, name.decode("utf-8", "replace").replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def _row_counts(connection: sqlite3.Connection) -> dict[str, int]:
