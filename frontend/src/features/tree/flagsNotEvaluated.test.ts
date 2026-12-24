@@ -32,6 +32,11 @@ describe("특이사항 rules that judged nothing (/tree flags.not_evaluated)", (
     });
   });
 
+  it("states the times no incident window can decide", () => {
+    expect(treeFlagsSection(tree({ zone_undetermined_times: 20 }))?.zoneUndetermined).toBe(20);
+    expect(treeFlagsSection(tree({ zone_undetermined_times: 0 }))?.zoneUndetermined).toBeUndefined();
+  });
+
   it("claims nothing for a flag set that does not record them", () => {
     expect(treeFlagsSection(tree({ not_evaluated: null }))?.notEvaluated).toBeUndefined();
   });

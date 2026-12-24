@@ -11,9 +11,11 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.windows.system.setupapi_usb import (
+    collect_setupapi_usb_artifacts,
     setupapi_usb_device_rows,
 )
 from rapidtriage.core.case import source_row_time
@@ -38,6 +40,7 @@ from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 from rapidtriage.core.triage_rules import messenger, mobile  # noqa: F401
 from rapidtriage.core.triage_rules.base import RULE_CLASSES, FlagContext, RowView
+from rapidtriage.core.triage_rules.stage import limit_messages
 from rapidtriage.core.user_activity import classify_row
 from tests.search_index_fixture import build_fixture_run, write_kind
 
@@ -331,6 +334,38 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual((both.run_counts, both.run_count), ({"Prefetch": 5, "UserAssist": 5}, None))
         (one,) = build_installed_program_rows([], traces[:1])
         self.assertEqual((one.run_counts, one.run_count), ({"Prefetch": 5}, 5))
+
+
+class RecordedDayRuleTests(unittest.TestCase):
+    """A day without a time of day has no hour, no place in a 30 minute window and no order within its day."""
+
+    @staticmethod
+    def hits(rule_id: str, stamps: list[str], ctx: FlagContext) -> int:
+        rule = RULE_CLASSES[rule_id]()
+        for index, stamp in enumerate(stamps):
+            details = {"source_path": "sms.csv", "message_id": index, "direction": "outgoing", "timestamp": stamp, "timestamp_timezone": "local-unknown"}
+            row = {"artifact_type": "mobile-message", "path": "sms.csv", "details": details}
+            rule.apply(RowView(kind="mobile-export", collection="artifacts", source_kind="mobile-export", index=index, row=row), ctx)
+        return len(list(rule.finalize(ctx)))
+
+    def test_days_are_no_night_burst_and_no_reversed_order(self) -> None:
+        days = ["2024-01-15"] * 20
+        self.assertEqual(self.hits("messenger.late_night_burst", days, FlagContext()), 0)
+        self.assertEqual(self.hits("mobile.call_burst_event", days, FlagContext()), 0)
+        self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15"], FlagContext()), 0)
+        self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15", "2024-01-15T09:30:00"], FlagContext()), 1)
+
+    def test_a_day_is_inside_a_window_only_as_a_whole(self) -> None:
+        day = RowView(kind="k", collection="artifacts", source_kind="k", index=0, row={"details": {"timestamp": "2024-01-15", "timestamp_timezone": "local-unknown"}}).time("timestamp")
+        at = dt.datetime.fromisoformat
+        # WHY: at UTC-12:00 the day ends at 2024-01-16T12:00Z, at UTC+14:00 it starts at 2024-01-14T10:00Z.
+        self.assertTrue(FlagContext(incident_start=at("2024-01-14T10:00:00+00:00"), incident_end=at("2024-01-16T12:00:00+00:00")).in_incident(day))
+        partly = FlagContext(incident_start=at("2024-01-14T10:00:00+00:00"), incident_end=at("2024-01-16T11:00:00+00:00"))
+        self.assertEqual((partly.in_incident(day), partly.incident_undetermined), (False, 1))
+
+    def test_the_undetermined_count_is_reported(self) -> None:
+        self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 20}}), ["시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각: 20건"])
+        self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 0}}), [])
 
 
 class DateOnlyTests(unittest.TestCase):
