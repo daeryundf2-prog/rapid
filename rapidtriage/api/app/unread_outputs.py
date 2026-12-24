@@ -2,13 +2,17 @@
 
 An output lost after the run ended has no parser error and no warning, so without this check the
 tree counted its kind as 0 and the problem list was empty. The check stays cheap: a large output is
-judged by its first and last bytes, not parsed.
+judged by its first and last bytes and by the lines that name its rows file, not parsed.
 """
 
 from __future__ import annotations
 
+import json
+import mmap
 import os
+import re
 from collections.abc import Iterator, Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +21,7 @@ from fastapi import HTTPException
 from ...core.artifact_profiles import payload_record_count
 from ...core.jobs import RunJobStore, read_output_json
 from .helpers import get_output_path
+from .json_rows import Revision, file_revision
 from .jsonl_records import iter_artifact_records, jsonl_records_path
 
 ROW_OUTPUTS = ("files", "docs", "timeline", "indicators")
@@ -25,9 +30,13 @@ OUTSIDE = "처리 작업 결과 폴더 밖을 가리킵니다"
 CUT_OFF = "내용이 잘렸거나 깨졌습니다"
 ROWS_MISSING = "행 파일이 없습니다"
 ROWS_CUT_OFF = "행 파일이 잘렸거나 깨졌습니다"
-# WHY: an output whose rows lie in a JSONL file stays below this many bytes, so parsing it to find that file is cheap.
+# WHY: up to this many bytes an output is parsed whole, which also finds damage between its two ends.
 PARSED_MAX_BYTES = 1024 * 1024
 _EDGE_BYTES = 4096
+# WHY: a run writes its outputs with two spaces of indent and a JSON string holds no raw line break, so a line
+# that starts like this is a top-level member and never evidence text of a preview row.
+_INDENTED = re.compile(rb'\{\r?\n  "')
+_ROWS_MEMBER = re.compile(rb'\n  "(records_path|records_file)": ("(?:[^"\\]|\\.)*")')
 
 
 def _edges(path: Path) -> tuple[bytes, bytes]:
@@ -38,13 +47,29 @@ def _edges(path: Path) -> tuple[bytes, bytes]:
         return head, handle.read().rstrip()
 
 
+@lru_cache(maxsize=1024)
+def _rows_members(path: Path, _revision: Revision) -> Mapping[str, object]:
+    """``records_path`` / ``records_file`` of a large output, found without parsing its rows."""
+    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if _INDENTED.match(data) is None:
+            return read_output_json(path)
+        found: dict[str, object] = {}
+        position = data.find(b'\n  "records_')
+        while position >= 0:
+            member = _ROWS_MEMBER.match(data, position)
+            if member is not None:
+                found[member[1].decode()] = json.loads(member[2])
+            position = data.find(b'\n  "records_', position + 1)
+        return found
+
+
 def _file_problem(path: Path) -> str | None:
     head, tail = _edges(path)
     if not head.startswith(b"{") or not tail.endswith(b"}"):
         return CUT_OFF
-    if path.stat().st_size > PARSED_MAX_BYTES:
-        return None
-    records = jsonl_records_path(read_output_json(path), path)
+    stat = path.stat()
+    large = stat.st_size > PARSED_MAX_BYTES
+    records = jsonl_records_path(_rows_members(path, file_revision(stat)) if large else read_output_json(path), path)
     if records is None:
         return None
     if not records.is_file():
