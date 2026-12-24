@@ -48,6 +48,7 @@ from .windows.shellbags import WindowsShellbagsProvider
 from .windows.system import WindowsSystemArtifactsProvider
 
 PLUGIN_FILE_PATTERN = "*_provider.py"
+PLUGIN_MODULE_PREFIX = "rapidtriage_ext_"
 PLUGIN_DIRS_ENV = "RAPIDTRIAGE_PLUGIN_DIRS"
 
 # Per-process collect() memo shared by the manifest stage and the artifacts
@@ -191,7 +192,7 @@ def plugin_search_dirs(env: Mapping[str, str] | None = None) -> list[Path]:
 
 
 def _load_plugin_module(path: Path):
-    spec = importlib.util.spec_from_file_location(f"rapidtriage_ext_{path.stem}", path)
+    spec = importlib.util.spec_from_file_location(f"{PLUGIN_MODULE_PREFIX}{path.stem}", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot build a module spec for {path}")
     module = importlib.util.module_from_spec(spec)

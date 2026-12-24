@@ -11,6 +11,7 @@ export { fieldLabel, humanizeKey } from "./keyLabels";
 export { isGovernanceKey } from "./keys";
 export type { FieldSheet } from "./model";
 export {
+  fieldTimeZone,
   layoutFields,
   type RecordLayout,
   recordIdentifier,

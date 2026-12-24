@@ -112,7 +112,7 @@ class CallBurst(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("timestamp")
-        if moment is not None and (not ctx.has_incident_window or ctx.in_incident(moment)):
+        if moment is not None and (not ctx.has_incident_window or ctx.in_incident(moment, row.ref)):
             self.items[export_of(row)].append((moment, row.ref))
         return None
 
@@ -140,7 +140,7 @@ class AppInstalledRecent(Rule):
         if not keyword:
             return None
         installed = row.time("installed_at", "first_install_time", "timestamp")
-        if ctx.has_incident_window and not ctx.in_incident(installed):
+        if ctx.has_incident_window and not ctx.in_incident(installed, row.ref):
             return None
         return RuleResult(evidence(app=name.strip(), keyword=keyword, installed_at=installed))
 

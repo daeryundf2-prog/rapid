@@ -30,6 +30,9 @@ source_counts: {
 event_type_counts: {
 [k: string]: number | undefined
 }
+merged_event_type_counts?: {
+[k: string]: number | undefined
+}
 earliest_event_at: (string | null)
 latest_event_at: (string | null)
 matched_rule_count?: number

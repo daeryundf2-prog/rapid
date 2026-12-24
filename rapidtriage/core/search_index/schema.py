@@ -30,9 +30,9 @@ from ..evidence_text import EvidenceConnection, json_text
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v2"
+INDEX_VERSION = "search-index-v3"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v3"
+FLATTEN_VERSION = "flatten-v4"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS search_doc (
     ext TEXT NOT NULL DEFAULT '',
     size INTEGER,
     ts INTEGER,
+    ts_wall TEXT NOT NULL DEFAULT '',
     ts_kind TEXT NOT NULL DEFAULT '',
     ts_family TEXT NOT NULL DEFAULT '',
     ts_labels TEXT NOT NULL DEFAULT '',
@@ -130,6 +131,11 @@ CREATE INDEX IF NOT EXISTS search_field_doc ON search_field(doc_id);
 CREATE INDEX IF NOT EXISTS search_hash_value ON search_hash(algorithm, value);
 CREATE INDEX IF NOT EXISTS search_hash_doc ON search_hash(doc_id);
 """
+
+
+def zone_undetermined_count(connection: sqlite3.Connection) -> int:
+    """Times kept as the evidence wrote them (``ts_wall``) because they name no UTC instant."""
+    return int(connection.execute("SELECT COUNT(*) FROM search_doc WHERE ts_wall != ''").fetchone()[0])
 
 
 def media_missing_hash_counts(connection: sqlite3.Connection) -> dict[str, int]:

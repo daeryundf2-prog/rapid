@@ -187,7 +187,8 @@ class RunLifecycleModel(RuleBasedStateMachine):
     @rule(lose_fingerprint=st.booleans())
     def resume_published_run(self, lose_fingerprint):
         # WHY: The public resume path reads the saved evidence fingerprint before calculating collector bindings.
-        output = self.base / "public-run"
+        # WHY: a run refuses the folder that holds the results of another evidence source.
+        output = self.base / f"public-run-{int(self.key[0])}"
         options = {"eventlog": {"evtx_engine": self.key[2]}}
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "eventlog"]
         args = dict(mode="seizure", output_dir=output, case_db=False, skip_tasks=skip, collector_options=options)

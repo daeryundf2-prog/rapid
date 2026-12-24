@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "windows-os-account"
-PARSER_VERSION = "windows-os-account-v11"
+PARSER_VERSION = "windows-os-account-v12"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(

@@ -20,6 +20,15 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from ..evidence_zone import field_time_zone
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
+    WALL_CLOCK_MAX_EAST,
+    WALL_CLOCK_MAX_WEST,
+    is_date_only,
+)
+
 GRADES = ("A", "B", "C")
 GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
@@ -134,11 +143,22 @@ class RowView:
         return None
 
     def time(self, *keys: str) -> dt.datetime | None:
+        """The first readable time among ``keys``; one whose zone the record leaves open is a wall clock (:data:`WALL_CLOCK`)."""
         for key in keys:
-            moment = parse_time(self.get(key))
+            value = self.get(key)
+            moment = parse_time(value, self.time_zone(key))
             if moment is not None:
                 return moment
         return None
+
+    def time_zone(self, key: str) -> str:
+        """Zone of an offset-free ``key``: the record's label or declaration. An event log export is read
+        as UTC (``timestamp_utc_basis``), anything else without a statement as undetermined."""
+        if self.collection == "files":
+            return str(self.details.get("fs_timezone") or "UTC")
+        if self.source_kind == "eventlog" or self.type in ("eventlog-event", "eventlog-detection"):
+            return "UTC"
+        return field_time_zone(self.type, self.details, key) or UNDECLARED_WALL_CLOCK_TIMEZONE
 
     def number(self, *keys: str) -> float | None:
         return as_number(self.get(*keys))
@@ -289,10 +309,34 @@ class FlagContext:
     file_paths_known: bool = False
     hostnames: set[str] = field(default_factory=set)
     shared: dict[str, Any] = field(default_factory=dict)
+    # WHY: a wall clock that only some UTC offsets put inside the incident window is counted, not decided.
+    incident_undetermined: int = 0
+    _undetermined: tuple[RowRef | None, set[dt.datetime]] = field(default_factory=lambda: (None, set()))
 
-    def in_incident(self, moment: dt.datetime | None) -> bool:
+    def _count_undetermined(self, moment: dt.datetime, ref: RowRef | None) -> None:
+        # WHY: several rules ask about one timestamp of a row, one row after the other; it is one time.
+        if ref is None or ref != self._undetermined[0]:
+            self._undetermined = (ref, set())
+        if moment not in self._undetermined[1]:
+            self._undetermined[1].add(moment)
+            self.incident_undetermined += 1
+
+    def in_incident(self, moment: dt.datetime | None, ref: RowRef | None = None) -> bool:
+        """Whether ``moment``, a time of the row ``ref``, lies in the incident window."""
         if moment is None or (self.incident_start is None and self.incident_end is None):
             return False
+        if is_wall_clock(moment):
+            first = moment - WALL_CLOCK_MAX_EAST
+            last = moment + WALL_CLOCK_MAX_WEST + (_DAY if is_day_only(moment) else dt.timedelta(0))
+            if self._in_window(first) and self._in_window(last):
+                return True
+            start, end = self.incident_start, self.incident_end
+            if (end is None or first <= end) and (start is None or last >= start):
+                self._count_undetermined(moment, ref)
+            return False
+        return self._in_window(moment)
+
+    def _in_window(self, moment: dt.datetime) -> bool:
         if self.incident_start is not None and moment < self.incident_start:
             return False
         return not (self.incident_end is not None and moment > self.incident_end)
@@ -330,8 +374,44 @@ _FRACTION = re.compile(r"(\.\d{6})\d+")
 _EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
 
-def parse_time(value: object) -> dt.datetime | None:
-    """ISO-8601 text (``Z``, 7-digit fractions, naive = UTC) or epoch seconds -> aware UTC datetime."""
+class _WallClock(dt.tzinfo):
+    """Zone of a time whose UTC offset the evidence does not record: ordered by its own digits, never an instant."""
+
+    def utcoffset(self, moment: dt.datetime | None) -> dt.timedelta:
+        return dt.timedelta(0)
+
+    def dst(self, moment: dt.datetime | None) -> dt.timedelta | None:
+        return None
+
+    def tzname(self, moment: dt.datetime | None) -> str:
+        return UNDECLARED_WALL_CLOCK_TIMEZONE
+
+
+WALL_CLOCK = _WallClock()
+DAY_ONLY = _WallClock()
+"""Zone of a recorded day: its midnight orders it, but the record holds no hour."""
+_DAY = dt.timedelta(days=1)
+
+
+def is_wall_clock(moment: dt.datetime) -> bool:
+    return isinstance(moment.tzinfo, _WallClock)
+
+
+def is_day_only(moment: dt.datetime) -> bool:
+    return moment.tzinfo is DAY_ONLY
+
+
+def comparable(one: dt.datetime, other: dt.datetime) -> bool:
+    """Whether the distance of two times is known: both instants, or both read from one kind of clock."""
+    return is_wall_clock(one) == is_wall_clock(other) and not is_day_only(one) and not is_day_only(other)
+
+
+def parse_time(value: object, zone: str | None = None) -> dt.datetime | None:
+    """ISO-8601 text (``Z``, 7-digit fractions) or epoch seconds -> aware UTC datetime. Text without an
+    offset is UTC, or a wall clock when ``zone`` is a label of an undetermined zone. A time read for a record
+    (``zone`` given) whose text is a date alone is that day (:data:`DAY_ONLY`)."""
+    if isinstance(value, dt.datetime):
+        return value
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -358,9 +438,12 @@ def parse_time(value: object) -> dt.datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=dt.timezone.utc)
+        undetermined = WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc
+        moment = moment.replace(tzinfo=DAY_ONLY if zone is not None and is_date_only(text) else undetermined)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
+    if is_wall_clock(moment):
+        return moment
     try:
         return moment.astimezone(dt.timezone.utc)
     except OverflowError:
@@ -427,7 +510,9 @@ def short(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [short(item) for item in list(value)[:10]]
     if isinstance(value, dt.datetime):
-        return value.isoformat()
+        if is_day_only(value):
+            return value.date().isoformat()
+        return value.replace(tzinfo=None).isoformat() if is_wall_clock(value) else value.isoformat()
     return value
 
 
@@ -670,15 +755,35 @@ def hex_hash(value: object) -> int | None:
     return int(text, 16)
 
 
-def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int:
+def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int | None:
+    """Local hour of an instant ``offset_hours`` from UTC; a wall clock already shows it, a recorded day has none."""
+    if is_day_only(moment):
+        return None
+    if is_wall_clock(moment):
+        return moment.hour
     return (moment + dt.timedelta(hours=offset_hours)).hour
+
+
+def least_gap(later: dt.datetime, earlier: dt.datetime) -> float:
+    """Seconds between two times, sign kept; the least that an unknown offset or an unknown hour allows."""
+    seconds = (later - earlier).total_seconds()
+    slack = 0.0 if is_wall_clock(later) == is_wall_clock(earlier) else WALL_CLOCK_MAX_EAST.total_seconds()
+    slack += _DAY.total_seconds() if is_day_only(later) or is_day_only(earlier) else 0.0
+    return max(0.0, seconds - slack) if seconds > 0 else min(0.0, seconds + slack)
 
 
 def window_groups(
     items: list[tuple[dt.datetime, RowRef]], window: dt.timedelta, minimum: int
 ) -> list[list[tuple[dt.datetime, RowRef]]]:
     """Runs where at least ``minimum`` items fall within ``window``, windows sharing an item joined
-    (items sorted in place)."""
+    (items sorted in place). Instants and wall clocks are grouped apart: their distance is not known.
+    A recorded day has no place within a window."""
+    if any(is_day_only(item[0]) for item in items):
+        return window_groups([item for item in items if not is_day_only(item[0])], window, minimum)
+    clocks = [item for item in items if is_wall_clock(item[0])]
+    if clocks and len(clocks) < len(items):
+        instants = [item for item in items if not is_wall_clock(item[0])]
+        return window_groups(instants, window, minimum) + window_groups(clocks, window, minimum)
     items.sort(key=lambda item: item[0])
     runs: list[list[int]] = []
     start = 0

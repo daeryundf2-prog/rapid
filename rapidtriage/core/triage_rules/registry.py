@@ -140,7 +140,7 @@ class PersistenceLastWrite(Rule):
         if not ctx.has_incident_window:
             return None
         moment = row.time("key_last_written_at", "last_written_at")
-        if not ctx.in_incident(moment):
+        if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(key_path=row.text("key_path", "key"), key_last_written_at=moment))
 

@@ -1,9 +1,9 @@
 import { shownValue } from "../../../../state/evidenceView";
 import { clipValue } from "../../../../utils/flatValue";
-import { formatGridTime } from "../../../../utils/time";
+import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
-import { currentTimezone, formatBytes, isRecord } from "../common";
+import { currentTimezone, detailTimeZone, exactBytes, formatBytes, isRecord } from "../common";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -59,6 +59,10 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
   const sortable = !def.unsortable && !def.list;
   const first = def.keys[0] as string;
   const named = sortable && (def.keys.length > 1 || def.get !== undefined);
+  const zoneOf = (row: { fields: Record<string, unknown> }, value: unknown) => {
+    const details = detailsOf(row);
+    return detailTimeZone(details, def.keys.find((key) => details[key] === value) ?? first, value);
+  };
   return {
     id: `d:${def.keys[0]}`,
     header: def.header,
@@ -67,7 +71,11 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     presets: def.presets ?? ["analysis", "axiom"],
     ...(def.mono ? { mono: true } : {}),
     ...(def.time
-      ? { filterKind: "time" as const, ...(def.display ? {} : { zoneInHeader: true }) }
+      ? {
+          filterKind: "time" as const,
+          ...(def.display ? {} : { zoneInHeader: true }),
+          sourceZone: (row) => zoneOf(row, read(row)),
+        }
       : def.number || def.bytes
         ? { filterKind: "number" as const }
         : {}),
@@ -93,10 +101,28 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
         (def.time && (typeof v === "string" || typeof v === "number")) ||
         (typeof v === "string" && ISO_DATETIME.test(v))
       ) {
-        return formatGridTime(v, currentTimezone());
+        return formatGridTime(v, currentTimezone(), zoneOf(row, v));
       }
       return clipValue(shownValue(v), 300);
     },
+    // WHY: a cell rounds sizes, drops fraction digits and cuts text at 300 characters; the selection CSV is an evidence record and writes the whole value.
+    ...(def.display
+      ? {}
+      : {
+          exportFormat: (row) => {
+            const v = read(row);
+            if (def.bytes && typeof v === "number") return exactBytes(v);
+            if (
+              (def.time && (typeof v === "string" || typeof v === "number")) ||
+              (typeof v === "string" && ISO_DATETIME.test(v))
+            )
+              return (
+                exactEvidenceTime(v, currentTimezone(), { sourceZone: zoneOf(row, v) })?.display ??
+                shownValue(v)
+              );
+            return shownValue(v);
+          },
+        }),
     ...(def.tooltip
       ? { tooltip: (row) => (def.tooltip as (d: Record<string, unknown>) => string)(detailsOf(row)) }
       : {}),

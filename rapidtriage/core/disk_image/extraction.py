@@ -45,6 +45,7 @@ from ..e01.partitions import selected_partition_bytes
 from ..e01.stage_folder import (
     claim_extraction_folder,
     holds_extracted_files,
+    refuse_former_default,
     refuse_other_partition,
 )
 from ..e01.workflow_records import sector_offset_arguments, table_sector_size
@@ -460,6 +461,10 @@ def extract_raw_image_to_directory(
     # WHY: a record of a partition the examiner named does not say which evidence partition a request without one means.
     same_request = partition_start_sector is not None or checkpoint.get("requested_start_sector", 0) is None
     if resume_ready and same_request:
+        try:
+            refuse_former_default(extract_dir, checkpoint, partition_start_sector, checkpoint.get("partition_start_sector"))
+        except E01ExtractionError as exc:
+            raise DiskImageExtractionError(str(exc)) from exc
         return resume()
 
     if missing or is_readable_disc(image_paths):

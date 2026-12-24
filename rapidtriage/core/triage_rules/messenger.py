@@ -18,10 +18,12 @@ from .base import (
     RuleResult,
     as_bool,
     base_name,
+    comparable,
     email_domain,
     evidence,
     host_matches,
     hour_of,
+    is_day_only,
     org_domain,
     register,
     select,
@@ -38,7 +40,6 @@ OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true",
 
 
 MESSAGE_TIME_KEYS = ("timestamp", "msg_time", "sent_at", "message_time", "date")
-_ZONE = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})$")
 
 
 def message_time(row: RowView) -> dt.datetime | None:
@@ -91,10 +92,10 @@ class TimeRegression(Rule):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = dt.timedelta(seconds=float(self.param("tolerance_seconds", 60)))
-        for items in self.rows.values():
-            items.sort(key=lambda item: item[0])
+        for rows in self.rows.values():
+            items = sorted((item for item in rows if not is_day_only(item[1])), key=lambda item: item[0])
             for (prev_id, prev_time, _), (number, moment, ref) in zip(items, items[1:]):
-                if moment < prev_time - tolerance:
+                if comparable(moment, prev_time) and moment < prev_time - tolerance:
                     yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
 
 
@@ -109,7 +110,7 @@ class ServerClientSkew(Rule):
         client = message_time(row)
         if server is None or client is None:
             return None
-        if bool(_ZONE.search(row.text("server_timestamp"))) != bool(_ZONE.search(row.text(*MESSAGE_TIME_KEYS))):
+        if not comparable(server, client):
             return None  # WHY: one timestamp has a zone and the other does not: their difference is not known.
         skew = abs((server - client).total_seconds())
         if skew <= float(self.param("max_skew_minutes", 5)) * 60:
@@ -211,7 +212,7 @@ class LateNightBurst(Rule):
             return None
         start, end = int(self.param("night_start_hour", 0)), int(self.param("night_end_hour", 5))
         hour = hour_of(moment, float(self.param("tz_offset_hours", 9)))
-        if start <= hour < end:
+        if hour is not None and start <= hour < end:
             self.night[message_store(row)].append((moment, row.ref))
         return None
 

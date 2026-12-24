@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED, ARTIFACT_TYPE_SLACK
 from ..._coverage import failed_source_record
+from ..._json_prefix import CUT_MARK, json_until_break
 from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
@@ -72,7 +74,7 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
 def _json_layout(path: Path, text: str) -> Path:
     """``path``, named as JSON Lines when a ``.json`` file holds one object per line, as MFTECmd ``--json`` writes it."""
     try:
-        first = json.loads(text.lstrip().split("\n", 1)[0])
+        first = evidence_json(text.lstrip().split("\n", 1)[0])
     except JSON_READ_ERRORS:
         return path
     return path.with_suffix(".jsonl") if isinstance(first, Mapping) and "rows" not in first else path
@@ -87,21 +89,23 @@ def _json_rows(path: Path, text: str, problems: list[str] | None = None) -> Iter
             if not line:
                 continue
             try:
-                row = json.loads(line)
+                row = evidence_json(line)
             except JSON_READ_ERRORS as exc:
                 problems.append(f"{number}번째 줄, {type(exc).__name__}")
                 continue
             if isinstance(row, Mapping):
                 yield row
+            else:
+                problems.append(f"{number}번째 줄, 레코드가 아닌 값")
         return
-    try:
-        payload = json.loads(text)
-    except JSON_READ_ERRORS as exc:
-        problems.append(f"파일 전체, {type(exc).__name__}")
-        return
+    errors: list[str] = []
+    payload = json_until_break(text, errors)
+    problems += (f"파일을 끝까지 읽지 못함, {error}" for error in errors)
     rows = payload.get("rows") if isinstance(payload, Mapping) else payload
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, Mapping):
+    for number, row in enumerate(rows if isinstance(rows, list) else [], 1):
+        if not isinstance(row, Mapping):
+            problems.append(f"{number}번째 레코드, 레코드가 아닌 값")
+        elif CUT_MARK not in row:
             yield row
 
 

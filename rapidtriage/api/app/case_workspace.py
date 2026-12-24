@@ -27,6 +27,7 @@ from ...core.case_db.intake import (
     CASES_DB_ENV,
     CASES_DB_NAME,
     EVIDENCE_HASH_LENGTHS,
+    MEDIA_NOT_HASHED,
     CaseIntake,
     ensure_intake_schema,
 )
@@ -407,10 +408,14 @@ class CaseWorkspace:
             else:
                 compared_digests = container_digests
             reference = ""
-            if expected and source_is_e01 and not media_available:
+            if source_is_e01 and not media_available:
                 algorithm = ""
-                status = "computed"
-                message = f"EWF 매체를 복호화할 수 없어 기대값과 비교하지 못했습니다: {media.get('reason') or '알 수 없는 오류'}"
+                status = MEDIA_NOT_HASHED
+                compared = "" if not expected else " 기대값과 비교하지 않았습니다."
+                message = (
+                    f"EWF 매체를 복호화할 수 없어 매체 해시를 계산하지 못했습니다(컨테이너 파일의 해시만 감사 기록에 있음).{compared} "
+                    f"이유: {media.get('reason') or '알 수 없는 오류'}"
+                )
             elif expected:
                 algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "")
                 actual = compared_digests.get(algorithm, "")

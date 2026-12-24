@@ -2,6 +2,7 @@ import { Icon } from "../../../../icons";
 import { useRoute, useTimezone } from "../../../../state/hooks";
 import { flatValue } from "../../../../utils/flatValue";
 import {
+  dateOnlyOf,
   evidenceTime,
   evidenceTimeTooltip,
   exactEvidenceTime,
@@ -19,7 +20,7 @@ import {
   numberLabel,
   severityLabel,
 } from "../../fieldFormat";
-import { isRecord, type SheetEntry } from "../../fieldSheets";
+import { fieldTimeZone, isRecord, type SheetEntry } from "../../fieldSheets";
 import { TIMELINE_WINDOW_MS, timelineWindowRoute } from "../../pivots";
 import { makeRecordField } from "../../record";
 import { isSid, useSidName } from "../../sidNames";
@@ -74,16 +75,22 @@ export function TimeValue({
   const { timezone } = useTimezone();
   const { route, navigate } = useRoute();
   const input = typeof value === "string" || typeof value === "number" ? value : null;
-  if (wallClockOf(input, sourceZone)) {
+  const kindLabel = kind ? timestampKindLabel(kind) : "";
+  const kindChip = kindLabel ? (
+    <span className="meta-time-kind" title={`시각 종류: ${kind}`}>
+      {kindLabel}
+    </span>
+  ) : null;
+  if (wallClockOf(input, sourceZone) || dateOnlyOf(input)) {
     return (
       <span className="meta-time" title={evidenceTimeTooltip(input, timezone, null, sourceZone)}>
         {exactEvidenceTime(input, timezone, { sourceZone })?.display}
+        {kindChip}
       </span>
     );
   }
   const reading = evidenceTime(input, timezone);
   if (!reading) return <ScalarReading raw={value} text={flatValue(value)} />;
-  const kindLabel = kind ? timestampKindLabel(kind) : "";
   const windowRoute = timelineWindowRoute(runId, reading.iso, TIMELINE_WINDOW_MS, route.tz);
   const raw = typeof filetime === "string" || typeof filetime === "number" ? filetime : null;
   return (
@@ -93,11 +100,7 @@ export function TimeValue({
         <span className="meta-time-zone">({reading.zone})</span>
         {reading.utc ? <span className="meta-time-utc"> · {reading.utc}</span> : null}
       </span>
-      {kindLabel ? (
-        <span className="meta-time-kind" title={`시각 종류: ${kind}`}>
-          {kindLabel}
-        </span>
-      ) : null}
+      {kindChip}
       {windowRoute ? (
         <button
           type="button"
@@ -234,6 +237,7 @@ export function EntryValue({
         label={entry.label}
         kind={timeKindOf(entry, fields)}
         filetime={filetime}
+        sourceZone={fieldTimeZone(fields, entry.key, raw)}
         runId={runId}
       />
     );

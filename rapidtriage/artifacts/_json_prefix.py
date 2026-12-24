@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import re
 
+from ..core.evidence_json import evidence_json
+
 # WHY: marks every object that a cut JSON evidence file left open; no row may be made of such a half record.
 CUT_MARK = "\0cut"
+TOO_DEEP = "json: nested too deeply"
 _EVENT_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{},]', re.DOTALL)
 
 
@@ -16,17 +19,13 @@ def json_until_break(text: str, errors: list[str]) -> object | None:
     Objects that the break left open hold the member ``CUT_MARK``. Blank text is no damage and gives None.
     """
     try:
-        return json.loads(text)
+        return evidence_json(text)
     except json.JSONDecodeError as exc:
         if text.strip():
             errors.append(f"json: {exc}")
         readable = text[: exc.pos]
     except RecursionError:
-        errors.append("json: nested too deeply")
-        return None
-    except ValueError as exc:
-        # WHY: the JSON format has no length limit for numbers; Python refuses one of more than 4,300 digits.
-        errors.append(f"json: {exc}")
+        errors.append(TOO_DEEP)
         return None
     try:
         return _closed_prefix(readable)
@@ -55,4 +54,4 @@ def _closed_prefix(text: str) -> object | None:
     for bracket in reversed(opened):
         closing.append("]" if bracket == "[" else ("" if fresh else ",") + json.dumps(CUT_MARK) + ":true}")
         fresh = False
-    return json.loads(text[:end] + "".join(closing))
+    return evidence_json(text[:end] + "".join(closing))

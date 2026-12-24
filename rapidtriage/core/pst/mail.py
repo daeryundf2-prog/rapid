@@ -12,7 +12,7 @@ from email.parser import HeaderParser
 from email.utils import format_datetime
 
 from ..filetime import filetime_to_datetime
-from ..mail_decoding import MAIL_POLICY, parse_mail_date
+from ..mail_decoding import MAIL_HEADER_FACTORY, MAIL_POLICY, parse_mail_date
 from . import items as props
 from .errors import PstError
 from .items import Attachment, StoredItem
@@ -130,7 +130,7 @@ def to_message(item: StoredItem, *, attachment_limit: int, depth: int = 0) -> Em
     ``X-Rapid-Not-Included`` header says why; its place in the list stays.
     """
     mail = mail_headers(item)
-    message = EmailMessage(policy=policy.SMTP.clone(refold_source="none", raise_on_defect=False))
+    message = EmailMessage(policy=policy.SMTP.clone(refold_source="none", raise_on_defect=False, header_factory=MAIL_HEADER_FACTORY))
     for name, value in (
         ("From", mail.sender), ("Sender", mail.sent_by), ("To", mail.to), ("Cc", mail.cc), ("Bcc", mail.bcc),
         ("Subject", mail.subject), ("Message-ID", mail.message_id), ("In-Reply-To", mail.in_reply_to), ("References", mail.references),
@@ -138,7 +138,8 @@ def to_message(item: StoredItem, *, attachment_limit: int, depth: int = 0) -> Em
         if value:
             _set_header(message, name, _one_line(value))
     if mail.date is not None:
-        message["Date"] = format_datetime(mail.date)
+        # WHY: mail format: "-0000", which Python writes for a time without a zone, is Universal Time (RFC 5322 3.3).
+        message["Date"] = format_datetime(mail.date).removesuffix(" -0000")
     is_mail = item_kind(item.message_class) in MAIL_KINDS
     message.set_content(item.body()[0] if is_mail else item_text(item, is_mail=False))
     for attachment in item.attachments:

@@ -154,6 +154,8 @@ function indexRow(raw: RawRow): GridRow {
   const path = strOrNull(raw.source_path) ?? strOrNull(raw.path);
   const hashes = isRecord(raw.hashes) ? raw.hashes : {};
   const matched = Array.isArray(raw.matched) ? raw.matched.map((m) => (isRecord(m) ? str(m.term) : "")) : [];
+  // WHY: the index keeps a timestamp that names no UTC instant (unknown zone, a day only) as the evidence writes it.
+  const wall = strOrNull(raw.ts_wall);
   const hit = {
     pointer: locator,
     source: collection,
@@ -162,10 +164,11 @@ function indexRow(raw: RawRow): GridRow {
     parentMail: parentMail(raw),
     namedMail: Boolean(isRecord(raw.fields) && raw.fields.item_kind) || isMailRow(raw.artifact_type),
     typeLabel: indexTypeLabel(raw),
+    ...(wall ? { tsZone: "local-unknown" } : {}),
   };
   const title =
     strOrNull(raw.matched_attachment) ?? (shownName(str(raw.title), path) || baseName(path) || locator);
-  const timestamp = strOrNull(raw.ts);
+  const timestamp = strOrNull(raw.ts) ?? wall;
   const provider = domainLabel(str(raw.domain) || collection);
   const recordIndex = /^\/artifacts\/(\d+)$/.exec(locator)?.[1];
   if (collection === "artifacts" && kind && recordIndex !== undefined) {

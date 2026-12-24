@@ -467,6 +467,9 @@ def recover_ads_streams(
 
     rows = _recover_all(recover, selected, workers)
     mismatched = _count_size_mismatches(rows, warnings, "alternate data streams")
+    oversized = sum(1 for row in rows if row["status"] == "skipped-size-cap")
+    if oversized:
+        warnings.append(f"{oversized} alternate data streams larger than {max_stream_bytes:,} bytes were not recovered ({ADS_MAP_NAME})")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": ADS_SOURCE_ID,
@@ -475,7 +478,7 @@ def recover_ads_streams(
         "size_mismatch_count": mismatched,
         "failed_count": sum(1 for row in rows if row["status"] in {"icat-failed", "skipped-no-attribute-id"}),
         "zone_identifier_count": sum(1 for entry in streams if entry.stream_name.casefold() == "zone.identifier"),
-        "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
+        "skipped_size_cap_count": oversized,
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
         "warnings": warnings,
         "streams": rows,

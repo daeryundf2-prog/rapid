@@ -626,6 +626,7 @@ def build_native_evtx_event_record(
         computer=str(native_indicators.get("computer") or ""),
         event_created_at=event_created_at,
         data=data,
+        event_data=fields.promoted["event_data_fields"],
         raw_preview=fields.raw_preview,
         user_sid=str(system_fields.get("UserID") or ""),
         process_id=str(system_fields.get("ProcessID") or ""),

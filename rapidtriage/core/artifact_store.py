@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from .evidence_json import decimal_number
 from .json_safe import json_default
 from .stream_digest import update_digests
 
@@ -642,9 +643,7 @@ def normalized_optional_int(value: object) -> int | None:
         return value if value >= 0 else None
     if isinstance(value, float) and value >= 0 and value.is_integer():
         return int(value)
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    return decimal_number(value.strip()) if isinstance(value, str) else None
 
 
 def first_present(details: Mapping[str, object], *keys: str) -> object:

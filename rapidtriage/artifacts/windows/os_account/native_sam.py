@@ -55,6 +55,8 @@ SAM_WELL_KNOWN_RIDS = {
     504: "WDAGUtilityAccount",
 }
 SAM_NEVER_FILETIME = 0x7FFFFFFFFFFFFFFF
+# WHY: evidence: Windows translates the group's name (German "Administratoren"); its well-known SID is the same everywhere.
+ADMINISTRATORS_SID = "S-1-5-32-544"
 
 
 def sam_filetime(raw: bytes, offset: int) -> str:
@@ -202,12 +204,20 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
         sid_to_name = {str(item["sid"]): str(item["user_name"]) for item in accounts if item.get("sid")}
         groups = _native_groups(hive, domain_sid, sid_to_name)
         memberships: dict[str, list[str]] = {}
+        administrators: set[str] = set()
         for group in groups:
             for sid in group.get("member_sids") or []:
                 memberships.setdefault(str(sid), []).append(str(group.get("group_name") or ""))
+                if group["group_sid"] == ADMINISTRATORS_SID:
+                    administrators.add(str(sid))
         records = [
             _native_account_record(
-                account, sorted(memberships.get(str(account.get("sid") or ""), [])), path.name, source_path, source_hashes
+                account,
+                sorted(memberships.get(str(account.get("sid") or ""), [])),
+                str(account.get("sid") or "") in administrators,
+                path.name,
+                source_path,
+                source_hashes,
             )
             for account in accounts
         ]
@@ -292,7 +302,12 @@ def _native_groups(hive, domain_sid: str, sid_to_name: dict[str, str]) -> list[d
 
 
 def _native_account_record(
-    account: dict[str, object], member_of: list[str], hive_name: str, source_path: str, source_hashes: dict[str, str]
+    account: dict[str, object],
+    member_of: list[str],
+    admin_member: bool,
+    hive_name: str,
+    source_path: str,
+    source_hashes: dict[str, str],
 ) -> ArtifactRecord:
     last_logon = str(account.get("last_logon_at") or "")
     return ArtifactRecord(
@@ -312,7 +327,7 @@ def _native_account_record(
             "hive_name": hive_name,
             **account,
             "group_memberships": member_of,
-            "admin_member": "Administrators" in member_of,
+            "admin_member": admin_member,
             "timestamp": last_logon,
             "timestamp_label": "last_logon" if last_logon else "",
             "timeline_events": [

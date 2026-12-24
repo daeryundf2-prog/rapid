@@ -137,6 +137,7 @@ def build_userassist_schema_entry_record(
             "known_folder_resolved": bool(row.get("known_folder_resolved")),
             "session_id": row.get("session_id", ""),
             "run_counter": row.get("run_counter", ""),
+            **({"run_counter_raw": row["run_counter_raw"]} if "run_counter_raw" in row else {}),
             "focus_count": row.get("focus_count", ""),
             "total_focus_time_ms": row.get("total_focus_time_ms", ""),
             "timestamp": timestamp,
@@ -238,6 +239,12 @@ def decode_userassist_schema_native(hive: object) -> tuple[list[dict[str, object
     return rows, profile
 
 
+# WHY: value format: the Windows 2000/XP/2003 counter starts at 5, so a stored 6 is the first run
+# (https://github.com/keydet89/RegRipper3.0/blob/master/plugins/userassist.pl,
+# https://www.aldeid.com/wiki/Windows-userassist-keys). A stored value below 5 has no documented meaning.
+USERASSIST_XP_COUNTER_START = 5
+
+
 def userassist_value_layout(data: bytes) -> dict[str, object]:
     """Counters and last-run FILETIME of one UserAssist ``Count`` value (Win7+ 72-byte or XP 16-byte)."""
     if len(data) == 72:
@@ -250,10 +257,12 @@ def userassist_value_layout(data: bytes) -> dict[str, object]:
             "timestamp": filetime_to_iso_ticks(int.from_bytes(data[60:68], "little")),
         }
     elif len(data) == 16:
+        raw_counter = int.from_bytes(data[4:8], "little")
         fields = {
             "layout": "winxp",
             "session_id": int.from_bytes(data[0:4], "little"),
-            "run_counter": int.from_bytes(data[4:8], "little"),
+            "run_counter": raw_counter - USERASSIST_XP_COUNTER_START if raw_counter >= USERASSIST_XP_COUNTER_START else None,
+            "run_counter_raw": raw_counter,
             "timestamp": filetime_to_iso_ticks(int.from_bytes(data[8:16], "little")),
         }
     else:

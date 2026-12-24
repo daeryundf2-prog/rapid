@@ -14,13 +14,13 @@ row text limit. Owner IDs and references to the owner's private chat (``PRIVATE_
 from __future__ import annotations
 
 import datetime as dt
-import json
 import plistlib
 import re
 from dataclasses import replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
 from ._shared import dict_or_empty
 from .ai_agent_records import (
@@ -174,7 +174,7 @@ def dori(src, path: Path, mode: str, line_records):
         elif mode == "telegram-offset":
             doc = raw.decode("ascii").strip()
         else:
-            doc = json.loads(raw.decode("utf-8-sig"))
+            doc = evidence_json(raw.decode("utf-8-sig"))
     except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
         # plistlib raises LookupError for an unknown XML encoding and IndexError for an unbalanced key.
         yield src.note("invalid-document")

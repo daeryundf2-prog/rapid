@@ -78,6 +78,7 @@ summary: string
  * Row record state when the source states one (EVTX: live, slack-recovered, ...)
  */
 record_state?: string
+time_zone?: string
 }
 }[]
 }

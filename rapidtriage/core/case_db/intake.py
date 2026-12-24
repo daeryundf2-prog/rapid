@@ -122,7 +122,10 @@ INTAKE_TRIGGERS = ("case_note_history_no_update", "case_note_history_no_delete")
 #: raw/split disk image (the raw-image adapter's ``detected_format``).
 EVIDENCE_TYPES = ("e01", "raw", "folder", "export", "mobile")
 
+# WHY: an E01 whose media stream was not read has no digest of the evidence; only its container files were hashed.
+MEDIA_NOT_HASHED = "media-not-hashed"
 HASH_STATUS_LABELS = {
+    MEDIA_NOT_HASHED: "매체 해시 계산 못 함 (E01을 풀지 못함)",
     "not-requested": "해시 검증 안 함",
     "not-applicable": "해당 없음 (폴더)",
     "hashing": "해시 계산 중",
@@ -139,7 +142,7 @@ _EVIDENCE_SELECT = """
     SELECT e.*, (
         SELECT MAX(a.timestamp) FROM audit_event a
         WHERE a.action = 'evidence.hash' AND a.target_type = 'evidence_source' AND a.target_id = e.citation_id
-          AND json_extract(a.params_json, '$.status') IN ('matched', 'computed', 'mismatched', 'failed')
+          AND json_extract(a.params_json, '$.status') IN ('matched', 'computed', 'mismatched', 'failed', 'media-not-hashed')
     ) AS hash_checked_at
     FROM evidence_source e
 """
@@ -473,6 +476,9 @@ class CaseIntake:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
         expected = str(data.get("hash_expected") or "")
+        if status == "computed" and data.get("source_type") == "e01" and not any(data.get(f"hash_{key}") for key in ("md5", "sha1", "sha256")):
+            # WHY: earlier versions stored "computed" for evidence whose media nobody could read.
+            status = MEDIA_NOT_HASHED
         # WHY: Evidence rows from before the algorithm column used the same expected digest length rule.
         compared = (
             str(data.get("hash_algorithm") or "") or EVIDENCE_HASH_LENGTHS.get(len(expected)) or None
@@ -618,7 +624,7 @@ class CaseIntake:
         digests = digests or {}
         # WHY: hash_checked_at is the time of the last finished hash, so the digests beside it are the ones that hash
         # gave; an earlier digest stays in its own audit event. A hash that starts or is cut off changes neither.
-        finished = status in ("matched", "computed", "mismatched", "failed")
+        finished = status in ("matched", "computed", "mismatched", "failed", MEDIA_NOT_HASHED)
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT case_id FROM evidence_source WHERE citation_id = ?", (citation_id,)

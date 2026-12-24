@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import unquote
 
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ..._shared import JSON_READ_ERRORS, read_numbers
@@ -111,9 +111,10 @@ def extract_firefox_history(
                         **numbers,
                         "last_visited_at": isoformat_from_unix_micros(row["last_visit_date"]),
                         "last_visit_time_source": "moz_historyvisits.visit_date",
-                        "typed_count": 0,
+                        # WHY: Places schema: it has no visit duration and only a typed flag, no typed count.
+                        "typed_count": None,
                         "transition": "",
-                        "visit_duration_micros": 0,
+                        "visit_duration_micros": None,
                         "query_hint": extract_query_hint(row["url"] or ""),
                         "sqlite_snapshot": provenance,
                         **unread,
@@ -135,7 +136,8 @@ def firefox_places_reader(context: BrowserRowContext):
         select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
         for row in connection.execute(f"SELECT {select} FROM moz_places ORDER BY id"):
             place_id = row_number(row["id"])
-            numbers, unread = read_numbers(visit_count=row["visit_count"], typed_count=row["typed"])
+            numbers, unread = read_numbers(visit_count=row["visit_count"])
+            typed = browser_int(row["typed"])
             url = str(row["url"] or "")
             title = str(row["title"] or "")
             domain = normalize_host(safe_parse_url(url).netloc)
@@ -156,6 +158,9 @@ def firefox_places_reader(context: BrowserRowContext):
                         "title": title,
                         "domain": domain,
                         **numbers,
+                        # WHY: Places schema: ``typed`` is 1 once the address was typed, however often.
+                        "typed_count": None,
+                        "url_typed": None if typed is None else bool(typed),
                         "hidden": bool(row["hidden"]),
                         **unread,
                     },
@@ -317,7 +322,7 @@ def firefox_download_rows(
         payload: Mapping[str, object] = {}
         if meta_row is not None and meta_row["content"]:
             try:
-                parsed = json.loads(str(meta_row["content"]))
+                parsed = evidence_json(str(meta_row["content"]))
             except JSON_READ_ERRORS as exc:
                 records.append(
                     browser_parse_error_record(context, source, reason="다운로드 metaData JSON 파싱 실패", error=exc)

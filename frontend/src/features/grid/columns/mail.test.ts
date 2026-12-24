@@ -87,6 +87,19 @@ describe("메일 목록의 열", () => {
     expect(read({ sent_at: "2026-01-05T09:30:00" })[0]).toBe("2026-01-05 09:30:00 현지(미확정)");
   });
 
+  it.each([
+    ["an output without a zone label", { sent_at: "2026-01-05T09:30:00" }],
+    ["an output that names the zone", { date: "2026-01-05T09:30:00", date_timezone: "local-unknown" }],
+  ])("keeps a wall clock in the cell, tooltip, filter and CSV of %s", (_name, details) => {
+    useAppStore.getState().setTimezone("Asia/Seoul");
+    const row = mail(details);
+    const time = column("시각");
+    expect(time.format?.(row)).toBe("2026-01-05 09:30:00 현지(미확정)");
+    expect(time.tooltip?.(row)).toBe("2026-01-05 09:30:00 현지(미확정) · Date 헤더(보낸 쪽이 적은 시각)");
+    expect(time.sourceZone?.(row)).toBe("local-unknown");
+    expect(time.exportFormat?.(row)).toBe("2026-01-05 09:30:00 (현지 시각·시간대 미확정)");
+  });
+
   it("names a mail without a subject instead of its node id", () => {
     expect(mail({ subject: "" }).title).toBe("제목 없는 메일");
     expect(mail({ subject: "구글 백업" }, "cloud-export", "cloud-mail").title).toBe("구글 백업");

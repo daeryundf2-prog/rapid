@@ -22,6 +22,7 @@ from ..mediascan_engine import build_ref
 from ..rules import RuleSet
 from ..stream_digest import update_digests
 from .incremental_indexing import build_stage_reuse_binding, load_reusable_json
+from .parser_versions import parser_versions
 from .plan import MEMORY_RESIDUE_TASK
 
 NON_REUSABLE_COLLECTION_STATUSES = frozenset(
@@ -108,8 +109,15 @@ def run_stage_reuse_bindings(
         }
         for kind in artifact_kinds
     }
+    # WHY: a resumed run must not keep the evidence rows of a parser whose values have since been corrected.
+    versions = parser_versions()
+    for kind in artifact_kinds:
+        if kind in versions:
+            stage_options[f"artifacts-{kind}"] = {**stage_options[f"artifacts-{kind}"], "parser_versions": versions[kind]}
     manifest = {
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
+        # WHY: the manifest stage collects the evidence rows of every kind outside the run profile itself.
+        "parser_versions": versions,
     }
     downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(

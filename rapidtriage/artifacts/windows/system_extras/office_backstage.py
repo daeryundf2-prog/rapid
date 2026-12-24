@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
 from ..common import collect_user_homes
@@ -91,7 +91,7 @@ def parse_backstage_json(path: Path, provider: str, *, user: str, office_version
     try:
         if size > MAX_JSON_BYTES:
             raise ValueError(f"file is larger than the {MAX_JSON_BYTES} byte limit ({size} bytes)")
-        document = json.loads(read_text(path, MAX_JSON_BYTES))
+        document = evidence_json(read_text(path, MAX_JSON_BYTES))
     except (ValueError, RecursionError) as exc:
         details = dict(details_base)
         details.update(

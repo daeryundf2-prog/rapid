@@ -29,6 +29,9 @@ from .reporting import (
     mobile_correlation_report_grade_assessment,
 )
 
+MAX_LISTED_ACTORS = 200
+MAX_LISTED_LINKS = 100
+
 
 def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[str, object]:
     message_rows = [row for row in rows if row.get("artifact_type") == "mobile-message"]
@@ -52,8 +55,10 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
             if optional_text(row.get("schema_version"))
         }
     )
-    message_media_links = build_message_media_links(message_rows, media_rows)
-    unified_actor_view = build_unified_contact_call_sms_view(message_rows, contact_rows, call_rows)
+    message_media_links = build_message_media_links(message_rows, media_rows, limit=MAX_LISTED_LINKS + 1)
+    links_truncated = len(message_media_links) > MAX_LISTED_LINKS
+    message_media_links = message_media_links[:MAX_LISTED_LINKS]
+    unified_actor_view = build_unified_contact_call_sms_view(message_rows, contact_rows, call_rows, limit=None)
     schema_version_registry = build_schema_version_registry([*message_rows, *app_rows])
     timeline_profile = build_mobile_timeline_correlation_profile(
         message_rows=message_rows,
@@ -143,6 +148,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         ],
         "message_media_links": message_media_links,
         "media_message_link_count": len(message_media_links),
+        "media_message_links_truncated": links_truncated,
         "mobile_timeline_correlation_profile": timeline_profile,
         "mobile_correlation_citation_manifest": correlation_citation_manifest,
         "mobile_correlation_citation_manifest_hash": correlation_citation_manifest["manifest_sha256"],
@@ -150,7 +156,8 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         "mobile_timeline_report_grade_validation_plan_hash": timeline_report_grade_validation_plan[
             "validation_plan_sha256"
         ],
-        "unified_contact_call_sms_view": unified_actor_view,
+        "unified_contact_call_sms_view": unified_actor_view[:MAX_LISTED_ACTORS],
+        "unified_contact_call_sms_view_truncated": len(unified_actor_view) > MAX_LISTED_ACTORS,
         "unified_contact_call_sms_view_count": len(unified_actor_view),
         "mobile_actor_review_profile": actor_review_profile,
         "mobile_actor_citation_manifest": actor_citation_manifest,

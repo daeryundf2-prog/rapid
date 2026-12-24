@@ -145,6 +145,17 @@ class NormalizerTests(unittest.TestCase):
             ('{"a": "one", "b": null, "c": "two"}', ["one", "two"]),
             ("one; two|three,,four", ["one", "two", "three", "four"]),
             ("[broken, list", ["[broken", "list"]),
+            ("a, b", ["a", "b"]),
+            ("Kim, Minsu | Lee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ("Kim, Minsu\r\nLee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ('"Kim, Minsu" <kim@example.test>, "Lee; Young" <lee@example.test>', ['"Kim, Minsu" <kim@example.test>', '"Lee; Young" <lee@example.test>']),
+            ("a@x.com, b@x.com;", ["a@x.com", "b@x.com"]),
+            ("홍길동, 김철수;", ["홍길동", "김철수"]),
+            ("+82 10-1111-2222, +82 10-3333-4444; +82 10-5555-6666", ["+82 10-1111-2222", "+82 10-3333-4444", "+82 10-5555-6666"]),
+            ("8210@s.whatsapp.net, 8211@s.whatsapp.net\n홍길동", ["8210@s.whatsapp.net", "8211@s.whatsapp.net", "홍길동"]),
+            ("a@x.com, Kim, Minsu; Lee, Young <b@x.com>, c@x.com", ["a@x.com", "Kim, Minsu", "Lee, Young <b@x.com>", "c@x.com"]),
+            ('5" screen, Park', ['5" screen', "Park"]),
+            (["Kim, Minsu", None, "Lee"], ["Kim, Minsu", "Lee"]),
             (None, []),
         ):
             with self.subTest(value=value):

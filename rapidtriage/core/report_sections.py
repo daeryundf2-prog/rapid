@@ -300,7 +300,7 @@ def _carving_step(run_summary: Mapping[str, object]) -> list[Mapping[str, object
     carving = mapping(run_summary.get("carving"))
     if not carving:
         return []
-    # WHY: a run that read every file still searched only the start of a file above the scan limit; older runs do not say so.
+    # WHY: a run that read every file still searched only the start of an evidence file above the scan limit.
     status = carving.get("status")
     if status == "complete":
         status = "partial" if carving.get("search_coverage") == "partial" else "completed"

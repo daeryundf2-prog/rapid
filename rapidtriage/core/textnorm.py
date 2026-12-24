@@ -30,6 +30,7 @@ Only matching and indexing normalize. Provider output values stay as parsed.
 from __future__ import annotations
 
 import functools
+import heapq
 import re
 import unicodedata
 from bisect import bisect_right
@@ -39,6 +40,7 @@ from .evidence_text import plain_text
 
 __all__ = [
     "FoldedText",
+    "first_hits",
     "json_search_text",
     "locate_normalized",
     "normalize_nfc",
@@ -135,6 +137,16 @@ class FoldedText:
         _, starts, folded_starts = self._units
         unit = bisect_right(folded_starts, offset - self._folded_starts[piece]) - 1
         return begin + starts[unit], begin + starts[unit + 1]
+
+
+def first_hits(text: FoldedText, terms: Iterable[str]) -> Iterator[tuple[int, int, str]]:
+    """``(begin, end, term)`` of every term's matches in text order, so a cut list holds the first ones of the text."""
+
+    def hits(term: str) -> Iterator[tuple[int, int, str]]:
+        for begin, end in text.find(normalize_search_term(term)):
+            yield begin, end, term
+
+    return heapq.merge(*map(hits, terms), key=lambda hit: hit[0])
 
 
 def _fold_parts(text: str, cuts: Iterable[int]) -> tuple[list[int], list[int], str]:

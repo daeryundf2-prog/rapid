@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
+import re
 import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -10,6 +12,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
 from ..._coverage import failed_source_record
+from ..._json_prefix import TOO_DEEP
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
@@ -65,14 +68,12 @@ def collect_ai_service_export_artifacts(
                 parser_version=parser_version or PARSER_VERSION,
             )
             continue
-        record = build_ai_service_export_artifact(
+        yield from ai_service_export_file_records(
             path,
             root=root,
             provider=provider or PROVIDER_NAME,
             parser_version=parser_version or PARSER_VERSION,
         )
-        if record:
-            yield record
 
 
 def collect_ai_service_export_archive_artifacts(
@@ -104,7 +105,7 @@ def collect_ai_service_export_archive_artifacts(
                 except (RuntimeError, OSError, zipfile.BadZipFile):
                     continue
                 entry_modified_at = zip_datetime_iso(info)
-                record = build_ai_service_export_artifact_from_bytes(
+                yield from ai_service_export_records(
                     archive_path,
                     data,
                     root=root,
@@ -122,8 +123,6 @@ def collect_ai_service_export_archive_artifacts(
                         "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
                     },
                 )
-                if record:
-                    yield record
     except (OSError, *ZIP_DIRECTORY_ERRORS):
         return
 
@@ -133,26 +132,27 @@ def is_ai_export_candidate_name(value: object) -> bool:
     return any(term in lowered for term in AI_EXPORT_PATH_TERMS)
 
 
-def build_ai_service_export_artifact(
+def ai_service_export_file_records(
     path: Path,
     *,
     root: Path,
     provider: str = PROVIDER_NAME,
     parser_version: str = PARSER_VERSION,
-) -> ArtifactRecord | None:
+) -> Iterable[ArtifactRecord]:
     try:
         stat_result = path.stat()
     except OSError:
-        return None
+        return
     if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
-        return None
+        return
     source = hashed_source_or_refusal(provider, path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
     if isinstance(source, ArtifactRecord):
-        return source
+        yield source
+        return
     data, source_hashes = source.read(), source.hashes
     if len(data) > MAX_AI_EXPORT_FILE_BYTES:
-        return None
-    return build_ai_service_export_artifact_from_bytes(
+        return
+    yield from ai_service_export_records(
         path,
         data,
         root=root,
@@ -165,7 +165,19 @@ def build_ai_service_export_artifact(
     )
 
 
-def build_ai_service_export_artifact_from_bytes(
+# WHY: conversations are read from these members, so damaged JSON evidence without them (a settings file with comments)
+# is no unread conversation.
+_CONVERSATION_MEMBER_RE = re.compile(
+    r'"(?:mapping|messages|chat_messages|turns|conversations?|message|role|sender|author|actor|prompt|question|query'
+    r'|user_prompt|title|create_time)"\s*:'
+)
+
+
+def _may_hold_conversations(name: str, text: str) -> bool:
+    return "conversation" in name.lower() or _CONVERSATION_MEMBER_RE.search(text) is not None
+
+
+def ai_service_export_records(
     path: Path,
     data: bytes,
     *,
@@ -177,24 +189,15 @@ def build_ai_service_export_artifact_from_bytes(
     modified_at: str | None,
     archive_context: Mapping[str, object] | None = None,
     source_hashes: Mapping[str, str] | None = None,
-) -> ArtifactRecord | None:
-    text = decode_storage_blob(data)
+) -> Iterable[ArtifactRecord]:
+    """The conversation record of one export, and a row that names what could not be read of it."""
+    # WHY: format: a byte order mark may stand before the JSON of an export saved again by an editor.
+    text = decode_storage_blob(data.removeprefix(codecs.BOM_UTF8))
     if not text:
-        return None
+        return
     problems: list[str] = []
     payloads = parse_ai_export_payloads(text, suffix=source_suffix, problems=problems)
     archive_entry_name = str((archive_context or {}).get("archive_entry_name") or "")
-    if not payloads:
-        return (
-            failed_source_record(
-                provider,
-                path,
-                f"AI 대화 내보내기 {archive_entry_name or path.name}을(를) 해석하지 못했습니다({problems[0]}: 너무 깊게 겹쳤거나 "
-                "숫자가 너무 깁니다). 안에 대화가 있는지 확인하지 못했습니다. 원본 파일을 직접 확인하세요.",
-            )
-            if problems
-            else None
-        )
     service_hint = infer_ai_service_from_path(Path(archive_entry_name)) if archive_entry_name else ""
     service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
     rows: list[dict[str, object]] = []
@@ -219,9 +222,21 @@ def build_ai_service_export_artifact_from_bytes(
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
+    name = archive_entry_name or path.name
+    if problems and (rows or TOO_DEEP in problems[0] or _may_hold_conversations(name, text)):
+        title = "AI 대화 내보내기" if rows or "conversation" in name.lower() else "AI 대화일 수 있는 파일"
+        yield failed_source_record(
+            provider,
+            path,
+            f"{title} {name}에서 {len(problems):,}곳을 끝까지 해석하지 못했습니다(첫 번째: "
+            f"{problems[0]}). 메시지 {len(rows):,}개는 읽었고, 나머지 부분에 대화가 더 있는지 확인하지 못했습니다. "
+            "원본 파일을 직접 확인하세요.",
+            rows_read=len(rows),
+            **(archive_context or {}),
+        )
     if not rows:
-        return None
-    return build_ai_service_export_record(
+        return
+    yield build_ai_service_export_record(
         provider=provider,
         source=path,
         root=root,

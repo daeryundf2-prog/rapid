@@ -192,7 +192,13 @@ def _open_copy(working: Path, options: str, *, recursive_views: bool) -> sqlite3
 
 
 def _without_damage(
-    connection: sqlite3.Connection, source: Path, working: Path, options: str, provenance: dict[str, object]
+    connection: sqlite3.Connection,
+    source: Path,
+    working: Path,
+    options: str,
+    provenance: dict[str, object],
+    *,
+    recursive_views: bool,
 ) -> sqlite3.Connection:
     """``connection``, or one to a copy of the readable rows when the database has damaged pages.
 
@@ -208,7 +214,7 @@ def _without_damage(
     readable = working.with_name("readable.sqlite")
     try:
         notes = readable_copy(working, options, readable)
-        copy = _open_copy(readable, "mode=ro&immutable=1", recursive_views=False)
+        copy = _open_copy(readable, "mode=ro&immutable=1", recursive_views=recursive_views)
     except (sqlite3.Error, OSError) as exc:
         sink(
             source,
@@ -242,7 +248,8 @@ def _report_lost_pages(
 class _ComputedColumns:
     """Virtual generated columns of a collected database: read as NULL, and reported when a query asks for one."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, recursive_views: bool) -> None:
+        self._recursive_views = recursive_views
         self.asked: set[str] = set()
         try:
             # WHY: SQLite schema format: hidden 2 is a virtual generated column. Its value is not stored in the evidence
@@ -265,7 +272,7 @@ class _ComputedColumns:
         if action == sqlite3.SQLITE_READ and (details[0], details[1]) in self.names:
             self.asked.add(f"{details[0]}.{details[1]}")
             return sqlite3.SQLITE_IGNORE
-        return _refuse_recursion(action)
+        return sqlite3.SQLITE_OK if self._recursive_views else _refuse_recursion(action)
 
     def report(self, source: Path, sink: DamageSink) -> None:
         if self.asked:
@@ -351,9 +358,9 @@ def open_sqlite_snapshot(
             options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
             connection = _open_copy(working, options, recursive_views=recursive_views)
             sink = current_damage_sink()
-            computed = _ComputedColumns(connection) if sink is not None else None
+            computed = _ComputedColumns(connection, recursive_views=recursive_views) if sink is not None else None
             try:
-                connection = _without_damage(connection, path, working, options, provenance)
+                connection = _without_damage(connection, path, working, options, provenance, recursive_views=recursive_views)
                 if computed is not None:
                     computed.leave_out_of(connection)
                 yield connection

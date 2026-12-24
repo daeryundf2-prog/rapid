@@ -5,13 +5,13 @@ import datetime as dt
 import gzip
 import hashlib
 import io
-import json
 import lzma
 import re
 import shlex
 from collections.abc import Callable, Generator, Iterable, Mapping
 from pathlib import Path
 
+from ..core.evidence_json import evidence_json
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._coverage import (
@@ -541,7 +541,7 @@ def audit_command_line(event_type: str, fields: dict[str, str]) -> str:
         return ""
     parts: dict[int, dict[int, bytes]] = {}
     for name, value in fields.items():
-        if match := re.fullmatch(r"a(\d+)(?:\[(\d+)\])?", name):
+        if match := re.fullmatch(r"a(\d{1,9})(?:\[(\d{1,9})\])?", name):
             parts.setdefault(int(match[1]), {})[int(match[2] or 0)] = audit_bytes(value)
     return shlex.join(b"".join(piece for _, piece in sorted(parts[number].items())).decode("utf-8", "replace") for number in sorted(parts))
 
@@ -699,7 +699,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object] | None:
     """Container fields of a Docker config; None when it cannot be read as JSON."""
     try:
-        payload = json.loads(data.decode("utf-8"))
+        payload = evidence_json(data.decode("utf-8"))
     except JSON_READ_ERRORS:
         return None
     if not isinstance(payload, dict):

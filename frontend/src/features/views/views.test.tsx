@@ -961,6 +961,39 @@ describe("chat model", () => {
     expect(conversations[0]?.participants).toEqual(["최", "박"]);
   });
 
+  it("keeps the same KakaoTalk room of two accounts apart", () => {
+    const message = (user: string, id: number, direction: string) =>
+      row({
+        rowKey: `${user}-${id}`,
+        artifactType: "kakaotalk-message",
+        fields: {
+          details: {
+            conversation_id: "42",
+            sender: "12345",
+            direction,
+            message_text: `m${id}`,
+            timestamp: `2024-03-09T16:00:0${id}Z`,
+            source_path: `C:\\Users\\${user}\\AppData\\Local\\Kakao\\KakaoTalk\\users\\x\\chatLogs_42.edb`,
+          },
+        },
+      });
+    const conversations = groupConversations([
+      message("alice", 1, "발신"),
+      message("alice", 2, "발신"),
+      message("bob", 1, "수신"),
+    ]);
+    expect(conversations.map((c) => [c.label, c.messages.map((m) => [m.text, m.outgoing])])).toEqual([
+      [
+        "42: alice",
+        [
+          ["m1", true],
+          ["m2", true],
+        ],
+      ],
+      ["42: bob", [["m1", false]]],
+    ]);
+  });
+
   it("highlights every query term case-insensitively", () => {
     expect(highlightTerms('회의 "PDF",x')).toEqual(["회의", "PDF", "x"]);
     expect(highlightParts("회의록.pdf 회의", ["회의", "pdf"])).toEqual([

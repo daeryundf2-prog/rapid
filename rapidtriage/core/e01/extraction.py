@@ -64,6 +64,7 @@ from .stage_folder import (
     OtherPartitionError,
     claim_extraction_folder,
     holds_extracted_files,
+    refuse_former_default,
     refuse_other_partition,
 )
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
@@ -151,6 +152,10 @@ def extract_e01_to_directory(
         requested_start_sector=partition_start_sector,
         extract_dir=extract_dir,
     ):
+        refuse_former_default(
+            extract_dir, checkpoint, partition_start_sector,
+            mapping_or_empty(checkpoint, "partition_selection").get("selected_start_sector"),
+        )
         return _resume_completed_extraction(
             context, checkpoint, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver
         )

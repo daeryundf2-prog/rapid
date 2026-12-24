@@ -196,7 +196,7 @@ def _add_step(
         unchosen = [text for text in sentences if text.endswith(NOT_CHOSEN)][:1] and [NOT_CHOSEN]
         found.left_out.append(Finding(" ".join(dict.fromkeys(unchosen or sentences)) or "실행하지 않았습니다.", name))
         return
-    # WHY: a collector without a row that left a note may have met records it did not read, so it is not reported as absent.
+    # WHY: a collector without a row that left a note may have met evidence records it did not read; it is not reported as absent.
     if _found_nothing(step) and not sentences:
         found.absent.append(kind)
         return

@@ -10,7 +10,8 @@ from collections.abc import Mapping
 
 from ..query import QueryError
 from ..textutil import format_offset, ms_to_iso
-from .compiler import AFTER_HOURS_END, AFTER_HOURS_START
+from ..zone import local_ms, offset_seconds, offset_sql, wall_iso
+from .compiler import AFTER_HOURS_END, AFTER_HOURS_START, after_hours_sql
 from .values import ascii_lower
 
 MAX_GAPS = 500
@@ -45,11 +46,6 @@ def choose_bucket(span_ms: int, requested: str) -> tuple[int, str | None]:
     return seconds, None
 
 
-def _after_hours_sql(column: str) -> str:
-    expression = f"((({column} / 1000 + ?) % 86400) + 86400) % 86400"
-    return f"({column} IS NOT NULL AND ({expression} >= ? OR {expression} < ?))"
-
-
 def _merge_case(counter: Counter[str]) -> Counter[str]:
     """Counts per name without ASCII case, as ``actor:`` / ``computer:`` compare; keyed by the most frequent spelling."""
     merged: dict[str, tuple[str, int]] = {}
@@ -79,22 +75,25 @@ def _histogram_payload(
     buckets: Mapping[int, Counter[str]],
     spec: tuple[int, int, int, int, int],
     *,
-    tz: dt.timedelta,
+    tz: dt.tzinfo,
+    by_clock: bool,
     collapse: bool,
     exact: bool,
     after_hours: int,
 ) -> dict[str, object]:
     start, step, high, low, seconds = spec
-    count = min(MAX_BUCKETS, int((high - start) // step) + 1)  # choose_bucket keeps two buckets of slack
+    last = local_ms(tz, high) if by_clock else high
+    count = min(MAX_BUCKETS, int((last - start) // step) + 1)  # choose_bucket keeps two buckets of slack
     series = []
     for index in range(count):
         by_domain = {key: value for key, value in sorted(buckets.get(index, Counter()).items()) if value > 0}
-        series.append({"start": ms_to_iso(start + index * step, tz), "count": sum(by_domain.values()), "by_domain": by_domain})
+        begin = start + index * step
+        series.append({"start": wall_iso(tz, begin) if by_clock else ms_to_iso(begin, tz), "count": sum(by_domain.values()), "by_domain": by_domain})
     return {
         "bucket_seconds": seconds,
         "range_start": ms_to_iso(low, tz),
         "range_end": ms_to_iso(high, tz),
-        "tz": format_offset(tz),
+        "tz": format_offset(dt.timedelta(seconds=offset_seconds(tz, high))),
         "buckets": series,
         "counts": "groups" if collapse else "rows",
         "exact": exact,
@@ -109,7 +108,7 @@ def build_aggregates(
     collapse: bool,
     facets: bool,
     bucket: str | None,
-    tz: dt.timedelta,
+    tz: dt.tzinfo,
     time_range: tuple[int | None, int | None] | None,
     gap_seconds: int | None,
     warnings: list[str],
@@ -122,8 +121,12 @@ def build_aggregates(
     the repeated rows of a group that fall in the same key (only ``doc_id != group_id`` rows
     can be such repeats, so the correction reads few rows).
     """
-    tz_seconds = int(tz.total_seconds())
-    after_params = [tz_seconds, AFTER_HOURS_START * 3600, tz_seconds, AFTER_HOURS_END * 3600]
+    first, final = connection.execute("SELECT MIN(ts), MAX(ts) FROM temp.m").fetchone()
+
+    def after_hours_of(column: str) -> str:
+        return f"({column} IS NOT NULL AND {after_hours_sql(column, offset_sql(tz, column, first, final))})"
+
+    by_clock = False
     histogram_spec: tuple[int, int, int, int, int] | None = None  # (start, step, high, low, seconds)
     if bucket:
         row = connection.execute("SELECT MIN(ts), MAX(ts) FROM temp.m WHERE ts IS NOT NULL").fetchone()
@@ -137,17 +140,23 @@ def build_aggregates(
             if warning:
                 warnings.append(warning)
             step = seconds * 1000
-            offset = int(tz.total_seconds() * 1000)
-            start = ((low + offset) // step) * step - offset
+            # WHY: a day of the evidence clock has 23 or 25 hours when daylight saving changes, so buckets
+            # longer than an hour follow the clock; shorter ones follow the UTC timestamp.
+            by_clock = seconds > 3600
+            offset = offset_seconds(tz, low) * 1000
+            start = ((low + offset) // step) * step - (0 if by_clock else offset)
             histogram_spec = (start, step, high, low, seconds)
     if not facets and histogram_spec is None:
         return None, None
-    bucket_sql = "NULL"
-    bucket_params: list[object] = []
-    if histogram_spec is not None:
+
+    def bucket_of(column: str) -> str:
+        """SQL of the bucket index of ``column``; NULL outside the axis."""
+        if histogram_spec is None:
+            return "NULL"
         start, step, high, _low, _seconds = histogram_spec
-        bucket_sql = "CASE WHEN {ts} IS NOT NULL AND {ts} >= ? AND {ts} <= ? THEN ({ts} - ?) / ? END"
-        bucket_params = [start, high, start, step]
+        value = f"({column} + {offset_sql(tz, column, first, final)} * 1000)" if by_clock else column
+        return f"CASE WHEN {value} >= {start} AND {column} <= {high} THEN ({value} - {start}) / {step} END"
+
     counters: dict[str, Counter[str]] = {name: Counter() for name, _limit in FACET_LIMITS}
     ts_kinds: Counter[str] = Counter()
     buckets: dict[int, Counter[str]] = {}
@@ -163,12 +172,11 @@ def build_aggregates(
             if ts_kind:
                 ts_kinds[str(ts_kind)] += int(number)
     if histogram_spec is not None:
-        start, step, high, _low, _seconds = histogram_spec
         for bucket_index, domain, number in connection.execute(
-            "SELECT (ts - ?) / ?, domain, COUNT(*) FROM temp.m WHERE ts IS NOT NULL AND ts >= ? AND ts <= ? GROUP BY 1, 2", [start, step, start, high]
+            f"SELECT {bucket_of('ts')} AS b, domain, COUNT(*) FROM temp.m GROUP BY 1, 2 HAVING b IS NOT NULL"
         ):
             buckets.setdefault(int(bucket_index), Counter())[str(domain)] += int(number)
-        row = connection.execute(f"SELECT COUNT(*) FROM temp.m WHERE {_after_hours_sql('ts')}", after_params).fetchone()
+        row = connection.execute(f"SELECT COUNT(*) FROM temp.m WHERE {after_hours_of('ts')}").fetchone()
         after_hours = int(row[0]) if row else 0
     if collapse:
         # Repeated rows of one group with the same key count once.
@@ -179,29 +187,26 @@ def build_aggregates(
             ):
                 ts_kinds[str(ts_kind)] -= int(number)
         if histogram_spec is not None:
-            x_bucket = bucket_sql.format(ts="x.ts")
-            y_bucket = bucket_sql.format(ts="y.ts")
+            x_bucket, y_bucket = bucket_of("x.ts"), bucket_of("y.ts")
             for bucket_index, domain, number in connection.execute(
-                f"SELECT {x_bucket} AS b, x.domain, COUNT(*) FROM temp.m x WHERE " + repeat.format(same=f"{y_bucket} = {x_bucket}") + " GROUP BY 1, 2",
-                [*bucket_params, *bucket_params, *bucket_params],
+                f"SELECT {x_bucket} AS b, x.domain, COUNT(*) FROM temp.m x WHERE " + repeat.format(same=f"{y_bucket} = {x_bucket}") + " GROUP BY 1, 2"
             ):
                 if bucket_index is not None:
                     buckets.setdefault(int(bucket_index), Counter())[str(domain)] -= int(number)
             dup_after = connection.execute(
-                f"SELECT COUNT(*) FROM temp.m x WHERE {_after_hours_sql('x.ts')} AND " + repeat.format(same=_after_hours_sql("y.ts")),
-                [*after_params, *after_params],
+                f"SELECT COUNT(*) FROM temp.m x WHERE {after_hours_of('x.ts')} AND " + repeat.format(same=after_hours_of("y.ts"))
             ).fetchone()
             after_hours -= int(dup_after[0]) if dup_after else 0
     facet_payload = _facet_payload(counters, ts_kinds, exact=exact) if facets else None
     histogram: dict[str, object] | None = None
     if histogram_spec is not None:
-        histogram = _histogram_payload(buckets, histogram_spec, tz=tz, collapse=collapse, exact=exact, after_hours=after_hours)
+        histogram = _histogram_payload(buckets, histogram_spec, tz=tz, by_clock=by_clock, collapse=collapse, exact=exact, after_hours=after_hours)
         if gap_seconds is not None:
             histogram["gaps"] = find_gaps(connection, gap_seconds, tz)
     return facet_payload, histogram
 
 
-def find_gaps(connection: sqlite3.Connection, gap_seconds: int, tz: dt.timedelta) -> list[dict[str, object]]:
+def find_gaps(connection: sqlite3.Connection, gap_seconds: int, tz: dt.tzinfo) -> list[dict[str, object]]:
     """Silent stretches of at least ``gap_seconds`` between consecutive times of ``temp.m`` (SQL window)."""
     rows = connection.execute(
         "SELECT previous, ts FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS previous FROM (SELECT DISTINCT ts FROM temp.m WHERE ts IS NOT NULL)) "

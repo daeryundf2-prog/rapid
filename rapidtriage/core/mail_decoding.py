@@ -50,8 +50,11 @@ class _DateParsing:
             kwds["defects"][-1] = errors.InvalidDateDefect("Invalid date value or format")
             kwds["decoded"] = value
         moment = kwds["datetime"]
-        if isinstance(value, str) and moment is not None and moment.tzinfo is None and parse_mail_date(value).tzinfo is None:
-            kwds["decoded"] = " ".join(value.split())
+        if isinstance(value, str) and moment is not None and moment.tzinfo is None:
+            read = parse_mail_date(value)
+            if read is None or read.tzinfo is None or _TWELVE_HOUR_CLOCK.search(value):
+                kwds["decoded"] = " ".join(value.split())
+                kwds["parse_tree"] = cls.value_parser(kwds["decoded"])
 
 
 class _MailDateHeader(_DateParsing, DateHeader):
@@ -164,12 +167,21 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
             yield part
 
 
+_TWELVE_HOUR_CLOCK = re.compile(r"\b(0?[1-9]|1[0-2])(:\d{2}(?::\d{2})?)\s*([ap])(?:\.m\.|m\b)", re.IGNORECASE)
+
+
+def _day_clock(match: re.Match[str]) -> str:
+    return f"{int(match[1]) % 12 + (12 if match[3] in 'pP' else 0):02d}{match[2]} "
+
+
 def parse_mail_date(value: str) -> dt.datetime | None:
     """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
 
     ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
-    A leap second (``10:00:60``) reads as second 59, as in a calendar file.
+    A leap second (``10:00:60``) reads as second 59, as in a calendar file. Some senders write a
+    twelve-hour clock (``10:30 PM``); the standard parser takes ``PM`` for a zone name and would return the morning.
     """
+    value = _TWELVE_HOUR_CLOCK.sub(_day_clock, value, count=1)
     try:
         moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", value, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):

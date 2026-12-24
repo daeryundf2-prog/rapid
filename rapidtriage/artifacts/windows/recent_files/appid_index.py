@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from ....core.appid import appid_candidates
+from ....core.appid import appid_candidates, appid_folder_matches
 from ....core.evidence_volumes import windows_volumes
 from ..common import iter_windows_user_homes
 from ..filesystem import extract_utf16_strings
@@ -42,13 +42,23 @@ def build_appid_index(root: Path) -> dict[str, str]:
 
     없으면 비워 둔다. 윈도우 설치본마다 앱이 다르고, 증거에서 그 실행 파일을 보지 못했으면
     말할 수 있는 게 없다. 외운 해시 표를 쓰지 않는 이유다.
+
+    32비트·64비트 폴더의 같은 이름 파일은 서로의 AppID 후보가 된다. 해싱한 폴더 GUID 가 그 경로의
+    폴더를 가리키는 쪽이 먼저다.
     """
     index: dict[str, str] = {}
+    confirmed: set[str] = set()
     for target in iter_appid_executable_paths(root):
         if not target.lower().endswith(APPID_EXECUTABLE_SUFFIXES):
             continue
-        for appid, _hashed in appid_candidates(target):
-            index.setdefault(appid, target)
+        for appid, hashed in appid_candidates(target):
+            if appid in confirmed:
+                continue
+            if appid_folder_matches(target, hashed):
+                confirmed.add(appid)
+                index[appid] = target
+            else:
+                index.setdefault(appid, target)
     return index
 
 

@@ -1,5 +1,5 @@
 {
- "version": "e63684aa0735e162",
+ "version": "2dda8769162ce408",
  "families": [
   {
    "id": "sam-account",
@@ -15216,9 +15216,10 @@
      ]
     },
     {
-     "key": "product_name",
+     "key": "os_name",
      "label": "제품",
      "aliases": [
+      "product_name",
       "display_version",
       "edition_id"
      ]
@@ -19668,7 +19669,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 10,
@@ -19721,7 +19722,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 60
@@ -19886,7 +19887,7 @@
     "https://learn.microsoft.com/en-us/windows/win32/stg/implementing-the-summary-information-property-set",
     "https://api-reference.pdf-tools.com/pdfsdk/1.20/dotnet/html/T_PdfTools_Pdf_Metadata.htm"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "max_gap_hours": 24
@@ -20258,7 +20259,7 @@
     "https://technet.microsoft.com/en-us/library/cc815404(v=office.14)",
     "https://mxtoolbox.com/dmarc/spf/spf-alignment"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "max_skew_hours": 24
@@ -20328,7 +20329,7 @@
     "https://attack.mitre.org/techniques/T1114/",
     "https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagclientsubmittime-canonical-property"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "min_attachments": 10,
@@ -21227,7 +21228,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tolerance_seconds": 60
@@ -21248,7 +21249,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_skew_minutes": 5
@@ -21393,7 +21394,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "tz_offset_hours": 9,
@@ -21528,7 +21529,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "window_minutes": 30,
@@ -21548,7 +21549,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "app_keywords": [
@@ -22204,7 +22205,7 @@
     "https://www.it-connect.tech/windows-forensics-usb-history/",
     "https://hackmd.io/@M4shl3/USB-Forensics"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 60,

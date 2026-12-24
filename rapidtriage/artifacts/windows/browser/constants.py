@@ -33,7 +33,7 @@ CHROMIUM_SINGLE_PROFILE_ROOTS: tuple[tuple[str, Sequence[str], Sequence[str]], .
 )
 PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
-PARSER_VERSION = "windows-browser-v9"
+PARSER_VERSION = "windows-browser-v10"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 QC_PREP_BROWSER_CACHE_ITEM = 33
 QC_PREP_BROWSER_SESSION_ITEM = 34
@@ -130,6 +130,8 @@ WEBCACHE_TABLE_MARKERS = {
     "webview": ("webcache", "wininet", "webview", "iedownloadhistory"),
 }
 CLOUD_SYNC_DB_NAMES = {"sync_engine.db", "metadata_sqlite_db", "sync_config.db", "snapshot.db", "sync.db"}
+# WHY: format: only one client uses each of these database names, so the file is evidence of it wherever the copy lies.
+CLOUD_SYNC_DB_CLIENTS = {"metadata_sqlite_db": "google-drive", "syncenginedatabase.db": "onedrive"}
 CLOUD_SYNC_PATH_TERMS = ("onedrive", "drivefs", "google drive", "googledrive")
 DESKTOP_CLOUD_SYNC_ROW_LIMIT = 200
 DESKTOP_CLOUD_SYNC_TABLE_LIMIT = 8

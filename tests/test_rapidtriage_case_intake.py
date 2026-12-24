@@ -201,14 +201,15 @@ class CaseIntakeApiTests(unittest.TestCase):
         md5 = hashlib.md5(export.read_bytes()).hexdigest()
         # WHY: an expected hash on E01 evidence is now accepted and compared with the EWF's decoded
         # media digest (#9 rework); this synthetic .E01 has no real EWF structure, so the media
-        # stream cannot be decoded and the worker falls back to "computed" (no false comparison
-        # against container bytes).
+        # stream cannot be decoded and the worker says that the media was not hashed (no false
+        # comparison against container bytes).
         e01_expected = self.client.post(url, json={"evidence_number": "E-09", "source_type": "e01",
                                                    "path": str(self.image), "verify_hash": True, "expected_hash": "0" * 32})
         self.assertEqual(e01_expected.status_code, 201, e01_expected.text)
         self.client.app.state.case_workspace.join_hash_jobs()
         e01_rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
-        self.assertEqual(e01_rows["E-09"]["hash_status"], "computed")
+        self.assertEqual(e01_rows["E-09"]["hash_status"], "media-not-hashed")
+        self.assertEqual((e01_rows["E-09"]["hashes"], e01_rows["E-09"]["hash_compared_algorithm"]), ({}, None))
         match = self.client.post(url, json={"evidence_number": "E-01", "source_type": "export", "path": str(export),
                                             "verify_hash": True, "expected_hash": md5.upper()})
         self.assertEqual(match.status_code, 201, match.text)
@@ -296,7 +297,8 @@ class CaseIntakeApiTests(unittest.TestCase):
             workspace.join_hash_jobs()
         self.assertEqual((running["hash_status"], running["hash_progress"]["percent"]), ("hashing", 50))
         [done] = self.client.get(url).json()["evidence"]
-        self.assertEqual(done["hash_status"], "computed")
+        # WHY: the synthetic image has no evidence media to decode.
+        self.assertEqual(done["hash_status"], "media-not-hashed")
         self.assertNotIn("hash_progress", done)
 
     def test_evidence_hash_ewf_embedded_hash_mismatched(self) -> None:
@@ -313,6 +315,17 @@ class CaseIntakeApiTests(unittest.TestCase):
         row = rows["E-21"]
         self.assertEqual(row["hash_status"], "mismatched")
         self.assertEqual(row["hash_reference"], "ewf_embedded")
+
+    def test_evidence_an_earlier_version_called_computed_without_a_media_digest_says_so(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        self.client.post(url, json={"evidence_number": "E-24", "source_type": "e01", "path": str(self.image), "verify_hash": False})
+        row = self.client.get(url).json()["evidence"][0]
+        workspace.intake.set_evidence_hash(row["citation_id"], status="computed", message="기대 해시가 없어 계산값만 기록했습니다")
+        row = self.client.get(url).json()["evidence"][0]
+        self.assertEqual(row["hash_status"], "media-not-hashed")
+        self.assertIn("계산 못 함", row["hash_status_label"])
 
     def test_evidence_hash_ewf_no_embedded_hash_is_computed(self) -> None:
         case = self.create_case()

@@ -19,6 +19,7 @@ PROVIDER_DEFENDER = "Microsoft-Windows-Windows Defender"
 PROVIDER_WMI_ACTIVITY = "Microsoft-Windows-WMI-Activity"
 PROVIDER_POWERSHELL = "Microsoft-Windows-PowerShell"
 PROVIDER_TASK_SCHEDULER = "Microsoft-Windows-TaskScheduler"
+PROVIDER_PRINT_SERVICE = "Microsoft-Windows-PrintService"
 
 # WHY: published manifest GUIDs identify the provider of an EVTX record that has no Name.
 EVENT_PROVIDER_BY_GUID = {
@@ -37,7 +38,7 @@ EVENT_PROVIDER_BY_GUID = {
     "2e35aaeb-857f-4beb-a418-2e6c0e54d988": "Microsoft-Windows-DriverFrameworks-UserMode",
     "412bdff2-a8c4-470d-8f33-63fe0d8c20e2": "Microsoft-Windows-Partition",
     "9580d7dd-0379-4658-9870-d5be7d52d6de": "Microsoft-Windows-WLAN-AutoConfig",
-    "747ef6fd-e535-4d16-b510-42c90f6873a1": "Microsoft-Windows-PrintService",
+    "747ef6fd-e535-4d16-b510-42c90f6873a1": PROVIDER_PRINT_SERVICE,
     "ef1cc15b-46c1-414e-bb95-e76b077bd51e": "Microsoft-Windows-Bits-Client",
 }
 
@@ -50,7 +51,7 @@ PROVIDER_MESSAGE_FAMILIES = {
     "microsoft-windows-driverframeworks-usermode": "driverframeworksusermode",
     "microsoft-windows-partition": "partition",
     "microsoft-windows-wlan-autoconfig": "wlanautoconfig",
-    "microsoft-windows-printservice": "printservice",
+    PROVIDER_PRINT_SERVICE.casefold(): "printservice",
     "microsoft-windows-bits-client": "bitsclient",
 }
 

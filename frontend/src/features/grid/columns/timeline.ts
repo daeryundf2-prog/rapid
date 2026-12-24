@@ -262,7 +262,9 @@ export const timelineCollection: CollectionDef = {
       {
         title: target.text || `이벤트 ${index + 1}`,
         sourcePath: timelinePathOf(raw),
-        timestamp: strOrNull(raw.timestamp),
+        // WHY: the output writes a recorded day as midnight; the timestamp shown is what the evidence holds.
+        timestamp:
+          details.time_precision === "date" ? str(raw.timestamp).slice(0, 10) : strOrNull(raw.timestamp),
         artifactType: strOrNull(raw.event_type),
         provider: strOrNull(raw.source),
       },

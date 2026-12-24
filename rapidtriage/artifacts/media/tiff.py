@@ -114,7 +114,7 @@ def exif_scalar(value: object) -> object:
     return value
 
 
-EXIF_IFD0_TAGS = {0x010F: "make", 0x0110: "model", 0x0131: "software", 0x0132: "datetime", 0x0112: "orientation"}
+EXIF_IFD0_TAGS = {0x0100: "image_width", 0x0101: "image_length", 0x010F: "make", 0x0110: "model", 0x0131: "software", 0x0132: "datetime", 0x0112: "orientation"}
 EXIF_SUB_IFD_TAGS = {
     0x9003: "datetime_original",
     0x9004: "datetime_digitized",

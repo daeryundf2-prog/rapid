@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .audit import compute_sha256
+from .audit import compute_sha256, staged_files
 from .evidence_text import plain_text
 from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import DEFAULT_TITLE, image_data_line, meta_line
@@ -329,23 +329,26 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants.
 
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
-    markdown_path.parent.mkdir(parents=True, exist_ok=True)
     paths = case_report_export_paths(markdown_path)
-    for variant in ("md", "html", "docx", "pdf"):
-        write_case_report_variant(markdown, paths[variant], variant)
-    manifest = build_case_report_export_manifest(paths)
-    if generated_by:
-        manifest["generated_by"] = generated_by
-    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
+    with staged_files([paths[variant] for variant in ("md", "html", "docx", "pdf", "manifest")]) as (*staged, staged_manifest):
+        written = dict(zip(("md", "html", "docx", "pdf"), staged, strict=True))
+        for variant, path in written.items():
+            write_case_report_variant(markdown, path, variant)
+        manifest = build_case_report_export_manifest(paths, written)
+        if generated_by:
+            manifest["generated_by"] = generated_by
+        text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        staged_manifest.write_bytes(text.encode("utf-8", "backslashreplace"))
     return {key: str(path) for key, path in paths.items()}
 
 
 def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    """Write one format; the same markdown gives the same bytes on every system (line ends are LF)."""
     markdown = plain_text(markdown)
     if variant == "md":
-        path.write_text(markdown, encoding="utf-8")
+        path.write_bytes(markdown.encode("utf-8"))
     elif variant == "html":
-        path.write_text(render_report_html(markdown), encoding="utf-8")
+        path.write_bytes(render_report_html(markdown).encode("utf-8"))
     elif variant == "docx":
         write_report_docx(markdown, path)
     elif variant == "pdf":
@@ -366,12 +369,12 @@ def case_report_export_paths(markdown_path: Path) -> dict[str, Path]:
     }
 
 
-def build_case_report_export_manifest(paths: Mapping[str, Path]) -> dict[str, object]:
+def build_case_report_export_manifest(paths: Mapping[str, Path], written: Mapping[str, Path]) -> dict[str, object]:
+    """Hash list of the ``written`` files under the ``paths`` they are published at."""
     files: dict[str, object] = {}
-    for format_name in ("md", "html", "docx", "pdf"):
-        path = paths[format_name]
+    for format_name, path in written.items():
         files[format_name] = {
-            "path": str(path),
+            "path": str(paths[format_name]),
             "filename": path.name,
             "size": path.stat().st_size,
             "sha256": compute_sha256(path),

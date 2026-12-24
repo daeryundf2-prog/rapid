@@ -1022,6 +1022,30 @@
 
 ### Fixed
 
+- The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
+  Excel showed zeros for its last digits.
+- A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
+  named a Google Drive database after OneDrive. Only the evidence side of the path counts now,
+  also when the evidence folder is a part of the client's own folder (`DriveFS`, `OneDrive\settings`).
+- Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line
+  break, quoted names, and names a JSON export lists one by one now stay whole. Mail addresses and phone numbers are
+  still split at every comma.
+- An E01 image whose media cannot be decoded is no longer shown as hashed ("계산만 됨"): the evidence says that the
+  media hash could not be computed (`hash_status` `media-not-hashed`) and why. Evidence registered earlier is shown the same way.
+- E01 and raw images read with Sleuth Kit: without a named partition the EFI partition is no longer taken when a larger one
+  has a name that does not tell its type, and a large partition with a Korean or unreadable name wins over a small
+  "Basic data partition". A result an earlier version took from the EFI partition is refused instead of continued.
+- Alternate data streams over the size limit are named in the extraction warnings, also by the built-in reader.
+- `dashcam-ingest`: the partition table of an E01 is read (cards with an MBR were always "not found"); a clip that could not
+  be moved, was not read to its end, or is missing after the copy counts as a failure (exit code 1); a recovered clip is no
+  longer left a second time under `_stage`, where the renamer took it again.
+- One number of more than 4,300 digits in an exported JSON file (event log, `$MFT`/`$UsnJrnl`, SRUM, Windows Search,
+  Volatility, phone export and others) lost the rest of the file, for some kinds the rest of the step. The row stays now,
+  and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
+- A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
+  break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
+  their path and time, and the client's inventory row counts them by name.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
@@ -1033,6 +1057,86 @@
   is listed with 0 rows instead.
 - Damage in a SQLite database with a text order of its own (Android `LOCALIZED`, `PHONEBOOK`) went unnoticed, and rows
   behind it were missing without a notice.
+- Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again or
+  use `--resume` to correct them (`parser_version` `eventlog-normalized-v22` or later).
+  - Print jobs (PrintService 307) showed the job number as the document and the document as the printer.
+  - A cleared log (104) was always named "System".
+  - USB driver events (DriverFrameworks 2004, 2101, 2105) that are written when a device is plugged in were worded as
+    stopped or removed. The wording follows the request codes of the event now.
+  - Logons of exported JSON, CSV and EvtxECmd logs named the computer account, so logon and logoff did not meet.
+  - The user SID could be the empty `S-1-0-0` or that of the service writing the log, and the process ID that of the
+    writing service. `record_user_sid` and `record_process_id` keep the writer's.
+- PCA records of failed installers were labelled "실행", and those of blocked drivers "설치 관련".
+- Windows 11 was reported as "Windows 10 Pro", the name Windows itself keeps in the registry. `os_name` goes by the
+  build number; `product_name` stays as stored.
+- UserAssist run counts of Windows XP and 2003 were 5 too high. `run_counter_raw` keeps the stored number.
+- Korean wireless network names stored in CP949 were garbled. `ssid_hex` keeps the stored bytes.
+- The registration time of a scheduled task was missing from the timeline.
+- Compressed IndexedDB values of Chromium browsers lost part of their text without a word about it.
+- A jump list of a 32-bit program could name the 64-bit folder, or the reverse. Without proof of the folder the path is
+  shown as `application_path_candidate`.
+- Shortcuts without LinkInfo showed a relative target path although the link holds the absolute one.
+- Firefox history showed 0 for typed counts and visit durations it does not record.
+- The administrators group was not recognised on Windows versions that translate its name.
+- Attachments inside an alternative, a signed mail or a mail that is only a file were missing from Thunderbird, Windows
+  Mail, Live Mail and `readpst` rows, and a forwarded message had size 0. Such rows now list what the `.eml` rows list.
+- A phone call, location or other mobile row whose time names no offset was shown as UTC, nine hours late in Korea. It
+  is marked as a local time of unknown zone now. Cellebrite times such as `1/15/2024 1:30:00 AM(UTC+0)` are converted;
+  day and month are read only when a date in the same file settles their order. A date and a time in two columns are one
+  time, and a zero, a nine-digit number or unreadable text is no time (`timestamp_raw`, `timestamp_status`).
+- Telegram exports use the exact UTC times beside the local ones, also for edits.
+- A Microsoft Graph mail with `hasAttachments` ended the read of its export file. Graph mail rows show the sent time,
+  addresses and body as text. Azure rows name the account, not the caller's IP address, and what was done. A cell
+  `False` is no deletion, and a Teams message with a reaction is not an edited one. Mail of a Takeout ZIP is on the
+  timeline.
+- Two messenger messages with the same text, sender and second, or of a store without time zones, became one row.
+- Calendar events without a time zone were stored as UTC times, all-day events by guess, and events before 2000 without
+  a time.
+- Character references in HTML mail and HTML documents (`&#50504;`) are read, and style sheets and scripts are no text.
+- MP4 times written on the Unix epoch were read as 1958. The duration of a streamed or cut WAV file is that of the
+  sound in the file.
+- A resumed run kept wrong rows of an earlier version. `--resume` collects a kind again when the version of any parser
+  its rows come from has changed, for every collector (Windows, KakaoTalk, mail, mobile, macOS, plugins and so on).
+  The first resume after this update collects every kind again. Rows and search indexes of finished runs keep the old
+  values until then.
+- A desktop messenger message kept both in a SQLite table and in the LevelDB of the same app was listed twice.
+- Times the evidence records without a time zone were read as UTC after the parser and shown 9 hours late in KST:
+  network profile connections, USB first install (SetupAPI), task registration, antivirus detections, saved KakaoTalk
+  pictures. Lists, the record view, the selection CSV, citations, the map and 사용자 행위 now show them as written,
+  marked 현지(미확정), and time conditions do not decide them as UTC.
+- The search index stored such times as UTC, so an afternoon entry was found by a night search. They are kept as
+  written (`ts_wall`), time conditions leave them out and the search says how many. This includes times of the Windows
+  activity history (`ActivitiesCache.db`) that are stored as text without an offset. An index built earlier has to be
+  rebuilt; the console asks for it.
+- 특이사항 read message times without an offset as UTC: afternoon messages were a night burst and night messages were
+  not. Hours are read as written now, and `incident_window.zone_undetermined_times` counts times of unknown zone that
+  may or may not lie in the incident window.
+- A date without a time of day (install date, FAT access date, password change) was an event at midnight and moved to
+  the day before in some time zones. It stays that date, and hour conditions do not match it.
+- `timeline-export --end 2025-05-30` left out all of that day but its first instant.
+- An event type condition missed a time that was merged into another event of the same instant (a file created and
+  modified at once), and the timeline report counted it only once.
+- Local times of the search index were an hour off for half of the year when the evidence zone has daylight saving.
+- The run count of 설치 프로그램 added Prefetch and UserAssist, which count the same runs. Each source has its own
+  number now (`run_counts`); `run_count` is `null` when several sources state one.
+- Calls and places of mobile exports were missing from the timeline.
+- Mobile and cloud exports read a time cell the same way. `10:30 PM` and mail dates are read. `5/1/2024` is read when
+  another time of the same file shows whether the day or the month comes first. A day without a clock stays a day.
+  Mobile exports also join a date and a clock from two columns, and a cell with an offset or a Unix time comes before a
+  local clock beside it. A time that is not certain keeps the text of the cell and says why.
+- A mail `Date` header with a twelve-hour clock (`10:30:00 PM +0900`) lost its zone, and an evening time was read as the
+  morning.
+- AI conversation exports that start with a byte order mark gave no messages.
+- A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
+  activity now, and lies in the incident window only when the whole day does.
+- 특이사항 and the run briefing say how many times could not be placed in or out of the incident window. A time that
+  several rules ask about counts once.
+- Time filters of a column header used UTC days beside times shown in KST. They follow the time zone shown, and times
+  of undetermined zone are compared as written.
+- The case report no longer calls a bookmarked UTC time undetermined, and Microsoft 365 audit rows exported with few
+  columns are read as UTC.
+- The case report says when a bookmarked time has no offset or is only a date, and the CASE/UCO export no longer
+  writes such a date as `xsd:dateTime`.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
   Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
   and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.
@@ -1134,6 +1238,24 @@
   earlier import holds, are all shown. Both imports stay in the case DB.
 - A rows file that ends between two rows is noticed by its recorded row count: the search index, the import into the case
   DB, the search without an index and the cover of the artifact export name the output. Totals of such an index are not called exact.
+- `source-search` reads a text file in its own encoding (UTF-8, CP949, UTF-16 with a byte order mark) and names it
+  (`text_encoding`). Korean words in CP949 files were not found. A word that the end of a byte window cuts is found too,
+  and a file that mixes code pages is read line by line.
+- The SQLite viewer, its search and `source-read` show SQLite's own row number when a table has a column named `rowid`,
+  and stored infinities as `Infinity` and `-Infinity`; they were shown as empty.
+- The input inventory of the run audit counts a file once when links inside the evidence lead to it again. A link to a
+  parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
+- A search cut at its limit shows the first hits of the file. With several words, hits of the first word used up the limit
+  and earlier hits of the others were left out.
+- The hash cache section of a run's file list and of a file's metadata names only files of that evidence. On a server it also named files
+  of cases processed before.
+- A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
+  not served until the export is finished. A case report or artifact export that fails or is cancelled leaves the previous
+  one as it was, also when a program holds one of its files open on Windows. What a killed server left of one is removed
+  by the next one an hour later. An unchanged submission manifest is not written again, so the file shown is the file downloaded.
+- The Markdown and HTML case reports have the same bytes, and so the same hash, on Windows as on other systems.
+- A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
+  Cancelling a finished run changes nothing.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
   running runs as interrupted, and the two servers overwrote each other's list.
 - The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not

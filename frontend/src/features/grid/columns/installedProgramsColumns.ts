@@ -9,7 +9,9 @@ export interface InstalledProgramRow {
   install_time: string;
   uninstall_time: string;
   last_run: string;
-  run_count: number;
+  run_count: number | null;
+  /** WHY: Prefetch and UserAssist count the same runs apart, so each artifact source keeps its own number. */
+  run_counts?: Record<string, number>;
   risk_tags: string[];
   is_system_component: boolean;
   linked_trace_count: number;
@@ -52,7 +54,18 @@ export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
     zoneInHeader: true,
     text: (row, timezone) => (row.last_run ? formatGridTime(row.last_run, timezone) : ""),
   },
-  { id: "run_count", header: "실행 횟수", width: 90, number: true, text: (row) => String(row.run_count) },
+  {
+    id: "run_count",
+    header: "실행 횟수",
+    width: 160,
+    number: true,
+    text: (row) => {
+      const counts = Object.entries(row.run_counts ?? {});
+      return counts.length > 0
+        ? counts.map(([source, count]) => `${source} ${count}`).join(" · ")
+        : String(row.run_count ?? "");
+    },
+  },
   { id: "publisher", header: "게시자", width: 200, text: (row) => row.publisher },
   {
     id: "linked_trace_count",

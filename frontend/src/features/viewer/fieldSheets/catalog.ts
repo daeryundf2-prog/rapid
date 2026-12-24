@@ -136,7 +136,12 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
   {
     id: "usb",
     label: "USB 장치",
-    types: ["windows-usb-device", "registry-usb", "usb-setupapi-device-install-candidate"],
+    types: [
+      "windows-usb-device",
+      "registry-usb",
+      "usb-setupapi-device-install-candidate",
+      "usb-setupapi-device",
+    ],
     core: USB_CORE,
     recordId: ["serial_number", "usb_key_path", "key", "key_path"],
   },

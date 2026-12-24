@@ -24,6 +24,19 @@ export function isValidTimezone(tz: string): boolean {
   return valid;
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** WHY: a FAT access date, an install date or a shadow password date records no time of day; no zone may shift it to another day. */
+export function dateOnlyOf(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  return DATE_ONLY.test(text) && validIsoInput(text) ? text : null;
+}
+
+/** WHY: `new Date` reads other text ("5/1/2024") as a clock of the examiner's PC, so only a timestamp that names its zone is an instant. */
+const NAMES_ZONE = /(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})(?:\s*\([^)]*\))?$/i;
+/** WHY: `new Date` takes "3/5/2024" for March 5; the evidence does not say whether the day or the month of a timestamp stands first. */
+const OPEN_DAY_MONTH = /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/;
+
 const ISO_INPUT =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
 
@@ -64,6 +77,7 @@ export function parseInstant(value: string | number | Date | null | undefined): 
     const text = value.trim();
     if (!validIsoInput(text)) return null;
     const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
+    if (!ISO_INPUT.test(text) && (!NAMES_ZONE.test(text) || OPEN_DAY_MONTH.test(text))) return null;
     const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) && !hasZone;
     // 7-digit FILETIME fractions ("…56.1234567Z"): Date keeps milliseconds only.
     const ms = text.replace(/(\.\d{3})\d+/, "$1");
@@ -280,7 +294,7 @@ export function evidenceTime(
   value: string | number | Date | null | undefined,
   tz: TimezoneChoice,
 ): EvidenceTime | null {
-  const date = parseInstant(value);
+  const date = dateOnlyOf(value) ? null : parseInstant(value);
   if (!date) return null;
   const fraction = fractionDigits(value);
   const tail = fraction ? `.${fraction}` : "";
@@ -330,7 +344,7 @@ export const WALL_CLOCK_ZONES: Readonly<Record<string, true>> = {
 
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,](\d+))?$/;
 
-export type ZoneStatus = "utc-instant" | "wall-clock-zone-undetermined";
+export type ZoneStatus = "utc-instant" | "wall-clock-zone-undetermined" | "date-only";
 
 export interface ExactEvidenceTime {
   /** Display text with every source fraction digit; a wall clock is shown as written. */
@@ -378,6 +392,17 @@ export function exactEvidenceTime(
       filetimeBasis: null,
     };
   }
+  const day = dateOnlyOf(value);
+  if (day) {
+    return {
+      display: `${day} (날짜만 기록됨)`,
+      exactUtc: null,
+      wallClock: null,
+      zoneStatus: "date-only",
+      filetime: null,
+      filetimeBasis: null,
+    };
+  }
   const reading = evidenceTime(value, tz);
   const date = parseInstant(value);
   if (!reading || !date) return null;
@@ -399,6 +424,7 @@ export function exactEvidenceTime(
 
 /** Korean label of a zone status (CSV "시간대 상태" column, tooltip). */
 export function zoneStatusLabel(status: ZoneStatus): string {
+  if (status === "date-only") return "날짜만 기록됨(시각 없음)";
   return status === "utc-instant" ? "UTC 기준 시각" : "현지 시각(시간대 미확정·환산 안 함)";
 }
 
@@ -474,7 +500,8 @@ export function evidenceSortKey(
   sourceTicks: string | number | null | undefined,
 ): EvidenceSortKey {
   const text = value ?? "";
-  const reading = utcTicksOf(text);
+  const day = dateOnlyOf(text);
+  const reading = utcTicksOf(day ? `${day}T00:00:00` : text);
   if (sourceZone && Object.hasOwn(WALL_CLOCK_ZONES, sourceZone) && reading && !reading.offset) {
     return { group: 1, ticks: reading.ticks, text };
   }
@@ -538,6 +565,8 @@ export function formatGridTime(
 ): string {
   const wallClock = wallClockOf(value, sourceZone);
   if (wallClock) return `${wallClock.slice(0, 19)} 현지(미확정)`;
+  const day = dateOnlyOf(value);
+  if (day) return `${day} (날짜만 기록됨)`;
   const date = parseInstant(value);
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
   return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
@@ -703,6 +732,7 @@ export function evidenceTimeTooltip(
   const reading = exactEvidenceTime(value, tz, { sourceZone, rawFiletime });
   if (!reading) return value === null || value === undefined ? "" : String(value);
   const raw = value instanceof Date ? value.toISOString() : String(value);
+  if (reading.zoneStatus === "date-only") return [reading.display, `원문 ${raw}`].join("\n");
   if (reading.zoneStatus === "wall-clock-zone-undetermined") {
     return [reading.display, `원문 ${raw} (${sourceZone})`, zoneStatusLabel(reading.zoneStatus)].join("\n");
   }

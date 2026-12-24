@@ -76,6 +76,33 @@ describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
     expect(keep([{ col: "nope", op: ":", value: "x" }])).toHaveLength(3);
   });
 
+  it("time bounds are clocks of the display zone the header names; wall clocks and days meet them as written", () => {
+    const keep = (rowsIn: GridRow[], value: string) =>
+      applyColumnFilters(rowsIn, [{ col: "timestamp", op: ":", value }], resolve, "Asia/Seoul").map(
+        (r) => r.title,
+      );
+    // WHY: 2025-01-01 in Seoul is the UTC timestamp range 2024-12-31T15:00Z to 2025-01-01T14:59:59Z.
+    const instants = ["2024-12-31T15:00:00Z", "2025-01-01T14:59:59Z", "2025-01-01T15:00:00Z"].map((at, i) =>
+      row(i, 1, at, "C:/a"),
+    );
+    expect(keep(instants, "2025-01-01..2025-01-01")).toEqual(["file-0", "file-1"]);
+    expect(keep(instants, "2025-01-01T15:00:00Z..")).toEqual(["file-2"]);
+    const wall = row(3, 1, "2024-01-02T09:00:00", "C:/a");
+    wall.fields.details = { timestamp_timezone: "local-unknown" };
+    expect(keep([wall], "2024-01-02 08:55..2024-01-02 09:05")).toEqual(["file-3"]);
+    expect(keep([wall], "2024-01-02 17:55..2024-01-02 18:05")).toEqual([]);
+    expect(keep([wall], "2024-01-02T17:55:00+09:00..2024-01-02T18:05:00+09:00")).toEqual([]);
+    const day = row(4, 1, "2024-05-01", "C:/a");
+    expect(
+      applyColumnFilters(
+        [day],
+        [{ col: "timestamp", op: ":", value: "2024-05-01..2024-05-01" }],
+        resolve,
+        "America/New_York",
+      ),
+    ).toHaveLength(1);
+  });
+
   it("a malformed bound never hides rows (the input marks it invalid instead)", () => {
     expect(matchesColumnFilter(sizeCol, rows[0] as GridRow, { col: "size", op: ">", value: "abc" })).toBe(
       true,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v1"
+PARSER_VERSION = "windows-messenger-v2"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -34,6 +35,9 @@ class AppRun:
     store_path: Path = Path()
     rows: list[ArtifactRecord] = field(default_factory=list)
     seen: dict[str, int] = field(default_factory=dict)
+    message_ids: dict[str, dict[str, str]] = field(default_factory=dict)
+    first_messages: dict[str, str] = field(default_factory=dict)
+    table_rows: Counter[str] = field(default_factory=Counter)
     bytes_read: int = 0
     attachment_files: int = 0
     capped: list[str] = field(default_factory=list)
@@ -112,10 +116,41 @@ class AppRun:
         if source_format in ("leveldb-log", "leveldb-table", "leveldb-raw", "chromium-cache"):
             details["store_path"] = str(path.parent)
         fingerprint = _fingerprint(self.spec.app_id, self.user, candidate, extra)
+        if candidate.artifact_type == "chat-message":
+            fingerprint = self._message_fingerprint(fingerprint, candidate, path, extra or {})
         record = ArtifactRecord(provider=PARSER, artifact_type=candidate.artifact_type, path=str(path), supported=True, details=details)
         before = len(self.rows)
         self.add(record, fingerprint)
         return record if len(self.rows) > before else None
+
+    def _message_fingerprint(self, content: str, candidate: Candidate, path: Path, extra: Mapping[str, object]) -> str:
+        """Identity of a message: two rows of one table, or two message ids, are two messages however alike they read.
+
+        ``content`` is the hash of what both say. The same record found again (a copy of the database, the log and the
+        table of one LevelDB, a cached page, a SQLite table beside the LevelDB) has the same id, or the same place in
+        the source when it has neither id nor time.
+        """
+        fields = candidate.fields
+        message_id = str(fields.get("message_id") or "")
+        table = extra.get("source_table")
+        if table is not None:
+            place = f"{path}|{table}|{content}|{message_id}"
+            self.table_rows[place] += 1
+            if not message_id or self.table_rows[place] > 1:
+                message_id = f"{message_id}#{self.table_rows[place]}"
+        elif not message_id and not (fields.get("timestamp") or fields.get("local_timestamp")):
+            record = extra.get("leveldb_sequence")
+            source = f"{extra.get('leveldb_key_preview')}|{record}" if record is not None else str(path)
+            return f"{content}|{source}|{extra.get('carve_value_offset')}"
+        known = self.message_ids.setdefault(content, {})
+        # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
+        if table is None and known and not message_id:
+            return self.first_messages[content]
+        if table is None and "" in known:
+            known[message_id] = known.pop("")
+        fingerprint = known.setdefault(message_id, f"{content}|{message_id}")
+        self.first_messages.setdefault(content, fingerprint)
+        return fingerprint
 
     def guard(self, path: Path, store_kind: str, reader: Callable[..., None], **options: object) -> None:
         """Run one store reader; any exception becomes a ``chat-parse-error`` row (the collect continues)."""
@@ -196,12 +231,12 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     extra = extra or {}
     if candidate.artifact_type == "chat-message":
         parts = (fields.get("conversation_id"), fields.get("timestamp") or fields.get("local_timestamp"), fields.get("sender"),
-                 fields.get("message_text_sha256"), fields.get("message_id") if fields.get("message_type") == "zoom-meeting-chat" else "")
+                 fields.get("message_text_sha256"))
     elif candidate.artifact_type == "chat-attachment":
         # The same file sent to two people (or at two times, or received back) is two transfers.
         parts = (fields.get("file_name"), fields.get("file_size"), fields.get("url"), fields.get("file_path"),
                  fields.get("recipient"), fields.get("conversation_id"), fields.get("direction"),
-                 fields.get("timestamp"), extra.get("source_table"), extra.get("source_row"))
+                 fields.get("timestamp") or fields.get("local_timestamp"), extra.get("source_table"), extra.get("source_row"))
     else:
         parts = (fields.get("contact_id"), fields.get("email"), fields.get("contact_name"))
     material = json.dumps([app_id, user, candidate.artifact_type, *[str(item or "") for item in parts]], ensure_ascii=False)

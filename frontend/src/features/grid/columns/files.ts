@@ -92,9 +92,9 @@ function fsTime(id: string, header: string, key: string): ColumnSpec {
     format: (r) => {
       const value = strOrNull(r.fields[key]);
       if (!value) return "";
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value} (날짜만 기록됨)`;
       return formatGridTime(value, currentTimezone(), rowTimeZone(r));
     },
+    sourceZone: rowTimeZone,
     filterKind: "time",
     zoneInHeader: true,
   });

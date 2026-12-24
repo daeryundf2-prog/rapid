@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
@@ -120,8 +121,10 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
     lines.extend(["## 이벤트 종류별 수", ""])
     event_type_counts = summary.get("event_type_counts", {})
     if isinstance(event_type_counts, dict) and event_type_counts:
-        for name, count in sorted(event_type_counts.items()):
-            lines.append(f"- `{name}`: {count}")
+        merged = as_mapping(summary.get("merged_event_type_counts"))
+        for name in sorted({*event_type_counts, *merged}):
+            note = f" (같은 시각의 다른 종류 이벤트에 합쳐진 {merged[name]}건 별도)" if merged.get(name) else ""
+            lines.append(f"- `{name}`: {event_type_counts.get(name, 0)}{note}")
     else:
         lines.append("- 없음")
 
@@ -171,9 +174,7 @@ class ActivityCounts:
         active, recovered, recycle = self.active, self.recovered, self.recycle
 
         def by_type(counter: Counter[str]) -> str:
-            ordered = sorted(
-                counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0])
-            )
+            ordered = sorted(counter.items(), key=lambda item: ((number := decimal_number(item[0])) is None, number or 0, item[0]))
             return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
 
         lines = ["## 활동 집계", ""]

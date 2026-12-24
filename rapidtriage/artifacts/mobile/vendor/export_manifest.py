@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.hash_cache import read_hashed_bytes
 from ....core.independent_reference import not_validated
 from ....core.report_grade import as_mapping
@@ -67,10 +67,10 @@ def build_vendor_export_manifest_profile(
     }
     try:
         try:
-            manifest = json.loads(manifest_bytes.decode("utf-8"))
+            manifest = evidence_json(manifest_bytes.decode("utf-8"))
         except UnicodeDecodeError:
             # WHY: Keep the digest of the original sidecar bytes when decoding a non-UTF-8 export for display.
-            manifest = json.loads(manifest_bytes.decode("utf-8", errors="replace"))
+            manifest = evidence_json(manifest_bytes.decode("utf-8", errors="replace"))
             profile["warnings"] = ["Vendor export metadata sidecar was not valid UTF-8; decoded with replacement characters."]
     except JSON_READ_ERRORS as exc:
         profile.update({"parse_status": "failed", "error": str(exc), "warnings": ["Vendor export metadata sidecar is not valid JSON."]})

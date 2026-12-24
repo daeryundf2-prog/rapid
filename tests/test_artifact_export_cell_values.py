@@ -61,6 +61,17 @@ def test_floats_a_numeric_cell_cannot_hold_are_written_as_text(tmp_path: Path) -
     assert cells == [("inlineStr", "nan"), ("inlineStr", "-inf"), ("n", "1.5"), ("inlineStr", "1766480000.1234567")]
 
 
+def test_whole_numbers_past_fifteen_digits_stay_text_when_a_source_stored_them_as_floats(tmp_path: Path) -> None:
+    cells, _, _ = _export(tmp_path, [1_334_901_234_567_891.0, -1.334901234567891e17, 999_999_999_999_999.0, 1766480000.123456])
+
+    assert cells == [
+        ("inlineStr", "1334901234567891.0"),
+        ("inlineStr", "-1.334901234567891e+17"),
+        ("n", "999999999999999"),
+        ("n", "1766480000.123456"),
+    ]
+
+
 def test_text_xml_cannot_hold_keeps_the_workbook_readable(tmp_path: Path) -> None:
     cells, _, _ = _export(tmp_path, ["bad\ud800name", "\uffff\ufffe", "정상"])
 

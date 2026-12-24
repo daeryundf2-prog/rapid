@@ -358,7 +358,7 @@ export function useCollectionQuery(
     if (!clientFiltering) return unfilteredRows;
     const rows = applyClientFilters(unfilteredRows, clientFilters, timezone);
     return clientFilters.columns.length
-      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn)
+      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn, timezone)
       : rows;
   }, [clientFiltering, unfilteredRows, clientFilters, resolveColumn, timezone]);
 

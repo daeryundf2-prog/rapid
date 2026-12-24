@@ -600,6 +600,8 @@ class RunJobStore:
             if run_id not in self._jobs:
                 raise KeyError(run_id)
             job = self._jobs[run_id]
+            if job.status not in ACTIVE_JOB_STATUSES:
+                return job
             future = self._futures.get(run_id)
             job.cancellation_requested = True
             append_job_transition(
@@ -628,7 +630,7 @@ class RunJobStore:
                 )
                 control_dir = job.output_dir()
             job.updated_at = now_iso()
-            self._write_state_locked()
+            self._save_settled_locked(job)
         if control_dir is not None:
             control_dir.mkdir(parents=True, exist_ok=True)
             try:
@@ -881,7 +883,7 @@ class RunJobStore:
             job.steps = update_step(job.steps, name, status, message=message)
             job.updated_at = now_iso()
             append_job_transition(job, event_type="step-transition", status=job.status, step=name, step_status=status, message=message)
-            self._write_state_locked()
+            self._save_settled_locked(job)
 
     def _load_state(self) -> None:
         if self._state_path is None:

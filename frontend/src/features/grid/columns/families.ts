@@ -32,10 +32,13 @@ import type { ColumnSpec } from "../types";
 import {
   cellTime,
   currentTimezone,
+  detailTimeZone,
   type EvidenceTimeCell,
   evidenceTimeColumnParts,
+  exactBytes,
   formatBytes,
   isRecord,
+  rowTimeZone,
 } from "./common";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
@@ -283,11 +286,28 @@ export function prefetchVolumesText(value: unknown): string {
     .join("; ");
 }
 
-function displayValue(def: CatalogColumn, value: unknown): string {
+/** WHY: outputs made before mail records named the source zone of their timestamps carry no label; an offset-free mail time is still a wall clock. */
+function columnTimeZone(
+  def: CatalogColumn,
+  details: Record<string, unknown>,
+  hit: { value: unknown; from: string },
+): string | null {
+  return (
+    detailTimeZone(details, hit.from, hit.value) ?? (def.key === "sent_at" ? mailTimeZone(hit.value) : null)
+  );
+}
+
+/** WHY: a cell clips long text to `max`, but the selection CSV is evidence and passes Infinity for the whole value. */
+function displayValue(
+  def: CatalogColumn,
+  value: unknown,
+  sourceZone: string | null = null,
+  max = 300,
+): string {
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
   if (def.format === "time" && (typeof value === "string" || typeof value === "number")) {
-    return formatGridTime(value, currentTimezone(), def.key === "sent_at" ? mailTimeZone(value) : null);
+    return formatGridTime(value, currentTimezone(), sourceZone);
   }
   // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC.
   if (def.format === "time" && Array.isArray(value)) {
@@ -299,7 +319,7 @@ function displayValue(def: CatalogColumn, value: unknown): string {
       300,
     );
   }
-  if (def.format === "prefetch_volumes") return clipValue(prefetchVolumesText(value), 300);
+  if (def.format === "prefetch_volumes") return clipValue(prefetchVolumesText(value), max);
   if (def.format === "hex") {
     const hex = hexText(value);
     if (hex) return hex;
@@ -318,9 +338,9 @@ function displayValue(def: CatalogColumn, value: unknown): string {
           : flatValue(item),
       )
       .filter(Boolean);
-    if (names.length) return clipValue(names.join(", "), 300);
+    if (names.length) return clipValue(names.join(", "), max);
   }
-  return clipValue(shownValue(value), 300);
+  return clipValue(shownValue(value), max);
 }
 
 /** Formats shown in the mono face (ids, hashes, SIDs, paths, URLs). */
@@ -374,22 +394,17 @@ function derivedCatalogColumn(def: CatalogColumn & { derive: string }, aux: bool
 function catalogTimeParts(
   def: CatalogColumn,
   read: (row: GridRow) => { value: unknown; from: string } | null,
-): Pick<ColumnSpec, "compare" | "exportFormat" | "exportExtras"> {
+): Pick<ColumnSpec, "compare" | "exportFormat" | "exportExtras" | "sourceZone"> {
   const cell = (row: GridRow): EvidenceTimeCell | null => {
     const hit = read(row);
     if (!hit || typeof hit.value !== "string" || !hit.value.trim()) return null;
     const details = detailsOf(row);
-    // The row's zone label and source FILETIME describe its `timestamp` only.
+    // WHY: the source FILETIME gives the 100 ns digits of the row's `timestamp` only.
     const own = hit.from === "timestamp";
     const ticks = own ? (details.timestamp_utc_ticks ?? details.timestamp_filetime) : null;
     return {
       value: preciseTimeOf(details, hit.from, hit.value),
-      sourceZone:
-        own && typeof details.timestamp_timezone === "string"
-          ? details.timestamp_timezone
-          : def.key === "sent_at"
-            ? mailTimeZone(hit.value)
-            : null,
+      sourceZone: columnTimeZone(def, details, hit),
       sourceTicks: typeof ticks === "string" || typeof ticks === "number" ? ticks : null,
     };
   };
@@ -401,6 +416,7 @@ function catalogTimeParts(
   });
   return {
     compare: parts.compare,
+    sourceZone: parts.sourceZone,
     exportFormat: (row) => {
       if (cell(row)) return parts.exportFormat(row);
       const hit = read(row);
@@ -427,7 +443,9 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
       sortKey: "timestamp",
       tooltip: (row) => {
         const hit = read(row);
-        return hit ? `${displayValue(def, hit.value)} · ${mailTimeMeaning(detailsOf(row), hit.from)}` : "";
+        if (!hit) return "";
+        const details = detailsOf(row);
+        return `${displayValue(def, hit.value, columnTimeZone(def, details, hit))} · ${mailTimeMeaning(details, hit.from)}`;
       },
     };
   }
@@ -450,6 +468,8 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   const sortable = !def.key.includes(".");
   const read = (row: { fields: Record<string, unknown> }) => readColumn(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
+  const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
+    displayValue(def, hit.value, columnTimeZone(def, detailsOf(row), hit));
   return {
     id: familyColumnId(def.key),
     header: def.label,
@@ -473,21 +493,30 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
     },
     format: (row) => {
       const hit = read(row);
-      return hit ? displayValue(def, hit.value) : "";
+      return hit ? shown(row, hit) : "";
     },
     tooltip: (row) => {
       const hit = read(row);
       if (!hit) return "";
-      const text = displayValue(def, hit.value);
+      const text = shown(row, hit);
       const rowKind = cellTsKind(def, detailsOf(row), hit.from) ?? tsKind;
       const kind = rowKind ? ` · ${tsKindLabel(rowKind)}(${rowKind})` : "";
       // The raw value stays readable behind a Korean reading ("발신 (원래 값: outgoing)").
       const raw = catalogValueReading(def, hit.value) ? ` (원래 값: ${flatValue(hit.value)})` : "";
       const hint = nameColumn(def) && isUnresolvedNameId(hit.value) ? ` ${UNRESOLVED_NAME_HINT}` : "";
-      const shown = `${text}${raw}${hint}${kind}`;
-      return hit.from === def.key ? shown : `${shown}: ${hit.from}`;
+      const full = `${text}${raw}${hint}${kind}`;
+      return hit.from === def.key ? full : `${full}: ${hit.from}`;
     },
-    ...(def.format === "time" ? catalogTimeParts(def, read) : {}),
+    ...(def.format === "time"
+      ? catalogTimeParts(def, read)
+      : {
+          exportFormat: (row) => {
+            const hit = read(row);
+            if (!hit) return "";
+            if (def.format === "bytes" && typeof hit.value === "number") return exactBytes(hit.value);
+            return displayValue(def, hit.value, null, Number.POSITIVE_INFINITY);
+          },
+        }),
     ...(def.format === "path"
       ? {
           render: (row: GridRow) => {
@@ -512,7 +541,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
                 { className: "ts-kind-chip", title: `${tsKindLabel(rowKind)} (${rowKind})` },
                 tsKindLabel(rowKind),
               ),
-              createElement("span", { className: "grid-cell-text" }, cellTime(displayValue(def, hit.value))),
+              createElement("span", { className: "grid-cell-text" }, cellTime(shown(row, hit))),
             );
           },
         }
@@ -678,14 +707,14 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     }
     const hit = readColumn(details, def);
     if (!hit) continue;
-    const value = displayValue(def, hit.value).trim();
+    const value = displayValue(def, hit.value, columnTimeZone(def, details, hit)).trim();
     if (!value) continue;
     if (def.format === "time") {
       if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value };
     } else if (facts.length < 3) facts.push({ label: def.label, value });
   }
   if (!time && row.timestamp) {
-    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone()) };
+    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone(), rowTimeZone(row)) };
   }
   return { facts, time };
 }

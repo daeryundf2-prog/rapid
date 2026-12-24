@@ -327,6 +327,8 @@ export interface TreeFlagsSection {
     reason: string;
     reason_ko: string;
   }> | null;
+  /** WHY: timestamps of unknown zone that may lie in the incident window. */
+  zone_undetermined_times?: number;
   /** Rule-set versions the summary was computed with. */
   versions?: Record<string, string | number>;
 }

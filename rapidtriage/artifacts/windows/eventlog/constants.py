@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v21"
+PARSER_VERSION = "eventlog-normalized-v22"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -165,6 +165,7 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
 )
 # Pivot fields kept only when non-empty (consumers read them with .get()).
 EVENTLOG_TRIAGE_PIVOT_KEYS = (
+    "record_user_sid",
     "user_name",
     "user_name_source",
     "subject_user_name",
@@ -184,6 +185,8 @@ EVENTLOG_TRIAGE_PIVOT_KEYS = (
     "service_name",
     "service_file_name",
     "process_id",
+    "process_id_source",
+    "record_process_id",
     "thread_id",
     "process_name",
     "new_process_name",

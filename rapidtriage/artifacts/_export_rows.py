@@ -5,11 +5,11 @@ from __future__ import annotations
 import codecs
 import csv
 import io
-import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from ..core.evidence_json import evidence_json
 from ..core.models import ArtifactRecord
 from ._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 
@@ -87,7 +87,7 @@ class ExportRows:
             if not line:
                 continue
             try:
-                row = json.loads(line)
+                row = evidence_json(line)
             except JSON_READ_ERRORS:
                 row = None
             if isinstance(row, Mapping):
@@ -98,7 +98,7 @@ class ExportRows:
 
     def _json_document(self, text: io.TextIOWrapper) -> Iterator[Mapping[str, object]]:
         try:
-            payload = json.loads(text.read())
+            payload = evidence_json(text.read())
         except JSON_READ_ERRORS as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             return

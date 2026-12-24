@@ -125,8 +125,8 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
 
 def _is_exact_xlsx_number(value: float) -> bool:
     """Whether a numeric cell keeps ``value``: openpyxl writes 16 significant digits and Excel shows 15."""
-    if isinstance(value, float):
-        return math.isfinite(value) and float(f"{value:.16g}") == value
+    if isinstance(value, float) and (not math.isfinite(value) or float(f"{value:.16g}") != value):
+        return False
     return abs(value) <= EXCEL_EXACT_INTEGER_MAX
 
 

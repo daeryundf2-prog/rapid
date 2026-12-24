@@ -286,7 +286,8 @@ def build_run_case_db(
     row counts and, on failure, the error text. Never raises for import
     errors: a failed index leaves the run usable with the scan backend.
     """
-    from ..case_db.run_case import run_case_in  # imports this module
+    # WHY: run_case reads the import receipts through this module, so a module-level import is an ImportError.
+    from ..case_db.run_case import run_case_in
 
     db_path = output_dir / CASE_DB_FILE_NAME
     started_at = time.time()

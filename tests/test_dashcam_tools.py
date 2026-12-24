@@ -111,7 +111,7 @@ class DashcamToolsTests(unittest.TestCase):
             ):
                 code, files = self.ingest(root, *images)
                 self.assertEqual((code, len([name for name in files if "_stage" not in name])), (0, 2))
-                with patch("dashcam_tools.ingest.shutil.copy2", side_effect=OSError("disk full")):
+                with patch("dashcam_tools.ingest.shutil.move", side_effect=OSError("disk full")):
                     self.assertEqual(self.ingest(root, images[0])[0], 1)
         recover = next(command for command in commands if command[0] == "tsk_recover")
         self.assertIn("-e", recover)

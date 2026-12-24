@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ....core.models import ArtifactRecord
+from ....core.windows_versions import windows_os_name
 from .hive import NativeRegistryKey
 from .hive_rows import NativeHiveRowContext
 from .indicators import executable_hint, suspicious_value_flags
@@ -34,23 +35,28 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
     version_key = hive.open_key(r"Microsoft\Windows NT\CurrentVersion")
     if version_key is not None:
         values = hive.values_dict(version_key)
+        product_name = registry_text(values.get("ProductName"))
+        current_build = registry_text(values.get("CurrentBuild") or values.get("CurrentBuildNumber"))
+        os_name = windows_os_name(product_name, current_build)
         yield context.row(
             "windows-os-version",
             label="운영체제 정보",
             relative_key=r"Microsoft\Windows NT\CurrentVersion",
             key=version_key,
             fields={
-                "product_name": registry_text(values.get("ProductName")),
+                "os_name": os_name,
+                "product_name": product_name,
                 "display_version": registry_text(values.get("DisplayVersion")),
                 "edition_id": registry_text(values.get("EditionID")),
-                "current_build": registry_text(values.get("CurrentBuild") or values.get("CurrentBuildNumber")),
+                "current_build": current_build,
                 "ubr": registry_int(values.get("UBR")),
                 "registered_owner": registry_text(values.get("RegisteredOwner")),
                 "registered_organization": registry_text(values.get("RegisteredOrganization")),
                 "install_date": registry_unix_time_iso(values.get("InstallDate")),
                 "install_time": registry_filetime_from_bytes(values.get("InstallTime")),
             },
-            raw_preview=f"{registry_text(values.get('ProductName'))} {registry_text(values.get('DisplayVersion'))}",
+            raw_preview=f"{os_name} {registry_text(values.get('DisplayVersion'))}"
+            + (f" (ProductName: {product_name})" if os_name != product_name else ""),
         )
     profile_list = hive.open_key(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
     for profile in hive.subkeys(profile_list) if profile_list is not None else []:

@@ -267,7 +267,7 @@ def _m365_export_row_slots(
             has_teams_inventory,
             applies=is_teams,
             evidence={
-                "attachment_count": int(details.get("attachment_count") or 0),
+                "attachment_count": int(optional_text(details.get("attachment_count")) or 0),
                 "reaction_count": int(details.get("reaction_count") or 0),
                 "attachment_profile_present": isinstance(details.get("teams_attachment_review_profile"), Mapping),
                 "reaction_profile_present": isinstance(details.get("teams_reaction_review_profile"), Mapping),

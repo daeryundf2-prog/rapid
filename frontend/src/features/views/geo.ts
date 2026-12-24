@@ -56,9 +56,13 @@ export function rowCoordinates(row: GridRow): Coordinates | null {
 
 /** The GPS time of an EXIF row (`gps_timestamp` / `gps_datetime_utc_candidate`), else the row time. */
 export function rowGeoTime(row: GridRow): string | null {
+  return gpsTime(row) ?? (row.timestamp && parseInstant(row.timestamp) ? row.timestamp : null);
+}
+
+function gpsTime(row: GridRow): string | null {
   const details = isRecord(row.fields.details) ? row.fields.details : {};
   const gps = isRecord(details.exif_gps_profile) ? details.exif_gps_profile : {};
-  for (const value of [details.gps_timestamp, gps.gps_datetime_utc_candidate, row.timestamp]) {
+  for (const value of [details.gps_timestamp, gps.gps_datetime_utc_candidate]) {
     if (typeof value === "string" && parseInstant(value)) return value;
   }
   return null;
@@ -69,6 +73,8 @@ export interface GeoRow {
   lat: number;
   lon: number;
   time: string | null;
+  /** WHY: a GPS time is UTC, but a row's own timestamp may be a wall clock in its source zone. */
+  zone: string | null;
 }
 
 export interface GeoCluster {
@@ -81,15 +87,22 @@ export interface GeoCluster {
   lon: number;
   count: number;
   first: string | null;
+  firstZone: string | null;
   last: string | null;
+  lastZone: string | null;
   rows: GridRow[];
 }
 
-export function geoRows(rows: readonly GridRow[]): GeoRow[] {
+export function geoRows(
+  rows: readonly GridRow[],
+  zoneOf: (row: GridRow) => string | null = () => null,
+): GeoRow[] {
   const out: GeoRow[] = [];
   for (const row of rows) {
     const point = rowCoordinates(row);
-    if (point) out.push({ row, lat: point.lat, lon: point.lon, time: rowGeoTime(row) });
+    if (!point) continue;
+    const zone = gpsTime(row) === null ? zoneOf(row) : null;
+    out.push({ row, lat: point.lat, lon: point.lon, time: rowGeoTime(row), zone });
   }
   return out;
 }
@@ -126,7 +139,9 @@ export function clusterRows(rows: readonly GeoRow[]): GeoCluster[] {
         lon: round(lon0 + CLUSTER_CELL_DEGREES / 2),
         count: 0,
         first: null,
+        firstZone: null,
         last: null,
+        lastZone: null,
         rows: [],
       };
       byCell.set(id, cluster);
@@ -135,10 +150,14 @@ export function clusterRows(rows: readonly GeoRow[]): GeoCluster[] {
     cluster.rows.push(item.row);
     const at = item.time ? (parseInstant(item.time)?.getTime() ?? null) : null;
     if (at !== null && item.time) {
-      if (!cluster.first || at < (parseInstant(cluster.first)?.getTime() ?? Number.POSITIVE_INFINITY))
+      if (!cluster.first || at < (parseInstant(cluster.first)?.getTime() ?? Number.POSITIVE_INFINITY)) {
         cluster.first = item.time;
-      if (!cluster.last || at > (parseInstant(cluster.last)?.getTime() ?? Number.NEGATIVE_INFINITY))
+        cluster.firstZone = item.zone;
+      }
+      if (!cluster.last || at > (parseInstant(cluster.last)?.getTime() ?? Number.NEGATIVE_INFINITY)) {
         cluster.last = item.time;
+        cluster.lastZone = item.zone;
+      }
     }
   }
   return [...byCell.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));

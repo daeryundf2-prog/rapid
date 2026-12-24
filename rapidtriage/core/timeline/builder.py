@@ -128,6 +128,17 @@ def _event_labels(event: Mapping[str, object]) -> list[str]:
     return [kind] if kind else []
 
 
+def event_types(event: Mapping[str, object]) -> tuple[str, ...]:
+    """Every type the event stands for: its own, and that of each time kind merged into it
+    (``file-created`` labelled ``modified`` too is also the ``file-modified`` event of that instant)."""
+    own = str(event.get("event_type") or "")
+    kind = str(event.get("timestamp_kind") or "")
+    if not kind or not own.endswith(f"-{kind}"):
+        return (own,)
+    base = own[: -len(kind)]
+    return tuple(dict.fromkeys((own, *(base + label for label in _event_labels(event)))))
+
+
 def _merge_eventlog_detection(existing: dict[str, object], incoming: dict[str, object]) -> bool:
     existing_details = existing.get("details") if isinstance(existing.get("details"), dict) else {}
     incoming_details = incoming.get("details") if isinstance(incoming.get("details"), dict) else {}

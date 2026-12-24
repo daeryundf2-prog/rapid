@@ -141,6 +141,7 @@ RUN_TIME_FIELDS: dict[str, str] = {
     "bam-entry": "timestamp",
     "execution-pca": "last_run_at",
 }
+RUN_COUNT_SOURCES: dict[str, str] = {"prefetch-file": "Prefetch", "userassist-schema-entry": "UserAssist"}
 
 
 def _execution_run_count_and_last_run(row: Mapping[str, object]) -> tuple[int, str]:
@@ -169,12 +170,18 @@ class InstalledProgramRow:
     install_time: str
     uninstall_time: str
     last_run: str
-    run_count: int
+    run_counts: dict[str, int]
     risk_tags: list[str]
     is_system_component: bool
     linked_trace_count: int
     match_basis: str
     source_keys: list[str] = field(default_factory=list)
+
+    @property
+    def run_count(self) -> int | None:
+        """The run count when one source states it; ``None`` when several do: each counts the same runs in its
+        own way, so neither their sum nor one of them is the number of runs."""
+        return next(iter(self.run_counts.values()), 0) if len(self.run_counts) < 2 else None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -186,6 +193,7 @@ class InstalledProgramRow:
             "uninstall_time": self.uninstall_time,
             "last_run": self.last_run,
             "run_count": self.run_count,
+            "run_counts": dict(self.run_counts),
             "risk_tags": list(self.risk_tags),
             "is_system_component": self.is_system_component,
             "linked_trace_count": self.linked_trace_count,
@@ -221,14 +229,17 @@ def build_installed_program_rows(
         if name:
             exec_by_name.setdefault(name, []).append(index)
 
-    def aggregate(indexes: Sequence[int]) -> tuple[int, str]:
-        run_count = 0
+    def aggregate(indexes: Sequence[int]) -> tuple[dict[str, int], str]:
+        run_counts: dict[str, int] = {}
         last_run = ""
         for index in indexes:
             count, stamp = _execution_run_count_and_last_run(execution_rows[index])
-            run_count += count
+            if count:
+                artifact_type = _norm(execution_rows[index].get("artifact_type"))
+                source = RUN_COUNT_SOURCES.get(artifact_type, artifact_type)
+                run_counts[source] = run_counts.get(source, 0) + count
             last_run = max(last_run, stamp)
-        return run_count, last_run
+        return run_counts, last_run
 
     programs: list[InstalledProgramRow] = []
     matched: set[int] = set()
@@ -247,7 +258,7 @@ def build_installed_program_rows(
             indexes = exec_by_name[candidate_name]
             match_basis = MATCH_NAME_ONLY
         matched.update(indexes)
-        run_count, last_run = aggregate(indexes)
+        run_counts, last_run = aggregate(indexes)
         uninstall_time = _norm(row.get("uninstall_time"))
         publisher = _norm(row.get("publisher"))
         programs.append(
@@ -259,7 +270,7 @@ def build_installed_program_rows(
                 install_time=_norm(row.get("install_date")),
                 uninstall_time=uninstall_time,
                 last_run=last_run,
-                run_count=run_count,
+                run_counts=run_counts,
                 risk_tags=risk_tags_for_name(f"{display_name} {candidate_name}"),
                 is_system_component=is_system_component(publisher),
                 linked_trace_count=len(indexes),
@@ -280,7 +291,7 @@ def build_installed_program_rows(
         unmatched_by_name.setdefault(name, []).append(index)
 
     for name, indexes in unmatched_by_name.items():
-        run_count, last_run = aggregate(indexes)
+        run_counts, last_run = aggregate(indexes)
         programs.append(
             InstalledProgramRow(
                 name=name.rsplit(".", 1)[0],
@@ -290,7 +301,7 @@ def build_installed_program_rows(
                 install_time="",
                 uninstall_time="",
                 last_run=last_run,
-                run_count=run_count,
+                run_counts=run_counts,
                 risk_tags=risk_tags_for_name(name),
                 is_system_component=False,
                 linked_trace_count=len(indexes),

@@ -13,6 +13,8 @@ from typing import Any
 
 from .artifact_profiles import read_payload_record, resolve_records_path
 from .audit import try_lock_file, write_text_atomic
+from .evidence_zone import field_time_zone
+from .filetime import event_timestamp_utc_ticks
 from .json_safe import json_default
 from .schema_validation import SchemaValidationError, load_schema, validate
 
@@ -324,6 +326,7 @@ def upsert_bookmark(
         artifact_key=artifact_key,
         summary=summary,
         record_state=find_first_string(item, RECORD_STATE_KEYS),
+        time_zone=source_row_zone(item),
     )
     existing = find_existing_bookmark(
         bookmarks,
@@ -553,7 +556,7 @@ def find_existing_bookmark(
             not reference.get("row_sha256")
             and reference.get("file") == normalized_source_path
             and reference.get("pointer") == source_pointer
-            # Snapshots saved before record_state existed lack that key.
+            # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
             and _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
         ):
             return item
@@ -563,7 +566,7 @@ def find_existing_bookmark(
 def _without_record_state(snapshot: object) -> object:
     if not isinstance(snapshot, Mapping):
         return snapshot
-    return {key: value for key, value in snapshot.items() if key != "record_state"}
+    return {key: value for key, value in snapshot.items() if key not in ("record_state", "time_zone")}
 
 
 def resolve_case_source_row(
@@ -825,6 +828,7 @@ def build_bookmark_snapshot(
     artifact_key: str | None,
     summary: str,
     record_state: str | None = None,
+    time_zone: str | None = None,
 ) -> dict[str, str | None]:
     snapshot = {
         "path": source_path,
@@ -836,6 +840,8 @@ def build_bookmark_snapshot(
     if record_state:
         # Live record vs recovered candidate (EVTX slack, ...): the report states it beside the time.
         snapshot["record_state"] = record_state
+    if time_zone:
+        snapshot["time_zone"] = time_zone
     return snapshot
 
 
@@ -860,12 +866,30 @@ def source_row_time(item: Mapping[str, object]) -> str | None:
     A file row's ``modified_at`` is the host's extraction time when its origin is
     ``acquisition-copy`` (core/files/candidates.py); the original's own time is ``fs_modified_at``.
     """
+    details = item.get("details")
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        return str(item.get("timestamp") or "")[:10] or None
     original = item.get("fs_modified_at")
     if isinstance(original, str) and original:
         return find_first_string({**item, "modified_at": original}, TIMESTAMP_KEYS)
     if item.get("modified_at_origin") == "acquisition-copy":
         return find_first_string({**item, "modified_at": None}, TIMESTAMP_KEYS)
     return find_first_string(item, TIMESTAMP_KEYS)
+
+
+def source_row_zone(item: Mapping[str, object]) -> str | None:
+    """What the row says about the zone of :func:`source_row_time`; ``None`` for text with an offset or without a statement."""
+    time = source_row_time(item)
+    if time is None or event_timestamp_utc_ticks(time)[1] != "iso-no-offset-assumed-utc":
+        return None
+    if time == item.get("fs_modified_at"):
+        return str(item.get("fs_timezone") or "UTC")
+    details = item.get("details") if isinstance(item.get("details"), Mapping) else {}
+    if not any(item.get(key) == time for key in TIMESTAMP_KEYS):
+        key = next((key for key in TIMESTAMP_KEYS if details.get(key) == time), "")
+        return field_time_zone(str(item.get("artifact_type") or ""), details, key)
+    zone = item.get("timezone")
+    return zone if isinstance(zone, str) and zone else None
 
 
 def find_artifact_key(item: object) -> str | None:

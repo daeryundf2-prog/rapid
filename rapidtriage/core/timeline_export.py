@@ -10,11 +10,12 @@ from pathlib import Path
 from .filetime import (
     FILETIME_TICKS_PER_SECOND,
     LOCAL_TIMEZONE_LABELS,
+    bound_unit,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
 )
 from .search import load_run_summary
-from .timeline import event_sort_key, event_utc_ticks
+from .timeline import event_sort_key, event_types, event_utc_ticks
 
 ZONE_UTC_INSTANT = "utc-instant"
 ZONE_UNDETERMINED = "wall-clock-zone-undetermined"
@@ -42,7 +43,8 @@ def build_unified_timeline_export(
 ) -> dict[str, object]:
     """Normalized timeline of a completed run.
 
-    ``start``/``end`` are UTC instants compared as integer 100 ns ticks. A wall
+    ``start``/``end`` are UTC instants (text without an offset is UTC) compared as integer 100 ns
+    ticks; ``end`` covers the whole unit it is written to, a date the whole day. A wall
     clock whose zone the evidence does not establish (``timezone`` such as
     ``local-unknown``) is never decided against them: it leaves ``events`` and,
     when some UTC offset could put it inside the range, is listed in
@@ -236,11 +238,16 @@ def matches_filters(event: Mapping[str, object], filters: Mapping[str, object]) 
         return False
     if filters.get("source") and str(event.get("source") or "") != str(filters["source"]):
         return False
-    if filters.get("event_type") and str(event.get("event_type") or "") != str(filters["event_type"]):
+    if filters.get("event_type") and str(filters["event_type"]) not in event_types(_source_event(event)):
         return False
     if filters.get("reviewed_status") and str(event.get("review_status") or "unreviewed") != str(filters["reviewed_status"]):
         return False
     return True
+
+
+def _source_event(event: Mapping[str, object]) -> Mapping[str, object]:
+    raw = event.get("raw")
+    return raw if isinstance(raw, Mapping) else event
 
 
 def _event_ticks(event: Mapping[str, object]) -> int | None:
@@ -271,11 +278,20 @@ def _range_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, st
     return event_sort_key(event)
 
 
+def _end_ticks(end: str) -> int | None:
+    """Last tick of the unit ``end`` is written to: a date covers that UTC day, ``T09:00`` that minute."""
+    ticks = event_utc_ticks({"timestamp": end})
+    unit = bound_unit(end)
+    if ticks is None or unit <= dt.timedelta(microseconds=1):
+        return ticks
+    return ticks + int(unit.total_seconds()) * FILETIME_TICKS_PER_SECOND - 1
+
+
 def _not_before(event: Mapping[str, object], bound: str, *, strictly_after: bool = False) -> bool:
     """``event >= bound`` (``event > bound`` with ``strictly_after``), compared as
     integer UTC ticks; text comparison only when either side has no instant."""
     ticks = _event_ticks(event)
-    bound_ticks = event_utc_ticks({"timestamp": bound})
+    bound_ticks = _end_ticks(bound) if strictly_after else event_utc_ticks({"timestamp": bound})
     if ticks is None or bound_ticks is None:
         timestamp = str(event.get("timestamp") or "")
         return timestamp > bound if strictly_after else timestamp >= bound
@@ -288,7 +304,7 @@ def _may_fall_in_range(event: Mapping[str, object], start: str | None, end: str 
     if wall is None:
         return False
     start_ticks = event_utc_ticks({"timestamp": start}) if start else None
-    end_ticks = event_utc_ticks({"timestamp": end}) if end else None
+    end_ticks = _end_ticks(end) if end else None
     if start_ticks is not None and wall < start_ticks - _MAX_WEST_TICKS:
         return False
     return not (end_ticks is not None and wall > end_ticks + _MAX_EAST_TICKS)
@@ -319,7 +335,7 @@ def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:
 
 def _ticks_in_range(ticks: int, start: str | None, end: str | None) -> bool:
     start_ticks = event_utc_ticks({"timestamp": start}) if start else None
-    end_ticks = event_utc_ticks({"timestamp": end}) if end else None
+    end_ticks = _end_ticks(end) if end else None
     return (start_ticks is None or ticks >= start_ticks) and (end_ticks is None or ticks <= end_ticks)
 
 

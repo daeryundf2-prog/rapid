@@ -103,7 +103,7 @@ class UnreadRunOutputTests(unittest.TestCase):
         self.assertEqual((counts["output-unreadable"], counts["parser-error"]), (1, 3))
 
     def test_a_moved_run_still_names_app_data_without_a_parser(self) -> None:
-        # WHY: the root of an image run is its extraction folder, which the summary records at the old place.
+        # WHY: the evidence root of an image run is its extraction folder, which the summary records at the old place.
         extracted = Path("_e01") / "fs"
         store_file = self.run_dir / extracted / "Users/kim/AppData/Roaming/SomeApp/data.sqlite"
         store_file.parent.mkdir(parents=True)

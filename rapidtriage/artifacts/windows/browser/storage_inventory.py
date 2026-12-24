@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ..._shared import JSON_READ_ERRORS, mapping_field, read_prefix, stable_json_sha256
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
@@ -616,7 +617,7 @@ def browser_extension_manifest_context(path: Path) -> dict[str, object]:
     if path.name.lower() != "manifest.json":
         return {}
     try:
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace")[:MAX_BROWSER_STORAGE_CONTEXT_BYTES])
+        payload = evidence_json(path.read_text(encoding="utf-8", errors="replace")[:MAX_BROWSER_STORAGE_CONTEXT_BYTES])
     except (OSError, *JSON_READ_ERRORS):
         return {}
     permissions = payload.get("permissions")

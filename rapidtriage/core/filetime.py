@@ -37,13 +37,18 @@ __all__ = [
     "MIN_PLAUSIBLE",
     "UNDECLARED_WALL_CLOCK_TIMEZONE",
     "UNIX_EPOCH",
+    "WALL_CLOCK_MAX_EAST",
+    "WALL_CLOCK_MAX_WEST",
     "WEBKIT_EPOCH_OFFSET_US",
+    "bound_unit",
     "datetime_to_filetime",
     "event_timestamp_utc_ticks",
     "filetime_fields",
     "filetime_to_datetime",
     "filetime_to_iso",
     "filetime_to_iso_7",
+    "is_date_only",
+    "is_undetermined_time",
     "iso_utc",
     "normalize_iso_utc",
     "parse_iso_utc",
@@ -71,6 +76,9 @@ MIN_PLAUSIBLE = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 LOCAL_TIMEZONE_LABELS = frozenset({"local-unknown", "exif-local", "local", "device-local"})
 # WHY: an offset-free timestamp whose source declares no zone is a wall clock, not UTC (a LOCAL_TIMEZONE_LABELS member).
 UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
+# WHY: civil UTC offsets span -12:00..+14:00, the UTC instants an offset-free timestamp can stand for.
+WALL_CLOCK_MAX_WEST = dt.timedelta(hours=12)
+WALL_CLOCK_MAX_EAST = dt.timedelta(hours=14)
 
 
 def filetime_to_datetime(value: int | None) -> dt.datetime | None:
@@ -269,6 +277,50 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     if ticks is None or ticks <= 0:
         return None, "unparsed"
     return ticks, ("iso-offset" if zone else "iso-no-offset-assumed-utc")
+
+
+def is_date_only(value: object) -> bool:
+    """``YYYY-MM-DD`` (or an ``InstallDate`` style ``YYYYMMDD``): a day, with no time of day recorded.
+
+    Eight digits are a day only from 1900 to 2099; a duration or a counter in a time column is none.
+    """
+    text = value.strip() if isinstance(value, str) else ""
+    if len(text) == 8 and text.startswith(("19", "20")):
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    if len(text) != 10 or text[4] != "-" or text[7] != "-" or not text.isascii():
+        return False
+    try:
+        dt.date(int(text[:4]), int(text[5:7]), int(text[8:]))
+    except ValueError:
+        return False
+    return (text[:4] + text[5:7] + text[8:]).isdigit()
+
+
+def is_undetermined_time(value: object, zone: str | None) -> bool:
+    """Offset-free time text whose zone the evidence does not establish: it names no UTC instant."""
+    if zone not in LOCAL_TIMEZONE_LABELS or not isinstance(value, str):
+        return False
+    return is_date_only(value) or event_timestamp_utc_ticks(value)[1] == "iso-no-offset-assumed-utc"
+
+
+_CLOCK_PART = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}(:\d{2})?(:\d{2})?([.,]\d+)?")
+
+
+def bound_unit(raw: str | None) -> dt.timedelta:
+    """The span an inclusive upper bound covers as it is written: a day for a date, an hour / minute / second
+    for a clock written to that precision, 1 µs (exact) for a value with a fraction or another
+    ISO form."""
+    text = (raw or "").strip()
+    if is_date_only(text):
+        return dt.timedelta(days=1)
+    match = _CLOCK_PART.match(text)
+    if match is None or match.group(3):
+        return dt.timedelta(microseconds=1)
+    if match.group(2):
+        return dt.timedelta(seconds=1)
+    if match.group(1):
+        return dt.timedelta(minutes=1)
+    return dt.timedelta(hours=1)
 
 
 def precise_time_value(container: object, key: str, value: object) -> object:

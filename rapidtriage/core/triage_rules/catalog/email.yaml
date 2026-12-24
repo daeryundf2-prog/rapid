@@ -651,7 +651,7 @@ rules:
   rationale_ko: 'Date 헤더와 수신 서버 Received 시각 차가 하루 초과: 시계 조작·백데이트.'
   false_positive_ko: 큐 지연, 시계 오류.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_skew_hours: 24
@@ -700,7 +700,7 @@ rules:
   - https://attack.mitre.org/techniques/T1048/
   - https://attack.mitre.org/techniques/T1114/
   - https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagclientsubmittime-canonical-property
-  version: 2
+  version: 3
   status: provisional
   params:
     min_attachments: 10

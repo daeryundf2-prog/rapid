@@ -29,6 +29,7 @@ from typing import BinaryIO
 from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
+from ..core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..core.models import ArtifactRecord
 from ..core.stream_digest import BUFFER_BYTES, update_digests
 
@@ -381,6 +382,15 @@ def plist_date_text(value: dt.datetime) -> str:
     return value.replace(tzinfo=dt.timezone.utc).isoformat()
 
 
+def open_zone_labels(details: Mapping[str, object], names: Iterable[str]) -> dict[str, str]:
+    """``<name>_timezone`` = ``local-unknown`` for each ISO time in ``details`` that names no offset."""
+    return {
+        f"{name}_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE
+        for name in names
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", str(details.get(name) or ""))
+    }
+
+
 def read_numbers(**cells: object) -> tuple[dict[str, int | None], dict[str, object]]:
     """``(values, note)`` of number cells: an absent value is 0, one that holds no number is None and named in ``note``.
 
@@ -403,7 +413,9 @@ def unread_note(names: Iterable[str]) -> dict[str, object]:
 def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, int | None], dict[str, object]]:
     """Numbers and note of a row made with :func:`read_numbers`, for a row derived from it."""
     unread = [name for name in names if name in (row.get("unread_fields") or ())]  # type: ignore[operator]
-    return {name: None if name in unread else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
+    # WHY: evidence: a present None says the source does not record the number; it is not a count of 0.
+    absent = {name for name in names if name in unread or (name in row and row[name] is None)}
+    return {name: None if name in absent else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
 
 
 def normalize_key(value: object) -> str:

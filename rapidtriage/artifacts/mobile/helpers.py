@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from ...core.stream_digest import update_digests
 from .._shared import (
     JSON_READ_ERRORS,
@@ -296,24 +297,52 @@ def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], pro
     )
 
 
+# WHY: exports write "Kim, Minsu; Lee, Young" and mail clients the format "Kim, Minsu" <address>: a quoted start is one
+# name, and beside another separator a comma followed by a space belongs to the name.
+_PARTICIPANT_IN_LIST_RE = re.compile(r'\s*(?:"[^"\r\n]*")?(?:[^,;|\r\n]|, )*')
+_PARTICIPANT_RE = re.compile(r'\s*(?:"[^"\r\n]*")?[^,]*')
+
+
+_BRACKETED_ADDRESS_RE = re.compile(r".*<[^<>]+>\s*")
+
+
+def _is_address(text: str) -> bool:
+    return is_email_address(text) or is_whatsapp_jid(text) or is_phone_number(text)
+
+
+def _split_at_addresses(item: str) -> list[str]:
+    """An item of a ``;`` list, cut at the commas beside an address: a comma inside a name has none on either side."""
+    parts = [part.strip() for part in _PARTICIPANT_RE.findall(item) if part.strip()]
+    if len(parts) < 2:
+        return parts
+    people: list[str] = []
+    closed = True
+    for part in parts:
+        address = _is_address(part)
+        if closed or address:
+            people.append(part)
+        else:
+            people[-1] += f", {part}"
+        closed = address or _BRACKETED_ADDRESS_RE.fullmatch(part) is not None
+    return people
+
+
 def split_participants(value: object) -> list[str]:
-    text = optional_text(value)
-    if not text:
-        return []
-    if text.startswith("[") or text.startswith("{"):
+    parsed = value
+    text = "" if isinstance(value, (list, Mapping)) else optional_text(value).strip()
+    if text.startswith(("[", "{")):
         try:
-            parsed = json.loads(text)
+            parsed = evidence_json(text)
         except JSON_READ_ERRORS:
             parsed = None
-        if isinstance(parsed, list):
-            return [optional_text(item) for item in parsed if optional_text(item)]
-        if isinstance(parsed, Mapping):
-            return [optional_text(item) for item in parsed.values() if optional_text(item)]
-    return [
-        item.strip()
-        for item in text.replace(";", ",").replace("|", ",").split(",")
-        if item.strip()
-    ]
+    if isinstance(parsed, (list, Mapping)):
+        members = parsed.values() if isinstance(parsed, Mapping) else parsed
+        return [optional_text(item) for item in members if optional_text(item)]
+    text = text.strip(" ,;|\t\r\n")
+    unquoted = re.sub(r'"[^"\r\n]*"', "", text)
+    if not re.search(r"[;|\r\n]", unquoted):
+        return [item.strip() for item in _PARTICIPANT_RE.findall(text) if item.strip()]
+    return [person for item in _PARTICIPANT_IN_LIST_RE.findall(text) for person in _split_at_addresses(item)]
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:

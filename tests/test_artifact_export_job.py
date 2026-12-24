@@ -229,6 +229,10 @@ class ArtifactExportJobTests(unittest.TestCase):
                 self.assertEqual(not_ready.status_code, 409, not_ready.text)
                 not_ready_manifest = client.get(f"/api/runs/{run_id}/artifact-export/manifest")
                 self.assertEqual(not_ready_manifest.status_code, 409, not_ready_manifest.text)
+                half_written = Path(tmp_dir) / "run-out" / artifact_export_module.ARTIFACT_EXPORT_MANIFEST_NAME
+                half_written.write_text("half", encoding="utf-8")
+                not_ready_manifest = client.get(f"/api/runs/{run_id}/artifact-export/manifest")
+                self.assertEqual(not_ready_manifest.status_code, 409, "a hash list still being written was served")
 
                 proceed.set()
                 final_status = _poll_status(client, run_id, until={"completed", "failed"})
