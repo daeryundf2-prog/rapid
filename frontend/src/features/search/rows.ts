@@ -24,13 +24,12 @@ function isRecord(value: unknown): value is RawRow {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The cursors that resume an index search at a row offset, and the index build that issued them. */
+/** WHY: cursors resume an index search at a row offset, and only the index build that issued them reads them right. */
 interface CursorTrail {
   build: string | undefined;
   readonly offsets: Map<number, string>;
 }
 
-/** Per run and query. */
 const cursors = new Map<string, CursorTrail>();
 
 type Backend = "index" | "scan";
