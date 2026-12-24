@@ -6,6 +6,7 @@ import csv
 import datetime as dt
 import io
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
@@ -208,6 +209,8 @@ def cloud_time_fields(value: object, *, utc_by_format: bool = False) -> dict[str
     raw = optional_text(value).strip()
     if not raw:
         return {"timestamp": ""}
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return {"timestamp": raw, "timestamp_status": "date-only", "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE}
     text = normalize_timestamp(value)
     try:
         moment: dt.datetime | None = dt.datetime.fromisoformat(text)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -10,7 +9,6 @@ from .constants import (
     MESSAGE_ID_KEYS,
     MESSAGE_TEXT_KEYS,
     REACTION_KEYS,
-    TIMESTAMP_KEYS,
 )
 from .detect import (
     detect_chat_service,
@@ -23,7 +21,6 @@ from .helpers import (
     browser_risk_flags,
     chat_app_blockers,
     chat_app_gap_ids,
-    csv_message_timestamp,
     duration_fields,
     file_risk_flags,
     first_present_health_metric,
@@ -36,7 +33,6 @@ from .helpers import (
     mobile_location_review_profile,
     mobile_location_risk_flags,
     mobile_screen_time_review_profile,
-    normalize_timestamp,
     row_validation_checks,
     sha256_text,
     split_participants,
@@ -57,32 +53,20 @@ from .messengers import (
     telegram_message_review_profile,
     whatsapp_message_review_profile,
 )
+from .times import ExportTimes
 
 
-def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Path | None = None) -> dict[str, object]:
+def normalize_mobile_row(
+    artifact_type: str, row: Mapping[str, object], path: Path | None = None, times: ExportTimes | None = None
+) -> dict[str, object]:
+    path = path or Path("")
+    times = times or ExportTimes(path)
     if artifact_type == "mobile-message":
-        return normalize_message(row, path or Path(""))
-    if artifact_type == "mobile-call":
-        return normalize_call(row)
-    if artifact_type == "mobile-app":
-        return normalize_app(row)
-    if artifact_type == "mobile-contact":
-        return normalize_contact(row)
-    if artifact_type == "mobile-file":
-        return normalize_file(row)
-    if artifact_type == "mobile-account":
-        return normalize_account(row)
-    if artifact_type == "mobile-media":
-        return normalize_media(row)
-    if artifact_type == "mobile-browser":
-        return normalize_browser(row)
-    if artifact_type == "mobile-location":
-        return normalize_location(row)
-    if artifact_type == "mobile-health":
-        return normalize_health(row)
-    if artifact_type == "mobile-screen-time":
-        return normalize_screen_time(row)
-    return {"event_type": "mobile-row", "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)), "raw": dict(row)}
+        return normalize_message(row, path, times)
+    normalize = _ROW_NORMALIZERS.get(artifact_type)
+    if normalize is None:
+        return {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
+    return normalize(row, times)
 
 
 # WHY: normalized column names of the message schema: WhatsApp receipt_server_timestamp, Signal date_server / server_timestamp.
@@ -91,7 +75,8 @@ SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateser
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
 
 
-def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
+def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes | None = None) -> dict[str, object]:
+    times = times or ExportTimes(path)
     text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
     # Participant lists establish membership, not who sent or received this record.
     sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
@@ -99,30 +84,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     participants = unique_non_empty(
         [sender, recipient, *split_participants(first_value(row, ("participants", "members", "contacts", "users")))]
     )
-    source_timestamp = first_value(row, TIMESTAMP_KEYS)
-    timestamp = (
-        csv_message_timestamp(source_timestamp)
-        if path.suffix.lower() == ".csv"
-        else {"timestamp": normalize_timestamp(source_timestamp)}
-    )
-    server_value = first_value(row, SERVER_TIMESTAMP_KEYS)
-    server_timestamp = (
-        csv_message_timestamp(server_value)["timestamp"] if path.suffix.lower() == ".csv" else normalize_timestamp(server_value)
-    )
+    server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
-    raw_timestamp = optional_text(source_timestamp)
-    if raw_timestamp:
-        timestamp.setdefault("timestamp_raw", raw_timestamp)
-    if timestamp["timestamp"] and "timestamp_status" not in timestamp:
-        try:
-            parsed = dt.datetime.fromisoformat(timestamp["timestamp"])
-        except ValueError:
-            timestamp["timestamp_status"] = "unparsed"
-            timestamp["timestamp"] = ""
-        else:
-            if parsed.tzinfo is None:
-                timestamp["timestamp_timezone"] = "local-unknown"
-                timestamp["timestamp_status"] = "zone-unrecorded"
     declared_service = optional_text(row.get("service")).strip()
     if declared_service:
         # WHY: The source record identifies the service even when the message mentions another app.
@@ -130,7 +93,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
-    edited = first_value(row, ("edited", "editedat", "lastedited", "updated"))
+    edited = first_value(row, ("editedunixtime", "edited", "editedat", "lastedited", "updated"))
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
@@ -151,8 +114,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     extended_messenger_profile = extended_messenger_message_review_profile(**review_row)
     return {
         "event_type": "message",
-        **timestamp,
-        **({"server_timestamp": server_timestamp} if server_timestamp else {}),
+        **times.row(row),
+        **(server_time if server_time["server_timestamp"] else {}),
         **({"disappearing_timer": disappearing_timer} if disappearing_timer else {}),
         "service": service,
         "service_family": service_family(service),
@@ -167,6 +130,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
         "recipient": recipient,
+        # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
+        **({"counterpart": address} if (address := optional_text(row.get("address"))) and not (sender or recipient) else {}),
         "participants": participants,
         "participant_count": len(participants),
         "message_text": text,
@@ -178,7 +143,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "reaction": reaction,
         "reply_to_message_id": optional_text(first_value(row, ("replyto", "replytomessageid", "quotedmessageid", "parentmessageid"))),
         # WHY: an export may write a yes/no flag in this column; 1 is no timestamp one second after the epoch.
-        "edited_at": "" if optional_text(edited).strip() in ("0", "1") else normalize_timestamp(edited),
+        **times.named("edited_at", "" if optional_text(edited).strip() in ("0", "1") else edited),
         "deleted_state": deleted_state,
         "risk_flags": message_risk_flags(text, service),
         "validation_checks": {
@@ -228,12 +193,12 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     }
 
 
-def normalize_call(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     phone = optional_text(first_value(row, ("phone", "phonenumber", "number", "remote", "remotephone", "address")))
     call_type = optional_text(first_value(row, ("calltype", "type", "direction", "status")))
     return {
         "event_type": "call",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
@@ -245,12 +210,12 @@ def normalize_call(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_contact(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     email = optional_text(first_value(row, ("email", "emailaddress", "mail")))
     phone = optional_text(first_value(row, ("phone", "phonenumber", "mobile", "number")))
     return {
         "event_type": "contact",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "contact_name": optional_text(first_value(row, ("displayname", "fullname", "name", "contact", "contactname"))),
         "phone_number": phone,
         "email": email,
@@ -262,16 +227,16 @@ def normalize_contact(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_app(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_app(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     package = optional_text(first_value(row, ("packagename", "package", "bundleid", "bundleidentifier", "identifier")))
     app_name = optional_text(first_value(row, ("appname", "app", "application", "name", "displayname")))
     return {
         "event_type": "installed-app",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "app_name": app_name,
         "package": package,
         "version": optional_text(first_value(row, ("version", "versionname", "bundleversion", "appversion"))),
-        "installed_at": normalize_timestamp(first_value(row, ("installed", "installedtime", "installdate"))),
+        **times.named("installed_at", first_value(row, ("installed", "installedtime", "installdate"))),
         "risk_flags": app_risk_flags(app_name, package),
         "source_app_identifier": package or app_name,
         "validation_checks": row_validation_checks(row, required=("packagename", "package", "bundleid", "bundleidentifier")),
@@ -280,11 +245,11 @@ def normalize_app(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_file(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_file(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     file_path = optional_text(first_value(row, ("filepath", "originalpath", "logicalpath", "path", "filename")))
     return {
         "event_type": "file",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "file_path": file_path,
         "file_name": Path(file_path).name if file_path else optional_text(first_value(row, ("filename", "name"))),
         "size": optional_text(first_value(row, ("size", "filesize", "length"))),
@@ -299,13 +264,13 @@ def normalize_file(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_account(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_account(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     identifier = optional_text(first_value(row, ("accountid", "userid", "profileid", "handle", "email", "username", "account")))
     account_name = optional_text(first_value(row, ("accountname", "username", "displayname", "fullname", "name", "email")))
     service = optional_text(first_value(row, ("service", "platform", "app", "appname", "application", "source")))
     return {
         "event_type": "account",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "service": service,
         "account_identifier": identifier,
         "account_identifier_sha256": sha256_text(identifier) if identifier else "",
@@ -317,12 +282,12 @@ def normalize_account(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_media(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_media(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     media_path = optional_text(first_value(row, ("mediapath", "filepath", "originalpath", "logicalpath", "path", "filename")))
     mime_type = optional_text(first_value(row, ("mime", "mimetype", "contenttype")))
     return {
         "event_type": "media",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "media_path": media_path,
         "file_name": Path(media_path).name if media_path else optional_text(first_value(row, ("mediafilename", "filename", "name"))),
         "mime_type": mime_type,
@@ -340,12 +305,12 @@ def normalize_media(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_browser(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_browser(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     url = optional_text(first_value(row, ("url", "uri", "downloadurl")))
     title = optional_text(first_value(row, ("title", "pagetitle", "name")))
     return {
         "event_type": "mobile-browser",
-        "timestamp": normalize_timestamp(first_value(row, (*TIMESTAMP_KEYS, "lastvisited", "visittime"))),
+        **times.row(row, ("lastvisited", "visittime")),
         "browser": optional_text(first_value(row, ("browser", "app", "appname", "application"))),
         "url": url,
         "url_sha256": sha256_text(url) if url else "",
@@ -358,7 +323,7 @@ def normalize_browser(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_location(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     latitude = mobile_decimal_location(first_value(row, ("latitude", "lat")), limit=90)
     if latitude is None:
         latitude = mobile_decimal_location(row.get("latitudee7"), limit=90, e7=True)
@@ -369,7 +334,7 @@ def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
     source_device = optional_text(first_value(row, ("sourcedevice", "device", "devicename", "account", "source")))
     return {
         "event_type": "mobile-location",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "latitude": latitude,
         "longitude": longitude,
         "accuracy_meters": optional_text(first_value(row, ("accuracy", "horizontalaccuracy", "radius"))),
@@ -388,20 +353,20 @@ def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_health(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     metric_type = optional_text(first_value(row, ("metric", "type", "activitytype", "workout", "category")))
     metric_value = optional_text(first_value(row, ("value", "steps", "stepcount", "heartrate", "calories", "distance", "duration")))
     if not metric_type:
         metric_type = first_present_health_metric(row)
     return {
         "event_type": "mobile-health",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "metric_type": metric_type,
         "metric_value": metric_value,
         "unit": optional_text(first_value(row, ("unit", "units"))),
         "source_device": optional_text(first_value(row, ("sourcedevice", "device", "devicename", "source"))),
-        "start_time": normalize_timestamp(first_value(row, ("start", "starttime", "sleepstart"))),
-        "end_time": normalize_timestamp(first_value(row, ("end", "endtime", "sleepend"))),
+        **times.named("start_time", first_value(row, ("start", "starttime", "sleepstart"))),
+        **times.named("end_time", first_value(row, ("end", "endtime", "sleepend"))),
         "health_review_profile": mobile_health_review_profile(metric_type, metric_value),
         "risk_flags": ["mobile-health-fitness-candidate"] + ([f"health-metric:{normalize_key(metric_type)}"] if metric_type else []),
         "validation_checks": {
@@ -414,14 +379,14 @@ def normalize_health(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_screen_time(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_screen_time(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     app_name = optional_text(first_value(row, ("app", "appname", "application", "bundleid", "package", "name")))
     duration = duration_fields(row, ("durationseconds", "duration"), ("foregroundtime", "screentime", "appusage"))
     duration_present = any(duration.values())
     screen_event = optional_text(first_value(row, ("event", "screenon", "screenoff", "unlockcount", "notificationcount")))
     return {
         "event_type": "mobile-screen-time",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **times.row(row),
         "app_name": app_name,
         **duration,
         "screen_event": screen_event,
@@ -461,3 +426,17 @@ def normalize_ios_backup_file(row: Mapping[str, object], validation: Mapping[str
         ],
         "raw": dict(row),
     }
+
+
+_ROW_NORMALIZERS = {
+    "mobile-call": normalize_call,
+    "mobile-app": normalize_app,
+    "mobile-contact": normalize_contact,
+    "mobile-file": normalize_file,
+    "mobile-account": normalize_account,
+    "mobile-media": normalize_media,
+    "mobile-browser": normalize_browser,
+    "mobile-location": normalize_location,
+    "mobile-health": normalize_health,
+    "mobile-screen-time": normalize_screen_time,
+}
