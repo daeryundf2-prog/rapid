@@ -168,8 +168,8 @@ describe("F6 geo boxes", () => {
 
   it("keeps cluster boxes inside ±90 / ±180 (the server accepts every one)", () => {
     const clusters = clusterRows([
-      { row: row({ rowKey: "n" }), lat: 90, lon: 180, time: null },
-      { row: row({ rowKey: "s" }), lat: -90, lon: -180, time: null },
+      { row: row({ rowKey: "n" }), lat: 90, lon: 180, time: null, zone: null },
+      { row: row({ rowKey: "s" }), lat: -90, lon: -180, time: null, zone: null },
     ]);
     for (const cluster of clusters) {
       const box = parseGeo(cluster.box);
