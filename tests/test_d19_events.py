@@ -260,6 +260,14 @@ class RecycleBinPayloadKindTests(unittest.TestCase):
 
 
 class SetupApiBoundsTests(unittest.TestCase):
+    def test_earlier_logs_kept_under_their_date_are_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for number, name in enumerate(("setupapi.dev.log", "setupapi.dev.20211015_101010.log", "setupapi.app.log"), start=1):
+                (Path(tmp) / name).write_bytes(setupapi_section(number))
+            rows = [row for row in collect_setupapi_usb_artifacts(Path(tmp)) if row.artifact_type == "usb-setupapi-device"]
+        self.assertEqual({Path(row.path).name for row in rows}, {"setupapi.dev.log", "setupapi.dev.20211015_101010.log"})
+        self.assertTrue(all(row.details["evidence_source"] == Path(row.path).name for row in rows))
+
     def test_device_after_4_mib_is_found(self) -> None:
         """Item 6: same section before and after the old 4 MiB window."""
         self.assertGreater(len(PAST_4_MIB), 4 * 1024 * 1024)
