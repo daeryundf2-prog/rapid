@@ -17,8 +17,8 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts.windows import browser_cache as cache
 from rapidtriage.artifacts.windows import browser_webcache as webcache
-from rapidtriage.artifacts.windows.browser.webcache import collect_webcachev01_artifacts
 from rapidtriage.artifacts.windows import browser_webstorage as storage
+from rapidtriage.artifacts.windows.browser.webcache import collect_webcachev01_artifacts
 from tests import browser_cache_fixtures as cfx
 from tests import messenger_fixtures as mfx
 

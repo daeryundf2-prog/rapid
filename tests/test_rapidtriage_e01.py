@@ -1389,7 +1389,6 @@ Units are in 512-byte sectors
     def test_failure_names_the_filesystem_the_builtin_reader_could_not_read(self) -> None:
         """A disc image holds UDF: the message says so instead of blaming an ewfmount without FUSE."""
         from rapidtriage.core.e01_native import native_e01_available
-
         from tests.ewf_writer import write_e01
 
         if not native_e01_available():

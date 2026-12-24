@@ -27,11 +27,7 @@ COLUMN_NUMBER = re.compile(r"^\d+[A-Z]?-")
 FILETIME_1980, FILETIME_2100 = 119_600_064_000_000_000, 157_469_184_000_000_000
 # Properties that say what was indexed, from where and when; some hundred others describe media and layout.
 KEPT_PROPERTIES = frozenset(
-    """DocID WorkID System_ItemPathDisplay System_ItemUrl System_ItemNameDisplay System_FileName System_Title System_Subject System_Author
-    System_Kind System_MIMEType System_Size System_FileOwner System_Search_Store System_Search_AutoSummary System_Search_GatherTime
-    System_DateCreated System_DateModified System_DateAccessed System_Link_TargetUrl Microsoft_IE_TargetUrl System_Message_FromName
-    System_Message_FromAddress System_Message_ToName System_Message_ToAddress System_Message_DateSent System_Message_DateReceived
-    System_Message_AttachmentNames System_ActivityHistory_StartTime System_ActivityHistory_EndTime System_ActivityHistory_AppId""".split()
+    ["DocID", "WorkID", "System_ItemPathDisplay", "System_ItemUrl", "System_ItemNameDisplay", "System_FileName", "System_Title", "System_Subject", "System_Author", "System_Kind", "System_MIMEType", "System_Size", "System_FileOwner", "System_Search_Store", "System_Search_AutoSummary", "System_Search_GatherTime", "System_DateCreated", "System_DateModified", "System_DateAccessed", "System_Link_TargetUrl", "Microsoft_IE_TargetUrl", "System_Message_FromName", "System_Message_FromAddress", "System_Message_ToName", "System_Message_ToAddress", "System_Message_DateSent", "System_Message_DateReceived", "System_Message_AttachmentNames", "System_ActivityHistory_StartTime", "System_ActivityHistory_EndTime", "System_ActivityHistory_AppId"]
 )
 
 

@@ -16,7 +16,6 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
 from .values import filetime_to_iso
 
-
 # WHY: emptying the bin deletes its $I files, and image extraction recovers those as "<record>-$IXXXXXX.ext" in one
 # folder for the whole volume; six characters keep an ordinary file such as "$Info.txt" out.
 SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
