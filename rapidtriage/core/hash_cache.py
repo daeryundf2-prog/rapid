@@ -33,6 +33,8 @@ _HASH_CACHE_STATS = {
     "misses": 0,
     "invalidations": 0,
 }
+# WHY: one server process hashes several cases, so the counters written into one case's output cover its own evidence paths only.
+_HASH_CACHE_PATH_STATS: dict[str, dict[str, int]] = {}
 _HASH_CACHE_EVENTS: list[tuple[str, dict[str, object]]] = []  # WHY: (evidence path, event)
 _HASH_CACHE_SESSION_SEQUENCE = 0
 _HASH_CACHE_SESSION_ID = hashlib.sha256(b"rapidtriage-hash-cache-session-0").hexdigest()
@@ -43,6 +45,7 @@ def reset_hash_cache() -> None:
     _HASH_CACHE.clear()
     _HASH_CACHE_PATH_INDEX.clear()
     _HASH_CACHE_EVENTS.clear()
+    _HASH_CACHE_PATH_STATS.clear()
     for key in _HASH_CACHE_STATS:
         _HASH_CACHE_STATS[key] = 0
     _HASH_CACHE_SESSION_SEQUENCE += 1
@@ -128,14 +131,14 @@ def _account_cache_lookup(
         _HASH_CACHE_PATH_INDEX[resolved_text] = set(indexed_keys) - set(stale_keys)
         if not _HASH_CACHE_PATH_INDEX[resolved_text]:
             del _HASH_CACHE_PATH_INDEX[resolved_text]
-        _HASH_CACHE_STATS["invalidations"] += len(stale_keys)
+        _count_access(resolved_text, "invalidations", len(stale_keys))
         append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
     cached = _HASH_CACHE.get(key)
     if cached and (accept_cached_subset or all(name in cached for name in algorithms)):
-        _HASH_CACHE_STATS["hits"] += 1
+        _count_access(resolved_text, "hits")
         append_hash_cache_event("hit", resolved, key, cache_hit=True)
         return dict(cached) if accept_cached_subset else {name: cached[name] for name in algorithms}
-    _HASH_CACHE_STATS["misses"] += 1
+    _count_access(resolved_text, "misses")
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
     return None
 
@@ -281,8 +284,25 @@ def invalidate_hash_cache_paths(paths: Iterable[Path]) -> int:
             if _HASH_CACHE.pop(key, None) is not None:
                 dropped += 1
                 append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
-    _HASH_CACHE_STATS["invalidations"] += dropped
+                _count_access(str(resolved), "invalidations")
     return dropped
+
+
+def _count_access(path_text: str, counter: str, amount: int = 1) -> None:
+    _HASH_CACHE_STATS[counter] += amount
+    counts = _HASH_CACHE_PATH_STATS.get(path_text)
+    if counts is None:
+        counts = _HASH_CACHE_PATH_STATS.setdefault(path_text, dict.fromkeys(_HASH_CACHE_STATS, 0))
+    counts[counter] += amount
+
+
+def _scoped_stats(scope: Path) -> dict[str, int]:
+    stats = dict.fromkeys(_HASH_CACHE_STATS, 0)
+    for path_text, counts in list(_HASH_CACHE_PATH_STATS.items()):
+        if _in_scope(path_text, scope):
+            for counter, amount in counts.items():
+                stats[counter] += amount
+    return stats
 
 
 def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, int, int], *, cache_hit: bool) -> None:
@@ -309,13 +329,14 @@ def _scoped_cache(scope: Path | None) -> dict[HashCacheKey, dict[str, str]]:
     return {key: hashes for key, hashes in list(_HASH_CACHE.items()) if _in_scope(key[0], scope)}
 
 
-def build_hash_cache_manifest(*, scope: Path | None = None, max_entries: int = 100, max_events: int = 100) -> dict[str, object]:
-    """The cache's entries and events for files at or below the resolved path ``scope`` (all when ``None``).
+def build_hash_cache_manifest(*, scope: Path, max_entries: int = 100, max_events: int = 100) -> dict[str, object]:
+    """The cache's entries, events and counters for files at or below the resolved path ``scope``.
 
     WHY: one server process hashes the evidence of many cases; an unscoped manifest put the file names and
-    digests of one case into the outputs of the next.
+    digests of one case into the outputs of the next, so the scope has no default.
     """
     cache = _scoped_cache(scope)
+    stats = _scoped_stats(scope)
     events = [event for path_text, event in list(_HASH_CACHE_EVENTS) if _in_scope(path_text, scope)]
     entries = []
     for key, hashes in sorted(cache.items(), key=lambda item: (item[0][0], item[0][1], item[0][2]))[:max_entries]:
@@ -350,7 +371,7 @@ def build_hash_cache_manifest(*, scope: Path | None = None, max_entries: int = 1
         "events_head_hash": events_head_hash,
         "persistence_manifest": persistence_manifest,
         "persistence_manifest_hash": persistence_manifest["manifest_hash"],
-        "stats": dict(_HASH_CACHE_STATS),
+        "stats": stats,
         "cache_key_fields": ["path", "size", "mtime_ns", "inode", "device"],
         "algorithms": list(HASH_ALGORITHMS),
         "policy": {
@@ -363,7 +384,7 @@ def build_hash_cache_manifest(*, scope: Path | None = None, max_entries: int = 1
             "persistent_cache_next_step": "Promote explicit snapshots to an automatic content-addressed on-disk cache only after large-case hit-ratio validation.",
         },
         "invalidation_proof": {
-            "invalidations": _HASH_CACHE_STATS["invalidations"],
+            "invalidations": stats["invalidations"],
             "same_path_invalidation_events": sum(1 for event in events if event.get("action") == "invalidated"),
             "latest_invalidation_event": next(
                 (event for event in reversed(events) if event.get("action") == "invalidated"),
@@ -383,7 +404,8 @@ def build_hash_cache_manifest(*, scope: Path | None = None, max_entries: int = 1
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
-def build_hash_cache_persistence_manifest(*, scope: Path | None = None, max_entries: int = 100) -> dict[str, object]:
+def build_hash_cache_persistence_manifest(*, scope: Path | None, max_entries: int = 100) -> dict[str, object]:
+    """Content-addressed rows of the files at or below ``scope``; ``None`` is the whole cache, for a snapshot of it."""
     rows = []
     for key, hashes in sorted(_scoped_cache(scope).items(), key=lambda item: (item[1].get("sha256", ""), item[0][0]))[:max_entries]:
         path_text, size, mtime_ns, inode, device = key
@@ -439,7 +461,7 @@ def export_hash_cache_snapshot(path: Path, *, max_entries: int = 1000) -> dict[s
                 "hashes": dict(hashes),
             }
         )
-    persistence_manifest = build_hash_cache_persistence_manifest(max_entries=max_entries)
+    persistence_manifest = build_hash_cache_persistence_manifest(scope=None, max_entries=max_entries)
     snapshot_core = {
         "profile_version": "hash-cache-persistent-snapshot-v1",
         "item_number": 76,
@@ -510,7 +532,14 @@ def hash_cache_assessment(
     trusted_diff: Mapping[str, object] | None = None,
     scope: Path | None = None,
 ) -> dict[str, object]:
-    manifest = dict(cache_manifest) if cache_manifest else build_hash_cache_manifest(scope=scope)
+    if not cache_manifest:
+        if scope is None:
+            raise ValueError("a hash cache assessment needs a cache manifest or the evidence path it covers")
+        cache_manifest = build_hash_cache_manifest(scope=scope)
+    manifest = dict(cache_manifest)
+    recorded_stats = manifest.get("stats")
+    stats = recorded_stats if isinstance(recorded_stats, Mapping) else {}
+    hit_count, miss_count, invalidation_count = (int(stats.get(name) or 0) for name in ("hits", "misses", "invalidations"))
     validation_plan = hash_cache_report_grade_validation_plan(
         cache_manifest=manifest,
         trusted_diff=trusted_diff,
@@ -550,9 +579,9 @@ def hash_cache_assessment(
         "algorithms": list(manifest.get("algorithms", HASH_ALGORITHMS)),
         "cache_session_id": str(manifest.get("cache_session_id") or ""),
         "entry_count": int(manifest.get("entry_count") or 0),
-        "hit_count": _HASH_CACHE_STATS["hits"],
-        "miss_count": _HASH_CACHE_STATS["misses"],
-        "invalidation_count": _HASH_CACHE_STATS["invalidations"],
+        "hit_count": hit_count,
+        "miss_count": miss_count,
+        "invalidation_count": invalidation_count,
         "entries_head_hash": str(manifest.get("entries_head_hash") or ""),
         "events_head_hash": str(manifest.get("events_head_hash") or ""),
         "persistence_manifest_hash": str(manifest.get("persistence_manifest_hash") or ""),
@@ -569,8 +598,8 @@ def hash_cache_assessment(
                 satisfied_checks=satisfied,
                 evidence_refs=[
                     f"entry_count:{int(manifest.get('entry_count') or 0)}",
-                    f"hit_count:{_HASH_CACHE_STATS['hits']}",
-                    f"miss_count:{_HASH_CACHE_STATS['misses']}",
+                    f"hit_count:{hit_count}",
+                    f"miss_count:{miss_count}",
                     f"manifest_hash:{manifest.get('manifest_hash', '')}",
                     f"persistence_manifest_hash:{manifest.get('persistence_manifest_hash', '')}",
                     f"hash_cache_report_grade_validation_plan_hash:{validation_plan['validation_plan_hash']}",

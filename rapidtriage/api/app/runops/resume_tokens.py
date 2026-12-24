@@ -1,10 +1,13 @@
-"""Resume tokens of a truncated source search, bound to the file and keywords."""
+"""Resume tokens of a truncated source search, signed by this server and bound to the file and keywords."""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import json
+import secrets
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -15,6 +18,14 @@ from ..search import source_search_keywords_digest, source_search_source_digest
 
 SQLITE_TOKEN_PROFILE = "source-search-sqlite-resume-v1"
 FILE_TOKEN_PROFILE = "source-search-file-resume-v1"
+# WHY: the token states which bytes of the evidence were already searched; an unsigned one let any caller name an
+# offset past a hit and get "no more matches". The key lives as long as the server, like the search it continues.
+_SIGNING_KEY = secrets.token_bytes(32)
+
+
+def _signature(body: str) -> str:
+    digest = hmac.new(_SIGNING_KEY, body.encode("ascii"), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
 def _encode_token(
@@ -32,17 +43,23 @@ def _encode_token(
         "state": {key: state[key] for key in state_keys if key in state},
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"{body}.{_signature(body)}"
 
 
 def _decode_token_state(
     token: str, name: str, profile_version: str, *, source_path: Path, keywords: Sequence[str]
 ) -> object:
-    """The ``state`` of a token made for this file and these keywords; 400 naming the ``name`` parameter otherwise."""
+    """The ``state`` of a token this server made for this file and these keywords; 400 naming the ``name`` parameter otherwise."""
+    body, _, signature = token.partition(".")
+    if not token.isascii() or not hmac.compare_digest(signature, _signature(body)):
+        raise HTTPException(
+            status_code=400,
+            detail=f"이 서버가 만든 이어찾기 값({name})이 아니거나 그 뒤 서버를 다시 시작했습니다. 검색을 처음부터 다시 실행하세요.",
+        )
     try:
-        padded = token + ("=" * (-len(token) % 4))
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
+    except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"invalid {name}") from exc
     if not isinstance(payload, Mapping) or payload.get("profile_version") != profile_version:
         raise HTTPException(status_code=400, detail=f"invalid {name} profile")
@@ -124,6 +141,8 @@ def decode_source_search_file_resume_token(
     if not isinstance(state, Mapping) or "next_offset" not in state:
         raise HTTPException(status_code=400, detail="file_resume_token is missing resume state")
     keyword_offsets = state.get("keyword_next_offsets")
+    if isinstance(keyword_offsets, list) and len(keyword_offsets) > len(keywords):
+        raise HTTPException(status_code=400, detail="file_resume_token names more keywords than the search")
     return {
         "next_offset": max(0, optional_int_for_api(state.get("next_offset")) or 0),
         "reason": str(state.get("reason") or "resume-token"),

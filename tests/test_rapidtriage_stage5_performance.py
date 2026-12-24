@@ -166,7 +166,7 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
             fresh = compute_hashes_cached(file_b)
             self.assertEqual(_IterationCountingDict.iterations, 0)
         self.assertEqual(fresh["sha256"], compute_hashes_fresh(file_b)["sha256"])
-        manifest = hash_cache.build_hash_cache_manifest()
+        manifest = hash_cache.build_hash_cache_manifest(scope=self.root.resolve())
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
 
     def test_snapshot_import_registers_path_index(self) -> None:
@@ -180,7 +180,7 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         hash_cache.import_hash_cache_snapshot(snapshot)
         file_a.write_bytes(b"aaaa-changed")
         compute_hashes_cached(file_a)
-        manifest = hash_cache.build_hash_cache_manifest()
+        manifest = hash_cache.build_hash_cache_manifest(scope=self.root.resolve())
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
 
     def test_manifest_snapshots_entries_while_another_writer_inserts(self) -> None:
@@ -195,7 +195,7 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         first_key = next(iter(cache))
         cache[first_key] = _ConcurrentInsertDigests(cache[first_key])
 
-        manifest = hash_cache.build_hash_cache_manifest()
+        manifest = hash_cache.build_hash_cache_manifest(scope=self.root.resolve())
 
         self.assertEqual(manifest["algorithm_entry_counts"]["sha1"], 1)
         self.assertEqual(manifest["algorithm_entry_counts"]["md5"], 2)

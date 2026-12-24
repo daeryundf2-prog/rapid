@@ -54,7 +54,7 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         hash_cache.export_hash_cache_snapshot(snapshot)
         hash_cache.reset_hash_cache()
         self.assertEqual(hash_cache.import_hash_cache_snapshot(snapshot)["imported_count"], 1)
-        assessment = hash_cache.hash_cache_assessment()
+        assessment = hash_cache.hash_cache_assessment(scope=self.root)
         self.assertEqual(assessment["algorithms"], ["md5", "sha256"])
         self.assertEqual(assessment["algorithm_count"], 2)
         self.assertEqual(assessment["hash_cache_manifest"]["algorithm_entry_counts"], {"md5": 1, "sha256": 1})
@@ -73,11 +73,11 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         with patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", "synthetic-session"):
             for path in (source, transcript, source, preview, source, codec, source, preview):
                 hash_cache.compute_hashes_cached(path)
-            expected = hash_cache.hash_cache_assessment()
+            expected = hash_cache.hash_cache_assessment(scope=self.root)
         hash_cache.reset_hash_cache()
         with patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", "synthetic-session"):
             list(media.MediaImageProvider("full").collect(self.root))
-            self.assertEqual(hash_cache.hash_cache_assessment(), expected)
+            self.assertEqual(hash_cache.hash_cache_assessment(scope=self.root), expected)
 
     def test_case_distinct_windows_paths_return_their_own_hash(self):
         root = self.root

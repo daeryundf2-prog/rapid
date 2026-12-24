@@ -3,7 +3,7 @@ the entry's bytes as a (ranged) streaming download."""
 
 from __future__ import annotations
 
-import itertools
+import functools
 import mimetypes
 import re
 import zipfile
@@ -12,9 +12,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from ...core.archive_entry import (
+    DAMAGED_ENTRY_MESSAGE,
     ArchiveEntry,
     ArchiveEntryError,
     SourceFile,
@@ -29,6 +30,9 @@ from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
+# WHY: ZIP states a member's CRC-32 once, for the whole member; up to this size it is checked on the bytes held for
+# the answer, above it a separate pass over the evidence keeps the member out of memory.
+ENTRY_BUFFER_MAX_BYTES = 8 * 1024 * 1024
 _RANGE_PATTERN = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
 
 
@@ -100,13 +104,27 @@ def _iter_entry_bytes(entry: ArchiveEntry, start: int, length: int) -> Iterator[
         while remaining > 0:
             chunk = handle.read(min(ENTRY_STREAM_CHUNK_BYTES, remaining))
             if not chunk:
-                return
+                raise ArchiveEntryError(DAMAGED_ENTRY_MESSAGE, status=422)
             remaining -= len(chunk)
             yield chunk
 
 
-def archive_entry_response(entry: ArchiveEntry, range_header: str | None) -> StreamingResponse:
-    """The entry's bytes, decompressed while streaming; one ``Range`` is honoured (206)."""
+@functools.lru_cache(maxsize=64)
+def _check_entry(entry: ArchiveEntry, _archive_state: tuple[int, int, int]) -> None:
+    """Read ``entry`` once to its end, where its size and CRC-32 are known to hold; refuses a damaged one.
+
+    WHY: a media player asks for one evidence member in many ranges; the state of the archive file keys the result.
+    """
+    for _chunk in _iter_entry_bytes(entry, 0, entry.size):
+        pass
+
+
+def archive_entry_response(entry: ArchiveEntry, range_header: str | None) -> Response:
+    """The entry's bytes, their CRC-32 checked before the headers go out; one ``Range`` is honoured (206).
+
+    WHY: a member damaged past its first bytes used to end a 200 download early, which leaves a cut file that
+    looks like the evidence; the examiner gets a stated refusal instead.
+    """
     byte_range = parse_byte_range(range_header, entry.size)
     start, end = byte_range if byte_range else (0, entry.size - 1)
     length = max(end - start + 1, 0)
@@ -117,13 +135,13 @@ def archive_entry_response(entry: ArchiveEntry, range_header: str | None) -> Str
     }
     if byte_range:
         headers["Content-Range"] = f"bytes {start}-{end}/{entry.size}"
-    chunks = _iter_entry_bytes(entry, start, length)
-    # WHY: a damaged ZIP member fails at its first read; read before the headers go out, it is a stated
-    # refusal instead of an empty 200 download of the evidence.
-    first = next(chunks, b"")
+    status_code = 206 if byte_range else 200
+    media_type = mimetypes.guess_type(entry.name)[0] or "application/octet-stream"
+    if entry.size <= ENTRY_BUFFER_MAX_BYTES:
+        content = b"".join(_iter_entry_bytes(entry, 0, entry.size))
+        return Response(content[start : end + 1], status_code=status_code, media_type=media_type, headers=headers)
+    archive_stat = entry.archive_path.stat()
+    _check_entry(entry, (archive_stat.st_size, archive_stat.st_mtime_ns, archive_stat.st_ino))
     return StreamingResponse(
-        itertools.chain((first,), chunks),
-        status_code=206 if byte_range else 200,
-        media_type=mimetypes.guess_type(entry.name)[0] or "application/octet-stream",
-        headers=headers,
+        _iter_entry_bytes(entry, start, length), status_code=status_code, media_type=media_type, headers=headers
     )

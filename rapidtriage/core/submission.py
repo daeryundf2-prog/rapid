@@ -315,23 +315,31 @@ def processing_comparison(
     # WHY: a "listing" time was read from the image's file table; the evidence copy on disk carries another one.
     from_listing = "listing" in (row.get("time_origin"), row.get("modified_at_origin"))
     modified_at = None if from_listing else row.get("modified_at")
-    same = row["size"] == stat_result.st_size and (not modified_at or same_moment(str(modified_at), stat_result.st_mtime_ns))
+    recorded_time = f"{modified_at or '수정 시각 기록 없음'}"
+    same_time = same_moment(str(modified_at), stat_result.st_mtime_ns) if modified_at else None
+    if modified_at and same_time is None:
+        recorded_time += "(시간대 기록이 없어 비교하지 못함)"
+    same = row["size"] == stat_result.st_size and same_time is not False
     return {
         "status": "matches" if same else "changed",
-        "basis": "size-and-modified-time" if modified_at else "size",
-        "recorded": f"{row['size']}바이트, {modified_at or '수정 시각 기록 없음'}",
+        "basis": "size" if same_time is None else "size-and-modified-time",
+        "recorded": f"{row['size']}바이트, {recorded_time}",
         "current": f"{stat_result.st_size}바이트, {unix_ns_to_iso(stat_result.st_mtime_ns)}",
     }
 
 
-def same_moment(recorded: str, now_ns: int) -> bool:
-    """``recorded`` (ISO text, rounded to microseconds by some stages) names the file time ``now_ns``."""
+def same_moment(recorded: str, now_ns: int) -> bool | None:
+    """Whether ``recorded`` (ISO text, rounded to microseconds by some stages) names the file time ``now_ns``.
+
+    ``None`` when it cannot be told: a text without a time zone names no single moment, and neither does
+    one that is not a time.
+    """
     try:
         moment = dt.datetime.fromisoformat(recorded)
     except ValueError:
-        return True
+        return None
     if moment.tzinfo is None:
-        return True
+        return None
     delta = moment - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
     return abs((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds - now_ns // 1000) <= 1
 

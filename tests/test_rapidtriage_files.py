@@ -327,7 +327,7 @@ class RapidTriageFilesTests(unittest.TestCase):
 
             self.assertEqual(first, second)
 
-            hash_manifest = build_hash_cache_manifest()
+            hash_manifest = build_hash_cache_manifest(scope=path.resolve())
             self.assertEqual(hash_manifest["entry_count"], 1)
             self.assertEqual(hash_manifest["stats"]["misses"], 1)
             self.assertEqual(hash_manifest["stats"]["hits"], 1)
@@ -352,7 +352,7 @@ class RapidTriageFilesTests(unittest.TestCase):
             self.assertEqual(import_report["imported_count"], 1)
             third = compute_hashes_cached(path)
             self.assertEqual(third, first)
-            restored_manifest = build_hash_cache_manifest()
+            restored_manifest = build_hash_cache_manifest(scope=path.resolve())
             self.assertEqual(restored_manifest["stats"]["hits"], 1)
 
         hash_assessment = hash_cache_assessment(cache_manifest=hash_manifest)
@@ -362,7 +362,7 @@ class RapidTriageFilesTests(unittest.TestCase):
         self.assertEqual(hash_plan["ready_slot_count"], 5)
         self.assertIn("same-path-invalidation-proof", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
         hash_diff = build_hash_cache_trusted_diff(hash_assessment, hash_assessment)
-        promoted_hash = hash_cache_assessment(trusted_diff=hash_diff)
+        promoted_hash = hash_cache_assessment(cache_manifest=hash_manifest, trusted_diff=hash_diff)
 
         self.assertEqual(hash_diff["status"], "pass")
         self.assertIn(
@@ -377,7 +377,7 @@ class RapidTriageFilesTests(unittest.TestCase):
             before = compute_hashes_cached(path)
             path.write_text("after", encoding="utf-8")
             after = compute_hashes_cached(path)
-            manifest = build_hash_cache_manifest()
+            manifest = build_hash_cache_manifest(scope=path.resolve())
 
         self.assertNotEqual(before["sha256"], after["sha256"])
         self.assertEqual(manifest["stats"]["invalidations"], 1)
