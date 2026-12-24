@@ -849,6 +849,8 @@
 
 ### Fixed
 
+- A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
+  named a Google Drive database after OneDrive. Only the evidence side of the path counts now.
 - Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line
   break, quoted names, and names a JSON export lists one by one now stay whole.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
