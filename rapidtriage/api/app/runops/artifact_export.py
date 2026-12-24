@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Mapping
-from pathlib import Path
 
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.deliverable_files import recorded_path
@@ -22,9 +21,11 @@ from ..finished_runs import get_finished_job
 def _run_evidence_identity(
     summary: Mapping[str, object], audit: Mapping[str, object] | None
 ) -> tuple[str, str]:
-    """Evidence name and what the run recorded about its hash (표지 sheet fields)."""
-    # WHY: ``root`` of an image run is the extraction folder; ``source.source_path`` is the examined image.
-    # A recorded hash is not called verified: no record here compares it with the acquisition hash.
+    """Evidence name and what the run recorded about its hash (표지 sheet fields).
+
+    ``root`` of an image run is the extraction folder; ``source.source_path`` is the examined image. A recorded
+    hash is not called verified: no record here compares it with the acquisition hash.
+    """
     source = mapping(summary.get("source"))
     evidence_name = recorded_path(str(source.get("source_path") or summary.get("root") or "")).name
     hashes = [(recorded_path(str(path or "")).name, digest) for path, digest in source_image_hashes(summary, audit)]

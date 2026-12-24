@@ -99,7 +99,6 @@ def test_hash_beside_a_name_with_a_direction_control_keeps_its_order() -> None:
     html = render_case_report_html(markdown)
 
     assert f"1. <code>C:/invoice[U+202E]fdp.exe</code> — <code>{'2d71' * 16}</code>" in html
-    # WHY: a right-to-left name (Hebrew, Arabic) reorders the digits after it unless each code span is isolated.
     assert "unicode-bidi:isolate" in html
     assert "\u202e" not in render_reviewer_html({}, {"items": [item]}, markdown)
     assert item["path"] == name

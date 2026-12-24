@@ -30,7 +30,6 @@ from urllib.parse import quote
 JSON_ERRORS = "backslashreplace"
 PLAIN_ERRORS = "rapidtriage.plain"
 INVALID_UNICODE_FIELD = "name_invalid_unicode"
-# WHY: embedding, override and isolate controls reorder how the rest of a line displays (Unicode UAX #9).
 BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 _BIDI_MARKS = {ord(char): f"[U+{ord(char):04X}]" for char in BIDI_CONTROLS}
 

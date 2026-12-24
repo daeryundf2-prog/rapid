@@ -47,7 +47,6 @@ _INLINE_MARKUP = re.compile(
     r"|_(?![^\W_])|(?<![^\W_])_|~(?=~)|(?<=~)~"
 )
 _LINK_CLOSE = re.compile(r"\][(\[:]")
-# WHY: the exporters end a line at CR too and strip every Unicode space before they look for a marker.
 _BLOCK_MARKUP = re.compile(r"([\r\n][^\S\r\n]*\d*)([#>|=~.)+-])")
 CONTROL_PICTURES = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421}
 
