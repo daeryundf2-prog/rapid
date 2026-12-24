@@ -72,6 +72,16 @@ class Windows10EntryTests(unittest.TestCase):
                     [(0, "C:\\a.exe", MODIFIED_TEXT), (1, "C:\\no-time.exe", ""), (2, "C:\\c.exe", MODIFIED_TEXT)],
                 )
 
+    def test_header_size_names_the_layout_when_a_later_entry_starts_at_0x80(self) -> None:
+        """winreg-kb: the first DWORD is the header size (0x30, 0x34 Windows 10, 0x80 Windows 8); an entry at 0x80 says nothing."""
+        for name, header in WIN10_HEADERS.items():
+            with self.subTest(name=name):
+                first = "C:\\".ljust((0x80 - len(header) - len(win10_entry(""))) // 2, "a")
+                value = header + win10_entry(first) + win10_entry("C:\\b.exe")
+                self.assertEqual(value[0x80:0x84], b"10ts")
+                rows, profile = decode_shimcache_value_data(value)
+                self.assertEqual((profile["format"], profile["decode_status"]), (name, "decoded"))
+                self.assertEqual([(row["path"], row["last_mod_date"]) for row in rows], [(first, MODIFIED_TEXT), ("C:\\b.exe", MODIFIED_TEXT)])
 
     def test_executed_flag_is_data_tag_0x100(self) -> None:
         """AppCompatCacheParser 2026.10 ``Windows10.cs`` DataTags: aligned (tag, size, value) records, 0x100 anywhere means executed."""

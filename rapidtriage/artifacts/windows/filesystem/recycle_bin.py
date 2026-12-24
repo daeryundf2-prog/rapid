@@ -36,6 +36,9 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
 from .values import filetime_to_iso
 
+# WHY: evidence: Windows names the bin of a removable or second volume "$RECYCLE.BIN", and a glob tells upper from lower case
+# on every system but Windows.
+RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
 RECOVERED_FILE_LIMIT = 100
 # WHY: evidence: the bytes of these $R files say nothing about the recycled file, so no hash of them is given.
 _NOT_THE_CONTENT = frozenset({"empty", "reused", "unreadable", "incomplete-copy"})
@@ -144,7 +147,7 @@ class _Volume:
 def _index_files(root: Path) -> Iterator[_Index]:
     """Every ``$I`` file once."""
     also_in_the_bin: set[tuple[Path, int]] = set()
-    for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
+    for folder in sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower()):
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
             record = deleted_record_of(path)
             if record is not None:

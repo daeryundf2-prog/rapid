@@ -480,6 +480,59 @@ class PrefetchReviewTests(unittest.TestCase):
         short = b"MAM\x04" + struct.pack("<I", 64 * 65536) + block
         self.assertEqual(decompress_mam_prefetch(short)[1]["status"], "declared-size-exceeds-stream")
 
+    def test_a_file_left_compressed_by_the_run_budget_is_not_called_damaged(self) -> None:
+        """The spent budget is a limit of this run; the content was not read, so nothing is known of its state."""
+        from unittest import mock
+
+        from rapidtriage.artifacts.windows import prefetch
+
+        inner = build_pf(version=30, executable="A.EXE", paths=tool_paths("A.EXE"), run_times=BURST[:1], run_count=1, volumes=two_volumes())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir) / "Windows" / "Prefetch"
+            folder.mkdir(parents=True)
+            for name in ("A.EXE-00000001.pf", "B.EXE-00000002.pf"):
+                (folder / name).write_bytes(mam(inner))
+            with mock.patch.object(prefetch.mam, "MAM_RUN_OUTPUT_BUDGET", len(inner)):
+                rows = list(WindowsPrefetchProvider().collect(Path(tmp_dir)))
+        [decoded] = [row for row in rows if row.artifact_type == "prefetch-file"]
+        self.assertEqual(decoded.details["entry_name"], "A.EXE-00000001.pf")
+        [left] = [row.details for row in rows if row.artifact_type == "prefetch-invalid-content"]
+        self.assertEqual((left["entry_name"], left["prefetch_decompression"]["status"]), ("B.EXE-00000002.pf", "run-budget-exhausted"))
+        self.assertEqual(
+            (left["detected_content_kind"], left["prefetch_parse_status"], left["coverage_status"]),
+            ("mam-not-decoded-run-budget", "run-budget-exhausted", "not-decoded-run-budget"),
+        )
+        self.assertEqual(left["risk_flags"], ["prefetch-run-budget-exhausted"])
+        self.assertIn("손상 여부 확인 안 함", left["detected_content_label"])
+        self.assertNotIn("잔존물", left["note"])
+        self.assertFalse(left["execution_evidence"])
+
+    def test_remote_control_run_evidence_does_not_depend_on_the_prefetch_budget(self) -> None:
+        """Collectors run side by side: a budget Prefetch spent costs no run time, and a file over the limit is named undecoded."""
+        from unittest import mock
+
+        from rapidtriage.artifacts.windows import prefetch
+        from rapidtriage.artifacts.windows.remote_access import WindowsRemoteAccessProvider
+
+        inner = build_pf(version=30, executable="ANYDESK.EXE", paths=tool_paths("ANYDESK.EXE"), run_times=BURST[:1], run_count=1, volumes=two_volumes())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir) / "Windows" / "Prefetch"
+            folder.mkdir(parents=True)
+            (folder / "ANYDESK.EXE-00000001.pf").write_bytes(mam(inner))
+            with mock.patch.object(prefetch.MAM_RUN_BUDGET, "used", prefetch.MAM_RUN_OUTPUT_BUDGET):
+                [read] = [row.details for row in WindowsRemoteAccessProvider().collect(Path(tmp_dir))]
+                self.assertEqual(prefetch.MAM_RUN_BUDGET.used, prefetch.MAM_RUN_OUTPUT_BUDGET)
+            with mock.patch.object(prefetch.mam, "MAM_RUN_OUTPUT_BUDGET", 1):
+                [left] = [row.details for row in WindowsRemoteAccessProvider().collect(Path(tmp_dir))]
+        self.assertEqual((read["artifact_role"], read["run_count"], read["last_run_times"]), ("execution-prefetch", 1, [BURST[0].isoformat()]))
+        self.assertEqual(
+            (left["artifact_role"], left["prefetch_parse_status"], left["coverage_status"]),
+            ("prefetch-not-decoded", "run-budget-exhausted", "not-decoded-run-budget"),
+        )
+        self.assertIn("prefetch-run-budget-exhausted", left["risk_flags"])
+        self.assertNotIn("remote-control-executed", left["risk_flags"])
+        self.assertIn("손상 여부 확인 안 함", left["note"])
+
     def test_executable_entry_is_picked_before_the_inline_cap(self) -> None:
         """D5: the executable listed after the 1,000th file still resolves."""
         paths = [f"{VOLUME}\\WINDOWS\\SYSTEM32\\FILE{index:04d}.DLL" for index in range(MAX_REFERENCED_FILES + 20)]

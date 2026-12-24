@@ -58,7 +58,8 @@ QUESTIONS = (
         ),
         ("artifacts_windows-prefetch", "artifacts_windows-execution", "artifacts_windows-registry", "artifacts_linux-system"),
         (
-            ("손상된 프리패치", ("prefetch-invalid-content",)),
+            # WHY: evidence: these rows are also files a size or decompression limit left unread, not known to be damaged.
+            ("읽지 못한 프리패치", ("prefetch-invalid-content",)),
             ("읽을 수 없는 바로 가기", ("recent-shortcut-invalid-content", "shell-shortcut-invalid-content")),
         ),
     ),
