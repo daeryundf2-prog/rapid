@@ -269,8 +269,8 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     timeline_export.add_argument("run_output", help="Completed run output directory or summary JSON")
-    timeline_export.add_argument("--start", help="Keep events at or after this ISO timestamp")
-    timeline_export.add_argument("--end", help="Keep events at or before this ISO timestamp")
+    timeline_export.add_argument("--start", help="Keep events at or after this ISO timestamp (UTC when it has no offset)")
+    timeline_export.add_argument("--end", help="Keep events at or before this ISO timestamp; a date covers the whole day, HH:MM the whole minute")
     timeline_export.add_argument("--source", help="Filter by event source")
     timeline_export.add_argument("--event-type", help="Filter by event type")
     timeline_export.add_argument("--reviewed-status", help="Filter by review status")

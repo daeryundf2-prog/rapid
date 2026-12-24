@@ -23,6 +23,7 @@ from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.timeline import TIMELINE_FIELD_MAP
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
+from rapidtriage.core.timeline_export import build_unified_timeline_export
 from rapidtriage.core.triage_rules import messenger, mobile  # noqa: F401
 from rapidtriage.core.triage_rules.base import RULE_CLASSES, FlagContext, RowView
 from rapidtriage.core.user_activity import classify_row
@@ -168,6 +169,24 @@ class TriageRuleZoneTests(unittest.TestCase):
         self.assertEqual((len(self.flagged("mobile.call_burst_event", "2024-05-06T16:00:00", wide)), wide.incident_undetermined), (20, 0))
         far = window("2024-06-01T00:00:00+00:00", "2024-06-02T00:00:00+00:00")
         self.assertEqual((self.flagged("mobile.call_burst_event", "2024-05-06T16:00:00", far), far.incident_undetermined), ([], 0))
+
+
+class TimelineExportBoundTests(unittest.TestCase):
+    STAMPS = ("2025-05-29T23:59:59", "2025-05-30T00:00:00", "2025-05-30T09:00:30", "2025-05-30T23:59:59.9999999", "2025-05-31T00:00:00")
+
+    def exported(self, start: str, end: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            timeline = Path(folder) / "timeline.json"
+            events = [{"timestamp": f"{stamp}+00:00", "timezone": "UTC", "path": stamp} for stamp in self.STAMPS]
+            timeline.write_text(json.dumps({"command": "timeline", "events": events}), encoding="utf-8")
+            run = {"command": "run", "outputs": {"timeline": str(timeline)}}
+            (Path(folder) / "rapidtriage-run-summary.json").write_text(json.dumps(run), encoding="utf-8")
+            return [event["path"] for event in build_unified_timeline_export(Path(folder), start=start, end=end)["events"]]
+
+    def test_the_end_covers_the_unit_it_is_written_to(self) -> None:
+        self.assertEqual(self.exported("2025-05-30", "2025-05-30"), list(self.STAMPS[1:4]))
+        self.assertEqual(self.exported("2025-05-30T09:00", "2025-05-30T09:00"), [self.STAMPS[2]])
+        self.assertEqual(self.exported("2025-05-30T00:00:00.000", "2025-05-30T00:00:00.000"), [self.STAMPS[1]])
 
 
 class DateOnlyTests(unittest.TestCase):

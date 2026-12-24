@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.evidence_zone import field_time_zone
-from ...core.filetime import LOCAL_TIMEZONE_LABELS, is_date_only
+from ...core.filetime import LOCAL_TIMEZONE_LABELS, bound_unit, is_date_only
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
@@ -225,8 +225,6 @@ COORDINATE_KEYS: tuple[tuple[str, str], ...] = (
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
-_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_CLOCK_PART = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}(:\d{2})?(:\d{2})?([.,]\d+)?")
 _WALL_CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$", re.ASCII)
 MAX_OFFSET = dt.timedelta(hours=14)
 WEEKDAY_NAMES: dict[str, int] = {
@@ -521,23 +519,6 @@ def parse_bound(name: str, raw: str | None, tz: dt.tzinfo) -> dt.datetime | None
     if moment is None:
         raise ValueError(f"{name} 값 '{text[:64]}'은(는) ISO-8601 시각이 아닙니다(예: 2025-05-30T09:00:00+09:00)")
     return moment
-
-
-def bound_unit(raw: str | None) -> dt.timedelta:
-    """The span a ``to`` value covers (module doc): a day for a date, an hour / minute / second
-    for a clock written to that precision, 1 µs (exact) for a value with a fraction or another
-    ISO form."""
-    text = (raw or "").strip()
-    if _DATE_ONLY.match(text):
-        return dt.timedelta(days=1)
-    match = _CLOCK_PART.match(text)
-    if match is None or match.group(3):
-        return dt.timedelta(microseconds=1)
-    if match.group(2):
-        return dt.timedelta(seconds=1)
-    if match.group(1):
-        return dt.timedelta(minutes=1)
-    return dt.timedelta(hours=1)
 
 
 def _split(name: str, values: Sequence[str]) -> list[str]:

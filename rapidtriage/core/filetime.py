@@ -40,6 +40,7 @@ __all__ = [
     "WALL_CLOCK_MAX_EAST",
     "WALL_CLOCK_MAX_WEST",
     "WEBKIT_EPOCH_OFFSET_US",
+    "bound_unit",
     "datetime_to_filetime",
     "event_timestamp_utc_ticks",
     "filetime_fields",
@@ -291,6 +292,26 @@ def is_undetermined_time(value: object, zone: str | None) -> bool:
     if zone not in LOCAL_TIMEZONE_LABELS or not isinstance(value, str):
         return False
     return is_date_only(value) or event_timestamp_utc_ticks(value)[1] == "iso-no-offset-assumed-utc"
+
+
+_CLOCK_PART = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}(:\d{2})?(:\d{2})?([.,]\d+)?")
+
+
+def bound_unit(raw: str | None) -> dt.timedelta:
+    """The span an inclusive upper bound covers as it is written: a day for a date, an hour / minute / second
+    for a clock written to that precision, 1 µs (exact) for a value with a fraction or another
+    ISO form."""
+    text = (raw or "").strip()
+    if is_date_only(text):
+        return dt.timedelta(days=1)
+    match = _CLOCK_PART.match(text)
+    if match is None or match.group(3):
+        return dt.timedelta(microseconds=1)
+    if match.group(2):
+        return dt.timedelta(seconds=1)
+    if match.group(1):
+        return dt.timedelta(minutes=1)
+    return dt.timedelta(hours=1)
 
 
 def precise_time_value(container: object, key: str, value: object) -> object:
