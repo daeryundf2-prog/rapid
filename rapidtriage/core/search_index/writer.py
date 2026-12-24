@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
+    payload_record_count,
     read_artifact_output_head,
     resolve_records_path,
 )
@@ -237,22 +238,27 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
     head_signature = source_signature(path)
     if head_signature is None:
         ctx.skipped["missing-output"] += 1
+        ctx.rows_not_read(kind, 1)
         return
     sources[str(path)] = head_signature
     shared: dict[str, dict[str, str]] = {}
+    recorded = 0
     try:
         kind_head = read_artifact_output_head(path)
         large = large_types(kind_head)
         shared = _shared_values(kind_head, large)
+        if resolve_records_path(kind_head, path) is not None:
+            recorded = payload_record_count(kind_head)
     except (JsonStreamError, OSError, ValueError):
         large = set()
-    count = 0
+    count = invalid = 0
     for record_index, row, text in iter_kind_output(path):
         count += 1
         if count % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if row is None:
             ctx.skipped["invalid-record"] += 1
+            invalid += 1
             continue
         if kind == "windows-registry" and ctx.tz_offset is None and row.get("artifact_type") == "windows-timezone":
             ctx.tz_offset = _registry_offset(row)
@@ -267,6 +273,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
                 ctx.shared_values[str(row["artifact_type"])] = left_out
         for doc in docs:
             writer.add(doc)
+    ctx.rows_not_read(kind, max(recorded, count) - (count - invalid))
     try:
         head = read_artifact_output_head(path)
         records = resolve_records_path(head, path)
@@ -281,10 +288,12 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
 def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> int:
     analysis_id = str(analysis["analysis_id"])
     rows_path = ctx.output_dir / "analyses" / analysis_id / "rows.jsonl"
+    recorded = int(analysis.get("row_count") or 0)
     if not rows_path.is_file():
+        ctx.rows_not_read(f"분석 {analysis_id}", recorded)
         return 0
     written = 0
-    for index, row in iter_jsonl_rows(rows_path, limit=int(analysis.get("row_count") or 0)):
+    for index, row in iter_jsonl_rows(rows_path, limit=recorded):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if row is None:
@@ -292,6 +301,7 @@ def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[st
             continue
         writer.add(flatten_analysis_row(ctx, analysis_id, str(analysis.get("kind") or ""), index, row))
         written += 1
+    ctx.rows_not_read(f"분석 {analysis_id}", recorded - written)
     return written
 
 

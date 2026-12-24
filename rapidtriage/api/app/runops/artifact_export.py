@@ -60,6 +60,7 @@ def build_run_artifact_export(
         write_artifact_export_manifest,
     )
     from ....core.artifact_profiles import (
+        MissingRecordsError,
         iter_artifact_output_rows,
         read_artifact_output_head,
         resolve_records_path,
@@ -102,6 +103,8 @@ def build_run_artifact_export(
                 fields.update(row)
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+        except MissingRecordsError as exc:
+            unread.append(f"{kind}: 기록된 {exc.recorded:,}행 중 {exc.given:,}행만 읽음")
         except (JsonStreamError, UnicodeDecodeError, OSError) as exc:
             # WHY: one damaged artifact output must not stop the export; the rows before the damage go in and the cover names the output.
             unread.append(f"{kind}: {row_count}행까지만 읽음 ({type(exc).__name__})")

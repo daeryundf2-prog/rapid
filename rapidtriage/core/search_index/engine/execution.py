@@ -11,6 +11,7 @@ from pathlib import Path
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
+from ..staleness import rows_not_read
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -218,7 +219,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped
+            complete = truncated_reason is None and not capped and not rows_not_read(meta)
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -474,7 +475,7 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    item["count_exact"] = not (rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None

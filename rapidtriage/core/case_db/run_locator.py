@@ -43,7 +43,7 @@ from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
 from .row_links import RowLinks
-from .run_attribution import attributed_case_id
+from .run_attribution import existing_run_case
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -72,7 +72,8 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
     (older ensure calls), then the persisted case, then a case persisted
     under an older id form (:func:`legacy_run_case_ids`, e.g.
     ``run-run-subset7``), then the case that holds the run's rows (the id of a
-    renamed folder names the old one), else ``run-<run_id>``.
+    renamed folder names the old one), else ``run-<run_id>``. A case of the run
+    that holds verdicts or notes comes before one without any.
     """
     output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
     database = output_dir / CASE_DB_FILE_NAME
@@ -81,31 +82,17 @@ def canonical_run_case(summary: Mapping[str, object], run_id: str) -> tuple[Path
         return database, legacy
     persisted = run_case_id(output_dir)
     older = legacy_run_case_ids(output_dir)
-    wanted = (legacy, persisted, *older)
     try:
         connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return database, legacy
     try:
-        rows = {
-            str(row[0])
-            for row in connection.execute(
-                f"SELECT case_id FROM case_record WHERE case_id IN ({', '.join('?' for _ in wanted)})", wanted
-            )
-        }
-        moved = attributed_case_id(connection, summary) if not rows else None
+        found = existing_run_case(connection, summary, (legacy, persisted, *older))
     except sqlite3.Error:
-        rows, moved = set(), None
+        found = None
     finally:
         connection.close()
-    if legacy in rows:
-        return database, legacy
-    if persisted in rows:
-        return database, persisted
-    for case_id in older:
-        if case_id in rows:
-            return database, case_id
-    return database, moved or legacy
+    return database, found or legacy
 
 
 def normalize_collection(collection: str, kind: str = "") -> tuple[str, str]:

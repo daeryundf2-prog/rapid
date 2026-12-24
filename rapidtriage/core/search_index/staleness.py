@@ -21,6 +21,7 @@ from .build_inputs import (
     source_signature,
     summary_sha256,
 )
+from .row_values import ROWS_NOT_READ
 from .schema import FLATTEN_VERSION, INDEX_VERSION, open_read_only
 
 SKIPPED_FIELDS_MAX = 200
@@ -40,6 +41,14 @@ def merge_skipped_fields(previous: object, current: Mapping[str, Counter[str]]) 
     for reason, counter in current.items():
         merged.setdefault(reason, Counter()).update(counter)
     return skipped_fields_payload(merged)
+
+
+def rows_not_read(meta: Mapping[str, object]) -> dict[str, int]:
+    """``{output or analysis: rows}`` that were recorded but could not be read when the index was built."""
+    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+    fields = summary.get("skipped_fields") if isinstance(summary.get("skipped_fields"), Mapping) else {}
+    names = fields.get(ROWS_NOT_READ)
+    return {str(name): count for name, count in names.items() if isinstance(count, int)} if isinstance(names, Mapping) else {}
 
 
 def drop_skipped_fields(total: Mapping[str, Mapping[str, int]], replaced: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
@@ -154,6 +163,9 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append(
             f"허용된 출력 루트 밖에 있는 처리 작업 출력 {outside_outputs:,}개는 색인하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
         )
+    if unread := rows_not_read(meta):
+        named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
+        reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
     if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": outputs_as_recorded(summary)})):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}

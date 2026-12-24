@@ -9,9 +9,37 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..eventlog_channels import EVENTLOG_KIND
-from ..json_stream import iter_array_items, iter_jsonl_items, open_json
+from ..json_stream import (
+    JsonStreamError,
+    iter_array_items,
+    iter_jsonl_items,
+    open_json,
+)
 from .expansion import _merge_profile_level, expand_profile
 from .hoist_rules import PROFILE_REF_KEY, PROFILES_PAYLOAD_KEY
+
+
+class MissingRecordsError(JsonStreamError):
+    """A record stream that ends before the rows its output recorded; the rows before its end were given."""
+
+    def __init__(self, path: Path, given: int, recorded: int) -> None:
+        super().__init__(f"{path} holds {given} of {recorded} recorded rows")
+        self.given = given
+        self.recorded = recorded
+
+
+def _all_records(rows: Iterable[object], head: Mapping[str, object], path: Path) -> Iterator[object]:
+    """``rows`` of a JSONL-backed output; :class:`MissingRecordsError` at the end when recorded rows are missing.
+
+    A stream cut between two lines is valid JSON Lines, so only the recorded count tells it from a whole one.
+    """
+    given = 0
+    for row in rows:
+        given += 1
+        yield row
+    recorded = payload_record_count(head)
+    if given < recorded:
+        raise MissingRecordsError(path, given, recorded)
 
 
 def resolve_records_path(payload: Mapping[str, object], payload_path: Path | str | None = None) -> Path | None:
@@ -158,14 +186,16 @@ def iter_artifact_output_rows(
 
     JSONL-backed outputs stream ``records_path``; legacy inline outputs
     stream their ``artifacts`` array. Rows are profile-expanded (read-only)
-    unless ``expand`` is False.
+    unless ``expand`` is False. A JSONL-backed output read to its end raises
+    :class:`MissingRecordsError` when rows it recorded are missing.
     """
     path = Path(path).expanduser().resolve()
     if not path.is_file():
         return
     head = read_artifact_output_head(path)
     if head.get("records_path") or head.get("records_file"):
-        yield from iter_payload_records(head, payload_path=path, expand=expand, offset=offset, limit=limit)
+        rows = iter_payload_records(head, payload_path=path, expand=expand, offset=offset, limit=limit)
+        yield from _all_records(rows, head, path) if not offset and limit is None else rows  # type: ignore[misc]
         return
     profiles = head.get(PROFILES_PAYLOAD_KEY) if expand else None
     profiles = profiles if isinstance(profiles, Mapping) else None
@@ -193,7 +223,8 @@ def iter_artifact_output_row_views(
     ``full_row`` is profile-expanded (read-only templates); ``varying_row``
     restores codes and per-file context but leaves the per-type constant
     templates out (``profile_ref`` kept) -- the compact form indexes store.
-    Inline (non-hoisted) outputs yield the same row twice.
+    Inline (non-hoisted) outputs yield the same row twice. Raises
+    :class:`MissingRecordsError` like :func:`iter_artifact_output_rows`.
     """
     path = Path(path).expanduser().resolve()
     if not path.is_file():
@@ -203,7 +234,7 @@ def iter_artifact_output_row_views(
     profiles = profiles if isinstance(profiles, Mapping) else None
     native = payload_row_kernels(head) if profiles else None
     if head.get("records_path") or head.get("records_file"):
-        rows: Iterable[object] = iter_payload_records(head, payload_path=path, expand=False)
+        rows: Iterable[object] = _all_records(iter_payload_records(head, payload_path=path, expand=False), head, path)
     else:
         rows = iter_array_items(path, "artifacts")
     for index, row in enumerate(rows):
