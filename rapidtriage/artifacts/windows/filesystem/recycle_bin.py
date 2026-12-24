@@ -16,7 +16,7 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
 from .values import filetime_to_iso
 
-# WHY: emptying the bin deletes its $I files, and image extraction recovers those as "<record>-$IXXXXXX.ext" in one
+# WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
 # folder for the whole volume; six characters keep an ordinary file such as "$Info.txt" out.
 SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
 
@@ -67,7 +67,6 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                 "recycle_id": suffix,
                 "sid_hint": sid,
-                # A deleted $I file means that the bin was emptied or the item was put back.
                 "index_file_state": "live" if sid else "deleted",
                 **({} if sid else {"original_path_in_evidence": original_present}),
                 "original_path": parsed["original_path"],
@@ -81,8 +80,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "metadata_status": metadata_status,
                 "metadata_issue": parsed["metadata_issue"],
                 "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
-                # State of the matching $R: $I alone proves the move to the
-                # Recycle Bin, never that the content is still recoverable.
+                # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
                 "recycle_body_status": body_status,
                 "paired_payload_kind": payload_kind,
                 "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status != "empty" else {},
@@ -115,17 +113,24 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
-    """``present``, ``missing``, or ``empty`` / ``size-mismatch`` when the ``$R`` file is not as long as its ``$I`` says.
+    """``present``, ``missing``, ``zero-filled``, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
     WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
     if payload is None:
         return "missing"
-    if kind == "directory" or index["metadata_status"] == "unreadable":
+    if kind == "directory":
         return "present"
     size = payload.stat().st_size
-    if size == index["deleted_file_size"]:
-        return "present"
-    return "size-mismatch" if size else "empty"
+    size_known = index["metadata_status"] != "unreadable"
+    if not size:
+        return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
+    if size_known and size != index["deleted_file_size"]:
+        return "size-mismatch"
+    with payload.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            if chunk.count(0) != len(chunk):
+                return "present"
+    return "zero-filled"
 
 
 def original_path_in_evidence(volume_root: Path, original_path: str) -> bool:
@@ -187,12 +192,14 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, 
     if metadata_status != "parsed":
         return (
             f"$I metadata is {metadata_status} ({issue}); recycled state and original path are withheld"
-            + ("; the exact-suffix $R payload is present but its origin is unconfirmed." if payload_kind else ".")
+            + (f"; the exact-suffix $R payload is {body_status} and its origin is unconfirmed." if payload_kind else ".")
         )
     if payload_kind == "directory":
         return "$I metadata confirms the folder was recycled; its content is the paired $R directory tree."
     if body_status in ("empty", "size-mismatch"):
         return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
+    if body_status == "zero-filled":
+        return "$I metadata confirms the file was recycled; the paired $R file holds nothing but zeros."
     if payload_kind:
         return "$I metadata confirms the file was recycled; content recovery requires the paired $R payload."
     return "$I metadata found without a paired $R payload; content bytes are not recoverable from this record."

@@ -213,7 +213,8 @@ class FilesystemRecoveryTests(unittest.TestCase):
 
     def test_index_files_of_an_emptied_bin_are_entries(self) -> None:
         """Emptying the bin deletes every $I; image extraction gives them back as "<record>-$IXXXXXX.ext"."""
-        def index_file(original: str) -> bytes:  # Windows 7: version 1, a fixed 260-character path field
+        def index_file(original: str) -> bytes:
+            """Windows 7: version 1, a fixed 260-character path field."""
             header = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
             return header + original.encode("utf-16le").ljust(520, b"\x00")
 
@@ -239,7 +240,9 @@ class FilesystemRecoveryTests(unittest.TestCase):
         with 0 bytes and were called present, with the hash of an empty file."""
         original = "C:\\Users\\kim\\flower.jpg"
         index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
-        for body, status in ((b"", "empty"), (b"longer than twelve", "size-mismatch"), (b"twelve bytes", "present")):
+        for body, status in (
+            (b"", "empty"), (b"longer than twelve", "size-mismatch"), (bytes(12), "zero-filled"), (b"twelve bytes", "present"),
+        ):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
                 swept = Path(tmp_dir) / "_deleted_mft"
                 swept.mkdir()
@@ -249,6 +252,16 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 self.assertEqual(row["recycle_body_status"], status)
                 self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
                 self.assertNotIn("본문 있음", artifact_reading_label(row) if status != "present" else "")
+
+    def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
+        for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                recycled = Path(tmp_dir) / "$Recycle.Bin" / "S-1-5-21-1-2-3-1001"
+                recycled.mkdir(parents=True)
+                (recycled / "$IKXD1U3.jpg").write_bytes(b"cut")
+                (recycled / "$RKXD1U3.jpg").write_bytes(body)
+                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                self.assertEqual((row["metadata_status"], row["recycle_body_status"]), ("unreadable", status))
 
     def test_an_item_put_back_from_the_bin_is_not_called_deleted(self) -> None:
         """Restoring deletes the $I file as emptying does; then the original path exists."""
