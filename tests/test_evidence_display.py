@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,9 @@ from rapidtriage.core.evidence_display import EvidenceDisplay
 from rapidtriage.core.extraction_failures.deleted_listing import (
     SOURCE_MFT,
     write_deleted_log,
+)
+from rapidtriage.core.extraction_failures.existing_listing import (
+    existing_log_path,
 )
 from rapidtriage.core.report_items import record_heading
 
@@ -72,7 +76,16 @@ def test_a_windows_run_opened_on_another_system_keeps_windows_paths() -> None:
     display = EvidenceDisplay(evidence="kim.dd", roots=(str(summary["root"]), "/srv/run/_e01/fs"))
     assert display.show("/srv/run/_e01/fs/Users/kim/a.txt") == r"kim.dd › \Users\kim\a.txt"
     linux = EvidenceDisplay(evidence="srv.dd", roots=("/srv/run/_e01/fs",))
+    assert (display.console_view()["windows"], linux.console_view()["windows"]) == (True, False)
     assert linux.show("/srv/run/_e01/fs/home/kim/a.txt") == "srv.dd › /home/kim/a.txt"
+
+
+def test_a_windows_volume_read_on_linux_has_windows_paths(tmp_path: Path) -> None:
+    log = existing_log_path(tmp_path)
+    log.parent.mkdir(parents=True)
+    log.write_text("{}\n", encoding="utf-8")
+    display = EvidenceDisplay(evidence="kim.dd", roots=("/srv/run/_disk_image/filesystem",), stage=str(tmp_path))
+    assert display.show("/srv/run/_disk_image/filesystem/Users/a.txt") == r"kim.dd › \Users\a.txt"
 
 
 def test_folder_evidence_and_paths_outside_it() -> None:
@@ -104,6 +117,7 @@ def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> Non
         "evidence": "kim.dd",
         "roots": [str(root)],
         "extracted": True,
+        "windows": os.name == "nt",
         "recovered": {
             "Users/kim/Documents/": ["30-퇴사 전 정리.docx"],
             "Users/kim/": [["31-a_b.txt", "a?b.txt"]],

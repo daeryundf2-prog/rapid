@@ -179,13 +179,19 @@ def _windows_process_memory() -> tuple[int, int]:
 
 
 def current_memory_rss_bytes() -> int:
-    """Resident set size of this process (Windows: current working set;
-    POSIX: ``ru_maxrss``, i.e. the high-water mark)."""
+    """Resident set size of this process now (macOS: ``ru_maxrss``, i.e. the high-water mark)."""
     if sys.platform == "win32":
         try:
             return _windows_process_memory()[0]
         except Exception:
             return 0
+    try:
+        # WHY: ru_maxrss of a new Linux process starts at the peak of the process that started it (getrusage(2)), so each
+        # collector process counted the whole parent again and a run over small evidence stopped at the memory cap.
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        pass
     try:
         import resource
 

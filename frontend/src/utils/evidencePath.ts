@@ -12,12 +12,14 @@ export interface EvidencePaths {
   evidence: string;
   roots: string[];
   extracted: boolean;
+  windows?: boolean;
   recovered: Record<string, Array<string | [string, string]>>;
 }
 
 export interface EvidenceView {
   evidence: string;
   extracted: boolean;
+  windows: boolean;
   roots: string[];
   originals: ReadonlyMap<string, string>;
 }
@@ -41,6 +43,7 @@ export function evidenceView(paths: EvidencePaths): EvidenceView {
   return {
     evidence: paths.evidence,
     extracted: paths.extracted,
+    windows: paths.windows ?? false,
     roots: paths.roots.map((root) => slashed(root).replace(/\/+$/, "").toLowerCase()),
     originals,
   };
@@ -81,10 +84,8 @@ export function locateInEvidence(
     inside =
       colon < 0 ? beforeDeletion(leaf, view) : beforeDeletion(leaf.slice(0, colon), view) + leaf.slice(colon);
   }
-  // WHY: a run made on Windows and served from Linux or macOS names the evidence as the PC it was made on does (core/evidence_display.py).
-  const windows =
-    container.includes("\\") ||
-    (container.startsWith("/") && view.roots.some((root) => /^([a-z]:|\/\/)/.test(root)));
+  // WHY: Windows evidence keeps Windows paths also when Linux or macOS serves the run (core/evidence_display.py).
+  const windows = container.includes("\\") || (container.startsWith("/") && view.windows);
   const separator = windows ? "\\" : "/";
   return {
     path: inside ? separator + inside.replaceAll("/", separator) : "",

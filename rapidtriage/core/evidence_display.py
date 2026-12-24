@@ -16,6 +16,7 @@ from functools import cached_property, lru_cache
 from pathlib import Path, PureWindowsPath
 
 from .extraction_failures.deleted_listing import deleted_log_path
+from .extraction_failures.existing_listing import existing_log_path
 from .extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME
 from .extraction_failures.stage_files import (
     DELETED_SWEEP_DIR,
@@ -93,7 +94,7 @@ class EvidenceDisplay:
         if recovered:
             leaf, colon, stream = inside.removeprefix(_DELETED_PREFIX).partition(":")
             inside = self._before_deletion(leaf) + colon + stream
-        separator = "\\" if "\\" in container or container.startswith("/") and self._recorded_on_windows else "/"
+        separator = "\\" if "\\" in container or container.startswith("/") and self.windows else "/"
         path = separator + inside.replace("/", separator) if inside else ""
         return EvidencePath(self.evidence, path, member, recovered)
 
@@ -120,13 +121,18 @@ class EvidenceDisplay:
             "evidence": self.evidence,
             "roots": list(self.roots),
             "extracted": bool(self.stage),
+            "windows": self.windows,
             "recovered": folders,
         }
 
     @cached_property
-    def _recorded_on_windows(self) -> bool:
-        """A run made on Windows and opened on Linux or macOS names the evidence as the PC it was made on does."""
-        return any(PureWindowsPath(root).drive for root in self.roots)
+    def windows(self) -> bool:
+        """Whether the evidence is named as Windows names it, also on Linux and macOS: the run was made on Windows, or
+        its image holds an NTFS or FAT volume (the built-in reader left its log of the files there)."""
+        if any(PureWindowsPath(root).drive for root in self.roots):
+            return True
+        logs = (existing_log_path(Path(self.stage)), _logs(self.stage)[1]) if self.stage else ()
+        return any(log.is_file() for log in logs)
 
     def _inside(self, container: str) -> str | None:
         text = container.replace("\\", "/")

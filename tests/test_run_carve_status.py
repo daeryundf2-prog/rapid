@@ -184,7 +184,7 @@ class RunCarvePermissionTests(unittest.TestCase):
         markdown = (self.out / "rapidtriage-run-report.md").read_text(encoding="utf-8")
         row = next(line for line in markdown.splitlines() if "| 카빙 |" in line)
         self.assertIn("| 일부 완료 | 1 |", row)
-        self.assertIn(str(denied), markdown)
+        self.assertIn(f"- `{self.root.name} › /{denied.name}`", markdown)
 
     def test_imported_job_exposes_partial_plan_until_complete_reimport(self):
         denied = self.run_with_unreadable_file()
