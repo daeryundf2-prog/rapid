@@ -27,10 +27,10 @@ from rapidtriage.artifacts.windows.system.setupapi_usb import (
 from rapidtriage.core.case import source_row_time, source_row_zone
 from rapidtriage.core.case_db.time_analysis import with_labelled_offset
 from rapidtriage.core.case_export import _file_record_node
-from rapidtriage.core.case_report import bookmark_record_time_line
 from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS, is_date_only
 from rapidtriage.core.installed_programs import build_installed_program_rows
+from rapidtriage.core.report_times import time_lines
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
 from rapidtriage.core.search_index.query import QueryError
@@ -299,9 +299,14 @@ class MergedEventTypeTests(unittest.TestCase):
 
 class ReportAndExportTests(unittest.TestCase):
     def test_the_case_report_says_what_a_bookmarked_time_leaves_open(self) -> None:
-        for stamp, note in (("2024-03-05T08:00:00", " (시간대 미확정: 원문에 오프셋이 없는 시각)"), ("2024-05-01", " (날짜만 기록됨)"), ("2024-03-05T08:00:00Z", "")):
+        expected = {
+            "2024-03-05T08:00:00": ["2024-03-05 08:00:00 (증거에 적힌 현지 시각, 시간대 미확정)"],
+            "2024-05-01": ["2024-05-01"],
+            "2024-03-05T08:00:00Z": ["2024-03-05 17:00:00 (KST, UTC+09:00)", "2024-03-05 08:00:00 (UTC)"],
+        }
+        for stamp, lines in expected.items():
             with self.subTest(stamp=stamp):
-                self.assertEqual(bookmark_record_time_line({"snapshot": {"timestamp": stamp}}), f"- 기록 시각: `{stamp}`{note}")
+                self.assertEqual(time_lines(stamp, None), lines)
         day = {"timestamp": "2024-05-01T00:00:00", "timezone": "local-unknown", "details": {"time_precision": "date"}}
         self.assertEqual(source_row_time(day), "2024-05-01")
 
@@ -399,12 +404,15 @@ class RowZoneStatementTests(unittest.TestCase):
                 self.assertEqual(row_reading(item, "artifacts")[1], zone == "local-unknown")
 
     def test_a_bookmarked_utc_time_is_not_called_undetermined(self) -> None:
-        for zone, note in (("UTC", " (UTC)"), ("local-unknown", " (시간대 미확정: 원문에 오프셋이 없는 시각)")):
+        shown = {
+            "UTC": ["2025-10-18 16:07:02 (KST, UTC+09:00)", "2025-10-18 07:07:02 (UTC)"],
+            "local-unknown": ["2025-10-18 07:07:02 (증거에 적힌 현지 시각, 시간대 미확정)"],
+        }
+        for zone, lines in shown.items():
             with self.subTest(zone=zone):
                 item = {"artifact_type": "av-detection-log", "details": {"timestamp": "2025-10-18 07:07:02", "timestamp_timezone": zone}}
                 self.assertEqual(source_row_zone(item), zone)
-                snapshot = {"timestamp": source_row_time(item), "time_zone": source_row_zone(item)}
-                self.assertEqual(bookmark_record_time_line({"snapshot": snapshot}), f"- 기록 시각: `2025-10-18 07:07:02`{note}")
+                self.assertEqual(time_lines(source_row_time(item), source_row_zone(item)), lines)
         self.assertIsNone(source_row_zone({"timestamp": "2024-01-15T01:30:00+00:00", "timezone": "UTC"}))
         self.assertEqual(source_row_zone({"fs_modified_at": "2024-01-15T10:30:00", "fs_timezone": "local-unknown"}), "local-unknown")
 

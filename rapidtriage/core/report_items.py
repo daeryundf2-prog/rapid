@@ -148,6 +148,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.state = "삭제된 파일에서 복구한 사본 안의 기록"
     if not item.time and snapshot.get("timestamp"):
         item.time, item.time_label = snapshot["timestamp"], "기록 시각"
+        item.time_zone = snapshot.get("time_zone")
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
