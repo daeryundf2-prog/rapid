@@ -161,6 +161,12 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
         paths = [json.dumps(row["path"], ensure_ascii=False) for row in carving["skipped"]]
         section += "\n\n### 카빙에서 건너뛴 경로\n\n"
         section += "\n".join(f"    {path}" for path in paths) + "\n"
+    if isinstance(carving, Mapping) and carving.get("partly_searched"):
+        section += "\n\n### 카빙에서 일부만 본 파일\n\n"
+        section += "\n".join(
+            f"    {json.dumps(row['path'], ensure_ascii=False)}: {row['size']:,}바이트 중 앞 {row['searched_bytes']:,}바이트"
+            for row in carving["partly_searched"]
+        ) + "\n"
     anchor = "\n## 처리 설정"
     if anchor in markdown:
         return markdown.replace(anchor, "\n" + section + anchor, 1)

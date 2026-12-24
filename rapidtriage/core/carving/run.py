@@ -175,6 +175,7 @@ def run_bounded_carving(
 
     partial = bool(progress.failed or inventory.directory_errors)
     report_skipped = _skipped_rows(inventory, progress, source_root, max_candidates)
+    partly_searched = _partly_searched(inventory, progress, source_root, max_scan_bytes, max_candidates)
     if progress.resumed and progress.entries:
         source_order = {str(path): index for index, path in enumerate(inventory.paths)}
         progress.entries.sort(key=lambda row: source_order[row["source_path"]])
@@ -182,6 +183,7 @@ def run_bounded_carving(
     payload = {
         "command": "carve",
         "status": "partial" if partial else "complete",
+        "search_coverage": "partial" if partial or partly_searched or report_skipped else "complete",
         "root": str(source_root),
         "input_kind": input_root.kind,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -196,7 +198,11 @@ def run_bounded_carving(
             "scan_chunk_bytes": SCAN_CHUNK_BYTES,
             "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
         },
-        "summary": _carve_summary(progress, report_skipped),
+        "summary": {
+            **_carve_summary(progress, report_skipped),
+            "partly_searched_count": len(partly_searched),
+            "skipped_link_count": len(inventory.outside_links),
+        },
         "resume": {
             "checkpoint_path": str(checkpoint_path),
             "resumed_from_checkpoint": progress.resumed,
@@ -205,6 +211,8 @@ def run_bounded_carving(
         },
         "entries": progress.entries,
         "skipped": report_skipped,
+        "partly_searched": partly_searched,
+        "skipped_links": sorted(str(source_root / key) for key in inventory.outside_links),
     }
     with _atomic_output(report_path) as tmp:
         write_result(payload, tmp)
@@ -360,6 +368,32 @@ def _skipped_rows(
         for row in progress.failed.values():
             row["retry_blocked"] = "candidate-cap-reached"
     return [*progress.failed.values(), *unlisted, *unprocessed]
+
+
+def _partly_searched(
+    inventory: SourceInventory, progress: _Progress, source_root: Path, max_scan_bytes: int, max_candidates: int
+) -> list[dict[str, object]]:
+    """Scanned sources whose end was not searched: ``searched_bytes`` counts from the start of the file."""
+    rows = []
+    capped = str(progress.entries[-1]["source_path"]) if len(progress.entries) >= max_candidates else ""
+    for path in inventory.paths:
+        stamp = inventory.stamps.get(_source_key(path, source_root))
+        if stamp is None or _source_key(path, source_root) not in progress.completed_sources:
+            continue
+        size, searched, reason = stamp["size"], min(stamp["size"], max_scan_bytes), "scan-size-cap"
+        if str(path) == capped:
+            searched, reason = int(progress.entries[-1]["offset"]) + 1, "candidate-cap-reached"  # type: ignore[call-overload]
+        if searched < size:
+            rows.append(
+                {
+                    "path": str(path),
+                    "size": size,
+                    "searched_bytes": searched,
+                    "reason": reason,
+                    "reason_ko": f"일부만 봄: {size:,}바이트 중 앞 {searched:,}바이트에서만 찾았습니다. 그 뒤는 확인하지 못했습니다.",
+                }
+            )
+    return rows
 
 
 def _carve_summary(progress: _Progress, skipped: Sequence[Mapping[str, object]]) -> dict[str, object]:

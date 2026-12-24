@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
 
+from ..link_safe_walk import RootLinkGuard
 from .signatures import CarvingError
 
 # Source files are scanned in bounded windows so multi-GB inputs do not
@@ -176,6 +177,7 @@ class SourceInventory:
     errors: dict[str, str] = field(default_factory=dict)
     pending_entry_ids: dict[str, dict[str, int] | None] = field(default_factory=dict)
     non_sources: set[str] = field(default_factory=set)
+    outside_links: dict[str, str] = field(default_factory=dict)
     visited_directories: set[Path] = field(default_factory=set)
     directory_errors: dict[str, dict[str, object]] = field(default_factory=dict)
 
@@ -183,8 +185,11 @@ class SourceInventory:
 def enumerate_sources(
     source_root: Path, *, extensions: set[str], generated: set[Path], extract_dir: Path | None
 ) -> SourceInventory:
-    """List and stamp the source files, leaving out ``generated`` files and everything in ``extract_dir``."""
+    """List and stamp the source files, leaving out ``generated`` files and everything in ``extract_dir``.
+
+    A link that leads out of ``source_root`` is not a source; ``outside_links`` keeps its target."""
     inventory = SourceInventory()
+    guard = RootLinkGuard(source_root)
 
     def enumeration_failed(exc: OSError) -> None:
         path = Path(exc.filename)
@@ -204,6 +209,10 @@ def enumerate_sources(
         if extensions and path.suffix.lower() not in extensions:
             continue
         key = _source_key(path, source_root)
+        if not guard.allows(path):
+            # WHY: evidence provenance: the bytes behind this link belong to the analysis PC, not to the evidence.
+            inventory.outside_links[key] = os.readlink(path)
+            continue
         try:
             info = path.stat()
             if not stat.S_ISREG(info.st_mode):

@@ -861,6 +861,12 @@
 - A second ISO, DMG or WIM image processed into the same output folder showed files of the first one as its
   own. The folder holds only the files of the current image now. Tool messages with file names in another
   encoding no longer end the extraction, and a stopped tool keeps what it had printed.
+- Carving says what it did not search. A file longer than the scan cap (256 MB), or one in which the candidate
+  cap was reached, is listed in `partly_searched` with the searched range; `search_coverage` is `partial`, and
+  the run report names the files. `status` keeps its meaning (read or write failures).
+- Carving no longer follows links that lead out of the evidence folder. They are listed in `skipped_links`.
+- An ordinary ZIP counts as one carving candidate, not one per file inside, and no longer uses up the candidate
+  cap. Documents stored inside a ZIP are still found. Archives with thousands of files are searched in seconds.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

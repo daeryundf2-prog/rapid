@@ -34,6 +34,7 @@ from .signatures import (
     STATUS_TEXT_BOUNDARY,
     CarvingSignature,
 )
+from .zip_members import ZipMembers
 
 # Rejections that mean "the bytes after this offset are the same unterminated header block":
 # the rejected range is claimed so every following header line is not re-parsed (quadratic).
@@ -249,6 +250,7 @@ def carve_buffer(
     entries: list[dict[str, object]] = []
     claims = _Claims()
     handle = io.BytesIO(data)
+    zip_members = ZipMembers(lambda at, size: data[at : at + size])
     # Same rules as ``_scan_source`` (range claims only; no per-signature resume point), so
     # the in-memory and the chunked file scan report the same candidates.
     for offset, _tie, index in _buffer_matches(data, 0, selected):
@@ -256,6 +258,8 @@ def carve_buffer(
             break
         signature = selected[index]
         if claims.covers(signature.group, offset):
+            continue
+        if signature.group == "zip" and zip_members.belongs_to_seen_archive(offset):
             continue
         entry = _build_candidate_entry(
             handle,
