@@ -324,7 +324,14 @@ class FilesystemRecoveryTests(unittest.TestCase):
             for number, original in enumerate(hostile):
                 index = (1).to_bytes(8, "little") + bytes(8) + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
                 (root / "_deleted_mft" / f"{number}-$IKXD1U3.jpg").write_bytes(index)
-            with mock.patch.object(Path, "exists", side_effect=AssertionError("a path of the evidence was asked for")):
+            real_exists = Path.exists
+
+            def inside_only(path: Path, *args: object, **options: object) -> bool:
+                # WHY: the folder walk of Python 3.11 asks for the evidence folders it lists.
+                self.assertIn(path.name, (root.name, "_deleted_mft", "$Recycle.Bin"), "a path of the evidence was asked for")
+                return real_exists(path, *args, **options)
+
+            with mock.patch.object(Path, "exists", inside_only):
                 rows = {record.details["original_path"]: record.details for record in collect_recycle_bin_artifacts(root)}
         self.assertEqual(set(rows), set(hostile))
         self.assertEqual({(row["original_path_in_evidence"], row["recovery"]["deletion_state"]) for row in rows.values()}, {(None, "unknown")})

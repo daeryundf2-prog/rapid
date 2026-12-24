@@ -1094,6 +1094,8 @@
 - A collector that made no rows but left a note, for example about an export file of unknown format, was reported as
   "checked, nothing found", and only the technical report showed the note. Every report shows it now, and the collector
   is listed with 0 rows instead.
+- With an old SQLite library (3.38, for example in Python 3.11.0) some damage of a database went unnoticed, because its
+  quick check does not see it. The full check is used there.
 - Damage in a SQLite database with a text order of its own (Android `LOCALIZED`, `PHONEBOOK`) went unnoticed, and rows
   behind it were missing without a notice.
 - Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again or

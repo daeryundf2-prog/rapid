@@ -28,7 +28,12 @@ MAX_GAP_PROBES = 512
 # WHY: bounds the rows of one table passed again to reach the evidence behind an unreadable value.
 MAX_SKIPPED_ROWS = 2_000_000_000
 _CHECK_MESSAGES = 100
+# WHY: SQLite 3.38 answers "ok" to quick_check for some damaged cells that end a query on the evidence early; its slower
+# integrity_check finds them. 3.45 is the oldest version whose quick_check was seen to find them too.
+_CHECK = "quick_check" if sqlite3.sqlite_version_info >= (3, 45, 0) else "integrity_check"
 _SQLITE_CORRUPT = 11
+# WHY: a snapshot of evidence limits a value to a few times the size of its file; only a damaged record states more.
+_SQLITE_TOOBIG = 18
 _ROW_ID_LIMIT = 2**63
 _READ_ERRORS = (sqlite3.Error, MemoryError)
 _TREE_MESSAGE = re.compile(r"Tree (\d+) ")
@@ -64,7 +69,7 @@ def current_damage_sink() -> DamageSink | None:
 
 @dataclass
 class Damage:
-    """What ``PRAGMA quick_check`` says about the stored structure."""
+    """What the structure check of SQLite says about the stored rows."""
 
     trees: set[int] = field(default_factory=set)
     # WHY: damage whose table the check did not name; evidence rows of any table can be missing.
@@ -90,14 +95,14 @@ def find_damage(connection: sqlite3.Connection, scope: str = str(_CHECK_MESSAGES
         while True:
             lines.clear()
             try:
-                with closing(connection.execute(f"PRAGMA quick_check({scope})")) as messages:
+                with closing(connection.execute(f"PRAGMA {_CHECK}({scope})")) as messages:
                     for (message,) in messages:
                         lines.extend(_as_text(message).splitlines())
                 break
             except sqlite3.DatabaseError as exc:
                 unknown = _UNKNOWN_COLLATION.search(str(exc))
                 if unknown is None or unknown[1] in stand_ins or not _stand_in_collation(connection, unknown[1]):
-                    corrupt = (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF == _SQLITE_CORRUPT
+                    corrupt = (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF in (_SQLITE_CORRUPT, _SQLITE_TOOBIG)
                     damage.unnamed = corrupt or "malformed" in str(exc)
                     break
                 stand_ins.append(unknown[1])
