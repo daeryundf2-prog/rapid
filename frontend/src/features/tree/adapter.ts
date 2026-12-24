@@ -43,8 +43,6 @@ export interface RunLive {
   /** this run is queued/running. */
   active: boolean;
   completed: number | null;
-  total: number | null;
-  errors: number;
 }
 
 /** Backed by the shell's single runs poller (api/runsProgress.ts, shared react-query entry). */
@@ -54,7 +52,5 @@ export function useRunLive(runId: string | null): RunLive {
   return {
     active: isRunActive(mine),
     completed: mine?.progress?.completed_count ?? null,
-    total: mine?.progress?.total_count ?? null,
-    errors: mine?.progress?.error_count ?? 0,
   };
 }

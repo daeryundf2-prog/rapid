@@ -135,7 +135,6 @@ export function useTreeState(runId: string | null): {
         tree: data.tree,
         review: data.review,
         saved: data.saved,
-        live: data.live,
         evidence: data.evidence,
         analyses: data.analyses,
         onOpenSavedSearch: (search) => {
@@ -149,7 +148,6 @@ export function useTreeState(runId: string | null): {
       data.tree,
       data.review,
       data.saved,
-      data.live,
       data.evidence,
       data.analyses,
       applySavedSearch,
