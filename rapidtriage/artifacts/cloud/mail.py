@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 from ...core.mail_decoding import MAIL_POLICY, part_text
 from .._shared import mapping_field, optional_text, sha256_text
+from .._written_time import DayMonthOrder
 from ..email.message_parts import (
     attachment_parts,
     message_body_parts,
@@ -119,18 +120,18 @@ def html_or_text_body(value: object) -> str:
     return strip_html(text) if optional_text(value.get("contentType")).lower() == "html" else text
 
 
-def mail_time_fields(row: Mapping[str, object]) -> dict[str, str]:
+def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
     for key in ("date", "sentDateTime", "time", "timestamp", "receivedDateTime", "createdDateTime"):
         value = first_value(row, (key,))
         if value:
-            fields = cloud_time_fields(value)
+            fields = cloud_time_fields(value, order)
             if key in MAIL_TIME_KINDS:
                 fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
             elif fields["timestamp"]:
                 fields["date"] = fields["timestamp"]
                 if "timestamp_timezone" in fields:
                     fields["date_timezone"] = fields["timestamp_timezone"]
-            received = cloud_time_fields(first_value(row, ("receivedDateTime",)))
+            received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
             return {"timestamp_raw": optional_text(value), **fields}
@@ -155,7 +156,7 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
     return fields
 
 
-def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
     body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
     thread_profile = mapping_field(row, "gmailThreadProfile")
@@ -193,7 +194,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
     return {
         "service": service_from_path(source_path, default="gmail-takeout" if "takeout" in source_path.lower() else "cloud-mail"),
         "event_type": "mail",
-        **mail_time_fields(row),
+        **mail_time_fields(row, order),
         "subject": subject,
         "from": mail_party(first_value(row, ("from", "sender", "senderEmailAddress"))),
         "to": mail_party(first_value(row, ("to", "recipients", "toRecipients"))),

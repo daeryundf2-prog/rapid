@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
+import itertools
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -24,7 +26,7 @@ from .._text_encoding import (
     decode_export_text,
     detect_text_encoding,
 )
-from .._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, read_time
+from .._written_time import ZONE_UNRECORDED, DayMonthOrder, read_time
 
 CSV_HEAD_BYTES = 64 * 1024
 CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
@@ -76,6 +78,11 @@ class CsvExportRows:
                         yield row
             except (csv.Error, UnicodeError) as exc:
                 self.error = str(exc)
+
+    def reread(self) -> Iterator[Mapping[str, object]]:
+        """The rows handed out, once more and without touching the counts."""
+        with self._open_stream() as handle, contextlib.suppress(csv.Error, UnicodeError):
+            yield from itertools.islice(_csv_rows(handle, self.encoding), self._limit)
 
 
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
@@ -200,21 +207,19 @@ def flag_value(value: object) -> bool | None:
     return {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}.get(str(value).strip().lower())
 
 
-def cloud_time_fields(value: object, *, utc_by_format: bool = False) -> dict[str, str]:
+def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_by_format: bool = False) -> dict[str, str]:
     """``timestamp`` of an export cell, the text itself when it is no time, and the zone when the cell names none.
 
-    ``utc_by_format``: the provider documents the field as UTC, so a time without an offset is UTC.
+    ``order`` reads the cells of the same file. ``utc_by_format``: the provider documents the field as UTC, so a time without an offset is UTC.
     """
     raw = optional_text(value).strip()
     if not raw:
         return {"timestamp": ""}
-    text, status = read_time(raw)
+    text, status = order.read(raw) if order else read_time(raw)
     if not text:
         return {"timestamp": raw, "timestamp_status": status}
     if not status:
         return {"timestamp": text}
-    if len(raw) == 8 and status == DATE_ONLY_STATUS:
-        text = f"{text}T00:00:00"  # WHY: format of a compact calendar date in this output; the status says it is no timestamp of a clock.
     if utc_by_format and status == ZONE_UNRECORDED:
         return {"timestamp": f"{text}+00:00", "timestamp_raw": raw}
     return {

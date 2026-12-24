@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .._shared import mapping_field, normalize_key, optional_text
+from .._written_time import DayMonthOrder
 from .classification import (
     infer_iaas_provider,
     is_m365_unified_audit_row,
@@ -36,14 +37,14 @@ AZURE_ACCOUNT_CLAIMS = (
 )
 
 
-def normalize_google_location(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_google_location(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, object]:
     latitude = e7_to_decimal(first_value(row, ("latitudeE7", "latitude_e7")))
     longitude = e7_to_decimal(first_value(row, ("longitudeE7", "longitude_e7")))
     accuracy = optional_text(first_value(row, ("accuracy", "accuracyMeters")))
     return {
         "service": "google-takeout",
         "event_type": "location",
-        **cloud_time_fields(row.get("timestamp") or row.get("timestampMs") or row.get("time")),
+        **cloud_time_fields(row.get("timestamp") or row.get("timestampMs") or row.get("time"), order),
         "latitude": latitude,
         "longitude": longitude,
         "accuracy_meters": accuracy,
@@ -55,7 +56,7 @@ def normalize_google_location(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def normalize_activity(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_activity(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, object]:
     title = optional_text(row.get("title"))
     products = normalize_products(row.get("products"))
     details = row.get("details") if isinstance(row.get("details"), list) else []
@@ -68,7 +69,7 @@ def normalize_activity(row: Mapping[str, object]) -> dict[str, object]:
     return {
         "service": "google-takeout",
         "event_type": "activity",
-        **cloud_time_fields(row.get("time") or row.get("timestamp") or row.get("timestampMs")),
+        **cloud_time_fields(row.get("time") or row.get("timestamp") or row.get("timestampMs"), order),
         "title": title,
         "products": products,
         "details": details,
@@ -98,7 +99,7 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
     }
 
 
-def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     operation = scalar_text(row, ("operation", "activity", "eventName", "action", "Operation", "operations"))
     service = service_from_path(
         source_path,
@@ -116,6 +117,7 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dic
         # WHY: the unified audit schema documents CreationTime as UTC and writes the timestamp without an offset.
         **cloud_time_fields(
             first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate")),
+            order,
             utc_by_format=unified_audit or bool(named_audit and audit_time and not first_value(row, ("createdDateTime", "time", "timestamp", "date"))),
         ),
         "operation": operation,
@@ -148,7 +150,7 @@ def azure_account(row: Mapping[str, object]) -> str:
     return next((text.strip() for text in candidates if isinstance(text, str) and text.strip()), "")
 
 
-def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     provider = infer_iaas_provider(source_path, row)
     # WHY: format of the Azure activity log: eventName is a phase ("EndRequest"), operationName what was done.
     names = ("operationName", "eventName") if provider == "azure-activity-log" else ("eventName", "operationName")
@@ -180,7 +182,8 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str) -
         "event_type": "iaas-audit",
         **cloud_time_fields(
             first_value(row, ("eventTime", "time", "timestamp", "creationTime", "eventTimestamp"))
-            or nested_value(row, ("protoPayload", "metadata", "eventTimestamp"))
+            or nested_value(row, ("protoPayload", "metadata", "eventTimestamp")),
+            order,
         ),
         "operation": operation,
         "principal": principal,

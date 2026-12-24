@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .._shared import optional_text, sha256_text
+from .._written_time import DayMonthOrder
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_file_risk_flags, cloud_validation_checks
 from .values import (
@@ -91,7 +92,7 @@ def m365_file_permission_review_profile(row: Mapping[str, object]) -> dict[str, 
     }
 
 
-def m365_file_state_review_profile(row: Mapping[str, object]) -> dict[str, object]:
+def m365_file_state_review_profile(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, object]:
     versions = sequence_value(row, ("versions", "versionHistory", "driveItemVersions"))
     deleted_value = first_value(row, ("deletedDateTime", "deletedAt", "deleted", "recycleBinDeletedDateTime"))
     version_id = optional_text(first_value(row, ("versionId", "eTag", "cTag", "listItemUniqueId")))
@@ -102,7 +103,7 @@ def m365_file_state_review_profile(row: Mapping[str, object]) -> dict[str, objec
     deleted_cell = (
         first_value(deleted_value, ("dateTime", "deletedDateTime", "time")) if isinstance(deleted_value, Mapping) else deleted_value
     )
-    deleted_time = cloud_time_fields(deleted_cell if deleted_flag is None else None)
+    deleted_time = cloud_time_fields(deleted_cell if deleted_flag is None else None, order)
     return {
         "profile_version": "m365-file-state-review-profile-v1",
         "version_id": version_id,
@@ -135,7 +136,7 @@ def m365_file_state_review_profile(row: Mapping[str, object]) -> dict[str, objec
     }
 
 
-def normalize_cloud_file(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def normalize_cloud_file(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     name = optional_text(first_value(row, ("name", "fileName", "filename", "title", "displayName")))
     url = optional_text(first_value(row, ("url", "webUrl", "downloadUrl", "alternateLink")))
     service = service_from_path(source_path, default="cloud-files")
@@ -143,7 +144,7 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str) -> dict
         token in source_path.lower() for token in ("onedrive", "sharepoint", "microsoft 365", "m365")
     )
     permission_profile = m365_file_permission_review_profile(row)
-    state_profile = m365_file_state_review_profile(row)
+    state_profile = m365_file_state_review_profile(row, order)
     validation_checks = cloud_validation_checks(row, required=("name", "fileName", "id", "webUrl"))
     validation_checks.update(
         {
@@ -173,7 +174,7 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str) -> dict
     return {
         "service": service,
         "event_type": "file",
-        **cloud_time_fields(first_value(row, ("modifiedTime", "createdTime", "lastModifiedDateTime", "dateCreated", "time"))),
+        **cloud_time_fields(first_value(row, ("modifiedTime", "createdTime", "lastModifiedDateTime", "dateCreated", "time")), order),
         "file_id": optional_text(first_value(row, ("id", "fileId", "docId"))),
         "file_name": name,
         "mime_type": optional_text(first_value(row, ("mimeType", "mime", "contentType"))),

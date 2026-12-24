@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from ..core.mail_decoding import parse_mail_date
-from ._shared import normalize_timestamp
+from ._shared import normalize_key, normalize_timestamp
 
 ZONE_UNRECORDED = "zone-unrecorded"
 ZONE_UNRESOLVED = "zone-name-unresolved"
@@ -50,6 +50,11 @@ _DATE_CELL = re.compile(_DATE, re.IGNORECASE)
 _CLOCK_CELL = re.compile(rf"{_CLOCK}(?:{_ZONE})?", re.IGNORECASE)
 _MAIL = re.compile(r"(?:[a-z]{3,9},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[+-]\d{4}(?:\s*\(.*\))?", re.IGNORECASE)
 _MAX_OFFSET = dt.timedelta(hours=14)
+# WHY: only a timestamp column shows the notation of its file; a message, title or thread name may be a date by chance.
+_TIME_COLUMN = re.compile(
+    r"(?!.*birth)(?:ts?|\w*(?:date|time|timestamp)(?:utc|local|gmt)?|(?:date|time)\w+|(?:last|sleep)?(?:created|modified|accessed|edited"
+    r"|updated|deleted|sent|received|delivered|read|seen|viewed|visited|played|opened|installed|started|ended|start|end)(?:at|on)?)"
+)
 
 
 def is_clock_only(text: str) -> bool:
@@ -71,6 +76,32 @@ def month_leads(cells: Iterable[object]) -> dict[str, bool]:
             if (first > 12) != (second > 12):
                 orders.setdefault(match["s2"], set()).add(second > 12)
     return {separator: found.pop() for separator, found in orders.items() if len(found) == 1}
+
+
+class DayMonthOrder:
+    """Reads the time cells of one export file; the order of a ``1/2/2024`` date comes from the other time cells of the file."""
+
+    def __init__(self, rows: Callable[[], Iterable[Mapping[str, object]]]) -> None:
+        self._rows = rows
+        self._leads: dict[str, bool] | None = None
+
+    def _time_cells(self) -> Iterable[object]:
+        known: dict[object, bool] = {}
+        for row in self._rows():
+            for key, value in row.items():
+                if key not in known:
+                    known[key] = _TIME_COLUMN.fullmatch(normalize_key(key)) is not None
+                if known[key]:
+                    yield value
+
+    def read(self, text: str) -> tuple[str, str]:
+        """:func:`read_time`; the file is searched once, and only when a cell leaves the order open."""
+        found = read_time(text)
+        if found[1] != ORDER_UNRECORDED:
+            return found
+        if self._leads is None:
+            self._leads = month_leads(self._time_cells())
+        return read_time(text, self._leads)
 
 
 def _month(name: str) -> int:
@@ -142,7 +173,11 @@ def _written(text: str, leads: Mapping[str, bool]) -> tuple[str, str]:
             return "", UNPARSED
         hour = hour % 12 + _MERIDIEMS[meridiem]
     fraction = int((match["fraction"] or "")[:6].ljust(6, "0"))
-    moment = dt.datetime.combine(day, dt.time(hour, int(match["minute"]), int(match["second"] or 0), fraction))
+    second = int(match["second"] or 0)
+    if second == 60:
+        # WHY: a leap second is a valid timestamp (RFC 5322 3.3, ISO 8601) that datetime cannot hold; mail headers read it as 59 too.
+        second = 59
+    moment = dt.datetime.combine(day, dt.time(hour, int(match["minute"]), second, fraction))
     if not match["zone"]:
         return moment.isoformat(), ZONE_UNRECORDED
     zone = _zone(fields)
