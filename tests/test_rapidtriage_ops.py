@@ -2553,7 +2553,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(failed.to_dict()["error_type"], "RunModeError")
             self.assertTrue(any(item["event_type"] == "job-failed" for item in failed.transition_log))
             self.assertIn(canceled.status, {"queued", "running", "cancelled", "failed"})
-            # The retry fails at once, and a cancel that comes after that is not recorded.
             self.assertTrue(canceled.cancellation_requested or canceled.status == "failed")
             self.assertIn("#69", canceled.to_dict()["job_queue_assessment"]["commercial_gap_ids"])
             self.assertEqual(canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["gap_id"], "#69")
