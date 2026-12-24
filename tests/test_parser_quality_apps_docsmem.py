@@ -515,9 +515,10 @@ class GenericSqliteSnapshotTests(unittest.TestCase):
         self.assertFalse([target for target in targets if str(db.parent.as_posix()) in target.replace("\\", "/")])
 
     def test_sticky_notes_of_windows_7_are_read_from_their_compound_file(self) -> None:
-        """``StickyNotes.snt`` holds one storage per note; stream 3 is the text, the storage has the times."""
+        """``StickyNotes.snt`` holds one storage per note; stream 3 is the text, the storage has the times.
+        The directory starts at sector 1; its entry 1 becomes a storage around the two streams."""
         blob = bytearray(build_cfb({"ccbb72fb-d253-11e4-b": b"", "0": b"{\\rtf1 note}", "3": "내일 봅시다\r\n\r\n\0".encode("utf-16le")}))
-        storage = 2 * 512 + 128  # the directory starts at sector 1; entry 1 becomes a storage around the two streams
+        storage = 2 * 512 + 128
         blob[storage + 0x42] = 1
         struct.pack_into("<II", blob, storage + 0x48, 0xFFFFFFFF, 2)
         struct.pack_into("<QQ", blob, storage + 0x64, 130_716_955_010_000_000, 130_716_955_190_000_000)

@@ -187,7 +187,6 @@ class MftUsnLinkTests(unittest.TestCase):
             if row.artifact_type == "usn-record"
         }
         self.assertEqual(provider.collection_notes, [])
-        # An image extraction leaves the $J stream out: the run must say that no rename or deletion history was read.
         (self.root / "$J").unlink()
         list(provider.collect(self.root))
         self.assertTrue(any("$UsnJrnl" in note for note in provider.collection_notes))

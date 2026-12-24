@@ -224,7 +224,7 @@ def extract_e01_to_directory(
         if native_failure is None:
             raise
         # WHY: the built-in reader opened the image and knows why it stopped; the external tools' last error alone
-        # ("ewfmount has no FUSE layer") sends the analyst to the wrong cause.
+        # ("ewfmount has no FUSE layer") names a wrong cause for the missing evidence.
         raise E01ExtractionError(f"{native_failure}. External tools also failed: {exc}") from native_failure
 
 

@@ -61,7 +61,6 @@ class WindowsRecentFilesProvider:
         # ``location`` label so they are not mistaken for recent-file use.
         for candidate in iter_profile_shortcuts(user_root, recent_root):
             location = shortcut_location(candidate, user_root)
-            # Office keeps its own list of opened documents, apart from the Windows Recent folder.
             artifact_type = "recent-shortcut" if location == "office-recent" else "shell-shortcut"
             yield from self._records_for(candidate, artifact_type, user_root, location)
 

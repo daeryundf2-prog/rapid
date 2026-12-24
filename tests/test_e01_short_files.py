@@ -72,11 +72,11 @@ class ShortFileTests(unittest.TestCase):
 class ReusedClusterTests(unittest.TestCase):
     def test_deleted_file_whose_clusters_hold_another_file_is_named(self) -> None:
         """In the CFReDS 2015 "Data Leakage Case" 60 of 912 deleted files had clusters in use again; a deleted cloud
-        database came back with the bytes of a Prefetch file."""
+        database came back with the bytes of a Prefetch file. The $Bitmap of the test volume starts with every cluster in use."""
         volume = VolumeBuilder()
         for name in ("reused.db", "partly.db", "free.db"):
             volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)
-        data = bytearray(volume.build_volume())  # its $Bitmap has every cluster in use
+        data = bytearray(volume.build_volume())
         streams = NtfsMetadataStreams(io.BytesIO(bytes(data)))
         (bitmap, _length), *_rest = streams.open_stream(6).runs
         for name, kept in (("partly.db", 1), ("free.db", 0)):

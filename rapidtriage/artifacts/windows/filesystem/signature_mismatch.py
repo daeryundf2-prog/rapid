@@ -348,7 +348,7 @@ for _extension, _kinds in SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.items():
         SIGNATURE_EXTENSIONS_BY_KIND[_kind] = (*SIGNATURE_EXTENSIONS_BY_KIND.get(_kind, ()), _extension)
 # Magic kinds strong enough to flag behind an extension that has no rule.
 SIGNATURE_STRICT_MAGIC_KINDS = frozenset({"windows-pe", "jpeg", "png", "gif", "pdf", "windows-shell-link"})
-# WHY: a renamed Office file or archive is the plainest disguise there is ("report.docx" kept as "diary.txt").
+# WHY: a renamed Office file or archive is evidence of a disguise ("report.docx" kept as "diary.txt").
 SIGNATURE_CONTAINER_KINDS = frozenset({"ole-cfb", "zip-ooxml", "rar", "7zip", "sqlite", "hwp-v3"})
 SIGNATURE_NEVER_CONTAINER_EXTENSIONS = frozenset(
     {

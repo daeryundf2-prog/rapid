@@ -69,7 +69,7 @@ JUMPLIST_CAPABILITIES = {
     # 그 경로를 증거에서 보지 못한 AppID 는 이름이 비고, 행이 그 사실을 적는다.
     "appid_hash_mapping": True,
 }
-# WHY: Office names its shortcuts "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
+# WHY: evidence from Office has names like "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
 SHORTCUT_PATTERN = "*.[lL][nN][kK]"
 RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (
     ("recent-shortcut", SHORTCUT_PATTERN, ()),

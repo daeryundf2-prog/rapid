@@ -76,14 +76,14 @@ class WindowsFilesystemProvider:
             yield from _collect_import_records(path, family, root)
 
 
-# WHY: the journal is the $J stream of a file without other data, which image extraction and a copied folder both leave out.
+# WHY: the evidence folder of an image or a copy never holds the journal: it is the $J stream of a file without other data.
 JOURNAL_ABSENT_NOTE = (
     "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없음 — 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
     "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요"
 )
 
 
-# WHY: a tool that exports the $J stream writes its name into a file name: "$UsnJrnl_$J", "$UsnJrnl%3A$J", "$UsnJrnl.$J.bin".
+# WHY: evidence tools that export the $J stream write its name into a file name: "$UsnJrnl_$J", "$UsnJrnl%3A$J", "$UsnJrnl.$J.bin".
 JOURNAL_NAME = re.compile(r"\$j|\$?usnjrnl(?:(?:%3a|[^0-9a-z])*j)?(?:\.bin)?")
 
 
