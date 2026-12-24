@@ -220,6 +220,12 @@ def extract_e01_to_directory(
         if checkpoint:
             write_e01_stage_checkpoint(checkpoint_path, checkpoint)
         raise
+    except E01ExtractionError as exc:
+        if native_failure is None:
+            raise
+        # WHY: the built-in reader opened the image and knows why it stopped; the external tools' last error alone
+        # ("ewfmount has no FUSE layer") sends the analyst to the wrong cause.
+        raise E01ExtractionError(f"{native_failure}. External tools also failed: {exc}") from native_failure
 
 
 def _native_start_sector(source_path: Path, requested: int | None) -> int | None:
