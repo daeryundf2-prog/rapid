@@ -411,7 +411,10 @@ def extract_raw_image_to_directory(
         resume_warnings = [
             "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
         ]
-        if gap_stage_done(checkpoint):
+        # WHY: the gap stage reads the image with Sleuth Kit; a folder the built-in readers wrote (UDF/ISO discs or no
+        # tools) never had that stage, and running it on resume would change the extracted artifact tree of a fresh run.
+        built_in = dict(checkpoint.get("tool_inputs") or {}).get("recovery_tool") != "tsk_recover"
+        if built_in or gap_stage_done(checkpoint):
             complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
             resume_warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
         else:
