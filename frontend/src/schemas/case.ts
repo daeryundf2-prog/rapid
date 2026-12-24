@@ -79,7 +79,7 @@ summary: string
  */
 record_state?: string
 /**
- * Zone the row states for a timestamp without an offset (UTC, or local-unknown when the source records none)
+ * WHY: a timestamp without an offset is only read correctly with the zone its source states. UTC, or local-unknown when the source records none
  */
 time_zone?: string
 }
