@@ -18,7 +18,8 @@ import { encodeRowRef } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
-import { recordRemoteMark, type UndoEntry } from "../../review/undoLog";
+import { noteWrittenMarks, onOwnWrite } from "../../review/markVersions";
+import { recordRemoteMark } from "../../review/undoLog";
 import { onViewerMark } from "../viewerMarked";
 import {
   type ChannelLike,
@@ -60,10 +61,11 @@ let popup: Window | null = null;
 let channel: ChannelLike | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let offStore: (() => void) | null = null;
+let offWrites: (() => void) | null = null;
 /** Refetch the review data of a run's lists (set while the main app is mounted). */
 let refreshRun: ((runId: string) => void) | null = null;
 /** Marks the window is saving, by its sequence number. */
-const remoteMarks = new Map<number, (entry: UndoEntry | null) => void>();
+const remoteMarks = new Map<number, ReturnType<typeof recordRemoteMark>>();
 let lastSentKey = "";
 /** This page load's host id (see protocol HOST_PARAM). */
 const HOST_ID = newHostId();
@@ -126,7 +128,7 @@ function sendToken(): void {
 
 /** The window went away: a mark whose answer it did not pass on is not known to be saved. */
 function dropRemoteMarks(): void {
-  for (const settle of remoteMarks.values()) settle(null);
+  for (const settle of remoteMarks.values()) settle();
   remoteMarks.clear();
 }
 
@@ -138,6 +140,8 @@ function stopWatching(): void {
   pollTimer = null;
   offStore?.();
   offStore = null;
+  offWrites?.();
+  offWrites = null;
   channel?.close();
   channel = null;
 }
@@ -186,8 +190,11 @@ function onMessage(data: unknown): void {
     case "invalidate":
       refreshRun?.(message.runId);
       return;
+    case "written":
+      noteWrittenMarks(message.runId, message.marks);
+      return;
     case "marking":
-      recordRemoteMark(message.runId, new Promise((resolve) => remoteMarks.set(message.seq, resolve)));
+      remoteMarks.set(message.seq, recordRemoteMark(message.runId));
       return;
     case "marked":
       remoteMarks.get(message.seq)?.(message.entry);
@@ -222,6 +229,9 @@ function startWatching(): boolean {
   channel = createChannel();
   if (!channel) return false;
   channel.onmessage = (event) => onMessage(event.data);
+  offWrites = onOwnWrite((runId, marks) =>
+    channel?.postMessage({ type: "written", runId, marks: [...marks], host: HOST_ID }),
+  );
   offStore = useAppStore.subscribe((state, prev) => {
     if (
       state.viewerTarget !== prev.viewerTarget ||

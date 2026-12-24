@@ -22,6 +22,7 @@ import { useShortcuts } from "../../../shortcuts";
 import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
+import { noteWrittenMarks, onOwnWrite } from "../../review/markVersions";
 import { setMarkRelay } from "../../review/undoLog";
 import {
   getViewerRouteMode,
@@ -245,6 +246,10 @@ export function PopoutApp() {
           window.close();
           return;
         }
+        if (data.type === "written") {
+          noteWrittenMarks(data.runId, data.marks);
+          return;
+        }
         if (tokenReady) apply(data);
         else pending = data;
       };
@@ -284,6 +289,7 @@ export function PopoutApp() {
     };
     document.addEventListener("click", onLinkClick, true);
 
+    const offWrites = onOwnWrite((runId, marks) => post({ type: "written", runId, marks: [...marks] }));
     let markSeq = 0;
     setMarkRelay((runId) => {
       markSeq += 1;
@@ -316,6 +322,7 @@ export function PopoutApp() {
       window.removeEventListener("message", onToken);
       document.removeEventListener("click", onLinkClick, true);
       setMarkRelay(null);
+      offWrites();
       offMarked();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onUnload);

@@ -11,7 +11,13 @@
  */
 
 import { announce } from "../../a11y";
-import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } from "../../api/reviewTools";
+import {
+  type ExportContext,
+  getExportContext,
+  postTagBatch,
+  requireCsvExport,
+  type TagBatchResult,
+} from "../../api/reviewTools";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
@@ -23,7 +29,7 @@ import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
-import { PROPAGATED_UNDO_REASON, recordMark } from "./undoLog";
+import { type MarkPlace, PROPAGATED_UNDO_REASON, recordMark, reserveMark } from "./undoLog";
 
 export const PROPAGATE_COMMAND = "review.tags.propagateByHash";
 export const CSV_COMMAND = "grid.exportSelectionCsv";
@@ -98,15 +104,12 @@ export function propagateReason(
   return undefined;
 }
 
-/** Runs the propagation of `names` (default: the rows' user tags); returns the notice text. */
-export async function propagateTagsByHash(
-  runId: string | null,
+async function spreadTags(
+  runId: string,
   rows: readonly GridRow[],
-  names: readonly string[] = defaultPropagationTags(rows),
-): Promise<string> {
-  if (!runId) throw new Error(NO_CASE);
-  const reason = propagateReason(runId, rows, names);
-  if (reason) throw new Error(reason);
+  names: readonly string[],
+  place: MarkPlace,
+): Promise<{ result: TagBatchResult; label: string }> {
   const tags = await loadCaseTags(runId, { force: true });
   const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
   const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
@@ -114,7 +117,7 @@ export async function propagateTagsByHash(
   const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
   const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
   const { result } = await recordMark(
-    { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON },
+    { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON, place },
     async () => {
       const handle = await tagHandle(runId);
       const answer = await postTagBatch(handle, runId, targets, {
@@ -126,6 +129,26 @@ export async function propagateTagsByHash(
       return { result: answer };
     },
   );
+  return { result, label };
+}
+
+/** Runs the propagation of `names` (default: the rows' user tags); returns the notice text. */
+export async function propagateTagsByHash(
+  runId: string | null,
+  rows: readonly GridRow[],
+  names: readonly string[] = defaultPropagationTags(rows),
+): Promise<string> {
+  if (!runId) throw new Error(NO_CASE);
+  const reason = propagateReason(runId, rows, names);
+  if (reason) throw new Error(reason);
+  const place = reserveMark(runId, rows);
+  let answer: { result: TagBatchResult; label: string };
+  try {
+    answer = await spreadTags(runId, rows, names, place);
+  } finally {
+    place.cancel();
+  }
+  const { result, label } = answer;
   notifyReviewApplied(runId);
   currentRowSource()?.refetch?.();
   const hashless = result.propagation?.hashless_targets ?? 0;

@@ -9,7 +9,8 @@ import { registerRowSource, resetRowSources } from "../features/review/rowSource
 import {
   CONFLICT_WRITE_UNDO_REASON,
   NOTHING_TO_UNDO_REASON,
-  useVerdictUndo,
+  resetUndoLog,
+  undoEntries,
 } from "../features/review/undoLog";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
@@ -96,7 +97,7 @@ beforeEach(() => {
   resetCaseDbHandles();
   resetMarkVersions();
   useReviewConflict.setState({ prompt: null, seq: 0 });
-  useVerdictUndo.getState().clear();
+  resetUndoLog();
   useVerdictPrefs.getState().setAdvance("stay");
   resetAppStore({ route: { runId: RUN, collection: "files", tz: "utc" } });
   registerRowSource({ getSelectedRows: () => [], getFocusedRow: () => fileRow });
@@ -113,7 +114,7 @@ describe("Z expects the version the verdict wrote (review P1-1)", () => {
   it("sends it; a clean undo goes through", async () => {
     server();
     await runCommand("review.mark.relevant");
-    expect(useVerdictUndo.getState().entries.at(-1)?.written).toEqual([1]);
+    expect(undoEntries().at(-1)?.written).toEqual([1]);
     expect(await runCommand("review.undo")).toEqual({ ok: true });
     expect(bodies[1]).toMatchObject({ status: "unreviewed", targets: [{ expected_version: 1 }] });
   });
@@ -147,7 +148,7 @@ describe("Z expects the version the verdict wrote (review P1-1)", () => {
     // Only the refused undo went out: lee's 재검토 was not overwritten.
     expect(bodies).toHaveLength(2);
     // A second Z has nothing to retry over lee's change.
-    expect(useVerdictUndo.getState().entries).toHaveLength(0);
+    expect(undoEntries()).toHaveLength(0);
     expect(await runCommand("review.undo")).toEqual({ ok: false, reason: NOTHING_TO_UNDO_REASON });
     expect(bodies).toHaveLength(2);
   });
@@ -161,7 +162,7 @@ describe("verdicts written through the conflict prompt (review P2-2)", () => {
     const verdict = runCommand("review.mark.relevant");
     expect((await verdict).ok).toBe(false);
     await answerPrompt("mine");
-    await vi.waitFor(() => expect(useVerdictUndo.getState().entries.at(-1)?.blocked).toBeDefined());
+    await vi.waitFor(() => expect(undoEntries().at(-1)?.blocked).toBeDefined());
     const sent = bodies.length;
     expect(await runCommand("review.undo")).toEqual({ ok: true });
     expect(useAppStore.getState().notice?.text).toBe(CONFLICT_WRITE_UNDO_REASON);
@@ -173,7 +174,7 @@ describe("verdicts written through the conflict prompt (review P2-2)", () => {
     expect((await runCommand("review.mark.relevant")).ok).toBe(false);
     await answerPrompt("keep");
     await Promise.resolve();
-    expect(useVerdictUndo.getState().entries).toHaveLength(0);
+    expect(undoEntries()).toHaveLength(0);
   });
 });
 

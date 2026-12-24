@@ -6,7 +6,7 @@ import { useGridLocalStore } from "../features/grid/adapter";
 import { makeRef, makeRow } from "../features/grid/columns/common";
 import { installFetch, quickJsonResponse, resetGridStore } from "../features/grid/testSupport";
 import { registerRowSource } from "../features/review/rowSource";
-import { useVerdictUndo } from "../features/review/undoLog";
+import { resetUndoLog, undoEntries } from "../features/review/undoLog";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, runCommand } from "./registry";
 import { reviewCommands } from "./review";
@@ -29,7 +29,7 @@ async function checkTrace(actions: TraceStep[]) {
   resetGridStore();
   resetAnnouncer();
   useVerdictPrefs.getState().setAdvance("stay");
-  useVerdictUndo.getState().clear();
+  resetUndoLog();
   const disconnect = connectGridToShell();
   const unregister = registerCommands(reviewCommands(null));
   let rows = Array.from({ length: 6 }, (_, i) =>
@@ -141,7 +141,7 @@ async function checkTrace(actions: TraceStep[]) {
           included: row.fields.includeInReport === true,
         });
       }
-      expect(useVerdictUndo.getState().entries).toHaveLength(history.length);
+      expect(undoEntries()).toHaveLength(history.length);
       vi.advanceTimersByTime(ANNOUNCE_DEBOUNCE_MS.polite);
       expect(getAnnouncerSnapshot().polite.trim()).toBe(announcement);
     }
@@ -149,7 +149,7 @@ async function checkTrace(actions: TraceStep[]) {
     unregisterSource();
     unregister();
     disconnect();
-    useVerdictUndo.getState().clear();
+    resetUndoLog();
     resetAnnouncer();
     vi.unstubAllGlobals();
   }

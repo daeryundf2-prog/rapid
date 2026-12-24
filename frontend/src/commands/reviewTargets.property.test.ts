@@ -5,7 +5,7 @@ import { installFetch, jsonResponse } from "../features/grid/testSupport";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
-import { useVerdictUndo } from "../features/review/undoLog";
+import { resetUndoLog } from "../features/review/undoLog";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
@@ -54,7 +54,7 @@ afterEach(() => {
   resetCaseDbHandles();
   resetCaseTagStore();
   resetTagKeyFlights();
-  useVerdictUndo.getState().clear();
+  resetUndoLog();
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();

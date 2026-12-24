@@ -112,6 +112,21 @@ export function noteWrittenMarks(runId: string, marks: readonly WrittenMark[]): 
   }
 }
 
+type WriteListener = (runId: string, marks: readonly WrittenMark[]) => void;
+const writeListeners = new Set<WriteListener>();
+
+/** The writes this window makes: the main window and its viewer window tell each other (one console). */
+export function onOwnWrite(listener: WriteListener): () => void {
+  writeListeners.add(listener);
+  return () => writeListeners.delete(listener);
+}
+
+/** `noteWrittenMarks` for a write this window made. */
+export function noteOwnWrite(runId: string, marks: readonly WrittenMark[]): void {
+  noteWrittenMarks(runId, marks);
+  for (const listener of writeListeners) listener(runId, marks);
+}
+
 /** Where a write goes: a case-DB target (`type:id`), or a run-output locator key. */
 export type MarkAddress = { target: string } | { locator: string };
 
