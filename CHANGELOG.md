@@ -869,6 +869,17 @@
   of the page before, also past the first 500 rows; the last page says when a source had more matches than
   can be paged. A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
   documents source as partially searched.
+- Running again into the folder of an earlier run: a rebuilt `docs-extract`/`files-extract` manifest no longer lists every
+  file as `destination-exists` and drops the earlier digests; the earlier copies move to `<folder>-previous-<n>` with
+  their manifest rewritten to the moved paths (`moved_from`, `moved_to`), and fresh copies are hashed; a run without
+  extraction leaves such a folder in place, with a warning, when it cannot be moved. Skipping only one
+  of the two extract tasks no longer copies both. `--resume --carve` after the evidence changed carves again instead of
+  failing the run. A failed run renames the earlier run's summary, report and audit to `…-previous-<n>`, so the folder
+  is not taken for that run's finished result. Before Sleuth Kit extracts an E01 or raw image into a folder the
+  built-in readers wrote (a failed or blocked attempt that wrote files, an earlier run, or a move that stopped part way;
+  found by its files as well as by the stage record), their files, `_system` entry log, stream copies and map, catalog,
+  reused-deleted list and on-demand tree records move to `native-partial-<n>`; a Sleuth Kit result stays where it is.
+  A queued or running job no longer shows the progress and outputs of the earlier run in its folder.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   the rows of `Windows.edb` (indexed files, Internet Explorer pages, and messages that are gone from the
   mailbox), what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),

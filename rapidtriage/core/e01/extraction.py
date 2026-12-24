@@ -21,11 +21,13 @@ from ..e01_native import (
 from ..extraction_failures import StreamRunner
 from ..failures import missing_tools_error
 from .checkpoint import (
+    NATIVE_OUTPUT_PENDING,
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
     e01_checkpoint_resume_ready,
     e01_extract_dir_layout,
     load_e01_stage_checkpoint,
+    records_native_output,
     resolve_e01_extract_dir,
     write_e01_stage_checkpoint,
 )
@@ -64,8 +66,10 @@ from .stage_folder import (
     OtherPartitionError,
     claim_extraction_folder,
     holds_extracted_files,
+    native_output_on_disk,
     refuse_former_default,
     refuse_other_partition,
+    stage_listing,
 )
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
 from .workflow_records import table_sector_size
@@ -180,11 +184,20 @@ def extract_e01_to_directory(
         return _extract_e01_native_fallback(context, engine_note="requested", on_progress=on_progress)
 
     native_failure: E01ExtractionError | None = None
+    native_wrote = False
     if resolved_engine == "auto" and native_enabled:
+        before = stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME)
         try:
-            return _extract_e01_native_fallback(context, engine_note="preferred", on_progress=on_progress)
+            # WHY: the attempt's checkpoints carry the built-in mark from the start, so evidence copies it leaves are
+            # found again also when this process ends before the external engine writes its own checkpoint.
+            return _extract_e01_native_fallback(
+                replace(context, native_output=True), engine_note="preferred", on_progress=on_progress
+            )
         except E01ExtractionError as exc:
             native_failure = exc
+            native_wrote = stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME) != before
+            if not native_wrote and checkpoint:
+                write_e01_stage_checkpoint(checkpoint_path, checkpoint)
             if context.earlier_start_sector is None and holds_extracted_files(stage, extract_dir):
                 context = replace(context, earlier_start_sector=_native_start_sector(source_path, partition_start_sector))
             context.command_history.append(
@@ -198,6 +211,12 @@ def extract_e01_to_directory(
                 }
             )
 
+    # WHY: evidence copies the built-in readers wrote (this run before they failed, an earlier run, or a set-aside that
+    # did not finish) are moved aside before Sleuth Kit writes into the same folder, after its partition check; the
+    # checkpoints written until then keep the mark, so a retry still finds them. A failed attempt that wrote nothing
+    # leaves an earlier Sleuth Kit result where it is.
+    native_output = native_wrote or records_native_output(checkpoint) or native_output_on_disk(stage, extract_dir)
+    context = replace(context, native_output=native_output)
     partition_probe = volume_probe = None
     if missing:
         if missing == ["ewfmount"]:
@@ -218,7 +237,9 @@ def extract_e01_to_directory(
         )
     except OtherPartitionError:
         if checkpoint:
-            write_e01_stage_checkpoint(checkpoint_path, checkpoint)
+            write_e01_stage_checkpoint(
+                checkpoint_path, {**checkpoint, NATIVE_OUTPUT_PENDING: True} if native_output else checkpoint
+            )
         raise
     except E01ExtractionError as exc:
         if native_failure is None:
