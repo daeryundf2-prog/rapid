@@ -11,7 +11,7 @@ from ..run.plan import parse_utc
 from ..run.progress import active_run_progress, load_run_progress_view
 from .output_dirs import default_run_output_dir
 from .records import RunJob, RunRequest
-from .statuses import SUPERSEDED_MESSAGE
+from .statuses import ACTIVE_JOB_STATUSES, SUPERSEDED_MESSAGE
 
 
 class RunControlConflict(RuntimeError):
@@ -32,7 +32,8 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
 
     A run whose output directory was taken over by a resumed retry
     (``superseded_by``) gets a stub naming the newer run instead of the newer
-    run's live progress.
+    run's live progress. A queued or running job has none until its own run
+    started the progress file: a resume's folder holds the earlier run's until then.
     """
     if job.superseded_by:
         return {
@@ -45,7 +46,10 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
             "plan": None,
         }
     output_dir = job.output_dir()
-    return load_run_progress_view(output_dir) if output_dir is not None else None
+    progress = load_run_progress_view(output_dir) if output_dir is not None else None
+    if job.status in ACTIVE_JOB_STATUSES and not progress_belongs_to_job(progress, job):
+        return None
+    return progress
 
 
 def unfinished_later_plan(summary: Mapping[str, object], output_dir: Path) -> dict[str, object] | None:

@@ -10,6 +10,7 @@ from ..e01_native.vss_volume import blkcat_volume, image_volume, write_vss_volum
 from ..ewf_chunks import acquisition_error_facts
 from ..extraction_failures import StreamRunner
 from .checkpoint import (
+    NATIVE_OUTPUT_PENDING,
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
     e01_extract_dir_layout,
@@ -40,7 +41,7 @@ from .recovered_root import (
 )
 from .result import E01ExtractionResult
 from .segments import describe_source_integrity, discover_e01_segments
-from .stage_folder import refuse_other_partition
+from .stage_folder import refuse_other_partition, set_aside_native_output
 from .tools import (
     command_record,
     e01_preflight_summary,
@@ -141,6 +142,8 @@ def extract_e01_external(
                 context, checkpoint_payload, raw_image, partition_probe, runner
             )
         refuse_other_partition(extract_dir, context.earlier_start_sector, start_sector)
+        native_aside = set_aside_native_output(context.stage, extract_dir) if context.native_output else []
+        checkpoint_payload.pop(NATIVE_OUTPUT_PENDING, None)
         partition_selection = build_partition_selection_metadata(
             partition_table,
             selected_start_sector=start_sector,
@@ -188,7 +191,7 @@ def extract_e01_external(
             write_vss_volume_copy(extract_dir, lambda: blkcat_volume(blkcat, effective_runner))
         else:
             write_vss_volume_copy(extract_dir, lambda: image_volume(raw_image, start_sector * sector_size))
-        warnings: list[str] = []
+        warnings: list[str] = list(native_aside)
         if direct_ewf_read:
             warnings.append(
                 "ewfmount was unavailable; the installed Sleuth Kit read the E01/Ex01 segment set directly. "

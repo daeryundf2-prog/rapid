@@ -13,6 +13,9 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 
+NATIVE_PARTITION_TOOL = "native-mbr-gpt"
+NATIVE_OUTPUT_PENDING = "native_output_pending"
+
 
 def build_tsk_recover_recovery_scope() -> dict[str, object]:
     """Document the explicit tsk_recover recovery scope used by every extraction.
@@ -94,6 +97,14 @@ def tsk_recover_tool_inputs_match(tool_inputs: Mapping[str, object]) -> bool:
     if list(recovery_scope.get("flags") or []) != list(TSK_RECOVER_SCOPE_FLAGS):
         return False
     return str(tool_inputs.get("recovery_tool") or "") == "tsk_recover"
+
+
+def records_native_output(checkpoint: Mapping[str, object]) -> bool:
+    """Whether ``checkpoint`` says the folder may hold files the built-in readers wrote (not yet set aside)."""
+    if checkpoint.get(NATIVE_OUTPUT_PENDING):
+        return True
+    tool_inputs = checkpoint.get("tool_inputs")
+    return isinstance(tool_inputs, Mapping) and tool_inputs.get("partition_tool") == NATIVE_PARTITION_TOOL
 
 
 def e01_checkpoint_resume_ready(
