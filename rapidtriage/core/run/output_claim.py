@@ -14,14 +14,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..audit import try_lock_file
-from ..json_stream import read_member
+from ..json_stream import open_json, read_member
 from ..run_summary_file import RUN_SUMMARY_NAME
 
 LOGGER = logging.getLogger(__name__)
 
 RUN_LOCK_NAME = ".rapidtriage-run.lock"
 # WHY: the records of the evidence a folder was made from, the one with the short way to it first.
-_EVIDENCE_RECORDS = ((RUN_SUMMARY_NAME, "source"), ("rapidtriage-run-fingerprint.json", "evidence_identity"))
+_FINGERPRINT_NAME = "rapidtriage-run-fingerprint.json"
+_EVIDENCE_RECORDS = ((RUN_SUMMARY_NAME, "source"), (_FINGERPRINT_NAME, "evidence_identity"))
+# WHY: folders Windows makes on every volume; finding them again does not tell one evidence stick from another.
+_SYSTEM_FOLDERS = ("system volume information/", "$recycle.bin/")
 
 
 class OutputFolderBusy(RuntimeError):
@@ -54,11 +57,66 @@ def _same_path(left: str, right: str) -> bool:
         return False
 
 
+def volume_serial(folder: Path) -> str | None:
+    """The serial number of the Windows volume ``folder`` lies on; ``None`` elsewhere (a device number changes with each mount)."""
+    if os.name != "nt":
+        return None
+    try:
+        # WHY: Python 3.12 reports the 64-bit NTFS serial number, 3.11 its low 32 bits.
+        return f"{os.stat(folder).st_dev & 0xFFFFFFFF:08X}"
+    except OSError:
+        return None
+
+
+def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
+    """Whether other evidence now lies at the path the results in ``output_dir`` were made from (another stick at ``E:\\``).
+
+    Compared with what the earlier run recorded, without reading the evidence again: the volume serial number differs
+    and so does a recorded file. Without a serial number, a mounted volume that holds none of the recorded files is
+    another one; a folder with new files is the same evidence, changed."""
+    record = output_dir / _FINGERPRINT_NAME
+    if not record.is_file() or not source.is_dir():
+        return False
+    try:
+        with open_json(record) as root:
+            members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root")}
+    except (OSError, ValueError) as exc:
+        LOGGER.warning("file listing %s of an output folder could not be read: %s", record, exc)
+        return False
+    if not _same_path(str(members.get("root") or ""), str(source)):
+        return False
+    files = [row for row in members.get("files") or [] if not str(row["relative_path"]).lower().startswith(_SYSTEM_FOLDERS)]
+    if not files:
+        return False
+    serial, recorded_serial = volume_serial(source), members.get("volume_serial")
+    known = serial is not None and recorded_serial is not None
+    if serial == recorded_serial if known else not os.path.ismount(source):
+        return False
+    for row in files:
+        try:
+            found = os.stat(source / str(row.get("relative_path_exact") or row["relative_path"]))
+        except (OSError, ValueError):
+            found = None
+        if not known and found is not None:
+            return False
+        if known and (found is None or (found.st_size, found.st_mtime_ns) != (row["size_bytes"], row["mtime_ns"])):
+            return True
+    return not known
+
+
 def other_evidence_problem(source: Path, output_dir: Path) -> str | None:
     """Why ``source`` may not be processed into ``output_dir``: the folder holds another evidence source."""
     recorded = recorded_evidence_path(output_dir)
-    if recorded is None or _same_path(recorded, str(source)):
+    if recorded is None:
         return None
+    if _same_path(recorded, str(source)):
+        if not _exchanged_evidence(source, output_dir):
+            return None
+        return (
+            f"출력 폴더의 처리 결과는 같은 경로({source})에 있던 다른 증거의 것입니다: {output_dir}. "
+            "볼륨이나 그때 기록한 파일이 지금 증거와 다릅니다. 두 증거의 결과와 판정이 섞이므로 실행하지 않습니다. "
+            "연결한 증거가 맞는지 확인하고, 다른 증거이면 새 출력 폴더를 지정하세요."
+        )
     return (
         f"출력 폴더에 다른 증거의 처리 결과가 있습니다: {output_dir} (있는 결과의 증거: {recorded}, 지금 증거: {source}). "
         "두 증거의 결과와 판정이 섞이므로 실행하지 않습니다. 증거마다 다른 출력 폴더를 지정하세요. "

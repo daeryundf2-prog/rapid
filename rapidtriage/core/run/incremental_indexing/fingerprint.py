@@ -25,6 +25,7 @@ from ..constants import (
     INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
 )
 from ..fingerprint_listing import fingerprint_metadata
+from ..output_claim import volume_serial
 from ..performance import performance_commercial_uplift_evidence
 from .manifests import (
     build_incremental_indexing_manifest,
@@ -178,6 +179,7 @@ def build_run_input_fingerprint(
         "listing": listing,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "root": str(root),
+        "volume_serial": volume_serial(root),
         "fingerprint": fingerprint_value,
         "summary": {
             "scanned_file_count": scanned_files,

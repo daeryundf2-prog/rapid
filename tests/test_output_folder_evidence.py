@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -67,6 +68,28 @@ class SecondEvidenceTests(OutputFolderCase):
             link = self.first
 
         run_triage_mode(link, mode="fraud", output_dir=self.output)
+
+    def test_another_stick_at_the_same_path_is_refused(self) -> None:
+        def files(**named: str) -> None:
+            for path in self.first.iterdir():
+                path.unlink()
+            for name, text in named.items():
+                (self.first / f"{name}.txt").write_text(text, encoding="utf-8")
+                os.utime(self.first / f"{name}.txt", (1_700_000_000, 1_700_000_000))
+
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        mounted = mock.patch("rapidtriage.core.run.output_claim.os.path.ismount", lambda path: Path(path) == self.first)
+        for stick, now in (("AAAA0001", "BBBB0002"), (None, None)):
+            files(contract="계약서", readme="같은 파일")
+            run = partial(run_triage_mode, self.first, mode="fraud", output_dir=self.output / str(stick))
+            with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value=stick):
+                run()
+                files(contract="고친 계약서", readme="같은 파일")
+                with mock.patch(serial, return_value=stick):
+                    run(resume=True)
+            files(quote="견적서", **({"readme": "같은 파일"} if stick else {}))
+            with mounted, mock.patch(serial, return_value=now), self.assertRaisesRegex(RunModeError, "같은 경로"):
+                run(resume=True)
 
     def test_the_web_check_names_the_other_evidence(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
