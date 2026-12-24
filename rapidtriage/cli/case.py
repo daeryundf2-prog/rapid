@@ -352,6 +352,8 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
             print(f"Case search matches: {payload['summary']['match_count']}")
             for warning in payload["warnings"]:
                 print(f"주의: {warning}")
+            if left_out := payload["summary"]["same_row_in_later_import_count"]:
+                print(f"참고: 같은 증거를 다시 가져와 내용이 똑같은 앞선 행 {left_out:,}개는 검색에서 한 번만 보여 줍니다")
             for match in payload["matches"]:
                 print(
                     f"- {match['citation_id']} [{match['source']}] "

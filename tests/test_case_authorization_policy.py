@@ -282,6 +282,23 @@ def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state)
     assert reader.get("/api/runs").json()["runs"] == []
 
 
+def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case(fixture, tmp_path, monkeypatch):
+    _, raw, _, local, app, _ = fixture
+    monkeypatch.delenv(ENV)
+    intake = app.state.case_workspace.intake
+    damaged = tmp_path / "damaged.E01"
+    damaged.write_bytes(b"EVF\x09\x0d\x0a\xff\x00 cut off")
+    added = intake.add_evidence(
+        OWN, evidence_number="n-damaged", display_name="damaged.E01", source_type="folder", path=str(damaged), size_bytes=None,
+        hash_verify=False, hash_expected="", hash_status="not-requested", hash_message="", actor="fixture-admin")
+    folder = str(tmp_path / "used-output")
+    first = local.post(f"/api/cases/{OWN}/runs", json={
+        "evidence_citation_id": added["citation_id"], "mode": "fraud", "output_dir": folder, "wait": True})
+    assert first.status_code == 202 and first.json()["run"]["status"] == "failed", first.text
+    second = local.post("/api/runs", json={"root": str(raw[OTHER].parent), "mode": "fraud", "output_dir": folder, "wait": True})
+    assert second.status_code == 202 and second.json()["status"] == "completed", second.text
+
+
 def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path):
     """A run that is let into a folder can be opened afterwards; one that could not is refused before it reads evidence."""
     runs, raw, _, local, app, grants = fixture

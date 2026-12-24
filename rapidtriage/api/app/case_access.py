@@ -8,6 +8,7 @@ routes (including bulk, body-scoped, and administrative routes) are closed.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from collections import defaultdict
 from collections.abc import Mapping
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request
 
-from ...core.case_access_policy import load_case_access_policy
+from ...core.case_access_policy import CASE_ACCESS_ENV, load_case_access_policy
 from ...core.case_db.base import CaseDatabaseError
 from ...core.jobs import RunJob, RunJobStore
 from ...core.run.profiles import OutputFolderRefused
@@ -142,9 +143,9 @@ def refuse_folder_of_another_case(
     """409 before a run starts in a folder whose results could not be opened under case grants afterwards.
 
     A run of a case may share a folder only with evidence of that case. A run without a case is refused
-    in a folder a run of a case wrote other evidence into.
+    in a folder a run of a case wrote other evidence into. A server without case grants refuses nothing here.
     """
-    if not output_dir:
+    if not output_dir or not os.environ.get(CASE_ACCESS_ENV):
         return
     folders = _FolderEvidence(store, workspace)
     for run_id, evidence in folders.other_writers(output_dir, root).items():

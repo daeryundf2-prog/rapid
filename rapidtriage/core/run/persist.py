@@ -37,6 +37,7 @@ from ..case_db.run_search_rows import (
     run_rows_digest,
     upgrade_run_import,
 )
+from ..case_db.superseded import record_superseded_rows
 from ..docs import extract_document_text
 from ..docs.archive_members import ZipDocuments
 from ..evidence_text import json_text
@@ -359,6 +360,8 @@ def build_run_case_db(
                         params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, sort_keys=True),
                         result="partial" if marks["not_linked"] else "ok",
                     )
+            if not record.get("reused") and (same := record_superseded_rows(connection, case_id, current)):
+                record["same_rows_of_earlier_imports"] = same
             if earlier is not None:
                 # WHY: the case JSON is written before the import commits. After a stop in between, the next resume
                 # finds the bookmarks on the right rows by their digests; the other order would lose the old rows' positions.
