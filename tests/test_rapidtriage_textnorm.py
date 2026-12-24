@@ -84,9 +84,9 @@ class SourceSearchFormTests(unittest.TestCase):
         line = f"x {nfd(KEYWORD)} y"
         with tempfile.TemporaryDirectory() as tmp:
             text, large, binary, database = (Path(tmp) / name for name in ("a.txt", "large.log", "a.bin", "a.sqlite"))
-            text.write_text(f"첫 줄\n{line}\n", encoding="utf-8")
+            text.write_text(f"첫 줄\n{line}\n", encoding="utf-8", newline="\n")
             padding = "가나다 abc\n" * 200_000
-            large.write_text(f"{padding}{line}\n", encoding="utf-8")
+            large.write_text(f"{padding}{line}\n", encoding="utf-8", newline="\n")
             binary.write_bytes(bytes(range(256)) * 20 + line.encode())
             with contextlib.closing(sqlite3.connect(database)) as connection:
                 connection.execute("CREATE TABLE t (v TEXT)")
