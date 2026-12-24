@@ -377,6 +377,46 @@ export function verdictDisabledReason(
   return undefined;
 }
 
+/**
+ * One review write Z takes back: every surface that marks rows (keys, bars, menus, the report page)
+ * writes through here, so Z always reaches the last mark and never an older batch behind it.
+ * `rows` are the rows as they were before any optimistic patch.
+ */
+export async function writeUndoable(
+  runId: string,
+  rows: GridRow[],
+  action: BatchAction,
+  options: { tag?: string; surface?: "viewer"; focusKey?: string | null } = {},
+): Promise<ApplyResult> {
+  const { focusKey = null, ...write } = options;
+  const before = rows.map(snapshot);
+  const label = verdictLabel(action, options.tag);
+  const { push } = useVerdictUndo.getState();
+  try {
+    const result = await queued(() => applyReviewAction(runId, rows, action, write));
+    push({
+      runId,
+      action,
+      label,
+      before,
+      ...(result.versions ? { written: result.versions } : {}),
+      focusKey,
+    });
+    return result;
+  } catch (error) {
+    // Refused (409): whatever the conflict prompt then writes ("내 판정으로 바꾸기", or the rows
+    // that did not conflict) is outside this batch, so Z must not reach past it (review P2-2).
+    if (error instanceof ReviewConflictError) {
+      const conflicted = error.conflicts.length;
+      void error.choice.then((choice) => {
+        if (choice === "keep" && conflicted >= rows.length) return;
+        push({ runId, action, label, before: [], focusKey: null, blocked: CONFLICT_WRITE_UNDO_REASON });
+      });
+    }
+    throw error;
+  }
+}
+
 export interface VerdictResult {
   scope: ReviewScope;
   /** The announced sentence. */
@@ -397,7 +437,6 @@ export async function runVerdict(
     throw new Error(scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON);
   const runId = scope.runId;
   const source = currentRowSource();
-  const before = scope.rows.map(snapshot);
   const focusKey =
     scope.kind === "row"
       ? (scope.rows[0]?.rowKey ?? null)
@@ -413,9 +452,10 @@ export async function runVerdict(
     : () => {};
   let result: ApplyResult;
   try {
-    result = await queued(() =>
-      applyReviewAction(runId, scope.rows, action, options.tag ? { tag: options.tag } : {}),
-    );
+    const tag = options.tag ? { tag: options.tag } : {};
+    result = scope.restorable
+      ? await writeUndoable(runId, scope.rows, action, { ...tag, focusKey })
+      : await queued(() => applyReviewAction(runId, scope.rows, action, tag));
   } catch (error) {
     rollback();
     // The write failed: the selection and the cursor go back too, so the analyst retries the same
@@ -424,33 +464,7 @@ export async function runVerdict(
       if (scope.kind === "selection") source?.setSelection?.(selectedKeys);
       if (focusKey) source?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
     }
-    // Refused (409): whatever the conflict prompt then writes ("내 판정으로 바꾸기", or the rows
-    // that did not conflict) is outside this batch, so Z must not reach past it (review P2-2).
-    if (error instanceof ReviewConflictError) {
-      const conflicted = error.conflicts.length;
-      void error.choice.then((choice) => {
-        if (choice === "keep" && conflicted >= scope.rows.length) return;
-        useVerdictUndo.getState().push({
-          runId,
-          action,
-          label: verdictLabel(action, options.tag),
-          before: [],
-          focusKey: null,
-          blocked: CONFLICT_WRITE_UNDO_REASON,
-        });
-      });
-    }
     throw error;
-  }
-  if (scope.restorable) {
-    useVerdictUndo.getState().push({
-      runId,
-      action,
-      label: verdictLabel(action, options.tag),
-      before,
-      ...(result.versions ? { written: result.versions } : {}),
-      focusKey,
-    });
   }
   const count = scope.rows.length.toLocaleString("ko-KR");
   const tail = [

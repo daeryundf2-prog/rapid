@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
+import { writeUndoable } from "../../commands/verdict";
 import { formatCount } from "../grid/gridUtils";
-import { applyReviewAction } from "../grid/reviewActions";
 import { reportChecklist, useReviewBoardRows } from "../review/boardModel";
 
 export function useReportChecklist(runId: string | null) {
@@ -30,7 +30,7 @@ export function useReportChecklist(runId: string | null) {
     setIncluding(true);
     setMessage(null);
     try {
-      const result = await applyReviewAction(runId, check.relevantLeftOut, "include-in-report");
+      const result = await writeUndoable(runId, check.relevantLeftOut, "include-in-report");
       const text = `관련 있음 ${formatCount(result.applied)}건을 보고서에 포함했습니다.`;
       setMessage({ text, tone: "info" });
       announce(text);

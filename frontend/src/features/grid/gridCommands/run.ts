@@ -1,4 +1,4 @@
-import { runVerdict } from "../../../commands/verdict";
+import { runVerdict, writeUndoable } from "../../../commands/verdict";
 import type { GridRow } from "../../../contracts/collection";
 import type { CommandContext } from "../../../contracts/command";
 import {
@@ -60,18 +60,14 @@ async function runMark(
   tag?: string,
 ): Promise<boolean> {
   if (rows.length === 0 || !host.runId) return false;
-  const rollback =
-    action === "extract"
-      ? () => {}
-      : host.patchRows(
-          rows.map((r) => r.rowKey),
-          optimisticPatch(action, tag),
-        );
+  if (action === "extract") return runExtractRows(host, rows);
+  const rollback = host.patchRows(
+    rows.map((r) => r.rowKey),
+    optimisticPatch(action, tag),
+  );
   try {
-    const result = await applyReviewAction(host.runId, rows, action, { tag });
-    if (result.extract) host.showExtract(result.extract);
-    else
-      host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
+    const result = await writeUndoable(host.runId, rows, action, { tag });
+    host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
     return true;
   } catch (error) {
     rollback();

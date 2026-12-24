@@ -34,6 +34,7 @@ import { tabId } from "../ModeTabs";
 import { MODE_LABELS, MODE_ORDER } from "../modes";
 import { targetTitle } from "../targetTitle";
 import { Viewer } from "../Viewer";
+import { onViewerMark } from "../viewerMarked";
 import {
   type ChannelLike,
   cloneable,
@@ -108,6 +109,14 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
         run: () => post({ type: "command", id }),
       }),
     ),
+    {
+      id: "review.clear",
+      label: "판정 해제 (메인 창의 같은 행)",
+      group: "review",
+      icon: "close",
+      disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
+      run: () => post({ type: "command", id: "review.clear" }),
+    },
     {
       id: "navigate.rows-for-source",
       label: "같은 출처의 다른 행 (메인 창 목록)",
@@ -274,11 +283,7 @@ export function PopoutApp() {
     };
     document.addEventListener("click", onLinkClick, true);
 
-    const onMarked = (event: Event) => {
-      const runId = (event as CustomEvent<{ runId?: string }>).detail?.runId;
-      if (runId) post({ type: "invalidate", runId });
-    };
-    window.addEventListener("rapidtriage:viewer-marked", onMarked);
+    const offMarked = onViewerMark((runId) => post({ type: "invalidate", runId }));
 
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
     const onResize = () => {
@@ -302,7 +307,7 @@ export function PopoutApp() {
       clearTimeout(boundsTimer);
       window.removeEventListener("message", onToken);
       document.removeEventListener("click", onLinkClick, true);
-      window.removeEventListener("rapidtriage:viewer-marked", onMarked);
+      offMarked();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("pagehide", onUnload);

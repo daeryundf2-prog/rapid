@@ -6,8 +6,9 @@
 
 import { useState } from "react";
 import { announce } from "../../a11y";
+import { writeUndoable } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
-import { applyReviewAction, type BatchAction, optimisticPatch, storeNotice } from "../grid/reviewActions";
+import { type BatchAction, optimisticPatch, storeNotice } from "../grid/reviewActions";
 
 const ACTIONS: BatchAction[] = ["relevant", "needs-review", "excluded", "bookmark"];
 /** Glossary labels (docs/console-glossary.md). */
@@ -41,8 +42,8 @@ export function SelectionBar({
       optimisticPatch(action),
     );
     try {
-      const result = await applyReviewAction(runId, rows, action);
-      const text = `${LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`;
+      const result = await writeUndoable(runId, rows, action);
+      const text = `${LABELS[action]}: ${result.applied}건 처리했습니다. Z로 되돌릴 수 있습니다.${storeNotice(result)}`;
       setMessage({ text, tone: "info" });
       announce(text);
     } catch (error) {
