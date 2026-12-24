@@ -1075,7 +1075,8 @@
   of cases processed before.
 - A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
   not served until the export is finished. A case report or artifact export that fails or is cancelled leaves the previous
-  one as it was. An unchanged submission manifest is not written again, so the file shown is the file downloaded.
+  one as it was, also when a program holds one of its files open on Windows. What a killed server left of one is removed
+  by the next one an hour later. An unchanged submission manifest is not written again, so the file shown is the file downloaded.
 - The Markdown and HTML case reports have the same bytes, and so the same hash, on Windows as on other systems.
 - A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
   Cancelling a finished run changes nothing.

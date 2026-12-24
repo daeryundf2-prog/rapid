@@ -149,7 +149,8 @@ def _restore_variant(source: Path, path: Path, variant: str, files: dict) -> Non
         restored = directory / path.name
         with BytesIO() as verified_md:
             _verify(source, files.get("md"), verified_md)
-            windows_lines = b"\r\n" in verified_md.getvalue()
+            lines = verified_md.getvalue()
+            windows_lines = 0 < lines.count(b"\n") == lines.count(b"\r\n")
             verified_md.seek(0)
             with TextIOWrapper(verified_md, encoding="utf-8") as markdown:
                 write_case_report_variant(markdown.read(), restored, variant)

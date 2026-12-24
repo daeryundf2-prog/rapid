@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+import time
 import unicodedata
 import unittest
 from contextlib import closing
@@ -75,6 +76,15 @@ class TextWindowTests(unittest.TestCase):
         found = self.search(0, 1_000_000, "송금")[0]
         self.assertEqual([match["line"] for match in found], [101, 102, 103])
         self.assertEqual(len({match["match_id"] for match in found}), 3)
+
+    def test_a_large_damaged_file_without_line_ends_is_searched_quickly(self) -> None:
+        self.path.write_bytes("needle 비밀 ".encode() * 30_000 + b"\xff" + "needle 송금 ".encode("cp949") * 30_000)
+        started = time.monotonic()
+        for keyword in ("비밀", "송금", "needle"):
+            found = [match["window_offset"] for match in self.search(0, 2_000_000, keyword)[0]]
+            self.assertEqual((len(found), len(set(found)), found), (1000, 1000, sorted(found)))
+        # WHY: decoding the evidence line again for every hit took about a minute; reading it once takes well under a second.
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_utf8_with_a_damaged_byte_stays_utf8(self) -> None:
         self.path.write_bytes(TEXT.encode() + b"\xff\n" + TEXT.encode())

@@ -10,7 +10,7 @@ import hashlib
 import re
 import sqlite3
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from itertools import accumulate, islice
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -225,12 +225,20 @@ class _MixedLine(NamedTuple):
     other: str
     other_codec: str
 
-    def offset_in_text(self, other_offset: int) -> int:
-        """Where in ``text`` the bytes at ``other_offset`` of ``other`` are."""
-        if self.other is self.text:
-            return other_offset
-        before = self.raw.decode(self.other_codec, "surrogateescape")[:other_offset].encode(self.other_codec, "surrogateescape")
-        return len(self.raw[: len(before)].decode(self.codec, "replace"))
+    def offsets_in_text(self) -> Generator[int, int, None]:
+        """Sent offsets of ``other`` in rising order, yields where in ``text`` their bytes are.
+
+        The line is read once for all of them: a file without line ends is one line of the whole window.
+        """
+        escaped = self.raw.decode(self.other_codec, "surrogateescape")
+        decoder = codecs.getincrementaldecoder(self.codec)(errors="replace")
+        position = size = length = 0
+        cut = b""
+        while True:
+            other_offset = yield length + len(cut.decode(self.codec, "replace"))
+            step = len(escaped[position:other_offset].encode(self.other_codec, "surrogateescape"))
+            length += len(decoder.decode(self.raw[size : size + step]))
+            position, size, cut = other_offset, size + step, decoder.getstate()[0]
 
 
 def _read_mixed_line(raw: bytes) -> _MixedLine:
@@ -263,9 +271,15 @@ def _search_mixed_text(
     search = functools.partial(search_preview_text, keywords=keywords, relative_path=relative_path, limit=limit, context=context)
     matches = search("\n".join(line.text for line in lines), stop=stop)
     found = {(match["keyword"], match["offset"]) for match in matches}
+    current = -1
     for match in search("\n".join(line.other for line in lines), stop=other_starts[last + 1]):
         number = bisect_right(other_starts, int(match["offset"])) - 1
-        line_offset = lines[number].offset_in_text(int(match["offset"]) - other_starts[number])
+        line_offset = int(match["offset"]) - other_starts[number]
+        if lines[number].other is not lines[number].text:
+            if number != current:
+                current, offsets = number, lines[number].offsets_in_text()
+                next(offsets)
+            line_offset = offsets.send(line_offset)
         offset = starts[number] + line_offset
         if offset < stop and (match["keyword"], offset) not in found:
             matches.append({**match, "match_id": _match_id(relative_path, str(match["keyword"]), offset), "offset": offset, "line_offset": line_offset})

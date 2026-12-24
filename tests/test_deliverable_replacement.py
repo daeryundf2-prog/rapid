@@ -6,7 +6,9 @@ import errno
 import hashlib
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.runops import build_run_artifact_export
-from rapidtriage.core import case_report
+from rapidtriage.core import audit, case_report
 from rapidtriage.core.artifact_export import (
     ARTIFACT_EXPORT_MANIFEST_NAME,
     artifact_export_is_whole,
@@ -54,6 +56,59 @@ class CaseReportFilesTests(DeliverableCase):
             self.write("두 번째")
         self.assertEqual(self.files(self.base), before)
         self.assertEqual(len(list(self.base.iterdir())), 5)
+
+    def test_a_file_held_open_keeps_the_whole_previous_report(self) -> None:
+        self.write("첫 번째")
+        before = self.files(self.base)
+        real = os.replace
+
+        def test_with(held: str) -> None:
+            def replace(source: object, target: object) -> None:
+                if Path(str(target)).name == held:
+                    raise PermissionError(errno.EACCES, "synthetic sharing violation")
+                real(source, target)
+
+            with mock.patch("os.replace", replace), mock.patch.object(audit, "REPLACE_RETRY_SECONDS", 0):
+                with self.assertRaises(PermissionError):
+                    self.write("두 번째")
+
+        for held in before:
+            with self.subTest(held):
+                test_with(held)
+                self.assertEqual(self.files(self.base), before)
+                self.assertEqual(len(list(self.base.iterdir())), 5)
+        with mock.patch("os.link", side_effect=OSError(errno.ENOTSUP, "synthetic")):
+            test_with("rapidtriage-case-report.pdf")
+        self.assertEqual(self.files(self.base), before)
+        self.write("두 번째")
+        self.assertTrue(all(before[name] != data for name, data in self.files(self.base).items()))
+
+    def test_a_first_report_that_cannot_be_finished_leaves_nothing(self) -> None:
+        real = os.replace
+
+        def replace(source: object, target: object) -> None:
+            if str(target).endswith(".pdf"):
+                raise PermissionError(errno.EACCES, "synthetic sharing violation")
+            real(source, target)
+
+        with mock.patch("os.replace", replace), mock.patch.object(audit, "REPLACE_RETRY_SECONDS", 0):
+            with self.assertRaises(PermissionError):
+                self.write("첫 번째")
+        self.assertEqual(list(self.base.iterdir()), [])
+
+    def test_what_a_killed_server_left_is_removed_and_a_running_one_is_not(self) -> None:
+        old = time.time() - 2 * audit.STALE_TEMP_SECONDS
+        folders = {name: self.base / f".{name * 12}.part" for name in ("a", "b", "c")}
+        for folder in (*folders.values(), self.base / ".evidence.part"):
+            folder.mkdir()
+            (folder / "rapidtriage-case-report.md").write_text("half", encoding="utf-8")
+        lock = audit.try_lock_file(folders["b"] / ".lock")
+        self.addCleanup(os.close, lock)
+        for folder in (folders["a"], folders["b"], self.base / ".evidence.part"):
+            os.utime(folder, (old, old))
+        self.write("본문")
+        left = {path.name for path in self.base.iterdir() if path.is_dir()}
+        self.assertEqual(left, {folders["b"].name, folders["c"].name, ".evidence.part"})
 
     def test_the_text_formats_are_the_same_on_windows(self) -> None:
         real = io.open
@@ -118,10 +173,10 @@ class RunDeliverableTests(DeliverableCase):
 
         shown = client.get(f"{url}/submission-manifest").json()
         path = self.output / "rapidtriage-submission-manifest.json"
-        audit = audit_path_for(path).read_bytes()
+        recorded_before = audit_path_for(path).read_bytes()
         served = client.get(f"{url}/submission-manifest/file")
         self.assertEqual((served.json(), served.content), (shown, path.read_bytes()))
-        self.assertEqual(audit_path_for(path).read_bytes(), audit)
+        self.assertEqual(audit_path_for(path).read_bytes(), recorded_before)
 
         source = Path(shown["items"][0]["evidence"]["path"])
         source.write_bytes(source.read_bytes()[::-1])
