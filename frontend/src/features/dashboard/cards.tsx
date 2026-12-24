@@ -274,7 +274,7 @@ export function KeywordCard({
                 {count ?? (
                   <span className="dash-pending" title="불러오는 중">
                     <Icon name="spinner" className="dash-spin" />
-                    <span className="sr-only">불러오는 중</span>
+                    <span className="visually-hidden">불러오는 중</span>
                   </span>
                 )}
               </td>

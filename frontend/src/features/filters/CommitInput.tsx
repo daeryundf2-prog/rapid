@@ -34,7 +34,7 @@ export function CommitInput(props: {
   }, [text, onCommit, clearOnEnter]);
   return (
     <label className={`filter-field${props.stacked ? " is-stacked" : ""} ${props.className ?? ""}`}>
-      <span className={props.stacked ? "popover-title" : "sr-only"}>{props.label}</span>
+      <span className={props.stacked ? "popover-title" : "visually-hidden"}>{props.label}</span>
       <input
         type="text"
         value={text}

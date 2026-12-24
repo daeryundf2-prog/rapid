@@ -59,7 +59,7 @@ export function IncidentRange() {
         onChange={(bound) => setManual(bound ?? "")}
         onValidityChange={setValid}
       />
-      <label className="sr-only" htmlFor={spanId}>
+      <label className="visually-hidden" htmlFor={spanId}>
         앞뒤 시간
       </label>
       <select id={spanId} value={span} onChange={(event) => setSpan(Number(event.target.value))}>
@@ -158,7 +158,7 @@ export function ClockSection() {
           ))}
         </select>
         <span aria-hidden="true">–</span>
-        <label htmlFor={endId} className="sr-only">
+        <label htmlFor={endId} className="visually-hidden">
           끝 시
         </label>
         <select

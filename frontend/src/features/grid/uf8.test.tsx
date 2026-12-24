@@ -169,7 +169,7 @@ describe("condition line (U-F8)", () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "상태 필터: 재검토" }));
     expect(trigger.querySelector("strong")).toBeNull();
-    expect(trigger.querySelector(".sr-only")?.textContent).toContain("상태 재검토");
+    expect(trigger.querySelector(".visually-hidden")?.textContent).toContain("상태 재검토");
     expect(trigger.getAttribute("aria-label") ?? trigger.textContent).toMatch(/^조건/);
     fireEvent.click(screen.getByTestId("filter-save"));
     expect(savedConditions().map((s) => s.name)).toEqual(["상태 재검토"]);

@@ -189,7 +189,7 @@ export function FilterBar(props: FilterBarProps) {
         {props.lead}
         <label className="filter-field filter-search">
           {/* The scope, not just "검색어": this box filters the open list (console complexity review). */}
-          <span className="sr-only">이 목록에서 찾기</span>
+          <span className="visually-hidden">이 목록에서 찾기</span>
           <Icon name="search" className="filter-search-icon" />
           <input
             ref={props.filterRef}
@@ -305,11 +305,11 @@ export function FilterBar(props: FilterBarProps) {
             <span>조건</span>
             {count ? (
               <>
-                <span className="sr-only">: {appliedSummary}</span>
+                <span className="visually-hidden">: {appliedSummary}</span>
                 <span className="filter-count" aria-hidden="true">
                   {count}
                 </span>
-                <span className="sr-only">{count}개 적용</span>
+                <span className="visually-hidden">{count}개 적용</span>
               </>
             ) : null}
           </button>

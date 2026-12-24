@@ -82,7 +82,7 @@
   min-width: 0;
 }
 
-.filter-field > span:not(.sr-only):not(.popover-title):not(.filter-range-label) {
+.filter-field > span:not(.visually-hidden):not(.popover-title):not(.filter-range-label) {
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }

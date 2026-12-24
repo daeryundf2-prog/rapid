@@ -258,7 +258,7 @@ export function BatchBar({
           }}
         >
           <label>
-            <span className="sr-only">태그</span>
+            <span className="visually-hidden">태그</span>
             <input
               ref={inputRef}
               value={tag}
@@ -291,7 +291,7 @@ export function BatchBar({
           }}
         >
           <label>
-            <span className="sr-only">메모 (선택 {selectedCount}건에 동일 적용)</span>
+            <span className="visually-hidden">메모 (선택 {selectedCount}건에 동일 적용)</span>
             <textarea
               ref={noteRef}
               value={note}
