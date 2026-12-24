@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCommand } from "../../commands/registry";
 import { parseHash } from "../../router";
@@ -245,6 +246,36 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     expect(document.activeElement).toBe(item("증거 소스"));
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp" });
     expect(document.activeElement).toBe(item("증거 소스"));
+  });
+
+  it("keeps a group folded that holds the selected node, also when the counts change", async () => {
+    let eventCount = 100;
+    const table = routes();
+    mockFetch({
+      ...table,
+      "GET /api/runs/r1/tree": () =>
+        JSON.parse(JSON.stringify(table["GET /api/runs/r1/tree"]).replaceAll("100", String(eventCount))),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <EvidenceTree runId="r1" />
+      </QueryClientProvider>,
+    );
+    await openGroups();
+    await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
+    const fold = () => fireEvent.click(item("이벤트 로그").querySelector(".case-tree-twisty") as Element);
+    fold();
+    fireEvent.click(item("전체 이벤트 로그(EVTX·ETL)"));
+    await waitFor(() =>
+      expect(item("전체 이벤트 로그(EVTX·ETL)").getAttribute("aria-selected")).toBe("true"),
+    );
+    fold();
+    expect(item("이벤트 로그").getAttribute("aria-expanded")).toBe("false");
+    eventCount = 250;
+    await act(() => client.invalidateQueries({ queryKey: ["run-tree", "r1"] }));
+    await waitFor(() => expect(item("이벤트 로그").textContent).toContain("250"));
+    expect(item("이벤트 로그").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("expands with ArrowRight, steps to the child, and back to the parent with ArrowLeft", async () => {

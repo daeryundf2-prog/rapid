@@ -93,12 +93,13 @@ export function useTreeView(runId: string, fullModel: TreeModelNode[]) {
   );
 
   // Open the domain (and group, e.g. 실행 흔적 › Amcache) that holds the selected node (deep links, 결과 보기 →).
+  // Only a new selection or place opens it: new counts leave a group the examiner folded closed.
+  const holders = JSON.stringify(selectedId ? (pathTo(model, selectedId)?.slice(0, -1) ?? []) : []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selecting another node of the same folded group opens it too
   useEffect(() => {
-    if (!selectedId) return;
-    const open = pathTo(model, selectedId)?.slice(0, -1) ?? [];
-    if (!open.length) return;
+    const open: string[] = JSON.parse(holders);
     setExpanded((prev) => (open.every((id) => prev.has(id)) ? prev : new Set([...prev, ...open])));
-  }, [model, selectedId]);
+  }, [holders, selectedId]);
 
   return {
     showEmpty,
