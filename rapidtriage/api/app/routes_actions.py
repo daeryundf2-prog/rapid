@@ -49,6 +49,7 @@ from .actions import (
     profile,
     resolve_selection,
 )
+from .case_workspace import refuse_unwritable_run_output
 from .finished_runs import get_finished_job
 from .helpers import (
     decided_author,
@@ -374,6 +375,7 @@ def mark_selected_rows(
         if request.memory is not None:
             payload["memory"] = {"would_write": "decision", "source_count": min(len(resolved.targets), SOURCES_MAX)}
         return payload
+    refuse_unwritable_run_output(store, run_id)
     memory = _mark_memory(store, run_id, request, reviewer, resolved.targets, mark) if request.memory is not None else None
     handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
     batch = CaseDbReviewBatchRequest(

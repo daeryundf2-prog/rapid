@@ -15,7 +15,14 @@ import { cachedSourceRow } from "../../viewer/sourceRecord";
 import { registerCommand, registerLocalCommand } from "../adapter";
 import { baseName, isRecord } from "../columns/common";
 import { type BatchAction, MARK_LABELS } from "../reviewActions";
-import { extractDisabledReason, type GridCommandHost, NO_PATH, NO_ROW, NO_SELECTION } from "./host";
+import {
+  extractDisabledReason,
+  type GridCommandHost,
+  NO_PATH,
+  NO_ROW,
+  NO_SELECTION,
+  shownSelectedRows,
+} from "./host";
 import { buildRowOcrCommand, OCR_SELECTED_COMMAND, ocrCommand } from "./ocr";
 import {
   buildRowExtractCommand,
@@ -69,7 +76,9 @@ function batchCommand(action: BatchAction, host: () => GridCommandHost): Command
         if (rows.length < SELECTION_SCOPE_MIN) return BATCH_NEEDS_TWO;
         return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
       }
-      return action === "extract" ? extractDisabledReason(h, rows) : undefined;
+      const shown = shownSelectedRows(h);
+      if (shown.length === 0) return NO_SELECTION;
+      return action === "extract" ? extractDisabledReason(h, shown) : undefined;
     },
     run: async (ctx) => {
       const h = host();
@@ -228,8 +237,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
   // Palette / BatchBar: the ticked rows, else the focused row. The row menu has its own entry
   // (ROW_OCR_COMMAND) that targets the right-clicked row instead (review #99 P2).
   const ocrRows = (): GridRow[] => {
-    const selected = host().getSelectedRows();
-    if (selected.length) return selected;
+    if (host().getSelectedRows().length) return shownSelectedRows(host());
     const row = focused();
     return row ? [row] : [];
   };

@@ -583,6 +583,14 @@
 - 메타 탭의 항목 이름과 값, 뷰어의 한계 안내를 한국어로 적습니다. 콘솔 전체에서 분석관과 검토자라는 말만 씁니다.
 - 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
   표시와 함께 목록에 나옵니다.
+- API access fixes. `GET /api/runs/{id}/report` (the text report) needs the `export` grant with case grants and
+  leaves a download record, like the other report files. `source-hex-range` download records name the `offset` and
+  `length`, so each range read is its own record. A retry ("이어서 실행"/"처음부터 다시") of a case run is linked to the
+  same case and evidence, and a run linked to a case after it ran in its default folder records that folder; both
+  stayed out of the case before and were refused under case grants. Term counts, hash lookups, row selection and
+  mark previews work for a run whose output folder may not be written. With case grants, a caller without a grant on
+  a run gets the same refusal as for any run, never that run's output folder. A case folder (`case_root`) must be
+  an allowed output folder (422 at case creation, not later at every case run).
 - A list or search condition that is sent without a usable value (`extension=`, `weekday=,`, `source=,`) is a 422, and so are
   unknown run ids of `GET /api/ioc/cross-device`. They were dropped before, and every row was shown as if it had matched.
   Unknown search sources, review statuses and verification statuses are refused; they gave 0 hits. `docs` is accepted
@@ -1056,6 +1064,28 @@
   means carries `participants_status`.
 - A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
 - A Google Drive permission change without a sharing state in the log is a permission change, not a share.
+- Search: counting several queries in one `search/count` request no longer adds the regex hits of an
+  earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
+  An incremental index update changes `index.generation` in query and count answers, so result pages,
+  cursors and counts from before the update are no longer mixed with newer ones (the console asks to search
+  again). `around:` uses every time of the reference row (and warns past 256 separate windows), `gap:` says
+  when more than 500 gaps were cut (`histogram.gaps_truncated`), and `data.<field>:` warns that letters
+  outside A-Z keep their case.
+- Case search: matches are ranked within every 500 of a source, and every page reads the rows the first page scanned
+  (kept in the cursor), so a page no longer repeats or skips rows of the page before, also past the first 500 rows. In a
+  search by review status, rows marked between two pages still move the pages after them.
+  A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
+  documents source as partially searched.
+- Running again into the folder of an earlier run: a rebuilt `docs-extract`/`files-extract` manifest no longer lists every
+  file as `destination-exists` and drops the earlier digests; the earlier copies move to `<folder>-previous-<n>` with
+  their manifest rewritten to the moved paths (`moved_from`, `moved_to`), and fresh copies are hashed; a run without
+  extraction leaves such a folder in place, with a warning, when it cannot be moved. Skipping only one
+  of the two extract tasks no longer copies both. Before Sleuth Kit extracts an E01 or raw image into a folder that holds
+  files of the built-in readers, these and the records about them move to `native-partial-<n>`; files whose tool no record
+  names move to `earlier-partial-<n>` and are called unknown. A Sleuth Kit result stays where it is.
+- The console refuses a new run into a folder with the results of a run that failed or was killed, as it does for a
+  finished one, unless overwriting is asked for.
+  A queued or running job no longer shows the progress and outputs of the earlier run in its folder.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
   documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office

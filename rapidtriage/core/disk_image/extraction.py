@@ -32,7 +32,14 @@ from ..e01 import (
     sleuthkit_direct_fs_probe,
     tsk_recover_tool_inputs_match,
 )
-from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
+from ..e01.checkpoint import (
+    BUILT_IN_READER,
+    EARLIER_OUTPUT_PENDING,
+    NATIVE_PARTITION_TOOL,
+    TOOL_UNKNOWN,
+    load_e01_stage_checkpoint,
+    write_e01_stage_checkpoint,
+)
 from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.fat_times import complete_fat_times
 from ..e01.gap_stage import (
@@ -44,9 +51,12 @@ from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
 from ..e01.stage_folder import (
     claim_extraction_folder,
+    earlier_output,
     holds_extracted_files,
     refuse_former_default,
     refuse_other_partition,
+    set_aside_earlier_output,
+    stage_listing,
 )
 from ..e01.workflow_records import sector_offset_arguments, table_sector_size
 from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
@@ -441,8 +451,11 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
-    def start(start_sector: int | None) -> None:
-        """Refuse files of another partition; else name the image and partition before the first file is written."""
+    def start(start_sector: int | None, tool_inputs: Mapping[str, object], earlier: str = "") -> None:
+        """Refuse files of another partition; else name the image and partition before the first file is written.
+
+        ``tool_inputs`` names the tool about to write, ``earlier`` the one whose files have to leave the folder first.
+        """
         try:
             refuse_other_partition(extract_dir, earlier_sector, start_sector)
         except E01ExtractionError as exc:
@@ -455,8 +468,13 @@ def extract_raw_image_to_directory(
                 "requested_start_sector": partition_start_sector,
                 "partition_start_sector": start_sector,
                 "completed": False,
+                "tool_inputs": tool_inputs,
+                **({EARLIER_OUTPUT_PENDING: earlier} if earlier else {}),
             },
         )
+
+    earlier = earlier_output(stage, extract_dir, checkpoint)
+    sleuth_kit_inputs = {"recovery_tool": "tsk_recover"}
 
     # WHY: a record of a partition the examiner named does not say which evidence partition a request without one means.
     same_request = partition_start_sector is not None or checkpoint.get("requested_start_sector", 0) is None
@@ -468,15 +486,28 @@ def extract_raw_image_to_directory(
         return resume()
 
     if missing or is_readable_disc(image_paths):
-        start(native_start_sector(lambda: RawMediaHandle(*contiguous_raw_parts(image_paths)), partition_start_sector))
-        native = recover_raw_image(
-            source_path,
-            image_paths,
-            stage,
-            extract_dir,
-            partition_start_sector=partition_start_sector,
-            on_progress=on_progress,
+        attempted = BUILT_IN_READER if earlier == BUILT_IN_READER or not holds_extracted_files(stage, extract_dir) else TOOL_UNKNOWN
+        before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME)
+        start(
+            native_start_sector(lambda: RawMediaHandle(*contiguous_raw_parts(image_paths)), partition_start_sector),
+            {"partition_tool": NATIVE_PARTITION_TOOL},
+            attempted,
         )
+        try:
+            native = recover_raw_image(
+                source_path,
+                image_paths,
+                stage,
+                extract_dir,
+                partition_start_sector=partition_start_sector,
+                on_progress=on_progress,
+            )
+        except BaseException:
+            if checkpoint and stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME) == before:
+                # WHY: a built-in attempt that wrote no evidence copy leaves the earlier stage record (a Sleuth Kit
+                # result stays resumable and is not later taken for built-in output).
+                write_e01_stage_checkpoint(checkpoint_path, checkpoint)
+            raise
         recovery_mode = "whole-image" if native.whole_image else "partition-offset"
         write_e01_stage_checkpoint(
             checkpoint_path,
@@ -488,7 +519,7 @@ def extract_raw_image_to_directory(
                 "recovery_mode": recovery_mode,
                 "recovery_scope": native.recovery_scope,
                 "tool_inputs": {
-                    "partition_tool": "native-mbr-gpt",
+                    "partition_tool": NATIVE_PARTITION_TOOL,
                     "recovery_tool": native.recovery_scope["tool"],
                     "recovery_scope": native.recovery_scope,
                 },
@@ -496,6 +527,8 @@ def extract_raw_image_to_directory(
                 "recovered_root_manifest": native.recovered_manifest,
                 "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
                 "command_history": [native.history],
+                # WHY: evidence copies of an earlier Sleuth Kit run stay in the folder, so its tool stays unknown.
+                **({EARLIER_OUTPUT_PENDING: attempted} if attempted == TOOL_UNKNOWN else {}),
                 "completed": True,
                 "resume_ready": True,
             },
@@ -534,7 +567,16 @@ def extract_raw_image_to_directory(
     )
     if resume_ready and earlier_sector == (start_sector or 0):
         return resume()
-    start(start_sector)
+    # WHY: evidence copies of the built-in readers, or of an unknown tool, are moved aside before Sleuth Kit writes into the
+    # same folder, after the partition check; the checkpoint names the tool until they are gone, so a retry still finds them.
+    start(start_sector, sleuth_kit_inputs, earlier)
+    set_aside_notes: list[str] = []
+    if earlier:
+        try:
+            set_aside_notes = set_aside_earlier_output(stage, extract_dir, earlier)
+        except E01ExtractionError as exc:
+            raise DiskImageExtractionError(str(exc)) from exc
+        start(start_sector, sleuth_kit_inputs)
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
@@ -613,6 +655,6 @@ def extract_raw_image_to_directory(
         split_set_profile=split_set_profile,
         recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
         command_history=tuple(command_history),
-        warnings=(*_recovery_warnings(partition_table, start_sector), *gap_warnings),
+        warnings=(*set_aside_notes, *_recovery_warnings(partition_table, start_sector), *gap_warnings),
         recovery_scope=recovery_scope,
     )

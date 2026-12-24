@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import itertools
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -601,23 +603,44 @@ def _run_extract_stage(
     files_payload: dict[str, object],
     reuse: StageReuse,
 ) -> tuple[dict[str, object], dict[str, object]]:
-    """Copy the selected documents and files out (opt-in); the two extract manifests."""
+    """Copy the selected documents and files out (opt-in); the two extract manifests.
+
+    Each of ``docs-extract`` and ``files-extract`` runs unless the plan left it out. A manifest that is written
+    again (not reused) first moves the copies an earlier run left beside its folder, so the new manifest lists
+    every copy in the folder with its digest. Without extraction, an earlier folder that cannot be moved stays as it
+    is, with its manifest, and the placeholder says so.
+    """
     paths = state.paths
     state.progress.begin_stage("extract")
+    kept_earlier: set[Path] = set()
 
     def extract(
-        stage: str, source: Path, payload: dict[str, object], directory: Path, manifest: Path, **selection: Sequence[str]
+        stage: str,
+        source: Path,
+        payload: dict[str, object],
+        directory: Path,
+        manifest: Path,
+        source_command: str,
+        **selection: Sequence[str],
     ) -> dict[str, object]:
-        extracted, reused = load_or_build_json(
-            manifest,
-            resume=reuse.resume,
-            expected_command="extract",
-            required_keys=("summary", "entries", "skipped"),
-            reuse_binding=reuse.bindings[stage],
-            # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
-            # copies; the run summary names the build that selected them.
-            same_producer=False,
-            producer=lambda: run_extract(
+        if not options.extract_enabled or state.planned_out(stage) is not None:
+            # Extraction is opt-in: write manifest-shaped placeholders so output
+            # paths stay present and downstream summary/report consumers see the
+            # same keys with zero counts — only the copy+hash work is skipped.
+            placeholder = build_disabled_extract_payload(source, directory, source_command=source_command)
+            try:
+                _set_aside_earlier_copies(directory, manifest)
+            except RunModeError as exc:
+                kept_earlier.add(manifest)
+                placeholder["warnings"] = [
+                    f"이전 실행이 추출한 사본 폴더를 옮기지 못해({exc.__cause__}) 그 폴더와 목록을 그대로 두었습니다. "
+                    f"그 목록은 이전 실행의 것입니다: {directory}"
+                ]
+            return placeholder
+
+        def produce() -> dict[str, object]:
+            _set_aside_earlier_copies(directory, manifest)
+            return run_extract(
                 source,
                 directory,
                 dry_run=options.dry_run,
@@ -627,43 +650,84 @@ def _run_extract_stage(
                 overwrite=options.overwrite,
                 payload=payload,
                 **selection,
-            ),
+            )
+
+        extracted, reused = load_or_build_json(
+            manifest,
+            resume=reuse.resume,
+            expected_command="extract",
+            required_keys=("summary", "entries", "skipped"),
+            reuse_binding=reuse.bindings[stage],
+            # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
+            # copies; the run summary names the build that selected them.
+            same_producer=False,
+            producer=produce,
         )
         if reused:
             state.reused_outputs.add(stage)
         state.checkpoint(stage, manifest, reused=reused)
         return extracted
 
-    planned = (
-        state.planned_out("docs-extract") and state.planned_out("files-extract") if options.extract_enabled else None
+    docs_extract = extract(
+        "docs-extract", paths.docs, docs_payload, paths.docs_extract_dir, paths.docs_extract_manifest, "docs",
+        kinds=options.profile.docs_extract_kinds,
     )
-    if options.extract_enabled and planned is None:
-        docs_extract = extract(
-            "docs-extract", paths.docs, docs_payload, paths.docs_extract_dir, paths.docs_extract_manifest,
-            kinds=options.profile.docs_extract_kinds,
-        )
-        files_extract = extract(
-            "files-extract", paths.files, files_payload, paths.files_extract_dir, paths.files_extract_manifest,
-            categories=options.profile.file_extract_categories,
-        )
-    else:
-        # Extraction is opt-in: write manifest-shaped placeholders so output
-        # paths stay present and downstream summary/report consumers see the
-        # same keys with zero counts — only the copy+hash work is skipped.
-        docs_extract = build_disabled_extract_payload(
-            paths.docs,
-            paths.docs_extract_dir,
-            source_command="docs",
-        )
-        files_extract = build_disabled_extract_payload(
-            paths.files,
-            paths.files_extract_dir,
-            source_command="files",
-        )
-    write_result(docs_extract, paths.docs_extract_manifest)
-    write_result(files_extract, paths.files_extract_manifest)
+    # WHY: the digests of the evidence copies are on disk before the next step can fail.
+    if paths.docs_extract_manifest not in kept_earlier:
+        write_result(docs_extract, paths.docs_extract_manifest)
+    files_extract = extract(
+        "files-extract", paths.files, files_payload, paths.files_extract_dir, paths.files_extract_manifest, "files",
+        categories=options.profile.file_extract_categories,
+    )
+    if paths.files_extract_manifest not in kept_earlier:
+        write_result(files_extract, paths.files_extract_manifest)
     state.finish("extract")
     return docs_extract, files_extract
+
+
+def _set_aside_earlier_copies(directory: Path, manifest: Path) -> None:
+    """Move ``directory`` to ``<name>-previous-<n>`` when it holds anything besides ``manifest``.
+
+    The moved manifest is rewritten to name the moved copies (``output_dir``, each ``extracted_path``) and records
+    ``moved_from``/``moved_to``: the original paths hold the new run's copies.
+    """
+    if not directory.is_dir() or all(child == manifest for child in directory.iterdir()):
+        return
+    aside = next(
+        path
+        for number in itertools.count(1)
+        if not (path := directory.with_name(f"{directory.name}-previous-{number}")).exists()
+    )
+    # WHY: written before the folder moves, so that a full disk leaves the evidence copies and their manifest together.
+    rewritten = directory / f".{manifest.name}.moved"
+    try:
+        payload = _moved_manifest(directory, manifest, aside)
+        if payload is not None:
+            write_result(payload, rewritten)
+        directory.rename(aside)
+    except OSError as exc:
+        rewritten.unlink(missing_ok=True)
+        raise RunModeError(
+            f"이전 실행이 추출한 사본 폴더를 옮기지 못해 추출하지 않았습니다({exc}). "
+            f"폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {directory}"
+        ) from exc
+    if payload is not None:
+        (aside / rewritten.name).replace(aside / manifest.name)
+
+
+def _moved_manifest(directory: Path, manifest: Path, aside: Path) -> dict[str, object] | None:
+    """The manifest of ``directory`` as it reads after the move to ``aside``; ``None`` without a readable one."""
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for entry in payload.get("entries") or ():
+        if isinstance(entry, dict) and isinstance(entry.get("relative_path"), str):
+            entry["extracted_path"] = str(aside / entry["relative_path"])
+    payload.update(output_dir=str(aside), moved_from=str(directory), moved_to=str(aside))
+    return payload
 
 
 def _run_timeline_stage(
