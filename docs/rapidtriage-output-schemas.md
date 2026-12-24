@@ -987,7 +987,7 @@ Plan: `docs/plans/search-2026-10-13.md` §3.0. Builder: `rapidtriage/core/search
 
 - `search`, `search-index`, `indicators`, `timeline-export`, `reproducibility-kit`, `case-db --import-run`, `case-catalog --add-run` and `run-attach-validation-diff` read and write the outputs in the folder they are given, not the paths of the original run its summary records. An output recorded outside the original run folder is refused (exit 2). `source-read` and `source-search` open the evidence at its recorded place.
 - An artifacts payload's rows are its `records_file` beside the payload; `records_path` is the absolute path at collection time.
-- `rapidtriage-run-validation-diff-attachments.audit.json` keeps the replaced folder as `declared_output_dir`.
+- `rapidtriage-run-validation-diff-attachments.audit.json` keeps the replaced folder as `declared_output_dir`. The summary of a run read from a copied or moved folder carries the folder it was made in as `recorded_output_dir`; its case DB and search index name their outputs there.
 
 ## Case intake: workspace case DB and `processing-snapshot.json` (AXIOM adoption E1)
 
