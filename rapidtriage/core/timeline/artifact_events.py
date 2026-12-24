@@ -199,7 +199,7 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         name = Path(artifact_path).name or artifact_path
         original = str(context.get("original_path") or "")
         payload = str(context.get("paired_payload_path") or "")
-        bin_file, index = ("휴지통", "INFO2") if context.get("source_format") == "recycler-info2" else ("$R", "$I")
+        bin_file, index = ("휴지통", "INFO2") if "$I" not in name.upper() else ("$R", "$I")
         if context.get("recycle_body_status") == "missing":
             body = f"대응 본문 없음({bin_file} 없음, 내용 복원 불가)"
         elif context.get("recycle_body_status") == "present":

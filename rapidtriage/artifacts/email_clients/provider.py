@@ -152,12 +152,20 @@ class EmailClientsProvider:
         for path in legacy_files(root, OUTLOOK_EXPRESS_STORE):
             folders.setdefault(path.parent, []).append(path)
         for folder, stores in folders.items():
-            profile = evidence_profile_folder(stores[0], root)
-            run = _ClientRun(OUTLOOK_EXPRESS, profile.name if profile is not None else "", folder)
-            for path in stores:
-                run.folders.append({"folder": path.stem, "path": str(path), "bytes": path.stat().st_size, "status": "not-read"})
-                run.sources.append({"path": str(path), "format": "outlook-express-dbx", "status": "not-read"})
-            yield self._profile_row(run)
+            yield from isolated_rows(
+                self.name,
+                folder,
+                lambda folder=folder, stores=stores: [self._outlook_express_profile(root, folder, stores)],
+                subject_ko="Outlook Express 폴더를",
+            )
+
+    def _outlook_express_profile(self, root: Path, folder: Path, stores: list[Path]) -> ArtifactRecord:
+        profile = evidence_profile_folder(stores[0], root)
+        run = _ClientRun(OUTLOOK_EXPRESS, profile.name if profile is not None else "", folder)
+        for path in stores:
+            run.folders.append({"folder": path.stem, "path": str(path), "bytes": path.stat().st_size, "status": "not-read"})
+            run.sources.append({"path": str(path), "format": "outlook-express-dbx", "status": "not-read"})
+        return self._profile_row(run)
 
     def _collect_user(self, user_home: Path) -> Iterator[ArtifactRecord]:
         profiles_dir = user_home.joinpath(*THUNDERBIRD_PARTS)

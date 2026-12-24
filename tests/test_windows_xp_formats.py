@@ -13,6 +13,7 @@ from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvide
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
 from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
+from rapidtriage.core.timeline.artifact_events import build_artifact_summary
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from tests.test_parser_quality_registry import (
     REG_BINARY,
@@ -151,6 +152,7 @@ class RecyclerIndexTests(XpTestCase):
             (*(first[key] for key in ("original_path", "deleted_at", "sid_hint", "recycle_id", "recycle_body_status", "record_state")), first["recovery"]["deletion_state"]),
         )
         self.assertTrue(str(first["paired_payload_path"]).endswith("Dc1.exe"))
+        self.assertIn("대응 휴지통 본문 있음: Dc1.exe", build_artifact_summary("recycle-bin-entry", str(first["source_path"]), first))
         self.assertEqual(("C:\\b.txt", "missing", "removed-from-bin"), (second["original_path"], second["recycle_body_status"], second["record_state"]))
         self.assertEqual(("directory", "present"), (third["paired_payload_kind"], third["recycle_body_status"]))
 

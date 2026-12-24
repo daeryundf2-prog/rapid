@@ -78,11 +78,19 @@ def xp_profile_parts(parts: Sequence[str]) -> tuple[str, ...]:
     return below if parts[1] == "Roaming" else ("Local Settings", *below)
 
 
+def _is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        # WHY: a profile that refuses access has its own row from the collector.
+        return False
+
+
 def unread_xp_folder_notes(root: Path, folders: Iterable[tuple[str, Sequence[str]]]) -> list[str]:
     """Notes for the programs whose data folder is only read at its ``AppData`` place, and is at the XP one here."""
     homes = list(iter_windows_user_homes(root))
     return [
         unread_note(root, f"윈도우 XP 위치의 {label} 폴더", "그 프로그램의 기록", found)
         for label, parts in folders
-        if (found := [path for home in homes if (path := home.joinpath(*xp_profile_parts(parts))).is_dir()])
+        if (found := [path for home in homes if _is_folder(path := home.joinpath(*xp_profile_parts(parts)))])
     ]
