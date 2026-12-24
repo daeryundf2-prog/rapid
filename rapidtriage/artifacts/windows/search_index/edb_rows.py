@@ -14,18 +14,17 @@ from typing import Literal
 
 from ....core.models import ArtifactRecord
 from ..._shared import filetime_to_iso
-from ..ese_native import RECORD_STRUCTURE_INVALID, EseDatabase
+from ..ese_native import PAGE_CHECKSUM_MISMATCH, RECORD_STRUCTURE_INVALID, EseDatabase
 from ..xpress_huffman import XpressHuffmanError, decompress
 from .exports import build_search_index_entry
 
-# Byte order of the FILETIME and size columns, which are raw bytes, by the table: Windows 7 and Windows 8 or later.
+# WHY: evidence format: byte order of the FILETIME and size columns, which are raw bytes, by the table: Windows 7 and Windows 8 or later.
 PROPERTY_TABLES: dict[str, Literal["little", "big"]] = {"SystemIndex_PropertyStore": "little", "SystemIndex_0A": "big"}
 MAX_EDB_BYTES = 512 * 1024 * 1024
 MAX_EDB_ROWS = 200_000
 MAX_VALUE_TEXT = 4000
 COLUMN_NUMBER = re.compile(r"^\d+[A-Z]?-")
 FILETIME_1980, FILETIME_2100 = 119_600_064_000_000_000, 157_469_184_000_000_000
-# Properties that say what was indexed, from where and when; some hundred others describe media and layout.
 KEPT_PROPERTIES = frozenset(
     (
         "DocID", "WorkID", "System_ItemPathDisplay", "System_ItemUrl", "System_ItemNameDisplay", "System_FileName",
@@ -100,8 +99,13 @@ def property_value(name: str, value: object, order: Literal["little", "big"], ra
 
 def _database_gaps(database: EseDatabase) -> Iterator[str]:
     """What is known to be missing from a walked database, in Korean."""
-    if pages := len({number for number, _reason in database.page_failures}):
+    if pages := len({number for number, _reason in database.page_failures} - database.damaged_pages):
         yield f"페이지 {pages:,}개를 읽지 못함(잘렸거나 손상된 파일)"
+    if database.damaged_pages:
+        yield (
+            f"페이지 {len(database.damaged_pages):,}개의 체크섬이 맞지 않음. 그 페이지의 행은 빠졌거나 값이 틀릴 수 있음"
+            f"(읽은 행에는 page_checksum={PAGE_CHECKSUM_MISMATCH})"
+        )
     if database.limitations:
         yield "정상 종료되지 않은 데이터베이스(dirty)라 트랜잭션 로그에만 있는 최근 행이 빠졌을 수 있음"
 
@@ -113,7 +117,7 @@ def iter_edb_rows(path: Path, source_hashes: Mapping[str, str], gaps: list[str])
             gaps.append(f"파일이 {MAX_EDB_BYTES // 1024**2:,} MB를 넘음")
             return
         database = EseDatabase(path.read_bytes())
-    except Exception as exc:  # a damaged database must not stop the collector
+    except Exception as exc:
         gaps.append(f"데이터베이스를 열지 못함({type(exc).__name__})")
         return
     table = next((item for name in PROPERTY_TABLES for item in database.tables if item.name == name), None)
@@ -141,6 +145,7 @@ def iter_edb_rows(path: Path, source_hashes: Mapping[str, str], gaps: list[str])
                 coverage_status="native-row-decoded",
                 source_table=table.name,
                 source_offset=node.record_file_offset,
+                **({"page_checksum": PAGE_CHECKSUM_MISMATCH} if PAGE_CHECKSUM_MISMATCH in markers else {}),
                 **({"raw_times": raw_times} if raw_times else {}),
                 **({"unreadable_properties": unread} if unread else {}),
             )

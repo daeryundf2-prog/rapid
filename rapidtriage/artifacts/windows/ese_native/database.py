@@ -18,6 +18,7 @@ from .constants import (
     ESE_MAX_LONG_VALUE_CHUNKS,
     ESE_MAX_PAGES,
     ESE_PAGE_SIZES,
+    PAGE_CHECKSUM_MISMATCH,
     PAGE_FLAG_NEW_RECORD_FORMAT,
     RECORD_DECODE_ERRORS,
     RECORD_STRUCTURE_INVALID,
@@ -26,7 +27,7 @@ from .constants import (
     SYSOBJ_TABLE,
     TABLE_CATALOG_INCOMPLETE,
 )
-from .pages import EseColumn, EseNode, EsePage, read_u32
+from .pages import EseColumn, EseNode, EsePage, page_checksum_matches, read_u32
 from .records import EseRecordData
 from .tables import EseRow, EseTable, _off_every_longest_increasing_run
 from .values import decompress_ese_value
@@ -83,6 +84,8 @@ class EseDatabase:
         # (page number, reason). Callers slice it around a table walk to
         # attribute losses; page() never caches a failed page.
         self.page_failures: list[tuple[int, str]] = []
+        # WHY: evidence of a page whose checksum does not hold is listed as a failure and still read: rows may be wrong or missing.
+        self.damaged_pages: set[int] = set()
         # Every record whose structure could not be decoded, in walk order;
         # the record is reported (marker + location), never silently dropped.
         self.record_failures: list[dict[str, object]] = []
@@ -146,15 +149,14 @@ class EseDatabase:
         if len(buf) != self.page_size or len(buf) < 44:
             self.page_failures.append((num, "short-page"))
             return None
-        if buf.count(0) == len(buf):
-            # WHY: a page in use has at least its flags; zeros are a hole of the copy, and would read as a page without rows.
-            self.page_failures.append((num, "zero-filled-page"))
-            return None
         try:
             page = EsePage(num, buf, is_small_page=self.is_small_page)
         except (IndexError, struct.error):
             self.page_failures.append((num, "page-structure-invalid"))
             return None
+        if not page_checksum_matches(num, buf):
+            self.page_failures.append((num, PAGE_CHECKSUM_MISMATCH))
+            self.damaged_pages.add(num)
         self._page_cache[num] = page
         return page
 
@@ -475,6 +477,8 @@ class EseDatabase:
         for node in self.iter_leaf_nodes(root):
             row = EseRow()
             markers: list[str] = list(table_markers)
+            if node.page_num in self.damaged_pages:
+                markers.append(PAGE_CHECKSUM_MISMATCH)
             try:
                 record = EseRecordData(
                     node.data,

@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from .constants import (
     COLUMN_TYPES,
     PAGE_FLAG_LEAF,
+    PAGE_FLAG_NEW_CHECKSUM_FORMAT,
     PAGE_FLAG_ROOT,
     TAG_FLAG_COMPRESSED,
     TAG_FLAG_DELETED,
@@ -20,6 +21,31 @@ def read_u16(buf: bytes | memoryview, offset: int) -> int:
 
 def read_u32(buf: bytes | memoryview, offset: int) -> int:
     return int.from_bytes(buf[offset : offset + 4], "little")
+
+
+def _xor_dwords(data: bytes) -> int:
+    value, bits = int.from_bytes(data, "little"), len(data) * 8
+    while bits > 32:
+        bits //= 2
+        value = (value >> bits) ^ (value & ((1 << bits) - 1))
+    return value
+
+
+def page_checksum_matches(num: int, buf: bytes) -> bool:
+    """Whether the XOR half of the page checksum holds; True for a page in the older format, which is not checked.
+
+    Format (Extensible-Storage-Engine sources, ``checksum.cxx``): the XOR of all 32 bit words after the first eight bytes,
+    and of the page number. A page over 8 KiB has four of them, one per quarter, the last three from offset 40 on.
+    """
+    if not read_u32(buf, 36) & PAGE_FLAG_NEW_CHECKSUM_FORMAT:
+        return True
+    parts = 1 if len(buf) <= 8192 else 4
+    size = len(buf) // parts
+    for index in range(parts):
+        data = buf[index * size : (index + 1) * size] if index else bytes(8) + buf[8:size]
+        if _xor_dwords(data) ^ num != read_u32(buf, 32 + 8 * index if index else 0):
+            return False
+    return True
 
 
 class EseColumn:
@@ -151,6 +177,8 @@ class EsePage:
         tag_reserved = (itag_state >> 12) or 1
         self.tag_count = itag_state & 0x0FFF
         self.node_count = self.tag_count - tag_reserved
+        if not self.tag_count or self.data_start + ib_mic_free + 4 * self.tag_count > len(buf):
+            raise IndexError("page header and tag array do not fit the page")
         self.data = buf[self.data_start : self.data_start + ib_mic_free]
         self.key_prefix = b"" if self.is_root else self._tag_data(0)
 

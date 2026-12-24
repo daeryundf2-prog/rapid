@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import functools
 import gc
+import operator
+import struct
 import tempfile
 import unittest
 import weakref
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.ese_native.pages import page_checksum_matches
 from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider
-from tests.browser_cache_fixtures import ese_database
+from tests.browser_cache_fixtures import PAGE_SIZE, ese_database
 
-SENT = 130_716_119_620_860_000  # 2015-03-23T19:19:22.086Z
+SENT = 130_716_119_620_860_000
 TEXT, BINARY = 10, 9
 
 
@@ -24,6 +28,22 @@ def masked(data: bytes) -> bytes:
 def clean(data: bytes) -> bytes:
     """The database after a clean shutdown (``dbstate`` 3); the fixture writes a dirty one."""
     return data[:52] + (3).to_bytes(4, "little") + data[56:]
+
+
+def xor(data: bytes, start: int) -> int:
+    return functools.reduce(operator.xor, struct.unpack(f"<{len(data) // 4}I", data), start)
+
+
+def sealed(data: bytes) -> bytes:
+    """The database with the checksum of its format in every page."""
+    pages = bytearray(data)
+    for start in range(2 * PAGE_SIZE, len(pages), PAGE_SIZE):
+        if any(pages[start : start + PAGE_SIZE]):
+            flags = int.from_bytes(pages[start + 36 : start + 40], "little") | 0x2000
+            pages[start + 36 : start + 40] = flags.to_bytes(4, "little")
+            checksum = xor(pages[start + 8 : start + PAGE_SIZE], start // PAGE_SIZE - 1)
+            pages[start : start + 4] = checksum.to_bytes(4, "little")
+    return bytes(pages)
 
 
 def columns(prefix: str = "") -> list[tuple[int, str, int, int, int]]:
@@ -48,7 +68,7 @@ class WindowsEdbRowTests(unittest.TestCase):
     def test_windows_7_message_and_visited_page(self) -> None:
         """NIST CFReDS "Data Leakage Case", answers 44 and 45: two messages are left only in this index. Times are
         FILETIME with the most significant byte first."""
-        runs = b"\x00" + bytes((3, 0)) + b"OK " + bytes((2, 0xAC)) + b"\x00\x01"  # U+AC00 U+AC01 share the upper byte
+        runs = b"\x00" + bytes((3, 0)) + b"OK " + bytes((2, 0xAC)) + b"\x00\x01"
         message = {
             "DocID": 393, "System_ItemPathDisplay": "/kim@example.com/Sent Items/RE: plan", "System_Search_Store": "mapi15",
             "System_ItemUrl": "mapi15://{S-1-5-21-1}/kim@example.com/0/Sent Items/x", "System_Subject": "RE: plan",
@@ -111,6 +131,38 @@ class WindowsEdbRowTests(unittest.TestCase):
                 self.assertEqual(len(rows), count)
                 self.assertEqual(bool(notes), words is not None)
                 self.assertIn(words or "", " ".join(notes))
+
+    def test_a_partly_damaged_page_is_told_by_its_checksum(self) -> None:
+        """With the last 512 bytes of ten pages zeroed the CFReDS 2015 index gave 239 of 464 rows and no word."""
+        rows = [{"DocID": number, "System_ItemPathDisplay": f"C:\\{number}.txt"} for number in range(1, 30)]
+        whole = sealed(clean(ese_database([("SystemIndex_0A", columns(), rows)])))
+        start = len(whole) - PAGE_SIZE
+        for damage, count in (
+            (None, 29), ((PAGE_SIZE - 512, 512, 0), 1), ((0, 4096, 0), 0), ((200, 100, 0), 29), ((0, PAGE_SIZE, 0xFF), 0), ((60, 1, 0x41), 29),
+        ):
+            with self.subTest(damage=damage):
+                data = bytearray(whole)
+                if damage:
+                    offset, length, value = damage
+                    data[start + offset : start + offset + length] = bytes([value]) * length
+                found, notes = self.collect(bytes(data))
+                self.assertEqual(bool(notes), damage is not None)
+                self.assertLessEqual(len(found), count)
+                self.assertEqual({row.get("page_checksum") for row in found} - {None}, {"page-checksum-mismatch"} if damage and found else set())
+
+    def test_a_large_page_has_four_checksums(self) -> None:
+        page = bytearray(range(256)) * 128
+        page[36:40] = (0x2000).to_bytes(4, "little")
+        stored = (0, 40, 48, 56)
+        for index in (3, 2, 1, 0):
+            quarter = page[index * 8192 + (0 if index else 8) : (index + 1) * 8192]
+            page[stored[index] : stored[index] + 4] = xor(quarter, 7).to_bytes(4, "little")
+        self.assertTrue(page_checksum_matches(7, bytes(page)))
+        for offset in (100, 9000, 20000, 32767):
+            changed = bytearray(page)
+            changed[offset] ^= 1
+            self.assertFalse(page_checksum_matches(7, bytes(changed)))
+        self.assertFalse(page_checksum_matches(8, bytes(page)))
 
     def test_rows_are_passed_on_and_not_kept(self) -> None:
         """An index of a used PC has hundreds of thousands of rows."""

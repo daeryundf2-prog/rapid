@@ -40,7 +40,7 @@ class WindowsSearchIndexProvider:
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
-        # WHY: an index of a used PC has hundreds of thousands of entries: they are passed on one by one and only counted here.
+        # WHY: evidence from a used PC has hundreds of thousands of entries: they are passed on one by one and only counted here.
         others: list[ArtifactRecord] = []
         extensions: Counter[str] = Counter()
         entry_sources: set[str] = set()
