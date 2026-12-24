@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
-import re
 import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
@@ -28,7 +27,6 @@ from .constants import (
     ETL_SUFFIXES,
     EVENT_EXPORT_HINTS,
     EVENT_EXPORT_SUFFIXES,
-    EVENT_IDENTITY_KEYS,
     EVENT_LOG_ROOT,
     EVENTLOG_RECORD_DETAIL_FULL,
     EVENTLOG_RECORD_DETAIL_TRIAGE,
@@ -66,7 +64,6 @@ from .triage_projection import (
     triage_eventlog_record,
     triage_truncation_fields,
 )
-from .values import normalize_key
 
 
 def _open_detection_spool(root: Path) -> TextIO:
@@ -224,7 +221,7 @@ class WindowsEventLogProvider:
                         # behind an .xml name): not an event log, and not a
                         # parser error either. It is dropped without a row.
                         continue
-                    if suffix not in (".xml", ".csv") and _names_no_event(path, root, export_stats):
+                    if export_stats.get("names_other_fields") and not strong_eventlog_location(path, root):
                         continue
                     yield emit(build_eventlog_export_file_record(path, stats=export_stats))
                 elif suffix == ".evtx":
@@ -272,23 +269,6 @@ class WindowsEventLogProvider:
         built = summary.build(root)
         if built is not None:
             yield built
-
-
-_JSON_KEY_RE = re.compile(rb'"([^"\\]{1,60})"\s*:')
-
-
-def _names_no_event(path: Path, root: Path, stats: Mapping[str, object]) -> bool:
-    """Whether a JSON file that gave no row is no event log at all, like a translation file named ``stoppedEvent``.
-
-    Without a single key the start of the file is empty or damaged: it keeps its row and its parser error."""
-    if stats.get("rows_emitted") or strong_eventlog_location(path, root):
-        return False
-    try:
-        head = read_prefix(path, 65536).replace(b"\x00", b"")
-    except OSError:
-        return False
-    keys = [normalize_key(key.decode("utf-8", "replace")) for key in _JSON_KEY_RE.findall(head)]
-    return bool(keys) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
 
 
 def candidate_eventlog_paths(root: Path) -> Iterable[Path]:
