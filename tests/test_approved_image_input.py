@@ -124,7 +124,7 @@ class EwfSegmentSetTests(unittest.TestCase):
                     self.fail("an appended segment reached the reader")
 
     def test_ex01_family_continues_with_letters(self):
-        from rapidtriage.core.run.approved_image import ewf_segment_suffixes
+        from rapidtriage.core.e01 import ewf_segment_suffixes
 
         suffixes = list(ewf_segment_suffixes(".Ex01"))
         self.assertEqual(suffixes[98:101], [".Ex99", ".ExAA", ".ExAB"])

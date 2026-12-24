@@ -15,6 +15,7 @@ from rapidtriage.core.extraction_failures import (
     E01_EXTRACT_DIR_NAME,
     E01_STAGE_STATUS_NAME,
 )
+from tests.carving_r3_fixtures import pe
 from tests.triage_cases import collector_rule_hits, run_case
 from tests.triage_cases.ntfs import fs_row
 
@@ -27,8 +28,9 @@ class AdsExecutableCollectorTests(unittest.TestCase):
             root.mkdir()
             (stage / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
             streams = {
-                "data": b"MZsynthetic",
-                "Zone.Identifier.backup": b"MZsynthetic",
+                "data": pe(),
+                "Zone.Identifier.backup": pe(),
+                "label": b"MZ is only a label in these notes.",
                 "stub.exe": b"plain text",
                 "config": b"%PDF-1.0",
             }

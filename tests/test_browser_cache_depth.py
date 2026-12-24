@@ -528,7 +528,7 @@ class R2FixRegressionTests(unittest.TestCase):
 
             def tag(self, number: int) -> tuple[int, bytes, bytes, int] | None:
                 if number == 1:
-                    return (1, rkey, struct.pack("<2I", 0, 1000), 0)
+                    return (1, rkey, struct.pack("<2I", 0, 10), 0)
                 if number == 2:
                     return (2, rkey + struct.pack(">I", 0), b"A" * 10, 0)
                 return None
@@ -553,16 +553,11 @@ class R2FixRegressionTests(unittest.TestCase):
         self.assertFalse(worker.is_alive(), "long-value walk loops on a next_page cycle")
         self.assertEqual(result["value"], b"A" * 10)
 
-    def test_m1_xpress_output_cap_is_enforced_when_dissect_util_is_present(self) -> None:
-        import types
-
-        fake = types.ModuleType("lzxpress")
-        fake.decompress = lambda _data: b"Z" * 4096  # type: ignore[attr-defined]
-        package = types.ModuleType("dissect.util.compression")
-        package.lzxpress = fake  # type: ignore[attr-defined]
-        with mock.patch.dict("sys.modules", {"dissect.util.compression": package, "dissect.util.compression.lzxpress": fake}):
-            self.assertIsNone(ese_native.decompress_ese_value(b"\x18\x00\x10abc", max_output=16))
-            self.assertEqual(ese_native.decompress_ese_value(b"\x18\x00\x10abc", max_output=4096), b"Z" * 4096)
+    def test_m1_xpress_output_cap_is_enforced(self) -> None:
+        # MS-XCA plain LZ77: a literal "Z", then one match of distance 1 and length 4095.
+        value = b"\x18\x00\x10" + bytes.fromhex("ffffff7f" "5a" "0700" "0f" "ff" "fc0f")
+        self.assertIsNone(ese_native.decompress_ese_value(value, max_output=16))
+        self.assertEqual(ese_native.decompress_ese_value(value, max_output=4096), b"Z" * 4096)
 
     def test_m2_webcache_content_file_rejects_path_traversal(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

@@ -2901,7 +2901,7 @@ Units are in 512-byte sectors
             output_dir = root / "run-out"
             image_path.write_bytes(b"vmdk")
 
-            def fake_extract(source_path: Path, stage_dir: Path) -> VirtualDiskExtractionResult:
+            def fake_extract(source_path: Path, stage_dir: Path, *, partition_start_sector=None) -> VirtualDiskExtractionResult:
                 raw_stage = stage_dir / "raw-extract"
                 extract_dir = raw_stage / "filesystem"
                 extract_dir.mkdir(parents=True, exist_ok=True)

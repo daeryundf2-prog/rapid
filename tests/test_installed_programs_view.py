@@ -7,6 +7,7 @@ import unittest
 
 from rapidtriage.core.installed_programs import (
     MATCH_EXACT_PATH,
+    MATCH_INSTALL_FOLDER,
     MATCH_NAME_ONLY,
     MATCH_NONE,
     RISK_TAG_REMOTE_ACCESS,
@@ -31,7 +32,7 @@ class InstalledProgramRowsTest(unittest.TestCase):
         ]
         execution_rows = [
             {
-                "artifact_type": "amcache-entry",
+                "artifact_type": "userassist-schema-entry",
                 "executable_path": r"C:\Program Files\AnyDesk\AnyDesk.exe",
                 "run_counter": 5,
                 "timestamp": "2023-02-01T00:00:00Z",
@@ -48,6 +49,66 @@ class InstalledProgramRowsTest(unittest.TestCase):
         self.assertEqual(row.linked_trace_count, 1)
         self.assertIn(RISK_TAG_REMOTE_ACCESS, row.risk_tags)
         self.assertFalse(row.is_system_component)
+
+    def test_file_and_key_times_are_not_reported_as_the_last_run(self) -> None:
+        registry_rows = [{"display_name": "Tool", "install_location": r"C:\Tools\tool.exe"}]
+        path = {"executable_path": r"C:\Tools\tool.exe"}
+        execution_rows = [
+            {**path, "artifact_type": "shimcache-schema-entry", "timestamp": "2024-05-01T00:00:00Z"},
+            {**path, "artifact_type": "amcache-schema-row", "timestamp": "2024-06-01T00:00:00Z"},
+            {**path, "artifact_type": "bam-schema-entry", "timestamp": "2023-01-01T00:00:00Z"},
+        ]
+        row = build_installed_program_rows(registry_rows, execution_rows)[0]
+        self.assertEqual((row.last_run, row.linked_trace_count), ("2023-01-01T00:00:00Z", 3))
+        self.assertEqual(build_installed_program_rows(registry_rows, execution_rows[:2])[0].last_run, "")
+
+    def test_install_folder_joins_the_programs_below_it(self) -> None:
+        registry_rows = [{"display_name": "AnyDesk", "install_location": "C:\\Program Files\\AnyDesk\\"}]
+        execution_rows = [
+            {
+                "artifact_type": "bam-schema-entry",
+                "executable_path": r"\Device\HarddiskVolume3\Program Files\AnyDesk\AnyDesk.exe",
+                "timestamp": "2024-01-01T00:00:00Z",
+            },
+            {
+                "artifact_type": "prefetch-file",
+                "executable_hint": "ANYDESK.EXE",
+                "executable_reference_path": r"\VOLUME{01d0-aa}\PROGRAM FILES\ANYDESK\ANYDESK.EXE",
+                "run_count": 4,
+                "timestamp": "2024-01-02T00:00:00Z",
+            },
+            {"artifact_type": "bam-schema-entry", "executable_path": r"C:\Program Files\AnyDesk2\x.exe"},
+        ]
+        rows = build_installed_program_rows(registry_rows, execution_rows)
+        self.assertEqual((rows[0].match_basis, rows[0].linked_trace_count), (MATCH_INSTALL_FOLDER, 2))
+        self.assertEqual((rows[0].last_run, rows[0].run_count), ("2024-01-02T00:00:00Z", 4))
+        self.assertEqual([row.name for row in rows[1:]], ["x"])
+
+    def test_shared_folder_and_uninstaller_join_nothing(self) -> None:
+        registry_rows = [
+            {"display_name": "Loose", "install_location": r"C:\Program Files"},
+            {"display_name": "Inno A", "uninstall_string": r"C:\A\unins000.exe"},
+        ]
+        execution_rows = [{"artifact_type": "bam-schema-entry", "executable_path": r"C:\Program Files\B\unins000.exe"}]
+        rows = build_installed_program_rows(registry_rows, execution_rows)
+        self.assertEqual([row.match_basis for row in rows[:2]], [MATCH_NONE, MATCH_NONE])
+
+    def test_one_launch_seen_by_two_sources_is_counted_once(self) -> None:
+        path = r"C:\T\t.exe"
+        execution_rows = [
+            {"artifact_type": "userassist-schema-entry", "executable_path": path, "run_counter": 5},
+            {"artifact_type": "prefetch-file", "executable_hint": "T.EXE", "executable_reference_path": path, "run_count": 5},
+        ]
+        rows = build_installed_program_rows([{"display_name": "T", "install_location": path}], execution_rows)
+        self.assertEqual((len(rows), rows[0].run_count), (1, 5))
+
+    def test_msi_product_is_listed_once(self) -> None:
+        registry_rows = [
+            {"display_name": "Pkg", "display_version": "1.0", "program_key": "{GUID}"},
+            {"display_name": "Pkg", "display_version": "1.0", "state_source": "msi-product"},
+            {"display_name": "Other", "display_version": "1.0", "state_source": "msi-product"},
+        ]
+        self.assertEqual([row.name for row in build_installed_program_rows(registry_rows, [])], ["Pkg", "Other"])
 
     def test_removed_program_status_from_explicit_uninstall_evidence(self) -> None:
         registry_rows = [

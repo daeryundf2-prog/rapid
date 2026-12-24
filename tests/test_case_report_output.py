@@ -51,7 +51,8 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"<li>파일명: <code>{name}</code></li>", html)
                 self.assertIn(f"<li>경로: <code>/docs/{name}</code></li>", html)
                 self.assertIn(f"파일명: {name}", docx_document_xml(document))
-                self.assertIn(f"- 파일명: {name}", [line for line, _ in markdown_to_pdf_lines(document)])
+                shown = name.replace("\u2028", "[U+2028]")
+                self.assertIn(f"- 파일명: {shown}", [line for line, _ in markdown_to_pdf_lines(document)])
 
     def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
         # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the

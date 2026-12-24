@@ -38,6 +38,7 @@
 내장 카탈로그에 더해 두 곳을 읽는다.
 
 1. 환경변수 `RAPIDTRIAGE_QUESTION_PACKS` — 파일이나 폴더. 여러 개면 경로 구분자(`:`, 윈도우는 `;`)로 잇는다.
+   적은 경로가 없으면 오류로 알린다.
 2. `~/.rapidtriage/question-packs/*.json`
 
 같은 `id` 를 쓰면 내장 항목을 **대체**하고, 새 `id` 면 추가된다. 어디서 왔는지는 각 건의 `source_ref`

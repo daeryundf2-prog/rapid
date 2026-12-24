@@ -4,7 +4,7 @@ This guide is for running the local Rapid web UI from a source checkout on macOS
 
 ## Requirements
 
-- Python 3.10 or newer.
+- Python 3.11 or newer (the web console's `web` extra needs Pillow 13, which needs 3.11).
 - Git, if cloning from GitHub.
 - Internet access for first-time Python package installation.
 
@@ -25,9 +25,10 @@ The launcher will:
 
 1. Create `.venv` if it does not exist.
 2. Install Rapid with web dependencies.
-3. Run `rapidtriage doctor`.
-4. Open `http://127.0.0.1:8765` when possible.
-5. Start the local FastAPI web server.
+3. Install the Rust acceleration engines (`scripts/install-native-engines.py`) when `cargo` or `--native-wheel` is available.
+4. Run `rapidtriage doctor`.
+5. Open `http://127.0.0.1:8765` when possible.
+6. Start the local FastAPI web server.
 
 ## Useful Options
 

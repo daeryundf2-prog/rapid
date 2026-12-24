@@ -539,7 +539,7 @@ class RustJsonlProtocolTests(unittest.TestCase):
         self.assertEqual(
             PROVENANCE_LEAF_RE.pattern, r"(_sha256|_sha1|_md5|_hash|_hashes|_fingerprint|_digest|_row_hash|_id_hash)$",
         )
-        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ1\n"))
+        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ2\n"))
 
 
 class RustCandidateFuzzTests(unittest.TestCase):

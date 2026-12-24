@@ -4046,11 +4046,13 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
 
     def test_ese_native_decoder_flags_dirty_database_state(self) -> None:
         blob = bytearray(_minimal_ese_database_with_catalog())
-        blob[52:56] = (3).to_bytes(4, "little")
+        blob[52:56] = (2).to_bytes(4, "little")
 
         db = EseDatabase(bytes(blob))
 
-        self.assertTrue(any("dirty-state=3" in item for item in db.limitations))
+        self.assertTrue(any("dirty-state=2" in item for item in db.limitations))
+        blob[52:56] = (3).to_bytes(4, "little")
+        self.assertEqual(EseDatabase(bytes(blob)).limitations, [])
 
     def test_srum_schema_rows_emit_from_native_ese_decode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

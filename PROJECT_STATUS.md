@@ -30,7 +30,7 @@
 
 1. `pip install -e ".[full,test]"` — E01 직접 읽기(`native-e01`), 썸네일(`web`) 포함.
 2. `python scripts/build-native-accel.py` — Rust 엔진 빌드. 저장소는 ASCII 경로에 두십시오(한글 경로에서는 링커가 실패).
-3. `rapidtriage doctor` — 엔진 7/7, E01 도구가 OK인지 확인.
+3. `rapidtriage doctor` — `native-engines`에 "Python으로 처리" 항목이 없고 E01 도구가 OK인지 확인.
 4. 다른 PC에서 콘솔을 열 때는 `RAPIDTRIAGE_ALLOWED_HOSTS=<서버 IP>`를 함께 지정합니다.
 
 ## 남은 일

@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import random
 import re
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -228,6 +229,27 @@ class QueryEngineTests(unittest.TestCase):
 
     def total(self, q: str, **kwargs: object) -> int:
         return int(self.run_q(q, **kwargs)["page"]["total"])
+
+    def test_non_ascii_letters_match_in_either_case(self) -> None:
+        text = "ДОГОВОР поставки École Supérieure 계약 ПРИВЕТ.docx"
+        with tempfile.TemporaryDirectory() as temp:
+            index = Path(temp) / INDEX_FILE_NAME
+            index.write_bytes(self.index.read_bytes())
+            connection = sqlite3.connect(index)
+            row = connection.execute("SELECT MIN(doc_id) FROM search_doc WHERE text IS NOT NULL").fetchone()[0]
+            old = connection.execute("SELECT text FROM search_doc WHERE doc_id = ?", (row,)).fetchone()[0]
+            connection.execute("INSERT INTO search_text(search_text, rowid, text) VALUES ('delete', ?, ?)", (row, old))
+            connection.execute("UPDATE search_doc SET text = ?, actor = 'АНДРЕЙ' WHERE doc_id = ?", (text, row))
+            connection.execute("INSERT INTO search_text(rowid, text) VALUES (?, ?)", (row, text))
+            connection.commit()
+            connection.close()
+            hits = ("договор", "ДОГОВОР", "привет.docx", "école", "ÉCOLE SUPÉRIEURE", "word:привет", "near:(договор, école, 3)", "actor:андрей", "계약 привет")
+            for query, count in [*((query, 1) for query in hits), ("договоры", 0), ("-привет 계약", 0)]:
+                query = f'"{query}"' if query.startswith("ÉCOLE") else query
+                for aggregates in (True, False):
+                    with self.subTest(query, aggregates=aggregates):
+                        result = run_query(index, self.meta, QueryRequest(q=query, aggregates=aggregates), budget=Budget(15))
+                        self.assertEqual(len(result["rows"]), count)
 
     def test_field_totals(self) -> None:
         expected = {

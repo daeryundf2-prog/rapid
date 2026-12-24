@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import re
 import unittest
+from collections.abc import Mapping
+from pathlib import Path
 
+from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.user_activity import (
     ACTION_CATEGORY_ORDER,
+    ARTIFACT_ACTION_MAP,
     DOCUMENT_OPEN,
     LOGON,
+    PROGRAM_EXECUTION,
     WEB_VISIT,
     aggregate_user_activity,
     build_sid_name_map,
@@ -15,6 +21,9 @@ from rapidtriage.core.user_activity import (
     classify_user,
     display_name,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WINDOWS_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "rapidtriage" / "windows_artifacts"
 
 # WHY: Synthetic rows only, shaped like the real windows-os-account artifact schema.
 ACCOUNT_ROWS = [
@@ -64,6 +73,22 @@ class ClassifyUserTests(unittest.TestCase):
         self.assertFalse(direct)
         self.assertEqual(basis, "")
 
+    def test_examiner_home_folder_is_never_the_evidence_user(self):
+        root = "/Users/examiner/cases/c1/evidence"
+        hive = {"source_path": f"{root}/C/Windows/System32/config/SYSTEM"}
+        self.assertEqual(classify_user(hive, root), ("", False, ""))
+        profile = {"source_path": f"{root}/C/Users/alice/NTUSER.DAT"}
+        self.assertEqual(classify_user(profile, root)[:2], ("alice", True))
+        windows_root = r"C:\Users\examiner\evidence"
+        system = {"source_path": windows_root + r"\C\Windows\Prefetch\A.pf"}
+        self.assertEqual(classify_user(system, windows_root), ("", False, ""))
+        home = {"source_path": str(Path.home() / "export" / "x.pf")}
+        self.assertEqual(classify_user(home), ("", False, ""))
+
+    def test_recycle_bin_folder_sid_names_the_deleting_account(self):
+        self.assertEqual(classify_user({"sid_hint": "S-1-5-21-1-2-3-1001"})[:2], ("S-1-5-21-1-2-3-1001", True))
+        self.assertEqual(classify_user({"sid_hint": "$Recycle.Bin"}), ("", False, ""))
+
 
 class SidNameMapTests(unittest.TestCase):
     def test_maps_resolvable_sids_to_account_names(self):
@@ -85,11 +110,71 @@ class ClassifyRowTests(unittest.TestCase):
         self.assertIsNone(classify_row("amcache-hive", "windows-execution", {"details": {}}))
 
     def test_known_type_maps_to_its_action_category(self):
-        row = {"details": {"folder_path": r"C:\Users\alice\Documents", "last_write_time": "2024-01-01T00:00:00Z"}}
+        row = {"details": {"shell_path": r"C:\Users\alice\Documents", "timestamp": "2024-01-01T00:00:00Z"}}
         activity = classify_row("shellbag-entry", "windows-shellbags", row)
         self.assertIsNotNone(activity)
         self.assertEqual(activity.action, DOCUMENT_OPEN)
         self.assertEqual(activity.target, r"C:\Users\alice\Documents")
+        self.assertEqual(activity.time, "2024-01-01T00:00:00Z")
+
+    def test_every_mapped_field_is_one_the_collectors_write(self):
+        # WHY: a mapped name no collector writes leaves the 시각/대상 column silently empty.
+        sources = "\n".join(
+            path.read_text(encoding="utf-8") for path in (REPO_ROOT / "rapidtriage" / "artifacts" / "windows").glob("*.py")
+        )
+        for kind, rules in ARTIFACT_ACTION_MAP.items():
+            for artifact_type, entry in rules.items():
+                for rule in entry.values() if isinstance(entry, Mapping) else (entry,):
+                    for name in (*rule.time_fields, *rule.target_fields, *rule.app_fields):
+                        with self.subTest(kind=kind, artifact_type=artifact_type, field=name):
+                            self.assertRegex(sources, rf'"{re.escape(name)}"')
+
+    def test_collected_rows_carry_time_and_target(self):
+        expected = {
+            "browser": {"browser-history": 4, "browser-download": 2},
+            "windows-prefetch": {"prefetch-file": 1},
+            "eventlog": {"eventlog-logon-session": 1},
+        }
+        for kind, counts in expected.items():
+            payload = run_artifact_collection(WINDOWS_FIXTURE, kind=kind, use_cache=False)
+            seen: dict[str, int] = {}
+            for row in payload["artifacts"]:
+                activity = classify_row(row["artifact_type"], kind, row, str(payload["root"]))
+                if activity is None:
+                    continue
+                seen[row["artifact_type"]] = seen.get(row["artifact_type"], 0) + 1
+                with self.subTest(kind=kind, artifact_type=row["artifact_type"]):
+                    self.assertTrue(activity.time)
+                    self.assertTrue(activity.target)
+            with self.subTest(kind=kind):
+                self.assertEqual(seen, counts)
+
+    def test_file_times_of_shimcache_and_amcache_are_not_run_times(self):
+        details = {"executable_path": r"C:\Tools\a.exe", "timestamp": "2020-01-01T00:00:00Z"}
+        for artifact_type in ("shimcache-schema-entry", "amcache-schema-row"):
+            activity = classify_row(artifact_type, "windows-execution", {"details": details})
+            self.assertEqual((activity.time, activity.target), ("", r"C:\Tools\a.exe"))
+            self.assertIn("실행 시각 아님", activity.basis)
+        run = classify_row("bam-schema-entry", "windows-execution", {"details": details})
+        self.assertEqual(run.time, "2020-01-01T00:00:00Z")
+
+    def test_registry_rows_follow_their_key_family(self):
+        def action(category: str) -> str | None:
+            row = {"details": {"user_activity_category": category, "activity_value": "x", "timestamp": "t"}}
+            activity = classify_row("registry-user-activity", "windows-registry", row)
+            return activity and activity.action
+
+        self.assertEqual(action("recent-document"), DOCUMENT_OPEN)
+        self.assertEqual(action("run-dialog-mru"), PROGRAM_EXECUTION)
+        self.assertEqual(action("typed-url"), WEB_VISIT)
+        for category in ("persistence", "wordwheel-query", "clipboard-history", "shellbag"):
+            self.assertIsNone(action(category))
+
+    def test_setupapi_time_keeps_its_undetermined_zone(self):
+        details = {"first_install_at": "2024-01-02T09:00:00", "usb_instance_id": "USB\\VID_1&PID_2\\S"}
+        activity = classify_row("usb-setupapi-device", "windows-system", {"details": details})
+        row = aggregate_user_activity([activity], {})["rows"][0]
+        self.assertEqual((row["time"], row["time_zone"]), ("2024-01-02T09:00:00", "local-unknown"))
 
 
 class AggregateUserActivityTests(unittest.TestCase):
@@ -102,12 +187,18 @@ class AggregateUserActivityTests(unittest.TestCase):
             classify_row(
                 "eventlog-logon-session",
                 "eventlog",
-                {"details": {"target_user_name": "alice", "logon_time": "2024-01-01T09:00:00Z", "logon_type": "2"}},
+                {"details": {"target_user_name": "alice", "started_at": "2024-01-01T09:00:00Z", "logon_type": "2"}},
             ),
             classify_row(
                 "shellbag-entry",
                 "windows-shellbags",
-                {"details": {"folder_path": r"C:\Users\alice\Documents", "last_write_time": "2024-01-01T09:05:00Z"}},
+                {
+                    "details": {
+                        "shell_path": r"C:\Users\alice\Documents",
+                        "timestamp": "2024-01-01T09:05:00Z",
+                        "user_name": "alice",
+                    }
+                },
             ),
             classify_row(
                 "browser-history",
@@ -116,7 +207,7 @@ class AggregateUserActivityTests(unittest.TestCase):
                     "details": {
                         "inferred_user_hint": "bob",
                         "url": "https://example.com",
-                        "visit_time": "2024-01-01T10:00:00Z",
+                        "timestamp": "2024-01-01T10:00:00Z",
                         "browser": "Chrome",
                     }
                 },
@@ -125,7 +216,7 @@ class AggregateUserActivityTests(unittest.TestCase):
             classify_row(
                 "eventlog-logon-session",
                 "eventlog",
-                {"details": {"target_user_name": "S-1-5-21-9-9-9-9999", "logon_time": "2024-01-01T11:00:00Z"}},
+                {"details": {"target_user_name": "S-1-5-21-9-9-9-9999", "started_at": "2024-01-01T11:00:00Z"}},
             ),
         ]
         self.assertTrue(all(row is not None for row in self.rows))

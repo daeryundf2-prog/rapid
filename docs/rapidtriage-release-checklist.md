@@ -3,6 +3,7 @@
 ## Required Checks
 
 - Run `python -m unittest discover -s tests`.
+- Run `python -m pytest -q $(git grep -lE '^(async )?def test_' -- 'tests/test_*.py')` and `python -m unittest discover -s tools/perf` (unittest discovery does not collect these).
 - Run `python -m compileall -q rapidtriage`.
 - Run `python -m ruff check rapidtriage tests scripts`.
 - Run `python -m vulture rapidtriage tests scripts --min-confidence 80`.

@@ -691,6 +691,63 @@
 
 ### Fixed
 
+- Triage rules read the rows the collectors really write: Amcache, ShimCache and
+  BAM hive rows, SetupAPI devices, Defender 5007 values, PowerShell 400/800
+  `HostApplication`, systemd units and `fDenyTSConnections`. Built-in event
+  detections no longer count one failed logon twice. PDF incremental updates,
+  OOXML change authors and ZIP nesting depth are now collected, so their rules
+  run.
+- Search finds Windows paths, `DOMAIN\user`, quotes, values shared by every row
+  of an artifact type, Korean keywords inside a word (case search) and
+  Cyrillic, Greek and accented Latin text in any letter case. Case DBs made
+  before this change need the run imported again.
+- Regular expressions whose bounded repeats multiply (`(a{1,20}){1,30}X`) are
+  refused; they held the server for minutes. Matches of up to 1,024 characters
+  are found across a window edge for patterns of at most quadratic cost.
+- Indicators are read from plain strings in lists and from values up to 65,536
+  characters (was 4,096), in the Python and Rust engines alike. TI feeds and
+  question packs saved with a UTF-8 BOM load.
+- The confidence dashboard and the reproducibility record read every JSONL row
+  instead of the inline preview, and list outputs they could not read.
+- A ZIP after a PE image is reported, a self-extracting archive needs bytes
+  after the end of the PE image, and an ALZ or CAB signature in a mismatched
+  file is checked against the archive structure. Stage reuse starts over once
+  (`stage-reuse-binding-v2`) because collectors changed.
+- Image extraction no longer mixes evidence: an output folder that holds another
+  image or partition is moved to `<stage>/previous/<time>/` first. Bytes past a
+  file's NTFS initialized size are zeros instead of another file's old content.
+  E01 volume images without a partition table, logical MBR partitions and
+  partitions at sector 0 work in the native engine. The image warnings, now also
+  in the run summary, name partitions that were not extracted, missing EWF
+  segments, damaged EWF chunks, unreadable or cut files, and files whose content
+  Windows keeps elsewhere (CompactOS, online-only). A virtual disk that refers
+  to files outside its own folder is refused.
+- Carved JPEG, GIF and PDF files end at their real footer (an EXIF thumbnail, a
+  `0x3B` byte or an incremental update cut them short), and the carve report
+  says when the byte or candidate cap cut the scan.
+- Event log exports are read as the tools write them: Event Viewer CSV (Korean
+  headers too), EvtxECmd one-object-per-line JSON, `evtx_dump` and Velociraptor
+  nested events, UTF-16 files. A locked or damaged log is reported instead of
+  looking empty, a log copied while Windows ran keeps its newest chunk as live,
+  and print jobs, screen locks and cleared logs name the right user and target.
+- Registry exports keep values that continue over several lines, with the real
+  MRU order and readable Run commands. Hives, SAM and the Windows system files
+  are hashed and parsed from one read. A hive with an unfinished last write says
+  so, and deleted values with a Korean or no name are recovered. RunOnceEx
+  sections and the LocalSystem (`HKU\.DEFAULT`) Run key are listed.
+- Exported SAM accounts show the right disabled/locked state and profile fields.
+  Administrators are found by RID on any Windows language.
+- One denied file or user folder no longer ends the Windows system collectors.
+  The firewall log is read to its end and its local times are not shown as UTC,
+  rotated SetupAPI logs are read, and up to 5,000 activity rows per database are
+  listed (was 10 per table).
+- `rapid-worker` decodes real EVTX records and reports the right file version.
+- VSC compare reports unreadable or unhashed files as `unverified` instead of
+  deleted or unchanged, stays inside the compared folders when it follows links,
+  and refuses output inside the evidence. ISO multi-extent files, EGG/ALZ
+  members past 4 GiB, `$I30` names with unusual characters, `$LogFile` records
+  across stale pages and NTFS metadata on 4Kn disks are read correctly.
+
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the

@@ -99,6 +99,35 @@ def sample_cache_bytes(format_version: int = 32) -> bytes:
 
 
 class ThumbcacheParserTests(unittest.TestCase):
+    def test_v21_unset_start_decodes_only_the_allocated_entry(self) -> None:
+        png = png_bytes((1, 2, 3), (2, 2))
+        live = build_cache_entry(entry_hash=1, identifier="live", data=png, format_version=21)
+        free = build_cache_entry(entry_hash=2, identifier="free", data=png, format_version=21)
+        header = b"CMMM" + struct.pack("<5I", 21, 4, 0, FILE_HEADER_SIZE + len(live), 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(header + live + free)
+            profile = parse_thumbcache_file(path)
+            self.assertEqual(profile["header_status"], "parsed")
+            self.assertEqual(profile["first_entry_offset"], 0)
+            self.assertEqual(profile["entry_scan_offset"], FILE_HEADER_SIZE)
+            self.assertEqual(profile["decoded_image_count"], 1)
+            entry, = profile["entries"]
+            self.assertEqual(entry["identifier_string"], "live")
+            row, = (r for r in collect_explorer_cache_artifacts(path.parent) if r.artifact_type == "thumbcache-entry")
+            self.assertTrue(row.details["entry_scan_offset_inferred"])
+            self.assertEqual(row.details["entry_offset"], FILE_HEADER_SIZE)
+
+    def test_v21_unset_start_in_empty_cache_ignores_free_space(self) -> None:
+        stale = build_cache_entry(entry_hash=1, identifier="free", data=png_bytes((1, 2, 3), (2, 2)), format_version=21)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(b"CMMM" + struct.pack("<5I", 21, 4, 0, FILE_HEADER_SIZE, 0) + stale)
+            profile = parse_thumbcache_file(path)
+            self.assertEqual(profile["header_status"], "parsed")
+            self.assertEqual(profile["entries"], [])
+            self.assertFalse(profile["entries_truncated"])
+
     def test_counts_only_entries_before_first_available_offset(self) -> None:
         png = png_bytes((1, 2, 3), (2, 2))
         with tempfile.TemporaryDirectory() as temp:

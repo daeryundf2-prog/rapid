@@ -1,20 +1,18 @@
-import inspect
 import unittest
 
-from rapidtriage.artifacts.windows import superfetch
 from tests.lint_forensic_sources import analyze
 
 
 class SplitOpenTests(unittest.TestCase):
-    def test_superfetch_prefix_and_path_digest_are_separate_opens(self):
-        findings = analyze(superfetch.__file__, inspect.getsource(superfetch), True)
+    def test_prefix_and_path_digest_are_separate_opens(self):
+        source = (
+            "def profile(path, size):\n    with path.open('rb') as handle: return handle.read(size)\n"
+            "def records(path):\n    return compute_sha256(path), profile(path, 8)\n"
+        )
+        findings = analyze("rapidtriage/fixture.py", source, True)
         self.assertEqual(
-            [
-                f.expression
-                for f in findings
-                if f.scope == "superfetch_records" and f.rule == "split-open"
-            ],
-            ["compute_sha256(path) + superfetch_profile(path, stat_result.st_size)"],
+            [f.expression for f in findings if f.scope == "records" and f.rule == "split-open"],
+            ["compute_sha256(path) + profile(path, 8)"],
         )
 
     def test_reader_wrapper_only_pairs_matching_paths(self):

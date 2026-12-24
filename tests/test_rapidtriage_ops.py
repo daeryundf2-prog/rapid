@@ -7717,6 +7717,9 @@ class RapidTriageOpsTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(parser_sandbox.returncode, 0, parser_sandbox.stderr)
+            stub_dir = root / "pip-audit-stub"
+            stub_dir.mkdir()
+            (stub_dir / "pip_audit.py").write_text("print('{\"dependencies\": [], \"fixes\": []}')\n", encoding="utf-8")
             dependency_monitoring = subprocess.run(
                 [
                     sys.executable,
@@ -7725,6 +7728,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                     str(dependency_monitoring_path),
                 ],
                 cwd=repo,
+                env={**os.environ, "PYTHONPATH": str(stub_dir)},
                 encoding="utf-8", text=True,
                 capture_output=True,
                 check=False,
