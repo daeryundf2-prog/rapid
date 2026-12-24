@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import json
 import sqlite3
@@ -137,10 +138,30 @@ class LogClockTests(unittest.TestCase):
         for offset in (" +09:00", "+0900"):
             line = f"[2026-05-14 10:15:20.123456{offset}] INFO [src/server.rs] rustdesk session connected"
             self.assertEqual(self.log_event("RustDesk/a.log", line), ("2026-05-14T01:15:20.123456+00:00", "UTC"))
-        line = "2026/05/14 10:15:20.123 -1234 TeamViewer session connected"
-        self.assertEqual(self.log_event("TeamViewer/a.log", line)[1], "UTC")
-        line = "2026/05/14 10:15:20.123 - 1234 TeamViewer session connected"
-        self.assertEqual(self.log_event("TeamViewer/a.log", line), ("2026-05-14T10:15:20.123000", "local-unknown"))
+        for written, instant in (
+            ("10:15:20 UTC+09:00", "01:15:20"),
+            ("10:15:20 GMT+0900", "01:15:20"),
+            ("10:15:20 UTC+9", "01:15:20"),
+            ("10:15:20 UTC +09:00", "01:15:20"),
+            ("10:15:20 UTC", "10:15:20"),
+            ("10:15:20z", "10:15:20"),
+            ("10:15:20,123 +09:00", "01:15:20.123000"),
+            ("10:15:20,123Z", "10:15:20.123"),
+            ("10:15:20.123+09", "01:15:20.123000"),
+            ("10:15:20 -0330", "13:45:20"),
+        ):
+            with self.subTest(written=written):
+                found = self.log_event("TeamViewer/a.log", f"2026-05-14 {written} TeamViewer session connected")
+                self.assertEqual((dt.datetime.fromisoformat(str(found[0])), found[1]), (dt.datetime.fromisoformat(f"2026-05-14T{instant}+00:00"), "UTC"))
+
+    def test_other_text_after_a_log_time_is_no_zone(self) -> None:
+        for rest in (
+            r" Z:\share\a.docx file transfer", r"Z:\share\a.docx file transfer", " -1234", " - 1234", " +1500", " -1230", " +0917",
+            "-10:30:45", " UTC+99", " UTC +9 users", "-05.5", " Zone 1",
+        ):
+            with self.subTest(rest=rest):
+                found = self.log_event("TeamViewer/a.log", f"2026-05-14 10:15:20{rest} TeamViewer session connected")
+                self.assertEqual(found, ("2026-05-14T10:15:20", "local-unknown"))
 
     def test_an_anydesk_trace_is_in_utc(self) -> None:
         line = "   info 2022-03-18 01:56:24.672      front   2428   7036 main - AnyDesk session connected"

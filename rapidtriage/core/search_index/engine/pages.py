@@ -76,10 +76,10 @@ def decode_cursor(cursor: str, qhash: str, sort: str) -> tuple[object, int, str,
 def _key_sql(sort: str, collapse: bool) -> tuple[str, str]:
     """(key expression, ORDER direction)."""
     if sort == "ts":
-        key = f"COALESCE(ts, {TS_NULL_HIGH})"
+        key = f"COALESCE(ts, ts_day, {TS_NULL_HIGH})"
         return (f"MIN({key})" if collapse else key), "ASC"
     if sort == "-ts":
-        key = f"COALESCE(ts, {TS_NULL_LOW})"
+        key = f"COALESCE(ts, ts_day, {TS_NULL_LOW})"
         return (f"MAX({key})" if collapse else key), "DESC"
     if sort == "path":
         return ("MIN(path_fold)" if collapse else "path_fold"), "ASC"

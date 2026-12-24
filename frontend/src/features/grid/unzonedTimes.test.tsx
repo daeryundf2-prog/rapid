@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../../state/store";
 import { rowTimeZone } from "../../utils/evidenceZone";
 import { evidenceTime, exactEvidenceTime, formatGridTime, parseInstant } from "../../utils/time";
+import { rowMatchesFilters } from "../filters/filterModel";
+import { EMPTY_FILTERS } from "../filters/filterModel/state";
 import { rowMatchesConditions } from "../filters/rowConditions";
 import type { CatalogColumn } from "../flags/catalog";
 import { EntryValue } from "../viewer/views/meta/EntryValue";
@@ -78,7 +80,7 @@ describe("a time whose zone the source never records", () => {
 });
 
 it("a search hit without a UTC instant shows the text the index kept", () => {
-  const hit = (ts_wall: string) =>
+  const hit = (ts_wall: string, ts_zone: string | null = null) =>
     COLLECTIONS.search.mapRow(
       {
         doc_id: 1,
@@ -88,6 +90,7 @@ it("a search hit without a UTC instant shows the text the index kept", () => {
         ts: null,
         ts_local: null,
         ts_wall,
+        ts_zone,
       },
       0,
       { ref: { id: "search" } },
@@ -98,6 +101,10 @@ it("a search hit without a UTC instant shows the text the index kept", () => {
   };
   expect(shown("2025-05-28T14:00:00")).toBe("2025-05-28 14:00:00 현지(미확정)");
   expect(shown("2025-05-28")).toBe("2025-05-28 (날짜만 기록됨)");
+  // A day of a known zone is in the ranges that overlap it, as in the search itself.
+  const range = { ...EMPTY_FILTERS, from: "2025-05-28T04:00:00Z", to: "2025-05-28T06:00:00Z" };
+  expect(rowMatchesFilters(hit("2025-05-28", "UTC"), range, KST)).toBe(true);
+  expect(rowMatchesFilters(hit("2025-05-28"), range, KST)).toBe(false);
 });
 
 describe("a day without a time of day", () => {

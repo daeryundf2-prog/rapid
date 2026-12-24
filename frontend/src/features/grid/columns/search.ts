@@ -119,7 +119,7 @@ function indexRow(raw: RawRow): GridRow {
     source: collection,
     keywords: matched.filter(Boolean).join(", "),
     preview: isRecord(raw.snippet) ? str(raw.snippet.text) : "",
-    ...(strOrNull(raw.ts_wall) ? { tsZone: "local-unknown" } : {}),
+    ...(strOrNull(raw.ts_wall) ? { tsZone: strOrNull(raw.ts_zone) ?? "local-unknown" } : {}),
   };
   const title = strOrNull(raw.title) ?? (baseName(path) || locator);
   // WHY: the index keeps a timestamp that names no UTC instant (unknown zone, a day only) as the evidence writes it.

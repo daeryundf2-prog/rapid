@@ -868,8 +868,8 @@
   visit time of Internet Explorer, are shown as local instead of UTC; an offset in a log line is applied, and the AnyDesk
   trace files and columns SQLite fills with `CURRENT_TIMESTAMP` are UTC; TeamViewer log times (`2026/05/14`) reach the
   timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
-  A recorded day now means the same everywhere: a time range that overlaps the day includes it, it sorts first among the
-  times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
+  A recorded day now means the same everywhere: a time range that overlaps the day includes it (also `time:` in the
+  search, when the zone of the day is known), it sorts first among the times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
   zone of a time from the same declarations, also in earlier results. A timeline made by an earlier version keeps its old
   times: the run's problem list and `timeline-export` say so, and processing the evidence again applies the new rules. A
   search index made by an earlier version asks to be rebuilt.

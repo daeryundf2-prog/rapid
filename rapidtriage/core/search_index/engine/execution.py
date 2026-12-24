@@ -321,10 +321,10 @@ def _materialized_page(
     source_params: list[object] = []
     if capped:
         # Past the cap temp.m holds only the first rows: the live predicate pages.
-        source = f"(SELECT d.doc_id, d.group_id, d.ts, d.path_fold FROM search_doc d WHERE {prepared.where})"
+        source = f"(SELECT d.doc_id, d.group_id, d.ts, d.ts_day, d.path_fold FROM search_doc d WHERE {prepared.where})"
         source_params = prepared.params
     elif sort == "path":
-        source = "(SELECT m.doc_id, m.group_id, m.ts, d.path_fold FROM temp.m m JOIN search_doc d ON d.doc_id = m.doc_id)"
+        source = "(SELECT m.doc_id, m.group_id, m.ts, m.ts_day, d.path_fold FROM temp.m m JOIN search_doc d ON d.doc_id = m.doc_id)"
     fetched = page_ids(connection, source, source_params, sort=sort, collapse=request.collapse, limit=limit + 1, after=after, direction=direction)
     more = len(fetched) > limit
     return (fetched[:limit] if direction == "next" else (fetched[-limit:] if more else fetched)), more
