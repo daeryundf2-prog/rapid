@@ -91,10 +91,17 @@ SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateser
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
 
 
+# WHY: "Date,User,Message" is the whole header of the CSV KakaoTalk for macOS and iOS exports; User is who wrote the message
+# (https://github.com/jutalik/kakao-ourchat/blob/main/docs/FORMATS.md). In other formats "user" can be the account owner.
+KAKAOTALK_EXPORT_COLUMNS = {"date", "user", "message"}
+
+
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
     text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
     # Participant lists establish membership, not who sent or received this record.
     sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
+    if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
+        sender = optional_text(row["user"])
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
     participants = unique_non_empty(
         [sender, recipient, *split_participants(first_value(row, ("participants", "members", "contacts", "users")))]

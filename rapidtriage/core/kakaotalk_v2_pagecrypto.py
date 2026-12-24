@@ -27,8 +27,9 @@ from .kakaotalk_algorithms import (
     decrypt_postpatch_v2_file,
     validate_decrypted_sqlite_file,
 )
+from .kakaotalk_wal import not_applied, scan_wal
 
-KAKAOTALK_V2_PAGE_DECRYPT_VERSION = "kakaotalk-windows-v2-page-decrypt-v1"
+KAKAOTALK_V2_PAGE_DECRYPT_VERSION = "kakaotalk-windows-v2-page-decrypt-v2"
 
 
 def run_kakaotalk_v2_page_decrypt(
@@ -98,6 +99,10 @@ def run_kakaotalk_v2_page_decrypt(
                 plaintext_path.unlink(missing_ok=True)
                 continue
             entry["status"] = "decrypted"
+            wal = scan_wal(database, page_size=None)
+            if wal.pages:
+                wal = not_applied(wal, "이 명령은 본 파일만 복호함")
+            entry.update(wal.row_fields())
             gate_rows = gate["chatlogs_row_count"]
             chatlogs_row_count += gate_rows if isinstance(gate_rows, int) else 0
             entry["plaintext_sha256"] = decrypted["plaintext_sha256"]
@@ -126,6 +131,7 @@ def run_kakaotalk_v2_page_decrypt(
             "derived_key_count": len(derived),
             "chatlog_database_count": len(databases),
             "decrypted_count": statuses["decrypted"],
+            "wal_not_applied_count": sum(1 for entry in databases if entry.get("wal_status") == "not-applied"),
             "rejected_by_sqlite_gate_count": statuses["rejected-by-sqlite-gate"],
             "invalid_page_geometry_count": statuses["invalid-page-geometry"],
             "read_error_count": statuses["read-error"],

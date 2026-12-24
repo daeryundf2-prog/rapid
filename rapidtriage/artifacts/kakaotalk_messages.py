@@ -19,7 +19,10 @@ argv, logs, exception text or rows; failures map to fixed Korean reason codes.
 Budget (one evidence root, all chat databases together): at most ``DECRYPT_LIMIT_BYTES`` per
 database, ``DECRYPT_TOTAL_BYTES`` decrypted in total and ``DECRYPT_TIME_BUDGET_SECONDS`` of
 decryption wall time; databases are skipped (status ``budget``) once a budget or the
-``MESSAGE_ROW_LIMIT`` row budget is used up. The plaintext SQLite is a 0600 temporary file
+``MESSAGE_ROW_LIMIT`` row budget is used up. Committed pages of the ``-wal`` file beside a
+database are part of it and are read with the same key (``core.kakaotalk_wal``); an inventory
+row says ``decrypted`` only when every database, page and row was read, else ``partial``.
+The plaintext SQLite is a 0600 temporary file
 that is deleted after reading (retried; a failed delete is disclosed as
 ``plaintext_temp_cleanup_failed``).
 """
@@ -37,6 +40,8 @@ import re
 import sqlite3
 import tempfile
 import time
+import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,7 +55,7 @@ from ..core.kakaotalk import (
     build_candidate_key_materials_from_pragma_candidates,
     classify_kakaotalk_attachment,
     expand_kakaotalk_attachment_items,
-    extract_deviceinfo_from_native_hive,
+    extract_deviceinfo_sets_from_native_hive,
     extract_stored_pragma_candidates_from_native_hive,
     extract_stored_pragma_candidates_from_reg_export,
     extract_user_id_candidates_from_native_hive,
@@ -59,15 +64,19 @@ from ..core.kakaotalk import (
     kakao_attachment_basenames,
     kakao_attachment_checksums,
     kakao_attachment_display_name,
+    kakaotalk_flag_set,
+    kakaotalk_profile_root,
     pkcs7_pad,
     scan_pk_candidates_from_file,
 )
+from ..core.kakaotalk_attachments import file_part, message_references
+from ..core.kakaotalk_wal import WalResult, apply_wal, not_applied, scan_wal
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
-from ._shared import JSON_READ_ERRORS, read_numbers
+from ._shared import JSON_READ_ERRORS, read_numbers, unread_note
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v1"
+PARSER_VERSION = "kakaotalk-windows-messages-v2"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -87,6 +96,7 @@ PREVIEW_LIMIT = 300
 PICTURE_ROW_LIMIT = 20_000
 PICTURE_HASH_LIMIT = 64 * 1024 * 1024
 INVENTORY_DB_LIST_LIMIT = 50
+PICTURE_LINK_LIST_LIMIT = 10
 DELETED_TYPE_FLAG = 0x4000
 
 PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".mp4", ".mov", ".m4v", ".cng"}
@@ -104,6 +114,7 @@ MAGIC_MIME = (
 )
 STATUS_LABELS = {
     "decrypted": "복호 완료",
+    "partial": "일부만 복호",
     "no-chat-database": "대화 DB 없음",
     "no-key-material": "복호 키 없음",
     "key-mismatch": "복호 키 없음",
@@ -122,7 +133,9 @@ REASON_TEXTS = {
     "byte-budget": "전체 복호 바이트 예산 소진",
     "time-budget": "복호 시간 예산 소진",
     "row-budget": "메시지 행 상한 도달",
+    "file-cap": "대화 DB 개수 상한 초과",
 }
+ENCRYPTED_DELETED_NOTICE = "[모두에게서 삭제한 메시지 — 앱이 본문을 암호문으로 바꿔 저장함, 본문 확인 못 함]"
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
@@ -133,6 +146,8 @@ COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "text": ("message", "msg", "text", "body", "content"),
     "attachment": ("attachement", "attachment", "attachments"),
     "deleted": ("deleted", "isdeleted", "is_deleted", "deletedat", "deleted_at"),
+    # WHY: Windows chatLogs schema (doi:10.13089/JKIISC.2023.33.1.51, section 3.3): 1 in this column means "deleted for everyone".
+    "deleted_for_all": ("is_encrypt_delete_msg",),
 }
 
 
@@ -147,12 +162,15 @@ class KeyMaterial:
     sources: list[Path] = field(default_factory=list)
     operator_supplied: bool = False
     candidates: list[dict[str, object]] = field(default_factory=list)
+    deviceinfo_set_count: int = 0
+    round_keys: dict[bytes, list[list[int]]] = field(default_factory=dict)
 
     def public_summary(self) -> dict[str, object]:
         return {
             "user_id_candidate_count": len(self.user_ids),
             "user_id_hashes": sorted({sha256_text(value) for value in self.user_ids})[:10],
             "deviceinfo_fields_present": sorted(self.deviceinfo),
+            "deviceinfo_set_count": self.deviceinfo_set_count,
             "stored_pragma_candidate_count": len(self.stored_pragmas),
             "pk_candidate_count": len(self.pk_candidates),
             "operator_supplied": self.operator_supplied,
@@ -173,6 +191,12 @@ class DatabaseResult:
     truncated: bool = False
     reason_code: str = ""
     temp_cleanup_failed: bool = False
+    message_row_total: int | None = None
+    wal: WalResult = field(default_factory=WalResult)
+
+    @property
+    def fully_read(self) -> bool:
+        return self.status == "decrypted" and not self.truncated and not self.wal.incomplete
 
 
 @dataclass
@@ -238,10 +262,10 @@ def derive_deviceinfo_pragmas(deviceinfo: Mapping[str, str], *, pragma_key: byte
     return candidates
 
 
-def read_reg_export_deviceinfo(path: Path) -> dict[str, str]:
-    from .kakaotalk_windows import extract_deviceinfo_values, read_registry_export_lines
+def read_reg_export_deviceinfo_sets(path: Path) -> list[dict[str, str]]:
+    from .kakaotalk_windows import extract_deviceinfo_sets, read_registry_export_lines
 
-    return extract_deviceinfo_values(read_registry_export_lines(path))
+    return extract_deviceinfo_sets(read_registry_export_lines(path))
 
 
 def gather_key_material(
@@ -265,20 +289,24 @@ def gather_key_material(
                 if is_export
                 else extract_stored_pragma_candidates_from_native_hive(path)
             )
-            deviceinfo = read_reg_export_deviceinfo(path) if is_export else extract_deviceinfo_from_native_hive(path)
+            deviceinfo_sets = (
+                read_reg_export_deviceinfo_sets(path) if is_export else extract_deviceinfo_sets_from_native_hive(path)
+            )
         except (OSError, ValueError, UnicodeError):
             continue
-        if ids or stored or deviceinfo:
+        if ids or stored or deviceinfo_sets:
             material.sources.append(path)
         user_ids.extend(str(item.get("value") or "").strip() for item in ids)
         pragmas.extend(
             {"variant": str(item.get("variant") or "stored-pragma"), "pragma": str(item.get("value") or "").strip()}
             for item in stored
         )
-        if all(deviceinfo.get(name) for name in DEVICEINFO_FIELDS):
-            if not material.deviceinfo:
-                material.deviceinfo = {name: str(deviceinfo[name]) for name in DEVICEINFO_FIELDS}
-            pragmas.extend(derive_deviceinfo_pragmas(deviceinfo))
+        for deviceinfo in deviceinfo_sets:
+            if all(deviceinfo.get(name) for name in DEVICEINFO_FIELDS):
+                material.deviceinfo_set_count += 1
+                if not material.deviceinfo:
+                    material.deviceinfo = {name: str(deviceinfo[name]) for name in DEVICEINFO_FIELDS}
+                pragmas.extend(derive_deviceinfo_pragmas(deviceinfo))
     operator_user = str(env.get("RAPIDTRIAGE_KAKAO_USER_ID") or "").strip()
     if operator_user:
         user_ids.insert(0, operator_user)
@@ -323,19 +351,22 @@ def gather_key_material(
 # --- decryption ---------------------------------------------------------------------
 
 
-def first_block_matches(first_block: bytes, key: bytes, iv: bytes) -> bool:
-    return len(first_block) == 16 and aes_cbc_decrypt(key, iv, first_block) == SQLITE_HEADER
-
-
-def find_matching_key(path: Path, candidates: Sequence[Mapping[str, object]]) -> Mapping[str, object] | None:
+def find_matching_key(path: Path, material: KeyMaterial) -> Mapping[str, object] | None:
     try:
         with path.open("rb") as handle:
             first_block = handle.read(16)
     except OSError:
         return None
-    for candidate in candidates:
+    if len(first_block) != 16:
+        return None
+    for candidate in material.candidates:
         key, iv = candidate.get("key"), candidate.get("iv")
-        if isinstance(key, bytes) and isinstance(iv, bytes) and first_block_matches(first_block, key, iv):
+        if not isinstance(key, bytes) or not isinstance(iv, bytes):
+            continue
+        round_keys = material.round_keys.get(key)
+        if round_keys is None:
+            round_keys = material.round_keys[key] = decrypt_round_keys(key)
+        if aes_cbc_decrypt(key, iv, first_block, round_keys=round_keys) == SQLITE_HEADER:
             return candidate
     return None
 
@@ -400,7 +431,7 @@ def decrypt_chat_database(
         return DatabaseResult(path, "no-key-material")
     if remaining_rows <= 0:
         return failed(path, "row-budget", status="budget")
-    matched = find_matching_key(path, material.candidates)
+    matched = find_matching_key(path, material)
     if matched is None:
         return DatabaseResult(path, "key-mismatch", tried=len(material.candidates))
     key, iv = matched["key"], matched["iv"]
@@ -421,14 +452,38 @@ def decrypt_chat_database(
     if budget.expired():
         return failed(path, "time-budget", status="budget", matched=matched)
     budget.remaining_bytes -= size
+    wal = scan_wal(path, page_size=PAGE_SIZE)
+    wal_bytes = len(wal.pages) * PAGE_SIZE
+    if wal_bytes > min(budget.remaining_bytes, DECRYPT_LIMIT_BYTES):
+        wal = not_applied(wal, REASON_TEXTS["byte-budget"])
+    else:
+        budget.remaining_bytes -= wal_bytes
     handle_fd, temp_name = tempfile.mkstemp(prefix="rt-kakao-", suffix=".sqlite")  # created 0600
     os.close(handle_fd)
     temp_path = Path(temp_name)
     result = failed(path, "unexpected-error", matched=matched)
     try:
         plain_sha256 = decrypt_pages_to_file(path, key, iv, temp_path, budget=budget)  # type: ignore[arg-type]
-        messages, truncated = read_chat_messages(temp_path, remaining_rows=remaining_rows)
-        result = DatabaseResult(path, "decrypted", messages=messages, matched=matched, decrypted_sha256=plain_sha256, truncated=truncated)
+        if wal.pages:
+            round_keys = decrypt_round_keys(key)  # type: ignore[arg-type]
+            apply_wal(
+                path, temp_path, wal, page_size=PAGE_SIZE,
+                decrypt_page=lambda page: aes_cbc_decrypt(key, iv, page, round_keys=round_keys),  # type: ignore[arg-type]
+            )
+        try:
+            messages, total = read_chat_messages(temp_path, remaining_rows=remaining_rows)
+        except sqlite3.DatabaseError:
+            if not wal.pages:
+                raise
+            wal = not_applied(wal, "WAL을 반영하면 DB가 읽히지 않아 본 파일만 읽음")
+            plain_sha256 = decrypt_pages_to_file(path, key, iv, temp_path, budget=budget)  # type: ignore[arg-type]
+            messages, total = read_chat_messages(temp_path, remaining_rows=remaining_rows)
+        if wal.pages:
+            plain_sha256 = str(compute_hashes(temp_path)["sha256"])
+        result = DatabaseResult(
+            path, "decrypted", messages=messages, matched=matched, decrypted_sha256=plain_sha256,
+            truncated=total > len(messages), message_row_total=total, wal=wal,
+        )
     except DecryptBudgetExceeded:
         result = failed(path, "time-budget", status="budget", matched=matched)
     except OSError:
@@ -491,41 +546,55 @@ def epoch_to_iso(value: object) -> str:
         return ""
 
 
-def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
+def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], int]:
+    """The first ``remaining_rows`` messages by time, and how many the table holds."""
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         table, columns = pick_message_table(connection)
         if not table:
-            return [], False
+            return [], 0
         mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
         selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
         order = mapping["time"] or "rowid"
         sql = f"SELECT {', '.join(quote(c) if c != 'rowid' else c for c in selected)} FROM {quote(table)} ORDER BY {quote(order) if order != 'rowid' else order}, rowid LIMIT ?"
-        rows = connection.execute(sql, (max(remaining_rows, 0) + 1,)).fetchall()
+        rows = connection.execute(sql, (max(remaining_rows, 0),)).fetchall()
+        total = int(connection.execute(f"SELECT COUNT(*) FROM {quote(table)}").fetchone()[0])
     finally:
         connection.close()
-    truncated = len(rows) > remaining_rows
     messages: list[dict[str, object]] = []
-    for values in rows[:remaining_rows]:
+    for values in rows:
         record = dict(zip(selected, values))
-        messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
-    return messages, truncated
+        messages.append(
+            {
+                "table": table,
+                **{role: record.get(column) for role, column in mapping.items() if column},
+                "rowid": record["rowid"],
+                "deleted_column": mapping["deleted"],
+            }
+        )
+    return messages, total
 
 
-def message_attachments(raw: object, message_type: int) -> list[dict[str, object]]:
+def message_attachments(raw: object, message_type: int) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Files of the message, and the links, mentions and reply target its text refers to."""
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw or "")
     if text.strip() in ("", "{}", "[]", "null"):
-        return []
+        return [], {}
     try:
         parsed = json.loads(text)
     except JSON_READ_ERRORS:
-        return [{"parse_error": True, "attachment_json_sha256": sha256_text(text)}]
+        return [{"parse_error": True, "attachment_json_sha256": sha256_text(text)}], {}
     items = parsed if isinstance(parsed, list) else [parsed]
     out: list[dict[str, object]] = []
+    references: dict[str, object] = {}
     for entry in items:
         if not isinstance(entry, Mapping):
             continue
-        for item in expand_kakaotalk_attachment_items(entry):
+        references.update(message_references(entry))
+        files = file_part(entry)
+        if not files:
+            continue
+        for item in expand_kakaotalk_attachment_items(files):
             out.append(
                 {
                     "name": kakao_attachment_display_name(item),
@@ -536,12 +605,20 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
                     "basenames": kakao_attachment_basenames(item)[:10],
                 }
             )
-    return out[:50]
+    return out, references
+
+
+def deletion_scope(message: Mapping[str, object]) -> str:
+    """Who the message was deleted for, where the column that says so is a documented one."""
+    if kakaotalk_flag_set(message.get("deleted_for_all")):
+        return "모두에게서 삭제"
+    if kakaotalk_flag_set(message.get("deleted")) and str(message.get("deleted_column") or "").lower() == "deleted":
+        return "나에게서만 삭제"
+    return ""
 
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
-    flag = message.get("deleted")
-    if flag not in (None, "", 0, "0", False):
+    if kakaotalk_flag_set(message.get("deleted")) or kakaotalk_flag_set(message.get("deleted_for_all")):
         return "deleted"
     if message_type is None:
         return "확인 못 함(메시지 종류 값 손상)"
@@ -559,7 +636,7 @@ def classify_picture(path: Path) -> str:
         return ""
     if SAVED_NAME_RE.match(path.name):
         return "saved-file"
-    parents = [part.lower() for part in path.parent.parts]
+    parents = [unicodedata.normalize("NFC", part).lower() for part in path.parent.parts]
     if any(part in RECEIVED_FOLDER_NAMES for part in parents):
         return "received-folder"
     if "appdata" in parents and any("kakaotalk" in part or part == "kakao" for part in parents):
@@ -669,25 +746,25 @@ def link_pictures(pictures: Sequence[dict[str, object]], messages: Sequence[Mapp
                     (picture, "basename") for picture in by_name.get(str(name).lower(), []) if id(picture) not in matched_ids
                 )
             for picture, method in hits:
+                link = {
+                    "message_id": message.get("message_id"),
+                    "conversation_id": message.get("conversation_id"),
+                    "sender": message.get("sender"),
+                    "timestamp": message.get("timestamp"),
+                    "method": method,
+                    "source_path": message.get("source_path"),
+                }
+                links = picture.setdefault("links", [])
+                if not links or links[-1] != link:  # type: ignore[index]
+                    links.append(link)  # type: ignore[union-attr]
                 if picture["link"] is None or (method == "checksum" and picture["link"]["method"] != "checksum"):  # type: ignore[index]
-                    picture["link"] = {
-                        "message_id": message.get("message_id"),
-                        "conversation_id": message.get("conversation_id"),
-                        "sender": message.get("sender"),
-                        "timestamp": message.get("timestamp"),
-                        "method": method,
-                    }
+                    picture["link"] = link
                 local = message.setdefault("attachment_local_paths", [])
                 if isinstance(local, list) and str(picture["path"]) not in local and len(local) < 10:
                     local.append(str(picture["path"]))
 
 
 # --- rows ------------------------------------------------------------------------------
-
-
-def chat_profile_root(path: Path) -> Path:
-    """``…\\users\\<userdir>`` for ``…\\users\\<userdir>\\chat_data\\chatLogs_1.edb``."""
-    return path.parent.parent if path.parent.name.lower() == "chat_data" else path.parent
 
 
 def message_details(
@@ -700,12 +777,18 @@ def message_details(
     user_hash = str(matched.get("user_id_sha256") or "")
     numbers, unread = read_numbers(message_type=message.get("type"))
     message_type = numbers["message_type"]
+    time_raw = message.get("time")
+    timestamp = epoch_to_iso(time_raw)
+    if not timestamp and time_raw not in (None, "", 0, "0"):
+        unread = unread_note([*(unread.get("unread_fields") or ()), "timestamp"])  # type: ignore[misc]
     text_raw = message.get("text")
-    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
+    stored_text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
+    replaced = bool(stored_text) and kakaotalk_flag_set(message.get("deleted_for_all"))
+    text = "" if replaced else stored_text
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
     chat_id = str(message.get("chat") or (chat_match.group("chat_id") if chat_match else ""))
-    attachments = message_attachments(message.get("attachment"), message_type or 0)
+    attachments, references = message_attachments(message.get("attachment"), message_type or 0)
     direction = ""
     if user_hash and author:
         direction = "발신" if sha256_text(author) == user_hash else "수신"
@@ -714,16 +797,26 @@ def message_details(
         "conversation_id": chat_id,
         "sender": author,
         "direction": direction,
-        "timestamp": epoch_to_iso(message.get("time")),
+        "timestamp": timestamp,
+        **({"timestamp_raw": str(time_raw)} if not timestamp and time_raw not in (None, "") else {}),
         "message_id": str(message.get("id") if message.get("id") is not None else message.get("rowid")),
         "message_type": message_type,
+        **({"message_type_note_ko": "종류 값 없음(0은 기록된 값이 아님)"} if message.get("type") is None else {}),
         "message_text": text[:MESSAGE_TEXT_LIMIT],
-        "message_text_preview": " ".join(text.split())[:PREVIEW_LIMIT],
+        "message_text_preview": ENCRYPTED_DELETED_NOTICE if replaced else " ".join(text.split())[:PREVIEW_LIMIT],
         "message_text_truncated": len(text) > MESSAGE_TEXT_LIMIT,
         "message_text_sha256": sha256_text(text) if text else "",
+        **(
+            {"stored_ciphertext": stored_text[:MESSAGE_TEXT_LIMIT], "stored_ciphertext_sha256": sha256_text(stored_text)}
+            if replaced
+            else {}
+        ),
         "attachment_name": ", ".join(str(item.get("name") or "") for item in attachments if item.get("name"))[:500],
         "attachments": attachments,
+        "attachment_count": len(attachments),
+        **references,
         "deleted_state": deleted_state(message, message_type),
+        "deletion_scope": deletion_scope(message),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),
         "source_path": str(result.path.resolve()),
@@ -749,9 +842,27 @@ def inventory_reason(status: str, *, material: KeyMaterial, db_count: int, resul
         f"사용자 ID 후보 {summary['user_id_candidate_count']}개, DeviceInfo {'있음' if material.deviceinfo else '없음'}, "
         f"저장 pragma 후보 {summary['stored_pragma_candidate_count']}개, PK 후보 {summary['pk_candidate_count']}개"
     )
+    done = sum(1 for result in results if result.status == "decrypted")
     if status == "decrypted":
-        done = sum(1 for result in results if result.status == "decrypted")
         return f"복호 완료 — 대화 DB {db_count}개 중 {done}개를 복구된 키 재료로 복호"
+    if status == "partial":
+        left = Counter(
+            f"{STATUS_LABELS[result.status]}({result.reason})" if result.reason else STATUS_LABELS[result.status]
+            for result in results
+            if result.status != "decrypted"
+        )
+        gaps = [f"{label} {count}개" for label, count in left.items()]
+        cut = [result for result in results if result.status == "decrypted" and result.truncated]
+        if cut:
+            read, total = sum(len(result.messages) for result in cut), sum(result.message_row_total or 0 for result in cut)
+            gaps.append(f"메시지 상한으로 잘린 DB {len(cut)}개(메시지 {total:,}건 중 {read:,}건)")
+        gaps.extend(
+            f"{note} {count}개"
+            for note, count in Counter(
+                str(result.wal.row_fields()["wal_note_ko"]) for result in results if result.status == "decrypted" and result.wal.incomplete
+            ).items()
+        )
+        return f"일부만 복호 — 대화 DB {db_count}개 중 {done}개 복호; {'; '.join(gaps)}"
     if status == "no-chat-database":
         return f"대화 DB 없음 — 카카오톡 흔적은 있으나 chatLogs_*.edb가 증거에 없음 ({found})"
     if status == "no-key-material":
@@ -769,14 +880,15 @@ def inventory_reason(status: str, *, material: KeyMaterial, db_count: int, resul
         return f"복호 예산 소진 — {reasons}(전체 {DECRYPT_TOTAL_BYTES // (1024 * 1024)} MB·{int(DECRYPT_TIME_BUDGET_SECONDS)}초)"
     errored = [result for result in results if result.status == "error"]
     reasons = ", ".join(dict.fromkeys(result.reason for result in errored if result.reason))
-    done = sum(1 for result in results if result.status == "decrypted")
     return f"복호 오류 — 대화 DB {db_count}개 중 {len(errored)}개 오류({reasons}), 복호 완료 {done}개"
 
 
 def overall_status(results: Sequence[DatabaseResult]) -> str:
-    """Worst-first: an error anywhere outranks databases that did decrypt."""
+    """Worst-first: an error anywhere outranks databases that did decrypt; ``decrypted`` means nothing was left out."""
     statuses = {result.status for result in results}
-    for status in ("error", "decrypted", "size-cap", "budget", "key-mismatch", "no-key-material"):
+    if "decrypted" in statuses and "error" not in statuses:
+        return "decrypted" if all(result.fully_read for result in results) else "partial"
+    for status in ("error", "size-cap", "budget", "key-mismatch", "no-key-material"):
         if status in statuses:
             return status
     return "no-chat-database"
@@ -805,8 +917,11 @@ def inventory_record(
             "reason": inventory_reason(status, material=material, db_count=len(results), results=results),
             "chat_database_count": len(results),
             "decrypted_database_count": sum(1 for result in results if result.status == "decrypted"),
+            "chat_database_status_counts": dict(Counter(result.status for result in results)),
             "message_row_count": sum(len(result.messages) for result in results),
+            "message_row_total": sum(result.message_row_total or 0 for result in results),
             "message_rows_truncated": any(result.truncated for result in results),
+            "wal_not_fully_applied_count": sum(1 for result in results if result.wal.incomplete),
             "chat_databases": [
                 {
                     "path": str(result.path),
@@ -814,7 +929,9 @@ def inventory_record(
                     "status": result.status,
                     "status_label": STATUS_LABELS.get(result.status, result.status),
                     "message_row_count": len(result.messages),
+                    "message_row_total": result.message_row_total,
                     "reason_code": result.reason_code,
+                    **result.wal.row_fields(),
                     "plaintext_temp_cleanup_failed": result.temp_cleanup_failed,
                 }
                 for result in results[:INVENTORY_DB_LIST_LIMIT]
@@ -837,6 +954,7 @@ def picture_record(picture: Mapping[str, object]) -> ArtifactRecord:
     path = Path(str(picture["path"]))
     hashes = dict(picture["hashes"])  # type: ignore[arg-type]
     link = picture.get("link") or {}
+    links = list(picture.get("links") or [])  # type: ignore[call-overload]
     kind = str(picture["kind"])
     location_label = {"saved-file": "저장·다운로드 파일", "received-folder": "받은 파일 폴더", "app-cache": "앱 캐시"}[kind]
     return ArtifactRecord(
@@ -852,6 +970,7 @@ def picture_record(picture: Mapping[str, object]) -> ArtifactRecord:
             "location_label": location_label,
             "download_time": picture.get("download_time") or "",
             "download_time_source": "파일 이름(현지 시각, 시간대 미상)" if picture.get("download_time") else "",
+            **({"download_time_timezone": "local-unknown"} if picture.get("download_time") else {}),
             "mime": picture.get("mime") or "",
             "size": picture.get("size"),
             "sha256": hashes.get("sha256", ""),
@@ -864,6 +983,8 @@ def picture_record(picture: Mapping[str, object]) -> ArtifactRecord:
             "message_time": link.get("timestamp") or "",  # type: ignore[union-attr]
             "link_method": link.get("method") or "",  # type: ignore[union-attr]
             "link_status": "메시지 연결됨" if link else "메시지 연결 없음",
+            "linked_message_count": len(links),
+            "linked_messages": links[:PICTURE_LINK_LIST_LIMIT],
             "source_path": str(path.resolve()),
             "source_offset": 0,
             "recovery_method": "file-inventory",
@@ -880,8 +1001,11 @@ def collect_kakaotalk_message_rows(
     registry_paths: Sequence[Path],
     memory_paths: Sequence[Path],
     has_traces: bool,
+    skipped_chat_databases: Sequence[Path] = (),
 ) -> list[ArtifactRecord]:
-    """Message, app-inventory and shared-picture rows for one evidence root."""
+    """Message, app-inventory and shared-picture rows for one evidence root.
+
+    ``skipped_chat_databases`` are over the file cap of the caller: they are counted and named, not read."""
     chat_dbs = [path for path in app_databases if CHATLOG_PATTERN.match(path.name)]
     pictures = [build_picture_entry(path, kind) for path, kind in find_picture_paths(root)]
     if not chat_dbs and not has_traces and not pictures:
@@ -899,6 +1023,7 @@ def collect_kakaotalk_message_rows(
         result = decrypt_chat_database(db_path, material, remaining_rows=remaining, budget=budget)
         remaining -= len(result.messages)
         results.append(result)
+    results.extend(failed(path, "file-cap", status="budget") for path in skipped_chat_databases)
     message_rows: list[dict[str, object]] = []
     for result in results:
         for message in result.messages:
@@ -916,7 +1041,7 @@ def collect_kakaotalk_message_rows(
     ]
     by_profile: dict[Path, list[DatabaseResult]] = {}
     for result in results:
-        by_profile.setdefault(chat_profile_root(result.path), []).append(result)
+        by_profile.setdefault(kakaotalk_profile_root(result.path), []).append(result)
     for profile, profile_results in sorted(by_profile.items(), key=lambda item: str(item[0]).lower()):
         records.append(inventory_record(profile, profile_results, material=material, db_hashes=db_hashes))
     if not results and has_traces:
