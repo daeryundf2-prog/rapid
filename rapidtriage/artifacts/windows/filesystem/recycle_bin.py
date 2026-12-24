@@ -47,6 +47,8 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         # A recycled folder's $R is a directory: it is the payload (its tree),
         # not a missing file, and it has no file hash of its own.
         payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
+        body_status = recycle_body_status(paired_payload, payload_kind, parsed)
+        original_present = not sid and original_path_in_evidence(metadata_path.parent.parent, str(parsed["original_path"]))
         stat_result = metadata_path.stat()
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -65,7 +67,9 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                 "recycle_id": suffix,
                 "sid_hint": sid,
-                "emptied_from_bin": not sid,
+                # A deleted $I file means that the bin was emptied or the item was put back.
+                "index_file_state": "live" if sid else "deleted",
+                **({} if sid else {"original_path_in_evidence": original_present}),
                 "original_path": parsed["original_path"],
                 "deleted_at": parsed["deleted_at"],
                 # ``deleted_at`` stops at microseconds; the 7-digit text
@@ -77,11 +81,11 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "metadata_status": metadata_status,
                 "metadata_issue": parsed["metadata_issue"],
                 "paired_payload_path": str(paired_payload.resolve()) if paired_payload else "",
-                # Body present (matching $R) or missing: $I alone proves the move to the
+                # State of the matching $R: $I alone proves the move to the
                 # Recycle Bin, never that the content is still recoverable.
-                "recycle_body_status": "present" if paired_payload is not None else "missing",
+                "recycle_body_status": body_status,
                 "paired_payload_kind": payload_kind,
-                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" else {},
+                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status != "empty" else {},
                 **(
                     {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
                     if payload_kind == "directory" and paired_payload is not None
@@ -94,10 +98,11 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     subtype="recycle-bin-i-file",
                     confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
                     validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
-                    deletion_state=("recycled" if sid else "deleted") if metadata_complete else "unknown",
+                    deletion_state="unknown" if not metadata_complete or original_present else "recycled" if sid else "deleted",
                     source_path=str(metadata_path.resolve()),
                     source_record_id=suffix,
-                    limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind),
+                    limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind, body_status)
+                    + (" The original path exists in the evidence: the item was restored, or a file of that name was made again." if original_present else ""),
                 ),
                 "risk_flags": ["deleted-file-recycle-bin"],
                 "commercial_grade_ready": False,
@@ -107,6 +112,25 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
+
+
+def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
+    """``present``, ``missing``, or ``empty`` / ``size-mismatch`` when the ``$R`` file is not as long as its ``$I`` says.
+
+    WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
+    if payload is None:
+        return "missing"
+    if kind == "directory" or index["metadata_status"] == "unreadable":
+        return "present"
+    size = payload.stat().st_size
+    if size == index["deleted_file_size"]:
+        return "present"
+    return "size-mismatch" if size else "empty"
+
+
+def original_path_in_evidence(volume_root: Path, original_path: str) -> bool:
+    drive, separator, below = original_path.partition(":\\")
+    return bool(separator and len(drive) == 1 and below) and volume_root.joinpath(*below.split("\\")).exists()
 
 
 def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
@@ -159,7 +183,7 @@ def metadata_status_validation(metadata_status: str) -> str:
     return "partial" if metadata_status == "partial" else "rejected"
 
 
-def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str) -> str:
+def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, body_status: str) -> str:
     if metadata_status != "parsed":
         return (
             f"$I metadata is {metadata_status} ({issue}); recycled state and original path are withheld"
@@ -167,6 +191,8 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str) 
         )
     if payload_kind == "directory":
         return "$I metadata confirms the folder was recycled; its content is the paired $R directory tree."
+    if body_status in ("empty", "size-mismatch"):
+        return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
     if payload_kind:
         return "$I metadata confirms the file was recycled; content recovery requires the paired $R payload."
     return "$I metadata found without a paired $R payload; content bytes are not recoverable from this record."

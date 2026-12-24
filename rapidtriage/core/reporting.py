@@ -603,7 +603,12 @@ def build_artifact_summary_rows(artifact_payloads: Mapping[str, Mapping[str, obj
     return rows
 
 
-RECYCLE_BODY_LABELS = {"present": "대응 $R 본문 있음", "missing": "대응 본문 없음"}
+RECYCLE_BODY_LABELS = {
+    "present": "대응 $R 본문 있음",
+    "missing": "대응 본문 없음",
+    "empty": "대응 $R 파일이 비어 있음(본문 없음)",
+    "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
+}
 
 
 def artifact_reading_label(details: object) -> str:

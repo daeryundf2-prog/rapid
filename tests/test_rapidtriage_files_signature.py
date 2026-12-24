@@ -58,6 +58,17 @@ class FileSignatureMismatchTests(unittest.TestCase):
             self.assertEqual(list(collect_signature_mismatch_artifacts(root)), [])
             self.assertEqual(run_files_scan(root)["summary"]["signature_mismatch_count"], 0)
 
+    def test_a_disguised_file_recovered_from_an_emptied_bin_is_a_mismatch(self) -> None:
+        """A $R file is the recycled file itself: only the $I file has a format of its own."""
+        disguised = {"100-$RABC123.jpg": b"PK\x03\x04" + b"\x01" * 60, "101-$RABC124.pdf": b"MZ\x90\x00" + bytes(60)}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, content in disguised.items():
+                (Path(tmp) / name).write_bytes(content)
+            rows = {Path(row.path).name for row in collect_signature_mismatch_artifacts(Path(tmp))}
+            payload = run_files_scan(Path(tmp))
+        self.assertEqual(rows, set(disguised))
+        self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, set(disguised))
+
     def test_unknown_header_for_known_extension_is_not_hidden_or_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

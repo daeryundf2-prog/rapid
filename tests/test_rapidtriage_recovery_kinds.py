@@ -23,6 +23,7 @@ from rapidtriage.core.recovery import (
     normalize_candidate_kind,
     recovery_record_from_payload,
 )
+from rapidtriage.core.reporting import artifact_reading_label
 
 
 class RecoveryModelUnitTests(unittest.TestCase):
@@ -220,7 +221,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
             swept = Path(tmp_dir) / "_deleted_mft"
             swept.mkdir()
             (swept / "74757-$IKXD1U3.jpg").write_bytes(index_file("C:\\Users\\kim\\Burn\\flower.jpg"))
-            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"picture")
+            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"twelve bytes")
             (swept / "74311-$I55Z163").write_bytes(index_file("C:\\Users\\kim\\Burn\\pd"))
             (swept / "80000-$Info.txt").write_bytes(index_file("not an index file"))
             rows = {str(row.details["original_path"]): row.details for row in collect_recycle_bin_artifacts(Path(tmp_dir))}
@@ -232,6 +233,37 @@ class FilesystemRecoveryTests(unittest.TestCase):
         self.assertEqual(picture["recycle_body_status"], "present")
         self.assertEqual(picture["recovery"]["deletion_state"], "deleted")
         self.assertEqual(rows["C:\\Users\\kim\\Burn\\pd"]["recycle_body_status"], "missing")
+
+    def test_a_recovered_body_of_another_size_is_not_the_content(self) -> None:
+        """Windows cuts a file to nothing before it deletes it: nine of ten $R files of the CFReDS 2015 PC image came back
+        with 0 bytes and were called present, with the hash of an empty file."""
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        for body, status in ((b"", "empty"), (b"longer than twelve", "size-mismatch"), (b"twelve bytes", "present")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                swept = Path(tmp_dir) / "_deleted_mft"
+                swept.mkdir()
+                (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
+                (swept / "74700-$RKXD1U3.jpg").write_bytes(body)
+                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                self.assertEqual(row["recycle_body_status"], status)
+                self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
+                self.assertNotIn("본문 있음", artifact_reading_label(row) if status != "present" else "")
+
+    def test_an_item_put_back_from_the_bin_is_not_called_deleted(self) -> None:
+        """Restoring deletes the $I file as emptying does; then the original path exists."""
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "_deleted_mft").mkdir()
+            (root / "_deleted_mft" / "74757-$IKXD1U3.jpg").write_bytes(index)
+            [emptied] = [record.details for record in collect_recycle_bin_artifacts(root)]
+            (root / "Users" / "kim").mkdir(parents=True)
+            (root / "Users" / "kim" / "flower.jpg").write_bytes(b"twelve bytes")
+            [restored] = [record.details for record in collect_recycle_bin_artifacts(root)]
+        self.assertEqual((emptied["original_path_in_evidence"], emptied["recovery"]["deletion_state"]), (False, "deleted"))
+        self.assertEqual((restored["original_path_in_evidence"], restored["recovery"]["deletion_state"]), (True, "unknown"))
 
     def test_mft_not_in_use_is_deleted_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

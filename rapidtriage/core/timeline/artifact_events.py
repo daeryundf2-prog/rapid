@@ -203,6 +203,10 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             body = "대응 본문 없음($R 없음, 내용 복원 불가)"
         elif context.get("recycle_body_status") == "present":
             body = f"대응 $R 본문 있음: {Path(payload).name or payload}"
+        elif context.get("recycle_body_status") == "empty":
+            body = "대응 $R 파일이 비어 있음(내용 복원 불가)"
+        elif context.get("recycle_body_status") == "size-mismatch":
+            body = f"대응 $R 파일의 크기가 $I 기록과 다름: {Path(payload).name or payload}"
         else:
             body = ""
         bits = [name, original, f"— {body}" if body else ""]
