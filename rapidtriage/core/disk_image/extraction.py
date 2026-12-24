@@ -34,6 +34,7 @@ from ..e01 import (
 )
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
+from ..e01.fat_times import complete_fat_times
 from ..e01.gap_stage import (
     gap_stage_done,
     recorded_recovery_stderr,
@@ -396,6 +397,7 @@ def extract_raw_image_to_directory(
             "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
         ]
         if gap_stage_done(checkpoint):
+            complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
             resume_warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
         else:
             resume_warnings.extend(

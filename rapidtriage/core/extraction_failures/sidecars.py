@@ -28,6 +28,7 @@ from .stage_files import (
     extended_length_path,
     normalize_relative_key,
 )
+from .stored_times import stored_listing_times
 
 # --------------------------------------------------------------------------
 # Sidecar readers (files index / artifact providers)
@@ -80,17 +81,27 @@ class SidecarFile:
     size_matches: bool = True
 
 
+def _stored_sidecar_times(stage: Path, *payloads: Mapping[str, object] | None) -> dict[int | None, Mapping[str, object]]:
+    """Times of FAT, exFAT and ISO 9660 rows; the sidecar files of earlier versions call their wall clock UTC."""
+    rows = [row for payload in payloads if payload for row in payload.get("files") or () if isinstance(row, Mapping)]  # type: ignore[attr-defined]
+    inodes = {inode for row in rows if (inode := _optional_int(row.get("inode"))) is not None}
+    return {**stored_listing_times(stage, inodes)} if inodes else {}
+
+
 def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
     """Yield long-path, zero-byte, and ADS rows recorded next to ``root``."""
     stage = extraction_stage_for_root(root)
     if stage is None:
         return
     long_map = _load_json(stage / LONG_PATH_MAP_NAME)
+    zero = _load_json(stage / ZERO_BYTE_LISTING_NAME)
+    stored = _stored_sidecar_times(stage, long_map, zero)
     if long_map:
         for row in long_map.get("files") or ():
             if not isinstance(row, Mapping) or row.get("status") not in CONTENT_STATUSES:
                 continue
-            times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            listed = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            times = stored.get(_optional_int(row.get("inode")), listed)
             yield SidecarFile(
                 relative_path=str(row.get("original_relative_path") or ""),
                 size=int(row.get("size") or 0),
@@ -104,12 +115,12 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
                 listing_size=_optional_int(row.get("listing_size")),
                 size_matches=row.get("status") != SIZE_MISMATCH_STATUS,
             )
-    zero = _load_json(stage / ZERO_BYTE_LISTING_NAME)
     if zero:
         for row in zero.get("files") or ():
             if not isinstance(row, Mapping):
                 continue
-            times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            listed = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            times = stored.get(_optional_int(row.get("inode")), listed)
             yield SidecarFile(
                 relative_path=str(row.get("relative_path") or ""),
                 size=0,

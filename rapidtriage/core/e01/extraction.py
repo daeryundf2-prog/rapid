@@ -44,6 +44,7 @@ from .external_extraction import (
     extract_e01_external,
     probe_direct_ewf,
 )
+from .fat_times import complete_fat_times
 from .gap_stage import (
     gap_notes,
     gap_stage_done,
@@ -268,6 +269,7 @@ def _resume_completed_extraction(
             )
         )
     elif gap_stage_done(checkpoint):
+        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
         warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
     else:
         warnings.extend(gap_notes({"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))

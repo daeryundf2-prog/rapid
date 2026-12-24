@@ -849,6 +849,10 @@
 
 ### Fixed
 
+- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
+  nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
+  records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
+  `RAPIDTRIAGE_E01_ENGINE=external` or where the built-in reader could not be used; `--resume` corrects earlier results.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
   Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
   and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.
