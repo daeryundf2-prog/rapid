@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import parse_qs, unquote_plus, urlparse
@@ -155,6 +156,11 @@ def _query_fields(text: str) -> dict[str, list[str]]:
     try:
         return parse_qs(text, errors="strict")
     except UnicodeDecodeError:
+        stated = parse_qs(text, encoding="latin-1")
+        for key in ("ie", "ei"):
+            # WHY: format: Google's "ei" is an identifier, so a value that names no encoding says nothing.
+            with contextlib.suppress(LookupError, ValueError):
+                return parse_qs(text, encoding=stated.get(key, [""])[-1] or "utf-8", errors="strict")
         # WHY: encoding: older Korean result pages have the words in EUC-KR, which is no valid UTF-8.
         return parse_qs(text, encoding="cp949", errors="replace")
 

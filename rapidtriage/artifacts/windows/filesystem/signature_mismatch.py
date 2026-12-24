@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
+from ....core.deleted_storage import storage_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -159,7 +160,9 @@ def _signature_mismatch_record(
     # instead, so a catalog-only mismatch no longer aborts the whole scan.
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
-    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
+    # WHY: a deleted file recovered from a cluster that another file uses now starts with the bytes of that file.
+    reused = storage_reuse(path) == "start"
+    mismatch_class = "storage-reused" if reused else signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="file-signature-mismatch",
@@ -286,6 +289,7 @@ SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
     "same-category": "같은 갈래(흔한 혼동)",
     "unidentified-content": "내용 미식별",
     "extension-without-expected-signature": "확장자 기준 없음",
+    "storage-reused": "삭제 파일의 저장 자리를 다른 파일이 씀(위장 근거 아님)",
 }
 
 

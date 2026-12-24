@@ -17,6 +17,7 @@ from ..ewf_chunks import (
     damaged_chunk_rows,
     overlap,
 )
+from ..extraction_failures.stage_files import DELETED_REUSED_NAME, _write_json
 from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups
 from .media import NativeImageError
@@ -55,13 +56,15 @@ def _clusters_in_use(bitmap: bytes, lcn: int, length: int) -> int:
     return (bits & ((1 << length) - 1)).bit_count()
 
 
-def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, *, limit: int = 1000) -> dict[str, object]:
+def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, stage: Path, *, limit: int = 1000) -> dict[str, object]:
     """Recovered deleted files whose clusters the volume has given to other files since, by the ``$Bitmap``.
 
     WHY: the copy of such a file holds the bytes of whatever was written there later, a Prefetch file under the name of a
-    deleted database for one. The sweep names a copy ``<MFT record>-<name>``."""
+    deleted database for one. The sweep names a copy ``<MFT record>-<name>``.
+    The result holds the first ``limit`` files; ``deleted-reused.json`` in ``stage`` has all of them for the collectors."""
+    (stage / DELETED_REUSED_NAME).unlink(missing_ok=True)
     files: list[dict[str, object]] = []
-    count = whole = 0
+    whole = 0
     try:
         stream = volume.open_stream(BITMAP_RECORD)
         bitmap = b"" if stream is None else volume.cluster_bytes(stream, stream.size)
@@ -79,11 +82,17 @@ def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, *, limi
         reused = sum(_clusters_in_use(bitmap, lcn, length) for lcn, length in runs)
         if not reused:
             continue
-        count += 1
         whole += reused == clusters
-        if len(files) < limit:
-            files.append({"name": name, "mft_segment": int(number), "clusters": clusters, "reused_clusters": reused})
-    return {"count": count, "wholly_reused": whole, "files": files} if count else {}
+        files.append(
+            {
+                "name": name, "mft_segment": int(number), "clusters": clusters, "reused_clusters": reused,
+                "start_reused": _clusters_in_use(bitmap, runs[0][0], 1) == 1,
+            }
+        )
+    if not files:
+        return {}
+    _write_json(stage / DELETED_REUSED_NAME, {"files": files})
+    return {"count": len(files), "wholly_reused": whole, "files": files[:limit]}
 
 
 def files_with_data_on(volume: NtfsMetadataStreams, ranges: Sequence[SectorRange], *, limit: int = 1000) -> tuple[list[dict[str, object]], int]:

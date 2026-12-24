@@ -209,6 +209,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             body = f"대응 $R 파일의 내용이 전부 0: {Path(payload).name or payload}"
         elif context.get("recycle_body_status") == "size-mismatch":
             body = f"대응 $R 파일의 크기가 $I 기록과 다름: {Path(payload).name or payload}"
+        elif context.get("recycle_body_status") == "reused":
+            body = f"대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님): {Path(payload).name or payload}"
         else:
             body = ""
         bits = [name, original, f"— {body}" if body else ""]

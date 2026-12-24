@@ -470,6 +470,8 @@ class SearchTermTests(unittest.TestCase):
             ("https://search.shopping.naver.com/search/all?query=lock", "lock"), ("https://kin.naver.com/search/list.nhn?query=lock", "lock"),
             ("http://cafeblog.search.naver.com/search.naver?where=post&query=lock", "lock"),
             ("http://search.naver.com/search.naver?query=%C1%F5%B0%C5+%BB%E8%C1%A6", "증거 삭제"),
+            ("https://search.yahoo.co.jp/search?p=%82%A0&ei=Shift_JIS", "あ"), ("https://www.google.fr/search?q=caf%E9&ie=ISO-8859-1", "café"),
+            ("https://www.google.co.kr/search?q=%C1%F5%B0%C5&ei=EgRyZXN0GM7", "증거"), ("https://www.google.co.kr/search?q=%C1%F5%B0%C5&ie=hex", "증거"),
             ("https://www.youtube.com/watch?v=x&search_query=lock", ""),
             ("https://www.google.com/sorry/index?continue=https://www.google.com/search&q=EgRyZXN0GM7", ""),
             ("https://www.google.com/url?q=https://a.example/", ""), ("https://mail.google.com/mail/u/0/?q=from:kim", ""),

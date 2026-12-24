@@ -22,6 +22,7 @@ LONG_PATH_MAP_NAME = "long-path-map.json"
 ZERO_BYTE_LISTING_NAME = "zero-byte-listing.json"
 ADS_DIR_NAME = "ads"
 ADS_MAP_NAME = "ads-map.json"
+DELETED_REUSED_NAME = "deleted-reused.json"
 GAP_RECOVERY_SUMMARY_NAME = "extraction-gap-recovery.json"
 
 GAP_RECOVERY_PROFILE_VERSION = "e01-extraction-gap-recovery-v1"

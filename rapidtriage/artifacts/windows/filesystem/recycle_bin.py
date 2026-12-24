@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ....core.deleted_storage import storage_reuse
 from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
@@ -83,7 +84,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
                 "recycle_body_status": body_status,
                 "paired_payload_kind": payload_kind,
-                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status != "empty" else {},
+                "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in ("empty", "reused") else {},
                 **(
                     {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
                     if payload_kind == "directory" and paired_payload is not None
@@ -113,7 +114,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object]) -> str:
-    """``present``, ``missing``, ``zero-filled``, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
+    """``present``, ``missing``, ``zero-filled``, ``reused`` when other files use its storage now, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
 
     WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content."""
     if payload is None:
@@ -124,6 +125,8 @@ def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, obj
     size_known = index["metadata_status"] != "unreadable"
     if not size:
         return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
+    if storage_reuse(payload):
+        return "reused"
     if size_known and size != index["deleted_file_size"]:
         return "size-mismatch"
     with payload.open("rb") as handle:
@@ -198,6 +201,8 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, 
         return "$I metadata confirms the folder was recycled; its content is the paired $R directory tree."
     if body_status in ("empty", "size-mismatch"):
         return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
+    if body_status == "reused":
+        return "$I metadata confirms the file was recycled; other files use the storage of the paired $R file now, so its bytes are not, or not all, the content."
     if body_status == "zero-filled":
         return "$I metadata confirms the file was recycled; the paired $R file holds nothing but zeros."
     if payload_kind:

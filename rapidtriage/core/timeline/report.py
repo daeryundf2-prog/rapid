@@ -169,6 +169,7 @@ def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
             + (f", $R이 비었음 {recycle['empty']}건" if recycle["empty"] else "")
             + (f", $R 내용이 전부 0 {recycle['zero-filled']}건" if recycle["zero-filled"] else "")
             + (f", $R 크기가 기록과 다름 {recycle['size-mismatch']}건" if recycle["size-mismatch"] else "")
+            + (f", $R 저장 자리를 다른 파일이 씀 {recycle['reused']}건" if recycle["reused"] else "")
             + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
         )
     if len(lines) == 2:

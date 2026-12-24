@@ -609,6 +609,7 @@ RECYCLE_BODY_LABELS = {
     "empty": "대응 $R 파일이 비어 있음(본문 없음)",
     "zero-filled": "대응 $R 파일의 내용이 전부 0",
     "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
+    "reused": "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)",
 }
 
 

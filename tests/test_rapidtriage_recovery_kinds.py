@@ -253,6 +253,20 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
                 self.assertNotIn("본문 있음", artifact_reading_label(row) if status != "present" else "")
 
+    def test_a_recovered_body_whose_storage_another_file_uses_is_not_the_content(self) -> None:
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            swept = Path(tmp_dir) / "fs" / "_deleted_mft"
+            swept.mkdir(parents=True)
+            (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
+            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"other bytes!")
+            (Path(tmp_dir) / "ads-map.json").write_text("{}", encoding="utf-8")
+            (Path(tmp_dir) / "deleted-reused.json").write_text('{"files": [{"name": "74700-$RKXD1U3.jpg", "start_reused": false}]}', encoding="utf-8")
+            [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
+        self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("reused", {}))
+        self.assertIn("원래 내용 아님", artifact_reading_label(row))
+
     def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
         for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:

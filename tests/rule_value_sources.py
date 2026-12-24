@@ -229,6 +229,7 @@ def _signature_domains() -> dict[str, set[str]]:
         "detected_signature_kind": kinds,
         "detected_content_basis": literal_field_values(sniff, "basis"),
         "stream_family": families,
+        "mismatch_class": set(filesystem.signature_mismatch.SIGNATURE_MISMATCH_CLASS_LABELS_KO),
     }
 
 

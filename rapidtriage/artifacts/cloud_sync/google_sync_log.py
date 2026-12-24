@@ -4,7 +4,7 @@ A line starts with the local time and its UTC offset, the level, the process, th
 wrote it. Four messages of known modules give rows: a deletion seen in the local folder, a transfer, deletion or change of
 sharing that a worker completed, the sharing menu, and the account the client loaded or signed out. Every other line is only
 counted. What the user did and what the worker then completed are one row: ``timestamp`` is the first of the two, and
-``completed_at`` the second. The names are Python 2 literals (``u'\\uac00.txt'``). The later client (DriveFS) keeps other logs in another folder.
+``completed_at`` the second. A change that came from the drive has no ``actor``: the log does not say who made it. The names are Python 2 literals (``u'\\uac00.txt'``). The later client (DriveFS) keeps other logs in another folder.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ LITERAL = r"""u?'(?:[^'\\]|\\.)*'|u?"(?:[^"\\]|\\.)*\""""
 RAW_EVENT = re.compile(rf"-+> Received event RawEvent\(([A-Z_]+), path=({LITERAL}), (.*)")
 CHANGE = re.compile(r"ImmutableChange\(Direction\.([A-Z]+), Action\.([A-Z_]+), ")
 PATH, NAME = re.compile(rf"\bpath=({LITERAL})"), re.compile(rf"\bname=(?:({LITERAL})|(.+?)(?=, [a-z_]+=|\)?\]?$))")
+SHARE_JOIN_LIMIT = dt.timedelta(minutes=10)
 ACCOUNT_LOADED = "Initializing User instance with new credentials. "
 SHARE_MENU = "Share Google document: "
 OPERATIONS = {
@@ -105,17 +106,23 @@ class _Events:
     def add(self, fields: dict[str, object], *, line: int, moment: str, account: str) -> None:
         basis = str(fields["operation_basis"])
         local_action = {"local-folder-event": "delete", "share-menu": "share"}.get(basis)
-        completed = {"worker-completed:upload-delete": "delete"}.get(basis) or ("share" if fields["operation"] == "share" else "")
+        completed = {"worker-completed:upload-delete": "delete"}.get(basis) or ("share" if fields["operation"] in ("share", "unshare") else "")
         # WHY: format: a completed change of sharing has the name of the file only, a completed deletion its whole path.
         name = str(fields["file_name"] if "share" in (local_action, completed) else fields["item_path"]).casefold()
         first = self.waiting.pop((completed, name), None) if completed and not local_action else None
+        if first is not None and completed == "share":
+            # WHY: timestamp: a menu opened and left without sharing must not date a later change of sharing.
+            waited = dt.datetime.fromisoformat(moment) - dt.datetime.fromisoformat(str(first["timestamp"]))
+            if fields["operation"] == "unshare" or not dt.timedelta(0) <= waited <= SHARE_JOIN_LIMIT:
+                first = None
         if first is not None:
             first.update(
                 {key: value for key, value in fields.items() if value is not None and key not in ("item_path", "operation_basis")},
                 operation_basis=f"{first['operation_basis']}+worker-completed", completed_at=moment, completed_line=line,
             )
             return
-        row = {**fields, "timestamp": moment, "locator": f"line={line}", "account": account or None, "actor": account or None}
+        actor = None if basis.startswith("worker-completed:download-") else account or None
+        row = {**fields, "timestamp": moment, "locator": f"line={line}", "account": account or None, "actor": actor}
         self.rows.append(row)
         if local_action:
             self.waiting[local_action, name] = row

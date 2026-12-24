@@ -858,7 +858,8 @@
   out, and the transfers, deletions and account in the log of the retired Google Drive client.
 - A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
   recovered deleted files whose space other files use now, and names a file system it cannot read instead of
-  reporting that `ewfmount` failed.
+  reporting that `ewfmount` failed. A `$R` file of the Recycle Bin among those files is no longer called its content, and
+  a header that belongs to the newer file is not a sign of a disguise.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.

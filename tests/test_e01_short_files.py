@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
+from rapidtriage.core.deleted_storage import storage_reuse
 from rapidtriage.core.e01.native_extraction import (
     _native_coverage_warnings,
     native_recovered_manifest,
@@ -91,6 +92,8 @@ class ReusedClusterTests(unittest.TestCase):
             image.write_bytes(bytes(data))
             result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
             manifest = native_recovered_manifest(Path(temp) / "fs", result, [])
+            copies = {path.name.partition("-")[2]: storage_reuse(path) for path in (Path(temp) / "fs" / "_deleted_mft").iterdir()}
+        self.assertEqual(copies, {"reused.db": "start", "partly.db": "start", "free.db": ""})
         reused = manifest["deleted_reused"]
         self.assertEqual((reused["count"], reused["wholly_reused"]), (2, 1))
         self.assertEqual(

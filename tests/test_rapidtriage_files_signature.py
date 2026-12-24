@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,26 @@ class FileSignatureMismatchTests(unittest.TestCase):
         self.assertEqual(set(rows), set(disguised))
         self.assertEqual({row["mismatch_class"] for row in rows.values()}, {"cross-category"})
         self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, set(disguised))
+
+    def test_the_header_of_a_file_that_took_the_storage_is_no_disguise(self) -> None:
+        """Only the first cluster decides: a file whose later part was overwritten still starts with its own bytes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            swept = Path(tmp) / "fs" / "_deleted_mft"
+            swept.mkdir(parents=True)
+            for name in ("100-old.txt", "101-tail.txt", "102-free.txt"):
+                (swept / name).write_bytes(b"SQLite format 3\x00" + bytes(range(1, 200)))
+            (Path(tmp) / "ads-map.json").write_text("{}", encoding="utf-8")
+            listed = [{"name": "100-old.txt", "start_reused": True}, {"name": "101-tail.txt", "start_reused": False}]
+            (Path(tmp) / "deleted-reused.json").write_text(json.dumps({"files": listed}), encoding="utf-8")
+            rows = {Path(row.path).name: row.details for row in collect_signature_mismatch_artifacts(swept.parent)}
+            payload = run_files_scan(swept.parent)
+        self.assertEqual(
+            {name: row["mismatch_class"] for name, row in rows.items()},
+            {"100-old.txt": "storage-reused", "101-tail.txt": "cross-category", "102-free.txt": "cross-category"},
+        )
+        self.assertNotIn("signature-mismatch-disguise-candidate", rows["100-old.txt"]["risk_flags"])
+        flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "signature-mismatch-class:storage-reused" in row["risk_flags"]}
+        self.assertEqual((len(payload["signature_mismatch_candidates"]), flagged), (3, {"100-old.txt"}))
 
     def test_recycle_bin_files_recovered_after_emptying_are_not_mismatches(self) -> None:
         """An $I file has the recycled file's extension and its own format, also as "<record>-$IXXXXXX.jpg"."""

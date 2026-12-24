@@ -368,7 +368,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
-            "deleted_reused": reused_deleted_files(volume, extract_dir / DELETED_SWEEP_DIR) if include_deleted else {},
+            "deleted_reused": reused_deleted_files(volume, extract_dir / DELETED_SWEEP_DIR, extract_dir.parent) if include_deleted else {},
             "system_artifacts": system_artifacts,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
