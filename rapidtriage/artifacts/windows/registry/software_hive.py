@@ -38,6 +38,8 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
         product_name = registry_text(values.get("ProductName"))
         current_build = registry_text(values.get("CurrentBuild") or values.get("CurrentBuildNumber"))
         os_name = windows_os_name(product_name, current_build)
+        explorer = hive.open_key(r"Microsoft\Internet Explorer")
+        explorer_values = hive.values_dict(explorer) if explorer is not None else {}
         yield context.row(
             "windows-os-version",
             label="운영체제 정보",
@@ -50,6 +52,11 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
                 "edition_id": registry_text(values.get("EditionID")),
                 "current_build": current_build,
                 "ubr": registry_int(values.get("UBR")),
+                "current_version": registry_text(values.get("CurrentVersion")),
+                "service_pack": registry_text(values.get("CSDVersion")),
+                "system_root": registry_text(values.get("SystemRoot")),
+                # WHY: Internet Explorer 10 and 11 state 9.x in "Version" for old programs and their own in "svcVersion".
+                "internet_explorer_version": registry_text(explorer_values.get("svcVersion") or explorer_values.get("Version")),
                 "registered_owner": registry_text(values.get("RegisteredOwner")),
                 "registered_organization": registry_text(values.get("RegisteredOrganization")),
                 "install_date": registry_unix_time_iso(values.get("InstallDate")),

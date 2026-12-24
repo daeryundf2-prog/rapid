@@ -103,6 +103,23 @@ class RegistryValueTests(unittest.TestCase):
         ):
             self.assertEqual(windows_os_name(name, build), expected)
 
+    def test_service_pack_and_internet_explorer_are_part_of_the_version(self) -> None:
+        """Windows 7 has no DisplayVersion: its service pack is ``CSDVersion``. Internet Explorer 11 keeps "9.11..." in ``Version``."""
+        root = Key("ROOT")
+        version = root.path(r"Microsoft\Windows NT\CurrentVersion")
+        for name, value in (("ProductName", "Windows 7 Ultimate"), ("CurrentVersion", "6.1"), ("CSDVersion", "Service Pack 1"), ("SystemRoot", "C:\\Windows")):
+            version.value(name, REG_SZ, sz(value))
+        explorer = root.path(r"Microsoft\Internet Explorer")
+        for name, value in (("Version", "9.11.9600.17691"), ("svcVersion", "11.0.9600.17691")):
+            explorer.value(name, REG_SZ, sz(value))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SOFTWARE", HiveWriter().build(root))
+            details = next(row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "windows-os-version")
+        self.assertEqual(
+            [details[name] for name in ("current_version", "service_pack", "system_root", "internet_explorer_version")],
+            ["6.1", "Service Pack 1", "C:\\Windows", "11.0.9600.17691"],
+        )
+
     def test_product_column_shows_the_corrected_name_first(self) -> None:
         family = next(family for family in load_catalog().families if family["id"] == "system-info")
         column = next(column for column in family["core_columns"] if column["label"] == "제품")
