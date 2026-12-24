@@ -13,10 +13,13 @@ afterEach(() => {
 
 const tab = (name: string) => screen.getByRole("tab", { name });
 
-it("opens hex at the byte offset of the evidence section, although 메타 was chosen by hand", async () => {
+/** The 메타 tab of a row with a source offset, chosen by hand; the preview answers after `gate`. */
+function openMeta(gate?: Promise<void>) {
   const calls = installFetch({
-    "source-preview": () =>
-      preview({ preview_type: "text", extension: ".txt", text: "synthetic", size: 9000 }),
+    "source-preview": async () => {
+      await gate;
+      return preview({ preview_type: "text", extension: ".txt", text: "synthetic", size: 9000 });
+    },
     "source-metadata": () => metadata("C:/evidence/file.bin", 9000),
     "source-hex-range": hexRangeHandler(9000),
   });
@@ -37,11 +40,10 @@ it("opens hex at the byte offset of the evidence section, although 메타 was ch
   render(<Viewer />);
   act(() => setViewerTarget(selected, row));
   fireEvent.click(tab("메타"));
-  const offset = await screen.findByRole("button", { name: "0x2025 (8,229)" });
-  offset.focus();
+  return { calls, selected };
+}
 
-  fireEvent.click(offset);
-
+async function expectHexAtOffset({ calls, selected }: ReturnType<typeof openMeta>) {
   expect(tab("헥스").getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(tab("헥스"));
   expect(getViewerTarget()?.highlight).toEqual({ offset: 8229, length: 1 });
@@ -49,4 +51,34 @@ it("opens hex at the byte offset of the evidence section, although 메타 was ch
   await vi.waitFor(() =>
     expect(calls.some(({ url }) => Number(url.searchParams.get("offset")) === 8192)).toBe(true),
   );
+}
+
+it("opens hex at the byte offset of the evidence section, although 메타 was chosen by hand", async () => {
+  const opened = openMeta();
+  // The 헥스 tab exists only once the preview has loaded.
+  await screen.findByRole("tab", { name: "헥스" });
+  const offset = screen.getByRole("button", { name: "0x2025 (8,229)" });
+  offset.focus();
+
+  fireEvent.click(offset);
+
+  await expectHexAtOffset(opened);
+});
+
+it("opens hex once the preview arrives when the offset is clicked before that", async () => {
+  let answer = () => {};
+  const opened = openMeta(
+    new Promise<void>((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const offset = screen.getByRole("button", { name: "0x2025 (8,229)" });
+  offset.focus();
+
+  fireEvent.click(offset);
+  expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
+  answer();
+
+  await vi.waitFor(() => expect(document.activeElement).toBe(tab("헥스")));
+  await expectHexAtOffset(opened);
 });
