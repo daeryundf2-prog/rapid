@@ -94,9 +94,14 @@ def collect_request_rows(
     allow_insecure_http: bool,
     dry_run: bool,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """``(collected, skipped)`` rows of the manifest requests, in manifest order."""
+    """``(collected, skipped)`` rows of the manifest requests, in manifest order.
+
+    Every request is checked before the first one is sent: a manifest error must not leave
+    responses on disk without their record.
+    """
     collected: list[dict[str, object]] = []
     skipped: list[dict[str, object]] = []
+    accepted: list[tuple[int, dict[str, object]]] = []
     for index, request_def in enumerate(requests, start=1):
         if not isinstance(request_def, Mapping):
             skipped.append({"index": index, "reason": "request is not an object"})
@@ -106,6 +111,8 @@ def collect_request_rows(
             default_bearer_token_env=bearer_token_env,
             allow_insecure_http=allow_insecure_http,
         )
+        accepted.append((index, prepared))
+    for index, prepared in accepted:
         if dry_run:
             collected.append(
                 dry_run_request_row(
@@ -244,6 +251,9 @@ def run_cloud_api_collection(
         "dry_run": dry_run,
     }
     summary.update(cloud_api_pagination_summary(collected))
+    redirected = [entry for row in collected for entry in row.get("redirected_responses") or []]
+    summary["redirected_response_count"] = len(redirected)
+    summary["cross_origin_redirect_count"] = sum(1 for entry in redirected if entry["cross_origin"])
     provider_scope_profile = cloud_api_provider_scope_profile(manifest)
     summary["provider_scope_profile_present"] = True
     summary["provider_scope_inventory_captured"] = bool(provider_scope_profile.get("scope_inventory_captured"))

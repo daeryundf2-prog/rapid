@@ -847,6 +847,12 @@
 
 - `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
   (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
+- `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
+  It stops there now and records the reason.
+- `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.
+  `redirected_responses` names the real address, and an HTML page after a redirect counts as an error.
+- One refused address ended a whole `cloud-collect` run and left the responses received so far without a hash
+  record. Only that request fails now, and the manifest is checked before the first request is sent.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

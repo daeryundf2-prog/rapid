@@ -39,7 +39,9 @@ from .pagination import (
 from .transport import (
     CloudApiCollectionError,
     CredentialScopedRedirectHandler,
+    hop_failure,
     redact_headers,
+    refuse_body_to_other_origin,
     strip_credential_headers,
     url_origin,
     validate_url,
@@ -94,6 +96,24 @@ def prepare_request(
     }
 
 
+def redirected_response(page_result: Mapping[str, object], *, requested_url: str) -> dict[str, object]:
+    """Where a redirected page really came from."""
+    final_url = str(page_result["final_url"])
+    return {
+        "page": page_result["page"],
+        "requested_url_sha256": hashlib.sha256(requested_url.encode("utf-8", "surrogatepass")).hexdigest(),
+        "final_url": redact_url(final_url, placeholder=REDACTED_VALUE),
+        "final_url_sha256": hashlib.sha256(final_url.encode("utf-8", "surrogatepass")).hexdigest(),
+        "cross_origin": url_origin(final_url) != url_origin(requested_url),
+    }
+
+
+def is_unrequested_html(content_type: object, headers: Mapping[str, object]) -> bool:
+    """An HTML page (a sign-in form) where the request asked for something else."""
+    accept = " ".join(str(value) for name, value in headers.items() if str(name).lower() == "accept")
+    return "html" in str(content_type).lower() and not any(kind in accept.lower() for kind in ("html", "*/*"))
+
+
 def execute_request(
     *,
     index: int,
@@ -128,6 +148,8 @@ def execute_request(
     current_url = original_url
     seen_url_hashes = {hashlib.sha256(current_url.encode("utf-8", "surrogatepass")).hexdigest()}
     page_limit = int(pagination.get("max_pages") or 1) if pagination.get("mode") not in {"", "none", None} else 1
+    redirected: list[dict[str, object]] = []
+    row["redirected_responses"] = redirected
     for page_number in range(1, page_limit + 1):
         page_headers = dict(prepared["headers"])
         if url_origin(current_url) != original_origin:
@@ -181,15 +203,31 @@ def execute_request(
                 }
             )
 
-        next_profile = resolve_next_page(
-            content=page_result["content"],
-            content_type=str(page_result["content_type"]),
-            pagination=pagination,
-            current_url=current_url,
-            allow_insecure_http=bool(prepared.get("allow_insecure_http")),
-        )
+        if page_result["final_url"]:
+            redirected.append(redirected_response(page_result, requested_url=current_url))
+            if is_unrequested_html(page_result["content_type"], page_headers):
+                row.update({
+                    "error": "redirected-to-html",
+                    "reason": f"page {page_number} was redirected and answered with an HTML page, which is not API data",
+                })
+                pagination_profile["status"] = "stopped-redirected-to-html"
+                break
+        try:
+            next_profile = resolve_next_page(
+                content=page_result["content"],
+                content_type=str(page_result["content_type"]),
+                pagination=pagination,
+                current_url=current_url,
+                allow_insecure_http=bool(prepared.get("allow_insecure_http")),
+            )
+            next_url = str(next_profile.get("next_url") or "")
+            if next_url and request_body is not None:
+                refuse_body_to_other_origin(next_url, origin=original_origin)
+        except ValueError as exc:
+            row.update(hop_failure(exc))
+            pagination_profile["status"] = "stopped-refused-hop"
+            break
         record_pagination_cursor(pagination_profile, next_profile)
-        next_url = str(next_profile.get("next_url") or "")
         if not next_url:
             if page_result["truncated"]:
                 pagination_profile["status"] = "stopped-truncated-page"
@@ -285,6 +323,7 @@ def fetch_cloud_api_page(
                     "response_sha256": compute_sha256(output_path),
                     "truncated": truncated,
                     "content": content,
+                    "final_url": response.geturl() if response.geturl() != request.full_url else "",
                     "attempts": attempts,
                 }
         except urllib.error.HTTPError as exc:
@@ -327,6 +366,11 @@ def fetch_cloud_api_page(
                     "reason": reason,
                     "attempts": attempts,
                 }
+        except ValueError as exc:
+            refused = isinstance(exc, CloudApiCollectionError)
+            failure = {"error": "http-error", "reason": f"redirect not followed: {exc}"} if refused else hop_failure(exc)
+            attempts.append({"page": page_number, "attempt": attempt, **failure, "retryable": False})
+            return {"page": page_number, **failure, "attempts": attempts}
         if attempt < max_attempts and backoff_seconds:
             time.sleep(backoff_seconds)
     return {"page": page_number, "error": "unknown-error", "attempts": attempts}
