@@ -29,7 +29,7 @@ def _add_evidence(intake: CaseIntake, path: Path) -> str:
     return str(row["citation_id"])
 
 
-@pytest.mark.parametrize("status", ["failed", "computed"])
+@pytest.mark.parametrize("status", ["failed", "media-not-hashed"])
 def test_a_check_that_gave_no_digest_does_not_show_an_earlier_one(intake: CaseIntake, tmp_path: Path, status: str) -> None:
     citation = _add_evidence(intake, tmp_path)
     intake.set_evidence_hash(citation, status="computed", digests={"sha256": "a" * 64})

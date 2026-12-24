@@ -1,5 +1,5 @@
 {
- "version": "0197d527b311f291",
+ "version": "d415ea6e95b220c7",
  "families": [
   {
    "id": "sam-account",
@@ -15149,9 +15149,10 @@
      ]
     },
     {
-     "key": "product_name",
+     "key": "os_name",
      "label": "제품",
      "aliases": [
+      "product_name",
       "display_version",
       "edition_id"
      ]
