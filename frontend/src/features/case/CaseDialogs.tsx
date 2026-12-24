@@ -574,7 +574,7 @@ export function ProblemsDialog({
               ? ` · 처음 ${group.items.length.toLocaleString("ko-KR")}건 표시`
               : ""}
           </p>
-          <table className="data-table dash-table" aria-label={`${reasonLabel} 전체 목록`}>
+          <table className="data-table" aria-label={`${reasonLabel} 전체 목록`}>
             <thead>
               <tr>
                 <th scope="col">단계</th>

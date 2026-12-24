@@ -77,7 +77,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             이 처리 작업에는 아직 케이스 DB가 없습니다. 새 태그를 만들면 케이스 DB를 준비한 뒤 저장합니다.
           </p>
         ) : null}
-        <table className="tag-table" aria-label="케이스 태그">
+        <table className="data-table is-dense" aria-label="케이스 태그">
           <thead>
             <tr>
               <th scope="col">이름</th>

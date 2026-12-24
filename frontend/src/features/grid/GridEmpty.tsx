@@ -100,7 +100,7 @@ export function GridEmptyFilters(props: {
           <li key={action.id}>
             <button
               type="button"
-              className="grid-btn"
+              className="button"
               aria-label={`${action.label} 필터 해제`}
               onClick={() => {
                 action.remove();
@@ -115,7 +115,7 @@ export function GridEmptyFilters(props: {
       </ul>
       <button
         type="button"
-        className="grid-btn"
+        className="button"
         onClick={() => {
           useFilterStore.getState().clearFilters();
           route.setQuery("");

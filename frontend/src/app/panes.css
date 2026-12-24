@@ -37,8 +37,8 @@
   font-size: var(--fs-table-aux);
 }
 
-/* Legacy v2 panes (item-table, detail-panel) — removed with those panes
-   once S2/S3 register the viewer/grid slots. */
+/* The one table style. :where() keeps it at element weight, so a cell class (.mono, .tag-desc)
+   wins whichever stylesheet loads last. Virtual lists (role="grid") are not tables: grid.css. */
 
 .data-table {
   width: 100%;
@@ -46,35 +46,67 @@
   font-size: var(--fs-table-aux);
 }
 
-.data-table th,
-.data-table td {
+:where(.data-table) :is(th, td) {
   height: var(--row-h);
-  padding: 0 var(--space-2);
-  text-align: left;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--line-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
-.data-table th {
+:where(.data-table) thead th {
   position: sticky;
   top: 0;
-  background: var(--bg-panel);
-  font-weight: 600;
-  color: var(--text-muted);
   z-index: 1;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+:where(.data-table) tbody th {
+  font-weight: 500;
+}
+
+.data-table .num {
+  text-align: end;
+  white-space: nowrap;
 }
 
 .data-table tbody tr.selected {
   background: var(--bg-selected);
 }
 
+/* Dense: long lists of short values (runs, coordinates, registry and event values). Controls in
+   a row are 24px, the smallest pointer target (WCAG 2.5.8), so they do not make it taller. */
+:where(.data-table.is-dense) :is(th, td) {
+  height: auto;
+  padding-block: 2px;
+  vertical-align: middle;
+}
+
+.data-table.is-dense :is(.button, .icon-btn) {
+  height: 24px;
+}
+
+.data-table.is-dense :is(.button.icon-only, .icon-btn) {
+  width: 24px;
+}
+
+/* A box that scrolls sideways keeps each row on one line. */
+.table-scroll {
+  overflow: auto;
+}
+
+:where(.table-scroll) :is(th, td) {
+  white-space: nowrap;
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: var(--space-1) var(--space-3);
-  padding: var(--space-3);
+  margin: var(--space-2) 0 0;
   font-size: var(--fs-table-aux);
 }
 
@@ -91,38 +123,6 @@
   word-break: break-all;
 }
 
-/* A long value in a table cell (an output folder) wraps inside the cell instead of pushing the
-   table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
-.data-table td.break-all {
-  white-space: normal;
-}
-
-/* Card and dialog tables wrap instead of clipping at the card edge (the shared .data-table is
-   one-line for the legacy panes): long settings values and hash words stay readable (F6).
-   Global, not in dashboard.css: the case wizard and run dialog use them before any dashboard
-   chunk has loaded, and their summary then ran past the dialog. */
-.dash-table {
-  inline-size: 100%;
-  table-layout: auto;
-}
-
-.dash-table .num {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-.data-table.dash-table th,
-.data-table.dash-table td {
-  block-size: auto;
-  min-block-size: var(--row-h);
-  padding-block: var(--space-1);
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-
-/* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */
 .help-table tr.muted td {
   color: var(--text-muted);
 }

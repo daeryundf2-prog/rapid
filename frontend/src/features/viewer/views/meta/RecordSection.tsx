@@ -50,15 +50,11 @@ function ValueTable({
   hints?: Readonly<Record<string, string>>;
 }) {
   return (
-    <table className="meta-kv" aria-label={table.label}>
+    <table className="data-table is-dense" aria-label={table.label}>
       <thead>
         <tr>
-          <th scope="col" className="meta-kv-cell meta-kv-head">
-            이름
-          </th>
-          <th scope="col" className="meta-kv-cell meta-kv-head">
-            값
-          </th>
+          <th scope="col">이름</th>
+          <th scope="col">값</th>
         </tr>
       </thead>
       <tbody>
@@ -68,10 +64,10 @@ function ValueTable({
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: rows in record order (names may repeat)
             <tr key={index}>
-              <th scope="row" className="mono meta-kv-cell meta-kv-name">
+              <th scope="row" className="mono meta-kv-name">
                 {item.name}
               </th>
-              <td className="viewer-break meta-kv-cell">
+              <td>
                 {typeof item.value === "string" && BINARY_TEXT.test(item.value) ? (
                   <BinaryPanel value={item.value} label={item.name} />
                 ) : isRecord(item.value) ? (

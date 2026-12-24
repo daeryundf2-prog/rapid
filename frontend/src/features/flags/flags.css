@@ -4,10 +4,10 @@
 .flag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   max-width: 100%;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border: 1px solid currentColor;
   border-radius: var(--radius-sm);
   font-size: var(--fs-table-aux);
@@ -41,7 +41,7 @@
 .flag-cell {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   max-width: 100%;
   min-width: 0;
   padding: 0;
@@ -99,7 +99,7 @@
 }
 
 .flag-provisional {
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border: 1px dashed var(--warn);
   border-radius: var(--radius-sm);
   color: var(--warn);
@@ -190,7 +190,7 @@
 .flag-banner-chips {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 

@@ -257,7 +257,7 @@ input[type="radio"]:disabled:checked {
   display: inline-block;
   height: 4px;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-3);
   color: var(--accent);
   overflow: hidden;
@@ -266,18 +266,18 @@ input[type="radio"]:disabled:checked {
 
 :where(progress)::-webkit-progress-bar {
   background: var(--surface-3);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 :where(progress)::-webkit-progress-value {
   background: var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: width var(--motion) var(--ease);
 }
 
 :where(progress)::-moz-progress-bar {
   background: var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* --- buttons ------------------------------------------------------------------ */
@@ -306,6 +306,11 @@ input[type="radio"]:disabled:checked {
     background-color var(--button-press) var(--ease),
     border-color var(--button-press) var(--ease),
     color var(--button-press) var(--ease);
+}
+
+/* Quiet actions sit at the end of their row (조건 지우기, 닫기). */
+.push-end {
+  margin-left: auto;
 }
 
 .button svg,
@@ -504,7 +509,7 @@ input[type="radio"]:disabled:checked {
   align-items: center;
   gap: 6px;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -569,7 +574,7 @@ input[type="radio"]:disabled:checked {
   place-content: center;
   width: 16px;
   height: 16px;
-  margin-right: -4px;
+  margin-right: calc(-1 * var(--space-1));
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -812,7 +817,7 @@ input[type="radio"]:disabled:checked {
   min-width: min(240px, 100%);
   max-width: 100%;
   flex: none;
-  padding: 10px var(--space-3);
+  padding: var(--space-3);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface-3);
@@ -861,7 +866,7 @@ input[type="radio"]:disabled:checked {
 .toast > .icon-btn {
   width: 20px;
   height: 20px;
-  margin: 0 -4px 0 0;
+  margin: 0 calc(-1 * var(--space-1)) 0 0;
 }
 
 /* --- popover surface + motion (U-V8: fade + 2px, --motion ease-out) ------------ */

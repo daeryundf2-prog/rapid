@@ -167,14 +167,14 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
         </p>
       ) : null}
       <div className="viewer-table-wrap">
-        <table className="viewer-table archive-table">
+        <table className="data-table archive-table">
           <thead>
             <tr>
               <th scope="col">이름</th>
-              <th scope="col" className="archive-num">
+              <th scope="col" className="num">
                 크기(바이트)
               </th>
-              <th scope="col" className="archive-num">
+              <th scope="col" className="num">
                 압축(바이트)
               </th>
               <th scope="col">수정 시각(ZIP 기록)</th>
@@ -198,10 +198,8 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
                   )}
                   {entryState(entry) ? <span className="archive-state">{entryState(entry)}</span> : null}
                 </td>
-                <td className="archive-num">
-                  {entry.is_directory ? "—" : entry.size.toLocaleString("ko-KR")}
-                </td>
-                <td className="archive-num">
+                <td className="num">{entry.is_directory ? "—" : entry.size.toLocaleString("ko-KR")}</td>
+                <td className="num">
                   {entry.is_directory ? "—" : entry.compressed_size.toLocaleString("ko-KR")}
                 </td>
                 <td className="archive-time">{zipTimeLabel(entry.modified_at)}</td>

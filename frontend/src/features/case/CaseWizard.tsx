@@ -174,7 +174,7 @@ export function CaseWizard({
                 처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
-            <table className="data-table dash-table" aria-label="증거 요약">
+            <table className="data-table" aria-label="증거 요약">
               <thead>
                 <tr>
                   <th scope="col" style={{ whiteSpace: "nowrap" }}>

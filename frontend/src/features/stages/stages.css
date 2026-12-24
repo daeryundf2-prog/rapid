@@ -233,24 +233,6 @@ summary.process-plan-head {
 }
 
 /* 공개 사항 digest under the plan heading (parser-quality r1). */
-.process-plan-wrap {
-  overflow-x: auto;
-}
-
-.process-plan-table td.is-right,
-.process-plan-table th.is-right {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.process-plan-table tr[data-status="warning"] td:nth-child(2) {
-  color: var(--warn);
-}
-
-.process-plan-table tr[data-status="failed"] td:nth-child(2) {
-  color: var(--danger);
-}
-
 .process-plan-note {
   color: var(--text-muted);
   white-space: normal;
@@ -457,27 +439,6 @@ summary.process-plan-head {
   color: var(--danger);
 }
 
-.report-preview {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.report-preview th {
-  text-align: left;
-  font-weight: 600;
-  color: var(--text-muted);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-}
-
-.report-preview td {
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
 .report-preview-target {
   font-weight: 600;
 }
@@ -662,11 +623,6 @@ summary.process-plan-head {
   padding-left: calc(var(--space-3) + 16px);
 }
 
-.run-plan-progress {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .run-plan-progress progress {
   width: 72px;
   margin-right: var(--space-2);
@@ -676,9 +632,4 @@ summary.process-plan-head {
 .run-plan-table tr[data-status="queued"] > td:first-child,
 .run-plan-table tr[data-status="skipped"] > td:first-child {
   color: var(--text-muted);
-}
-
-.run-plan-x {
-  width: 24px;
-  height: 24px;
 }

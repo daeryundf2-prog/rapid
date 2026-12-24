@@ -19,7 +19,7 @@
 
 .derived-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-screen-title);
 }
 
 .derived-hint,
@@ -196,7 +196,7 @@
 
 .derived-row[aria-selected="true"] {
   background: var(--bg-selected);
-  box-shadow: inset 3px 0 0 var(--focus);
+  box-shadow: inset 2px 0 0 var(--focus);
 }
 
 .derived-row-head {

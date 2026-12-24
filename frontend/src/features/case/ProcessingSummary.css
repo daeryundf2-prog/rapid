@@ -32,7 +32,7 @@
 .ps b {
   display: block;
   color: var(--accent);
-  font-size: 1.25em;
+  font-size: var(--fs-screen-title);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

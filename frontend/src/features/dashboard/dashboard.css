@@ -374,7 +374,7 @@ button.dash-figure:disabled {
   font-size: var(--fs-table-aux);
 }
 
-.dash-table .seal-item {
+.data-table .seal-item {
   white-space: normal;
 }
 

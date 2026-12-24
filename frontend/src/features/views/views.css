@@ -35,12 +35,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 28px;
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: calc(var(--radius) - 1px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -220,7 +220,7 @@
    8px narrower than the virtualizer's column width (4px margin on each side). */
 .thumb-tile {
   width: calc(var(--thumb-tile, 152px) - 8px);
-  margin: 4px;
+  margin: var(--space-1);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -259,11 +259,11 @@
   right: 4px;
   bottom: 4px;
   padding: 0 var(--space-1);
-  font-size: 11px;
+  font-size: var(--fs-aux);
   line-height: 16px;
   color: #fff;
-  background: rgb(0 0 0 / 65%);
-  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--scrim) 65%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 /* The caption row: the verdict shape (F2, never a frame tint) before the file name. */
@@ -395,7 +395,7 @@
   padding: var(--space-2) var(--space-3);
   background: var(--bg-raised);
   border: 1px solid var(--line-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 .chat-row.is-out .chat-bubble {
@@ -422,7 +422,7 @@
 .chat-hit {
   background: var(--warn);
   color: var(--on-accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .chat-attachments {
@@ -474,7 +474,6 @@
   display: block;
   width: 100%;
   background: var(--text-subtle);
-  border-radius: 1px 1px 0 0;
 }
 
 .hist-bar[data-selected] .hist-bar-fill {
@@ -544,7 +543,7 @@
 .hist-cat-track {
   height: 10px;
   background: var(--bg-panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
@@ -645,7 +644,7 @@
 .tl-strip.tl-strip-error {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .tl-strip-retry {
@@ -655,7 +654,7 @@
   background: var(--surface-0);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
   cursor: pointer;
 }
 
@@ -685,7 +684,7 @@
   align-items: flex-end;
   background: transparent;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   cursor: zoom-in;
 }
 
@@ -698,7 +697,6 @@
   display: block;
   width: 100%;
   background: var(--text-subtle);
-  border-radius: 1px 1px 0 0;
 }
 
 /* Day / hour labels, each at the start of its bar (left = index / bars), tick line above. */
@@ -732,7 +730,7 @@
   .tl-strip-range {
     flex: 1 1 auto;
     min-width: 0;
-    padding-top: 10px;
+    padding-top: var(--space-3);
     white-space: normal;
     word-break: keep-all;
   }
@@ -754,7 +752,7 @@
     width: 100%;
   }
 
-  .tl-strip-actions > .grid-btn {
+  .tl-strip-actions > :is(.button, .icon-btn) {
     flex: none;
     height: 40px;
   }

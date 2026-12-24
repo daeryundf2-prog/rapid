@@ -56,7 +56,7 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
 
 test("timeline strip: ‹ › stay borderless 32px icon buttons", async ({ page }) => {
   await loadRoute(page, `#/case/${runId}/explore/timeline`);
-  const buttons = page.locator(".tl-strip-actions > button.grid-btn.icon-btn");
+  const buttons = page.locator(".tl-strip-actions > button.icon-btn");
   await expect(buttons).toHaveCount(2);
   for (const button of await buttons.all()) {
     expect(pick(await styleOf(button, PROPS), PROPS.slice(2, 8))).toEqual({

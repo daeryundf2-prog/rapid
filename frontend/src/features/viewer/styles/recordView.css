@@ -13,19 +13,19 @@
   border: 1px solid var(--line);
   border-left: 3px solid var(--info);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--info) 10%, var(--bg-panel));
+  background: var(--badge-info-bg);
   color: var(--text);
   font-size: var(--fs-table-aux);
 }
 
 .meta-banner[data-tone="warning"] {
   border-left-color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 14%, var(--bg-panel));
+  background: var(--badge-warn-bg);
 }
 
 .meta-banner[data-tone="danger"] {
   border-left-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, var(--bg-panel));
+  background: var(--badge-danger-bg);
 }
 
 .deleted-notice {
@@ -94,29 +94,10 @@
 }
 
 /* EventData / registry values. */
-.meta-kv {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.meta-kv-cell {
-  padding: 2px var(--space-1);
-  border-bottom: 1px solid var(--line-subtle);
-  text-align: left;
-  vertical-align: top;
-}
-
-.meta-kv-head {
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
 .meta-kv-name {
   width: 40%;
   color: var(--text-muted);
   font-weight: 400;
-  overflow-wrap: anywhere;
 }
 
 .meta-xml,

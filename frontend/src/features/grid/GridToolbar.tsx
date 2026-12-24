@@ -48,7 +48,7 @@ export function DocsMatchedToggle({ on, onChange }: { on: boolean; onChange: (on
   return (
     <button
       type="button"
-      className="grid-btn"
+      className="button"
       aria-pressed={on}
       data-testid="docs-matched-toggle"
       title={
@@ -259,7 +259,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
           <div className="popover-section">
             <button
               type="button"
-              className="grid-btn grid-colfilter-toggle"
+              className="button grid-colfilter-toggle"
               aria-pressed={props.columnFilters.open}
               data-testid="grid-colfilter-toggle"
               onClick={props.columnFilters.onToggle}
@@ -270,7 +270,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
             {props.onReport ? (
               <button
                 type="button"
-                className="grid-btn grid-colfilter-toggle"
+                className="button grid-colfilter-toggle"
                 data-testid="report-open"
                 onClick={() => {
                   setOpen(false);
@@ -292,7 +292,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
               return (
                 <button
                   type="button"
-                  className="grid-btn"
+                  className="button"
                   data-testid="grid-aux-columns"
                   aria-pressed={allOn}
                   onClick={() => aux.onToggleAll(!allOn)}
@@ -421,7 +421,7 @@ export function GridFooter(props: GridFooterProps) {
         </span>
       ) : null}
       {props.canLoadMore ? (
-        <button type="button" className="grid-btn" onClick={props.onLoadMore} disabled={props.loading}>
+        <button type="button" className="button" onClick={props.onLoadMore} disabled={props.loading}>
           다음 페이지 불러오기
         </button>
       ) : null}

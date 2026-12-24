@@ -139,7 +139,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
           증거를 추가하면 증거마다 처리 작업을 시작할 수 있습니다.
         </CardEmpty>
       ) : (
-        <table className="data-table dash-table" aria-label="증거 목록">
+        <table className="data-table" aria-label="증거 목록">
           <thead>
             <tr>
               <th scope="col">번호</th>
@@ -294,7 +294,7 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
                 </>
               ) : null}
             </dl>
-            <table className="data-table dash-table" aria-label="처리 설정">
+            <table className="data-table" aria-label="처리 설정">
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.key} data-key={row.key}>

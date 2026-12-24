@@ -86,10 +86,10 @@ export function PlanGroupRow({
         />
         <span>{`${done}/${group.counts.total}`}</span>
       </td>
-      <td className="is-right">
+      <td className="num">
         {typeof group.artifact_count === "number" ? `${formatCount(group.artifact_count)}건` : "—"}
       </td>
-      <td className="is-right">{durationText(group.duration_ms) || "—"}</td>
+      <td className="num">{durationText(group.duration_ms) || "—"}</td>
       <td className="process-plan-note">
         {group.counts.skipped ? `건너뜀 ${group.counts.skipped}` : ""}
         {group.counts.cancelled ? `${group.counts.skipped ? " · " : ""}취소 ${group.counts.cancelled}` : ""}
@@ -171,8 +171,8 @@ export function PlanTaskRow({
         <StatusBadge status={String(task.status)} title={tooltip} />
       </td>
       <td />
-      <td className="is-right">{count}</td>
-      <td className="is-right">{duration}</td>
+      <td className="num">{count}</td>
+      <td className="num">{duration}</td>
       <td className="process-plan-note" title={tooltip}>
         {note || "—"}
       </td>

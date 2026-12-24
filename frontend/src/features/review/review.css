@@ -6,7 +6,7 @@
   flex: none;
   inline-size: 12px;
   block-size: 12px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent);
 }
 
@@ -14,35 +14,6 @@
 .note-panel {
   display: grid;
   gap: var(--space-3);
-}
-
-.tag-table {
-  inline-size: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-body);
-}
-
-.tag-table th,
-.tag-table td {
-  padding: var(--space-1) var(--space-2);
-  border-block-end: 1px solid var(--line-subtle);
-  text-align: start;
-  vertical-align: middle;
-}
-
-.tag-table thead th {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
-  font-weight: 500;
-}
-
-.tag-table tbody th {
-  font-weight: 500;
-}
-
-.tag-table .num {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
 }
 
 .tag-name {
@@ -54,7 +25,6 @@
 .tag-desc {
   max-inline-size: 220px;
   color: var(--text-muted);
-  overflow-wrap: anywhere;
 }
 
 .tag-actions {

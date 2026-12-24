@@ -244,10 +244,7 @@
 }
 
 .explorer-table {
-  width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
 }
 
 .explorer-table .col-name {
@@ -260,29 +257,6 @@
 
 .explorer-table .col-data {
   width: 27%;
-}
-
-.explorer-table th,
-.explorer-table td {
-  padding: 3px var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  text-align: start;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
-.explorer-table thead th {
-  color: var(--text-muted);
-  font-weight: 600;
-  background: var(--bg-panel);
-}
-
-.explorer-table tbody th {
-  font-weight: 500;
-}
-
-.explorer-decoded {
-  word-break: break-word;
 }
 
 .explorer-linked h4 {

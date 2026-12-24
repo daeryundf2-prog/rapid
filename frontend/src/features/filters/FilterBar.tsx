@@ -288,7 +288,7 @@ export function FilterBar(props: FilterBarProps) {
           <button
             ref={triggerRef}
             type="button"
-            className="grid-btn filter-trigger"
+            className="button filter-trigger"
             aria-haspopup="dialog"
             aria-expanded={popoverOpen}
             aria-controls={popoverOpen ? popoverId : undefined}
@@ -421,7 +421,7 @@ export function FilterBar(props: FilterBarProps) {
         {variant === "explore" && filtersActive ? (
           <button
             type="button"
-            className="grid-btn grid-btn-quiet"
+            className="button ghost push-end"
             data-testid="filter-save"
             title="지금 조건을 저장해 조건 패널의 '저장한 조건'에서 다시 적용합니다"
             onClick={() => {
@@ -440,7 +440,7 @@ export function FilterBar(props: FilterBarProps) {
         {anyActive ? (
           <button
             type="button"
-            className="grid-btn grid-btn-quiet filter-reset"
+            className="button ghost push-end filter-reset"
             onClick={() => {
               clear();
               setText("");

@@ -71,7 +71,7 @@ export function IncidentRange() {
       </select>
       <button
         type="button"
-        className="grid-btn grid-btn-quiet"
+        className="button ghost push-end"
         disabled={!range}
         aria-label={range ? `사건 시각 ±${span}시간 적용` : "사건 시각을 먼저 입력하세요"}
         onClick={() => range && patch(range)}

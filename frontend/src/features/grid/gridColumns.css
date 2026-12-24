@@ -122,7 +122,7 @@
    reads without colour alone; text stays --text over --bg-selected (checked by check:contrast). */
 .search-hit {
   padding: 0 1px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg-selected);
   color: var(--text);
   font-weight: 600;
@@ -321,7 +321,7 @@
 .ts-cell {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   width: 100%;
   container-type: inline-size;
@@ -343,7 +343,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--text-muted);

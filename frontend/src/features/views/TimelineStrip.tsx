@@ -186,7 +186,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
         </span>
         <button
           type="button"
-          className="grid-btn icon-btn tl-strip-fold"
+          className="icon-btn tl-strip-fold"
           aria-expanded={!folded}
           aria-controls={bodyId}
           aria-label={folded ? "시간 개요 펼치기" : "시간 개요 접기"}
@@ -198,7 +198,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
         <span className="tl-strip-actions">
           <button
             type="button"
-            className="grid-btn icon-btn"
+            className="icon-btn"
             aria-label="이전 구간"
             title={`이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
             disabled={!range}
@@ -208,7 +208,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn icon-btn"
+            className="icon-btn"
             aria-label="다음 구간"
             title={`다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
             disabled={!range}
@@ -218,7 +218,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             title={`범위 넓히기 (${keyLabel(KEY_MAP.timelineZoomOut)})`}
             disabled={!range}
             onClick={() => void runCommand("timeline.zoom-out")}
@@ -227,7 +227,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             disabled={!range}
             onClick={() => applyRange(null, "전체 기간을 봅니다")}
           >

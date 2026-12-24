@@ -22,7 +22,7 @@
   min-width: 0;
 }
 
-/* The 조건 button may shrink to its icon and count (``.grid-btn`` is ``flex: none``); its small
+/* The 조건 button may shrink to its icon and count (its label is one line); its small
    basis keeps it on the search line when the row wraps, growing up to its full label. */
 .filter-row > .popover-anchor {
   flex: 1 1 140px;
@@ -120,12 +120,6 @@
   width: 120px;
 }
 
-.filter-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .filter-trigger[aria-expanded="true"] {
   border-color: var(--accent);
 }
@@ -137,7 +131,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 var(--space-1);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--fs-aux);
@@ -245,10 +239,9 @@
 }
 
 /* 조건 저장 · 조건 지우기 · count stay one group at the line end: only the first of them takes
-   the free space (``.grid-btn-quiet`` and ``.filter-row-end`` each have ``margin-left: auto``,
+   the free space (``.push-end`` and ``.filter-row-end`` each have ``margin-left: auto``,
    which spread them apart once the row wraps). */
-.filter-row > .grid-btn-quiet + .grid-btn-quiet,
-.filter-row > .grid-btn-quiet + .filter-row-end {
+.filter-row > .push-end + :is(.push-end, .filter-row-end) {
   margin-left: 0;
 }
 

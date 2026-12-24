@@ -104,7 +104,10 @@ function ValueTable({ data }: { data: RegistryValues }) {
   }
   return (
     <div className="explorer-table-wrap">
-      <table className="explorer-table" aria-label={`${data.key.name} 값 ${n(data.value_total)}개`}>
+      <table
+        className="data-table is-dense explorer-table"
+        aria-label={`${data.key.name} 값 ${n(data.value_total)}개`}
+      >
         <colgroup>
           <col className="col-name" />
           <col className="col-type" />
@@ -132,7 +135,7 @@ function ValueTable({ data }: { data: RegistryValues }) {
                   <span className="explorer-muted"> ({n(value.data_size)} B)</span>
                 ) : null}
               </td>
-              <td className="explorer-decoded">{decodedText(value)}</td>
+              <td>{decodedText(value)}</td>
             </tr>
           ))}
         </tbody>

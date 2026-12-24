@@ -460,6 +460,8 @@
 :root {
   --bg-selected: color-mix(in srgb, var(--text) 8%, var(--surface-1));
   --bg-hover: color-mix(in srgb, var(--text) 4%, transparent);
+  /* Page behind a dialog or drawer. */
+  --backdrop: color-mix(in srgb, var(--scrim) 40%, transparent);
   /* Caution box in dialogs (review #4): 10% warn over the dialog surface. */
   --caution-bg: color-mix(in srgb, var(--warn) 10%, var(--surface-1));
   /* Input / select / textarea edge (F5): the full control line, ≥ 3:1 on every surface. */

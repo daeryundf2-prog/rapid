@@ -19,7 +19,7 @@
 
 .analysis-head h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-screen-title);
 }
 
 .analysis-desc,
@@ -47,42 +47,7 @@
 .analysis-history-wrap {
   flex: none;
   max-height: 160px;
-  overflow: auto;
   border-bottom: 1px solid var(--line-subtle);
-}
-
-.analysis-history {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.analysis-history th,
-.analysis-history td {
-  padding: 2px var(--space-2);
-  text-align: left;
-  border-bottom: 1px solid var(--line-subtle);
-  white-space: nowrap;
-}
-
-.analysis-history th {
-  position: sticky;
-  top: 0;
-  background: var(--bg-panel);
-  color: var(--text-muted);
-  font-weight: normal;
-}
-
-.analysis-history .is-right {
-  text-align: right;
-}
-
-.analysis-history tr.is-selected td {
-  background: var(--bg-raised);
-}
-
-.analysis-history .grid-btn {
-  height: 22px;
 }
 
 .analysis-error-text {
@@ -195,7 +160,7 @@ fieldset.analysis-field {
 .status-analysis-text {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   max-width: 420px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -78,8 +78,8 @@ export function History({
   const { timezone } = useTimezone();
   if (jobs.length === 0) return null;
   return (
-    <div className="analysis-history-wrap">
-      <table className="analysis-history" aria-label="실행 이력">
+    <div className="table-scroll analysis-history-wrap">
+      <table className="data-table is-dense" aria-label="실행 이력">
         <thead>
           <tr>
             <th scope="col">결과</th>
@@ -95,11 +95,11 @@ export function History({
             const selected = job.analysis_id === selectedId;
             const started = job.started_at ?? job.created_at;
             return (
-              <tr key={job.analysis_id} className={selected ? "is-selected" : undefined}>
+              <tr key={job.analysis_id} className={selected ? "selected" : undefined}>
                 <td>
                   <button
                     type="button"
-                    className="grid-btn"
+                    className="button"
                     aria-pressed={selected}
                     aria-label={`${kindLabel(job.kind)} ${started ? formatTimestamp(started, timezone) : ""} 결과 보기`}
                     data-analysis-id={job.analysis_id}
@@ -118,7 +118,7 @@ export function History({
                 </td>
                 <td>{started ? formatTimestamp(started, timezone) : "—"}</td>
                 <td>{isAnalysisActive(job) ? progressText(job) || "—" : formatDuration(job.elapsed_s)}</td>
-                <td className="is-right">{formatCount(job.row_count)}</td>
+                <td className="num">{formatCount(job.row_count)}</td>
               </tr>
             );
           })}

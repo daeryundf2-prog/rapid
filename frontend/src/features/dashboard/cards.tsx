@@ -142,7 +142,7 @@ export function EvidenceCard({
         <dd>{selected ? partitionLabel(selected) : source.partitions.length ? "선택 기록 없음" : "—"}</dd>
       </dl>
       {source.partitions.length ? (
-        <table className="data-table dash-table" aria-label="파티션">
+        <table className="data-table" aria-label="파티션">
           <thead>
             <tr>
               <th scope="col">번호</th>
@@ -234,7 +234,7 @@ export function KeywordCard({
     );
   }
   return (
-    <table className="data-table dash-table" aria-label="키워드별 일치 건수">
+    <table className="data-table" aria-label="키워드별 일치 건수">
       <thead>
         <tr>
           <th scope="col">키워드</th>

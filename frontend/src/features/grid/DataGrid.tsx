@@ -870,7 +870,7 @@ export function DataGrid(props: DataGridProps = {}) {
       {cq.error && displayCount > 0 ? (
         <div className="grid-error" role="alert">
           <span>목록을 불러오지 못했습니다. {cq.error.message}</span>
-          <button type="button" className="grid-btn" onClick={cq.refetch}>
+          <button type="button" className="button" onClick={cq.refetch}>
             다시 시도
           </button>
         </div>
@@ -1035,7 +1035,7 @@ export function DataGrid(props: DataGridProps = {}) {
           ))}
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             disabled={extractResult.summary.extracted_count === 0}
             onClick={() => {
               downloadFile(extractResult.download_url, `${extractResult.name}.zip`).catch((error: unknown) =>
@@ -1048,7 +1048,7 @@ export function DataGrid(props: DataGridProps = {}) {
           >
             ZIP 내려받기
           </button>
-          <button type="button" className="grid-btn grid-btn-quiet" onClick={() => setExtractResult(null)}>
+          <button type="button" className="button ghost push-end" onClick={() => setExtractResult(null)}>
             닫기
           </button>
         </section>

@@ -37,11 +37,11 @@
 }
 
 .grid-empty-filters li,
-.grid-empty-filters .grid-btn {
+.grid-empty-filters .button {
   max-width: 100%;
 }
 
-.grid-empty-filters .grid-btn {
+.grid-empty-filters .button {
   height: auto;
   min-height: var(--control-h);
   white-space: normal;

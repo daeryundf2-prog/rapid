@@ -102,7 +102,7 @@ function WalBanner({
               체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다(손상되었거나 이전 WAL의 남은 내용).
             </p>
           ) : null}
-          <table className="viewer-table">
+          <table className="data-table viewer-table">
             <thead>
               <tr>
                 <th scope="col">프레임</th>
@@ -263,7 +263,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
                 </p>
                 <div className="viewer-table-wrap">
-                  <table className="viewer-table">
+                  <table className="data-table viewer-table">
                     <thead>
                       <tr>
                         <th scope="col">rowid</th>

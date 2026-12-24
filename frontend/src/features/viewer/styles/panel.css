@@ -80,7 +80,7 @@
   margin: 0;
   padding: var(--space-2);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--bg);
   font-family: var(--font-mono);
   font-size: var(--fs-table-aux);
@@ -242,27 +242,12 @@
 }
 
 .viewer-table {
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
   width: max-content;
   min-width: 100%;
 }
 
-.viewer-table th,
-.viewer-table td {
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
+.viewer-table :is(th, td) {
   max-width: 32em;
-  overflow-wrap: anywhere;
-}
-
-.viewer-table th {
-  position: sticky;
-  top: 0;
-  background: var(--bg-raised);
-  font-weight: 600;
 }
 
 .viewer-table .is-hl-row td {

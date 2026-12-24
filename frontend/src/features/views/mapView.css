@@ -18,7 +18,6 @@
 .map-clusters,
 .map-table-wrap {
   min-height: 0;
-  overflow: auto;
   padding: var(--space-2) var(--space-3);
 }
 
@@ -61,30 +60,6 @@
 .map-cluster-time {
   grid-column: 1 / -1;
   color: var(--text-muted);
-}
-
-.map-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.map-table th,
-.map-table td {
-  padding: 2px var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.map-table th {
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-.map-table .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 
 .map-path {

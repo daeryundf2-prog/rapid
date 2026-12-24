@@ -313,7 +313,7 @@ function RecentRanges({ onPick }: { onPick: (range: TimeRange) => void }) {
           <button
             key={`${range.from ?? ""}|${range.to ?? ""}`}
             type="button"
-            className="grid-btn grid-btn-quiet"
+            className="button ghost push-end"
             aria-label={`최근 시간 범위 적용: ${text}`}
             onClick={() => onPick(range)}
           >
@@ -346,7 +346,7 @@ export function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) 
             <li key={saved.name} className="filter-saved-item">
               <button
                 type="button"
-                className="grid-btn grid-btn-quiet"
+                className="button ghost push-end"
                 aria-describedby={familyOff ? `${noteId}-${index}` : undefined}
                 onClick={() => onApply(saved)}
               >
