@@ -882,7 +882,8 @@
   with Sleuth Kit. Process such an image again without `--resume` before you rely on the content or hash of a compressed
   file. The console says so in the 공개 사항 of runs made before. A part that cannot be decoded (damage, or a deleted file
   that was overwritten) no longer drops the file or shifts what follows: it reads as zeros, and the report and
-  `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too.
+  `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too. A compressed
+  stream whose list of clusters is damaged is left out and counted as an error; the rest of the image is extracted.
 - Windows event logs: group and account management events (4729, 4733, 4799, 4767 and others) name who acted, not the
   group or account that was changed; lock and unlock (4800, 4801), task registration (106) and Defender detection (1116)
   rows name their account, 4697 the account the service runs as, and 4740 the calling computer as the workstation instead
@@ -922,7 +923,9 @@
   search index made by an earlier version asks to be rebuilt.
 - Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
   viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
-  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash) is said instead. A verdict from the separate viewer window marks
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash, viewer window
+  closed before the answer) is said instead. The viewer window and the main window no longer take each
+  other's marks for another examiner's. A verdict from the separate viewer window marks
   only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
   rows after a filter or sort change. Marks from the viewer menu show in the list at once.
 - Console: messages that name only the other party (Android SMS) are one conversation per person and
@@ -973,9 +976,10 @@
   This now also covers deleted files that were stored compressed, and space of an NTFS volume that a later file used and was then
   deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
   Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
-  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of another kind is marked so and stays a sign of a disguise.
-  The file list, the Recycle Bin rows and the picture, sound and video rows say so on each such file. Deleted files that the built-in reader recovered
-  from NTFS are now listed as deleted; the list called them allocated files of unknown state.
+  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of
+  another kind is marked so and stays a sign of a disguise. The file list, the Recycle Bin rows and the picture, sound and
+  video rows say so on each such file. Deleted files that the built-in reader recovered from NTFS are now listed as
+  deleted; the list called them allocated files of unknown state.
 - A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
   a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
   wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
