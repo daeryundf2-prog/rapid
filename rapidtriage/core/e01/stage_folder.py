@@ -3,16 +3,33 @@
 from __future__ import annotations
 
 import itertools
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..e01_extract_engine import E01_CATALOG_FILE_NAME
+from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
+from ..e01_native.output_names import DELETED_SWEEP_DIR
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
+    NATIVE_ADS_SOURCE_ID,
     ZERO_BYTE_LISTING_NAME,
 )
+from ..extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME, SYSTEM_DIR_NAME
+from ..extraction_failures.stage_files import ADS_DIR_NAME, DELETED_REUSED_NAME
+from ..json_stream import read_member
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
+
+_NATIVE_ONLY_STAGE_RECORDS = (
+    E01_CATALOG_FILE_NAME, DELETED_REUSED_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME,
+)
+# WHY: Sleuth Kit's gap stage writes the ADS map and stream copies too, so only the map's source_id marks them as
+# built-in evidence copies; they still go with the built-in records whenever those are moved.
+_NATIVE_STAGE_RECORDS = (SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, *_NATIVE_ONLY_STAGE_RECORDS)
+_NATIVE_SYSTEM_RECORDS = (FAT_ENTRY_LOG_NAME, "MFT.bin")
+_SET_ASIDE_PENDING = ".rapidtriage-set-aside-pending"
 
 
 def _image_files(signature: object) -> list[Mapping[str, object]]:
@@ -105,3 +122,93 @@ def claim_extraction_folder(
             f"{reason} 이전 결과를 옮기려 했지만 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
     return [f"{reason} 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
+
+
+def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:
+    """Files ``(path, mtime, size)`` and non-empty folders ``(path, mtime, -1)`` at the top of ``extract_dir``,
+    ``stage`` and its ``_system``, without the stage checkpoint: a built-in attempt that wrote anything changes it."""
+    rows: set[tuple[str, int, int]] = set()
+    for folder in (extract_dir, stage, stage / SYSTEM_DIR_NAME):
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name.startswith(checkpoint_name):
+                        continue
+                    status = entry.stat(follow_symlinks=False)
+                    if not entry.is_dir(follow_symlinks=False):
+                        rows.add((entry.path, status.st_mtime_ns, status.st_size))
+                    elif next(Path(entry.path).iterdir(), None) is not None:
+                        rows.add((entry.path, status.st_mtime_ns, -1))
+        except OSError:
+            continue
+    return frozenset(rows)
+
+
+def _unfinished_set_aside(stage: Path) -> Path | None:
+    """A ``native-partial-<n>`` folder whose move an earlier run did not finish."""
+    return next((path for path in sorted(stage.glob("native-partial-*")) if (path / _SET_ASIDE_PENDING).exists()), None)
+
+
+def native_output_on_disk(stage: Path, extract_dir: Path) -> bool:
+    """Whether ``stage`` holds files only the built-in readers write, or a move of them that did not finish.
+
+    Sleuth Kit writes none of these: the deleted-record sweep folder (``_deleted_mft/``) or tagged names
+    (``~mft<n>``) at the top of ``extract_dir``, the FAT entry log or the MFT copy in ``_system``, the E01 catalog,
+    the list of reused deleted files, the on-demand tree records and an ADS map whose ``source_id`` is the built-in one.
+    """
+    if _unfinished_set_aside(stage) is not None:
+        return True
+    if any((stage / name).exists() for name in _NATIVE_ONLY_STAGE_RECORDS):
+        return True
+    if any((stage / SYSTEM_DIR_NAME / name).exists() for name in _NATIVE_SYSTEM_RECORDS):
+        return True
+    if _native_ads_map(stage / ADS_MAP_NAME):
+        return True
+    if not extract_dir.is_dir():
+        return False
+    with os.scandir(extract_dir) as entries:
+        return any(entry.name == DELETED_SWEEP_DIR or "~mft" in entry.name for entry in entries)
+
+
+def _native_ads_map(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        return read_member(path, "source_id") == NATIVE_ADS_SOURCE_ID
+    except (OSError, ValueError):
+        return False
+
+
+def set_aside_native_output(stage: Path, extract_dir: Path) -> list[str]:
+    """Move what the built-in readers left for ``extract_dir`` to ``native-partial-<n>`` in ``stage``.
+
+    Called before Sleuth Kit writes into ``extract_dir``. The built-in readers name deleted files differently
+    (``_deleted_mft/``, ``~mft<n>``) and keep the entry log of lost FAT files, a catalog and on-demand tree records
+    beside the folder; left in place, all would be read as part of the Sleuth Kit tree. A move an earlier run did not
+    finish is completed in the same folder. The returned warning names where they went.
+    """
+    aside = _unfinished_set_aside(stage)
+    moving = [stage / name for name in _NATIVE_STAGE_RECORDS if (stage / name).exists()]
+    if extract_dir.is_dir() and next(extract_dir.iterdir(), None) is not None:
+        moving.insert(0, extract_dir)
+    if not moving and aside is None:
+        return []
+    stop_lazy_tree(extract_dir)
+    try:
+        if aside is None:
+            aside = next(path for number in itertools.count(1) if not (path := stage / f"native-partial-{number}").exists())
+            aside.mkdir()
+            (aside / _SET_ASIDE_PENDING).write_bytes(b"")
+        for path in moving:
+            path.rename(next(
+                target for number in itertools.count(1)
+                if not (target := aside / (path.name if number == 1 else f"{path.name}-{number}")).exists()
+            ))
+        (aside / _SET_ASIDE_PENDING).unlink()
+    except OSError as exc:
+        raise E01ExtractionError(
+            f"내장 판독기가 추출한 파일을 옮기지 못해 외부 도구로 추출하지 않았습니다({exc}). "
+            f"다른 출력 폴더를 지정하세요: {extract_dir}"
+        ) from exc
+    extract_dir.mkdir(exist_ok=True)
+    return [f"내장 판독기가 추출한 파일은 외부 도구의 결과와 섞이지 않도록 {aside}에 옮기고 외부 도구로 처음부터 다시 추출했습니다."]

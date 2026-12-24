@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -243,6 +245,7 @@ def run_triage_mode(
                 enforce_memory_cap(stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1)
             )
 
+        earlier_records: dict[Path, tuple[int, int, int]] | None = None
         try:
             record_memory_cap("prepare")
             feed_identities: dict[Path, FileIdentity] = {}
@@ -270,6 +273,7 @@ def run_triage_mode(
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
             progress.complete_stage("prepare")
             with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
+                earlier_records = _earlier_run_records(RunPaths(output_dir))
                 summary_payload = _run_triage_stages(
                     input_root,
                     image_result,
@@ -312,12 +316,46 @@ def run_triage_mode(
                 )
         except BaseException as exc:
             control_watcher.stop()
+            if earlier_records is not None:
+                _set_aside_earlier_run_records(earlier_records)
             progress.fail(exc)
             raise
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()
         return summary_payload
+
+
+def _file_identity(path: Path) -> tuple[int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
+def _earlier_run_records(paths: RunPaths) -> dict[Path, tuple[int, int, int]]:
+    """The summary, report and audit an earlier run left in the output folder, by file identity."""
+    identities = {path: _file_identity(path) for path in (paths.summary, paths.report, paths.audit)}
+    return {path: identity for path, identity in identities.items() if identity is not None}
+
+
+def _set_aside_earlier_run_records(records: Mapping[Path, tuple[int, int, int]]) -> None:
+    """Rename each record a failed run left unchanged to ``<stem>-previous-<n><suffix>``.
+
+    The failed run already wrote some of the outputs those records describe, so under their own names they would
+    present the folder as the earlier run's finished result. A record the failed run wrote itself stays.
+    """
+    for path, identity in records.items():
+        if _file_identity(path) != identity:
+            continue
+        with contextlib.suppress(OSError):
+            aside = next(
+                candidate
+                for number in itertools.count(1)
+                if not (candidate := path.with_name(f"{path.stem}-previous-{number}{path.suffix}")).exists()
+            )
+            path.rename(aside)
 
 
 @contextmanager

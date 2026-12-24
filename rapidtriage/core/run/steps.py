@@ -532,6 +532,7 @@ def mark_reused_step(row: dict[str, object], reused_outputs: set[str]) -> dict[s
 
 def build_extract_step(name: str, output: Path, payload: Mapping[str, object]) -> dict[str, object]:
     if extract_manifest_disabled(payload):
+        kept_messages = [str(message) for message in payload.get("warnings") or ()]
         return annotate_step(
             {
                 "name": name,
@@ -544,8 +545,8 @@ def build_extract_step(name: str, output: Path, payload: Mapping[str, object]) -
                 "skipped_count": 0,
                 "skip_reasons": {},
             },
-            warning_level="none",
-            warning_messages=[],
+            warning_level="notice" if kept_messages else "none",
+            warning_messages=kept_messages,
         )
     summary = payload.get("summary", {})
     selected_count = int(summary.get("selected_count", 0)) if isinstance(summary, Mapping) else 0
