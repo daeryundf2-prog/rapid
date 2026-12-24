@@ -447,7 +447,13 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
+  const filters = useFilterStore((s) => s.filters);
+  const clockZone = hasClock(filters) ? zoneName(timezone) : null;
+  const listingIdentity = JSON.stringify([runId, ref, q, route.search, filters, clockZone]);
+  const querySig = JSON.stringify([listingIdentity, routeSort]);
+
   const { setSelectionKeys, rangeKeys, moveFocus, toggleAt } = useRangeSelection({
+    listing: serverSorted ? querySig : JSON.stringify([listingIdentity, sorting]),
     cq,
     selectRaw: selection.select,
     selectedKeys,
@@ -593,11 +599,7 @@ export function DataGrid(props: DataGridProps = {}) {
 
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
-  // and the elapsed time is not part of the key.
-  const filters = useFilterStore((s) => s.filters);
-  const clockZone = hasClock(filters) ? zoneName(timezone) : null;
-  const listingIdentity = JSON.stringify([runId, ref, q, route.search, filters, clockZone]);
-  const querySig = JSON.stringify([listingIdentity, routeSort]);
+  // and the elapsed time is not part of the key (`querySig`).
   const { sortOf, sortReason, cycleSort } = headerSorting({
     cq,
     runId,
