@@ -17,6 +17,9 @@ Deviations from the plan text (documented in docs/plans/search-2026-10-13.md §3
 * ``path2``/``path2_fold``: the row's target path (LNK/Jump List target,
   Prefetch executable, Amcache/ShimCache/BAM executable, download target);
   ``path:``/``under:`` match ``path_fold`` or ``path2_fold``.
+* ``ts_wall`` is the written text of a time that names no instant (``ts`` NULL). A day without a time
+  of day whose zone is known also has ``ts_day``, the first ms of that day: a ``time:`` range that
+  overlaps the day matches it.
 * ``truncated``: 1 when any value, list or the row text was cut at a cap
   (counted per field in ``summary.skipped`` / ``summary.skipped_fields``).
 """
@@ -30,9 +33,9 @@ from ..evidence_text import EvidenceConnection, json_text
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v3"
+INDEX_VERSION = "search-index-v4"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v4"
+FLATTEN_VERSION = "flatten-v5"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -66,6 +69,7 @@ CREATE TABLE IF NOT EXISTS search_doc (
     size INTEGER,
     ts INTEGER,
     ts_wall TEXT NOT NULL DEFAULT '',
+    ts_day INTEGER,
     ts_kind TEXT NOT NULL DEFAULT '',
     ts_family TEXT NOT NULL DEFAULT '',
     ts_labels TEXT NOT NULL DEFAULT '',
@@ -116,6 +120,7 @@ CREATE TABLE IF NOT EXISTS search_ident (
 
 SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS search_doc_ts ON search_doc(ts);
+CREATE INDEX IF NOT EXISTS search_doc_ts_day ON search_doc(ts_day) WHERE ts_day IS NOT NULL;
 CREATE INDEX IF NOT EXISTS search_doc_domain_ts ON search_doc(domain, ts);
 CREATE INDEX IF NOT EXISTS search_doc_path_fold ON search_doc(path_fold);
 CREATE INDEX IF NOT EXISTS search_doc_path2_fold ON search_doc(path2_fold);
@@ -131,6 +136,11 @@ CREATE INDEX IF NOT EXISTS search_field_doc ON search_field(doc_id);
 CREATE INDEX IF NOT EXISTS search_hash_value ON search_hash(algorithm, value);
 CREATE INDEX IF NOT EXISTS search_hash_doc ON search_hash(doc_id);
 """
+
+
+def recorded_day_count(connection: sqlite3.Connection) -> int:
+    """Days without a time of day whose zone is known (``ts_day``): a time range decides them, a clock condition cannot."""
+    return int(connection.execute("SELECT COUNT(*) FROM search_doc WHERE ts_day IS NOT NULL").fetchone()[0])
 
 
 def zone_undetermined_count(connection: sqlite3.Connection) -> int:

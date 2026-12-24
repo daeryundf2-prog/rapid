@@ -1,5 +1,5 @@
 import type { GridRow } from "../../../contracts/collection";
-import { parseInstant } from "../../../utils/time";
+import { DAY_MS, dateOnlyOf, parseInstant } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
 import { rowMatchesConditions, rowWallClock, timeWindow } from "../rowConditions";
 import { type FilterState, hasActiveFilters, normalizeExt } from "./state";
@@ -30,7 +30,9 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
     // WHY: a wall clock of undetermined zone is no UTC instant; the server time condition (row_conditions) drops it too, so its written timestamp never meets an instant bound.
     const at = rowWallClock(row) ? null : (parseInstant(row.timestamp)?.getTime() ?? null);
     if (at === null) return false;
-    if (from !== null && at < from) return false;
+    // WHY: a recorded day is in every range that overlaps it (row_conditions.py matches_moment).
+    const last = dateOnlyOf(row.timestamp) ? at + DAY_MS - 1 : at;
+    if (from !== null && last < from) return false;
     if (until !== null && at >= until) return false;
   }
   if (filters.statuses.length) {

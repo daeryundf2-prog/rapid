@@ -1,8 +1,10 @@
+import type { GridRow } from "../../../../contracts/collection";
+import { detailTimeZone } from "../../../../utils/evidenceZone";
 import { clipValue, flatValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
-import { currentTimezone, detailTimeZone, exactBytes, formatBytes, isRecord } from "../common";
+import { currentTimezone, exactBytes, formatBytes, isRecord } from "../common";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -58,9 +60,14 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
   const sortable = !def.unsortable && !def.list;
   const first = def.keys[0] as string;
   const named = sortable && (def.keys.length > 1 || def.get !== undefined);
-  const zoneOf = (row: { fields: Record<string, unknown> }, value: unknown) => {
+  const zoneOf = (row: GridRow, value: unknown) => {
     const details = detailsOf(row);
-    return detailTimeZone(details, def.keys.find((key) => details[key] === value) ?? first, value);
+    return detailTimeZone(
+      details,
+      row.artifactType,
+      def.keys.find((key) => details[key] === value) ?? first,
+      value,
+    );
   };
   return {
     id: `d:${def.keys[0]}`,

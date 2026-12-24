@@ -10,6 +10,7 @@
 
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
+import { detailTimeZone, rowTimeZone } from "../../../utils/evidenceZone";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
@@ -31,13 +32,11 @@ import type { ColumnSpec } from "../types";
 import {
   cellTime,
   currentTimezone,
-  detailTimeZone,
   type EvidenceTimeCell,
   evidenceTimeColumnParts,
   exactBytes,
   formatBytes,
   isRecord,
-  rowTimeZone,
 } from "./common";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */
@@ -390,7 +389,7 @@ function catalogTimeParts(
     const ticks = own ? (details.timestamp_utc_ticks ?? details.timestamp_filetime) : null;
     return {
       value: preciseTimeOf(details, hit.from, hit.value),
-      sourceZone: detailTimeZone(details, hit.from, hit.value),
+      sourceZone: detailTimeZone(details, row.artifactType, hit.from, hit.value),
       sourceTicks: typeof ticks === "string" || typeof ticks === "number" ? ticks : null,
     };
   };
@@ -420,7 +419,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   const read = (row: { fields: Record<string, unknown> }) => readColumn(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
   const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
-    displayValue(def, hit.value, detailTimeZone(detailsOf(row), hit.from, hit.value));
+    displayValue(def, hit.value, detailTimeZone(detailsOf(row), row.artifactType, hit.from, hit.value));
   return {
     id: familyColumnId(def.key),
     header: def.label,
@@ -626,7 +625,11 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     }
     const hit = readColumn(details, def);
     if (!hit) continue;
-    const value = displayValue(def, hit.value, detailTimeZone(details, hit.from, hit.value)).trim();
+    const value = displayValue(
+      def,
+      hit.value,
+      detailTimeZone(details, row.artifactType, hit.from, hit.value),
+    ).trim();
     if (!value) continue;
     if (def.format === "time") {
       if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value };

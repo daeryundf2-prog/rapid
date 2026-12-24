@@ -146,6 +146,12 @@ def _anchor_event(related: RelatedSelection, events: Sequence[object]) -> Mappin
     return events[index]
 
 
+def _records_a_day(event: Mapping[str, object]) -> bool:
+    """The event's time is a recorded day; the midnight the timeline keeps for it is no instant."""
+    details = event.get("details")
+    return isinstance(details, Mapping) and details.get("time_precision") == "date"
+
+
 def _anchor_time(related: RelatedSelection, anchor: Mapping[str, object]) -> dt.datetime:
     """The instant the window lies around; 422 without one. A clock whose zone nobody stated is no instant:
     read as UTC it would pick the rows of another hour."""
@@ -154,6 +160,11 @@ def _anchor_time(related: RelatedSelection, anchor: Mapping[str, object]) -> dt.
         zone_unknown = at is not None and at.tzinfo is None
     else:
         at, zone_unknown = row_reading(anchor, "timeline")
+        if _records_a_day(anchor):
+            raise HTTPException(
+                status_code=422,
+                detail="기준 행에는 날짜만 있고 시각이 없어 앞뒤 행을 고르지 않았습니다. 시각이 있는 행을 기준으로 고르세요.",
+            )
     if at is None:
         raise HTTPException(status_code=422, detail="기준 시각을 알 수 없습니다. at에 ISO 시각을 보내거나 시각이 있는 기준 행을 고르세요.")
     if zone_unknown:
@@ -173,9 +184,11 @@ def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> C
         case "time_window":
             at = _anchor_time(related, anchor)
             window = dt.timedelta(seconds=related.window_s)
-            return _timeline_predicate(
+            inside = _timeline_predicate(
                 TimelineSelection(time_from=(at - window).isoformat(), time_to=(at + window).isoformat())
             )
+            # WHY: a time range includes the days it overlaps, but nothing says that a recorded day is minutes from the anchor.
+            return lambda event: not _records_a_day(event) and inside(event)
         case "same_path" | "same_name":
             key = _norm_path if related.relation == "same_path" else _name_of
             wanted = key(related.path or anchor.get("path"))
@@ -225,7 +238,7 @@ def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object
 def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
     """What the selection holds: counts, time span, top values and a few sample rows."""
     rows = [event for _, event in resolved.events]
-    readings = (row_reading(event, "timeline") for event in rows)
+    readings = (row_reading(event, "timeline") for event in rows if not _records_a_day(event))
     instants = sorted(moment for moment, zone_unknown in readings if moment is not None and not zone_unknown)
     return {
         "total": len(resolved.targets),

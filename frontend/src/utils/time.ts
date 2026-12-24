@@ -181,9 +181,9 @@ export function formatTimestamp(
   return `${second}.${String(((date.getTime() % 1000) + 1000) % 1000).padStart(3, "0")}`;
 }
 
-/** ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable. */
+/** ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable or a day without a time of day. */
 export function shiftIso(value: string | number | Date | null | undefined, ms: number): string | null {
-  const date = parseInstant(value);
+  const date = dateOnlyOf(value) ? null : parseInstant(value);
   return date ? new Date(date.getTime() + ms).toISOString() : null;
 }
 
@@ -248,7 +248,8 @@ export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
 export function fractionDigits(value: string | number | Date | null | undefined): string {
   if (value instanceof Date) return trimFraction(String(value.getUTCMilliseconds()).padStart(3, "0"));
   if (typeof value === "number") {
-    const ms = Math.round((value % 1) * 1000);
+    // WHY: rounding .9996 s up would print 1000 as ".100"; the digits are the milliseconds the clock itself shows.
+    const ms = parseInstant(value)?.getUTCMilliseconds() ?? 0;
     return trimFraction(String(ms).padStart(3, "0"));
   }
   if (typeof value !== "string") return "";
@@ -341,6 +342,9 @@ export const WALL_CLOCK_ZONES: Readonly<Record<string, true>> = {
   local: true,
   "device-local": true,
 };
+
+/** Length of a recorded day. */
+export const DAY_MS = 86_400_000;
 
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,](\d+))?$/;
 

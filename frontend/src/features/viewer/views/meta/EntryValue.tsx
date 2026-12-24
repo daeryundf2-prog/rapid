@@ -201,10 +201,12 @@ function cleanUtf16(value: unknown, depth = 0): { value: unknown; hidden: number
 export function EntryValue({
   entry,
   fields,
+  artifactType,
   runId,
 }: {
   entry: SheetEntry;
   fields: Record<string, unknown>;
+  artifactType: string | null | undefined;
   runId: string;
 }) {
   const raw = entry.raw;
@@ -237,7 +239,7 @@ export function EntryValue({
         label={entry.label}
         kind={timeKindOf(entry, fields)}
         filetime={filetime}
-        sourceZone={fieldTimeZone(fields, entry.key, raw)}
+        sourceZone={fieldTimeZone(fields, artifactType, entry.key, raw)}
         runId={runId}
       />
     );

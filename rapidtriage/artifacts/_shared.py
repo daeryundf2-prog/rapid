@@ -388,7 +388,7 @@ def open_zone_labels(details: Mapping[str, object], names: Iterable[str]) -> dic
     return {
         f"{name}_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE
         for name in names
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", str(details.get(name) or ""))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", str(details.get(name) or ""))
     }
 
 

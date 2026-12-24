@@ -20,7 +20,7 @@ import type { ReviewConflict } from "../api/caseDb";
 import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
-import { baseName, currentTimezone, rowTimeZone } from "../features/grid/columns/common";
+import { baseName, currentTimezone } from "../features/grid/columns/common";
 import {
   type ApplyResult,
   applyReviewAction,
@@ -39,6 +39,7 @@ import { currentRowSource, type RowFocusResult } from "../features/review/rowSou
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
+import { rowTimeZone } from "../utils/evidenceZone";
 import { formatGridTime } from "../utils/time";
 import { NO_RUN_REASON } from "./reasons";
 import { getCommand } from "./registry";

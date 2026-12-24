@@ -280,6 +280,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, orde
             "archive_entry_crc32",
             "archive_entry_size",
             "archive_entry_modified_at",
+            "archive_entry_modified_at_timezone",
             "archive_json_row_index",
             "archive_csv_row_index",
         )

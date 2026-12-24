@@ -21,7 +21,8 @@ from .stats import TimelineStats
 
 DATE_ONLY_NOTE = " (날짜만 기록됨)"
 _OFFSET_LABEL_RE = re.compile(r"^[+-]\d{2}:?\d{2}$")
-_NON_ISO_FORMATS = ("%m/%d/%Y %H:%M:%S", "%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
+_NON_ISO_FORMATS = ("%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
+_SLASH_FORMATS = ("%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S")
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 
 
@@ -51,8 +52,12 @@ def _second_key(value: object) -> str:
 # --- timestamp normalization ----------------------------------------------
 
 
-def parse_event_timestamp(value: object) -> dt.datetime | None:
-    """ISO (``Z``/offset/naive = UTC) or the few non-ISO artifact formats."""
+def parse_event_timestamp(value: object, *, month_first: bool = False) -> dt.datetime | None:
+    """ISO (``Z``/offset/naive = UTC) or the few non-ISO artifact formats.
+
+    ``month_first``: the source writes ``MM/DD/YYYY``. Without it a slash date is read only when its
+    digits leave one order possible.
+    """
     parsed = parse_iso_utc(value)
     if parsed is not None:
         return parsed
@@ -65,7 +70,14 @@ def parse_event_timestamp(value: object) -> dt.datetime | None:
         except ValueError:
             continue
         return moment.replace(tzinfo=dt.timezone.utc)
-    return None
+    # WHY: 03/05/2024 is 5 March or 3 May; an export of another tool does not say which it writes.
+    readings: set[dt.datetime] = set()
+    for pattern in _SLASH_FORMATS[:1] if month_first else _SLASH_FORMATS:
+        try:
+            readings.add(dt.datetime.strptime(text, pattern))
+        except ValueError:
+            continue
+    return readings.pop().replace(tzinfo=dt.timezone.utc) if len(readings) == 1 else None
 
 
 def normalize_event_time(
@@ -75,6 +87,7 @@ def normalize_event_time(
     event_type: str,
     field_path: str,
     timezone: str = "UTC",
+    month_first: bool = False,
 ) -> tuple[str, str, str] | None:
     """``(text, timezone, source_timezone)`` for an evidence time, or ``None``.
 
@@ -86,6 +99,8 @@ def normalize_event_time(
       text without an offset: appending ``+00:00`` would claim UTC.
     * An undeclared zone (``""``) with no offset in the text is such a wall
       clock too (``local-unknown``): only a declared ``UTC`` makes naive text UTC.
+    * A slash date (``05/25/2024 10:00:00``) is not the UTC notation a field is declared
+      with, so it is such a wall clock also under ``UTC``.
 
     Range: before 1980-01-01, the DOS-zero sentinel 1980-01-01T00:00:00 and
     after reference + 1 day are excluded and counted. A wall clock is excluded
@@ -93,7 +108,7 @@ def normalize_event_time(
     """
     if value in (None, "", 0):
         return None
-    parsed = parse_event_timestamp(value)
+    parsed = parse_event_timestamp(value, month_first=month_first)
     if parsed is None:
         if stats is not None:
             stats.unparseable[field_path] += 1
@@ -101,7 +116,7 @@ def normalize_event_time(
     text = str(value).strip() if isinstance(value, str) else ""
     has_offset = bool(text) and _has_explicit_offset(text)
     tz_label = str(timezone or "")
-    if not tz_label:
+    if not tz_label or (tz_label == "UTC" and "/" in text):
         tz_label = "UTC" if has_offset or not text else UNDECLARED_WALL_CLOCK_TIMEZONE
     source_timezone = ""
     local = tz_label in LOCAL_TIMEZONE_LABELS and not has_offset and bool(text)
@@ -156,11 +171,11 @@ def normalize_event_time(
     return (f"{exact[:-1]}+00:00" if exact else parsed.isoformat()), tz_label, source_timezone
 
 
-_EXPLICIT_OFFSET_RE = re.compile(r"(Z|[+-]\d{2}:?\d{2})$")
+_EXPLICIT_OFFSET_RE = re.compile(r"\d(?:\s*[Zz]|\s*[+-]\d{2}(?::?\d{2})?)$")
 
 
 def _has_explicit_offset(text: str) -> bool:
-    return len(text) >= 19 and text[10:11] in ("T", " ") and bool(_EXPLICIT_OFFSET_RE.search(text))
+    return text[10:11] in ("T", " ") and bool(_EXPLICIT_OFFSET_RE.search(text, 11))
 
 
 def _parse_offset_label(label: str) -> dt.timedelta:
@@ -209,13 +224,18 @@ def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str
     them (the console's server sort groups them the same way). Events without
     a time sort first."""
     group = 1
+    details = event.get("details")
+    timestamp = str(event.get("timestamp", ""))
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        # A recorded day comes before the times of that day, also before its midnight.
+        timestamp = timestamp[:10]
     ticks = event_utc_ticks(event)
     if ticks is None and _is_zone_undetermined(event):
         group, ticks = 2, _text_ticks(event.get("timestamp"))
     return (
         0 if ticks is None else group,
         ticks or 0,
-        str(event.get("timestamp", "")),
+        timestamp,
         str(event.get("source", "")),
         str(event.get("path", "")),
     )

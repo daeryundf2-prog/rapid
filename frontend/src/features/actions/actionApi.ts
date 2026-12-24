@@ -6,8 +6,8 @@
 
 import { api } from "../../api/client";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
-import { wallClockOf } from "../../utils/time";
-import { rowTimeZone } from "../grid/columns/common";
+import { rowTimeZone } from "../../utils/evidenceZone";
+import { dateOnlyOf, wallClockOf } from "../../utils/time";
 import { reviewLocatorTarget } from "../grid/reviewActions";
 
 export type Relation = "time_window" | "same_path" | "same_name";
@@ -91,7 +91,11 @@ export function rowsSelection(rows: readonly GridRow[]): { rows: RowTarget[] } {
  */
 export function relatedSelection(row: GridRow, relation: Relation, windowS: number): ActionSelection | null {
   // WHY: a wall-clock timestamp without a recorded zone has no UTC instant; a window around it would mark unrelated rows.
-  if (relation === "time_window" && wallClockOf(row.timestamp, rowTimeZone(row))) return null;
+  if (
+    relation === "time_window" &&
+    (dateOnlyOf(row.timestamp) || wallClockOf(row.timestamp, rowTimeZone(row)))
+  )
+    return null;
   const isTimeline = row.ref.collection === "timeline" && row.ref.locator.startsWith("/events/");
   if (isTimeline) {
     const anchor = { collection: "timeline", locator: row.ref.locator };
@@ -107,6 +111,7 @@ export function relatedSelection(row: GridRow, relation: Relation, windowS: numb
 export function relationReason(row: GridRow, relation: Relation): string | undefined {
   if (relatedSelection(row, relation, 300)) return undefined;
   if (relation !== "time_window") return "이 행에는 경로가 없습니다";
+  if (dateOnlyOf(row.timestamp)) return "이 행에는 날짜만 있고 시각이 없어 앞뒤 범위를 정할 수 없습니다";
   return row.timestamp
     ? "이 행의 시각은 시간대를 알 수 없어 앞뒤 범위를 정할 수 없습니다"
     : "이 행에는 시각이 없습니다";

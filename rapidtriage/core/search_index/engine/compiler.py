@@ -31,6 +31,7 @@ from .values import (
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
 AFTER_HOURS_END = 6
+DAY_MS = 86_400_000
 AROUND_MAX_SPANS = 256
 AROUND_REFERENCE_ROWS = 4096
 AROUND_REF_RE = re.compile(
@@ -126,6 +127,7 @@ class CompileContext:
     temp_tables: int = 0
     uses_review: bool = False
     zone_undetermined: int = 0
+    recorded_days: int = 0
     fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
@@ -133,13 +135,15 @@ class CompileContext:
         if message not in self.warnings:
             self.warnings.append(message)
 
-    def warn_undetermined_times(self) -> None:
-        """A time condition decides UTC instants only; say how many indexed times it cannot decide."""
+    def warn_undetermined_times(self, *, days_decided: bool = False) -> None:
+        """Say how many indexed times a time condition cannot decide; a range decides (``days_decided``) the days of a known zone."""
         if self.fixed_offset_note:
             self.warn(self.fixed_offset_note)
-        if self.zone_undetermined:
+        undecided = self.zone_undetermined - (self.recorded_days if days_decided else 0)
+        if undecided:
+            what = "시간대를 알 수 없는 현지 시각과 날짜" if days_decided else "시간대를 알 수 없는 현지 시각과 날짜만 있는 기록"
             self.warn(
-                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {self.zone_undetermined:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
+                f"{what} {undecided:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
             )
 
 
@@ -347,16 +351,20 @@ class Compiler:
                 self.ctx.warn("시간 범위의 길이가 0입니다(그 한 순간만 찾습니다)")
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (low, high)
-        self.ctx.warn_undetermined_times()
-        clauses = ["d.ts IS NOT NULL"]
+        self.ctx.warn_undetermined_times(days_decided=True)
+        parts: list[str] = []
         params: list[object] = []
-        if low is not None:
-            clauses.append("d.ts >= ?")
-            params.append(low)
-        if high is not None:
-            clauses.append("d.ts <= ?")
-            params.append(high)
-        return " AND ".join(clauses), params
+        # A recorded day (``ts_day``: its first ms) is in every range that overlaps it.
+        for column, length in (("d.ts", 0), ("d.ts_day", DAY_MS - 1)):
+            clauses = [f"{column} IS NOT NULL"]
+            if low is not None:
+                clauses.append(f"{column} >= ?")
+                params.append(low - length)
+            if high is not None:
+                clauses.append(f"{column} <= ?")
+                params.append(high)
+            parts.append(f"({' AND '.join(clauses)})")
+        return " OR ".join(parts), params
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         items = _items(value)

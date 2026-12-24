@@ -311,6 +311,15 @@ describe("조건 panel quick ranges on a past case", () => {
     focus(wallClock);
     expect(spanButton(group, "±5분").disabled).toBe(true);
     expect(spanButton(group, "±5분").title).toContain("시간대가 정해지지 않은 현지 시각");
+    focus(
+      makeRow(
+        makeRef("timeline", "/events/day"),
+        { title: "설치", timestamp: "2026-10-22" },
+        { tsZone: "UTC" },
+      ),
+    );
+    expect(spanButton(group, "±5분").disabled).toBe(true);
+    expect(spanButton(group, "±5분").title).toContain("날짜만");
   });
 
   it("asks for the time-condition population and says how many zone-undetermined events it left out", async () => {

@@ -93,7 +93,7 @@ class FieldZoneTests(unittest.TestCase):
         self.assertEqual(found, {"message": ("2024-05-05T22:08:10+00:00", "UTC"), "edited": ("2024-05-06T07:30:00", "local-unknown")})
 
     def test_console_knows_every_field_the_timeline_reads_as_a_wall_clock(self) -> None:
-        source = (REPO / "frontend/src/features/grid/columns/common.ts").read_text(encoding="utf-8")
+        source = (REPO / "frontend/src/utils/evidenceZone.ts").read_text(encoding="utf-8")
         listed = set(re.findall(r'"(\w+)"', source.split("WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([")[1].split("]")[0]))
         declared = {
             field.path
@@ -122,6 +122,11 @@ class SearchIndexZoneTests(unittest.TestCase):
             {"timestamp": "2025-05-28T14:00:00", "timezone": "local-unknown", "timestamp_kind": "first-install", "details": source},
             {"timestamp": "2025-05-02T00:00:00", "timezone": "local-unknown", "timestamp_kind": "installed", "details": {**source, "time_precision": "date"}},
         ]
+        rows += [{"artifact_type": "linux-user-profile", "path": "shadow", "details": {"user": name}} for name in ("DAYUSER", "INSTANTUSER")]
+        write_kind(run_dir, "windows-system", rows)
+        for index, stamp, precision in ((1, "2025-05-28T00:00:00+00:00", {"time_precision": "date"}), (2, "2025-05-28T05:00:00+00:00", {})):
+            details = {"source_record": {"output": "artifacts_windows-system", "row_index": index}, **precision}
+            payload["events"].append({"timestamp": stamp, "timezone": "UTC", "timestamp_kind": "password-last-set", "details": details})
         timeline.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         files = Path(summary["outputs"]["files"])
         listing = json.loads(files.read_text(encoding="utf-8"))
@@ -148,10 +153,35 @@ class SearchIndexZoneTests(unittest.TestCase):
                 result = self.query(f"WALLSTICK {condition}")
                 self.assertEqual(result["rows"], [])
                 warnings = result["query"]["parsed"]["warnings"]
-                self.assertTrue(any("시간대를 알 수 없는" in warning and "4건" in warning for warning in warnings), warnings)
+                self.assertTrue(any("시간대를 알 수 없는" in warning and ("4건" if condition.startswith("time:") else "5건") in warning for warning in warnings), warnings)
+
+    def test_a_range_that_overlaps_a_recorded_day_finds_it(self) -> None:
+        for bounds, inside in (
+            ("2025-05-28 .. 2025-05-28", True),
+            ("2025-05-28T04:00Z .. 2025-05-28T06:00Z", True),
+            ("2025-05-28T23:59Z .. ", True),
+            (" .. 2025-05-28T00:00Z", True),
+            ("2025-05-27T20:00Z .. 2025-05-27T23:59Z", False),
+            ("2025-05-29T00:00Z .. 2025-05-29T01:00Z", False),
+        ):
+            with self.subTest(bounds=bounds):
+                result = self.query(f"DAYUSER time:[{bounds}]")
+                self.assertEqual([(row["ts"], row["ts_wall"], row["ts_zone"]) for row in result["rows"]], [(None, "2025-05-28", "UTC")] if inside else [])
+                self.assertTrue(any("4건" in warning for warning in result["query"]["parsed"]["warnings"]))
+        for condition in ("afterhours:true", "afterhours:false"):
+            result = self.query(f"DAYUSER {condition}")
+            self.assertEqual(result["rows"], [])
+            self.assertTrue(any("5건" in warning for warning in result["query"]["parsed"]["warnings"]))
+
+    def test_a_recorded_day_sorts_at_the_start_of_the_day(self) -> None:
+        for sort, order in (("ts", ["2025-05-28", None]), ("-ts", [None, "2025-05-28"])):
+            for collapse in (True, False):
+                request = QueryRequest(q="DAYUSER OR INSTANTUSER", sort=sort, collapse=collapse)
+                rows = run_query(self.index, self.meta, request, budget=Budget(15))["rows"]
+                self.assertEqual([row["ts_wall"] for row in rows], order)
 
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
-        old = {**self.meta, "index_version": "search-index-v2"}
+        old = {**self.meta, "index_version": "search-index-v3"}
         with self.assertRaisesRegex(QueryError, "다시 만드세요"):
             run_query(self.index, old, QueryRequest(q="WALLSTICK"), budget=Budget(15))
 

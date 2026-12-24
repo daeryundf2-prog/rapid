@@ -79,6 +79,8 @@ def extract_artifact_events(
                 event_type=event_type,
                 field_path=f"{artifact_type}.{detail_event['field_path']}",
                 timezone=declared_timezone,
+                # WHY: format: Amcache writes InstallDate as MM/DD/YYYY HH:MM:SS on every Windows language.
+                month_first=artifact_type.startswith("amcache-"),
             )
             if normalized is None:
                 continue

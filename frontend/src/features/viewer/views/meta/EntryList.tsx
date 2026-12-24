@@ -30,11 +30,13 @@ function entryText(entry: SheetEntry): string {
 export function EntryList({
   entries,
   fields,
+  artifactType,
   runId,
   columns,
 }: {
   entries: SheetEntry[];
   fields: Record<string, unknown>;
+  artifactType: string | null | undefined;
   runId: string;
   columns?: ColumnToggle;
 }) {
@@ -60,7 +62,7 @@ export function EntryList({
             </dt>
             <dd className="viewer-break meta-field" data-key={entry.key}>
               <span className="meta-field-value">
-                <EntryValue entry={entry} fields={fields} runId={runId} />
+                <EntryValue entry={entry} fields={fields} artifactType={artifactType} runId={runId} />
               </span>
               <CopyButton text={entryText(entry)} label={entry.label} />
               {columns && entry.fromDetails && columns.defaults.has(entry.key) ? (

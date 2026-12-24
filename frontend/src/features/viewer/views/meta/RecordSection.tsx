@@ -205,7 +205,13 @@ export function RecordSection({
         <section aria-label="레코드 핵심" className="meta-record-group">
           <h4>핵심</h4>
           {interpretation ? <p className="meta-hint">{interpretation}</p> : null}
-          <EntryList entries={layout.core} fields={fields} runId={runId} columns={columns} />
+          <EntryList
+            entries={layout.core}
+            fields={fields}
+            artifactType={row?.artifactType}
+            runId={runId}
+            columns={columns}
+          />
         </section>
       ) : null}
       {layout.table ? (
@@ -226,7 +232,13 @@ export function RecordSection({
           <summary data-testid="record-section.button.provenance">
             레코드 출처 {layout.provenance.length}개
           </summary>
-          <EntryList entries={layout.provenance} fields={fields} runId={runId} columns={columns} />
+          <EntryList
+            entries={layout.provenance}
+            fields={fields}
+            artifactType={row?.artifactType}
+            runId={runId}
+            columns={columns}
+          />
         </details>
       ) : null}
       {layout.other.length ? (
@@ -234,7 +246,13 @@ export function RecordSection({
           <summary data-testid="record-section.button.other-fields">
             기타 필드 {layout.other.length}개
           </summary>
-          <EntryList entries={layout.other} fields={fields} runId={runId} columns={columns} />
+          <EntryList
+            entries={layout.other}
+            fields={fields}
+            artifactType={row?.artifactType}
+            runId={runId}
+            columns={columns}
+          />
         </details>
       ) : null}
     </section>
@@ -258,7 +276,12 @@ export function GovernanceSection({
       <p className="meta-hint">
         파서·도구의 자체 점검 항목입니다. 레코드의 내용(증거)이 아니며 보고서의 근거로 쓰지 않습니다.
       </p>
-      <EntryList entries={layout.governance} fields={layoutFields(row)} runId={runId} />
+      <EntryList
+        entries={layout.governance}
+        fields={layoutFields(row)}
+        artifactType={row?.artifactType}
+        runId={runId}
+      />
     </details>
   );
 }
