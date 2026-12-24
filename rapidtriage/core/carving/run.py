@@ -384,16 +384,19 @@ def _partly_searched(
         if str(path) == capped:
             searched, reason = int(progress.entries[-1]["offset"]) + 1, "candidate-cap-reached"  # type: ignore[call-overload]
         if searched < size:
-            rows.append(
-                {
-                    "path": str(path),
-                    "size": size,
-                    "searched_bytes": searched,
-                    "reason": reason,
-                    "reason_ko": f"일부만 봄: {size:,}바이트 중 앞 {searched:,}바이트에서만 찾았습니다. 그 뒤는 확인하지 못했습니다.",
-                }
-            )
+            rows.append(partly_searched_row(path, size, searched, reason))
     return rows
+
+
+def partly_searched_row(path: Path, size: int, searched: int, reason: str) -> dict[str, object]:
+    """A source whose end was not searched; ``reason`` is ``scan-size-cap`` or ``candidate-cap-reached``."""
+    return {
+        "path": str(path),
+        "size": size,
+        "searched_bytes": searched,
+        "reason": reason,
+        "reason_ko": f"일부만 봄: {size:,}바이트 중 앞 {searched:,}바이트에서만 찾았습니다. 그 뒤는 확인하지 못했습니다.",
+    }
 
 
 def _carve_summary(progress: _Progress, skipped: Sequence[Mapping[str, object]]) -> dict[str, object]:

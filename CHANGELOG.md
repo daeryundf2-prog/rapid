@@ -863,7 +863,7 @@
   encoding no longer end the extraction, and a stopped tool keeps what it had printed.
 - Carving says what it did not search. A file longer than the scan cap (256 MB), or one in which the candidate
   cap was reached, is listed in `partly_searched` with the searched range; `search_coverage` is `partial`, and
-  the run report names the files. `status` keeps its meaning (read or write failures).
+  the run report names the files. The carving of the console reports the same. `status` keeps its meaning (read or write failures).
 - Carving no longer follows links that lead out of the evidence folder. They are listed in `skipped_links`.
 - An ordinary ZIP counts as one carving candidate, not one per file inside, and no longer uses up the candidate
   cap. Documents stored inside a ZIP are still found. Archives with thousands of files are searched in seconds.
