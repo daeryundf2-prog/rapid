@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable, Mapping
 
-from ....core.audit import audit_path_for, write_audit_record
+from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.deliverable_files import recorded_path
 from ....core.jobs import RunJobStore
 from ....core.report_run_record import (
@@ -133,10 +133,13 @@ def build_run_artifact_export(
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
-    stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-    # WHY: the CSV can list only the finished workbook's digests. The audit hashes both files after the CSV closes.
-    write_artifact_export_manifest(manifest_path, [output_path])
+    # WHY: a cancelled or failed export must leave the earlier evidence workbook with its own hash list.
+    with staged_files([output_path, manifest_path]) as (staged_workbook, staged_manifest):
+        stats = build_artifact_export_workbook(staged_workbook, cover=cover, type_sources=type_sources, progress=progress)
+        write_artifact_export_manifest(staged_manifest, [staged_workbook])
+        if progress is not None:
+            progress(total_rows)
     write_audit_record(
         audit_path_for(output_path),
         command="artifact-export",

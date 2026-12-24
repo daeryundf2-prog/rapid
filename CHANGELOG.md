@@ -1074,7 +1074,9 @@
 - The hash cache section of a run's file list and of a file's metadata names only files of that evidence. On a server it also named files
   of cases processed before.
 - A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
-  not served until the export is finished.
+  not served until the export is finished. A case report or artifact export that fails or is cancelled leaves the previous
+  one as it was. An unchanged submission manifest is not written again, so the file shown is the file downloaded.
+- The Markdown and HTML case reports have the same bytes, and so the same hash, on Windows as on other systems.
 - A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
   Cancelling a finished run changes nothing.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
