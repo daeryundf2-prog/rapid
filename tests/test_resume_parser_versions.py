@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.artifacts import artifact_collectors
+from rapidtriage.artifacts import artifact_collectors, p2p
 from rapidtriage.core.artifact_profiles import iter_payload_records
 from rapidtriage.core.run import RUN_PROFILES, run_stage_reuse_bindings, run_triage_mode
 from rapidtriage.core.run import parser_versions as versions_module
@@ -34,14 +34,13 @@ def module_name(path: Path) -> str:
 class ParserVersionReuseTests(unittest.TestCase):
     def test_every_collector_has_a_version_in_its_key(self) -> None:
         kinds = list(artifact_collectors())
-        versions = parser_versions(kinds)
+        versions = parser_versions()
         self.assertEqual(sorted(versions), sorted(kinds))
-        self.assertEqual([kind for kind in kinds if not versions[kind]], [])
-        self.assertEqual(parser_versions(["not-a-collector"]), {})
+        self.assertEqual([kind for kind in kinds if not versions[kind] or "unverified" in versions[kind]], [])
 
     def test_every_declared_parser_version_is_followed(self) -> None:
         """The declarations are found here by the syntax tree, not by the way the key finds them."""
-        followed = {name for declared in parser_versions(artifact_collectors()).values() for name in declared}
+        followed = {name for declared in parser_versions().values() for name in declared}
         missing = []
         for path in sorted((PACKAGE_DIR / "artifacts").rglob("*.py")):
             module = module_name(path)
@@ -97,7 +96,7 @@ class ParserVersionReuseTests(unittest.TestCase):
             root = Path(tmp)
             build_windows_artifact_fixture(root)
             collectors = {kind: item for kind, item in artifact_collectors().items() if item.target_platform == "windows"}
-            versions = parser_versions(collectors)
+            versions = parser_versions()
             seen = 0
             for kind, collector in collectors.items():
                 known = {part for value in versions[kind].values() for part in value.split()}
@@ -108,18 +107,78 @@ class ParserVersionReuseTests(unittest.TestCase):
                         self.assertIn(version, known, (kind, row.artifact_type))
         self.assertGreater(seen, 100)
 
-    def test_a_changed_plugin_file_is_a_new_version(self) -> None:
+    def test_a_plugin_that_only_inherits_changes_with_its_file_and_its_parent(self) -> None:
         source = (
-            "class P:\n    name = 'sample'\n    collector_kind = 'sample-plugin'\n"
-            "    def supported(self): return True\n    def collect(self, root): return []\n"
+            "from rapidtriage.artifacts.p2p import P2PArtifactsProvider\n"
+            "class P(P2PArtifactsProvider):\n    collector_kind = 'sample-plugin'\n    description = 'one'\n"
         )
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"RAPIDTRIAGE_PLUGIN_DIRS": tmp}):
             plugin = Path(tmp) / "sample_provider.py"
             plugin.write_text(source, encoding="utf-8")
-            first = parser_versions(["sample-plugin"])
-            self.assertEqual(parser_versions(["sample-plugin"]), first)
-            plugin.write_text(source + "# corrected\n", encoding="utf-8")
-            self.assertNotEqual(parser_versions(["sample-plugin"]), first)
+            first = parser_versions()["sample-plugin"]
+            self.assertEqual(parser_versions()["sample-plugin"], first)
+            with mock.patch("rapidtriage.artifacts.p2p.PARSER_VERSION", "older"):
+                self.assertNotEqual(parser_versions()["sample-plugin"], first)
+            plugin.write_text(source.replace("one", "two"), encoding="utf-8")
+            self.assertNotEqual(parser_versions()["sample-plugin"], first)
+
+    def test_a_build_without_sources_reuses_no_collector(self) -> None:
+        """A byte-code-only build: no ``.py`` file of the package is there to read the versions from."""
+        caches = (versions_module._reached_modules, versions_module._imports, versions_module._module_file,
+                  versions_module._source, versions_module._declared_versions)
+        for cached in caches:
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(versions_module, "PACKAGE_DIR", Path(tmp)):
+            with self.assertLogs(versions_module.logger, "WARNING") as logged:
+                first, second = bindings(["eventlog", "mobile-export"]), bindings(["eventlog", "mobile-export"])
+        self.assertIn("eventlog", logged.output[0])
+        self.assertEqual(
+            {stage for stage in first if first[stage] != second[stage]},
+            {"artifacts-eventlog", "artifacts-mobile-export", "manifest", "timeline", "indicators"},
+        )
+
+    def resumed_manifest_rows(self, root: Path, output: Path, kind: str, *, resume: bool) -> tuple[list[dict], bool]:
+        """Rows the manifest stage collected of a kind the ``recovery`` profile does not schedule."""
+        self.assertNotIn(kind, RUN_PROFILES["recovery"].artifacts_kinds)
+        result = run_triage_mode(root, mode="recovery", output_dir=output, resume=resume, case_db=False)
+        records = output / f"artifacts/manifest-only/rapidtriage-artifacts-{kind}.jsonl"
+        return [json.loads(line) for line in records.read_text(encoding="utf-8").splitlines()], "manifest" in result["safety"]["reused_outputs"]
+
+    def test_resume_collects_a_kind_outside_the_profile_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "source", Path(tmp) / "out"
+            root.mkdir()
+            (root / "a.torrent").write_bytes(b"d4:infod6:lengthi1e4:name5:a.bin12:piece lengthi16384e6:pieces20:" + b"x" * 20 + b"ee")
+            with mock.patch("rapidtriage.artifacts.p2p.PARSER_VERSION", "p2p-older"):
+                rows, _ = self.resumed_manifest_rows(root, output, "p2p", resume=False)
+            self.assertEqual({row["details"]["parser_version"] for row in rows}, {"p2p-older"})
+            rows, reused = self.resumed_manifest_rows(root, output, "p2p", resume=True)
+            self.assertEqual(({row["details"]["parser_version"] for row in rows}, reused), ({p2p.PARSER_VERSION}, False))
+            self.assertTrue(self.resumed_manifest_rows(root, output, "p2p", resume=True)[1])
+
+    def test_resume_collects_a_changed_plugin_again(self) -> None:
+        source = (
+            "from rapidtriage.core.models import ArtifactRecord\n"
+            "class P:\n    name = description = 'sample'\n    collector_kind = 'sample-plugin'\n    target_platform = 'any'\n"
+            "    def supported(self): return True\n"
+            "    def collect(self, root):\n"
+            "        yield ArtifactRecord(provider='sample', artifact_type='sample', path=str(root), supported=True, details={'value': 'one'})\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output, plugins = (Path(tmp) / name for name in ("source", "out", "plugins"))
+            root.mkdir()
+            plugins.mkdir()
+            (root / "note.txt").write_text("note", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"RAPIDTRIAGE_PLUGIN_DIRS": str(plugins)}):
+                plugin = plugins / "sample_provider.py"
+                plugin.write_text(source, encoding="utf-8")
+                rows, _ = self.resumed_manifest_rows(root, output, "sample-plugin", resume=False)
+                self.assertEqual([row["details"]["value"] for row in rows], ["one"])
+                self.assertTrue(self.resumed_manifest_rows(root, output, "sample-plugin", resume=True)[1])
+                plugin.write_text(source.replace("'one'", "'corrected'"), encoding="utf-8")
+                rows, reused = self.resumed_manifest_rows(root, output, "sample-plugin", resume=True)
+                self.assertEqual(([row["details"]["value"] for row in rows], reused), (["corrected"], False))
 
     def test_resume_replaces_the_rows_of_an_older_parser(self) -> None:
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind not in ("windows-execution", "windows-shellbags")]

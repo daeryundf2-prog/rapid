@@ -110,12 +110,14 @@ def run_stage_reuse_bindings(
         for kind in artifact_kinds
     }
     # WHY: a resumed run must not keep the evidence rows of a parser whose values have since been corrected.
-    versions = parser_versions(artifact_kinds)
-    for kind, declared in versions.items():
-        stage_options[f"artifacts-{kind}"] = {**stage_options[f"artifacts-{kind}"], "parser_versions": declared}
+    versions = parser_versions()
+    for kind in artifact_kinds:
+        if kind in versions:
+            stage_options[f"artifacts-{kind}"] = {**stage_options[f"artifacts-{kind}"], "parser_versions": versions[kind]}
     manifest = {
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
-        **({"parser_versions": versions} if versions else {}),
+        # WHY: the manifest stage collects the evidence rows of every kind outside the run profile itself.
+        "parser_versions": versions,
     }
     downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(
