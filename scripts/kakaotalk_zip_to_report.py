@@ -16,6 +16,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -32,6 +33,8 @@ from rapidtriage.core.kakaotalk import (
     KakaoTalkDecryptError,
     build_kakaotalk_media_inventory,
     extract_zip_archive_safely,
+    kakaotalk_flag_set,
+    kakaotalk_profile_root,
     run_kakaotalk_decrypt,
     run_kakaotalk_sqlcipher_probe,
 )
@@ -110,7 +113,10 @@ def main() -> int:
         assert_no_forbidden_secret_keys(payload)
         postpatch_rooms = build_room_rows(payload)
         postpatch_messages = build_message_rows(payload)
-        postpatch_media = build_media_rows(payload, analysis_method="postpatch-sqlcipher")
+        postpatch_media = build_media_rows(
+            payload, analysis_method="postpatch-sqlcipher", sources=postpatch_opened_databases(payload)
+        )
+        media_total = payload["summary"].get("postpatch_media_attachment_total") or 0
         rooms = list(postpatch_rooms)
         messages = list(postpatch_messages)
         media = list(postpatch_media)
@@ -138,16 +144,17 @@ def main() -> int:
             legacy_messages = build_legacy_message_rows(legacy_payload)
             if legacy_messages:
                 legacy_rooms = build_legacy_room_rows(legacy_messages)
-                legacy_sqlites = legacy_decrypted_sqlite_paths(legacy_payload)
                 legacy_media_inventory = build_kakaotalk_media_inventory(
                     root=root,
-                    exported_sqlite_paths=legacy_sqlites,
+                    exported_sqlite_paths=[path for path, _source in legacy_decrypted_databases(legacy_payload)],
                     include_message_preview=True,
                 )
                 legacy_media = build_media_rows(
                     {"postpatch_media_inventory": legacy_media_inventory},
                     analysis_method="legacy-edb-decrypt",
+                    sources=legacy_decrypted_databases(legacy_payload),
                 )
+                media_total += legacy_media_inventory["summary"]["attachment_total"]
                 rooms.extend(legacy_rooms)
                 messages.extend(legacy_messages)
                 media.extend(legacy_media)
@@ -158,6 +165,7 @@ def main() -> int:
             rooms=rooms,
             messages=messages,
             media=media,
+            media_total=media_total,
             temporary_extraction=source.is_file() and source.suffix.lower() == ".zip",
             source_kind=source_kind,
             input_note=input_note_for_source(source, source_kind),
@@ -282,10 +290,13 @@ def build_room_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
                 "room_type": room.get("room_type", ""),
                 "active_members_count": room.get("active_members_count", ""),
                 "last_updated_at": room.get("last_updated_at", ""),
+                "last_updated_at_utc": room.get("last_updated_at_utc", ""),
                 "last_log_id": room.get("last_log_id", ""),
                 "message_text": room.get("message_text", ""),
                 "message_text_sha256": room.get("message_text_sha256", ""),
                 "source_export_path": room.get("source_export_path", ""),
+                "source_database": room.get("source_database", ""),
+                "profile_path": room.get("profile_path", ""),
                 "analysis_method": "postpatch-sqlcipher",
             }
         )
@@ -295,41 +306,47 @@ def build_room_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
 def build_message_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     room_titles = {
-        str(room.get("chat_id") or ""): str(room.get("room_title") or "")
+        (str(room.get("profile_path") or ""), str(room.get("chat_id") or "")): str(room.get("room_title") or "")
         for room in payload.get("postpatch_chat_room_previews", []) or []
         if isinstance(room, Mapping)
     }
-    for match in payload.get("matches", []) or []:
-        if not isinstance(match, Mapping):
-            continue
-        export_info = match.get("export")
-        if not isinstance(export_info, Mapping) or not export_info.get("exported"):
-            continue
-        export_path = Path(str(export_info.get("export_path") or ""))
-        if not export_path.exists() or "chatLogs_" not in export_path.name:
-            continue
-        chat_id = chat_id_from_name(export_path.name)
+    for export_path, source_database in postpatch_opened_databases(payload):
+        chat_id = chat_id_from_name(Path(source_database).name)
         rows.extend(
             read_chatlog_messages(
                 export_path,
                 chat_id=chat_id,
-                room_title=room_titles.get(chat_id, ""),
+                room_title=room_titles.get((str(kakaotalk_profile_root(Path(source_database))), chat_id), ""),
                 analysis_method="postpatch-sqlcipher",
+                source_database=source_database,
             )
         )
     return rows
 
 
+def postpatch_opened_databases(payload: Mapping[str, object]) -> list[tuple[Path, str]]:
+    """``(plaintext copy, original database)`` of every chat database a SQLCipher key opened."""
+    opened = []
+    for match in payload.get("matches", []) or []:
+        export_info = match.get("export") if isinstance(match, Mapping) else None
+        if not isinstance(export_info, Mapping) or not export_info.get("exported"):
+            continue
+        export_path = Path(str(export_info.get("export_path") or ""))
+        if export_path.is_file():
+            opened.append((export_path, str(match.get("database") or "")))
+    return opened
+
+
 def build_legacy_message_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    for sqlite_path in legacy_decrypted_sqlite_paths(payload):
-        chat_id = chat_id_from_name(sqlite_path.name)
+    for sqlite_path, source_database in legacy_decrypted_databases(payload):
         rows.extend(
             read_chatlog_messages(
                 sqlite_path,
-                chat_id=chat_id,
+                chat_id=chat_id_from_name(Path(source_database).name),
                 room_title="",
                 analysis_method="legacy-edb-decrypt",
+                source_database=source_database,
             )
         )
     return rows
@@ -339,12 +356,22 @@ def build_database_count_rows(
     postpatch_payload: Mapping[str, object],
     legacy_payload: Mapping[str, object] | None,
 ) -> list[dict[str, object]]:
+    """One row per chat database: the way that opened it, else what the last attempt said."""
     rows: list[dict[str, object]] = []
+    matches = {
+        str(match.get("database") or ""): match
+        for match in postpatch_payload.get("matches", []) or []
+        if isinstance(match, Mapping)
+    }
     legacy_entries = legacy_payload.get("entries", []) if isinstance(legacy_payload, Mapping) else []
+    listed: set[str] = set()
     for entry in legacy_entries or []:
         if not isinstance(entry, Mapping):
             continue
         source_path = str(entry.get("source_path") or "")
+        if source_path in matches and entry.get("sqlite_status") != "opened":
+            continue
+        listed.add(source_path)
         rows.append(
             {
                 "analysis_method": "legacy-edb-decrypt",
@@ -358,30 +385,37 @@ def build_database_count_rows(
                 "source_size": entry.get("source_size") or "",
                 "matched_key_derivation": str(entry.get("matched_key_derivation") or ""),
                 "matched_key_source": str(entry.get("matched_key_source") or ""),
+                "wal_status": str(entry.get("wal_status") or ""),
+                "wal_note_ko": str(entry.get("wal_note_ko") or ""),
             }
         )
-    if rows:
-        return rows
-    for match in postpatch_payload.get("matches", []) or []:
-        if not isinstance(match, Mapping):
+    for source_path in dict.fromkeys([*matches, *(str(path) for path in postpatch_payload.get("chat_databases", []) or [])]):
+        if source_path in listed:
             continue
+        match = matches.get(source_path, {})
         export_info = match.get("export")
         if not isinstance(export_info, Mapping):
             export_info = {}
-        source_path = str(match.get("source_path") or export_info.get("export_path") or "")
+        inspection = match.get("sqlite_inspection")
+        read = isinstance(inspection, Mapping)
+        if not isinstance(inspection, Mapping):
+            inspection = {}
+        export_path = Path(str(export_info.get("export_path") or "-"))
         rows.append(
             {
                 "analysis_method": "postpatch-sqlcipher",
-                "chat_id": chat_id_from_name(source_path),
+                "chat_id": chat_id_from_name(Path(source_path).name),
                 "source_path": source_path,
-                "sqlite_status": "opened" if export_info.get("exported") else str(match.get("status") or ""),
-                "decrypt_status": str(match.get("status") or ""),
-                "message_row_count": match.get("message_row_count") or 0,
-                "message_preview_count": len(match.get("message_previews") or []),
-                "decrypted_path": str(export_info.get("export_path") or ""),
-                "source_size": match.get("source_size") or "",
+                "sqlite_status": "opened" if read else "opened-not-read" if match else "not-opened",
+                "decrypt_status": str(export_info.get("status") or ("key-matched" if match else "no-key-matched")),
+                "message_row_count": inspection.get("message_row_count") or 0 if read else "",
+                "message_preview_count": len(inspection.get("message_previews") or []),
+                "decrypted_path": str(export_info.get("export_path") or "") if export_path.is_file() else "",
+                "source_size": Path(source_path).stat().st_size if Path(source_path).is_file() else "",
                 "matched_key_derivation": "",
                 "matched_key_source": "",
+                "wal_status": str(export_info.get("wal_status") or ""),
+                "wal_note_ko": str(export_info.get("wal_note_ko") or ""),
             }
         )
     return rows
@@ -399,8 +433,9 @@ def count_database_statuses(payload: Mapping[str, object] | None) -> dict[str, i
     return counts
 
 
-def legacy_decrypted_sqlite_paths(payload: Mapping[str, object]) -> list[Path]:
-    paths: list[Path] = []
+def legacy_decrypted_databases(payload: Mapping[str, object]) -> list[tuple[Path, str]]:
+    """``(plaintext copy, original database)`` of every chat database the legacy cipher opened."""
+    paths: list[tuple[Path, str]] = []
     for entry in payload.get("entries", []) or []:
         if not isinstance(entry, Mapping):
             continue
@@ -411,36 +446,40 @@ def legacy_decrypted_sqlite_paths(payload: Mapping[str, object]) -> list[Path]:
             continue
         path = Path(str(decrypted_path))
         if path.exists():
-            paths.append(path)
+            paths.append((path, str(entry.get("source_path") or "")))
     return paths
 
 
 def build_legacy_room_rows(messages: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
-    grouped: dict[str, dict[str, object]] = {}
+    grouped: dict[tuple[str, str], dict[str, object]] = {}
     for message in messages:
         chat_id = str(message.get("chat_id") or "")
         if not chat_id:
             continue
         room = grouped.setdefault(
-            chat_id,
+            (str(message.get("source_database") or ""), chat_id),
             {
                 "chat_id": chat_id,
                 "room_title": "",
                 "room_type": "legacy_chatlog",
                 "active_members_count": "",
                 "last_updated_at": "",
+                "last_updated_at_utc": "",
                 "last_log_id": "",
                 "message_text": "",
                 "message_text_sha256": "",
                 "source_export_path": message.get("source_export_path", ""),
+                "source_database": message.get("source_database", ""),
+                "profile_path": message.get("profile_path", ""),
                 "message_count": 0,
                 "analysis_method": "legacy-edb-decrypt",
             },
         )
         room["message_count"] = int(room["message_count"] or 0) + 1
         room["last_updated_at"] = message.get("send_at", "")
+        room["last_updated_at_utc"] = message.get("send_at_utc", "")
         room["last_log_id"] = message.get("log_id", "")
-    return sorted(grouped.values(), key=lambda row: str(row.get("chat_id") or ""))
+    return sorted(grouped.values(), key=lambda row: (str(row.get("chat_id") or ""), str(row.get("source_database") or "")))
 
 
 def read_chatlog_messages(
@@ -449,7 +488,9 @@ def read_chatlog_messages(
     chat_id: str,
     room_title: str,
     analysis_method: str,
+    source_database: str = "",
 ) -> list[dict[str, object]]:
+    profile_path = str(kakaotalk_profile_root(Path(source_database))) if source_database else ""
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     connection.row_factory = sqlite3.Row
     try:
@@ -469,6 +510,7 @@ def read_chatlog_messages(
                 "message",
                 "attachement",
                 "deleted",
+                "is_encrypt_delete_msg",
                 "prevLogId",
                 "referer",
                 "threadId",
@@ -481,6 +523,9 @@ def read_chatlog_messages(
         for record in connection.execute(sql):
             attachment = str(record["attachement"] or "") if "attachement" in record.keys() else ""
             message = str(record["message"] or "") if "message" in record.keys() else ""
+            deleted = record["deleted"] if "deleted" in record.keys() else ""
+            for_all = record["is_encrypt_delete_msg"] if "is_encrypt_delete_msg" in record.keys() else ""
+            ciphertext, message = (message, "") if kakaotalk_flag_set(for_all) else ("", message)
             rows.append(
                 {
                     "chat_id": chat_id,
@@ -496,12 +541,21 @@ def read_chatlog_messages(
                     "attachment_json_sha256": hashlib.sha256(attachment.encode("utf-8", errors="replace")).hexdigest()
                     if attachment
                     else "",
-                    "deleted": record["deleted"] if "deleted" in record.keys() else "",
+                    "deleted": deleted,
+                    "is_encrypt_delete_msg": for_all,
+                    "deletion_scope": "모두에게서 삭제"
+                    if kakaotalk_flag_set(for_all)
+                    else "나에게서만 삭제"
+                    if kakaotalk_flag_set(deleted)
+                    else "",
+                    "stored_ciphertext": ciphertext,
                     "prev_log_id": record["prevLogId"] if "prevLogId" in record.keys() else "",
                     "referer": record["referer"] if "referer" in record.keys() else "",
                     "thread_id": record["threadId"] if "threadId" in record.keys() else "",
                     "scope": record["scope"] if "scope" in record.keys() else "",
                     "source_export_path": str(path),
+                    "source_database": source_database,
+                    "profile_path": profile_path,
                     "analysis_method": analysis_method,
                 }
             )
@@ -510,7 +564,10 @@ def read_chatlog_messages(
         connection.close()
 
 
-def build_media_rows(payload: Mapping[str, object], *, analysis_method: str) -> list[dict[str, object]]:
+def build_media_rows(
+    payload: Mapping[str, object], *, analysis_method: str, sources: Sequence[tuple[Path, str]]
+) -> list[dict[str, object]]:
+    source_databases = {str(path.resolve()): source for path, source in sources}
     inventory = payload.get("postpatch_media_inventory")
     if not isinstance(inventory, Mapping):
         return []
@@ -541,6 +598,7 @@ def build_media_rows(payload: Mapping[str, object], *, analysis_method: str) -> 
                 "review_status": item.get("review_status", ""),
                 "message_text_sha256": item.get("message_text_sha256", ""),
                 "attachment_json_sha256": item.get("attachment_json_sha256", ""),
+                "source_database": source_databases.get(str(item.get("source_sqlite") or ""), ""),
                 "analysis_method": analysis_method,
             }
         )
@@ -558,6 +616,7 @@ def build_summary_payload(
     temporary_extraction: bool,
     source_kind: str,
     input_note: str,
+    media_total: int | None = None,
 ) -> dict[str, object]:
     summary = payload.get("summary", {})
     if not isinstance(summary, Mapping):
@@ -567,20 +626,43 @@ def build_summary_payload(
         legacy_summary = {}
     status = summary.get("status", "")
     analysis_mode = "postpatch-sqlcipher"
+    message_method_counts = count_rows_by_method(messages)
     if legacy_payload is not None:
         if messages:
             status = "matched"
+        if message_method_counts.get("legacy-edb-decrypt"):
             analysis_mode = "postpatch-sqlcipher+legacy-edb-decrypt"
         else:
             analysis_mode = "postpatch-sqlcipher+legacy-attempted"
-    message_method_counts = count_rows_by_method(messages)
     room_method_counts = count_rows_by_method(rooms)
     media_method_counts = count_rows_by_method(media)
     legacy_sqlite_open_count = int(legacy_summary.get("sqlite_open_count") or 0)
     legacy_raw_message_row_count = int(legacy_summary.get("message_row_count") or 0)
     chat_database_count = int(summary.get("chat_database_count") or 0)
     visible_message_count = len(messages)
-    unopened_database_count = max(chat_database_count - legacy_sqlite_open_count, 0) if legacy_payload is not None else 0
+    database_rows = build_database_count_rows(payload, legacy_payload)
+    postpatch_read = [
+        row for row in database_rows if row["analysis_method"] == "postpatch-sqlcipher" and row["sqlite_status"] == "opened"
+    ]
+    opened_database_count = legacy_sqlite_open_count + len(postpatch_read)
+    recovered_rows = legacy_raw_message_row_count + sum(int(str(row["message_row_count"] or 0)) for row in postpatch_read)
+    unopened_database_count = max(chat_database_count - opened_database_count, 0)
+    wal_missing = sum(1 for row in database_rows if row.get("wal_status") in {"partial", "not-applied"})
+    room_total = int(summary.get("postpatch_chat_room_total") or 0) + sum(
+        1 for room in rooms if room.get("analysis_method") == "legacy-edb-decrypt"
+    )
+    media_total = len(media) if media_total is None else media_total
+    gaps = [
+        text
+        for missing, text in (
+            (unopened_database_count, f"대화 DB 전체 {chat_database_count:,}개 중 {opened_database_count:,}개만 읽음"),
+            (recovered_rows > visible_message_count, f"메시지 전체 {recovered_rows:,}건 중 {visible_message_count:,}건만 표에 있음"),
+            (wal_missing, f"WAL(최근 메시지)을 다 반영하지 못한 DB {wal_missing:,}개"),
+            (room_total > len(rooms), f"방 전체 {room_total:,}개 중 {len(rooms):,}개만 표에 있음"),
+            (media_total > len(media), f"첨부 전체 {media_total:,}개 중 {len(media):,}개만 표에 있음"),
+        )
+        if missing
+    ]
     return {
         "source": str(source),
         "source_type": source_kind,
@@ -588,6 +670,8 @@ def build_summary_payload(
         "temporary_extraction": temporary_extraction,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "status": status,
+        "read_status": "partial" if gaps else "complete",
+        "read_status_note_ko": "; ".join(gaps),
         "analysis_mode": analysis_mode,
         "postpatch_status": summary.get("status", ""),
         "legacy_attempted": legacy_payload is not None,
@@ -596,7 +680,7 @@ def build_summary_payload(
         "legacy_database_status_counts": count_database_statuses(legacy_payload),
         "unopened_database_count": unopened_database_count,
         "visible_message_count": visible_message_count,
-        "raw_recovered_message_row_count": legacy_raw_message_row_count,
+        "raw_recovered_message_row_count": recovered_rows,
         "message_count_note": (
             "raw_recovered_message_row_count is the total row count in opened DBs; "
             "visible_message_count/message_count is what this viewer/CSV currently displays."
@@ -607,10 +691,13 @@ def build_summary_payload(
         "room_method_counts": room_method_counts,
         "media_method_counts": media_method_counts,
         "chat_database_count": chat_database_count,
-        "opened_database_count": summary.get("opened_database_count", 0),
+        "opened_database_count": opened_database_count,
+        "wal_not_fully_applied_count": wal_missing,
         "room_count": len(rooms),
+        "room_total": room_total,
         "message_count": visible_message_count,
         "media_attachment_count": len(media),
+        "media_attachment_total": media_total,
         "local_media_file_count": summary.get("postpatch_media_local_file_count", 0),
         "local_media_match_count": summary.get("postpatch_media_local_match_count", 0),
         "sensitive_keys_exported": False,
@@ -727,11 +814,8 @@ def write_xlsx(
 
 
 def chat_id_from_name(name: str) -> str:
-    marker = "chatLogs_"
-    if marker not in name:
-        return ""
-    tail = name.split(marker, 1)[1]
-    return tail.split(".", 1)[0]
+    match = re.search(r"chatLogs_([^.]*)", name, flags=re.IGNORECASE)
+    return match[1] if match else ""
 
 
 def quote_identifier(value: str) -> str:
