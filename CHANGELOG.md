@@ -1071,7 +1071,7 @@
   parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
 - A search cut at its limit shows the first hits of the file. With several words, hits of the first word used up the limit
   and earlier hits of the others were left out.
-- The hash cache section of a run's file list names only files of that run's evidence. On a server it also named files
+- The hash cache section of a run's file list and of a file's metadata names only files of that evidence. On a server it also named files
   of cases processed before.
 - A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
   not served until the export is finished.
