@@ -18,6 +18,7 @@ from ..extraction_failures import (
 )
 from .checkpoint import set_checkpoint_stage, write_e01_stage_checkpoint
 from .contract import CommandRunner, ToolResolver, mapping_or_empty
+from .fat_times import record_fat_times
 from .tools import default_runner
 
 GAP_STAGE_NAME = "extraction-gap-recovery"
@@ -99,6 +100,7 @@ def run_extraction_gap_stage(
                 if isinstance(row, Mapping):
                     command_history.append({"stage": GAP_STAGE_NAME, **dict(row)})
             gap_row = {key: value for key, value in summary.items() if key != "commands"}
+            gap_row["time_notes"] = record_fat_times(stage, image_paths[0], (start_sector or 0) * sector_size)
             warnings.extend(str(item) for item in summary.get("warnings") or ())
             recovered = mapping_or_empty(summary, "long_path").get("recovered_count")
             if recovered:
@@ -149,6 +151,7 @@ def gap_notes(gap_row: Mapping[str, object]) -> list[str]:
         notes.append(f"대체 스트림 {streams['failed_count']:,}개를 읽지 못했습니다. 이유는 ads-map.json에 있습니다.")
     if streams.get("skipped_size_cap_count"):
         notes.append(f"크기 제한을 넘은 대체 스트림 {streams['skipped_size_cap_count']:,}개는 복구하지 않았습니다. 목록은 ads-map.json에 있습니다.")
+    notes.extend(str(note) for note in gap_row.get("time_notes") or ())  # type: ignore[attr-defined]
     if gap_row.get("ntfs_metadata_not_extracted"):
         notes.append(
             "Sleuth Kit으로 추출해 $MFT, $UsnJrnl, $LogFile 기록은 이 결과에 없습니다. 필요하면 ntfs-meta 분석을 따로 실행하세요."

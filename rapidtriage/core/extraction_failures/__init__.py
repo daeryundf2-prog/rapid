@@ -90,6 +90,7 @@ from .stage_files import (
     extended_length_path,
     normalize_relative_key,
 )
+from .stored_times import stored_listing_times, write_fat_times
 from .tsk_stderr import parse_tsk_recover_stderr
 
 __all__ = [
@@ -144,5 +145,7 @@ __all__ = [
     "recover_long_path_files",
     "run_extraction_gap_recovery",
     "select_long_path_targets",
+    "stored_listing_times",
     "text_runner_stream_adapter",
+    "write_fat_times",
 ]

@@ -40,6 +40,8 @@ _HARMLESS_MESSAGE = re.compile(
     r"rowid not at end-of-record|unable to validate the inverted index"
 )
 _UNUSED_PAGE_MESSAGE = re.compile(r"Page (\d+)(?::| is) never used")
+_UNKNOWN_COLLATION = re.compile(r"no such collation sequence: (.+)", re.DOTALL)
+_KEY_ORDER_MESSAGE = re.compile(r"row not in PRIMARY KEY order")
 _PLAIN_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_ ]*(?:\(\s*[+-]?\d+\s*(?:,\s*[+-]?\d+\s*)?\))?\Z")
 
 _state = threading.local()
@@ -83,12 +85,28 @@ def find_damage(connection: sqlite3.Connection, scope: str = str(_CHECK_MESSAGES
     """Damaged tables and indexes of the database, and pages that belong to neither; ``scope`` can name one table."""
     damage = Damage()
     lines: list[str] = []
+    stand_ins: list[str] = []
     try:
-        with closing(connection.execute(f"PRAGMA quick_check({scope})")) as messages:
-            for (message,) in messages:
-                lines.extend(_as_text(message).splitlines())
-    except sqlite3.DatabaseError as exc:
-        damage.unnamed = (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF == _SQLITE_CORRUPT or "malformed" in str(exc)
+        while True:
+            lines.clear()
+            try:
+                with closing(connection.execute(f"PRAGMA quick_check({scope})")) as messages:
+                    for (message,) in messages:
+                        lines.extend(_as_text(message).splitlines())
+                break
+            except sqlite3.DatabaseError as exc:
+                unknown = _UNKNOWN_COLLATION.search(str(exc))
+                if unknown is None or unknown[1] in stand_ins or not _stand_in_collation(connection, unknown[1]):
+                    corrupt = (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF == _SQLITE_CORRUPT
+                    damage.unnamed = corrupt or "malformed" in str(exc)
+                    break
+                stand_ins.append(unknown[1])
+    finally:
+        # WHY: with a stand-in left behind, a query on the evidence would search an index by an order it does not have.
+        for name in stand_ins:
+            connection.create_collation(name, None)
+    if stand_ins:
+        lines = [line for line in lines if not _KEY_ORDER_MESSAGE.search(line)]
     for line in lines:
         if tree := _TREE_MESSAGE.match(line):
             damage.trees.add(int(tree[1]))
@@ -99,6 +117,15 @@ def find_damage(connection: sqlite3.Connection, scope: str = str(_CHECK_MESSAGES
     if damage and len(lines) >= _CHECK_MESSAGES:
         damage.unnamed = True
     return damage
+
+
+def _stand_in_collation(connection: sqlite3.Connection, name: str) -> bool:
+    """Define a text order only the program of the evidence knows (Android: LOCALIZED), so that the check can run."""
+    try:
+        connection.create_collation(name, lambda left, right: (left > right) - (left < right))
+    except (sqlite3.Error, UnicodeError):
+        return False
+    return True
 
 
 def lost_row_pages(database: Path, pages: Sequence[int], page_size: int) -> int:
