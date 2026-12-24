@@ -16,10 +16,9 @@ export function AnalysisFeature({ runId }: { runId: string | null }) {
   useAnalyses(runId);
   const dialog = useAnalysisStore((s) => s.dialog);
   const closeDialog = useAnalysisStore((s) => s.closeDialog);
-  // A dialog never outlives its case.
-  useEffect(() => {
-    if (runId === null) useAnalysisStore.getState().closeDialog();
-  }, [runId]);
+  // A dialog never outlives its case: its preset names that case's rows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runId is the trigger
+  useEffect(() => () => useAnalysisStore.getState().closeDialog(), [runId]);
   if (!dialog || !runId) return null;
   return (
     <AnalysisDialog

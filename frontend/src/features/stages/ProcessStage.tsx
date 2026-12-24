@@ -11,6 +11,7 @@ import { progressText as runProgressText, staleText } from "../../shell/runProgr
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
+import { JOBS_LOADING, JOBS_UNREAD } from "../analysis/AnalysisPane";
 import { ANALYSIS_NODES } from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
 import { LEVEL_LABEL } from "../case/CaseDialogs";
@@ -106,7 +107,7 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses, unavailable } = useAnalyses(runId);
+  const { analyses, loading: analysesLoading, unavailable, error: analysesError } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   const detailNeeded = Boolean(
@@ -236,6 +237,15 @@ export function ProcessPage() {
               runId={runId}
               node={node}
               jobs={analyses.filter((job) => (node.kinds as string[]).includes(job.kind))}
+              jobsUnread={
+                analyses.length > 0
+                  ? undefined
+                  : analysesLoading
+                    ? JOBS_LOADING
+                    : analysesError
+                      ? JOBS_UNREAD
+                      : undefined
+              }
               selected={route.kind === node.id}
             />
           ))}

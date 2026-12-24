@@ -171,7 +171,11 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
       ) : null}
       {steps.length === 0 ? (
         <p className="analysis-desc">
-          {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          {summary.isPending
+            ? "단계 목록을 불러오는 중…"
+            : summary.isError
+              ? `단계 목록을 불러오지 못했습니다: ${summary.error.message}`
+              : "기록된 처리 단계가 없습니다."}
         </p>
       ) : (
         <>

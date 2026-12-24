@@ -110,6 +110,10 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
           <p className="analysis-help" data-testid="snapshot-loading">
             {SNAPSHOTS_LOADING}
           </p>
+        ) : snapshots.error && !snapshots.choices.length ? (
+          <p className="case-error" data-testid="snapshot-error">
+            스냅샷 목록을 불러오지 못했습니다: {snapshots.error.message}
+          </p>
         ) : !snapshots.discover ? (
           <p className="analysis-help">완료된 볼륨 섀도우 탐색이 없습니다. 먼저 탐색을 실행하세요.</p>
         ) : null}
