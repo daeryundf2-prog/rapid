@@ -5,11 +5,18 @@ Every count in the fixtures is a different number, so a count printed under the 
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from typing import ClassVar
 
+from rapidtriage.artifacts.windows.vss import collect_vss_shadow_copies
+from rapidtriage.core.case_report import TEMPLATES, build_case_report_markdown
 from rapidtriage.core.report_disclosures import RunDisclosures, collect_disclosures
+from rapidtriage.core.run.steps import _artifact_step
 from rapidtriage.core.run_report import build_run_report, document_index_counts
+from tests.vss_fixtures import CATALOG_FILE_NAME
 
 
 def section(markdown: str, heading: str) -> list[str]:
@@ -77,6 +84,41 @@ class RunReportCountTests(unittest.TestCase):
         report = run_report(carving={"skipped": [{"path": '/x/한글 "x"\n## 요약'}, {"path": "/x/two"}]})
         self.assertEqual(section(report, "### 카빙에서 건너뛴 파일"), ['- `/x/한글 "x"␊## 요약`', "- `/x/two`"])
         self.assertIn("- 카빙: 읽지 못한 파일 2개는 카빙에서 건너뛰었습니다.", report)
+
+    def test_a_direction_control_in_a_carving_path_never_reverses_the_byte_counts(self) -> None:
+        name = "/e/annual\u202exls.exe"
+        report = run_report(carving={
+            "status": "complete", "search_coverage": "partial", "summary": {"candidate_count": 4},
+            "skipped": [{"path": name}], "partly_searched": [{"path": name, "size": 5_000, "searched_bytes": 1_234}],
+        })
+        self.assertNotIn("\u202e", report)
+        self.assertEqual(section(report, "### 카빙에서 일부만 본 파일"), ["- `e › /annual[U+202E]xls.exe`: 5,000바이트 중 앞 1,234바이트"])
+        self.assertEqual(section(report, "### 카빙에서 건너뛴 파일"), ["- `e › /annual[U+202E]xls.exe`"])
+
+    def test_carving_that_searched_only_the_start_of_a_file_is_not_shown_as_finished(self) -> None:
+        partly = [{"path": "/x/big.dd", "size": 5_000, "searched_bytes": 1_234}]
+        report = run_report(carving={"status": "complete", "search_coverage": "partial", "partly_searched": partly, "summary": {"candidate_count": 4}})
+        self.assertIn("| 카빙 | 일부 완료 | 4 | - |", section(report, "## 3. 찾은 자료"))
+        self.assertIn("- 카빙: 파일 1개는 앞부분에서만 찾았고 그 뒤는 확인하지 못했습니다.", section(report, "## 2. 결과에 영향을 주는 것"))
+
+    def test_links_that_carving_did_not_follow_are_named_and_counted(self) -> None:
+        report = run_report(carving={"status": "complete", "search_coverage": "complete", "skipped_links": [f"/x/link{n}" for n in range(203)]})
+        self.assertIn("- 카빙: 입력 폴더 밖을 가리키는 링크 203개는 따라가지 않아 그 내용은 보지 않았습니다.", report)
+        listed = section(report, "### 카빙에서 따라가지 않은 링크")
+        self.assertEqual((listed[0], len(listed)), ("- `/x/link0`", 201))
+        self.assertIn("그 밖에 3개가 더 있습니다.", listed[-1])
+
+    def test_a_registry_value_stays_on_its_report_line(self) -> None:
+        lines = run_report(disclosures={
+            **DISCLOSURES,
+            "registry_context": {"computer_name": "PC\n## 요약 `x`\u202e", "os_version": "Windows 11 Pro"},
+            "timezone": {"evidence_timezone": {"name": "Korea\nStandard", "utc_offset": "+09:00"}},
+            "image_extraction_notes": ["볼륨 이름 A\u202eB"],
+        }).splitlines()
+        self.assertIn("| 컴퓨터 이름 | PC ¶ ## 요약 \\`x\\`[U+202E] |", lines)
+        self.assertIn("| 운영체제 | Windows 11 Pro |", lines)
+        self.assertIn("| 증거의 시간대 | Korea ¶ Standard (UTC+09:00) |", lines)
+        self.assertTrue([line for line in lines if line.endswith("볼륨 이름 A[U+202E]B")])
 
 
 class DocumentCountTests(unittest.TestCase):
@@ -167,6 +209,43 @@ class DisclosureTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertIn(expected, shown)
         self.assertNotIn("YARA", shown)
+
+    def test_evidence_path_in_a_collection_note_adds_no_line(self) -> None:
+        # WHY: a damaged shadow copy catalog is reported with its evidence path; only Windows refuses a line break in a folder name.
+        folder = "a\u202eb" if os.name == "nt" else "a\u202eb\n## 위조 제목\n- 위조 항목"
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = Path(tmp) / folder / "System Volume Information" / CATALOG_FILE_NAME
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(b"damaged")
+            notes: list[str] = []
+            list(collect_vss_shadow_copies(Path(tmp), "windows-filesystem", notes))
+        step = _artifact_step("windows-filesystem", {"summary": {"collection_notes": notes}}, output=Path("w.json"))
+        report = run_report(steps=[step], disclosures={**DISCLOSURES, "collection_notes": {"windows-filesystem": notes}})
+
+        self.assertEqual(len([line for line in report.splitlines() if "[U+202E]" in line]), 1)
+        self.assertNotIn("\u202e", report)
+        self.assertFalse([line for line in report.splitlines() if line.startswith(("## 위조", "- 위조"))])
+
+    def test_a_collector_without_rows_that_left_a_note_is_not_reported_as_absent(self) -> None:
+        note = "내보내기 안의 JSON/CSV 1개는 아는 형식이 아니어서 행으로 만들지 않았습니다 (예: Keep/a.json). 필요하면 원본 파일을 직접 여세요."
+        no_volume = "윈도우 볼륨이 없습니다"
+        steps = [
+            _artifact_step(kind, {"summary": {"collection_notes": notes}}, output=Path("x.json"))
+            for kind, notes in (("cloud-export", [note]), ("prefetch", [no_volume]), ("windows-registry", [no_volume]), ("email", []))
+        ]
+        summary = {"steps": steps, "summary": SUMMARY, "disclosures": DISCLOSURES}
+        reports = {"run report": build_run_report(summary)}
+        for template in TEMPLATES:
+            reports[template] = build_case_report_markdown(
+                run_summary=summary, case_payload={}, submission_manifest={}, metadata={"template": template}
+            )
+        for name, report in reports.items():
+            with self.subTest(report=name):
+                self.assertEqual(report.count("행으로 만들지 않았습니다"), 1)
+                self.assertEqual(report.count(no_volume), 1)
+                self.assertIn("다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 이메일(PST·ICS 포함).", report)
+                self.assertIn("그 밖에 1개 항목은 확인했으나 해당 기록이 없었습니다.", report)
+                self.assertRegex(report, r"\| 클라우드[^|]* \| 완료 \| 0 \| - \|")
 
 
 if __name__ == "__main__":

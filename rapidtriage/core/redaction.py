@@ -76,7 +76,7 @@ _OWN_FILE = re.compile(r"rapidtriage[a-z0-9.\-]*|runs(?:-[a-z\-]+)?\.jsonl?")
 _EMAIL = re.compile(r"(?<![^\s<>\"'(),:;\\/|=\[\]\x00@])[^\s<>\"'(),:;\\/|=\[\]\x00@]+@[^\s<>\"'(),:;\\/|=\[\]\x00@]+")
 _KEY_VALUE = re.compile(
     r"(?P<key>(?<![\w\-])[\w\-]*(?:token|secret|passw(?:or)?d|passphrase|pwd|api[_\-]?key|private[_\-]?key|access[_\-]?key|credential|session[_\-]?id)s?"
-    r"|비밀번호|암호|토큰)(?P<mid>[\"']?\s*[:=]\s*)(?:[\"']?(?:bearer|basic|token)\s+)?(?P<value>\"[^\"]*\"|'[^']*'|[^\s\"'&,;}\]\x00]+)",
+    r"|비밀번호|암호|토큰)(?P<mid>[\"']?\s*(?:[:=]|%(?:25)*3[AD])\s*)(?:[\"']?(?:bearer|basic|token)\s+)?(?P<value>\"[^\"]*\"|'[^']*'|[^\s\"'&,;}\]\x00]+)",
     re.IGNORECASE,
 )
 _HEADER_SECRET = re.compile(r"\b(authorization|(?:set-)?cookie)([\"']?\s*[:=]\s*)[^\r\n]+", re.IGNORECASE)

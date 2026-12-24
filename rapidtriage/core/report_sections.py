@@ -16,7 +16,6 @@ from .report_disclosures import (
     RunDisclosures,
     absent_sentence,
     grouped_lines,
-    is_absent,
     step_kind,
 )
 from .report_document import BLANK, FACT_HEADER, image_line
@@ -54,6 +53,7 @@ from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
 
 LIMIT_COUNT = 8
+_SHOWN_LINKS = 200
 _PARSER_ERROR = "파서 오류가 있습니다"
 _STEP_COUNT_KEYS = (
     "artifact_count",
@@ -226,7 +226,7 @@ def limits_section(limits: Sequence[str], disclosures: RunDisclosures, *, append
 
 
 def disclosure_section(
-    disclosures: RunDisclosures, run_audit: Mapping[str, object] | None, *, limits: Sequence[str] = (), notes: bool = False
+    disclosures: RunDisclosures, run_audit: Mapping[str, object] | None, *, limits: Sequence[str] = ()
 ) -> list[str]:
     """Everything the run disclosed, grouped. ``limits``: sentences of the short list that no step recorded."""
     known = {finding.line for finding in disclosures.affecting}
@@ -235,17 +235,15 @@ def disclosure_section(
         "### 결과에 영향을 주는 것",
         "",
         *(affecting or ["기록된 것이 없습니다.", ""]),
-        *absent_section(disclosures, notes=notes),
+        *absent_section(disclosures),
         *side_notes(disclosures, run_audit),
     ]
 
 
-def absent_section(disclosures: RunDisclosures, *, notes: bool = False) -> list[str]:
+def absent_section(disclosures: RunDisclosures) -> list[str]:
     lines = []
     if disclosures.absent:
         lines += ["### 해당 자료가 없어 넘어간 것", "", markdown_text(absent_sentence(disclosures.absent)), ""]
-        if notes:
-            lines += bullets(finding.line for finding in disclosures.absent_notes)
     if disclosures.left_out:
         lines += ["### 실행하지 않은 처리", "", *bullets(grouped_lines(disclosures.left_out))]
     return lines
@@ -262,6 +260,14 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
+    if disclosures.partly_searched:
+        ranges = (f"- {markdown_code(path)}: {size:,}바이트 중 앞 {searched:,}바이트" for path, size, searched in disclosures.partly_searched)
+        lines += ["### 카빙에서 일부만 본 파일", "", *ranges, ""]
+    if disclosures.skipped_links:
+        lines += ["### 카빙에서 따라가지 않은 링크", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_links[:_SHOWN_LINKS]), ""]
+        more = len(disclosures.skipped_links) - _SHOWN_LINKS
+        if more > 0:
+            lines += [f"그 밖에 {more:,}개가 더 있습니다. 전체 목록은 카빙 결과 파일의 `skipped_links`에 있습니다.", ""]
     codes = [*disclosures.codes, *(Finding(reason) for reason in engine_fallback_reasons(run_audit))]
     by_step: dict[str, list[str]] = {}
     for code in codes:
@@ -294,7 +300,10 @@ def _carving_step(run_summary: Mapping[str, object]) -> list[Mapping[str, object
     carving = mapping(run_summary.get("carving"))
     if not carving:
         return []
-    status = "completed" if carving.get("status") == "complete" else carving.get("status")
+    # WHY: a run that read every file still searched only the start of a file above the scan limit; older runs do not say so.
+    status = carving.get("status")
+    if status == "complete":
+        status = "partial" if carving.get("search_coverage") == "partial" else "completed"
     return [{"name": "carve", "status": status, "artifact_count": mapping(carving.get("summary")).get("candidate_count")}]
 
 
@@ -303,12 +312,12 @@ def step_table(run_summary: Mapping[str, object], disclosures: RunDisclosures) -
     steps = [*rows(run_summary.get("steps")), *_carving_step(run_summary)]
     if not steps:
         return [f"단계별 처리 기록: {UNKNOWN}", ""]
-    left_out = {step_kind(finding.step) for finding in disclosures.left_out}
+    unlisted = {*disclosures.absent, *(step_kind(finding.step) for finding in disclosures.left_out)}
     body = []
     upkeep = []
     for step in steps:
         name = str(step.get("name") or "")
-        if name == SILENT_STEP or is_absent(step) or step_kind(name) in left_out:
+        if name == SILENT_STEP or step_kind(name) in unlisted:
             continue
         if name in _UPKEEP_STEPS and step_status(step) == STATUS_LABELS["completed"]:
             upkeep.append(step_label(name))

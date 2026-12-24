@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ..._shared import normalize_key, stable_json_sha256
+from ..._shared import JSON_READ_ERRORS, normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
 from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
@@ -20,7 +20,9 @@ from .urls import detect_ai_service
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
-def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
+def parse_ai_export_payloads(text: str, *, suffix: str, problems: list[str] | None = None) -> list[Any]:
+    """JSON documents of an export; one that is JSON but too deep or large for the reader is added to ``problems``."""
+    problems = [] if problems is None else problems
     if suffix == ".jsonl":
         payloads: list[Any] = []
         for line in itertools.islice(io.StringIO(text, newline=""), MAX_AI_CONVERSATION_ROWS):
@@ -31,10 +33,15 @@ def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
                 payloads.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+            except JSON_READ_ERRORS as exc:
+                problems.append(type(exc).__name__)
         return payloads
     try:
         return [json.loads(text)]
     except json.JSONDecodeError:
+        return []
+    except JSON_READ_ERRORS as exc:
+        problems.append(type(exc).__name__)
         return []
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from ..e01_lazy import ensure_lazy_tree
@@ -15,6 +16,7 @@ from ..e01_native import (
     native_e01_status,
     ntfs_engine_choice,
     ntfs_engine_label,
+    open_ewf_segments,
 )
 from ..extraction_failures import StreamRunner
 from ..failures import missing_tools_error
@@ -34,23 +36,38 @@ from .contract import (
     CommandRunner,
     E01ExtractionError,
     ToolResolver,
+    mapping_or_empty,
 )
 from .external_extraction import (
     DIRECT_EWF_STRATEGY,
     EWFMOUNT_STRATEGY,
     extract_e01_external,
     probe_direct_ewf,
-    run_e01_extraction_gap_stage,
 )
-from .native_extraction import _extract_e01_native_fallback
+from .fat_times import complete_fat_times
+from .gap_stage import (
+    gap_notes,
+    gap_stage_done,
+    recorded_recovery_stderr,
+    run_extraction_gap_stage,
+)
+from .native_extraction import _extract_e01_native_fallback, native_start_sector
 from .result import E01ExtractionResult
 from .segments import (
     build_e01_segment_set_profile,
     describe_source_integrity,
+    discover_e01_segments,
     e01_source_signature,
     is_e01_path,
 )
+from .stage_folder import (
+    OtherPartitionError,
+    claim_extraction_folder,
+    holds_extracted_files,
+    refuse_other_partition,
+)
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
+from .workflow_records import table_sector_size
 
 E01_ENGINE_ENV_VAR = "RAPIDTRIAGE_E01_ENGINE"
 E01_ENGINE_CHOICES = ("auto", "native", "external")
@@ -96,10 +113,22 @@ def extract_e01_to_directory(
     checkpoint_path = stage / E01_STAGE_CHECKPOINT_NAME
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     extract_dir = resolve_e01_extract_dir(stage, checkpoint)
+    source_signature = e01_source_signature(source_path)
+    earlier_request = checkpoint.get("requested_start_sector")
+    earlier_selection = dict(checkpoint.get("partition_selection") or {}).get("selected_start_sector")
+    set_aside = claim_extraction_folder(
+        stage, extract_dir, checkpoint, source_signature,
+        other_partition=partition_start_sector not in (earlier_request, earlier_selection),
+    )
+    if set_aside:
+        result = extract_e01_to_directory(
+            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
+            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress,
+        )
+        return replace(result, warnings=(*set_aside, *result.warnings))
     stage.mkdir(parents=True, exist_ok=True)
     mount_dir.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
-    source_signature = e01_source_signature(source_path)
     segment_set_profile = build_e01_segment_set_profile(source_path)
 
     missing = missing_e01_tools(tool_resolver)
@@ -127,6 +156,12 @@ def extract_e01_to_directory(
         )
     resolved_engine = resolve_e01_engine(engine)
     native_enabled = native_e01_available()
+    if holds_extracted_files(stage, extract_dir):
+        context = replace(context, earlier_start_sector=_earlier_start_sector(checkpoint, source_path))
+    if context.earlier_start_sector is not None and native_enabled and resolved_engine != "external":
+        native_choice = _native_start_sector(source_path, partition_start_sector)
+        if native_choice is not None:
+            refuse_other_partition(extract_dir, context.earlier_start_sector, native_choice)
 
     if resolved_engine == "native":
         if not native_enabled:
@@ -145,6 +180,8 @@ def extract_e01_to_directory(
             return _extract_e01_native_fallback(context, engine_note="preferred", on_progress=on_progress)
         except E01ExtractionError as exc:
             native_failure = exc
+            if context.earlier_start_sector is None and holds_extracted_files(stage, extract_dir):
+                context = replace(context, earlier_start_sector=_native_start_sector(source_path, partition_start_sector))
             context.command_history.append(
                 {
                     "stage": "native-filesystem-recovery",
@@ -165,14 +202,34 @@ def extract_e01_to_directory(
         if partition_probe is None and volume_probe is None:
             raise _record_missing_tools(context, native_failure)
 
-    return extract_e01_external(
-        context,
-        partition_probe=partition_probe,
-        volume_probe=volume_probe,
-        runner=runner,
-        tool_resolver=tool_resolver,
-        stream_runner=stream_runner,
-    )
+    try:
+        return extract_e01_external(
+            context,
+            partition_probe=partition_probe,
+            volume_probe=volume_probe,
+            runner=runner,
+            tool_resolver=tool_resolver,
+            stream_runner=stream_runner,
+        )
+    except OtherPartitionError:
+        if checkpoint:
+            write_e01_stage_checkpoint(checkpoint_path, checkpoint)
+        raise
+
+
+def _native_start_sector(source_path: Path, requested: int | None) -> int | None:
+    return native_start_sector(lambda: open_ewf_segments(discover_e01_segments(source_path)), requested)
+
+
+def _earlier_start_sector(checkpoint: Mapping[str, object], source_path: Path) -> int | None:
+    """Start sector of the partition an earlier run of this image extracted, also when that run did not finish."""
+    selected = mapping_or_empty(checkpoint, "partition_selection").get("selected_start_sector")
+    if selected is None:
+        selected = checkpoint.get("earlier_start_sector")
+    if selected is None and checkpoint.get("mount_strategy") == NATIVE_MOUNT_STRATEGY:
+        requested = checkpoint.get("requested_start_sector")
+        selected = _native_start_sector(source_path, None if requested is None else int(str(requested)))
+    return None if selected is None else int(str(selected))
 
 
 def _resume_completed_extraction(
@@ -191,33 +248,31 @@ def _resume_completed_extraction(
     warnings = [
         "E01 extraction resumed from a completed filesystem recovery checkpoint; verify checkpoint provenance before report use."
     ]
-    gap_stage = dict(checkpoint.get("stages") or {}).get("extraction-gap-recovery")
     raw_image = Path(str(checkpoint.get("raw_image_path") or context.mount_dir / "ewf1"))
-    gap_stage_done = isinstance(gap_stage, Mapping) and gap_stage.get("status") in {"completed", "skipped"}
-    if not gap_stage_done and checkpoint.get("mount_strategy") == DIRECT_EWF_STRATEGY and raw_image.is_file():
+    if not gap_stage_done(checkpoint) and checkpoint.get("mount_strategy") == DIRECT_EWF_STRATEGY and raw_image.is_file():
         # Pre-P14 checkpoint: recover coverage gaps without re-running tsk_recover.
-        command_history = [dict(row) for row in checkpoint.get("command_history") or [] if isinstance(row, Mapping)]
-        recover_row = next(
-            (row for row in command_history if row.get("purpose") == "read-only-filesystem-recovery"),
-            None,
-        )
         checkpoint = {**checkpoint, "extract_dir_layout": e01_extract_dir_layout(context.extract_dir)}
         warnings.extend(
-            run_e01_extraction_gap_stage(
+            run_extraction_gap_stage(
                 stage=context.stage,
                 extract_dir=context.extract_dir,
-                raw_image=raw_image,
+                image_paths=(raw_image,),
                 start_sector=selected_start_sector,
+                sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
                 runner=runner,
                 stream_runner=stream_runner,
                 tool_resolver=tool_resolver,
-                # Older checkpoints only kept the 2000-char stderr preview.
-                tsk_stderr=str(recover_row.get("stderr_preview") or "") if recover_row else None,
+                tsk_stderr=recorded_recovery_stderr(checkpoint),
                 checkpoint_payload=checkpoint,
                 checkpoint_path=context.checkpoint_path,
-                command_history=command_history,
+                command_history=list(checkpoint.get("command_history") or ()),
             )
         )
+    elif gap_stage_done(checkpoint):
+        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
+        warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
+    else:
+        warnings.extend(gap_notes({"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))
     return E01ExtractionResult(
         source_path=context.source_path,
         stage_dir=context.stage,

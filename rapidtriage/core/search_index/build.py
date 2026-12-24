@@ -148,7 +148,10 @@ def _index_documents(
 
     A document outside the run's allowed roots is never opened: it keeps its case DB body, if any.
     """
-    if docs_path is None or not docs_path.is_file():
+    if docs_path is None:
+        return
+    if not docs_path.is_file():
+        ctx.rows_not_read("docs", 1)
         return
     sources[str(docs_path)] = source_signature(docs_path)
     bodies = load_document_bodies(case_db)
@@ -182,7 +185,10 @@ def _index_documents(
 def _index_files(
     writer: IndexWriter, ctx: BuildContext, files_path: Path | None, hooks: BuildHooks, sources: dict[str, object]
 ) -> None:
-    if files_path is None or not files_path.is_file():
+    if files_path is None:
+        return
+    if not files_path.is_file():
+        ctx.rows_not_read("files", 1)
         return
     sources[str(files_path)] = source_signature(files_path)
     for scope in ("candidates", "inventory"):
@@ -196,7 +202,10 @@ def _index_files(
 def _index_indicators(
     writer: IndexWriter, ctx: BuildContext, indicators_path: Path | None, hooks: BuildHooks, sources: dict[str, object]
 ) -> None:
-    if indicators_path is None or not indicators_path.is_file():
+    if indicators_path is None:
+        return
+    if not indicators_path.is_file():
+        ctx.rows_not_read("indicators", 1)
         return
     sources[str(indicators_path)] = source_signature(indicators_path)
     for index, row in enumerate(iter_array_items(indicators_path, "indicators")):

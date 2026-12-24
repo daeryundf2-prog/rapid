@@ -4,10 +4,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from rapidtriage.api.app import create_app
-from rapidtriage.api.app.case_workspace import build_processing_snapshot
+from rapidtriage.api.app import case_access, create_app
+from rapidtriage.api.app.case_workspace import build_processing_snapshot, path_keys
 from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
-from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
+from rapidtriage.core.run import RunModeError
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
@@ -171,6 +172,208 @@ def test_historic_link_without_source_binding_cannot_deliver_run_outputs(fixture
     assert reader.get("/api/runs").json()["runs"] == []
     assert reader.get(f"/api/runs/{run_id}/summary").status_code == 403
     assert exporter.get(f"/api/runs/{run_id}/source-file", params={"path": str(raw[OWN])}).status_code == 403
+
+
+def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
+    """The case link vouches for the run's evidence and output folder, not for roots its summary names."""
+    runs, raw, _, local, app, _ = fixture
+    store = app.state.case_workspace._store
+    job = store.get(runs[OWN])
+    foreign = str(raw[OTHER].parent)
+    reader = client_for(app, "reader")
+    own, other = ({"path": str(raw[case])} for case in (OWN, OTHER))
+    for name, change in {
+        "scan scope": {"scan_scope_root": foreign},
+        "root": {"root": foreign},
+        "stage": {"source": {"analysis_root": foreign, "stage_dir": foreign}},
+    }.items():
+        summary = job.summary
+        job.summary = {**summary, **change}
+        try:
+            assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 403, name
+            exporter = client_for(app, "exporter")
+            assert exporter.get(f"/api/runs/{runs[OWN]}/source-file", params=other).status_code == 403, name
+            assert exporter.post(f"/api/runs/{runs[OWN]}/extract", json={"rows": [other]}).status_code == 403, name
+            assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200, name
+            # WHY: without case grants the server keeps reading the evidence folders the run recorded.
+            assert local.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 200, name
+        finally:
+            job.summary = summary
+    assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=own).status_code == 200
+
+
+def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
+    runs, raw, _, _, app, _ = fixture
+    job = app.state.case_workspace._store.get(runs[OWN])
+    rows = raw[OTHER].with_name("rows.jsonl")
+    rows.write_text(json.dumps({"artifact_type": "browser-visit", "path": "other-case-row"}) + "\n", encoding="utf-8")
+    output = job.output_dir() / "browser.json"
+    output.write_text(json.dumps({"record_count": 1, "records_path": str(rows), "artifacts": []}), encoding="utf-8")
+    summary = job.summary
+    job.summary = {**summary, "outputs": {**summary["outputs"], "artifacts_browser": str(output)}}
+    reader = client_for(app, "reader")
+    for query in ("kind=browser", "kind=browser&q=other", "kind=browser&sort=timestamp"):
+        response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
+        assert response.status_code == 403 and "other-case-row" not in response.text, query
+    job.summary = {**summary, "outputs": {**job.summary["outputs"], "artifacts_email": str(output)}}
+    response = TestClient(app, headers=reader.headers, raise_server_exceptions=False).get(
+        f"/api/runs/{runs[OWN]}/artifacts?kind=browser&kind=email&sort=timestamp"
+    )
+    assert response.status_code == 403 and "other-case-row" not in response.text
+    job.summary = {**summary, "outputs": {**summary["outputs"], "artifacts_browser": str(output)}}
+    for query in ("path_contains=other", "q=other"):
+        response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
+        assert response.status_code == 200 and "other-case-row" not in response.text, query
+        found = response.json()["cross_kind"]
+        assert (found["matched"], found["unreadable_rows"], found["truncated"]) == (None, 1, True), query
+    for view in ("tree", "dashboard", "briefing", "columnar-artifacts", "capabilities", "report"):
+        response = TestClient(app, headers=reader.headers, raise_server_exceptions=False).get(f"/api/runs/{runs[OWN]}/{view}")
+        assert response.status_code < 500 and "other-case-row" not in response.text, view
+    problems = reader.get(f"/api/runs/{runs[OWN]}/problems").json()
+    assert "output-unreadable" in [group["reason_id"] for group in problems["groups"]]
+
+
+def _same_folder_job(store, run_id, *, root, output, **state):
+    job = RunJob(run_id=run_id, request=RunRequest(root=str(root), mode="fraud", output_dir=str(output)), **state)
+    store._jobs[run_id] = job
+    return job
+
+
+def test_a_run_that_never_wrote_does_not_close_the_folder_of_a_case(fixture):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    own = store.get(runs[OWN])
+    reader = client_for(app, "reader")
+
+    def visible():
+        listed = {row["run_id"] for row in reader.get("/api/runs").json()["runs"]}
+        return reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200 and runs[OWN] in listed
+
+    where = {"root": raw[OTHER].parent, "output": own.output_dir()}
+    _same_folder_job(store, "queued", **where, status="queued")
+    store.cancel("queued")
+    assert store.get("queued").status == "cancelled"
+    assert visible()
+    _same_folder_job(store, "waiting", **where, status="queued")
+    assert visible()
+    # WHY: a cancel that arrives after a worker took the run still ends it before any evidence is read.
+    _same_folder_job(store, "taken", **where, status="queued", cancellation_requested=True)
+    store._execute("taken")
+    assert store.get("taken").started_at and visible()
+
+    # WHY: the pipeline itself refuses the folder, so nothing of the second evidence is in it.
+    (own.output_dir() / "rapidtriage-run-fingerprint.json").write_text(
+        json.dumps({"evidence_identity": {"source_path": str(raw[OWN].parent)}}), encoding="utf-8")
+    _same_folder_job(store, "refused", **where, status="queued")
+    before = sorted(path.name for path in own.output_dir().iterdir())
+    with pytest.raises(RunModeError):
+        store._execute("refused")
+    assert sorted(path.name for path in own.output_dir().iterdir()) == before
+    assert store.get("refused").status == "failed" and visible()
+
+
+@pytest.mark.parametrize("state", [
+    {"status": "running", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "failed", "started_at": "2026-01-01T00:00:00+00:00", "error_type": "RunModeError"},
+    {"status": "interrupted", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "cancelled", "started_at": "2026-01-01T00:00:00+00:00"},
+    {"status": "completed"},
+])
+def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    _same_folder_job(store, "other", root=raw[OTHER].parent, output=store.get(runs[OWN]).output_dir(), **state)
+    reader = client_for(app, "reader")
+    assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 403
+    assert reader.get("/api/runs").json()["runs"] == []
+
+
+def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case(fixture, tmp_path, monkeypatch):
+    _, raw, _, local, app, _ = fixture
+    monkeypatch.delenv(ENV)
+    intake = app.state.case_workspace.intake
+    damaged = tmp_path / "damaged.E01"
+    damaged.write_bytes(b"EVF\x09\x0d\x0a\xff\x00 cut off")
+    added = intake.add_evidence(
+        OWN, evidence_number="n-damaged", display_name="damaged.E01", source_type="folder", path=str(damaged), size_bytes=None,
+        hash_verify=False, hash_expected="", hash_status="not-requested", hash_message="", actor="fixture-admin")
+    folder = str(tmp_path / "used-output")
+    first = local.post(f"/api/cases/{OWN}/runs", json={
+        "evidence_citation_id": added["citation_id"], "mode": "fraud", "output_dir": folder, "wait": True})
+    assert first.status_code == 202 and first.json()["run"]["status"] == "failed", first.text
+    second = local.post("/api/runs", json={"root": str(raw[OTHER].parent), "mode": "fraud", "output_dir": folder, "wait": True})
+    assert second.status_code == 202 and second.json()["status"] == "completed", second.text
+
+
+def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path):
+    """A run that is let into a folder can be opened afterwards; one that could not is refused before it reads evidence."""
+    runs, raw, _, local, app, grants = fixture
+    store = app.state.case_workspace._store
+    intake = app.state.case_workspace.intake
+    folder = tmp_path / "shared-output"
+    damaged = tmp_path / "damaged.E01"
+    damaged.write_bytes(b"EVF\x09\x0d\x0a\xff\x00 cut off")
+    good = raw[OWN].parent
+
+    def evidence_of(case_id, path):
+        found = intake.find_evidence_by_path(case_id, str(path))
+        return found or intake.add_evidence(
+            case_id, evidence_number=f"n-{path.name}", display_name=path.name, source_type="folder", path=str(path), size_bytes=None,
+            hash_verify=False, hash_expected="", hash_status="not-requested", hash_message="", actor="fixture-admin")
+
+    def start(case_id, path, output=folder):
+        return local.post(f"/api/cases/{case_id}/runs", json={
+            "evidence_citation_id": evidence_of(case_id, path)["citation_id"], "mode": "fraud", "output_dir": str(output), "wait": True})
+
+    first = start(OWN, damaged)
+    assert first.status_code == 202 and first.json()["run"]["status"] == "failed", first.text
+    assert store.get(first.json()["run"]["run_id"]).error_type != "OutputFolderRefused"
+    count = len(store.list())
+    for refused in (start(OTHER, raw[OTHER].parent),
+                    local.post("/api/runs", json={"root": str(raw[OTHER].parent), "mode": "fraud", "output_dir": str(folder), "wait": True})):
+        assert refused.status_code == 409 and "다른 출력 폴더" in refused.json()["detail"], refused.text
+    assert len(store.list()) == count
+
+    second = start(OWN, good)
+    assert second.status_code == 202 and second.json()["run"]["status"] == "completed", second.text
+    run_id = second.json()["run"]["run_id"]
+    reader = client_for(app, "reader")
+    assert reader.get(f"/api/runs/{run_id}/summary").status_code == 200
+    assert run_id in {row["run_id"] for row in reader.get("/api/runs").json()["runs"]}
+    # WHY: a link that names other evidence than the run read does not vouch for what is in the folder.
+    with intake.connect() as connection:
+        connection.execute("UPDATE processing_snapshot SET snapshot_json = replace(snapshot_json, 'damaged.E01', 'forced.E01')")
+    assert reader.get(f"/api/runs/{run_id}/summary").status_code == 403
+
+
+def test_the_run_list_resolves_each_folder_once(fixture, monkeypatch, tmp_path):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    for number in range(40):
+        _same_folder_job(store, f"extra-{number}", root=raw[OTHER].parent, output=tmp_path / f"extra-{number}", status="completed")
+    resolved = []
+    monkeypatch.setattr(case_access, "path_keys", lambda value: resolved.append(value) or path_keys(value))
+    assert client_for(app, "reader").get("/api/runs").status_code == 200
+    assert len(resolved) == len(set(resolved)) <= 2 * (40 + len(runs))
+
+
+def test_an_analysis_row_never_opens_the_evidence_of_another_case(fixture, monkeypatch):
+    runs, raw, _, _, app, _ = fixture
+    store = app.state.case_workspace._store
+    foreign = raw[OTHER]
+    folder = store.get(runs[OWN]).output_dir() / "analyses" / "planted"
+    folder.mkdir(parents=True)
+    (folder / "analysis.json").write_text(json.dumps({
+        "analysis_id": "planted", "kind": "vsc-compare", "status": "completed", "row_count": 1,
+        "options": {"snapshot_root": str(foreign.parent)},
+    }), encoding="utf-8")
+    (folder / "rows.jsonl").write_text(json.dumps({"path": str(foreign)}) + "\n", encoding="utf-8")
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_ROOTS", str(foreign.parent.parent))
+    response = client_for(app, "reader").get(
+        f"/api/runs/{runs[OWN]}/source-text",
+        params={"path": str(foreign), "analysis_id": "planted", "locator": "/rows/0"},
+    )
+    assert response.status_code == 403
 
 
 def test_official_csv_permission_is_checked_again_for_each_request(fixture):

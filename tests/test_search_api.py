@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
 import uuid
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -18,6 +20,7 @@ try:
 
     from rapidtriage.api.app import analyses, create_app
     from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
+    from rapidtriage.api.app.routes_search_index import queries
     from rapidtriage.api.app.search_index_service import (
         AUTO_INDEX_ENV,
         QUERY_LIMITER,
@@ -118,6 +121,16 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)
         self.assertEqual(anonymous.post(self.url("/search/query"), json={"q": "x"}).status_code, 401)
         self.assertEqual(anonymous.get("/api/hash-sets").status_code, 401)
+
+    def test_an_outdated_index_is_named_for_every_query(self) -> None:
+        self.build_index()
+        with closing(sqlite3.connect(self.run_dir / INDEX_FILE_NAME)) as connection:
+            connection.execute("UPDATE search_meta SET value = '\"old\"' WHERE key = 'index_version'")
+            connection.commit()
+        for query in ("review:relevant", "급여대장"):
+            response = self.client.post(self.url("/search/query"), json={"q": query})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"], "검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요")
 
     def test_no_index_and_build_lifecycle(self) -> None:
         status = self.client.get(self.url("/search/index")).json()
@@ -257,6 +270,10 @@ class SearchApiTests(unittest.TestCase):
         only_md5 = self.client.post(self.url("/search/hashes"), json={"hashes": [exe["sha256"], exe["md5"]], "algorithms": ["md5"]}).json()
         self.assertEqual(only_md5["matched_count"], 1)
         self.assertEqual(only_md5["invalid_count"], 1)
+        with mock.patch.object(queries, "DEFAULT_BUDGET_SECONDS", 0.0):
+            cut = self.client.post(self.url("/search/hashes"), json={"hashes": [exe["md5"]]})
+        self.assertEqual(cut.status_code, 503, cut.text)
+        self.assertIn("시간 예산", cut.json()["detail"])
         too_many = self.client.post(self.url("/search/hashes"), json={"hashes": ["a" * 32] * 100_001})
         self.assertEqual(too_many.status_code, 413)
         self.assertEqual(too_many.json()["detail"], "해시 목록이 너무 큽니다(최대 100,000개)")

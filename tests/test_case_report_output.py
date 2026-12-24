@@ -52,6 +52,24 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"/docs/{name}", document_xml(read_report(document)))
                 self.assertIn(f"/docs/{name}", ReadPdf(render_report_pdf(document)).text)
 
+    def test_noncharacters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
+        # WHY: NTFS allows U+FFFE and U+FFFF in a name; XML 1.0 forbids both, so Word refuses the document.
+        name = "a\ufffeb\uffff.txt"
+        markdown = build_case_report_markdown(
+            run_summary={}, case_payload={"title": name}, submission_manifest={"items": [{"evidence": {"name": name, "path": name}}]}
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "report.docx"
+            write_report_docx(markdown, path)
+            with zipfile.ZipFile(path) as archive:
+                parts = {member: archive.read(member) for member in archive.namelist() if member.endswith((".xml", ".rels"))}
+        texts = {
+            member: [node.text or "" for node in ET.fromstring(content).iter() if node.tag.endswith("}t")]
+            for member, content in parts.items()
+        }
+        self.assertIn("2.1 a%ufffeb%uffff.txt", texts["word/document.xml"])
+        self.assertIn("a%ufffeb%uffff.txt", texts["word/header1.xml"])
+
     def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
         # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the
         # evidence file, they must not reach document.xml raw: XML 1.0 forbids them and Word refuses it.

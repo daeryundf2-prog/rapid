@@ -34,6 +34,7 @@ from .feed_archive import archive_known_good_feeds
 from .input_preparation import image_extract_reporter, prepare_run_input_root
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
+from .output_claim import OutputFolderBusy, claimed_output_dir
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
@@ -44,7 +45,13 @@ from .plan import (
     recorded_plan_outcome,
     utc_now,
 )
-from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
+from .profiles import (
+    RUN_PROFILES,
+    OutputFolderRefused,
+    RunModeError,
+    RunProfile,
+    resolve_scan_root,
+)
 from .progress import RunProgress, read_run_progress
 from .source import extraction_left_out
 from .stage_reuse import known_good_feed_sha256
@@ -123,7 +130,8 @@ def run_triage_mode(
 
     An ``output_dir`` that cannot be written, or that lies inside the evidence folder, is
     refused before anything is written; ``allow_output_in_evidence`` permits the latter for a
-    run that is not ``read_only``.
+    run that is not ``read_only``. A folder that holds the results of another evidence source, or
+    that another run is writing into, is refused as well (``output_claim``).
     """
     control_since = control_since or utc_now()
     normalized_mode = mode.lower()
@@ -174,147 +182,157 @@ def run_triage_mode(
         source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
     )
     if output_check.level == BLOCK:
-        raise RunModeError(output_check.message)
+        raise OutputFolderRefused(output_check.message)
     output_dir.mkdir(parents=True, exist_ok=True)
-    # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
-    # only when the previous run's plan finished ``complete``: after a
-    # partial/cancelled/failed run, or one that died before it ended (outcome
-    # still ``None``: interrupted, e.g. a resume that was itself rebuilding),
-    # the stage outputs on disk may be placeholders or built from partial
-    # provider inputs. Every reused stage payload is also checked for
-    # ``plan_status``/``inputs_partial`` (load_reusable_json), so a chain of
-    # resumes never carries a placeholder forward. Provider outputs are judged
-    # one by one.
-    previous_progress = read_run_progress(output_dir) if resume else None
-    previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
-    stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
-    if isinstance(previous_plan, Mapping):
-        # The new progress file replaces the old one: keep the earlier run's
-        # cancel/skip requests and how it ended as evidence in this plan.
-        plan["resumed_from"] = _resumed_plan_evidence(previous_progress, previous_plan)
-    # The collect cache lets the manifest stage and the artifacts stage share
-    # one provider collection per run; clearing here guarantees a long-lived
-    # server process never reuses stale results for a changed root.
-    clear_collect_cache()
-    effective_memory_cap = resolve_memory_cap_bytes(memory_cap_bytes)
-    memory_cap_stage_checks: list[dict[str, object]] = []
-    progress = RunProgress(
-        output_dir,
-        run_id=run_id or uuid.uuid5(uuid.NAMESPACE_URL, str(output_dir / "rapidtriage-run-summary.json")).hex[:12],
-    )
-    # The watcher notes the control requests of earlier runs in this output
-    # directory before the progress file announces this run, so a request
-    # written after that is never mistaken for an old one.
-    control_watcher = RunControlWatcher(output_dir, progress.apply_control, since=control_since)
-    progress.start(stage="prepare")
-    progress.set_plan(plan)
-    telemetry.record(
-        "run_started",
-        {
-            "profile": normalized_mode,
-            "input_kind": input_kind or "auto",
-            "resume": resume,
-            "memory_cap_source": memory_cap_source(memory_cap_bytes),
-            "provider_count": sum(1 for task in iter_tasks(plan) if task.get("type") == "provider"),
-            "actor": actor,
-        },
-        run_id=progress.run_id,
-    )
-    # WHY: event:run.resources' schema (approved-p0.json, H-B1) wants this once per run, from the
-    # run's own input and output paths -- no need to wait for input-root resolution, both are
-    # already this call's own arguments.
-    telemetry.record(
-        "run_resources",
-        collect_run_resources(Path(root.root_path) if isinstance(root, InputRoot) else Path(root), output_dir),
-        run_id=progress.run_id,
-    )
-    control_watcher.start()
-    progress.control_watcher = control_watcher
+    with _claimed_output_dir(output_dir):
+        # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
+        # only when the previous run's plan finished ``complete``: after a
+        # partial/cancelled/failed run, or one that died before it ended (outcome
+        # still ``None``: interrupted, e.g. a resume that was itself rebuilding),
+        # the stage outputs on disk may be placeholders or built from partial
+        # provider inputs. Every reused stage payload is also checked for
+        # ``plan_status``/``inputs_partial`` (load_reusable_json), so a chain of
+        # resumes never carries a placeholder forward. Provider outputs are judged
+        # one by one.
+        previous_progress = read_run_progress(output_dir) if resume else None
+        previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
+        stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
+        if isinstance(previous_plan, Mapping):
+            # The new progress file replaces the old one: keep the earlier run's
+            # cancel/skip requests and how it ended as evidence in this plan.
+            plan["resumed_from"] = _resumed_plan_evidence(previous_progress, previous_plan)
+        # The collect cache lets the manifest stage and the artifacts stage share
+        # one provider collection per run; clearing here guarantees a long-lived
+        # server process never reuses stale results for a changed root.
+        clear_collect_cache()
+        effective_memory_cap = resolve_memory_cap_bytes(memory_cap_bytes)
+        memory_cap_stage_checks: list[dict[str, object]] = []
+        progress = RunProgress(
+            output_dir,
+            run_id=run_id or uuid.uuid5(uuid.NAMESPACE_URL, str(output_dir / "rapidtriage-run-summary.json")).hex[:12],
+        )
+        # The watcher notes the control requests of earlier runs in this output
+        # directory before the progress file announces this run, so a request
+        # written after that is never mistaken for an old one.
+        control_watcher = RunControlWatcher(output_dir, progress.apply_control, since=control_since)
+        progress.start(stage="prepare")
+        progress.set_plan(plan)
+        telemetry.record(
+            "run_started",
+            {
+                "profile": normalized_mode,
+                "input_kind": input_kind or "auto",
+                "resume": resume,
+                "memory_cap_source": memory_cap_source(memory_cap_bytes),
+                "provider_count": sum(1 for task in iter_tasks(plan) if task.get("type") == "provider"),
+                "actor": actor,
+            },
+            run_id=progress.run_id,
+        )
+        # WHY: event:run.resources' schema (approved-p0.json, H-B1) wants this once per run, from the
+        # run's own input and output paths -- no need to wait for input-root resolution, both are
+        # already this call's own arguments.
+        telemetry.record(
+            "run_resources",
+            collect_run_resources(Path(root.root_path) if isinstance(root, InputRoot) else Path(root), output_dir),
+            run_id=progress.run_id,
+        )
+        control_watcher.start()
+        progress.control_watcher = control_watcher
 
-    def record_memory_cap(stage: str, worker_rss_bytes: int = 0) -> None:
-        memory_cap_stage_checks.append(
-            enforce_memory_cap(
-                stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1, worker_rss_bytes=worker_rss_bytes
+        def record_memory_cap(stage: str, worker_rss_bytes: int = 0) -> None:
+            memory_cap_stage_checks.append(
+                enforce_memory_cap(
+                    stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1, worker_rss_bytes=worker_rss_bytes
+                )
             )
-        )
 
-    try:
-        record_memory_cap("prepare")
-        feed_identities: dict[Path, FileIdentity] = {}
-        feed_skipped_links: list[str] = []
-        known_good_feed_records = archive_known_good_feeds(
-            known_good_hash_feeds, output_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME,
-            approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
-        )
-        extract_reporter = image_extract_reporter(progress)
         try:
-            input_root, image_result = prepare_run_input_root(
-                root,
-                input_kind=input_kind,
-                run_id=progress.run_id,
-                output_dir=output_dir,
-                e01_partition_start_sector=e01_partition_start_sector,
-                on_extract_progress=extract_reporter,
-                approved_inputs=approved_inputs,
+            record_memory_cap("prepare")
+            feed_identities: dict[Path, FileIdentity] = {}
+            feed_skipped_links: list[str] = []
+            known_good_feed_records = archive_known_good_feeds(
+                known_good_hash_feeds, output_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME,
+                approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
             )
-        finally:
-            # The last throttled-away update: the task ends on the recovered tree's real counts.
-            extract_reporter.flush()
-        progress.set_run_root(str(input_root.root_path))
-        if image_result is None:
-            progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
-        elif left_out := extraction_left_out(image_result):
-            progress.task_finished("image-extract", status="partial", reason=left_out)
-        progress.complete_stage("prepare")
-        with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
-            summary_payload = _run_triage_stages(
-                input_root,
-                image_result,
-                options=RunOptions(
-                    profile=profile,
-                    mode=normalized_mode,
-                    dry_run=dry_run,
-                    read_only=read_only,
-                    max_extract_size_bytes=max_extract_size_bytes,
-                    max_file_count=max_file_count,
-                    memory_cap_bytes=memory_cap_bytes,
-                    effective_memory_cap=effective_memory_cap,
-                    overwrite=overwrite,
-                    resume=resume,
-                    live_fingerprint_listing=live_fingerprint_listing,
-                    extract_enabled=extract_enabled,
-                    known_good_hash_feeds=known_good_hash_feeds,
-                    known_good_feed_records=known_good_feed_records,
-                    feed_identities=feed_identities,
-                    feed_skipped_links=feed_skipped_links,
-                    approved_inputs=approved_inputs,
-                    hide_known_good=hide_known_good,
-                    known_good_max_hash_bytes=known_good_max_hash_bytes,
-                    rule_set=rule_set,
-                    columnar_store=columnar_store,
-                    carve=carve,
-                    docs_index=docs_index,
-                    collector_options=collector_options,
-                    case_db=case_db,
-                    skip_groups=plan["options"]["skip_groups"],
-                    skip_tasks=plan["options"]["skip_tasks"],
+            extract_reporter = image_extract_reporter(progress)
+            try:
+                input_root, image_result = prepare_run_input_root(
+                    root,
+                    input_kind=input_kind,
+                    run_id=progress.run_id,
+                    output_dir=output_dir,
                     e01_partition_start_sector=e01_partition_start_sector,
-                    source_image=source_image,
-                ),
-                state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
-                memory_cap_stage_checks=memory_cap_stage_checks,
-                stage_reuse_blocked=stage_reuse_blocked,
-                live_output=live_output,
-                replay_of=replay_of,
-            )
-    except BaseException as exc:
+                    on_extract_progress=extract_reporter,
+                    approved_inputs=approved_inputs,
+                )
+            finally:
+                # The last throttled-away update: the task ends on the recovered tree's real counts.
+                extract_reporter.flush()
+            progress.set_run_root(str(input_root.root_path))
+            if image_result is None:
+                progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
+            elif left_out := extraction_left_out(image_result):
+                progress.task_finished("image-extract", status="partial", reason=left_out)
+            progress.complete_stage("prepare")
+            with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
+                summary_payload = _run_triage_stages(
+                    input_root,
+                    image_result,
+                    options=RunOptions(
+                        profile=profile,
+                        mode=normalized_mode,
+                        dry_run=dry_run,
+                        read_only=read_only,
+                        max_extract_size_bytes=max_extract_size_bytes,
+                        max_file_count=max_file_count,
+                        memory_cap_bytes=memory_cap_bytes,
+                        effective_memory_cap=effective_memory_cap,
+                        overwrite=overwrite,
+                        resume=resume,
+                        live_fingerprint_listing=live_fingerprint_listing,
+                        extract_enabled=extract_enabled,
+                        known_good_hash_feeds=known_good_hash_feeds,
+                        known_good_feed_records=known_good_feed_records,
+                        feed_identities=feed_identities,
+                        feed_skipped_links=feed_skipped_links,
+                        approved_inputs=approved_inputs,
+                        hide_known_good=hide_known_good,
+                        known_good_max_hash_bytes=known_good_max_hash_bytes,
+                        rule_set=rule_set,
+                        columnar_store=columnar_store,
+                        carve=carve,
+                        docs_index=docs_index,
+                        collector_options=collector_options,
+                        case_db=case_db,
+                        skip_groups=plan["options"]["skip_groups"],
+                        skip_tasks=plan["options"]["skip_tasks"],
+                        e01_partition_start_sector=e01_partition_start_sector,
+                        source_image=source_image,
+                    ),
+                    state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
+                    memory_cap_stage_checks=memory_cap_stage_checks,
+                    stage_reuse_blocked=stage_reuse_blocked,
+                    live_output=live_output,
+                    replay_of=replay_of,
+                )
+        except BaseException as exc:
+            control_watcher.stop()
+            progress.fail(exc)
+            raise
         control_watcher.stop()
-        progress.fail(exc)
-        raise
-    control_watcher.stop()
-    # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
-    progress.finish()
-    return summary_payload
+        # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
+        progress.finish()
+        return summary_payload
+
+
+@contextmanager
+def _claimed_output_dir(output_dir: Path) -> Iterator[None]:
+    try:
+        with claimed_output_dir(output_dir):
+            yield
+    except OutputFolderBusy as exc:
+        raise OutputFolderRefused(str(exc)) from exc
 
 
 def _with_verified_message_catalog(

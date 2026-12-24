@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.submission import compute_hashes
-from .._shared import mapping_field
+from .._shared import JSON_READ_ERRORS, mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
 from .pixels import preview_image_profile
 from .text_sidecars import (
@@ -114,7 +114,7 @@ def read_codec_metadata_payload(path: Path) -> tuple[object | None, str, str]:
     try:
         with path.open("rb") as handle:
             payload = json.loads(handle.read().decode("utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (OSError, *JSON_READ_ERRORS) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
 

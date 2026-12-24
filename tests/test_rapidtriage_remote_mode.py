@@ -83,6 +83,19 @@ class RemoteModeFlagTests(unittest.TestCase):
         self.assertIn("reverse proxy", warning)
         self.assertNotIn("DISABLED", warning)
 
+    def test_a_short_shared_token_is_named_as_easy_to_guess(self) -> None:
+        for token, source, warned in (("a", "argument", True), ("a", "RAPIDTRIAGE_TOKEN", True), ("long-token-" * 3, "argument", False)):
+            with self.subTest(token=token, source=source):
+                stderr = io.StringIO()
+                environment = {} if source == "argument" else {source: token}
+                with _clean_token_env(**environment), patch.dict(sys.modules, {"uvicorn": _fake_uvicorn({})}):
+                    with contextlib.redirect_stderr(stderr):
+                        result = run_web_server(
+                            "0.0.0.0", 8899, remote=True, auth_token=token if source == "argument" else None
+                        )
+                self.assertEqual(result, 0)
+                self.assertEqual("easy to guess" in stderr.getvalue(), warned)
+
     def test_remote_token_from_env(self) -> None:
         captured: dict[str, object] = {}
         with _clean_token_env(RAPIDTRIAGE_TOKEN="env-remote-token"):

@@ -27,7 +27,10 @@ from .report_markdown import CONTROL_PICTURES, inline_segments
 
 # WHY: XML 1.0 forbids C0 controls other than tab, LF and CR, and Word refuses a document.xml that carries
 # one. Evidence names keep them visible as control pictures, as markdown_code does, instead of dropping them.
-_CONTROLS = {code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)}
+# It also forbids U+FFFE and U+FFFF, which NTFS names can hold: shown like a lone surrogate (evidence_text.plain_text).
+_CONTROLS: dict[int, int | str] = {
+    code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)
+} | {0xFFFE: "%ufffe", 0xFFFF: "%uffff"}
 _FONT = "맑은 고딕"
 _INK = "1A1F24"
 _GREY = "6A737C"

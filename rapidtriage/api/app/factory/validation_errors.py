@@ -38,6 +38,7 @@ REVIEW_BATCH_FIELD_LABELS = {
     "shortcut": "단축키(shortcut)",
     "description": "설명(description)",
 }
+ACTION_BODY_PATH = re.compile(r"/api/runs/[^/]+/actions/(select|mark)")
 # Case intake routes (AXIOM adoption E1): every validation error in Korean.
 CASE_INTAKE_PATH = re.compile(r"/api/cases(/.*)?|/api/runs/[^/]+/(problems|processing-snapshot)")
 
@@ -54,7 +55,7 @@ def _without_surrogates(value: object) -> object:
 
 
 def _install_validation_errors(api: FastAPI) -> None:
-    """Korean 422 bodies on the analysis, review-tool and case intake routes."""
+    """Korean 422 bodies on the analysis, action, review-tool and case intake routes."""
 
     @api.exception_handler(CaseDatabaseError)
     async def case_database_refusal(request: Request, exc: CaseDatabaseError):
@@ -63,10 +64,12 @@ def _install_validation_errors(api: FastAPI) -> None:
 
     @api.exception_handler(RequestValidationError)
     async def korean_analysis_body_errors(request: Request, exc: RequestValidationError):
-        """Malformed ``POST /analyses`` bodies get Korean 422 messages; other routes keep FastAPI's."""
+        """Malformed ``POST /analyses`` and action bodies get Korean 422 messages; other routes keep FastAPI's."""
         if REVIEW_TOOL_BODY_PATH.fullmatch(request.url.path):
             return JSONResponse(status_code=422, content={"detail": korean_body_errors(exc.errors(), REVIEW_BATCH_FIELD_LABELS)})
-        if request.method == "POST" and ANALYSIS_POST_PATH.fullmatch(request.url.path):
+        if request.method == "POST" and (
+            ANALYSIS_POST_PATH.fullmatch(request.url.path) or ACTION_BODY_PATH.fullmatch(request.url.path)
+        ):
             return JSONResponse(status_code=422, content={"detail": korean_body_errors(exc.errors())})
         if CASE_INTAKE_PATH.fullmatch(request.url.path):
             return JSONResponse(

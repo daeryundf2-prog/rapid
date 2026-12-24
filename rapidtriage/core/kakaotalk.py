@@ -40,6 +40,7 @@ from .kakaotalk_residue_memory import (
     run_residue_pass,
 )
 from .memscan import PatternPlan, python_key_literals, python_offsets
+from .spreadsheet_cells import spreadsheet_csv_cell
 from .submission import compute_hashes
 
 KAKAOTALK_DECRYPT_VERSION = "kakaotalk-windows-decrypt-v1"
@@ -679,7 +680,7 @@ def write_collection_hash_manifest(root: Path, output: Path) -> list[dict[str, o
     with output.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["relative_path", "size", "mtime_utc", "sha256"])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({**row, "relative_path": spreadsheet_csv_cell(row["relative_path"])} for row in rows)
     return rows
 
 
@@ -4732,10 +4733,11 @@ def inspect_memory_sqlite_tables(
     connection = sqlite3.connect(sqlite_readonly_uri(path, immutable=True), uri=True)
     try:
         rows = connection.execute(
-            "select name, sql from sqlite_master where type='table' and name not like 'sqlite_%' order by name"
+            "select name, sql from sqlite_master where type='table' and name not like 'sqlite!_%' escape '!' order by name"
         ).fetchall()
         tables: list[dict[str, object]] = []
         for table_name, schema_sql in rows:
+            quoted_name = quote_identifier(str(table_name))
             table = {
                 "name": str(table_name),
                 "schema_sql": str(schema_sql or ""),
@@ -4750,11 +4752,11 @@ def inspect_memory_sqlite_tables(
                 "errors": [],
             }
             try:
-                table["row_count"] = int(connection.execute(f'select count(*) from "{table_name}"').fetchone()[0])
+                table["row_count"] = int(connection.execute(f"select count(*) from {quoted_name}").fetchone()[0])
                 table["row_status"] = "counted"
                 if include_row_preview and max_rows_per_table > 0:
-                    preview_rows = connection.execute(f'select * from "{table_name}" limit ?', (max_rows_per_table,)).fetchall()
-                    column_names = [item[1] for item in connection.execute(f'pragma table_info("{table_name}")').fetchall()]
+                    preview_rows = connection.execute(f"select * from {quoted_name} limit ?", (max_rows_per_table,)).fetchall()
+                    column_names = [item[1] for item in connection.execute(f"pragma table_info({quoted_name})").fetchall()]
                     table["row_preview"] = [
                         {
                             str(column_names[index] if index < len(column_names) else f"column_{index}"): preview_sqlite_value(value)

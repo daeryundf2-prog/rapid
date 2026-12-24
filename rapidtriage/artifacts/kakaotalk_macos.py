@@ -21,6 +21,7 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
+from ._shared import JSON_READ_ERRORS, PLIST_READ_ERRORS
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
 
@@ -67,6 +68,8 @@ EMPTY_ACCOUNT_SHA512 = (
 SQLCIPHER_TIMEOUT_SECONDS = 6
 DEFAULT_MACOS_REPORT_MAX_MESSAGES = 100_000
 DEFAULT_MACOS_REPORT_MAX_CONTEXT_ROWS = 100_000
+VIEWER_MAX_MESSAGES = 5_000
+VIEWER_MAX_CONTEXT_WARNINGS = 20
 MACOS_REPORT_VERSION = "kakaotalk-macos-report-v1"
 
 
@@ -430,6 +433,7 @@ def build_kakaotalk_macos_identity_context(path: Path) -> dict[str, object]:
         plist_paths,
         user_directory_hashes=user_directory_hashes,
     )
+    unreadable = [str(item) for item in plist_paths if read_plist(item) is None]
     uuid = kakao_macos_uuid_for_path(path, home_root)
     derived_names: list[dict[str, object]] = []
     for candidate in user_id_candidates[:12]:
@@ -446,6 +450,7 @@ def build_kakaotalk_macos_identity_context(path: Path) -> dict[str, object]:
     return {
         "home_root": str(home_root) if home_root else "",
         "plist_paths": [str(item) for item in plist_paths[:8]],
+        **({"unreadable_plist_paths": unreadable} if unreadable else {}),
         "platform_uuid_available": bool(uuid),
         "platform_uuid_source": "env-or-live" if uuid else "",
         "user_id_candidate_count": len(user_id_candidates),
@@ -571,7 +576,7 @@ def read_plist(path: Path) -> object | None:
     try:
         with path.open("rb") as handle:
             return plistlib.load(handle)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except PLIST_READ_ERRORS:
         return None
 
 
@@ -593,7 +598,7 @@ def plist_revision_value_is_active(value: object) -> bool:
     if isinstance(value, bool):
         return bool(value)
     if isinstance(value, (int, float)):
-        return int(value) != 0
+        return abs(value) >= 1
     return value not in (None, "", b"")
 
 
@@ -951,7 +956,8 @@ def run_sqlcipher(tool: str, path: Path, sql: str) -> subprocess.CompletedProces
         return subprocess.run(
             [tool, "-readonly", "-ifexists", "-batch", "-noheader", str(path)],
             input=sql,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=SQLCIPHER_TIMEOUT_SECONDS,
             check=False,
@@ -1732,7 +1738,7 @@ def parse_attachment_summary(attachment: str) -> dict[str, object]:
         return {}
     try:
         parsed = json.loads(attachment)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return {"kind": "raw-text", "name": "", "url_present": "http" in attachment.lower()}
     if not isinstance(parsed, Mapping):
         return {"kind": type(parsed).__name__, "name": "", "url_present": False}
@@ -1830,7 +1836,7 @@ def render_kakaotalk_macos_viewer(
     max_context_rows: int,
 ) -> None:
     rendered_messages = []
-    for message in messages[:5_000]:
+    for message in messages[:VIEWER_MAX_MESSAGES]:
         text = str(message.get("message_text") or "")
         if not include_message_text:
             text = f"[redacted] sha256={message.get('message_text_sha256', '')}"
@@ -1847,7 +1853,7 @@ def render_kakaotalk_macos_viewer(
         )
     context_warnings = [item for item in context_row_coverage if item.get("truncated")]
     rendered_context_warnings = []
-    for item in context_warnings[:20]:
+    for item in context_warnings[:VIEWER_MAX_CONTEXT_WARNINGS]:
         rendered_context_warnings.append(
             "\n".join(
                 [
@@ -1862,6 +1868,11 @@ def render_kakaotalk_macos_viewer(
                     "</div>",
                 ]
             )
+        )
+    if len(context_warnings) > VIEWER_MAX_CONTEXT_WARNINGS:
+        rendered_context_warnings.append(
+            f'<div class="context-warning">전체 {len(context_warnings):,}개 중 처음 {VIEWER_MAX_CONTEXT_WARNINGS}개만 표시. '
+            "나머지는 kakaotalk_macos_report.json의 context_row_coverage에 있습니다.</div>"
         )
     html_text = "\n".join(
         [
@@ -1905,6 +1916,13 @@ def render_kakaotalk_macos_viewer(
             ),
             "</aside>",
             '<section class="timeline">',
+            (
+                '<section class="panel warning"><strong>일부만 표시</strong><br>'
+                f"전체 {len(messages):,}건 중 처음 {VIEWER_MAX_MESSAGES:,}건만 이 화면에 있습니다. "
+                "나머지는 kakaotalk_macos_messages.csv에서 확인하세요.</section>"
+                if len(messages) > VIEWER_MAX_MESSAGES
+                else ""
+            ),
             *rendered_messages,
             "</section>",
             "</main></body></html>",

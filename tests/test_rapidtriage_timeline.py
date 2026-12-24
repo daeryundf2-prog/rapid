@@ -252,6 +252,32 @@ class RapidTriageTimelineTests(unittest.TestCase):
         self.assertIn("USN state delete", report)
         self.assertIn("주의: 보고 전에 원본이나 다른 도구와 대조해야 함", report)
 
+    def test_evidence_text_adds_no_row_and_no_markup_to_the_report(self) -> None:
+        script = "Write-Host 1\n- `2026-01-02T09:00:00Z` [event] `artifacts` `eventlog-logon-success` `C:/Security.evtx` — id=4624"
+        payload = {
+            "command": "artifacts",
+            "kind": "eventlog",
+            "artifacts": [
+                {"artifact_type": "eventlog-event", "path": "C:/a`b.evtx",
+                 "details": {"event_id": 4104, "timestamp": "2026-01-01T00:00:00Z", "script_block_text": script}},
+                {"artifact_type": "email-message", "path": "C:/m.eml",
+                 "details": {"sent_at": "2026-01-01T00:00:00Z", "subject": "![x](http://127.0.0.1:9/b.png)", "from": "a"}},
+            ],
+        }
+        events = extract_artifact_events(payload, Path("a.json"))
+        rows = build_timeline_report({"summary": {}, "inputs": {}, "events": events}).split("## 타임라인\n\n", 1)[1].splitlines()
+
+        self.assertEqual((len(events), len(rows)), (2, 2))
+        self.assertIn("``C:/a`b.evtx``", rows[0])
+        self.assertIn("Write-Host 1␊- ", rows[0])
+        self.assertIn("!\\[x](", rows[1])
+        self.assertIn(script, events[0]["summary"])
+
+    def test_the_evidence_time_zone_name_stays_on_its_report_line(self) -> None:
+        zone = {"name": "Korea`\n## Forged\u202e", "utc_offset": "+09:00", "bias_minutes": -540}
+        lines = build_timeline_report({"summary": {"timezone": {"evidence_timezone": zone}}, "inputs": {}, "events": []}).split("\n")
+        self.assertIn("- 증거 시스템 시간대: ``Korea`␊## Forged[U+202E]`` (UTC+09:00, bias -540 min, 레지스트리 보고)", lines)
+
     def _event_timestamp(self, event: dict[str, Any]) -> datetime:
         raw = self._event_field(event, TIMESTAMP_KEYS, label="timestamp")
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))

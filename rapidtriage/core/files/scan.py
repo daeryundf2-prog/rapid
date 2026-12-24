@@ -9,11 +9,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from .. import collection_index
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
+    CONTENT_REUSED,
     DELETED_SWEEP_DIR,
     NATIVE_ADS_SOURCE_ID,
     PATH_COMPLETE,
@@ -27,6 +28,7 @@ from ..extraction_failures import (
     load_deleted_listing,
     load_extraction_inode_index,
     load_fat_listing,
+    load_incomplete_copy_index,
     normalize_relative_key,
     open_existing_listing,
 )
@@ -47,6 +49,7 @@ from .candidates import (
     apply_deleted_file,
     apply_existing_file,
     apply_fat_entry,
+    apply_incomplete_copy,
     apply_listing_times,
     build_fat_lost_candidate,
     build_file_candidate,
@@ -601,6 +604,7 @@ class _CandidateWalk:
         extracted = self.extraction_stage is not None
         self.inode_index = load_extraction_inode_index(tree) if extracted else {}
         self.listing_times = load_listing_time_index(tree) if extracted else {}
+        self.incomplete_copies = load_incomplete_copy_index(tree) if extracted else {}
         self.fat_rows = load_fat_listing(tree)
         self.deleted_listing = load_deleted_listing(tree)
         self.existing_listing = open_existing_listing(tree)
@@ -730,7 +734,7 @@ class _CandidateWalk:
                 continue
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
-            row = json.loads(line)
+            row = self._deleted_row(line)
             if not self._was_in_scope(row):
                 continue
             self._add_listed_file(
@@ -738,6 +742,22 @@ class _CandidateWalk:
                 int(row["size"] or 0),
                 partial(build_unwritten_deleted_candidate, self.tree_root, row, self.deleted_listing.source),
             )
+
+    def _deleted_row(self, line: str) -> dict[str, Any]:
+        """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""
+        row = json.loads(line)
+        # WHY: a record another file uses now has that file's times, not those of the deleted evidence file.
+        own = not self.deleted_listing.covers_volume and row["content"] != CONTENT_REUSED
+        times = self.listing_times.get(row["record"]) if own else None
+        if times:
+            row.update(
+                created=times["crtime"],
+                modified=times["mtime"],
+                changed=times["ctime"],
+                accessed=times["atime"],
+                timezone=times.get("timezone"),
+            )
+        return row
 
     def _add_listed_file(self, path: Path, size: int, build: Callable[[Sequence[str]], FileCandidate | None]) -> None:
         """Add a file known from a listing only: a candidate, an inventory row or a counted exclusion."""
@@ -814,6 +834,9 @@ class _CandidateWalk:
             if listing:
                 apply_listing_times(candidate, listing)
         self._apply_entry_log(candidate, file.key)
+        incomplete = self.incomplete_copies.get(file.key)
+        if incomplete is not None:
+            apply_incomplete_copy(candidate, incomplete)
         return candidate
 
     def _apply_entry_log(self, candidate: FileCandidate, key: str) -> None:
@@ -823,7 +846,7 @@ class _CandidateWalk:
         if fat_line is not None:
             apply_fat_entry(candidate, json.loads(fat_line))
         elif deleted_line is not None:
-            apply_deleted_file(candidate, json.loads(deleted_line), self.deleted_listing.source, written=True)
+            apply_deleted_file(candidate, self._deleted_row(deleted_line), self.deleted_listing.source, written=True)
         elif key.startswith(f"{DELETED_SWEEP_DIR}/") and is_extraction_root(self.tree_root):
             mark_unlisted_deleted_file(candidate)
         elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:

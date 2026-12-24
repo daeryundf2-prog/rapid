@@ -18,6 +18,7 @@ from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
+    JSON_READ_ERRORS,
     hashed_source_or_refusal,
     mapping_field,
     stable_json_sha256_lossy,
@@ -387,7 +388,7 @@ def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) 
         if path.stat().st_size > max_bytes:
             return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
         payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, *JSON_READ_ERRORS) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
 

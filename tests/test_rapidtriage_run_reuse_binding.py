@@ -109,15 +109,32 @@ class ResumeEvidenceIdentityTests(unittest.TestCase):
                                   if r["artifact_type"] == "eventlog-event"], [record_id])
                 self.assertNotIn("artifacts-eventlog", result["safety"]["reused_outputs"])
 
-    def test_resume_into_other_exhibit_output_recollects_instead_of_reusing(self) -> None:
+    def test_resume_into_other_exhibit_output_is_refused(self) -> None:
+        """WHY: this run was accepted and collected again, but its case DB kept the rows and verdicts of exhibit A."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             exhibit_a, exhibit_b = base / "exhibit-A", base / "exhibit-B"
             write_exhibit(exhibit_a, 11)
             write_exhibit(exhibit_b, 12)
+            shared = base / "shared-out"
+            run_cli(exhibit_a, shared)
+            before = tree_snapshot(shared)
+
+            with self.assertRaises(SystemExit):
+                run_cli(exhibit_b, shared, "--resume")
+
+            self.assertEqual(tree_snapshot(shared), before)
+
+    def test_resume_of_another_exhibit_at_the_same_path_recollects_instead_of_reusing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exhibit_b = base / "exhibit-B"
             shared, fresh = base / "shared-out", base / "fresh-out"
 
-            run_cli(exhibit_a, shared)
+            write_exhibit(exhibit_b, 11)
+            run_cli(exhibit_b, shared)
+            shutil.rmtree(exhibit_b)
+            write_exhibit(exhibit_b, 12)
             run_cli(exhibit_b, shared, "--resume")
             run_cli(exhibit_b, fresh)
 
@@ -126,7 +143,7 @@ class ResumeEvidenceIdentityTests(unittest.TestCase):
             safety = read_json(shared / "rapidtriage-run-summary.json")["safety"]
             self.assertNotIn("artifacts-eventlog", safety["reused_outputs"])
             self.assertFalse(safety["resume_effective"])
-            self.assertIn("evidence identity", safety["resume_disabled_reason"])
+            self.assertIn("input fingerprint changed", safety["resume_disabled_reason"])
 
     def test_resume_of_same_exhibit_still_reuses_stage_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -10,6 +10,7 @@ from pathlib import Path
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
+from ..report_markdown import markdown_code, markdown_line
 from ..report_text import TIME_ORIGIN_LABELS, event_text, label, row_limits
 from .spool import EventSpool, encode_event
 from .times import _is_wall_clock
@@ -62,7 +63,7 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
         "",
         time_basis_header(basis),
         (
-            f"- 증거 시스템 시간대: `{evidence_tz.get('name')}` ("
+            f"- 증거 시스템 시간대: {markdown_code(evidence_tz.get('name'))} ("
             + (f"UTC{evidence_tz.get('utc_offset')}, " if evidence_tz.get("utc_offset") else "")
             + f"bias {evidence_tz.get('bias_minutes')} min, 레지스트리 보고)"
             if isinstance(evidence_tz, Mapping)
@@ -143,7 +144,7 @@ def _event_line(event: Mapping[str, object]) -> str:
     kind_text = f" [{kind}]" if kind else ""
     return (
         f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-        f"`{event.get('path')}`: {event_text(event.get('summary'))}{suffix}"
+        f"{markdown_code(event.get('path'))}: {markdown_line(event_text(event.get('summary')))}{suffix}"
     )
 
 

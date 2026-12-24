@@ -31,6 +31,7 @@ class AppRun:
     root: Path
     limits: MessengerLimits
     owner: str = ""
+    store_path: Path = Path()
     rows: list[ArtifactRecord] = field(default_factory=list)
     seen: dict[str, int] = field(default_factory=dict)
     bytes_read: int = 0

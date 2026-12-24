@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ...evidence_text import EvidenceConnection, json_text, plain_text
+from ...search_sources import RUN_SEARCH_SOURCES
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
 from ..audit_trail import record_audit_heads
@@ -33,7 +34,6 @@ from ..fts import (
 )
 from ..helpers import (
     count_rows,
-    parse_metadata_filters,
 )
 from ..review import (
     acquisition_metadata_to_dict,
@@ -46,6 +46,11 @@ from ..review_conflict import (
     EXPECTED_VERSION_KEY,
 )
 from ..review_verdict import CarriedReviewOrigin
+from ..run_attribution import (
+    mixed_evidence_warning,
+    stopped_import_warning,
+    unread_import_warning,
+)
 from ..run_search_rows import (
     SHARED_VALUES_MISSED,
     outdated_import_warning,
@@ -71,6 +76,8 @@ from ..search import (
     encode_case_search_cursor,
 )
 from ..search.case_search import collect_case_matches, count_case_matches
+from ..search.coverage import partial_search_warning
+from ..search.row_filter import build_case_row_filter, checked_search_conditions
 from .report_export import build_report_export, load_report_sources
 from .review_marks import write_review_marks
 from .run_import import ImportProgress, RunImports
@@ -381,8 +388,9 @@ class CaseDatabase(RunImports):
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        source_filter = {source.strip() for source in (sources or []) if source.strip()}
-        metadata_filter = parse_metadata_filters(metadata_filters or [])
+        source_filter, metadata_filter, review_status, verification_status = checked_search_conditions(
+            sources, metadata_filters, review_status, verification_status
+        )
         cursor_scope = case_search_cursor_scope(
             case_id=normalized_case_id,
             keywords=normalized_keywords,
@@ -414,18 +422,35 @@ class CaseDatabase(RunImports):
                 scan_candidate_limit=scan_candidate_limit,
                 keywords=normalized_keywords,
             )
+            row_filter = build_case_row_filter(
+                connection,
+                normalized_case_id,
+                metadata_filter=metadata_filter,
+                review_status=review_status,
+                verification_status=verification_status,
+            )
             matches, document_errors = collect_case_matches(
                 connection,
                 normalized_case_id,
                 normalized_keywords,
                 source_filter=source_filter,
-                metadata_filter=metadata_filter,
+                row_filter=row_filter,
                 review_status=review_status,
                 verification_status=verification_status,
                 query_limit=query_limit,
                 scan_candidate_limit=scan_candidate_limit,
             )
-            outdated = outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED)
+            warnings = [
+                warning
+                for warning in (
+                    mixed_evidence_warning(connection, normalized_case_id, self.path),
+                    stopped_import_warning(connection, normalized_case_id),
+                    unread_import_warning(connection, normalized_case_id),
+                    outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED),
+                    partial_search_warning(large_case_search_plan, row_filter.cut_sources),
+                )
+                if warning
+            ]
             total_returnable_count = len(matches)
             has_more = False
             next_cursor = ""
@@ -491,6 +516,8 @@ class CaseDatabase(RunImports):
                 "match_count": len(matches),
                 "returned_count": len(matches),
                 "total_returnable_count": total_returnable_count,
+                # WHY: rows of earlier imports that a later import holds with the same values are left out; the evidence is shown once.
+                "same_row_in_later_import_count": row_filter.superseded_count,
                 "has_more": has_more,
                 "next_cursor": next_cursor,
                 **counts,
@@ -518,7 +545,7 @@ class CaseDatabase(RunImports):
             "documents": {
                 "errors": document_errors,
             },
-            "warnings": [outdated] if outdated else [],
+            "warnings": warnings,
             "large_case_search_plan": large_case_search_plan,
             "review_workflow_summary": review_workflow_summary,
             "case_search_result_window_manifest": result_window_manifest,
@@ -547,10 +574,14 @@ class CaseDatabase(RunImports):
         if not normalized_name:
             raise CaseDatabaseError("saved search name is required")
         timestamp = now_iso()
+        # WHY: the console saves the scope of a run search, where browser artifacts are a source of their own.
+        source_filter, metadata_filter, review_status, verification_status = checked_search_conditions(
+            sources, metadata_filters, review_status, verification_status, allowed_sources=RUN_SEARCH_SOURCES
+        )
         filters = {
             "keywords": normalized_keywords,
-            "sources": [source.strip() for source in (sources or []) if source.strip()],
-            "metadata": dict(parse_metadata_filters(metadata_filters or [])),
+            "sources": sorted(source_filter),
+            "metadata": dict(metadata_filter),
             "review_status": review_status,
             "verification_status": verification_status,
             "limit": limit,

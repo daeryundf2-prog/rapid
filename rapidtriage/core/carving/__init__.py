@@ -8,6 +8,7 @@ from .run import (
     DEFAULT_MAX_CANDIDATES,
     DEFAULT_MAX_CARVE_BYTES,
     DEFAULT_MAX_SCAN_BYTES,
+    partly_searched_row,
     run_bounded_carving,
 )
 from .scan import _scan_source
@@ -46,5 +47,6 @@ __all__ = [
     "carve_buffer",
     "carved_family",
     "normalize_extensions",
+    "partly_searched_row",
     "run_bounded_carving",
 ]

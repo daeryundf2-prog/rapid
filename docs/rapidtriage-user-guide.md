@@ -406,6 +406,9 @@ When you use `rapidtriage run`, the Windows collectors are wired into the case w
 - For a single readable file in a directory you can traverse but cannot list, use the same path spelling on resume. The checkpoint uses the resolved path as supplied, file identity metadata, and the scan-window digest. On a case-insensitive filesystem, a change only to the stored filename casing can go undetected while directory listing is denied. If listing permission returns and reveals a stored spelling different from the checkpoint, start a fresh carve in a new output directory. The checkpoint cannot establish the original stored spelling in this case.
 - A file-level read or write failure leaves the file pending. The CLI returns 1, the report records `status: partial`, and each failed path has a reason in `skipped`. Restore access or space and use the same options with `--resume`. A previously unreadable source is pinned before its first extract. If healthy files already consumed the candidate cap, use a fresh output directory with a larger cap.
 - Extracts are staged per source, verified against their size and SHA-256, and published after the input identity check. Resume also checks previously published extracts. Preserve the checkpoint and its adjacent `rapidtriage-carve.checkpoint.jsonl` progress file together when moving an interrupted run. The journal records individual file results and is folded into the checkpoint when a run finishes.
+- Only the first `--max-scan-bytes` bytes of a file (256 MB by default) are searched, and the search ends at `--max-candidates`. `search_coverage: partial` and `partly_searched` name the files whose end was not searched, with the searched range. Raise the limit in a new output directory to search the rest.
+- A ZIP archive longer than `--max-carve-bytes` is reported as several candidates that together reach its end.
+- Links and Windows junctions that lead out of the input folder are not followed; `skipped_links` lists them.
 - `rapidtriage run --carve` attaches the same bounded stage to a triage run and records it in run checkpoints and the summary JSON.
 
 Carving here is a bounded triage aid: `recovery.deletion_state` says `deleted` or `unallocated-candidate` only where the source shows it (files recovered as deleted, dumps of free space) and `unknown` for any other folder, and `partial` means only the signature or declared length was checked — not the file content.
@@ -547,7 +550,7 @@ RAPIDTRIAGE_CLOUD_BEARER_TOKEN=... rapidtriage cloud-collect ./cloud-api-manifes
 rapidtriage artifacts ./cloud-api-raw/responses --kind cloud-export --output cloud-artifacts.json
 ```
 
-By default, non-local plain HTTP is refused, only `GET` and `POST` are supported, and responses are capped by `--max-response-bytes`. Treat the API manifest, authorization basis, and original provider records as part of the case documentation.
+By default, non-local plain HTTP is refused, only `GET` and `POST` are supported, and responses are capped by `--max-response-bytes`. Use a new `--output-dir` for every collection: a folder that already holds responses is refused. Treat the API manifest, authorization basis, and original provider records as part of the case documentation.
 
 ## Review Workflow
 
@@ -652,7 +655,7 @@ The app writes its log to `logs/rapidtriage.log` in the app data folder (Windows
 
 To ask for help, run `rapidtriage support-bundle --output FILE.zip [--run OUTPUT_DIR]` or download `GET /api/support-bundle?run_id=<id>`. The ZIP holds versions and engine state, the scrubbed end of the log, scrubbed crash reports and, for the run, its plan, step statuses and counts. It never holds evidence content or evidence file names from the run. Free text in the log is scrubbed by pattern, so read the files before sending them; the `README.txt` inside lists what is and is not included.
 
-If the saved run list (`runs.json`) is damaged, RapidTriage keeps it as `runs.json.corrupt-<time>`, starts with the runs it could read and says so on the console and in `/api/doctor`. Starting `rapidtriage web` while it already serves the same port changes nothing and prints how to return to the running console.
+If the saved run list (`runs.json`) is damaged, RapidTriage keeps it as `runs.json.corrupt-<time>`, starts with the runs it could read and says so on the console and in `/api/doctor`. Starting `rapidtriage web` while it already serves the same port, or another port with the same run list, changes nothing and prints how to return to the running console. A second server needs its own run list in another folder (`RAPIDTRIAGE_STATE_PATH`).
 
 Back up Case DB work before upgrades or handoff:
 

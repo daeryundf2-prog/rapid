@@ -20,7 +20,9 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.case_db.run_locator import parse_ordinal
+from ...core.textnorm import normalize_search_text
 from .routes_runs import row_conditions_or_422
+from .row_conditions import row_reading
 
 API_VERSION = "1"
 # Same ceiling as hash propagation (routes_review_tools): above it nothing is applied.
@@ -28,22 +30,26 @@ MAX_TARGETS = 10_000
 EVENTS_PREFIX = "/events/"
 
 
-class RowTarget(BaseModel):
+class ActionBody(BaseModel):
+    """A request part that refuses a key it does not know: a mistyped condition must not widen the selection."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class RowTarget(ActionBody):
     collection: str = Field(..., min_length=1)
     kind: str = ""
     locator: str = Field(..., min_length=1)
 
 
-class TimelineSelection(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class TimelineSelection(ActionBody):
     time_from: str | None = Field(default=None, alias="from")
     time_to: str | None = Field(default=None, alias="to")
     contains: str | None = None
     event_types: list[str] = Field(default_factory=list)
 
 
-class RelatedSelection(BaseModel):
+class RelatedSelection(ActionBody):
     relation: Literal["time_window", "same_path", "same_name"]
     anchor: RowTarget | None = None
     at: str | None = None
@@ -51,7 +57,7 @@ class RelatedSelection(BaseModel):
     window_s: int = Field(300, ge=1, le=7 * 86400)
 
 
-class ActionSelection(BaseModel):
+class ActionSelection(ActionBody):
     rows: list[RowTarget] | None = Field(default=None, min_length=1, max_length=MAX_TARGETS)
     timeline: TimelineSelection | None = None
     related: RelatedSelection | None = None
@@ -72,19 +78,32 @@ def event_index(target: RowTarget) -> int | None:
 
 
 def _norm_path(value: object) -> str:
-    return str(value or "").replace("/", "\\").rstrip("\\").casefold()
+    return normalize_search_text(str(value or "")).replace("/", "\\").rstrip("\\")
 
 
 def _name_of(value: object) -> str:
     return _norm_path(value).rsplit("\\", 1)[-1]
 
 
-def _parse_instant(value: object) -> dt.datetime | None:
+def _parse_iso(value: str) -> dt.datetime | None:
     try:
-        parsed = dt.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        return dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=dt.timezone.utc)
+
+
+def _refuse_blank_conditions(selection: TimelineSelection) -> None:
+    """422 for a condition that was sent but holds nothing: dropping it would select the whole timeline."""
+    blank = []
+    for name, value in selection.model_dump(by_alias=True, exclude_unset=True, exclude_none=True).items():
+        items = value if isinstance(value, list) else [value]
+        if not items or any(not item.strip() for item in items):
+            blank.append(name)
+    if blank:
+        raise HTTPException(
+            status_code=422,
+            detail=f"timeline 조건 값이 비어 있습니다: {', '.join(blank)}. 조건을 쓰지 않으려면 그 칸을 빼세요.",
+        )
 
 
 def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, object]], bool]:
@@ -99,13 +118,13 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
         content=[],
     )
     in_time = conditions.predicate("timeline") if conditions is not None else None
-    needle = (selection.contains or "").strip().casefold()
-    types = {item.strip() for item in selection.event_types if item.strip()}
+    needle = normalize_search_text((selection.contains or "").strip())
+    types = {item.strip() for item in selection.event_types}
 
     def keep(event: Mapping[str, object]) -> bool:
         if types and str(event.get("event_type") or "") not in types:
             return False
-        if needle and not any(needle in str(event.get(key) or "").casefold() for key in ("summary", "path", "event_type")):
+        if needle and not any(needle in normalize_search_text(str(event.get(key) or "")) for key in ("summary", "path", "event_type")):
             return False
         return in_time is None or in_time(event)
 
@@ -126,13 +145,32 @@ def _anchor_event(related: RelatedSelection, events: Sequence[object]) -> Mappin
     return events[index]
 
 
+def _anchor_time(related: RelatedSelection, anchor: Mapping[str, object]) -> dt.datetime:
+    """The instant the window lies around; 422 without one. A clock whose zone nobody stated is no instant:
+    read as UTC it would pick the rows of another hour."""
+    if related.at:
+        at = _parse_iso(related.at)
+        zone_unknown = at is not None and at.tzinfo is None
+    else:
+        at, zone_unknown = row_reading(anchor, "timeline")
+    if at is None:
+        raise HTTPException(status_code=422, detail="기준 시각을 알 수 없습니다. at에 ISO 시각을 보내거나 시각이 있는 기준 행을 고르세요.")
+    if zone_unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "기준 시각의 시간대를 알 수 없어 앞뒤 행을 고르지 않았습니다. "
+                "시간대를 확인해 at에 2026-04-18T14:00:00+09:00처럼 오프셋을 붙여 보내거나, 시간대가 있는 행을 기준으로 고르세요."
+            ),
+        )
+    return at
+
+
 def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> Callable[[Mapping[str, object]], bool]:
     anchor = _anchor_event(related, events)
     match related.relation:
         case "time_window":
-            at = _parse_instant(related.at or anchor.get("timestamp"))
-            if at is None:
-                raise HTTPException(status_code=422, detail="기준 시각을 알 수 없습니다. at에 ISO 시각을 보내거나 시각이 있는 기준 행을 고르세요.")
+            at = _anchor_time(related, anchor)
             window = dt.timedelta(seconds=related.window_s)
             return _timeline_predicate(
                 TimelineSelection(time_from=(at - window).isoformat(), time_to=(at + window).isoformat())
@@ -167,6 +205,8 @@ def resolve_selection(selection: ActionSelection, load_events: Callable[[], Sequ
         events = load_events()
         picked = [(i, events[i]) for i in sorted(set(indexes)) if i < len(events) and isinstance(events[i], Mapping)]
         return Resolved(targets, picked)
+    if selection.timeline is not None:
+        _refuse_blank_conditions(selection.timeline)
     events = load_events()
     if selection.timeline is not None:
         return _timeline_rows(events, _timeline_predicate(selection.timeline))
@@ -184,7 +224,8 @@ def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object
 def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
     """What the selection holds: counts, time span, top values and a few sample rows."""
     rows = [event for _, event in resolved.events]
-    instants = sorted(t for event in rows if (t := _parse_instant(event.get("timestamp"))) is not None)
+    readings = (row_reading(event, "timeline") for event in rows)
+    instants = sorted(moment for moment, zone_unknown in readings if moment is not None and not zone_unknown)
     return {
         "total": len(resolved.targets),
         "limit": MAX_TARGETS,

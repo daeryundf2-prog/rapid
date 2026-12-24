@@ -525,12 +525,16 @@ def bound_unit(raw: str | None) -> dt.timedelta:
     return dt.timedelta(hours=1)
 
 
-def _split(values: Iterable[str]) -> list[str]:
-    return [part.strip() for value in values for part in str(value).split(",") if part.strip()]
+def _split(name: str, values: Sequence[str]) -> list[str]:
+    """The comma-joined or repeated values of ``name``; empty only when none was sent."""
+    parts = [part.strip() for value in values for part in str(value).split(",") if part.strip()]
+    if values and not parts:
+        raise ValueError(f"{name} 값이 비어 있습니다 — 값을 지정하거나 조건을 빼세요")
+    return parts
 
 
 def parse_weekdays(values: Sequence[str]) -> frozenset[int] | None:
-    parts = _split(values)
+    parts = _split("weekday", values)
     if not parts:
         return None
     days: set[int] = set()
@@ -559,7 +563,7 @@ def parse_hours(raw: str | None) -> tuple[int, int] | None:
 
 
 def parse_content(values: Sequence[str]) -> frozenset[str] | None:
-    parts = _split(values)
+    parts = _split("content", values)
     if not parts:
         return None
     for part in parts:
@@ -590,7 +594,7 @@ MAX_FAMILIES = 512
 
 
 def parse_family(values: Sequence[str]) -> frozenset[str] | None:
-    parts = _split(values)
+    parts = _split("family", values)
     if not parts:
         return None
     if len(parts) > MAX_FAMILIES:

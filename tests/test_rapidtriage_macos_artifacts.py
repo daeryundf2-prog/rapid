@@ -24,7 +24,9 @@ from rapidtriage.artifacts.kakaotalk_macos import (
     extract_kakaotalk_macos_user_id_candidates,
     hashed_macos_device_uuid,
     recover_user_id_from_sha512_directory_hash,
+    render_kakaotalk_macos_viewer,
     run_kakaotalk_macos_report,
+    sqlcipher_table_names,
     write_dict_csv,
 )
 from rapidtriage.artifacts.kakaotalk_windows import inspect_sqlite_database
@@ -47,6 +49,34 @@ class KakaoTalkMacOsCsvTests(unittest.TestCase):
                 written = list(csv.DictReader(handle))
         self.assertEqual([row["message_text"] for row in written], expected)
         self.assertEqual({row["chat_id"] for row in written}, {"-3"})
+
+
+class KakaoTalkMacOsViewerTests(unittest.TestCase):
+    def viewer(self, messages: int, tables: int = 0) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "viewer.html"
+            render_kakaotalk_macos_viewer(
+                path,
+                messages=[{"message_text": "m", "row_index": index} for index in range(messages)],
+                rooms=[],
+                media=[],
+                context_row_coverage=[{"source_table": f"t{index}", "truncated": True} for index in range(tables)],
+                include_message_text=True,
+                root=Path("synthetic"),
+                max_messages=100_000,
+                max_context_rows=1,
+            )
+            return path.read_text(encoding="utf-8")
+
+    def test_viewer_says_how_many_messages_and_tables_it_leaves_out(self) -> None:
+        html_text = self.viewer(5_001, tables=21)
+        self.assertEqual(html_text.count('class="bubble"'), 5_000)
+        self.assertIn("전체 5,001건 중 처음 5,000건만 이 화면에 있습니다", html_text)
+        self.assertIn("kakaotalk_macos_messages.csv", html_text)
+        self.assertIn("전체 21개 중 처음 20개만 표시", html_text)
+
+    def test_viewer_with_every_message_shows_no_notice(self) -> None:
+        self.assertNotIn("만 이 화면에 있습니다", self.viewer(2))
 
 
 class RapidTriageMacOsArtifactsTests(unittest.TestCase):
@@ -754,6 +784,15 @@ class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
         self.assertEqual(payload["databases"][0]["source_path"], str(self.database.resolve()))
         self.assertEqual(evidence_folder_state(self.evidence), before)
         self.assert_evidence_path_never_passed(log_path)
+
+    @unittest.skipUnless(shutil.which("sqlcipher"), "real sqlcipher binary is not installed on PATH")
+    def test_a_table_name_that_is_not_utf8_leaves_the_other_tables_readable(self) -> None:
+        tool = shutil.which("sqlcipher") or ""
+        database = self.tmp / "names.db"
+        script = b"PRAGMA cipher_default_compatibility = 4;\nPRAGMA key = 'k';\nCREATE TABLE messages(message);\n"
+        script += b'CREATE TABLE "\xb0\xa1"(x);\n'
+        subprocess.run([tool, "-batch", str(database)], input=script, capture_output=True, check=True)
+        self.assertEqual(sqlcipher_table_names(tool, database, "k", 4), ["messages"])
 
     @unittest.skipUnless(shutil.which("sqlcipher"), "real sqlcipher binary is not installed on PATH")
     def test_real_sqlcipher_detection_leaves_wal_evidence_folder_unchanged(self) -> None:

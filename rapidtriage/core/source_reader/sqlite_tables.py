@@ -142,7 +142,7 @@ def list_sqlite_tables(connection: sqlite3.Connection) -> list[str]:
         SELECT name
         FROM sqlite_master
         WHERE type = 'table'
-          AND name NOT LIKE 'sqlite_%'
+          AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
         ORDER BY name
         """
     ).fetchall()

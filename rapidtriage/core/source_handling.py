@@ -2,32 +2,24 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .case_db.reading import reading_table
 from .case_db.review.records import acquisition_metadata_to_dict
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_times import time_cell
-from .sqlite_files import sqlite_file_uri
 
 
 def acquisition_records(database: Path, case_id: str) -> list[dict[str, object]]:
-    """Acquisition records of ``case_id`` in a case DB, oldest first; empty when there is none."""
-    if not database.is_file():
-        return []
-    try:
-        connection = sqlite3.connect(sqlite_file_uri(database), uri=True)
-    except sqlite3.Error:
-        return []
-    try:
-        connection.row_factory = sqlite3.Row
+    """Acquisition records of ``case_id`` in a case DB, oldest first; empty when there is none.
+
+    A case DB that cannot be read raises ``CaseDatabaseUnreadableError``."""
+    with reading_table(database, "acquisition_metadata") as connection:
+        if connection is None:
+            return []
         rows = connection.execute("SELECT * FROM acquisition_metadata WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
-    except sqlite3.Error:
-        return []
-    finally:
-        connection.close()
-    return [acquisition_metadata_to_dict(row) for row in rows]
+        return [acquisition_metadata_to_dict(row) for row in rows]
 
 
 def acquisition_facts(acquisitions: Iterable[Mapping[str, object]]) -> list[tuple[str, str]]:

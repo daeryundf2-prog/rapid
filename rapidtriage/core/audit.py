@@ -18,6 +18,8 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .link_safe_walk import RootLinkGuard
+from .private_files import OWNER_ONLY
 from .stream_digest import update_digests
 
 LOGGER = logging.getLogger(__name__)
@@ -87,6 +89,7 @@ def build_input_root_record(
         "inventory_truncated": truncated,
         # WHY: folders and files the walk could not list or stat are missing from this evidence inventory and its digest.
         "inventory_unreadable_count": gaps["unreadable"],
+        **({"inventory_outside_link_count": gaps["outside_link"]} if gaps["outside_link"] else {}),
         "inventory_limits": {
             "max_files": max_files,
             "max_dirs": max_dirs,
@@ -95,7 +98,11 @@ def build_input_root_record(
 
 
 def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter[str]) -> Iterable[Path]:
-    """Files under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``)."""
+    """Files under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``, ``outside_link``).
+
+    A link whose target lies outside ``root`` is not evidence and is not followed, as in every other evidence walk.
+    """
+    guard = RootLinkGuard(root)
     pending = [root]
     visited_dirs = 0
     while pending:
@@ -112,6 +119,9 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter
             gaps["unreadable"] += 1
             continue
         for entry in entries:
+            if not guard.allows(entry):
+                gaps["outside_link"] += 1
+                continue
             try:
                 if entry.is_dir():
                     pending.append(entry)
@@ -191,7 +201,11 @@ def _remove_stale_temps(path: Path) -> None:
         return
 
 
-def write_text_atomic(path: Path, text: str) -> None:
+def _open_owner_only(name: str, flags: int) -> int:
+    return os.open(name, flags, OWNER_ONLY)
+
+
+def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one.
 
     The text goes to a uniquely named temp file in the same folder (concurrent writers never
@@ -200,12 +214,14 @@ def write_text_atomic(path: Path, text: str) -> None:
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
     A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
-    the escape that reads back as the same character.
+    the escape that reads back as the same character. ``owner_only``: no other account can read the
+    file (POSIX mode 0600; Windows keeps the folder's access list).
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8", errors="backslashreplace") as handle:
+        opener = _open_owner_only if owner_only else None
+        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", opener=opener) as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())

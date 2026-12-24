@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core.case_db import parallel_fts
+from rapidtriage.core.case_db import CaseDatabase, parallel_fts
 from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.case_db.schema import register_case_db_functions
 from rapidtriage.core.docs import write_result
@@ -149,6 +149,24 @@ class RunRowIndexTests(unittest.TestCase):
                     " SELECT 'later', case_id, artifact_type, parser_name, 'invoice3', summary, '{}', created_at FROM artifact LIMIT 1"
                 )
                 self.assertEqual(connection.execute(found).fetchone()[0], 8)
+
+    def test_an_import_that_stops_after_the_index_was_copied_leaves_it_empty_for_the_next_one(self) -> None:
+        database = CaseDatabase(self.root / "case.db", bulk_load=True)
+        database.initialize()
+        summary = {"root": "C:/e", "outputs": {name: str(path) for name, path in self.outputs.items()}}
+        state = "SELECT (SELECT count(*) FROM artifact), (SELECT count(*) FROM artifact_fts WHERE artifact_fts MATCH '계약서')"
+        trigger = "SELECT count(*) FROM sqlite_master WHERE name IN ('artifact_fts_ai', 'file_record_fts_ai', 'event_fts_ai')"
+        with mock.patch.object(run_import, "parallel_index_workers", return_value=3):
+            with mock.patch.object(CaseDatabase, "_import_timeline", side_effect=OSError("stopped")), self.assertRaises(OSError):
+                database.import_run_output(summary, case_id="c", hash_files=False)
+            with database.connect() as connection:
+                self.assertEqual(tuple(connection.execute(state).fetchone()), (0, 0))
+                self.assertEqual(connection.execute(trigger).fetchone()[0], 3)
+            self.assertEqual(list(self.root.glob("case.db.*")), [])
+            database.import_run_output(summary, case_id="c", hash_files=False)
+        with database.connect() as connection:
+            self.assertEqual(tuple(connection.execute(state).fetchone()), (55, 55))
+            connection.execute("INSERT INTO artifact_fts(artifact_fts, rank) VALUES('integrity-check', 1)")
 
 
 if __name__ == "__main__":

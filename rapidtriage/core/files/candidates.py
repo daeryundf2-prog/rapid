@@ -36,6 +36,7 @@ from ..extraction_failures import (
     has_wall_clock,
     iso_to_epoch,
     iter_fls_listing,
+    stored_listing_times,
 )
 from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE, unix_ns_to_iso
 from ..models import FileCandidate
@@ -127,7 +128,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS:
+    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
@@ -333,8 +334,8 @@ def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object])
     ``created_at``; ``$FILE_NAME`` times (``fn_*``) are the last fallback.
     Deletion comes from ``deleted``/``is_deleted`` (bool) or ``in_use``
     (``is_deleted = not in_use``); ``attributes`` (list of names) replaces
-    the candidate's host attributes. ``modified_at`` then reflects the
-    filesystem time.
+    the candidate's host attributes; ``timezone`` labels times without a
+    UTC offset. ``modified_at`` then reflects the filesystem time.
     """
     def pick(*keys: str) -> str | None:
         for key in keys:
@@ -353,6 +354,8 @@ def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object])
         candidate.modified_at_origin = TIME_ORIGIN_LISTING
         if not has_wall_clock({"mtime": modified}):
             candidate.modified_epoch = max(0.0, iso_to_epoch(modified))
+    if listing.get("timezone"):
+        candidate.fs_timezone = str(listing["timezone"])
     deleted = listing.get("deleted")
     if not isinstance(deleted, bool):
         deleted = listing.get("is_deleted")
@@ -418,10 +421,10 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
 
 
 def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
-    """Times and attribute names of a row of the NTFS file logs, as ``apply_listing_times`` takes them."""
+    """Times and attribute names of a row of the file logs, as ``apply_listing_times`` takes them."""
     bits = int(str(row.get("attributes") or 0))
     times = {f"{name}_at": row.get(name) for name in ("created", "modified", "accessed", "changed")}
-    return {**times, "attributes": [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]}
+    return {**times, "timezone": row.get("timezone"), "attributes": [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]}
 
 
 def apply_existing_file(candidate: FileCandidate, row: Mapping[str, object]) -> None:
@@ -521,6 +524,19 @@ def mark_unlisted_deleted_file(candidate: FileCandidate) -> None:
     )
 
 
+def apply_incomplete_copy(candidate: FileCandidate, row: Mapping[str, object]) -> None:
+    """Mark a file the extraction could not copy in full: what the scan reads from it is not the original."""
+    listed = row.get("listing_size")
+    candidate.recovery["content_status"] = row["reason"]
+    candidate.recovery["listing_size"] = listed
+    candidate.recovery["confidence"] = "low"
+    original = f"원본은 {listed:,}바이트인데 " if isinstance(listed, int) else ""
+    candidate.recovery["limitations"] = [
+        *candidate.recovery.get("limitations", ()),
+        f"내용을 끝까지 꺼내지 못했습니다(확인 못 함). {original}사본은 {candidate.size:,}바이트이며, 크기와 해시는 원본의 값이 아닙니다.",
+    ]
+
+
 def _listed_only_candidate(
     root: Path, relative: object, row: Mapping[str, object], categories: Sequence[str], apply: Callable[[FileCandidate], None]
 ) -> FileCandidate | None:
@@ -566,6 +582,8 @@ def load_listing_time_index(root: Path) -> dict[int, dict[str, object]]:
             if existing is not None and existing.get("deleted") is False:
                 continue  # an allocated name wins over a deleted one for the same inode
             index[entry.inode] = {**entry.timestamps(), "deleted": bool(entry.deleted)}
+        for inode, times in stored_listing_times(stage).items():
+            index.setdefault(inode, {}).update(times)
     except OSError:
         return {}
     return index

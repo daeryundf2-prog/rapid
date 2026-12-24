@@ -18,6 +18,7 @@ from pathlib import Path
 from .deleted_listing import SOURCE_FLS, write_deleted_log
 from .deleted_versions import deleted_log_rows, separate_deleted_versions
 from .fls_listing import FlsEntry, classify_listing_entry, iter_fls_listing
+from .incomplete_copies import add_incomplete_copies, incomplete_copy_summary
 from .listing_match import (
     ExtractedFile,
     iter_extracted_files,
@@ -61,6 +62,8 @@ GAP_RECOVERY_DISABLE_ENV = "RAPIDTRIAGE_E01_GAP_RECOVERY"
 GAP_RECOVERY_WORKERS_ENV = "RAPIDTRIAGE_E01_GAP_WORKERS"
 
 StreamRunner = Callable[[Sequence[str], Path], subprocess.CompletedProcess]
+# WHY: a split evidence image is given as all its parts in order.
+ImageSource = Path | str | Sequence[Path]
 
 
 # --------------------------------------------------------------------------
@@ -253,21 +256,17 @@ class PrefixSet:
         return None
 
 
-ImagePaths = Path | str | Sequence[Path]
-"""One image file, or the parts of a split one in order."""
-
-
-def _image_arguments(image: ImagePaths) -> list[str]:
-    return [str(image)] if isinstance(image, (str, Path)) else [str(part) for part in image]
-
-
-def _offset_arguments(offset_sector: int, sector_size: int) -> list[str]:
+def _offset_arguments(offset_sector: int | None, sector_size: int) -> list[str]:
     from ..e01.workflow_records import sector_offset_arguments
 
     return sector_offset_arguments(offset_sector, sector_size)
 
 
-def _icat_command(image: ImagePaths, offset_sector: int, sector_size: int, address: str) -> list[str]:
+def _image_arguments(image: ImageSource) -> list[str]:
+    return [str(image)] if isinstance(image, (str, Path)) else [str(part) for part in image]
+
+
+def _icat_command(image: ImageSource, offset_sector: int | None, sector_size: int, address: str) -> list[str]:
     return ["icat", *_offset_arguments(offset_sector, sector_size), *_image_arguments(image), address]
 
 
@@ -301,8 +300,8 @@ def recover_long_path_files(
     targets: Sequence[FlsEntry],
     *,
     stage: Path,
-    image: ImagePaths,
-    offset_sector: int,
+    image: ImageSource,
+    offset_sector: int | None,
     sector_size: int = 512,
     stream_runner: StreamRunner,
     max_files: int = LONG_PATH_FALLBACK_MAX_FILES,
@@ -419,8 +418,8 @@ def recover_ads_streams(
     entries: Sequence[FlsEntry],
     *,
     stage: Path,
-    image: ImagePaths,
-    offset_sector: int,
+    image: ImageSource,
+    offset_sector: int | None,
     sector_size: int = 512,
     stream_runner: StreamRunner,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
@@ -474,6 +473,7 @@ def recover_ads_streams(
         "stream_count": len(streams),
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
         "size_mismatch_count": mismatched,
+        "failed_count": sum(1 for row in rows if row["status"] in {"icat-failed", "skipped-no-attribute-id"}),
         "zone_identifier_count": sum(1 for entry in streams if entry.stream_name.casefold() == "zone.identifier"),
         "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
@@ -578,8 +578,8 @@ def run_extraction_gap_recovery(
     *,
     stage: Path,
     extract_dir: Path,
-    image: ImagePaths,
-    offset_sector: int,
+    image: ImageSource,
+    offset_sector: int | None,
     sector_size: int = 512,
     stream_runner: StreamRunner,
     tsk_stderr: str | None = None,
@@ -610,7 +610,9 @@ def run_extraction_gap_recovery(
         if fls_result.returncode != 0:
             warnings.append(f"fls -rpl failed (rc={fls_result.returncode}); coverage-gap recovery skipped")
             _write_json(stage / EXTRACTION_FAILURES_NAME, {"profile_version": GAP_RECOVERY_PROFILE_VERSION, "failures": failures})
-            summary.update({"status": "failed", "failure_count": len(failures), "warnings": warnings, "commands": commands})
+            summary.update({"status": "failed", "failure_count": len(failures), "incomplete_copies": incomplete_copy_summary(failures),
+                            "error": str(fls_result.stderr or "").strip()[:200] or f"fls {fls_result.returncode}",
+                            "warnings": warnings, "commands": commands})
             _write_json(stage / GAP_RECOVERY_SUMMARY_NAME, summary)
             return summary
     summary["fls_listing"] = str(listing_path)
@@ -627,17 +629,13 @@ def run_extraction_gap_recovery(
 
     separated = separate_deleted_versions(entries, extract_dir=extract_dir, read_file=read_file, workers=workers)
     warnings.extend(separated.warnings)
+    extracted = list(iter_extracted_files(extract_dir))
+    of_one_version: list[ExtractedFile] = []
     set_apart: list[ExtractedFile] = []
-
-    def of_one_version() -> Iterator[ExtractedFile]:
-        for item in iter_extracted_files(extract_dir):
-            known = item.relative_path in separated.deleted or normalize_relative_key(item.relative_path) in separated.mixed
-            if known:
-                set_apart.append(item)
-            else:
-                yield item
-
-    matches, unmatched = match_extracted_to_listing(of_one_version(), entries)
+    for item in extracted:
+        known = item.relative_path in separated.deleted or normalize_relative_key(item.relative_path) in separated.mixed
+        (set_apart if known else of_one_version).append(item)
+    matches, unmatched = match_extracted_to_listing(of_one_version, entries)
     unmatched += set_apart
     deleted_content: Counter[str] = Counter()
 
@@ -651,6 +649,7 @@ def run_extraction_gap_recovery(
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
     _resolve_failure_inodes(failures, entries)
+    add_incomplete_copies(failures, extracted, matches, entries, read_whole=separated.read_whole)
     without_metadata = _metadata_failures(entries)
     if without_metadata:
         failures.extend(without_metadata)
@@ -704,15 +703,19 @@ def run_extraction_gap_recovery(
             "inode_map_match_counts": match_counts,
             "failure_count": len(failures),
             "failure_reason_counts": _count_by(failures, "reason"),
+            "incomplete_copies": incomplete_copy_summary(failures),
+            "unlisted_create_failures": sum(1 for row in failures if row.get("reason") == "create-failed" and row.get("inode") is None),
+            "ntfs_metadata_not_extracted": any(entry.name_hint == "$MFT" for entry in entries)
+            and not any(item.relative_path == "$MFT" for item in extracted),
             "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "size_mismatch_count", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
-            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count")},
             "deleted_files": {
                 "count": deleted_count,
                 "content_counts": dict(deleted_content),
                 "separated_path_count": separated.rewritten,
                 "unseparated_path_count": len(separated.mixed),
             },
+            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count", "failed_count")},
             "outputs": {
                 "extraction_failures": str(stage / EXTRACTION_FAILURES_NAME),
                 "inode_map": str(stage / EXTRACTION_INODE_MAP_NAME),

@@ -3,7 +3,8 @@
 The case ids in ``<output_dir>/rapidtriage-case.db`` come from the folder name or from the id a server
 gave the run, and both change when the finished folder is opened elsewhere. What stays the same is
 stored in the folder: the run summary names the case its persist step built, and every import receipt
-(``run.imported``) names the output files it read. A case is this run's only when one of those says so;
+(``run.imported``) names the output files it read. A run resumed after a move keeps its receipt and records
+where those files lie now (``run.outputs-moved``). A case is this run's only when one of those says so;
 any other case that holds verdicts is reported (:attr:`RunCase.others`), never attached.
 """
 
@@ -16,9 +17,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
-from ..run_summary_file import recorded_output_dir, recorded_outputs
+from ..run_summary_file import recorded_output_dir
 from .review_conflict import ACTIVE_MARK_SQL
-from .run_attribution import RUN_IMPORTED_ACTION, run_output_identity
+from .run_attribution import (
+    RUN_IMPORTED_ACTION,
+    names_run_files,
+    recorded_run_outputs,
+    run_files,
+)
 
 
 @dataclass(frozen=True)
@@ -38,10 +44,15 @@ class RunCase:
     others: tuple[OtherCase, ...] = ()
 
 
-def _receipt(connection: sqlite3.Connection, case_id: str) -> Mapping[str, object]:
-    """What the case's latest run import recorded about the run it read; nothing in a DB without the audit table."""
+def _receipts(connection: sqlite3.Connection, case_ids: list[str]) -> dict[str, Mapping[str, object]]:
+    """What the latest run import of each case recorded about the run it read; nothing in a DB without the audit table."""
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_event'").fetchone() is None:
-        return {}
+        return {case_id: {} for case_id in case_ids}
+    read = recorded_run_outputs(connection)
+    return {case_id: _receipt(connection, case_id, read) for case_id in case_ids}
+
+
+def _receipt(connection: sqlite3.Connection, case_id: str, read: Mapping[int, Mapping[str, str]]) -> Mapping[str, object]:
     row = connection.execute(
         "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
         (case_id, RUN_IMPORTED_ACTION),
@@ -50,7 +61,10 @@ def _receipt(connection: sqlite3.Connection, case_id: str) -> Mapping[str, objec
         params = json.loads(row[0]) if row is not None else {}
     except ValueError:
         params = {}
-    return params if isinstance(params, Mapping) else {}
+    if not isinstance(params, Mapping):
+        return {}
+    source_id = params.get("evidence_source_id")
+    return {**params, "run_outputs": read[source_id]} if isinstance(source_id, int) and source_id in read else params
 
 
 def _review_count(connection: sqlite3.Connection, table: str, where: str, case_id: str) -> int:
@@ -71,7 +85,7 @@ class _RunIdentity:
     def __init__(self, summary: Mapping[str, object]) -> None:
         persisted = summary.get("case_db")
         self.persisted: Mapping[str, object] = persisted if isinstance(persisted, Mapping) else {}
-        self.files = run_output_identity(recorded_outputs(summary))
+        self.files = run_files(summary)
         self.moved = bool(summary.get("recorded_output_dir"))
         safety = summary.get("safety")
         fingerprint = safety.get("input_fingerprint") if isinstance(safety, Mapping) else None
@@ -85,8 +99,7 @@ class _RunIdentity:
     def names_same_files(self, receipt: Mapping[str, object]) -> bool | None:
         """Whether the import read this run's output files; ``None`` when the receipt names none."""
         read = receipt.get("run_outputs")
-        shared = self.files.keys() & read.keys() if isinstance(read, Mapping) else set()
-        return all(str(read[name]) == self.files[name] for name in shared) if shared else None
+        return names_run_files(read, self.files) if isinstance(read, Mapping) else None
 
     def contradicted_by(self, case_id: str, receipt: Mapping[str, object]) -> bool:
         """The receipt describes other evidence or other rows than this run's summary."""
@@ -107,44 +120,52 @@ class _RunIdentity:
 
 def find_run_case(summary: Mapping[str, object], run_id: str) -> RunCase:
     """The run's case DB and the case in it that is the run's (``run-<run_id>`` when none is yet)."""
-    output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
-    database = output_dir / CASE_DB_FILE_NAME
+    database = Path(str(summary.get("output_dir") or "")).expanduser().resolve() / CASE_DB_FILE_NAME
     served = f"run-{run_id}"
     if not database.is_file():
         return RunCase(database, served)
-    identity = _RunIdentity(summary)
-    # WHY: in a folder that was not moved these ids are derived from the same place the case was made in,
-    # also for a case DB that holds no import receipt.
-    here = (served, run_case_id(output_dir), *legacy_run_case_ids(output_dir))
     try:
         connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return RunCase(database, served)
     try:
-        stored = [str(row[0]) for row in connection.execute("SELECT case_id FROM case_record ORDER BY rowid DESC")]
-        if not identity.moved and len(stored) == 1 and stored[0] in here:
-            return RunCase(database, stored[0])
-        receipts = {case_id: _receipt(connection, case_id) for case_id in stored}
-        owned = [
-            case_id
-            for case_id in dict.fromkeys((*(() if identity.moved else here), *identity.case_ids, *stored))
-            if case_id in receipts
-            and ((not identity.moved and case_id in here) or identity.owns(case_id, receipts[case_id]))
-        ]
-        reviewed = {
-            case_id: (
-                _review_count(connection, "review_mark", f" AND {ACTIVE_MARK_SQL}", case_id),
-                _review_count(connection, "case_memory_entry", "", case_id),
-            )
-            for case_id in stored
-        }
+        return run_case_in(connection, summary, run_id, new_case=served)
     except sqlite3.Error:
         return RunCase(database, served)
     finally:
         connection.close()
-    chosen = owned[0] if owned else served
-    if chosen not in here or identity.moved:
-        chosen = next((case_id for case_id in owned if any(reviewed[case_id])), chosen)
+
+
+def run_case_in(connection: sqlite3.Connection, summary: Mapping[str, object], run_id: str, *, new_case: str) -> RunCase:
+    """:func:`find_run_case` on the open case DB of the run; ``new_case`` is the id when no case is the run's yet.
+
+    A case of the run without verdicts and notes gives way to another one with verdicts, or with notes when the
+    folder was moved since: in the place it was made in, the first of ``here`` is the one the notes are written to."""
+    output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
+    database = output_dir / CASE_DB_FILE_NAME
+    identity = _RunIdentity(summary)
+    # WHY: in a folder that was not moved these ids are derived from the same place the case was made in,
+    # also for a case DB that holds no import receipt.
+    here = () if identity.moved else (f"run-{run_id}", run_case_id(output_dir), *legacy_run_case_ids(output_dir))
+    stored = [str(row[0]) for row in connection.execute("SELECT case_id FROM case_record ORDER BY rowid DESC")]
+    if len(stored) == 1 and stored[0] in here:
+        return RunCase(database, stored[0])
+    receipts = _receipts(connection, stored)
+    owned = [
+        case_id
+        for case_id in dict.fromkeys((*here, *identity.case_ids, *stored))
+        if case_id in receipts and (case_id in here or identity.owns(case_id, receipts[case_id]))
+    ]
+    reviewed = {
+        case_id: (
+            _review_count(connection, "review_mark", f" AND {ACTIVE_MARK_SQL}", case_id),
+            _review_count(connection, "case_memory_entry", "", case_id),
+        )
+        for case_id in stored
+    }
+    chosen = owned[0] if owned else new_case
+    if not any(reviewed.get(chosen, ())):
+        chosen = next((case_id for case_id in owned if reviewed[case_id][0] or (reviewed[case_id][1] and case_id not in here)), chosen)
     return RunCase(
         database,
         chosen,

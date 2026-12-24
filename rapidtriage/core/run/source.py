@@ -136,6 +136,7 @@ def build_run_source_record(
             "conversion_tool": image_result.conversion_tool,
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
+            "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
             "virtual_disk_workflow_manifest": build_virtual_disk_integrated_workflow_manifest(

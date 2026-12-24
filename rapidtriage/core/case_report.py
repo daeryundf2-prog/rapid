@@ -276,7 +276,7 @@ class _CaseReport:
         appendices = [
             ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.case))]),
             ("분석 프로그램", [*tool_section(self.summary, self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
-            ("처리 한계 전체 목록", disclosure_section(self.disclosures, self.audit, limits=self.limits, notes=technical)),
+            ("처리 한계 전체 목록", disclosure_section(self.disclosures, self.audit, limits=self.limits)),
         ]
         if self.template != "hash-only":
             appendices.append(("증거 파일과 해시", hash_section(self.items, "4" if self.template == EXPERT_TEMPLATE else "2")))

@@ -41,6 +41,11 @@ def _posix_limiter(cpu_seconds: int, fsize_bytes: int, nofile_limit: int):
     return apply_limits
 
 
+def _partial_output(output: str | bytes | None) -> str:
+    """What a stopped tool had printed; POSIX hands it over undecoded."""
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else output or ""
+
+
 def run_bounded_command(
     command: Sequence[str],
     *,
@@ -58,10 +63,10 @@ def run_bounded_command(
     cpu_seconds = _env_int("RAPIDTRIAGE_CHILD_CPU_SECONDS", DEFAULT_CHILD_CPU_LIMIT_SECONDS)
     fsize_bytes = _env_int("RAPIDTRIAGE_CHILD_FSIZE_BYTES", DEFAULT_CHILD_FSIZE_BYTES)
     nofile_limit = _env_int("RAPIDTRIAGE_CHILD_NOFILE", DEFAULT_CHILD_NOFILE_LIMIT)
-    kwargs: dict[str, object] = {"capture_output": True, "text": True}
+    # WHY: tools print evidence file names as stored, in any encoding; one odd byte must not end the extraction.
+    kwargs: dict[str, object] = {"capture_output": True, "text": True, "errors": "replace"}
     if encoding:
         kwargs["encoding"] = encoding
-        kwargs["errors"] = "replace"
     if timeout and timeout > 0:
         kwargs["timeout"] = timeout
     if os.name == "posix":
@@ -69,8 +74,7 @@ def run_bounded_command(
     try:
         return subprocess.run(list(command), **kwargs)  # type: ignore[arg-type]
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+        stdout, stderr = _partial_output(exc.stdout), _partial_output(exc.stderr)
         return subprocess.CompletedProcess(
             list(command),
             CHILD_TIMEOUT_EXIT_CODE,

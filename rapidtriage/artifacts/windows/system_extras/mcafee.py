@@ -34,7 +34,7 @@ AV_TIME = re.compile(
     r"^\s*(?P<date>\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})[ \tT]+(?:(?P<ampm_first>오전|오후)[ \t]*)?"
     r"(?P<time>\d{1,2}:\d{2}:\d{2})(?:[.,](?P<fraction>\d{1,6}))?(?:[ \t]*(?P<ampm>AM|PM|am|pm|오전|오후))?"
 )
-SLASH_DATE = re.compile(r"(?m)^\s*(?P<first>\d{1,2})/(?P<second>\d{1,2})/\d{4}\b")
+SLASH_DATE = re.compile(r"(?m)^[^\S\n]*(?P<first>\d{1,2})/(?P<second>\d{1,2})/\d{4}\b")
 AV_NEGATIVE = re.compile(r"(?i)\bno (?:threats?|detections?|infections?|viruses)\b|\b0 (?:threats?|detections?|infected)\b|not found|탐지되지 않")
 AV_DETECTION_TERMS = (
     "detected",

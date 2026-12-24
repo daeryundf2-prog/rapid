@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
-from .._shared import quote_sqlite_identifier
+from .._shared import JSON_READ_ERRORS, quote_sqlite_identifier
 from ..url_redaction import redact_url
 from .clients import (
     ClientInstance,
@@ -73,7 +73,7 @@ def parse_google_stub(data: bytes) -> dict[str, object]:
     """Fields of a Google Docs stub JSON (``url``, ``doc_id``, ``email``, ``resource_id``); never ``resource_key``."""
     try:
         payload = json.loads(decode_text(data))
-    except ValueError as exc:
+    except JSON_READ_ERRORS as exc:
         raise CloudSyncParseError(f"Google 문서 바로가기 JSON이 아닙니다: {exc}") from exc
     if not isinstance(payload, Mapping):
         raise CloudSyncParseError("Google 문서 바로가기 JSON이 객체가 아닙니다")

@@ -20,6 +20,7 @@ from ....core.carving import (
     _select_signatures,
     carved_family,
     normalize_extensions,
+    partly_searched_row,
 )
 from ....core.link_safe_walk import WalkStats
 from ..analyses import AnalysisContext, AnalysisFailure, RunScope
@@ -43,7 +44,10 @@ class CarveOptions(_Options):
     @classmethod
     def _split_ext(cls, value: object) -> object:
         if isinstance(value, str):
-            return [item.strip() for item in value.split(",") if item.strip()] or None
+            items = [item.strip() for item in value.split(",") if item.strip()]
+            if value.strip() and not items:
+                raise ValueError("확장자 값이 비어 있습니다")
+            return items or None
         return value
 
     @field_validator("kinds")
@@ -55,7 +59,9 @@ class CarveOptions(_Options):
         unknown = sorted(set(wanted) - set(SIGNATURE_KINDS))
         if unknown:
             raise ValueError(f"알 수 없는 시그니처 종류입니다: {', '.join(unknown)} (가능: {', '.join(SIGNATURE_KINDS)})")
-        return wanted or None
+        if not wanted:
+            raise ValueError(f"시그니처 종류 값이 비어 있습니다 (가능: {', '.join(SIGNATURE_KINDS)})")
+        return wanted
 
 
 def prepare_carve(options: CarveOptions, scope: RunScope) -> dict[str, object]:
@@ -109,6 +115,7 @@ class _CarveTally:
         self.candidates = 0
         self.rejected = 0
         self.rejected_rows = 0
+        self.last_offset = 0
         self.kind_counts: Counter[str] = Counter()
         self.status_counts: Counter[str] = Counter()
 
@@ -123,6 +130,7 @@ class _CarveTally:
             self.rejected_rows += 1
         else:
             self.candidates += 1
+            self.last_offset = int(entry.get("offset") or 0)  # type: ignore[call-overload]
             self.kind_counts[str(entry.get("kind"))] += 1
         self.status_counts[status] += 1
         notes = status
@@ -176,6 +184,8 @@ def _carve_sources(
     scanned_files = 0
     scanned_bytes = 0
     skipped: list[dict[str, object]] = []
+    partly_searched: list[dict[str, object]] = []
+    partly_searched_count = 0
     cap_reached = False
 
     for path in _iter_spooled(spool):
@@ -214,11 +224,20 @@ def _carve_sources(
             continue
         scanned_files += 1
         scanned_bytes += scanned
+        capped = tally.candidates >= options.max_candidates
+        searched = tally.last_offset + 1 if capped else scanned
+        if searched < size:
+            partly_searched_count += 1
+            if len(partly_searched) < 200:
+                reason = "candidate-cap-reached" if capped else "scan-size-cap"
+                partly_searched.append(partly_searched_row(path, size, searched, reason))
         ctx.advance(message=f"{path.name} · 후보 {tally.candidates}건")
     if cap_reached or tally.candidates >= options.max_candidates:
         # Remaining sources are skipped by the cap: the job is done, not 2% done.
         done = ctx.progress_done()
         ctx.set_total(done, message=f"후보 상한 {options.max_candidates}건 도달 · 파일 {done}/{source_count}개 확인")
+    elif partly_searched_count:
+        ctx.set_message(f"후보 {tally.candidates}건 · 일부만 봄: 파일 {partly_searched_count:,}개(결과 요약에 본 범위)")
     ctx.summary.update(
         {
             "source_root": str(root),
@@ -235,6 +254,9 @@ def _carve_sources(
             "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
             "kind_counts": dict(tally.kind_counts),
             "status_counts": dict(tally.status_counts),
+            "search_coverage": "partial" if partly_searched_count or cap_reached or skipped else "complete",
+            "partly_searched_count": partly_searched_count,
+            "partly_searched": partly_searched,
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
             "extract_dir": str(carved_dir) if options.extract else None,

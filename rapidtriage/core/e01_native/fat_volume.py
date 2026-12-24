@@ -96,6 +96,10 @@ class FatTime:
         return int(moment.replace(microsecond=0).timestamp()) * 10**9 + moment.microsecond * 1000
 
 
+EntryTimes = tuple[FatTime | None, FatTime | None, FatTime | None]
+"""Modification, last access and creation of one directory entry."""
+
+
 def decode_time(date: int, time: int, ten_ms: int = 0, utc_offset_minutes: int | None = None) -> FatTime | None:
     """The time of a DOS date/time pair ("Date and Time Formats"); None when unset or not a valid date."""
     if not date:
@@ -711,6 +715,15 @@ class FatVolume(FatFamilyVolume):
                 return _long_name(parts)
         base = entry[2:8] if entry[1] >= 0x81 else entry[1:8]
         return "?" + _decode_short_name(base.ljust(8) + entry[8:11], entry[12])
+
+    @property
+    def entries_offset(self) -> int:
+        """Where the numbered directory entries of the volume begin: the root of FAT12/16, else the cluster heap."""
+        return self._geometry.heap_offset if self._geometry.bits == 28 else self._geometry.root_offset
+
+    def entry_times(self, offset: int) -> EntryTimes:
+        node = self._node(self.read(offset, ENTRY_BYTES), offset, "", deleted=False)
+        return node.modified, node.accessed, node.created
 
     def _node(self, entry: bytes, offset: int, name: str, *, deleted: bool, erased: bool = False) -> FatNode:
         """``erased``: the entry itself carries the deletion mark, which some systems accompany by zeroing

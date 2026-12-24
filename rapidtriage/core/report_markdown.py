@@ -16,6 +16,8 @@ differently in every format. Values are therefore encoded, never pasted:
 * :func:`markdown_prose` is such a text as a paragraph of its own; it starts no
   heading, list, quote or table.
 
+All of them show a direction control such as U+202E as ``[U+202E]``.
+
 :func:`inline_segments` is the matching reader the exporters use. Tables are written with
 :func:`markdown_table` and read back by :func:`markdown_blocks`, so every export lays out the
 same rows.
@@ -29,7 +31,12 @@ import string
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from .evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, plain_text
+from .evidence_text import (
+    INVALID_UNICODE_FIELD,
+    is_invalid_unicode,
+    plain_text,
+    visible_direction,
+)
 
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # WHY: a character is escaped only where CommonMark (https://spec.commonmark.org/0.31.2/) gives it a meaning, so
@@ -47,7 +54,7 @@ CONTROL_PICTURES = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421
 
 
 def markdown_code(value: object) -> str:
-    text = str(value).translate(CONTROL_PICTURES)
+    text = visible_direction(str(value).translate(CONTROL_PICTURES))
     if not text:
         return ""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -61,7 +68,7 @@ def markdown_code(value: object) -> str:
 
 
 def markdown_text(value: object) -> str:
-    text = _INLINE_MARKUP.sub(r"\\\g<0>", str(value))
+    text = _INLINE_MARKUP.sub(r"\\\g<0>", visible_direction(str(value)))
     return text.replace("[", "\\[") if _LINK_CLOSE.search(text) else text
 
 

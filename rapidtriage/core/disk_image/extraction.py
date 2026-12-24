@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..e01 import (
@@ -16,6 +16,7 @@ from ..e01 import (
     build_tsk_recover_recovery_scope,
     collect_tool_preflight,
     command_record,
+    default_runner,
     describe_source_integrity,
     image_commercial_uplift_evidence,
     image_core_accuracy_gates,
@@ -26,20 +27,33 @@ from ..e01 import (
     mmls_sector_size_bytes,
     parse_mmls_partitions,
     recovered_inventory_fingerprint,
+    run_sized_command,
     select_mmls_filesystem,
     sleuthkit_direct_fs_probe,
     tsk_recover_tool_inputs_match,
 )
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
-from ..e01.external_extraction import run_e01_extraction_gap_stage
-from ..e01.workflow_records import sector_offset_arguments
-from ..e01_native import ExtractProgress, partition_gap_facts
+from ..e01.fat_times import complete_fat_times
+from ..e01.gap_stage import (
+    gap_stage_done,
+    recorded_recovery_stderr,
+    run_extraction_gap_stage,
+)
+from ..e01.native_extraction import native_start_sector
+from ..e01.partitions import selected_partition_bytes
+from ..e01.stage_folder import (
+    claim_extraction_folder,
+    holds_extracted_files,
+    refuse_other_partition,
+)
+from ..e01.workflow_records import sector_offset_arguments, table_sector_size
+from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
+from ..e01_native.media import contiguous_raw_parts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
-from ..extraction_failures import StreamRunner, default_stream_runner
+from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
-from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
     RAW_IMAGE_NATIVE_CAPABILITIES,
@@ -212,10 +226,6 @@ class DiskImageExtractionResult:
         }
 
 
-def default_runner(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return run_bounded_command(command, encoding="utf-8")
-
-
 def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]:
     return {
         "profile_version": "raw-image-source-signature-v2",
@@ -229,6 +239,25 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
         ],
         "part_count": len(image_paths),
     }
+
+
+def claim_raw_extraction_folder(
+    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None
+) -> list[str]:
+    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
+    checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME)
+    recorded = checkpoint.get("partition_start_sector")
+    try:
+        return claim_extraction_folder(
+            stage,
+            stage / "filesystem",
+            checkpoint,
+            raw_image_source_signature(signed_paths),
+            other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
+            former_path=former_path,
+        )
+    except E01ExtractionError as exc:
+        raise DiskImageExtractionError(str(exc)) from exc
 
 
 def raw_image_checkpoint_resume_ready(
@@ -314,13 +343,17 @@ def extract_raw_image_to_directory(
     stage_dir: Path,
     *,
     runner: CommandRunner = default_runner,
+    stream_runner: StreamRunner | None = None,
     tool_resolver: ToolResolver = shutil.which,
     partition_start_sector: int | None = None,
     on_progress: ExtractProgress | None = None,
-    stream_runner: StreamRunner | None = None,
+    signed_paths: Sequence[Path] | None = None,
 ) -> DiskImageExtractionResult:
     """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed or
-    the image is a UDF or ISO 9660 disc."""
+    the image is a UDF or ISO 9660 disc.
+
+    ``signed_paths`` are the files whose state identifies the image: its own parts, unless it was converted from others.
+    """
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
@@ -343,21 +376,52 @@ def extract_raw_image_to_directory(
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
+    signed = tuple(signed_paths or image_paths)
+    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector)
+    if set_aside:
+        result = extract_raw_image_to_directory(
+            image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
+            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths,
+        )
+        return replace(result, warnings=(*set_aside, *result.warnings))
     extract_dir = stage / "filesystem"
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
-    source_signature = raw_image_source_signature(image_paths)
+    source_signature = raw_image_source_signature(signed)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
-    if raw_image_checkpoint_resume_ready(
+    earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
+    resume_ready = raw_image_checkpoint_resume_ready(
         checkpoint,
         source_signature=source_signature,
         extract_dir=extract_dir,
-    ) and (
-        partition_start_sector is None
-        or checkpoint.get("partition_start_sector") == partition_start_sector
-    ):
+    )
+
+    def resume() -> DiskImageExtractionResult:
+        resume_warnings = [
+            "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
+        ]
+        if gap_stage_done(checkpoint):
+            complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
+            resume_warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
+        else:
+            resume_warnings.extend(
+                run_extraction_gap_stage(
+                    stage=stage,
+                    extract_dir=extract_dir,
+                    image_paths=image_paths,
+                    start_sector=checkpoint.get("partition_start_sector"),
+                    sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
+                    runner=runner,
+                    stream_runner=stream_runner,
+                    tool_resolver=tool_resolver,
+                    tsk_stderr=recorded_recovery_stderr(checkpoint),
+                    checkpoint_payload=checkpoint,
+                    checkpoint_path=checkpoint_path,
+                    command_history=list(checkpoint.get("command_history") or ()),
+                )
+            )
         return DiskImageExtractionResult(
             source_path=source_path,
             stage_dir=stage,
@@ -372,13 +436,34 @@ def extract_raw_image_to_directory(
             split_set_profile=split_set_profile,
             recovered_root_manifest=dict(checkpoint.get("recovered_root_manifest") or {}),
             command_history=tuple(checkpoint.get("command_history") or ()),
-            warnings=(
-                "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use.",
-            ),
+            warnings=tuple(resume_warnings),
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
+    def start(start_sector: int | None) -> None:
+        """Refuse files of another partition; else name the image and partition before the first file is written."""
+        try:
+            refuse_other_partition(extract_dir, earlier_sector, start_sector)
+        except E01ExtractionError as exc:
+            raise DiskImageExtractionError(str(exc)) from exc
+        write_e01_stage_checkpoint(
+            checkpoint_path,
+            {
+                "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
+                "source_signature": source_signature,
+                "requested_start_sector": partition_start_sector,
+                "partition_start_sector": start_sector,
+                "completed": False,
+            },
+        )
+
+    # WHY: a record of a partition the examiner named does not say which evidence partition a request without one means.
+    same_request = partition_start_sector is not None or checkpoint.get("requested_start_sector", 0) is None
+    if resume_ready and same_request:
+        return resume()
+
     if missing or is_readable_disc(image_paths):
+        start(native_start_sector(lambda: RawMediaHandle(*contiguous_raw_parts(image_paths)), partition_start_sector))
         native = recover_raw_image(
             source_path,
             image_paths,
@@ -393,6 +478,7 @@ def extract_raw_image_to_directory(
             {
                 "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
                 "source_signature": source_signature,
+                "requested_start_sector": partition_start_sector,
                 "partition_start_sector": native.start_sector,
                 "recovery_mode": recovery_mode,
                 "recovery_scope": native.recovery_scope,
@@ -441,6 +527,9 @@ def extract_raw_image_to_directory(
         tool_resolver=tool_resolver,
         command_history=command_history,
     )
+    if resume_ready and earlier_sector == (start_sector or 0):
+        return resume()
+    start(start_sector)
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
@@ -452,7 +541,10 @@ def extract_raw_image_to_directory(
         *image_arguments,
         str(extract_dir),
     ]
-    recover_result = runner(command)
+    image_bytes = sum(path.stat().st_size for path in image_paths)
+    recover_result = run_sized_command(
+        command, selected_partition_bytes(partition_table, start_sector) or image_bytes, runner=runner
+    )
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
     if recover_result.returncode != 0:
         detail = _command_failure_detail(recover_result)
@@ -468,6 +560,7 @@ def extract_raw_image_to_directory(
     checkpoint_payload: dict[str, object] = {
         "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
         "source_signature": source_signature,
+        "requested_start_sector": partition_start_sector,
         "partition_start_sector": start_sector,
         "recovery_mode": recovery_mode,
         "recovery_scope": recovery_scope,
@@ -481,17 +574,19 @@ def extract_raw_image_to_directory(
         "partition_table": selected_partition_table,
         "recovered_root_manifest": recovered_manifest,
         "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
+        "command_history": command_history,
         "completed": True,
         "resume_ready": True,
     }
-    gap_warnings = run_e01_extraction_gap_stage(
+    write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
+    gap_warnings = run_extraction_gap_stage(
         stage=stage,
         extract_dir=extract_dir,
-        raw_image=image_paths,
-        start_sector=start_sector or 0,
+        image_paths=image_paths,
+        start_sector=start_sector,
         sector_size=sector_size,
         runner=runner,
-        stream_runner=default_stream_runner if stream_runner is None and runner is default_runner else stream_runner,
+        stream_runner=stream_runner,
         tool_resolver=tool_resolver,
         tsk_stderr=str(recover_result.stderr or ""),
         checkpoint_payload=checkpoint_payload,

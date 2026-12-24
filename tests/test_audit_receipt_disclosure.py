@@ -71,3 +71,23 @@ def test_receipt_and_result_files_hold_a_name_that_is_not_valid_unicode(tmp_path
 
     assert json.loads(receipt.read_text(encoding="utf-8"))["provenance"]["options"]["path"] == path
     assert json.loads(result.read_text(encoding="utf-8")) == {"path": path}
+
+
+def test_inventory_leaves_out_files_a_link_reaches_outside_the_evidence(tmp_path: Path) -> None:
+    root = _tree(tmp_path / "evidence")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "other.txt").write_text("other", encoding="utf-8")
+    plain = audit.build_input_root_record(root)
+    try:
+        (root / "out").symlink_to(outside, target_is_directory=True)
+        (root / "in").symlink_to(root / "a", target_is_directory=True)
+    except OSError:
+        pytest.skip("links cannot be created here")
+
+    linked = audit.build_input_root_record(root)
+
+    assert "inventory_outside_link_count" not in plain
+    assert (plain["file_count"], linked["file_count"], linked["inventory_outside_link_count"]) == (3, 4, 1)
+    (outside / "other.txt").write_text("changed later", encoding="utf-8")
+    assert audit.build_input_root_record(root)["inventory_sha256"] == linked["inventory_sha256"]

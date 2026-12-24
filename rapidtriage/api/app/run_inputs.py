@@ -107,15 +107,15 @@ def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
         )
     except OSError as exc:
         return blocked(requested or output_dir, f"출력 폴더를 확인할 수 없습니다 (원인: {exc}). 다른 폴더를 지정하세요.")
-    used = used_output_problem(explicit, overwrite=request.overwrite)
-    if used:
-        return blocked(explicit or output_dir, used)
-    return check_run_output(
+    checked = check_run_output(
         root,
         Path(explicit) if explicit else output_dir,
         allow_in_evidence=request.allow_output_in_evidence,
         read_only=request.read_only,
     )
+    # WHY: overwriting is no way out of a folder that holds another evidence source, so that reason comes first.
+    used = None if checked.level == BLOCK else used_output_problem(explicit, overwrite=request.overwrite)
+    return blocked(explicit or output_dir, used) if used else checked
 
 
 # WHY: the rule formats ``core.rules.detect_rule_format`` reads: YARA-lite, JSON, YAML.

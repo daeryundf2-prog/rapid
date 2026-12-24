@@ -30,6 +30,8 @@ export interface RawPage {
   hasMore?: boolean;
   /** Rows scanned by a server-side filter. */
   scanned?: number;
+  /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
+  unreadableRows?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
   kinds?: string[];
   artifactKindStarts?: ReadonlyMap<string, number>;

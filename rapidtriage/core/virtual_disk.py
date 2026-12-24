@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .disk_image import (
+    DiskImageExtractionError,
     DiskImageExtractionResult,
+    claim_raw_extraction_folder,
     extract_raw_image_to_directory,
     missing_raw_image_tools,
 )
@@ -19,12 +21,14 @@ from .e01 import (
     build_tsk_recover_recovery_scope,
     collect_tool_preflight,
     command_record,
+    default_runner,
     describe_source_integrity,
     image_commercial_uplift_evidence,
     image_core_accuracy_gates,
     image_report_grade_assessment,
     image_reportability_decision,
     image_validation_matrix,
+    run_sized_command,
     stable_manifest_sha256,
 )
 from .e01.contract import CommandRunner, ToolResolver
@@ -41,7 +45,7 @@ from .e01.workflow_records import (
 )
 from .extraction_failures import default_stream_runner
 from .failures import missing_tools_error
-from .process_bounds import run_bounded_command
+from .virtual_disk_references import disk_references
 
 VIRTUAL_DISK_SUFFIXES = (".vhd", ".vhdx", ".vmdk", ".vdi", ".xva", ".qcow", ".qcow2")
 QEMU_CONVERTIBLE_SUFFIXES = (".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow", ".qcow2")
@@ -852,10 +856,6 @@ def missing_virtual_disk_tools(
     return missing
 
 
-def default_runner(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return run_bounded_command(command)
-
-
 def extract_virtual_disk_to_directory(
     image_path: Path,
     stage_dir: Path,
@@ -886,16 +886,25 @@ def extract_virtual_disk_to_directory(
         raise missing_tools_error(error, missing)
 
     stage = stage_dir.expanduser().resolve()
+    # WHY: qemu-img opens every file an evidence disk names, on this PC or on a network, and puts its bytes into the result.
+    references = disk_references(source_path)
+    if refusal := references.refusal():
+        raise VirtualDiskExtractionError(refusal)
+    signed_paths = [source_path, *references.inside]
     convert_dir = stage / "converted"
-    convert_dir.mkdir(parents=True, exist_ok=True)
     converted_raw = convert_dir / f"{source_path.stem}.raw"
+    try:
+        set_aside = claim_raw_extraction_folder(stage / "raw-extract", signed_paths, former_path=converted_raw)
+    except DiskImageExtractionError as exc:
+        raise VirtualDiskExtractionError(str(exc)) from exc
+    convert_dir.mkdir(parents=True, exist_ok=True)
 
     info_command = ["qemu-img", "info", "--output=json", str(source_path)]
     info_result = runner(info_command)
     qemu_img_info_profile = build_qemu_img_info_profile(info_result)
 
     convert_command = ["qemu-img", "convert", "-O", "raw", str(source_path), str(converted_raw)]
-    convert_result = runner(convert_command)
+    convert_result = run_sized_command(convert_command, source_path.stat().st_size, runner=runner)
     command_history = [
         command_record("qemu-img-info", info_command, info_result),
         command_record("qemu-img-raw-conversion", convert_command, convert_result),
@@ -907,13 +916,17 @@ def extract_virtual_disk_to_directory(
     if not converted_raw.exists():
         raise VirtualDiskExtractionError(f"qemu-img did not create expected raw image: {converted_raw}")
 
-    raw_result = extract_raw_image_to_directory(
-        converted_raw,
-        stage / "raw-extract",
-        runner=runner,
-        tool_resolver=tool_resolver,
-        stream_runner=default_stream_runner if runner is default_runner else None,
-    )
+    try:
+        raw_result = extract_raw_image_to_directory(
+            converted_raw,
+            stage / "raw-extract",
+            runner=runner,
+            tool_resolver=tool_resolver,
+            stream_runner=default_stream_runner if runner is default_runner else None,
+            signed_paths=signed_paths,
+        )
+    except DiskImageExtractionError as exc:
+        raise VirtualDiskExtractionError(str(exc)) from exc
     return VirtualDiskExtractionResult(
         source_path=source_path,
         stage_dir=stage,
@@ -927,7 +940,10 @@ def extract_virtual_disk_to_directory(
         virtual_disk_chain_profile=chain_profile,
         qemu_img_info_profile=qemu_img_info_profile,
         warnings=(
+            *set_aside,
             *(chain_profile["warnings"] if chain_profile.get("vhd_disk_type") == "differencing" else ()),
+            *([f"이 가상 디스크는 같은 증거 폴더의 다른 파일과 함께 읽었습니다: {', '.join(path.name for path in references.inside)}"] if references.inside else []),
+            *(raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "Virtual disk direct handling converts to raw before Sleuth Kit recovery; validate conversion logs and source chain metadata.",
         ),
     )

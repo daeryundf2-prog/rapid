@@ -442,6 +442,24 @@ class CaseIntakeApiTests(unittest.TestCase):
                                               "output_dir": "rel"})
         self.assertEqual(bad_out.status_code, 422)
 
+    def test_a_run_the_case_could_not_record_is_cancelled_and_named(self) -> None:
+        case = self.create_case()
+        evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
+            "evidence_number": "E-01", "source_type": "folder", "path": str(self.evidence_dir)}).json()["evidence"]
+        locked = sqlite3.OperationalError("database is locked")
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=lambda *_a, **_k: release.wait(30) and {}), \
+                patch("rapidtriage.core.case_db.intake.CaseIntake.save_snapshot", side_effect=locked):
+            response = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
+                "evidence_citation_id": evidence["citation_id"], "mode": "fraud"})
+            (job,) = self.store.list()
+            self.assertTrue(job.cancellation_requested)
+            release.set()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn(job.run_id, response.json()["detail"])
+        self.assertIn("취소했습니다", response.json()["detail"])
+
     def test_snapshot_of_caseless_run_and_link_to_case(self) -> None:
         run_dir = self.temp / "old-run"
         write_run(run_dir, self.evidence_dir)

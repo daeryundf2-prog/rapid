@@ -41,6 +41,7 @@ from ...core.search_index.build import (
     read_index_meta,
     stale_reasons,
 )
+from ...core.search_index.query import QueryError
 from ...core.search_index.schema import INDEX_FILE_NAME
 from .analyses import (
     ACTIVE_STATUSES,
@@ -352,6 +353,7 @@ class ReviewMarks:
         self._marks: list[dict[str, object]] | None = None
         self._loaded = False
         self.truncated = False
+        self.error = ""
 
     def load(self) -> list[dict[str, object]] | None:
         if self._loaded:
@@ -378,16 +380,27 @@ class ReviewMarks:
                 connection.close()
         except sqlite3.Error as exc:
             LOGGER.warning("review marks unavailable for %s: %s", self.run_id, exc)
+            self.error = str(exc)
             return None
         self._marks = entries
         self.truncated = bool(truncated)
         return entries
 
+    def for_conditions(self) -> list[dict[str, object]] | None:
+        """:meth:`load` for ``review:`` conditions: a case DB that cannot be read is an error, not a case without marks."""
+        marks = self.load()
+        if self.error:
+            raise QueryError(f"케이스 DB를 읽지 못해 리뷰 조건으로 검색할 수 없습니다: {self.error}. 잠시 뒤 다시 검색하세요", status=503)
+        return marks
+
     def apply_truncation(self, result: dict[str, object], *, uses_review: bool) -> None:
-        """Never silently wrong: past ``REVIEW_MARK_LIMIT`` marks the response says so."""
-        if not self.truncated:
+        """Never silently wrong: past ``REVIEW_MARK_LIMIT`` marks, or without a readable case DB, the response says so."""
+        if self.error:
+            message = f"케이스 DB를 읽지 못해 판정이 있는지 확인할 수 없습니다: {self.error}. 판정 조건의 결과와 행의 판정 표시가 빠졌을 수 있습니다"
+        elif self.truncated:
+            message = f"리뷰 표시가 {REVIEW_MARK_LIMIT:,}건을 넘어 최근 {REVIEW_MARK_LIMIT:,}건만 반영했습니다"
+        else:
             return
-        message = f"리뷰 표시가 {REVIEW_MARK_LIMIT:,}건을 넘어 최근 {REVIEW_MARK_LIMIT:,}건만 반영했습니다"
         query = result.get("query") if isinstance(result.get("query"), dict) else {}
         parsed = query.get("parsed") if isinstance(query.get("parsed"), dict) else {}
         warnings = parsed.get("warnings")

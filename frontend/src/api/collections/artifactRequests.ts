@@ -14,6 +14,7 @@ export interface ArtifactKindPage {
     truncated?: unknown;
     filtered?: unknown;
     matched?: unknown;
+    unreadable_rows?: unknown;
   };
   sort?: unknown;
   sort_supported?: unknown;
@@ -124,7 +125,9 @@ export function kindTotal(page: ArtifactKindPage): number | null {
 }
 
 export function pageFlags(pages: ArtifactKindPage[]) {
+  const unreadable = pages.reduce((sum, p) => sum + (asNumber(p.pagination?.unreadable_rows) ?? 0), 0);
   return {
+    ...(unreadable ? { unreadableRows: unreadable } : {}),
     hasMore: pages.some((p) => p.pagination?.has_more === true || p.has_more === true),
     truncated: pages.some((p) => p.pagination?.truncated === true),
     scanned: pages.reduce((sum, p) => sum + (asNumber(p.pagination?.scanned) ?? 0), 0) || undefined,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
@@ -11,6 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from ....core.case_db import ACTIVE_MARK_SQL, CaseDatabase, CaseDatabaseError
+from ....core.case_db.run_attribution import run_is_imported
 from ....core.case_db.run_case import find_run_case
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.jobs import RunJobStore
@@ -125,13 +128,27 @@ def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
     }
 
 
+_IMPORT_LOCKS: weakref.WeakValueDictionary[Path, threading.Lock] = weakref.WeakValueDictionary()
+_IMPORT_LOCKS_GUARD = threading.Lock()
+
+
+def _import_lock(database_path: Path) -> threading.Lock:
+    """One import per case DB at a time in this server; the lock lives while a request holds it."""
+    with _IMPORT_LOCKS_GUARD:
+        lock = _IMPORT_LOCKS.get(database_path)
+        if lock is None:
+            lock = threading.Lock()
+            _IMPORT_LOCKS[database_path] = lock
+        return lock
+
+
 def ensure_case_database(
     store: RunJobStore,
     open_request_case_database: Callable[[str | Path], CaseDatabase],
     run_id: str,
     request: RunCaseDbEnsureRequest,
 ) -> dict[str, object]:
-    """Import the run into its case DB unless its evidence is already there."""
+    """Import the run into its case DB unless a whole import of it is already there."""
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
     default_database, default_case_id = canonical_run_case(job.summary, run_id)
@@ -139,16 +156,21 @@ def ensure_case_database(
     case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
     case_name = request.name or f"rapidtriage run {run_id}"
     try:
-        database = open_request_case_database(database_path)
-        storage = database.case_storage_summary(case_id)
-        already_imported = bool(storage["exists"]) and int(storage["summary"].get("evidence_source_count") or 0) > 0
-        import_result = None
-        if not already_imported:
-            import_result = database.import_run_output(
-                job.summary, case_id=case_id, case_name=case_name, api_run_id=run_id,
-                source_allowed=run_source_filter(job.summary),
-                actor=resolve_request_reviewer(None) or "local-user",
-            )
+        # WHY: two requests at once would both import the run and hold every evidence row twice.
+        with _import_lock(database_path):
+            database = open_request_case_database(database_path)
+            with database.connect() as connection:
+                already_imported = run_is_imported(connection, case_id, job.summary, api_run_id=run_id)
+            import_result = None
+            if not already_imported:
+                import_result = database.import_run_output(
+                    job.summary, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                    source_allowed=run_source_filter(job.summary),
+                    actor=resolve_request_reviewer(None) or "local-user",
+                    only_once=True,
+                )
+                if import_result.get("already_imported"):
+                    already_imported, import_result = True, None
             storage = database.case_storage_summary(case_id)
         return {
             "command": "case-db.ensure-run",
@@ -163,6 +185,13 @@ def ensure_case_database(
         }
     except (CaseDatabaseError, SearchError, OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc):
+            raise
+        raise HTTPException(
+            status_code=409,
+            detail=f"다른 작업이 이 케이스 DB에 쓰고 있어 준비하지 못했습니다: {database_path}. 끝난 뒤 다시 시도하세요.",
+        ) from exc
 
 
 def search_case_database(

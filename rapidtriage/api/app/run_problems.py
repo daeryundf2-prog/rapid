@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
@@ -17,6 +18,7 @@ from fastapi import HTTPException
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.evidence_display import EvidenceDisplay
 from ...core.jobs import RunJob, RunJobStore
+from ...core.moved_run import evidence_locator
 from ...core.report_codes import message_sentences
 from ...core.report_disclosures import (
     SILENT_STEP,
@@ -34,9 +36,10 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
-from .helpers import get_job, get_output_path
+from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
+from .unread_outputs import unread_output_message, unread_output_step, unread_outputs
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -70,6 +73,7 @@ FIXED_REASONS = {
     "reading-note": "결과를 읽을 때 알아 둘 점",
     "no-rows": "확인했으나 기록이 없는 항목",
     "internal-code": "내부 코드 (제조사 문의용)",
+    "output-unreadable": "읽지 못한 산출물",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
     "other-error": "그 밖의 오류",
@@ -169,7 +173,6 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     items += [_item("step-skipped", "notice", line) for line in grouped_lines(found.left_out)]
     if found.absent:
         items.append(_item("no-rows", "notice", absent_sentence(found.absent), count=len(found.absent)))
-        items += [_item("no-rows", "notice", finding.text, step=finding.step, count=0) for finding in found.absent_notes]
     # WHY: the timeline codes are the artifact types behind a count that the limits already state.
     items += [_item("internal-code", "notice", code.text, step=code.step) for code in found.codes if code.step != "timeline"]
     return items
@@ -201,7 +204,9 @@ def _reading_notes(summary: Mapping[str, object], reading: list[str], idle_tools
 
 
 def problem_level_counts(summary: Mapping[str, object]) -> dict[str, int]:
-    """``by_level`` of :func:`build_run_problems` for errors and warnings, without opening an output file."""
+    """``by_level`` of :func:`build_run_problems` for errors and warnings, without opening an output file.
+
+    An output that was lost after the run is therefore only in the problem list."""
     counts = {"error": 0, "warning": 0}
     for item in summary_problem_items(summary):
         if item["level"] in counts:
@@ -214,7 +219,9 @@ def problem_level_counts(summary: Mapping[str, object]) -> dict[str, int]:
     return counts
 
 
-def _parser_error_items(store: RunJobStore, run_id: str, summary: Mapping[str, object]) -> Iterator[dict[str, Any]]:
+def _parser_error_items(
+    store: RunJobStore, run_id: str, summary: Mapping[str, object], unread: Mapping[str, str]
+) -> Iterator[dict[str, Any]]:
     # Steps already count each provider's parser errors: outputs with a recorded 0 are not opened
     # (24 artifact JSONs, some tens of MB, on a real run).
     recorded = {str(step.get("name")): step.get("parser_error_count") for step in _rows(summary.get("steps"))}
@@ -226,8 +233,9 @@ def _parser_error_items(store: RunJobStore, run_id: str, summary: Mapping[str, o
         step = f"artifacts-{kind}"
         if recorded.get(step) == 0:
             continue
+        name = f"artifacts_{kind}"
         try:
-            errors = read_output_key(get_output_path(store, run_id, f"artifacts_{kind}"), "parser_errors")
+            errors = None if name in unread else read_output_key(get_output_path(store, run_id, name), "parser_errors")
         except HTTPException:
             errors = None
         if not isinstance(errors, list) or not errors:
@@ -253,7 +261,16 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
         failure = job.stated_failure
         return [_item("run-failed", "error", f"{failure['cause']} {failure['action']}", source="run")
                 if failure else _item("run-cancelled", "error", "처리 작업이 취소되었습니다", source="run")]
-    return [*_parser_error_items(store, run_id, summary), *summary_problem_items(summary)]
+    outputs = summary.get("outputs")
+    unread = unread_outputs(store, run_id, outputs) if isinstance(outputs, Mapping) else {}
+    return [
+        *(
+            _item("output-unreadable", "error", unread_output_message(reason), step=unread_output_step(name), source="output")
+            for name, reason in unread.items()
+        ),
+        *_parser_error_items(store, run_id, summary, unread),
+        *summary_problem_items(summary),
+    ]
 
 
 def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
@@ -301,6 +318,19 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "limit": limit,
         "groups": groups,
         "unanalyzed": build_unanalyzed_summary(
-            group_problems([*every, *partial_items(job.summary or {})], limit=0), run_summary=job.summary
+            group_problems([*every, *partial_items(job.summary or {})], limit=0), run_summary=_readable_summary(job)
         ),
     }
+
+
+def _readable_summary(job: RunJob) -> Mapping[str, object] | None:
+    """The run summary without evidence folders this request may not read (the app-data scan walks them)."""
+    if job.summary is None:
+        return None
+    roots = {str(root) for root in allowed_source_roots(job.summary, job=job)}
+    locate = evidence_locator(job.summary)
+    hidden = {
+        key for key in ("root", "scan_scope_root")
+        if job.summary.get(key) and str(Path(locate(str(job.summary[key]))).expanduser().resolve()) not in roots
+    }
+    return {key: value for key, value in job.summary.items() if key not in hidden}

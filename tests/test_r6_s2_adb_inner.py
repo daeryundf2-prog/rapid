@@ -340,6 +340,22 @@ class HostileNameTests(_Sandbox):
 
 
 class CapTests(_Sandbox):
+    def test_a_huge_name_header_is_refused_and_earlier_members_are_kept(self) -> None:
+        header = tarfile.TarInfo("././@PaxHeader")
+        header.type, header.size = tarfile.XHDTYPE, 100 * MIB
+        block = os.urandom(6_000).ljust(MIB, b"0")
+        good = tar_bytes([("apps/com.a/f/note.txt", b"note")]).rstrip(b"\0")
+        good += bytes(-len(good) % 512)
+        path = self.write_ab("a.ab", ab(good + header.tobuf(tarfile.USTAR_FORMAT) + block * 100, compressed=True))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+
+        rows = list(adb_backup.collect_adb_backup(path))
+
+        self.assertLess(tracemalloc.get_traced_memory()[1], 40 * MIB)
+        self.assertEqual((rows[0].details["status"], rows[0].details["member_count"]), ("partial", 1))
+        self.assertIn("104,857,600", rows[0].details["status_reason"])
+
     """Q-S2-4: per-database, count and total caps; memory stays bounded with a bomb."""
 
     def test_over_size_database_skipped(self) -> None:

@@ -4,13 +4,17 @@
 from __future__ import annotations
 import argparse
 import datetime as dt
+import filecmp
+import itertools
 import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterator, List, Optional
+
+from rapidtriage.core.extraction_failures import parse_tsk_recover_stderr
 
 from . import module_command, module_environment
 
@@ -19,6 +23,23 @@ VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
+
+
+def holds_other_content(src: Path, folder: Path) -> bool:
+    """Whether ``folder`` has a file of ``src`` under the same path with other content; rsync would skip that one."""
+    for dirpath, _, files in os.walk(src):
+        for name in files:
+            source = Path(dirpath) / name
+            target = folder / source.relative_to(src)
+            if target.is_file() and source.is_file() and not filecmp.cmp(source, target, shallow=False):
+                return True
+    return False
+
+
+def numbered_folders(folder: Path) -> Iterator[Path]:
+    yield folder
+    for number in itertools.count(2):
+        yield folder.with_name(f"{folder.name}-{number}")
 
 
 def rsync_copy(src: Path, dst: Path) -> None:
@@ -86,9 +107,13 @@ def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
         if start is None:
             print(f"[error] mmls could not find a FAT/exFAT/NTFS partition in {e01}"); return None
         extract_dir = stage_dir / "_extract"; extract_dir.mkdir(parents=True, exist_ok=True)
-        rec = subprocess.run(["tsk_recover", "-e", "-a", "-o", str(start), str(raw_img), str(extract_dir)], capture_output=True, text=True)
+        rec = subprocess.run(["tsk_recover", "-e", "-o", str(start), str(raw_img), str(extract_dir)], capture_output=True, text=True)
         if rec.returncode != 0:
             print(f"[error] tsk_recover failed: {rec.stderr.strip()}"); return None
+        incomplete = parse_tsk_recover_stderr(rec.stderr, extract_root=extract_dir)
+        if incomplete:
+            names = ", ".join(str(row["relative_path"] or f"inode {row['inode']}") for row in incomplete[:5])
+            print(f"[warn] {len(incomplete)} files of {e01} could not be read completely: {names}", file=sys.stderr)
         return extract_dir
     finally:
         if mount_dir.exists():
@@ -101,8 +126,9 @@ def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
                 print(f"[warn] cleanup failed for mount {mount_dir}: {messages}", file=sys.stderr)
 
 
-def collect_videos(src_root: Path, dest_root: Path) -> int:
-    count = 0
+def collect_videos(src_root: Path, dest_root: Path) -> tuple[int, int]:
+    """``(copied videos, videos that could not be copied)``."""
+    count = failed = 0
     for dirpath, _, files in os.walk(src_root):
         for name in files:
             p = Path(dirpath) / name
@@ -112,9 +138,10 @@ def collect_videos(src_root: Path, dest_root: Path) -> int:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     shutil.copy2(p, dst); count += 1
-                except Exception as e:
-                    print(f"[warn] copy failed {p} -> {dst}: {e}")
-    return count
+                except OSError as e:
+                    failed += 1
+                    print(f"[error] copy failed {p} -> {dst}: {e}", file=sys.stderr)
+    return count, failed
 
 
 def run_renamer(dest_root: Path, profiles: List[str], strict_ocr: bool, prefer_start: bool,
@@ -165,9 +192,10 @@ def cli(argv=None):
         if not src.exists():
             print(f"[skip] not found: {src}"); failures += 1; continue
         stamp = dt.datetime.now().strftime("%Y/%m/%d")
-        rollin = dest_root / stamp / src.stem
-        rollin.mkdir(parents=True, exist_ok=True)
+        folders = numbered_folders(dest_root / stamp / src.stem)
         if src.is_dir():
+            # WHY: two cards often use the same folder and file names (DCIM/0001.mp4); each evidence source keeps all its files.
+            rollin = next(folder for folder in folders if not folder.exists() or not holds_other_content(src, folder))
             print(f"[ingest:dir] {src} -> {rollin}")
             try:
                 rsync_copy(src, rollin)
@@ -175,19 +203,20 @@ def cli(argv=None):
                 print(f"[error] {exc}", file=sys.stderr)
                 failures += 1
                 continue
+            total_copied += sum(1 for path in src.rglob("*") if path.suffix.lower() in VIDEO_EXTS and path.is_file())
         elif src.suffix.lower() == ".e01":
+            rollin = next(folder for folder in folders if not folder.exists())
+            rollin.mkdir(parents=True)
             print(f"[ingest:e01] {src} -> {rollin}"); ensure_tools_or_warn()
             extract_dir = extract_from_e01(src, rollin / "_stage")
             if extract_dir is None:
                 print(f"[skip:e01] could not extract from {src}"); failures += 1; continue
-            total_copied += collect_videos(extract_dir, rollin)
+            copied, failed = collect_videos(extract_dir, rollin)
+            total_copied += copied
+            failures += failed
         else:
             print(f"[skip] unsupported source type: {src}"); failures += 1; continue
-        for dirpath, _, files in os.walk(rollin):
-            for name in files:
-                if Path(name).suffix.lower() in VIDEO_EXTS:
-                    total_copied += 1
-    print(f"Ingest complete. copied~={total_copied}")
+    print(f"Ingest complete. videos={total_copied} failures={failures}")
     failures += run_renamer(dest_root, profiles, args.strict_ocr, args.prefer_start, args.workers, args.max_ocr_per_run, extra_args)
     return 1 if failures else 0
 

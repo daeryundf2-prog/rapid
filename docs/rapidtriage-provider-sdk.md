@@ -71,9 +71,10 @@ diff tooling can attribute rows.
 
 `collect()` runs inside the collection harness in
 `rapidtriage/core/artifacts/`. If `collect()` raises, the run is not lost:
-the payload is emitted with `collection_status = "failed-isolated"`, an empty
-`artifacts` list, and a `parser_errors` entry naming the collector and error
-type. Plugins should still prefer yielding partial results plus
+the payload keeps the rows yielded before with
+`collection_status = "unreadable-partial"` (`"failed-isolated"` and an empty
+`artifacts` list when there were none), and a `parser_errors` entry names the
+collector and error type. Plugins should still prefer yielding partial results plus
 `details`-level error markers over raising.
 
 `supported()` is called outside the crash-isolation boundary — it must never

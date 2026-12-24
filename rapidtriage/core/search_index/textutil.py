@@ -51,6 +51,12 @@ def target_path_key(value: str) -> str:
     return text
 
 
+def epoch_ms(moment: dt.datetime) -> int:
+    """Epoch milliseconds of an aware ``moment``, in whole numbers (``timestamp() * 1000`` can lose one)."""
+    delta = moment - EPOCH
+    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+
+
 def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) -> int | None:
     """ISO 8601 text -> epoch milliseconds (UTC). Naive values use ``default_offset`` (UTC when None)."""
     if value is None or isinstance(value, bool):
@@ -68,10 +74,9 @@ def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) ->
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone(default_offset or dt.timedelta(0)))
     try:
-        delta = parsed - EPOCH
+        millis = epoch_ms(parsed)
     except (OverflowError, ValueError):
         return None
-    millis = delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
     # 1601..9999 sanity window (FILETIME zero, far-future garbage are not times).
     if millis < -11_644_473_600_000 or millis > 253_402_300_799_000:
         return None

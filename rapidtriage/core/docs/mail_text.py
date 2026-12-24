@@ -149,9 +149,24 @@ def _unique_strings(values: list[str]) -> list[str]:
     return unique
 
 
+_SCRIPT = re.compile(r"<script\b", re.IGNORECASE), re.compile(r"</script>", re.IGNORECASE)
+_STYLE = re.compile(r"<style\b", re.IGNORECASE), re.compile(r"</style>", re.IGNORECASE)
+
+
+def _without_elements(text: str, opening: re.Pattern[str], closing: re.Pattern[str]) -> str:
+    """``text`` with a space for each element; an opening tag that is never closed stays."""
+    kept: list[str] = []
+    position = 0
+    while (start := opening.search(text, position)) and (end := closing.search(text, start.end())):
+        kept += (text[position : start.start()], " ")
+        position = end.end()
+    return "".join((*kept, text[position:]))
+
+
 def _strip_markup(text: str) -> str:
-    text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    text = _without_elements(text, *_SCRIPT)
+    text = _without_elements(text, *_STYLE)
     # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text)
+    last = text.rfind(">") + 1
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text[:last]) + text[last:]
     return re.sub(r"\s+", " ", text).strip()

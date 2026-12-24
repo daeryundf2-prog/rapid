@@ -34,7 +34,10 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .case_db.run_attribution import attributed_evidence_source_id
+from .case_db.run_attribution import (
+    attributed_evidence_source_id,
+    unread_import_warning,
+)
 from .case_db.run_search_rows import (
     IMPORT_REVISION,
     ROW_FIELDS_MISSED,
@@ -604,14 +607,20 @@ def fts_unified_matches(
 
 
 def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[str]:
-    """What the case DB index of this run cannot find because an older version built it."""
+    """What the case DB index of this run cannot find: an older version built it, or an output could not be read."""
     try:
         with contextlib.closing(sqlite3.connect(sqlite_file_uri(db_path), uri=True)) as connection:
             source_id = attributed_evidence_source_id(connection, summary)
-            warning = outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED) if source_id is not None else ""
+            if source_id is None:
+                return []
+            case_id = str(connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0])
+            warnings = [
+                outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED),
+                unread_import_warning(connection, case_id, source_id),
+            ]
     except sqlite3.Error:
         return []
-    return [warning] if warning else []
+    return [warning for warning in warnings if warning]
 
 
 class _SearchContext:
@@ -638,8 +647,8 @@ class _SearchContext:
         self.evidence_source_id = 0
         self.whole_rows = False
 
-    def matched(self, haystack: str) -> list[str]:
-        return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan)
+    def matched(self, haystack: str, scan: SourceScan) -> list[str]:
+        return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan, scan=scan)
 
     def match_metadata(self, haystack: str) -> dict[str, object]:
         return build_search_match_metadata(haystack, self.keywords, search_options=self.search_options)
@@ -688,7 +697,7 @@ def _documents(connection: sqlite3.Connection, context: _SearchContext, scan: So
             continue
         body = str(row["body"] or "")
         haystack = f"{row['title'] or ''}\n{body}"
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         if result_index_by_path is None:
@@ -757,7 +766,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         if candidate is None:
             continue
         haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         path = str(candidate.get("path", ""))
@@ -810,7 +819,7 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
         if not collector.accepts_path(path):
             continue
         haystack = json_search_text(json.dumps(stored, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         output_name = str(locator.get("output_name") or "")
@@ -851,7 +860,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
             continue
         raw = dict(details["raw"])
         haystack = json_search_text(json.dumps(raw, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         sources = raw.get("sources")
@@ -913,7 +922,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
                 "summary": row["description"],
             }
         haystack = json_search_text(json.dumps(event, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         collector.add(

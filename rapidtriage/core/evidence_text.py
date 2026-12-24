@@ -14,6 +14,8 @@ can hold lone surrogates (``"doc\ud800.txt"``; Python's ``surrogateescape`` give
   ``doc%ud800.txt`` (:func:`plain_text`, ``errors=PLAIN_ERRORS``). ``%`` because a backslash would
   read as a folder separator. A file can really be named ``doc%ud800.txt``, so plain text does not
   tell the two apart: the row carries ``"name_invalid_unicode": true`` and the JSON value decides.
+* **Reports** also show a direction control as ``[U+202E]`` (:func:`visible_direction`): left in, it
+  reorders what is read after it, such as the extension of the name or the hash on the same line.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ from urllib.parse import quote
 JSON_ERRORS = "backslashreplace"
 PLAIN_ERRORS = "rapidtriage.plain"
 INVALID_UNICODE_FIELD = "name_invalid_unicode"
+BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_BIDI_MARKS = {ord(char): f"[U+{ord(char):04X}]" for char in BIDI_CONTROLS}
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 _KEY_SURROGATE = re.compile(r"([\\%])u(d[89a-f][0-9a-f]{2})")
@@ -53,6 +57,11 @@ def is_invalid_unicode(text: str) -> bool:
 def plain_text(text: str) -> str:
     """``text`` for an output that is not JSON: a lone surrogate becomes ``%ud800``."""
     return text if text.isascii() else _LONE_SURROGATE.sub(_percent_escape, text)
+
+
+def visible_direction(text: str) -> str:
+    """``text`` with each direction control shown as ``[U+202E]`` instead of acting on the line."""
+    return text if text.isascii() else text.translate(_BIDI_MARKS)
 
 
 def json_text(value: object, **options: object) -> str:

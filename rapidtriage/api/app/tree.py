@@ -57,6 +57,7 @@ from .questions import question_answers
 from .routes_installed_programs import tree_installed_programs_node
 from .routes_user_activity import tree_user_activity_node
 from .triage_flags import kind_flag_counts, tree_flags_section
+from .unread_outputs import unread_output_message, unread_output_step, unread_outputs
 
 SUMMARY_SCAN_BYTES = 65536
 # A top-level value cut by the head window is retried with a larger window up to this size.
@@ -226,11 +227,11 @@ def kind_facets(store: RunJobStore, run_id: str, kind: str) -> dict[str, Any]:
     try:
         path = get_output_path(store, run_id, name)
         payload = store.read_output(run_id, name)
+        if not isinstance(payload, dict):
+            return {}
+        key = (kind, *_file_signature(path), *_file_signature(jsonl_records_path(payload, path)))
     except (HTTPException, RuntimeError, OSError, ValueError):
         return {}
-    if not isinstance(payload, dict):
-        return {}
-    key = (kind, *_file_signature(path), *_file_signature(jsonl_records_path(payload, path)))
     with _FACET_LOCK:
         cached = _FACET_CACHE.get(key)
         if cached is not None:
@@ -653,21 +654,22 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
         )
 
     # --- 아티팩트: group -> kind -> artifact_type ---------------------------
-    kind_summaries: dict[str, dict[str, Any]] = {}
-    for name in sorted(outputs):
-        if not name.startswith("artifacts_"):
-            continue
-        kind = name.removeprefix("artifacts_")
-        try:
-            kind_summaries[kind] = read_output_summary(get_output_path(store, run_id, name))
-        except HTTPException:
-            kind_summaries[kind] = {}
+    unread = unread_outputs(store, run_id, outputs)
+    kind_summaries: dict[str, dict[str, Any]] = {
+        name.removeprefix("artifacts_"): {} if name in unread else read_output_summary(get_output_path(store, run_id, name))
+        for name in sorted(outputs)
+        if name.startswith("artifacts_")
+    }
 
     artifacts_total = int(counts.get("artifacts") or 0)
     facets = {kind: kind_facets(store, run_id, kind) for kind in kind_summaries}
     artifact_groups = build_artifact_domain_groups(
         kind_summaries, flags_summary=flags_summary, kind_facets={kind: item for kind, item in facets.items() if item}
     )
+    for kind_node in (node for group in artifact_groups for node in group["children"]):
+        reason = unread.get(f"artifacts_{kind_node['kind']}")
+        if reason is not None:
+            kind_node.update(state="failed", disabled=True, reason=unread_output_message(reason))
     if artifacts_total or artifact_groups:
         nodes.append(
             _node("artifacts", "아티팩트", artifacts_total, children=artifact_groups, collection="artifacts")
@@ -714,6 +716,7 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
             deleted=deleted_file_count(store, run_id, files_summary) if "files" in outputs else 0,
             documents=int(counts.get("document_candidates") or 0),
             events=int(counts.get("timeline_events") or 0),
+            unread=unread,
         ),
     }
     # 특이사항 (viewer-families U-F4): absent while the run has no completed triage-flags set.
@@ -974,15 +977,16 @@ def build_run_issues(store: RunJobStore, run_id: str) -> dict[str, Any]:
 
     outputs = job.summary.get("outputs")
     if isinstance(outputs, dict):
+        unread = unread_outputs(store, run_id, outputs)
+        rows.extend(
+            {"step": unread_output_step(name), "kind": "산출물 오류", "level": "error", "message": unread_output_message(reason)}
+            for name, reason in unread.items()
+        )
         for name in sorted(outputs):
-            if not name.startswith("artifacts_"):
+            if not name.startswith("artifacts_") or name in unread:
                 continue
             kind = name.removeprefix("artifacts_")
-            try:
-                path = get_output_path(store, run_id, name)
-            except HTTPException:
-                continue
-            parser_errors = read_output_key(path, "parser_errors")
+            parser_errors = read_output_key(get_output_path(store, run_id, name), "parser_errors")
             if not isinstance(parser_errors, list):
                 continue
             for error in parser_errors:

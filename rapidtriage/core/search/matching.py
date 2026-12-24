@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping, Sequence
 
 from ..evidence_text import plain_text
-from ..search_index.regex_guard import RegexRejected, analyze_regex
+from ..search_budget import SourceScan
+from ..search_index.regex_guard import (
+    GuardedRegex,
+    RegexRejected,
+    RowTimeout,
+    analyze_regex,
+)
 from ..textnorm import normalize_nfc, normalize_search_text
 from .outputs import SearchError
 
 SEARCH_FEATURE_GAP_ID = "#61"
+REGEX_ROW_SECONDS = 2.0
 
 
 def normalize_search_mode(value: str) -> str:
@@ -80,7 +88,7 @@ def build_keyword_match_plan(
         }
         if mode == "regex":
             try:
-                entry["regex"] = re.compile(normalize_nfc(keyword), flags=re.IGNORECASE | re.MULTILINE)
+                entry["regex"] = GuardedRegex(re.compile(normalize_nfc(keyword), flags=re.IGNORECASE | re.MULTILINE))
             except re.error:
                 entry["regex"] = None
         elif mode == "fuzzy":
@@ -92,18 +100,29 @@ def build_keyword_match_plan(
     return plan
 
 
+def _regex_matches(pattern: GuardedRegex, text: str, scan: SourceScan | None) -> bool:
+    """Whether ``pattern`` is in ``text``; :class:`RowTimeout` when the time of ``scan`` is too short to tell."""
+    if scan is None or scan.deadline is None:
+        return pattern.compiled.search(text) is not None
+    return pattern.matches_by(text, min(scan.deadline, time.monotonic() + REGEX_ROW_SECONDS))
+
+
 def match_keywords(
     text: str,
     keywords: Sequence[str],
     *,
     search_options: Mapping[str, object] | None = None,
     plan: Sequence[Mapping[str, object]] | None = None,
+    scan: SourceScan | None = None,
 ) -> list[str]:
+    """The ``keywords`` found in ``text``. A regular expression keeps to the time limit of ``scan``; a row it
+    could not check to the end is counted in ``scan.unchecked``."""
     entries = list(plan) if plan is not None else build_keyword_match_plan(keywords, search_options=search_options)
     lower: str | None = None
     nfc_text: str | None = None
     tokens: set[str] | None = None
     matched: list[str] = []
+    unchecked = False
     for entry in entries:
         keyword = str(entry["keyword"])
         mode = str(entry["mode"])
@@ -113,8 +132,11 @@ def match_keywords(
                 continue
             if nfc_text is None:
                 nfc_text = normalize_nfc(text)
-            if pattern.search(nfc_text):
-                matched.append(keyword)
+            try:
+                if _regex_matches(pattern, nfc_text, scan):
+                    matched.append(keyword)
+            except RowTimeout:
+                unchecked = True
             continue
         if mode == "fuzzy":
             if fuzzy_keyword_matches(
@@ -136,6 +158,8 @@ def match_keywords(
                 tokens = set(tokenize_folded_words(lower))
             if stems & tokens:
                 matched.append(keyword)
+    if unchecked and scan is not None:
+        scan.unchecked += 1
     return matched
 
 
@@ -196,6 +220,19 @@ def build_search_match_metadata(
     return metadata
 
 
+def _nearest_distance(left: Sequence[int], right: Sequence[int]) -> int:
+    """The smallest distance between a position of ``left`` and one of ``right`` (both ascending, not empty)."""
+    nearest = abs(left[0] - right[0])
+    i = j = 0
+    while i < len(left) and j < len(right):
+        nearest = min(nearest, abs(left[i] - right[j]))
+        if left[i] < right[j]:
+            i += 1
+        else:
+            j += 1
+    return nearest
+
+
 def proximity_summary(text: str, keywords: Sequence[str], *, window: int) -> dict[str, object]:
     tokens = tokenize_words(text)
     if not tokens:
@@ -215,11 +252,9 @@ def proximity_summary(text: str, keywords: Sequence[str], *, window: int) -> dic
     items = list(positions.items())
     for left_index, (left_keyword, left_positions) in enumerate(items):
         for right_keyword, right_positions in items[left_index + 1 :]:
-            for left_pos in left_positions:
-                for right_pos in right_positions:
-                    distance = abs(left_pos - right_pos)
-                    if nearest is None or distance < nearest[0]:
-                        nearest = (distance, left_keyword, right_keyword)
+            distance = _nearest_distance(left_positions, right_positions)
+            if nearest is None or distance < nearest[0]:
+                nearest = (distance, left_keyword, right_keyword)
     matched = nearest is not None and nearest[0] <= window
     return {
         "matched": matched,

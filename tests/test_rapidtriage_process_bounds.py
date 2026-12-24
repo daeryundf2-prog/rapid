@@ -25,6 +25,16 @@ class ChildProcessBoundaryTests(unittest.TestCase):
         self.assertEqual(result.returncode, CHILD_TIMEOUT_EXIT_CODE)
         self.assertIn("timed out", result.stderr)
 
+    def test_a_stopped_tool_keeps_what_it_printed(self) -> None:
+        script = "import sys, time; sys.stdout.buffer.write(bytes([255]) + b' a.txt'); sys.stdout.flush(); time.sleep(60)"
+        result = run_bounded_command([sys.executable, "-c", script], timeout_seconds=2)
+        self.assertEqual(result.returncode, CHILD_TIMEOUT_EXIT_CODE)
+        self.assertTrue(result.stdout.endswith(" a.txt"), result.stdout)
+
+    def test_output_in_another_encoding_does_not_raise(self) -> None:
+        script = "import sys; sys.stderr.buffer.write(bytes([255]) + b' a.txt')"
+        self.assertTrue(run_bounded_command([sys.executable, "-c", script]).stderr.endswith(" a.txt"))
+
     def test_boundary_profile_does_not_claim_sandboxing(self) -> None:
         profile = child_process_boundary_profile()
         self.assertIs(profile["hostile_evidence_sandboxed"], False)

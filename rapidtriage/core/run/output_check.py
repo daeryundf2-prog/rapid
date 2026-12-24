@@ -1,4 +1,4 @@
-"""Whether a run can write its results into an output folder: placement, write access and free space."""
+"""Whether a run can write its results into an output folder: placement, earlier results, write access, free space."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from ..e01_native.limits import native_min_free_bytes
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
 from ..write_probe import probe_write
+from .output_claim import other_evidence_problem
 
 OK = "ok"
 WARN = "warn"
@@ -190,6 +191,9 @@ def check_run_output(
 
     def check() -> OutputCheck:
         problem = _placement_problem(source, output_dir, allow_in_evidence=allow_in_evidence, read_only=read_only)
+        if problem is not None:
+            return blocked(output_dir, problem)
+        problem = other_evidence_problem(source, output_dir)
         if problem is not None:
             return blocked(output_dir, problem)
         folder, problem = _existing_folder(output_dir)

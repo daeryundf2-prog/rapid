@@ -60,11 +60,12 @@ class RunDisclosures:
     reading: list[str] = field(default_factory=list)
     left_out: list[Finding] = field(default_factory=list)
     absent: list[str] = field(default_factory=list)
-    absent_notes: list[Finding] = field(default_factory=list)
     idle_tools: list[str] = field(default_factory=list)
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
+    partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
+    skipped_links: list[str] = field(default_factory=list)
     recorded: bool = True
 
     def add(self, text: str, step: str = "") -> None:
@@ -84,9 +85,11 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     recorded = mapping(run_summary.get("disclosures"))
     planned = _plan_tasks(run_summary)
     _add_checks(found, run_summary)
+    notes: list[Finding] = []
     for step in rows(run_summary.get("steps")):
         if step.get("name") != SILENT_STEP:
-            _add_step(found, step, recorded, planned)
+            _add_step(found, notes, step, recorded, planned)
+    found.reading += grouped_lines(notes)
     _add_unfinished_tasks(found, run_summary, planned)
     named = {step.get("name") for step in rows(run_summary.get("steps"))}
     for name, codes in mapping(recorded.get("caps")).items():
@@ -97,11 +100,7 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_indicators(found, mapping(recorded.get("indicators")))
     _add_reading_notes(found, recorded)
     _add_tools(found, run_summary, recorded)
-    skipped = rows(mapping(run_summary.get("carving")).get("skipped"))
-    if skipped:
-        found.add(f"읽지 못한 파일 {len(skipped):,}개는 카빙에서 건너뛰었습니다.", "carve")
-        display = EvidenceDisplay.for_run(run_summary)
-        found.skipped_paths = [display.show(str(row.get("path") or "")) for row in skipped]
+    _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
     return found
 
 
@@ -132,8 +131,8 @@ def step_kind(name: object) -> str:
     return str(name or "").removeprefix("artifacts-")
 
 
-def is_absent(step: Mapping[str, object]) -> bool:
-    """Whether the step is a collector that ran to its end and found nothing, with no sign of a miss."""
+def _found_nothing(step: Mapping[str, object]) -> bool:
+    """Whether the step is a collector that ran to its end without a row, with no sign of a miss."""
     return (
         str(step.get("name") or "").startswith("artifacts-")
         and step.get("status") in FINISHED_STATUSES
@@ -152,8 +151,13 @@ def grouped_lines(findings: Iterable[Finding]) -> list[str]:
 
 
 def _add_step(
-    found: RunDisclosures, step: Mapping[str, object], recorded: Mapping[str, object], planned: Mapping[str, Mapping[str, object]]
+    found: RunDisclosures,
+    notes: list[Finding],
+    step: Mapping[str, object],
+    recorded: Mapping[str, object],
+    planned: Mapping[str, Mapping[str, object]],
 ) -> None:
+    """``notes`` takes what the step says about reading its result."""
     name = str(step.get("name") or "")
     kind = step_kind(name)
     messages = [str(item) for item in step.get("warning_messages") or [] if item]  # type: ignore[union-attr]
@@ -192,9 +196,9 @@ def _add_step(
         unchosen = [text for text in sentences if text.endswith(NOT_CHOSEN)][:1] and [NOT_CHOSEN]
         found.left_out.append(Finding(" ".join(dict.fromkeys(unchosen or sentences)) or "실행하지 않았습니다.", name))
         return
-    if is_absent(step):
+    # WHY: a collector without a row that left a note may have met records it did not read, so it is not reported as absent.
+    if _found_nothing(step) and not sentences:
         found.absent.append(kind)
-        found.absent_notes.extend(Finding(text, name) for text in sentences)
         return
     level = str(step.get("warning_level") or "none")
     if status not in FINISHED_STATUSES and not sentences:
@@ -206,7 +210,7 @@ def _add_step(
         sentences = [" ".join(text for text in ("끝까지 처리하지 못했습니다.", *said, kept) if text)]
     for text in sentences:
         if text == _NO_KEYWORD or (status in FINISHED_STATUSES and level in ("none", "notice")):
-            found.reading.append(Finding(text, name).line)
+            notes.append(Finding(text, name))
         else:
             found.add(text, name)
     for text in limits:
@@ -294,6 +298,19 @@ def failure_checks(run_summary: Mapping[str, object]) -> list[Mapping[str, objec
     explained = {f"artifact-yield-{task_id}" for task_id in stopped} | ({"files-scanned"} if "files" in stopped else set())
     checks = rows(mapping(run_summary.get("silent_failure_detection")).get("checks"))
     return [check for check in checks if str(check.get("id") or "") not in explained]
+
+
+def _add_carving(found: RunDisclosures, carving: Mapping[str, object], display: EvidenceDisplay) -> None:
+    skipped, partly, links = rows(carving.get("skipped")), rows(carving.get("partly_searched")), carving.get("skipped_links") or []
+    if skipped:
+        found.add(f"읽지 못한 파일 {len(skipped):,}개는 카빙에서 건너뛰었습니다.", "carve")
+        found.skipped_paths = [display.show(str(row.get("path") or "")) for row in skipped]
+    if partly:
+        found.add(f"파일 {len(partly):,}개는 앞부분에서만 찾았고 그 뒤는 확인하지 못했습니다.", "carve")
+        found.partly_searched = [(display.show(str(row["path"])), row["size"], row["searched_bytes"]) for row in partly]  # type: ignore[misc]
+    if links:
+        found.add(f"입력 폴더 밖을 가리키는 링크 {len(links):,}개는 따라가지 않아 그 내용은 보지 않았습니다.", "carve")  # type: ignore[arg-type]
+        found.skipped_links = [display.show(str(path)) for path in links]  # type: ignore[attr-defined]
 
 
 def _add_checks(found: RunDisclosures, run_summary: Mapping[str, object]) -> None:

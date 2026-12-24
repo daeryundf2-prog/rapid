@@ -123,6 +123,40 @@ class ArtifactExportJobTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def _cover(self, source: dict[str, object]) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source}),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
+            workbook = load_workbook(result["output"])
+            try:
+                return {row[0]: row[1] for row in workbook["표지"].values if len(row) > 1}
+            finally:
+                workbook.close()
+
+    def test_cover_names_the_image_and_the_hash_the_run_recorded(self) -> None:
+        image = "D:\\ev\\BSH.E01"
+        integrity = {"path": image, "hash_status": "computed", "sha256": "ab" * 32}
+        cover = self._cover({"type": "e01", "source_path": image, "source_integrity": integrity})
+        self.assertEqual(cover["증거명"], "BSH.E01")
+        self.assertEqual(
+            cover["무결성 상태"], f"원본 SHA-256 기록 1/1개 파일(취득 해시와의 대조 여부는 기록 없음): BSH.E01 {'ab' * 32}"
+        )
+
+        parts = [{"path": "/ev/a.001", "hash_status": "computed", "sha256": "cd" * 32}, {"path": "/ev/a.002", "hash_status": "deferred-large-source"}]
+        cover = self._cover({"type": "raw-image", "source_path": "/ev/a.001", "source_integrity": parts})
+        self.assertEqual(cover["증거명"], "a.001")
+        self.assertIn("기록 1/2개 파일", cover["무결성 상태"])
+        self.assertIn("a.002 (파일이 커서 처리할 때 계산하지 않았습니다.)", cover["무결성 상태"])
+
+    def test_cover_of_a_folder_claims_no_hash(self) -> None:
+        cover = self._cover({"type": "folder", "source_path": "/cases/out/stage/fs"})
+        self.assertEqual((cover["증거명"], cover["무결성 상태"]), ("fs", "미확인"))
+
     def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -238,6 +272,35 @@ class ArtifactExportJobTests(unittest.TestCase):
                     "artifact-export-manifest": hashlib.sha256(manifest.content).hexdigest(),
                 },
             )
+
+    def test_an_export_that_failed_while_saving_never_replaces_or_becomes_the_download(self) -> None:
+        def disk_full(_workbook, path) -> None:
+            Path(path).write_bytes(b"PK\x03\x04 cut off")
+            raise OSError(errno.ENOSPC, "synthetic full disk")
+
+        with tempfile.TemporaryDirectory() as tmp_dir, _client(RunJobStore()) as client:
+            run_id = _completed_run(client, tmp_dir)
+            url = f"/api/runs/{run_id}/artifact-export"
+
+            def export() -> object:
+                self.assertEqual(client.post(url).status_code, 202)
+                return _poll_status(client, run_id, until={"completed", "failed"})["status"]
+
+            with patch("openpyxl.workbook.workbook.Workbook.save", disk_full):
+                self.assertEqual(export(), "failed")
+            self.assertEqual(client.get(f"{url}/file").status_code, 409)
+            self.assertEqual(export(), "completed")
+            finished = client.get(f"{url}/file").content
+            with patch("openpyxl.workbook.workbook.Workbook.save", disk_full):
+                self.assertEqual(export(), "failed")
+            self.assertEqual(client.get(f"{url}/file").content, finished)
+            run_dir = Path(tmp_dir) / "run-out"
+            self.assertEqual(list(run_dir.glob(".*.part")), [])
+            workbook = run_dir / "rapidtriage-artifact-export.xlsx"
+            workbook.write_bytes(finished[:-1] + b"\x01")
+            changed = client.get(f"{url}/file")
+            self.assertEqual(changed.status_code, 409)
+            self.assertIn("해시 목록과 맞지 않습니다", changed.json()["detail"])
 
     def test_status_is_none_before_any_export_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

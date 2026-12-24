@@ -7,7 +7,7 @@ import math
 import re
 
 from ..query import QueryError, Value
-from ..textutil import parse_offset
+from ..textutil import epoch_ms, parse_offset
 
 TS_LAST_MS = 253_402_300_799_999  # 9999-12-31T23:59:59.999Z
 DURATION_RE = re.compile(r"^(\d{1,6})\s*([smhdw])$", re.IGNORECASE)
@@ -115,7 +115,7 @@ def resolve_time(text: str, position: int, *, end: bool, tz: dt.timedelta, ref_m
         second = int(parts["s"] or 0)
         micro = int((parts["f"] or "0")[:6].ljust(6, "0"))
         moment = dt.datetime(year, month, day, hour, minute, second, micro, tzinfo=dt.timezone(zone))
-        start_ms = int(moment.timestamp() * 1000)
+        start_ms = epoch_ms(moment)
     except (ValueError, OverflowError) as exc:
         raise QueryError(f"없거나 다룰 수 없는 날짜·시각입니다: {value}", position) from exc
     if not end or parts["f"]:
@@ -129,9 +129,9 @@ def resolve_time(text: str, position: int, *, end: bool, tz: dt.timedelta, ref_m
             step = dt.timedelta(days=1)
         elif parts["mo"]:
             nxt = moment.replace(year=year + (month == 12), month=1 if month == 12 else month + 1)
-            return int(nxt.timestamp() * 1000) - 1
+            return epoch_ms(nxt) - 1
         else:
-            return int(moment.replace(year=year + 1).timestamp() * 1000) - 1
-        return int((moment + step).timestamp() * 1000) - 1
+            return epoch_ms(moment.replace(year=year + 1)) - 1
+        return epoch_ms(moment + step) - 1
     except (ValueError, OverflowError):
         return TS_LAST_MS  # the end of year 9999: one step later is past datetime's range

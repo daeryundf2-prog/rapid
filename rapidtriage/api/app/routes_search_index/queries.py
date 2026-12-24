@@ -133,7 +133,7 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
             meta,
             query_request,
             budget=Budget(DEFAULT_BUDGET_SECONDS, cancel),
-            review_provider=marks.load,
+            review_provider=marks.for_conditions,
             review_lookup=marks.overlay,
             hashset_resolver=hash_set_path,
             stale_reasons=stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state),
@@ -177,7 +177,7 @@ async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, r
             body.options.to_options(),
             offset=body.offset,
             budget=Budget(DEFAULT_BUDGET_SECONDS, cancel),
-            review_provider=marks.load,
+            review_provider=marks.for_conditions,
             review_truncated=lambda: marks.truncated,
             hashset_resolver=hash_set_path,
         )

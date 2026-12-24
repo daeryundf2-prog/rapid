@@ -13,7 +13,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
+import os
 import re
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -31,6 +33,7 @@ from .task_labels import TASK_LABELS
 
 if TYPE_CHECKING:
     from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+    from openpyxl.worksheet.worksheet import Worksheet
 
 __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
@@ -39,6 +42,7 @@ __all__ = [
     "CUT_TEXT_COVER_KEY",
     "MAX_SHEET_DATA_ROWS",
     "ArtifactTypeSource",
+    "artifact_export_is_whole",
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
@@ -47,6 +51,7 @@ __all__ = [
     "unique_sheet_title",
     "with_evidence_paths",
     "write_artifact_export_manifest",
+    "xlsx_cell_value",
 ]
 
 COVER_SHEET_NAME = "표지"
@@ -150,9 +155,12 @@ def _stored_length(text: str) -> int:
     return len(text) + sum(1 for char in text if char > "\uffff")
 
 
-def _safe_cell_value(
-    sheet: WriteOnlyWorksheet, value: object, altered: Counter[str], cut: Counter[str]
+def xlsx_cell_value(
+    sheet: WriteOnlyWorksheet | Worksheet, value: object, altered: Counter[str], cut: Counter[str]
 ) -> object:
+    """``value`` as a cell of ``sheet`` that Excel shows unchanged and never runs as a formula.
+
+    ``altered`` and ``cut`` count, by sheet title, the cells that lost control characters or the end of a long text."""
     if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
     text = value if isinstance(value, str) else str(value)
@@ -230,7 +238,7 @@ def _cover_rows(
 ) -> Iterator[list[object]]:
     yield ["전체 아티팩트 내보내기 표지"]
     for key, value in cover.items():
-        yield [key, _safe_cell_value(sheet, value, altered, cut)]
+        yield [key, xlsx_cell_value(sheet, value, altered, cut)]
 
 
 def _changed_cells_note(changed: Counter[str], what: str) -> str:
@@ -284,11 +292,11 @@ def build_artifact_export_workbook(
             this_part_count = min(remaining, MAX_SHEET_DATA_ROWS)
             title = label if part == 1 else f"{label} ({part})"
             sheet = workbook.create_sheet(unique_sheet_title(title, used_titles))
-            sheet.append([_safe_cell_value(sheet, f"{label} ({this_part_count}건)", altered, cut)])
-            sheet.append([_safe_cell_value(sheet, header, altered, cut) for header in headers])
+            sheet.append([xlsx_cell_value(sheet, f"{label} ({this_part_count}건)", altered, cut)])
+            sheet.append([xlsx_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                cells = [_safe_cell_value(sheet, row.get(field), altered, cut) for field in fields]
+                cells = [xlsx_cell_value(sheet, row.get(field), altered, cut) for field in fields]
                 if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
                     cells.append(INVALID_UNICODE_FIELD)
                 sheet.append(cells)
@@ -321,7 +329,12 @@ def build_artifact_export_workbook(
     cover_sheet.append(
         [CUT_TEXT_COVER_KEY, _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")]
     )
-    workbook.save(output_path)
+    partial = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.part")
+    try:
+        workbook.save(partial)
+        os.replace(partial, output_path)
+    finally:
+        partial.unlink(missing_ok=True)
     if progress is not None:
         progress(total_rows)
     return {
@@ -385,6 +398,20 @@ def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: Evid
             shown[key] = text
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown
+
+
+def artifact_export_is_whole(output_path: Path, manifest_path: Path) -> bool:
+    """Whether the workbook has the size and SHA-256 its manifest lists: both belong to one finished export."""
+    try:
+        with manifest_path.open(encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
+            listed = {row.get("파일명"): row for row in csv.DictReader(handle)}.get(output_path.name)
+    except (OSError, csv.Error):
+        return False
+    return (
+        listed is not None
+        and listed.get("크기(byte)") == str(output_path.stat().st_size)
+        and listed.get("SHA-256") == compute_hashes_fresh(output_path)["sha256"]
+    )
 
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:

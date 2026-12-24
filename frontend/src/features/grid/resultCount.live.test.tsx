@@ -14,7 +14,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
-import { TRUNCATED_NOTICE } from "./GridToolbar";
+import { TRUNCATED_NOTICE, unreadableRowsNotice } from "./GridToolbar";
 import {
   fileCandidates,
   filesHandler,
@@ -122,6 +122,27 @@ it.each([
   await advance(10);
   expect(screen.getByTestId("filter-result-count").textContent).toBe(shown);
   expect(screen.queryByText(TRUNCATED_NOTICE) !== null).toBe(truncated);
+});
+
+it("rows that could not be read are named as such, not as a cap", async () => {
+  const pagination = { filtered: true, truncated: true, total: null, matched: null, unreadable_rows: 301 };
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          eventlog: {
+            artifacts: [{ artifact_type: "e", path: "C:/x/Security.evtx", details: {}, record_index: 4 }],
+            record_count: 601,
+            matched: null,
+            pagination,
+          },
+        },
+      }),
+  });
+  renderWithClient(<DataGrid collection={{ id: "artifacts", kind: "eventlog" }} />);
+  await advance(10);
+  expect(screen.getByText(unreadableRowsNotice(301)).textContent).toContain("301행 이상을 읽지 못해");
+  expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
 });
 
 const filesView = (dir?: string) => (

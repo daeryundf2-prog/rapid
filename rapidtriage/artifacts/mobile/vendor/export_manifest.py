@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.hash_cache import read_hashed_bytes
 from ....core.independent_reference import not_validated
 from ....core.report_grade import as_mapping
-from ..._shared import optional_text
+from ..._shared import JSON_READ_ERRORS, optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     MAX_ROWS_PER_SOURCE,
@@ -72,7 +72,7 @@ def build_vendor_export_manifest_profile(
             # WHY: Keep the digest of the original sidecar bytes when decoding a non-UTF-8 export for display.
             manifest = json.loads(manifest_bytes.decode("utf-8", errors="replace"))
             profile["warnings"] = ["Vendor export metadata sidecar was not valid UTF-8; decoded with replacement characters."]
-    except json.JSONDecodeError as exc:
+    except JSON_READ_ERRORS as exc:
         profile.update({"parse_status": "failed", "error": str(exc), "warnings": ["Vendor export metadata sidecar is not valid JSON."]})
         return profile
     if not isinstance(manifest, Mapping):

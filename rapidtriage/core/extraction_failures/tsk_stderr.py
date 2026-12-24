@@ -13,7 +13,7 @@ from .stage_files import WINDOWS_MAX_PATH, windows_path_length
 
 _STDERR_TOKEN_RE = re.compile(
     r"Error Creating File \((?P<create>.*?)\)(?=Error |\r?\n|$)"
-    r"|Error writing file (?P<write>[^\r\n]*?)(?=Error Creating File \(|\r?\n|$)"
+    r"|Error writing file:? (?P<write>[^\r\n]*?)(?=Error Creating File \(|\r?\n|$)"
     r"|Error extracting file from image \((?P<extract>[^\r\n]*)\)"
 )
 _STDERR_META_RE = re.compile(r"Meta:\s*(\d+)")
@@ -26,7 +26,8 @@ def _relative_to_root(logged: str, extract_root: Path | str | None) -> str | Non
     root = str(extract_root).replace("/", "\\").rstrip("\\")
     candidate = logged.replace("/", "\\")
     if candidate.lower().startswith(root.lower() + "\\"):
-        return candidate[len(root) + 1 :].replace("\\", "/")
+        # WHY: tsk_recover joins the output folder and the evidence path with a second separator.
+        return candidate[len(root) + 1 :].replace("\\", "/").lstrip("/")
     return None
 
 

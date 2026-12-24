@@ -22,7 +22,7 @@ import type { Pivot } from "./pivots";
 
 export interface PivotCount {
   count: number;
-  /** The count stopped at a cap: "n+" (more rows exist). */
+  /** WHY: "n+": the count stopped at a cap, or evidence rows could not be read, so more rows exist. */
   capped: boolean;
 }
 
@@ -89,7 +89,7 @@ async function artifactPathCount(
     if (matched !== null) return { count: matched, capped: false };
     const rows = Array.isArray(kindPage.artifacts) ? kindPage.artifacts.length : 0;
     count += rows;
-    if (pagination.has_more !== true || rows === 0) return { count, capped: false };
+    if (pagination.has_more !== true || rows === 0) return { count, capped: pagination.truncated === true };
   }
   return { count, capped: true };
 }

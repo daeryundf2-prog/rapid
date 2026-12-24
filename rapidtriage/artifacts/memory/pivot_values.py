@@ -8,6 +8,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
+from .._shared import JSON_READ_ERRORS
 from .constants import (
     BITLOCKER_RECOVERY_KEY_TEXT_RE,
     ENVIRONMENT_ANSI_RE,
@@ -115,7 +116,7 @@ def decode_process_candidate_value(pivot_type: str, value: str) -> object:
         return value
     try:
         decoded = json.loads(value)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return {"process_name": "", "command_line_preview": value}
     return decoded if isinstance(decoded, Mapping) else value
 

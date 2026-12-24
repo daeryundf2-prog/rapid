@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import hmac
@@ -29,9 +30,11 @@ from rapidtriage.core.kakaotalk import (
     derive_pragma_from_deviceinfo,
     export_sqlcipher_database,
     extract_postpatch_chat_room_previews,
+    inspect_memory_sqlite_tables,
     parse_tasklist_pids,
     probe_sqlcipher_database,
     run_kakaotalk_sqlcipher_probe,
+    write_collection_hash_manifest,
 )
 from rapidtriage.core.kakaotalk_algorithms import (
     build_sqlcipher_raw_key_with_salt,
@@ -45,6 +48,20 @@ try:
     from Crypto.Cipher import AES
 except ImportError:  # pragma: no cover - optional KakaoTalk post-patch dependency
     AES = None
+
+
+class MemoryDatabaseTableTests(unittest.TestCase):
+    def test_a_quotation_mark_in_a_table_name_does_not_read_another_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "memory.sqlite"
+            with contextlib.closing(sqlite3.connect(path)) as connection:
+                connection.execute("CREATE TABLE chat (a)")
+                connection.executemany("INSERT INTO chat VALUES (?)", [(1,), (2,), (3,)])
+                connection.execute('CREATE TABLE "chat"" --" (b)')
+                connection.commit()
+            tables = inspect_memory_sqlite_tables(path, include_row_preview=True, max_rows_per_table=5)
+        self.assertEqual({table["name"]: (table["row_count"], len(table["row_preview"])) for table in tables},
+                         {"chat": (3, 3), 'chat" --': (0, 0)})
 
 
 @unittest.skipIf(shutil.which("openssl") is None, "OpenSSL is required for KakaoTalk decrypt tests")
@@ -1218,6 +1235,18 @@ class KakaoTalkMessageResidueCsvTests(unittest.TestCase):
                 rows = list(csv.DictReader(handle))
         self.assertEqual([row["message_text"] for row in rows], expected)
         self.assertEqual({row["chat_id"] for row in rows}, {"7"})
+
+    def test_formula_like_file_name_is_text_in_the_collection_hash_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "collected"
+            root.mkdir()
+            (root / "=1+1.txt").write_bytes(b"synthetic")
+            output = Path(tmp) / "hash_manifest.csv"
+            recorded = write_collection_hash_manifest(root, output)
+            with output.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual([row["relative_path"] for row in rows], ["'=1+1.txt"])
+        self.assertEqual([row["relative_path"] for row in recorded], ["=1+1.txt"])
 
 
 if __name__ == "__main__":

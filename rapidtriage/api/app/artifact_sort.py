@@ -65,7 +65,7 @@ from ...core.filetime import (
     event_timestamp_utc_ticks,
     precise_time_value,
 )
-from .artifact_filter import filter_artifact_page
+from .artifact_filter import filter_artifact_page, mark_unreadable_rows
 from .jsonl_records import (
     expand_row,
     iter_jsonl_records,
@@ -998,5 +998,7 @@ def paginate_sorted_artifact_output(
         if allowed is not None and isinstance(page.get("pagination"), dict):
             page["pagination"]["filtered"] = True
             page["pagination"]["total"] = len(ordered)
+    recorded = payload_record_count(payload) if record_limit is None else min(record_limit, payload_record_count(payload))
+    mark_unreadable_rows(page, recorded - (index.total - len(index.invalid)))
     page["sort"] = sort_descriptor(key, order, state, locate, filtered=filtered)
     return page

@@ -20,6 +20,7 @@ export interface DomainCount {
   count: number | string | undefined;
   disabledReason?: string;
   marker?: string;
+  note?: string;
   icon?: IconName;
   /** Analysis nodes: the job never ran on this run (known from the job list / tree). */
   neverRan?: boolean;
@@ -200,6 +201,14 @@ function artifactNodeCount(target: DomainTarget, tree: RunTree | undefined): Dom
   return kindNode.count === 0 ? known(0, true, zero) : { count: UNKNOWN_COUNT };
 }
 
+/** WHY: evidence rows of an unread output are unknown, so the node of a joined view is neither 0 nor greyed out. */
+function joinedNodeCount(node: TreeNode, emptyReason: string): DomainCount {
+  if (!node.unreadable_outputs?.length) return known(node.count, true, emptyReason);
+  return node.count
+    ? { count: node.count, marker: "일부만 읽음", note: node.reason }
+    : { count: UNKNOWN_COUNT, marker: "확인 못 함", note: node.reason };
+}
+
 /** Count / dimming of one domain node from `/tree`, the summary counts and the analysis jobs. */
 export function domainNodeCount(target: DomainTarget, input: TreeModelInput): DomainCount {
   const tree = input.tree;
@@ -224,7 +233,7 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     if (!tree) return { count: undefined };
     const node = findServerNode(tree, `user-activity:${target.kind ?? ""}`);
     return node
-      ? known(node.count, true, NO_USER_ACTIVITY_REASON)
+      ? joinedNodeCount(node, NO_USER_ACTIVITY_REASON)
       : { count: 0, disabledReason: NO_USER_ACTIVITY_REASON };
   }
   if (target.collection === "installed-programs") {
@@ -232,7 +241,7 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     if (!tree) return { count: undefined };
     const node = findServerNode(tree, "installed-programs");
     return node
-      ? known(node.count, true, NO_INSTALLED_PROGRAMS_REASON)
+      ? joinedNodeCount(node, NO_INSTALLED_PROGRAMS_REASON)
       : { count: 0, disabledReason: NO_INSTALLED_PROGRAMS_REASON };
   }
   if (target.collection === "files" && target.fileScope && !target.fileCategory) {

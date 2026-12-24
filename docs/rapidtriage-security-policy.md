@@ -21,6 +21,10 @@ Request bodies are capped at 8 MiB (`RAPIDTRIAGE_MAX_BODY_BYTES`; hash-set uploa
 
 Do not expose the service directly to the public internet.
 
+## Starting Rapid In An Evidence Folder
+
+Start Rapid with the `rapidtriage` command. `python -m rapidtriage` lets Python look in the current folder first, so an evidence folder that holds a folder named `rapidtriage` would run its code instead of the installed program. Where the module form is needed, use `python -P -m rapidtriage` (Python 3.11 or later) or start it from another folder.
+
 ## Sensitive Data
 
 Rapid may serve source previews, downloaded evidence files, report drafts, and hash manifests. Treat all output directories and browser sessions as sensitive evidence handling environments.

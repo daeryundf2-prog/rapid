@@ -126,6 +126,9 @@ class Doc:
     cuts: Counter[str] = field(default_factory=Counter)
 
 
+ROWS_NOT_READ = "rows-not-read"
+
+
 @dataclass
 class BuildContext:
     output_dir: Path
@@ -140,6 +143,12 @@ class BuildContext:
     # Text/list caps of the artifact row being flattened (``_write_kind`` sets them per row).
     row_text_cap: int = ARTIFACT_TEXT_MAX_CHARS
     row_list_cap: int = LIST_MAX_ITEMS
+
+    def rows_not_read(self, name: str, count: int) -> None:
+        """Count rows that ``name`` recorded and its file no longer gives (a file that is gone counts as one)."""
+        if count > 0:
+            self.skipped[ROWS_NOT_READ] += count
+            self.skipped_fields.setdefault(ROWS_NOT_READ, Counter())[name] += count
 
     def evidence_path(self, raw: str) -> str:
         """Path as the examiner reads it: the run root prefix stripped (``\\Users\\x``)."""

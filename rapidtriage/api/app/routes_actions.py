@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import Field, StrictBool
 
 from ...core.case_db.case_memory import (
     SOURCES_MAX,
@@ -44,6 +44,7 @@ from ...core.user_tokens import ACTOR_NAME_MAX, AGENT_PREFIX
 from .actions import (
     API_VERSION,
     MAX_TARGETS,
+    ActionBody,
     ActionSelection,
     profile,
     resolve_selection,
@@ -65,7 +66,7 @@ from .routes_case_db import resolve_run_locator_targets
 from .routes_review_tools import check_tag_batch_fields
 
 
-class ActionActor(BaseModel):
+class ActionActor(ActionBody):
     kind: Literal["human", "agent"] = "human"
     name: str | None = Field(default=None, max_length=ACTOR_NAME_MAX)
 
@@ -105,7 +106,7 @@ def actor_reviewer(actor: ActionActor) -> str:
 ReviewStatus = Literal["relevant", "needs-review", "excluded", "unreviewed"]
 
 
-class ActionMark(BaseModel):
+class ActionMark(ActionBody):
     status: ReviewStatus | None = None
     tag_ids: list[int] | None = None
     add_tags: list[str] | None = None
@@ -113,12 +114,12 @@ class ActionMark(BaseModel):
     note: str | None = None
 
 
-class SelectRequest(BaseModel):
+class SelectRequest(ActionBody):
     selection: ActionSelection
     sample: int = Field(5, ge=0, le=50)
 
 
-class MarkMemoryNote(BaseModel):
+class MarkMemoryNote(ActionBody):
     """The ``decision`` note an applied mark writes with its marks (case memory)."""
 
     text: str
@@ -126,7 +127,7 @@ class MarkMemoryNote(BaseModel):
     session_ref: str | None = None
 
 
-class MarkRequest(BaseModel):
+class MarkRequest(ActionBody):
     selection: ActionSelection
     mark: ActionMark
     # Only a JSON boolean: "false", "0", "no" or 0 must not apply by lax coercion (422 instead).

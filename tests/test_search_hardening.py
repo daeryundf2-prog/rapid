@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import sqlite3
@@ -783,6 +784,34 @@ class HardeningApiTests(unittest.TestCase):
         self.assertNotIn("uses_review", result)
         self.assertFalse(overlay["truncated"])
         self.assertTrue(any("50,000건" in warning for warning in overlay["query"]["parsed"]["warnings"]))
+
+    def test_marks_outside_the_index_and_an_unreadable_case_db_are_reported(self) -> None:
+        self.build()
+        path = self.run_dir / "rapidtriage-case.db"
+        open_case_database(path).create_case(case_id=f"run-{self.run_id}", name="hardening")
+        marks = [
+            {"collection": collection, "kind": kind, "locator": locator, "status": "relevant", "tags": ["T1"], "note": ""}
+            for collection, kind, locator in (("artifacts", "eventlog", "/artifacts/0"), ("timeline", "", "/events/0"), ("", "", ""))
+        ]
+        with mock.patch("rapidtriage.api.app.run_review.review_map_entries", return_value=(marks, False)):
+            for q in ("tag:T1", "review:relevant"):
+                with self.subTest(q=q):
+                    result = self.client.post(self.url("/search/query"), json={"q": q}).json()
+                    self.assertEqual(result["page"]["total"], 1)
+                    self.assertTrue(any("리뷰 표시 2건" in warning for warning in result["query"]["parsed"]["warnings"]))
+            count = self.client.post(self.url("/search/count"), json={"terms": [{"q": "tag:T1"}]}).json()["items"][0]
+            self.assertTrue(any("리뷰 표시 2건" in warning for warning in count["warnings"]))
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute("ALTER TABLE review_mark RENAME TO unreadable")
+            connection.commit()
+        for q in ("review:unreviewed", "-tag:T1 SanDisk"):
+            with self.subTest(unreadable=q):
+                response = self.client.post(self.url("/search/query"), json={"q": q})
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertIn("케이스 DB를 읽지 못해", response.json()["detail"])
+        plain = self.client.post(self.url("/search/query"), json={"q": "SanDisk"}).json()
+        self.assertEqual(plain["page"]["total"], 1)
+        self.assertTrue(any("케이스 DB를 읽지 못해" in warning for warning in plain["query"]["parsed"]["warnings"]))
 
     def test_count_exactness_tracks_review_inputs_per_term(self) -> None:
         self.build()

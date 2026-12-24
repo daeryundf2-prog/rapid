@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import zipfile
+from pathlib import Path
+
 import pytest
 
+from rapidtriage.core.bundle.reviewer_html import render_reviewer_html
 from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.report_document import read_report
+from rapidtriage.core.report_docx import write_report_docx
 from rapidtriage.core.report_html import render_report_html
 from rapidtriage.core.report_markdown import (
     inline_segments,
+    markdown_code,
     markdown_line,
     markdown_text,
 )
@@ -69,3 +76,39 @@ def test_number_check_counts_lines_as_the_report_writes_them() -> None:
     result = check_report_numbers(markdown + "\n- 보고서 포함 후보 수: 7", {**records, "run_summary": {}})
 
     assert f"line {markdown.count(chr(10)) + 2}: 보고서 포함 후보 수 says 7" in result["mismatches"][-1]
+
+
+@pytest.mark.parametrize("start", ["\r", "\r\n", "\n\u3000", "\n\xa0", "\n\x0b", "\r\u3000 "])
+def test_note_lines_after_any_line_end_or_space_stay_text(start: str) -> None:
+    clean, forged = (render_report_html(_report(note=note)[0]) for note in ("memo", f"memo{start}- SHA256: FORGED{start}## 7. 결론"))
+
+    assert "FORGED" in forged
+    assert (forged.count("<li>"), forged.count("<h2>")) == (clean.count("<li>"), clean.count("<h2>"))
+
+
+@pytest.mark.parametrize("write", [markdown_code, markdown_text, markdown_line])
+def test_direction_controls_are_shown_instead_of_reordering_the_line(write) -> None:
+    shown = "".join(text for _, text in inline_segments(write("invoice\u202efdp.exe \u2066a\u2069")))
+
+    assert shown == "invoice[U+202E]fdp.exe [U+2066]a[U+2069]"
+
+
+def test_hash_beside_a_name_with_a_direction_control_keeps_its_order(tmp_path: Path) -> None:
+    name = "C:/invoice\u202efdp.exe"
+    item = {"summary": name, "path": name, "note": name, "tags": [name], "evidence": {"name": name, "path": name, "hashes": {"sha256": "2d71" * 16}}}
+    markdown = build_case_report_markdown(
+        run_summary={}, case_payload={}, submission_manifest={"items": [item]}, metadata={"case_number": name, "title": name}
+    )
+    html = render_report_html(markdown)
+    write_report_docx(markdown, tmp_path / "report.docx")
+    with zipfile.ZipFile(tmp_path / "report.docx") as archive:
+        word = "".join(archive.read(member).decode("utf-8") for member in archive.namelist() if member.endswith(".xml"))
+
+    assert f"<code>C:/invoice[U+202E]fdp.exe</code><br />크기 기록 없음<br />SHA-256 <code>{'2d71' * 16}</code>" in html
+    assert "unicode-bidi:isolate" in html
+    assert "<title>C:/invoice[U+202E]fdp.exe</title>" in html
+    for written in (markdown, html, word, render_reviewer_html({"items": [item]}, {})):
+        assert "invoice[U+202E]fdp.exe" in written
+        assert "\u202e" not in written
+    assert read_report(markdown).case_number == "C:/invoice[U+202E]fdp.exe"
+    assert item["path"] == name

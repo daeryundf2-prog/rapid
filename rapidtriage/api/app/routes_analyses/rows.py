@@ -42,6 +42,7 @@ PAGINATION_KEYS = (
     "artifact_types",
     "scanned",
     "truncated",
+    "unreadable_rows",
 )
 # Sorted pages with a details filter collect the matching record indices first.
 DETAIL_FILTER_SCAN_CAP = 5_000_000
@@ -170,6 +171,11 @@ def analysis_rows(
             )
         except StaleSortIndex as exc:
             raise HTTPException(status_code=409, detail=STALE_INDEX_MESSAGE) from exc
+    elif record_count:
+        raise HTTPException(
+            status_code=404,
+            detail=f"분석 결과 파일이 없어 기록된 {record_count:,}행을 확인할 수 없습니다: {rows_path}. 파일을 되돌리거나 분석을 다시 실행하세요",
+        )
     else:
         page = {"artifacts": [], "pagination": {"offset": query.offset, "limit": query.limit, "returned": 0, "total": 0}}
     filtered = bool(query.path_contains) or flag_query.filtered or row_filter is not None

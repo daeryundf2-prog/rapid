@@ -33,7 +33,7 @@ def first_sqlite_table_name(source_path: Path) -> str:
     try:
         with open_sqlite_snapshot(source_path) as connection:
             row = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 1"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name LIMIT 1"
             ).fetchone()
     except (sqlite3.DatabaseError, OSError):
         return ""
@@ -46,7 +46,7 @@ def list_sqlite_tables(connection: sqlite3.Connection) -> list[str]:
         SELECT name
         FROM sqlite_master
         WHERE type IN ('table', 'view')
-          AND name NOT LIKE 'sqlite_%'
+          AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
         ORDER BY name
         """
     ).fetchall()

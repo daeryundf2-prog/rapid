@@ -14,6 +14,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from .evidence_text import visible_direction
 from .report_markdown import MarkdownTable, inline_segments, markdown_blocks
 
 FACT_HEADER = ("항목", "내용")
@@ -79,7 +80,8 @@ class ReportDocument:
 
 def meta_line(*, title: str, case_number: str, report_id: str) -> str:
     """The first line of a report file: header and footer data, invisible in rendered Markdown."""
-    payload = json.dumps({"title": title, "case_number": case_number, "report_id": report_id}, ensure_ascii=False)
+    fields = {"title": title, "case_number": case_number, "report_id": report_id}
+    payload = json.dumps({name: visible_direction(value) for name, value in fields.items()}, ensure_ascii=False)
     # WHY: the HTML specification ends a comment at ``--``, which a title taken from the case may hold.
     return f"<!-- rapid-report {payload.replace('--', '-' + chr(92) + 'u002d')} -->"
 

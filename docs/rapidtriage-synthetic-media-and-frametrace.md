@@ -64,14 +64,15 @@ Steps:
 
 ### Invocation
 
-The module is callable directly — no `cli/` wiring is required:
+The module is callable directly — no `cli/` wiring is required. `-P` (Python 3.11 or later) keeps Python from
+loading a `rapidtriage` folder that lies in the current folder:
 
 ```bash
 # verify only
-.venv/bin/python -m rapidtriage.core.frametrace_import /path/to/package_1700000000 --verify-only
+.venv/bin/python -P -m rapidtriage.core.frametrace_import /path/to/package_1700000000 --verify-only
 
 # import into a case database
-.venv/bin/python -m rapidtriage.core.frametrace_import /path/to/package_1700000000 \
+.venv/bin/python -P -m rapidtriage.core.frametrace_import /path/to/package_1700000000 \
     --db ./rapidtriage-case.db --case-id CASE-001 --case-name "Case 001"
 ```
 
