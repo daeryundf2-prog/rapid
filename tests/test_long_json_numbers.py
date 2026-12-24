@@ -78,7 +78,7 @@ class LongNumberTests(DamagedEvidenceTest):
 
     def test_values_that_hold_json(self) -> None:
         self.assertEqual(split_participants(f'["kim", {LONG}]'), ["kim", LONG])
-        files, _references = message_attachments(f'{{"name": "a.pdf", "size": {LONG}}}', 18)
+        files = message_attachments(f'{{"name": "a.pdf", "size": {LONG}}}', 18)
         self.assertNotIn("parse_error", files[0])
         self.assertEqual(parse_kakaotalk_last_chatlog_json(f'{{"message": "m", "logId": {LONG}}}')["_status"], "parsed")
         self.assertEqual([value for _at, value in json_fragments(f'x {{"content": "hello", "id": {LONG}}}', max_attempts=9, max_window=9_000)], [{"content": "hello", "id": LONG}])
