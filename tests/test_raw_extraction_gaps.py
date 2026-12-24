@@ -302,6 +302,33 @@ class OneImagePerFolderTests(ImageCase):
 
         return tool
 
+    def test_a_result_an_earlier_version_took_from_the_efi_partition_is_not_resumed(self) -> None:
+        def tool(command):
+            result = ImageCase.tool(self, command)
+            if command[0] == "mmls" and result.stdout.startswith("001"):
+                result.stdout = (
+                    "004:  000  0000002048  0000206847  0000204800  EFI system partition\n"
+                    "006:  002  0000239616  0976773119  0976533504  ?? ??? ???\n"
+                )
+            return result
+
+        e01_image = self.root / "disk.E01"
+        e01_image.write_bytes(b"EVF")
+        self.absent = {"ewfmount"}
+        chosen = "mmls_first_filesystem"
+        for image, module, refusal in (
+            (self.image, disk_image.extraction, disk_image.DiskImageExtractionError),
+            (e01_image, e01.partitions, e01.E01ExtractionError),
+        ):
+            with self.subTest(image.suffix), mock.patch.object(self, "tool", tool):
+                shutil.rmtree(self.root / "stage", ignore_errors=True)
+                with mock.patch.object(module, chosen, return_value=2048):
+                    self.run_tools(image)
+                with self.assertRaisesRegex(refusal, "다른 파티션"):
+                    self.run_tools(image)
+                if image is self.image:
+                    self.run_tools(image, partition_start_sector=2048)
+
     def test_a_named_partition_is_resumed_when_it_is_also_the_default_one(self) -> None:
         self.run_tools(self.image, partition_start_sector=2048)
         self.commands.clear()

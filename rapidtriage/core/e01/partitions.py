@@ -175,36 +175,34 @@ def _is_mmls_partition_row(slot_tag: str, description: str) -> bool:
     return True
 
 
+_FILESYSTEM_NAMES = ("fat", "exfat", "ntfs", "basic data", "msdos", "ext2", "ext3", "ext4", "linux", "xfs")
+
+
+def default_mmls_partition(partitions: Sequence[Mapping[str, object]]) -> int | None:
+    """Start sector of the partition read when the examiner names none: the largest that can hold the user's files.
+
+    A GPT description is the name somebody gave the partition. One that is not plain ASCII (a Korean Windows writes
+    its own, and some Sleuth Kit builds print it as ``????``) says nothing about the content, so it also beats a
+    smaller partition whose name does. An EFI partition counts as unnamed; a reserved one is taken only when alone.
+    """
+
+    def name(row: Mapping[str, object]) -> str:
+        return str(row.get("description") or "").lower()
+
+    def named(row: Mapping[str, object]) -> bool:
+        return not name(row).startswith("efi ") and any(token in name(row) for token in _FILESYSTEM_NAMES)
+
+    rows = [row for row in partitions if "swap" not in name(row)]
+    if any(map(named, rows)):
+        rows = [row for row in rows if named(row) or "?" in name(row) or not name(row).isascii()]
+    else:
+        rows = [row for row in rows if "reserved" not in name(row)] or rows
+    largest = max(rows, key=lambda row: (int(str(row.get("sector_count") or 0)), named(row)), default=None)
+    return None if largest is None else int(str(largest["start_sector"]))
+
+
 def mmls_first_filesystem(text: str) -> int | None:
-    best_start = None
-    best_size = -1
-    fallback_start = None
-    fallback_size = -1
-    for line in text.splitlines():
-        parsed = _parse_mmls_row(line)
-        if parsed is None:
-            continue
-        _slot, slot_tag, start, _end, count, description = parsed
-        if not _is_mmls_partition_row(slot_tag, description):
-            continue
-        lowered = description.lower()
-        if "swap" in lowered:
-            continue
-        if count > fallback_size:
-            fallback_start = start
-            fallback_size = count
-        if any(
-            token in lowered
-            for token in ("fat", "exfat", "ntfs", "basic data", "efi system", "msdos", "ext2", "ext3", "ext4", "linux", "xfs")
-        ):
-            if count > best_size:
-                best_start = start
-                best_size = count
-    # mmls description text can be mojibake (e.g. "?????" on some Windows TSK
-    # builds) — when no filesystem token matched, fall back to the largest
-    # data partition; downstream fsstat/tsk_recover will fail loudly if the
-    # pick is not actually a filesystem.
-    return best_start if best_start is not None else fallback_start
+    return default_mmls_partition(parse_mmls_partitions(text))
 
 
 def select_mmls_filesystem(text: str, *, preferred_start_sector: int | None = None) -> int | None:

@@ -83,6 +83,9 @@ def recover_named_streams(
     rows = [row for item in streams[:max_streams] if (row := _recover(volume, stage, item, max_stream_bytes)) is not None]
     unread = sum(1 for row in rows if row["status"] == "read-failed")
     cut = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
+    oversized = sum(1 for row in rows if row["status"] == "skipped-size-cap")
+    if oversized:
+        warnings.append(f"크기 제한을 넘은 대체 스트림 {oversized:,}개는 복구하지 않았습니다. 목록은 {ADS_MAP_NAME}에 있습니다.")
     if len(streams) > max_streams:
         warnings.append(f"대체 스트림이 {len(streams):,}개여서 {max_streams:,}개만 복구했습니다.")
     if unread:
@@ -96,7 +99,7 @@ def recover_named_streams(
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
         "zone_identifier_count": sum(1 for _record, name, _id in streams if name.casefold() == ZONE_IDENTIFIER),
         "size_mismatch_count": cut,
-        "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
+        "skipped_size_cap_count": oversized,
         "read_failed_count": unread,
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
         "warnings": warnings,
