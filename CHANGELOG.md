@@ -4,6 +4,8 @@
 
 ### Added
 
+- Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a
+  result is not complete (time limit, unread documents) next to the number of matches.
 - Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the
   installation time of Windows XP to 8.1 in the timeline.
 - Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
