@@ -26,12 +26,15 @@ MAX_ADDRESS_CANDIDATES = 200
 THUNDERBIRD = "Thunderbird"
 WINDOWS_MAIL = "Windows Mail"
 WINDOWS_LIVE_MAIL = "Windows Live Mail"
-CLIENT_LABELS_KO = {THUNDERBIRD: "Thunderbird", WINDOWS_MAIL: "Windows 메일(메일 및 일정)", WINDOWS_LIVE_MAIL: "Windows Live Mail"}
-CLIENT_IDS = {THUNDERBIRD: "thunderbird", WINDOWS_MAIL: "windows-mail", WINDOWS_LIVE_MAIL: "windows-live-mail"}
+OUTLOOK_EXPRESS = "Outlook Express"
+CLIENT_LABELS_KO = {OUTLOOK_EXPRESS: "Outlook Express", THUNDERBIRD: "Thunderbird", WINDOWS_MAIL: "Windows 메일(메일 및 일정)", WINDOWS_LIVE_MAIL: "Windows Live Mail"}
+CLIENT_IDS = {OUTLOOK_EXPRESS: "outlook-express", THUNDERBIRD: "thunderbird", WINDOWS_MAIL: "windows-mail", WINDOWS_LIVE_MAIL: "windows-live-mail"}
 
 THUNDERBIRD_PROFILES = ("appdata", "roaming", "thunderbird", "profiles")
 LIVECOMM = ("appdata", "local", "packages", "microsoft.windowscommunicationsapps_8wekyb3d8bbwe", "localstate", "indexed", "livecomm")
 LIVECOMM_PARTS = ("AppData", "Local", "Packages", "microsoft.windowscommunicationsapps_8wekyb3d8bbwe", "LocalState", "Indexed", "LiveComm")
+THUNDERBIRD_PARTS = ("AppData", "Roaming", "Thunderbird", "Profiles")
+LIVE_MAIL_PARTS = ("AppData", "Local", "Microsoft", "Windows Live Mail")
 LIVE_MAIL = ("appdata", "local", "microsoft", "windows live mail")
 CREDENTIAL_STORE_FILES = ("logins.json", "key4.db", "key3.db", "signons.sqlite", "logins-backup.json")
 # ``News`` holds newsgroup folders (same mbox + .msf layout); the email provider skips the whole profile.

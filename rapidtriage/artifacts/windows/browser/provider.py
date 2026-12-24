@@ -13,6 +13,11 @@ from ..._coverage import isolated_rows
 from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
 from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
 from ..common import collect_user_homes
+from ..legacy_formats import (
+    BROWSER,
+    unread_legacy_notes,
+    unread_xp_folder_notes,
+)
 from ..location_urls import LocationUrlScanner
 from ..web_upload import WebUploadScanner
 from .ai_exports import collect_ai_service_export_artifacts
@@ -51,7 +56,11 @@ class WindowsBrowserArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = windows_root_notes(root)
+        self.collection_notes = [
+            *windows_root_notes(root),
+            *unread_legacy_notes(root, BROWSER),
+            *unread_xp_folder_notes(root, [*CHROMIUM_BROWSER_ROOTS, *((name, parts) for name, parts, _ in CHROMIUM_SINGLE_PROFILE_ROOTS)]),
+        ]
         scanner = WebUploadScanner()
         locations = LocationUrlScanner()
         for record in self._collect_rows(root):

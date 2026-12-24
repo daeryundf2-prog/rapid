@@ -11,6 +11,7 @@ from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
 from ....core.ntfs_volume import volume_folder
 from ....core.provider_progress import report_provider_progress
 from ..._walk import sorted_evidence_files
+from ..legacy_formats import RECYCLE_BIN, unread_legacy_notes
 from ..system_extras import collect_ntfs_volume_information
 from ..vss import collect_vss_shadow_copies
 from .ads import collect_ads_stream_artifacts, collect_recovered_ads_artifacts
@@ -42,7 +43,7 @@ class WindowsFilesystemProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = []
+        self.collection_notes = unread_legacy_notes(root, RECYCLE_BIN)
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")

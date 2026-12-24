@@ -12,6 +12,7 @@ from ....core.models import ArtifactRecord
 from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
 from ..._walk import iter_evidence_paths
+from ..legacy_formats import ACCOUNT, unread_legacy_notes
 from .account_records import build_account_lifecycle_records
 from .constants import (
     ACCOUNT_HINT_KEYS,
@@ -38,7 +39,7 @@ class WindowsOsAccountProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = windows_root_notes(root)
+        self.collection_notes = [*windows_root_notes(root), *unread_legacy_notes(root, ACCOUNT)]
         for volume in windows_volumes(root):
             yield from collect_user_profiles(volume.path)
         yield from collect_registry_export_hints(root)

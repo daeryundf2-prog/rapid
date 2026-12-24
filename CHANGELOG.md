@@ -4,6 +4,9 @@
 
 ### Added
 
+- Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet
+  Explorer 3 caches, Windows 95-Me registries and `.pwl`), and Chrome or Thunderbird folders at their Windows XP place.
+  Outlook Express folders are listed with their mail folders and newsgroups, not reported as a missing mail client.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
