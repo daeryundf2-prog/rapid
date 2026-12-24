@@ -7,8 +7,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
+import { resetCaseDbHandles } from "../grid/reviewActions";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
-import { clearCaseDbCache } from "./citation";
 import { installFetch, jsonResponse, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -17,7 +17,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
   URL.revokeObjectURL = vi.fn();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
 });
 
 afterEach(() => {

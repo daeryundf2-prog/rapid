@@ -5,6 +5,7 @@ import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { makeRow } from "../grid/columns/common";
+import { resetCaseDbHandles } from "../grid/reviewActions";
 import {
   getCommand,
   getViewerTarget,
@@ -15,7 +16,6 @@ import {
   setViewerTarget,
   useViewerRouteMode,
 } from "./adapter";
-import { clearCaseDbCache } from "./citation";
 import { PARTIAL_COPY_REASON } from "./fullRecord";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
@@ -28,7 +28,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
   URL.revokeObjectURL = vi.fn();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
   clipboard = [];
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,

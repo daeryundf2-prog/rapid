@@ -21,7 +21,6 @@ import { useAnalysisStore } from "../analysis/store";
 import { partitionFilters, typeMatches } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { resetViewerAdapter, setViewerTarget } from "../viewer/adapter";
-import { clearCaseDbCache } from "../viewer/citation";
 import { resolveModes } from "../viewer/modes";
 import { targetTitle } from "../viewer/targetTitle";
 import { installFetch as installViewerFetch, metadata, preview, target } from "../viewer/testSupport";
@@ -32,7 +31,7 @@ import { filesCollection } from "./columns/files";
 import { DataGrid } from "./DataGrid";
 import { buildGridCommands, buildViewerTarget, OPEN_OTHER_CASE_COMMAND } from "./gridCommands";
 import { ROW_MENU_CONTEXTUAL_IDS } from "./RowMenu";
-import { optimisticPatch } from "./reviewActions";
+import { optimisticPatch, resetCaseDbHandles } from "./reviewActions";
 import { overlayReview } from "./reviewMap";
 import {
   fileCandidates,
@@ -59,7 +58,7 @@ beforeEach(() => {
   resetArtifactCountsCache();
   resetAnnouncer();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
   window.localStorage.clear();
   useAppStore.setState({
     route: { ...EMPTY_ROUTE },

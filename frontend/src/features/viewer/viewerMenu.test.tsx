@@ -6,11 +6,11 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import { getCommand, registerCommands } from "../../commands/registry";
 import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
 import { makeRef, makeRow } from "../grid/columns/common";
+import { resetCaseDbHandles } from "../grid/reviewActions";
 import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
 import { PROPAGATE_COMMAND } from "../review/gridTools";
 import { rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
-import { clearCaseDbCache } from "./citation";
 import { installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -19,7 +19,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
   URL.revokeObjectURL = vi.fn();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
 });
 
 afterEach(() => {
