@@ -180,11 +180,17 @@ class MftUsnLinkTests(unittest.TestCase):
             journal.extend(data)
         (self.root / "$J").write_bytes(journal)
 
+        provider = WindowsFilesystemProvider()
         rows = {
             row.details["file_name"]: row.details["usn_bounded_mft_path"]
-            for row in WindowsFilesystemProvider().collect(self.root)
+            for row in provider.collect(self.root)
             if row.artifact_type == "usn-record"
         }
+        self.assertEqual(provider.collection_notes, [])
+        # An image extraction leaves the $J stream out: the run must say that no rename or deletion history was read.
+        (self.root / "$J").unlink()
+        list(provider.collect(self.root))
+        self.assertTrue(any("$UsnJrnl" in note for note in provider.collection_notes))
 
         former = rows["former.txt"]
         self.assertTrue(former["file_reference_link"]["file_sequence_match"])

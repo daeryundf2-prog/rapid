@@ -46,6 +46,8 @@ class WindowsFilesystemProvider:
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
         yield from collect_native_ntfs_artifacts(root)
+        if journal_absent(root):
+            self.collection_notes.append(JOURNAL_ABSENT_NOTE)
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
@@ -71,6 +73,19 @@ class WindowsFilesystemProvider:
             if not family:
                 continue
             yield from _collect_import_records(path, family, root)
+
+
+# WHY: the journal is the $J stream of a file without other data, which image extraction and a copied folder both leave out.
+JOURNAL_ABSENT_NOTE = (
+    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없음 — 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
+    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요"
+)
+
+
+def journal_absent(root: Path) -> bool:
+    """Whether the evidence has a volume's $MFT and no change journal at all."""
+    names = [path for path in sorted_evidence_files(root) if is_native_mft_path(path) or is_native_usn_path(path)]
+    return any(map(is_native_mft_path, names)) and not any(map(is_native_usn_path, names))
 
 
 def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
