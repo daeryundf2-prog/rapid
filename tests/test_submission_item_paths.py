@@ -10,7 +10,11 @@ from pathlib import Path
 
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.run_summary_file import recorded_path_here
-from rapidtriage.core.silent_failure import matches_any
+from rapidtriage.core.silent_failure import (
+    ARTIFACT_TARGET_RULES,
+    _may_match,
+    matches_any,
+)
 from rapidtriage.core.submission import build_submission_manifest
 
 
@@ -71,6 +75,14 @@ class MissingOutputTargetTests(unittest.TestCase):
         self.assertTrue(matches_any("windows/system32/config/system", ("SYSTEM",)))
         self.assertTrue(matches_any("windows/prefetch/a.pf", ("*.pf",)))
         self.assertFalse(matches_any("_disk_image/filesystem/users/kim/a.docx", ("SYSTEM",)))
+
+    def test_every_pattern_passes_the_quick_check(self) -> None:
+        for rule in ARTIFACT_TARGET_RULES:
+            for pattern in rule.patterns:
+                path = "c/" + pattern.lower().replace("*", "x")
+                with self.subTest(path=path):
+                    self.assertTrue(matches_any(path, rule.patterns) and _may_match(path))
+        self.assertFalse(_may_match("users/kim/a.docx"))
 
 
 if __name__ == "__main__":
