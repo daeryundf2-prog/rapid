@@ -47,6 +47,9 @@ def _stream_label(attribute: Any) -> str:
 
 
 def _clusters_in_use(bitmap: bytes, lcn: int, length: int) -> int:
+    length = min(length, len(bitmap) * 8 - lcn)  # a damaged run can state more clusters than any volume has
+    if lcn < 0 or length <= 0:
+        return 0
     bits = int.from_bytes(bitmap[lcn >> 3 : (lcn + length + 7) >> 3], "little") >> (lcn & 7)
     return (bits & ((1 << length) - 1)).bit_count()
 

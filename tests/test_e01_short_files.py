@@ -15,6 +15,7 @@ from rapidtriage.core.e01.native_extraction import (
     native_recovered_manifest,
 )
 from rapidtriage.core.e01_extract_engine import load_extract_extension
+from rapidtriage.core.e01_native.damaged_files import _clusters_in_use
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
 
@@ -97,6 +98,10 @@ class ReusedClusterTests(unittest.TestCase):
             [("reused.db", 3, 3), ("partly.db", 3, 1)],
         )
         self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
+
+    def test_a_damaged_run_longer_than_the_volume_counts_only_real_clusters(self) -> None:
+        self.assertEqual(_clusters_in_use(b"\xff\x0f", 4, 1 << 60), 8)
+        self.assertEqual((_clusters_in_use(b"\xff", -3, 2), _clusters_in_use(b"\xff", 1 << 50, 9)), (0, 0))
 
 
 if __name__ == "__main__":
