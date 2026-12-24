@@ -89,6 +89,52 @@ class EventFieldMeaningTests(unittest.TestCase):
         self.assertNotIn("Channel=System", flat["event_message"])
         self.assertIn("Channel", flat["message_rendering"]["missing_fields"])
 
+    def test_group_events_name_who_acted_not_the_group(self) -> None:
+        """Security 4733 / 4799: TargetUserName is the group, SubjectUserName the account that changed or listed it."""
+        for event_id in (4703, 4729, 4733, 4735, 4757, 4765, 4766, 4780, 4782, 4793, 4798, 4799):
+            with self.subTest(event_id=event_id):
+                row = native(SECURITY, event_id, "Security", data=[
+                    ("TargetUserName", wstr("Administrators")), ("TargetSid", sid("S-1-5-32-544")),
+                    ("SubjectUserSid", sid(ALICE)), ("SubjectUserName", wstr("alice")), ("SubjectLogonId", hex64(0x5)),
+                ])
+                self.assertEqual(
+                    [row[key] for key in ("user_name", "user_name_source", "user_sid", "target_user_name")],
+                    ["alice", "SubjectUserName", ALICE, "Administrators"],
+                )
+
+    def test_locked_workstation_names_its_user(self) -> None:
+        """Security 4800 / 4801: TargetUserSid, TargetUserName, TargetDomainName, TargetLogonId, SessionId; no subject."""
+        for event_id in (4800, 4801):
+            with self.subTest(event_id=event_id):
+                row = native(SECURITY, event_id, "Security", data=[
+                    ("TargetUserSid", sid(ALICE)), ("TargetUserName", wstr("alice")), ("TargetDomainName", wstr("PC1")),
+                    ("TargetLogonId", hex64(0x759A9)), ("SessionId", u32(3)),
+                ])
+                self.assertEqual((row["user_name"], row["user_sid"], row["logon_id"]), ("alice", ALICE, "0x759a9"))
+
+    def test_lockout_names_the_calling_computer(self) -> None:
+        """Security 4740 has no domain field: TargetDomainName is "Caller Computer Name"."""
+        row = native(SECURITY, 4740, "Security", data=[
+            ("TargetUserName", wstr("bob")), ("TargetDomainName", wstr("KIOSK-7")), ("SubjectUserName", wstr("DC01$")), ("SubjectDomainName", wstr("CORP")),
+        ])
+        self.assertEqual((row["target_user_name"], row["workstation_name"], row["target_domain_name"]), ("bob", "KIOSK-7", ""))
+
+    def test_installed_service_names_its_account(self) -> None:
+        """Security 4697 names the account the service runs as in ServiceAccount."""
+        row = native(SECURITY, 4697, "Security", data=[
+            ("SubjectUserName", wstr("alice")), ("ServiceName", wstr("svc")), ("ServiceAccount", wstr("LocalSystem")),
+        ])
+        self.assertEqual((row["user_name"], row["service_account_name"]), ("alice", "LocalSystem"))
+
+    def test_account_of_a_registered_task_and_of_a_detection(self) -> None:
+        """TaskScheduler 106 names it in UserContext, Windows Defender 1116 in "Detection User"."""
+        for provider, event_id, field in (
+            ("Microsoft-Windows-TaskScheduler", 106, "UserContext"), (eventlog.PROVIDER_DEFENDER, 1116, "Detection User"),
+        ):
+            with self.subTest(provider=provider):
+                row = native(provider, event_id, f"{provider}/Operational", data=[(field, wstr("PC1\\alice"))])
+                self.assertEqual(row["user_name"], "PC1\\alice")
+
     def test_wmi_provider_is_the_loaded_one(self) -> None:
         row = native("Microsoft-Windows-WMI-Activity", 5857, "Microsoft-Windows-WMI-Activity/Operational", user_data=(
             "Operation_StartedOperational", [("ProviderName", wstr("CIMWin32"))]))

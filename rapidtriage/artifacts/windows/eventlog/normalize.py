@@ -295,7 +295,7 @@ def _event_pivot_fields(
         "user_name_source": account_source,
         "subject_user_name": identity["subject_user_name"],
         "target_user_name": identity["target_user_name"],
-        "target_domain_name": pick("TargetDomainName", "AccountDomain"),
+        "target_domain_name": "" if identity["caller_computer"] else pick("TargetDomainName", "AccountDomain"),
         "logon_type": pick("LogonType"),
         "logon_id": identity["logon_id"],
         "source_ip": identity["source_ip"] or pick("IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
@@ -318,7 +318,7 @@ def _event_pivot_fields(
         "target_object": pick("TargetObject", "ObjectName", "ObjectValueName"),
         "image_loaded": pick("ImageLoaded", "LoadedImage"),
         "task_name": pick("TaskName", "TaskContent"),
-        "workstation_name": pick("WorkstationName", "Workstation", *(("Param4",) if print_job else ())),
+        "workstation_name": identity["caller_computer"] or pick("WorkstationName", "Workstation", *(("Param4",) if print_job else ())),
         "logon_process_name": pick("LogonProcessName"),
         "authentication_package_name": pick("AuthenticationPackageName"),
         "status_code": pick("Status", "SubStatus", "ErrorCode"),
@@ -353,12 +353,17 @@ def _export_timestamp_fields(event_created_at: str) -> dict[str, object]:
 
 # Identity fields come from decoded/imported event fields only, chosen by
 # (provider, EventID) semantics. "-" and empty values are no identity.
-_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776"})
+_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776", "4800", "4801"})
 _IDENTITY_SUBJECT_EVENT_IDS = frozenset(
     {
-        "4616", "4648", "4656", "4663", "4672", "4688", "4697", "4698", "4699", "4700", "4701", "4702",
-        "4719", "4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4741", "4756",
-        "4800", "4801", "5140", "5145", "6416", "1102", "104",
+        "4616", "4648", "4656", "4663", "4672", "4688", "4697", "4698", "4699", "4700", "4701", "4702", "4703",
+        "4719", "5140", "5145", "6416", "1102", "104",
+        # WHY: Security schema: in account and group management the target is the account or group that was changed
+        # or listed ("Administrators" in 4733 and 4799); the subject is who did it.
+        "4720", "4722", "4723", "4724", "4725", "4726", "4727", "4728", "4729", "4730", "4731", "4732", "4733", "4734",
+        "4735", "4737", "4738", "4740", "4741", "4742", "4743", "4744", "4745", "4746", "4747", "4748", "4749", "4750",
+        "4751", "4752", "4753", "4754", "4755", "4756", "4757", "4758", "4759", "4760", "4761", "4762", "4763", "4764",
+        "4765", "4766", "4767", "4780", "4781", "4782", "4793", "4798", "4799",
     }
 )
 _IDENTITY_PLACEHOLDERS = frozenset({"", "-", "n/a", "null"})
@@ -394,6 +399,7 @@ def resolve_event_identity(
         "logon_id": "",
         "source_ip": "",
         "service_account_name": "",
+        "caller_computer": "",
         "by_event_rule": "1",
     }
     security = provider == PROVIDER_SECURITY_AUDITING.casefold() or (channel_only and channel_key == "security")
@@ -412,6 +418,11 @@ def resolve_event_identity(
         if event_id in _IDENTITY_SUBJECT_EVENT_IDS:
             result.update(user_name=subject, user_name_source="SubjectUserName" if subject else "")
             result["logon_id"] = _identity_value(pick("SubjectLogonId"))
+            if event_id == "4697":
+                result["service_account_name"] = _identity_value(pick("ServiceAccount"))
+            elif event_id == "4740":
+                # WHY: Security schema: TargetDomainName of 4740 is the computer the failed logons came from.
+                result["caller_computer"] = _identity_value(pick("TargetDomainName"))
             return result
     if provider == PROVIDER_SERVICE_CONTROL_MANAGER.casefold() or (
         channel_only and channel_key == "system" and event_id == "7045"
@@ -443,7 +454,7 @@ def resolve_event_identity(
         result.update(user_name=_identity_value(pick("UserName", "Param3")), user_name_source=PRINT_JOB_USER_SOURCE)
         return result
     result["by_event_rule"] = ""
-    for key in ("TargetUserName", "SubjectUserName", "UserName", "User", "AccountName", "Owner"):
+    for key in ("TargetUserName", "SubjectUserName", "UserName", "User", "AccountName", "Owner", "UserContext", "DetectionUser"):
         value = _identity_value(pick(key))
         if value:
             result.update(user_name=value, user_name_source=key)

@@ -76,6 +76,7 @@ class DepthStats:
     errors: list[dict[str, str]] = field(default_factory=list)
     key_budget_exhausted: list[str] = field(default_factory=list)
     oversized_values: list[str] = field(default_factory=list)
+    cut_values: list[str] = field(default_factory=list)
 
     def summary(self) -> dict[str, object]:
         return {
@@ -88,6 +89,8 @@ class DepthStats:
             "key_budget_per_decoder": MAX_DEPTH_KEYS_PER_DECODER,
             "oversized_export_value_count": len(self.oversized_values),
             "oversized_export_values": self.oversized_values[:20],
+            "cut_export_value_count": len(self.cut_values),
+            "cut_export_values": self.cut_values[:20],
             "export_value_char_cap": MAX_EXPORT_VALUE_CHARS,
             "decoder_errors": self.errors[:20],
             "decoder_error_count": len(self.errors),

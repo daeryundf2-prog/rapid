@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..._walk import sorted_evidence_files
+from ..common import WINDOWS_PROFILE_PARENTS
 from .hive import NativeRegistryHive
 
 REGISTRY_HIVE_NAMES = {"NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}
@@ -162,13 +163,20 @@ class RegistryCollectionContext:
         return (sid, "software-profilelist") if sid else ("", "")
 
 
+# WHY: UsrClass.dat path layouts of Windows Vista and later, and of Windows XP.
+USRCLASS_FOLDERS = (
+    ("windows", "microsoft", "local", "appdata"),
+    ("windows", "microsoft", "application data", "local settings"),
+)
+
+
 def registry_profile_folder(path: Path) -> str:
-    """Profile folder name for Users\\<name>\\NTUSER.DAT or ...\\<name>\\AppData\\...\\UsrClass.dat."""
+    """Profile folder name for Users\\<name>\\NTUSER.DAT or ...\\<name>\\AppData\\...\\UsrClass.dat, and their Windows XP places."""
     parents = list(path.parents)
     index = 0 if path.name.upper() == "NTUSER.DAT" else 4
-    if index and [part.name.casefold() for part in parents[:4]] != ["windows", "microsoft", "local", "appdata"]:
+    if index and tuple(part.name.casefold() for part in parents[:4]) not in USRCLASS_FOLDERS:
         return ""
-    if len(parents) > index + 1 and parents[index + 1].name.casefold() == "users":
+    if len(parents) > index + 1 and parents[index + 1].name.casefold() in WINDOWS_PROFILE_PARENTS:
         return parents[index].name
     return ""
 

@@ -16,6 +16,8 @@ from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import source_details
 
+# WHY: format: Windows starts a new log and keeps the earlier one under its date, setupapi.dev.20211015_101010.log.
+SETUPAPI_LOG_RE = re.compile(r"setupapi\.dev(?:\.[\d_-]+)?\.log", re.IGNORECASE)
 # Listed SetupAPI devices/entries per row; totals are always counted in full.
 SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
 # Quotes and apostrophes delimit device strings in SetupAPI bodies
@@ -27,7 +29,7 @@ SETUPAPI_TIMESTAMP_RE = re.compile(r"(?P<date>\d{4}[/-]\d{2}[/-]\d{2})\s+(?P<tim
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.name.lower() != "setupapi.dev.log":
+        if not SETUPAPI_LOG_RE.fullmatch(path.name):
             continue
         stat_result = path.stat()
         scanned = [0]
@@ -324,7 +326,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
                     line for line in (device.get("line_numbers") or []) if isinstance(line, int)
                 ][:20],
                 "device_id_spellings": device.get("device_id_spellings") or [],
-                "evidence_source": "setupapi.dev.log",
+                "evidence_source": path.name,
                 "risk_flags": ["setupapi-usb-device-install"]
                 + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])
                 + ([] if serial else ["usb-serial-not-in-device-id"]),
