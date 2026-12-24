@@ -29,6 +29,7 @@ from .constants import (
     MAX_GOOGLE_STUBS,
     MAX_SQLITE_BYTES,
 )
+from .google_sync_log import sync_log_rows
 from .sqlite_schema import (
     ChainCache,
     chain_from_parent,
@@ -195,9 +196,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
         )
     for path, role in instance.files:
         if role == "sync-log" and file_size(path) > 0:
-            instance.unparsed.append(
-                f"{path.name}: 파일 생성·수정·삭제·업로드 시각이 있는 동기화 로그이지만 해석하지 않음 — 원문을 직접 확인"
-            )
+            yield from sync_log_rows(collector, instance, path)
     sqlite_paths = [path for path, role in instance.files if role == "sqlite"]
     account_id = instance.account_folder if instance.account_folder not in ("drivefs", "backup-and-sync") else ""
     emails: list[str] = []
