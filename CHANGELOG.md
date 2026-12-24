@@ -4,6 +4,8 @@
 
 ### Added
 
+- Image extraction recovers the Recycle Bin, user registries, Internet Explorer history and Outlook Express stores of Windows XP
+  before the file limit is spent, as it does for later versions.
 - Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a
   result is not complete (time limit, unread documents) next to the number of matches.
 - Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the

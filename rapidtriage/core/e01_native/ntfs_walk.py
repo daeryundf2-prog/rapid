@@ -271,6 +271,16 @@ PRIORITY_RECOVERY_PATHS: tuple[str, ...] = (
     "Users/*/AppData/Roaming/Microsoft/Windows/Recent",
     "Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
     "$Recycle.Bin",
+    # Windows XP and older. Later versions have a junction without entries at "Documents and Settings".
+    "RECYCLER",
+    "Documents and Settings/*/NTUSER.DAT",
+    "Documents and Settings/*/NTUSER.DAT.LOG",
+    "Documents and Settings/*/Local Settings/Application Data/Microsoft/Windows/UsrClass.dat",
+    "Documents and Settings/*/Recent",
+    "Documents and Settings/*/Cookies",
+    "Documents and Settings/*/Local Settings/History",
+    "Documents and Settings/*/Local Settings/Temporary Internet Files/Content.IE5/index.dat",
+    "Documents and Settings/*/Local Settings/Application Data/Identities",
 )
 
 
