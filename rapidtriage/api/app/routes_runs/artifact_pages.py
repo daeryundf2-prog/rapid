@@ -17,6 +17,7 @@ from ..artifact_filter import (
     field_matching_records,
     filter_across_kinds,
     filter_artifact_page,
+    mark_unreadable_rows,
 )
 from ..artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
 from ..helpers import get_output_path, run_not_finished_message
@@ -199,9 +200,10 @@ def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set
 
 def _matching_records(
     store: RunJobStore, run_id: str, output_name: str, payload: dict[str, object], filters: ArtifactFilters
-) -> tuple[set[int], bool]:
-    """Record indices passing the field filters and ``row_filter``, cached per output revision, and
-    whether the scan stopped at its row cap before the end of the kind."""
+) -> tuple[set[int], bool, int]:
+    """Record indices passing the field filters and ``row_filter``, cached per output revision,
+    whether the scan stopped at its row cap before the end of the kind, and how many recorded rows
+    it could not read."""
     payload_path = get_output_path(store, run_id, output_name)
     conditions, text_tokens = filters.conditions, filters.text_tokens
     cache_key = (
@@ -219,7 +221,7 @@ def _matching_records(
     )
 
     def scan() -> list[int]:
-        truncation: dict[str, bool] = {}
+        truncation: dict[str, int] = {}
         found = field_matching_records(
             payload,
             payload_path=payload_path,
@@ -227,10 +229,10 @@ def _matching_records(
             row_filter=filters.row_filter,
             truncation=truncation,
         )
-        return [int(bool(truncation)), *found]
+        return [int(truncation.get("truncated", False)), truncation.get("unreadable_rows", 0), *found]
 
-    truncated, *found = MATCH_CACHE.get_or_compute(cache_key, scan)
-    return set(found), bool(truncated)
+    truncated, unreadable, *found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    return set(found), bool(truncated), unreadable
 
 
 def _sorted_kind_page(
@@ -254,10 +256,10 @@ def _sorted_kind_page(
     allowed_records: set[int] | None = (
         set(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
     )
-    truncated = False
+    truncated, unreadable = False, 0
     if filters.fields or filters.row_filter is not None:
         # The sort index has no field filter / row conditions: narrow it to the matching records.
-        matching, truncated = _matching_records(store, run_id, output_name, payload, filters)
+        matching, truncated, unreadable = _matching_records(store, run_id, output_name, payload, filters)
         allowed_records = matching if allowed_records is None else allowed_records & matching
     page = paginate_sorted_artifact_output(
         payload,
@@ -279,6 +281,7 @@ def _sorted_kind_page(
     if truncated and isinstance(pagination, dict) and pagination.get("filtered"):
         # WHY: evidence rows behind the scan cap were not tested, so the count of matches so far is not a total.
         pagination.update(total=None, truncated=True)
+    mark_unreadable_rows(page, unreadable)
     if flag_query.filtered:
         mark_flag_page(page, flag_query)
     return _echo_conditions(page, filters.conditions)
@@ -310,6 +313,14 @@ def _flagged_kind_page(
         row_filter=filters.row_filter,
         rows_source=flag_rows_source(payload, payload_path, kind=kind, join=join, query=flag_query),
     )
+    pagination = page["pagination"]
+    if isinstance(pagination, dict) and pagination["total"] is not None:
+        expected = (
+            len(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade))
+            if flag_query.filtered
+            else payload_record_count(payload)
+        )
+        mark_unreadable_rows(page, expected - int(pagination["scanned"]))
     mark_flag_page(
         page,
         flag_query,
@@ -457,6 +468,7 @@ def _artifacts_across_kinds(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
     flag_query, conditions = filters.flag_query, filters.conditions
+    rows_for, recorded_for = kind_rows_for_flags(join, flag_query) if flag_query.filtered else (None, None)
     try:
         return filter_across_kinds(
             sources,
@@ -466,7 +478,8 @@ def _artifacts_across_kinds(
             offset=offset,
             limit=limit,
             after=after,
-            rows_for=kind_rows_for_flags(join, flag_query) if flag_query.filtered else None,
+            rows_for=rows_for,
+            recorded_for=recorded_for,
             extra={
                 **({"flags": flag_query.descriptor()} if flag_query.filtered else {}),
                 **({"conditions": conditions.describe()} if conditions is not None else {}),
@@ -475,9 +488,5 @@ def _artifacts_across_kinds(
             fields=filters.fields,
             row_filter=filters.row_filter,
         )
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc))
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

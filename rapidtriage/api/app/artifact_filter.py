@@ -137,22 +137,36 @@ def field_matching_records(
     fields: FieldFilters | None,
     scan_cap: int = ARTIFACT_PATH_FILTER_SCAN_CAP,
     row_filter: Callable[[Mapping[str, object]], bool] | None = None,
-    truncation: dict[str, bool] | None = None,
+    truncation: dict[str, int] | None = None,
 ) -> set[int]:
     """Record indices whose fields match ``fields`` and ``row_filter`` (the sorted pager narrows to them).
 
     ``truncation["truncated"]`` is set when more than ``scan_cap`` rows exist: later matches are not included.
+    ``truncation["unreadable_rows"]`` counts the recorded rows a scan to the end did not find.
     """
     matches = row_matcher("", None, None, fields, row_filter)
     found: set[int] = set()
-    for scanned, (record_index, row) in enumerate(iter_artifact_records(payload, payload_path=payload_path)):
-        if scanned >= scan_cap:
+    count = 0
+    for record_index, row in iter_artifact_records(payload, payload_path=payload_path):
+        if count >= scan_cap:
             if truncation is not None:
                 truncation["truncated"] = True
-            break
+            return found
+        count += 1
         if matches(row):
             found.add(record_index)
+    if truncation is not None and count < payload_record_count(payload):
+        truncation["unreadable_rows"] = payload_record_count(payload) - count
     return found
+
+
+def mark_unreadable_rows(page: Mapping[str, object], unreadable: int) -> None:
+    """Record on a page that ``unreadable`` recorded rows of its kind are missing: a filtered count is no total then."""
+    pagination = page.get("pagination")
+    if unreadable > 0 and isinstance(pagination, dict):
+        pagination.update(unreadable_rows=unreadable, truncated=True)
+        if pagination.get("filtered"):
+            pagination["total"] = None
 
 
 def filter_artifact_page(
@@ -503,7 +517,9 @@ def annotate_page_counts(page: dict[str, object], payload: Mapping[str, object],
     pagination = page.get("pagination") if isinstance(page.get("pagination"), dict) else None
     if not filtered:
         matched: int | None = record_count
-        if pagination is not None and "sort" not in page and int(pagination.get("limit") or 0) > 0:
+        sort = page.get("sort")
+        in_record_order = not isinstance(sort, Mapping) or sort.get("status") == "unsupported"
+        if pagination is not None and in_record_order and int(pagination.get("limit") or 0) > 0:
             expected = min(int(pagination["limit"]), max(0, record_count - int(pagination.get("offset") or 0)))
             rows = page.get("artifacts")
             missing = expected - len(rows) if isinstance(rows, list) else 0
@@ -538,7 +554,7 @@ def _unread_before(token: str | None) -> int:
     return int(unread) if unread.isascii() and unread.isdigit() else 0
 
 
-def _rows_while_readable(kind: str, rows: Iterator[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
+def _rows_while_readable(kind: str, rows: Iterable[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
     """``rows`` up to where their file cannot be read: the other kinds stay listed, and the page counts the missing rows."""
     try:
         yield from rows
@@ -556,6 +572,7 @@ def filter_across_kinds(
     after: str | None = None,
     scan_cap: int | None = None,
     rows_for: Callable[[str, dict[str, object], Path, int], Iterable[tuple[int, dict[str, object]]]] | None = None,
+    recorded_for: Callable[[str, int], int] | None = None,
     extra: Mapping[str, object] | None = None,
     channels: ChannelFilter | Collection[str] | None = None,
     fields: FieldFilters | None = None,
@@ -565,7 +582,8 @@ def filter_across_kinds(
 
     ``rows_for(kind, payload, path, start)`` yields a kind's candidate rows
     from record ``start`` on (default: every record; the flag filter passes
-    only flagged rows); ``extra`` is merged into ``cross_kind``.
+    only flagged rows), ``recorded_for(kind, start)`` how many those are when
+    every row is readable; ``extra`` is merged into ``cross_kind``.
 
     Without ``after`` the first ``offset`` matches are skipped (rescanning
     from the first kind); ``after`` (the previous page's ``next_after``)
@@ -601,12 +619,18 @@ def filter_across_kinds(
     for position in range(start_pos, len(sources)):
         kind, payload, payload_path = sources[position]
         first = start_index if position == start_pos else 0
-        kind_rows = (
+
+        def recorded_from(start: int, kind: str = kind, payload: Mapping[str, object] = payload) -> int:
+            return max(0, payload_record_count(payload) - start) if recorded_for is None else recorded_for(kind, start)
+
+        kind_rows = _rows_while_readable(
+            kind,
             rows_for(kind, payload, payload_path, first)
             if rows_for is not None
-            else _rows_while_readable(kind, iter_artifact_records(payload, payload_path=payload_path, start=first))
+            else iter_artifact_records(payload, payload_path=payload_path, start=first),
         )
         scanned_before = scanned
+        consumed = 0
         for record_index, row in kind_rows:
             if scanned >= scan_cap:
                 exhausted = False
@@ -621,12 +645,12 @@ def filter_across_kinds(
                     order.append([kind, record_index])
                 matched += 1
             last = (kind, record_index)
-            if rows_for is None:
-                skipped = record_index + 1 - first - (scanned - scanned_before)
+            consumed = scanned - scanned_before
+        if consumed and last is not None:
+            skipped = max(0, recorded_from(first) - recorded_from(last[1] + 1) - consumed)
         if not exhausted:
             break
-        if rows_for is None:
-            unread_kinds[kind] = max(0, payload_record_count(payload) - first - (scanned - scanned_before))
+        unread_kinds[kind] = max(0, recorded_from(first) - (scanned - scanned_before))
     unreadable = unread_before + sum(unread_kinds.values())
     # WHY: the next page goes on behind the last evidence row; it counts the rest of that kind itself.
     passed = unreadable - unread_kinds.get(last[0] if last is not None else "", 0) + skipped

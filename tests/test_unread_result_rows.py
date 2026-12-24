@@ -8,11 +8,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.artifact_filter import filter_across_kinds
+from rapidtriage.api.app.triage_flags import kind_rows_for_flags
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser  # noqa: F401
 
@@ -56,6 +59,58 @@ class UnreadRowsTests(unittest.TestCase):
         self.assertEqual((len(rows), page["matched"], page["pagination"]["unreadable_rows"]), (1, None, len(lines) - 1))
         across = self.client.get(f"{self.run_url}/artifacts", params={"limit": 50, "q": "s"}).json()["cross_kind"]
         self.assertEqual((across["matched"], across["unreadable_rows"], across["truncated"]), (None, len(lines) - 1, True))
+
+    def test_a_sorted_list_of_a_cut_artifact_file(self) -> None:
+        records = self.output / "artifacts" / "rapidtriage-artifacts-email.jsonl"
+        lines = records.read_bytes().splitlines(keepends=True)
+
+        def answer(sort: str, params: dict[str, str]) -> tuple[int, object, object, object]:
+            for _attempt in range(200):
+                page, rows = self.page(sort=sort, **params)
+                if page["sort"]["status"] != "building":
+                    break
+                time.sleep(0.05)
+            # WHY: a field that cannot be sorted falls back to record order, which has to count the lost evidence rows as well.
+            self.assertEqual(page["sort"]["status"], "ready" if sort == "timestamp" else "unsupported")
+            pagination = page["pagination"]
+            return len(rows), page["matched"], pagination.get("truncated", False), pagination.get("unreadable_rows")
+
+        cases = [(sort, params) for sort in ("timestamp", "path")
+                 for params in ({}, {"q": "s"}, {"path_contains": "mail"}, {"artifact_type": "email-message"})]
+        for sort, params in cases:
+            count, *rest = answer(sort, params)
+            self.assertEqual(rest, [count, False, None], (sort, params))
+        damaged = b"".join([lines[0], b"{broken\n", *lines[2:]])
+        for name, content, lost in (("cut", lines[0] + lines[1][:40], len(lines) - 1), ("damaged row", damaged, 1)):
+            records.write_bytes(content)
+            for sort, params in cases:
+                with self.subTest(name, sort=sort, params=params):
+                    _count, *rest = answer(sort, params)
+                    self.assertEqual(rest, [None if params else len(lines), True, lost])
+
+    def test_flagged_rows_that_are_gone_leave_the_count_open(self) -> None:
+        records = self.output / "artifacts" / "rapidtriage-artifacts-email.jsonl"
+        payload_path = records.with_suffix(".json")
+        payload = json.loads(payload_path.read_text(encoding="utf-8"))
+        flagged = list(range(payload["record_count"]))
+        join = SimpleNamespace(require_index=lambda: SimpleNamespace(matching=lambda *_args: flagged))
+
+        def across(limit: int, after: str | None = None) -> dict[str, object]:
+            rows_for, recorded_for = kind_rows_for_flags(join, SimpleNamespace(rule_ids=None, grade=None))
+            return filter_across_kinds(
+                [("email", payload, payload_path)], path_contains=None, artifact_types=None, offset=0, limit=limit,
+                after=after, rows_for=rows_for, recorded_for=recorded_for,
+            )["cross_kind"]
+
+        whole = across(50)
+        self.assertEqual((whole["matched"], whole.get("unreadable_rows")), (len(flagged), None))
+        lines = records.read_bytes().splitlines(keepends=True)
+        records.write_bytes(b"".join([lines[0], b"{broken\n", *lines[2:-1]]))
+        first = across(2)
+        last = across(50, first["next_after"])
+        self.assertEqual((last["matched"], last["unreadable_rows"], last["truncated"]), (None, 2, True))
+        records.unlink()
+        self.assertEqual((across(50)["matched"], across(50)["unreadable_rows"]), (None, len(flagged)))
 
     def test_an_analysis_without_its_rows_file(self) -> None:
         started = self.client.post(f"{self.run_url}/analyses", json={"kind": "carve", "options": {}}).json()["analysis_id"]
