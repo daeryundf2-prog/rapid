@@ -928,7 +928,9 @@
   DB before: the case search and the review board of the second run showed rows and verdicts of the first, and the
   first run listed the files of the second. A folder another run is writing into is refused too. A case DB that
   is already mixed is still readable; its search names the evidence sources. With case grants, a run whose folder
-  another evidence source wrote into is not opened; a run that was cancelled or refused before it wrote does not count.
+  another evidence source wrote into is not opened; a run that was cancelled or refused before it wrote does not count,
+  and evidence of the same case may share a folder. A run into a folder that holds evidence of another case is refused
+  at the start (409), where it finished before and could not be opened.
 - Report, reviewer bundle and submission manifest stop with the reason when the case DB cannot be read. They were
   written without the marked items before.
 - A run is imported into its case DB as a whole or not at all. An import that stopped was taken for a finished one:
@@ -991,7 +993,12 @@
 - An output that is missing, cut off or outside the run folder is listed under 처리 문제 (`output-unreadable`) and
   greyed out in the tree with the reason. It was shown as 0 rows without a problem, and a cut-off one broke the tree.
 - 설치 프로그램 and 사용자 행위 leave the count open when an output they join cannot be read in full. Their answers name
-  it (`unreadable_outputs`), and the registry explorer no longer says that such a run has no registry keys.
+  it (`unreadable_outputs`), and the registry explorer no longer says that such a run has no registry keys. The two
+  tables and the tree show 확인 못 함 with the reason, not "no rows", and the tables load every row, not the first 250.
+- A missing or cut rows file is also noticed for outputs over 1 MB, which a browser history of a few hundred rows
+  reaches. The tree counted all of its rows and 처리 문제 was empty.
+- A sorted list, and a list of flagged rows, no longer show an exact count when rows of the file could not be read. The
+  note below the list says so, not that a limit was reached.
 - Lists over several artifact kinds, and 같은 원본 파일 in the viewer, no longer show an exact count when rows of a
   result file could not be read. One kind without its rows file no longer stops the list of the others.
 - The console's search sends every option to the source scan, stays with the index or the scan it started on, and names
