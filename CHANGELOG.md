@@ -852,6 +852,9 @@
 - Searching inside a source file, `source-search` and 관련 항목 표시 missed Korean stored as separate jamo
   (macOS file names, for example) while the search index found it. Both forms match now; offsets and
   snippets are still those of the stored text.
+- `review:`, `tag:` and `note:` searches left out marks on timeline rows without a word, and read a case
+  database that could not be opened as a case without marks. The search names the number of marks it
+  cannot show, and answers 503 when the case database is unreadable. An outdated search index is a 409.
 - `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
   It stops there now and records the reason.
 - `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.

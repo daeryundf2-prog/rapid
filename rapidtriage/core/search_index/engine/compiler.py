@@ -665,7 +665,12 @@ class Compiler:
             if marks is None:
                 self.ctx.warn("케이스 DB가 없어 리뷰 조건과 일치하는 행이 없습니다")
                 marks = []
-            self.ctx._marks = [mark for mark in marks if mark.get("locator")]
+            self.ctx._marks = [mark for mark in marks if mark.get("locator") and mark.get("collection") in COLLECTIONS]
+            if left_out := len(marks) - len(self.ctx._marks):
+                self.ctx.warn(
+                    f"리뷰 표시 {left_out:,}건은 검색 색인에 없는 행(타임라인 등)에 달려 있어 이 결과에 반영되지 않았습니다. "
+                    "타임라인이나 리뷰 목록에서 확인하세요"
+                )
         return self.ctx._marks
 
     def review_table(self, predicate: Callable[[Mapping[str, object]], bool]) -> str:
