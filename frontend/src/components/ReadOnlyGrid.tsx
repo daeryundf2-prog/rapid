@@ -11,6 +11,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   testId,
   columns,
   rows,
+  total = rows.length,
   rowKey,
   cellText,
   cellTitle = cellText,
@@ -21,6 +22,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   testId: string;
   columns: readonly Column[];
   rows: readonly Row[];
+  total?: number;
   rowKey: (row: Row) => string;
   cellText: (column: Column, row: Row) => string;
   cellTitle?: (column: Column, row: Row) => string;
@@ -43,7 +45,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
         role="table"
         className="derived-grid"
         aria-label={label}
-        aria-rowcount={rows.length + 1}
+        aria-rowcount={total + 1}
         aria-colcount={columns.length}
         aria-busy={busy}
         data-testid={testId}

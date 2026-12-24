@@ -145,8 +145,8 @@ describe("UserActivityPane", () => {
       "/user-activity": () => jsonResponse({ run_id: RUN, categories: [] }),
     });
     renderWithClient(<UserActivityPane />);
-    const notice = await screen.findByTestId("user-activity-cut");
-    expect(notice.textContent).toBe("전체 1,200행 중 처음 1행만 표시합니다.");
+    expect(await screen.findByText("전체 1,200건 중 1건 표시")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "더 불러오기" })).toBeTruthy();
   });
 
   it("shows empty message when category has no rows and surfaces summary/rows API errors", async () => {
