@@ -1019,6 +1019,10 @@
   earlier import holds, are all shown. Both imports stay in the case DB.
 - A rows file that ends between two rows is noticed by its recorded row count: the search index, the import into the case
   DB, the search without an index and the cover of the artifact export name the output. Totals of such an index are not called exact.
+- `source-search` reads a text file in its own encoding (UTF-8, CP949, UTF-16 with a byte order mark) and names it
+  (`text_encoding`). Korean words in CP949 files were not found. A word that the end of a byte window cuts is found too.
+- The SQLite viewer, its search and `source-read` show SQLite's own row number when a table has a column named `rowid`,
+  and stored infinities as `Infinity` and `-Infinity`; they were shown as empty.
 - A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
   running runs as interrupted, and the two servers overwrote each other's list.
 - The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not
