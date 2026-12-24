@@ -212,8 +212,8 @@ def register_case_db_export_commands(sub: argparse._SubParsersAction) -> None:
 
     cross_case = sub.add_parser(
         "cross-case-correlate",
-        help="Correlate shared hashes, paths, and artifact identifiers across case databases",
-        description="Correlate shared hashes, paths, and artifact identifiers across case databases",
+        help="Correlate shared hashes, paths, artifact identifiers, phone numbers, and mail and postal addresses across case databases",
+        description="Correlate shared hashes, paths, artifact identifiers, phone numbers, and mail and postal addresses across case databases",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent(
             """\

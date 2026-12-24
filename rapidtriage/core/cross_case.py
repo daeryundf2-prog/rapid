@@ -1,7 +1,8 @@
 """Cross-case correlation across multiple case databases (R-8a).
 
 Given N case database paths, find shared entities across case scopes:
-file content hashes, file paths, and artifact identifiers. Emits a stable,
+file content hashes, file paths, artifact identifiers, and the phone numbers,
+mail addresses and postal addresses of :mod:`.shared_contacts`. Emits a stable,
 deterministically-ordered JSON correlation report.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .case_db.base import normalize_identifier
 from .case_db.schema import assert_supported_existing_schema_version, list_tables
 from .docs import write_result
 from .evidence_text import path_key, stored_path
+from .shared_contacts import CONTACT_KINDS, ContactComparison
 from .sqlite_files import sqlite_file_uri
 
 __all__ = [
@@ -183,8 +185,9 @@ def correlate_case_databases(
     *,
     case_ids: Sequence[str] | None = None,
     max_shared: int = CROSS_CASE_MAX_SHARED,
+    check_cancel: Callable[[], None] = lambda: None,
 ) -> dict[str, object]:
-    """Correlate shared hashes, paths, and artifact identifiers across case DBs."""
+    """Correlate shared hashes, paths, artifact identifiers and contact values across case DBs."""
     resolved_paths = [Path(path).expanduser().resolve() for path in database_paths]
     if len(resolved_paths) < 2:
         raise CrossCaseError("cross-case correlation requires at least two case databases")
@@ -201,30 +204,33 @@ def correlate_case_databases(
     # WHY: pc/run and usb/run can share both a database name and case ID.
     # A basename-only label hides shared hashes and artifacts across those runs.
     name_counts = Counter(path.name for path in set(resolved_paths))
-    for database_path in resolved_paths:
-        label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
-        with closing(_open_readonly(database_path)) as connection:
-            case_rows = connection.execute(
-                "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
-            ).fetchall()
-            for case_row in case_rows:
-                case_id = str(case_row["case_id"])
-                if wanted_cases and case_id not in wanted_cases:
-                    continue
-                scope = {
-                    "database": str(database_path),
-                    "case_id": case_id,
-                    "scope": f"{label}:{case_id}",
-                }
-                scopes.append(_index_case(connection, scope, hash_index, path_index, artifact_index))
-
-    if len(scopes) < 2:
-        raise CrossCaseError(
-            "cross-case correlation requires at least two case scopes"
-            + (" matching --case-id" if wanted_cases else "")
-        )
-
     limit = max(1, int(max_shared))
+    with closing(ContactComparison(check_cancel)) as contacts:
+        for database_path in resolved_paths:
+            label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
+            with closing(_open_readonly(database_path)) as connection:
+                case_rows = connection.execute(
+                    "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
+                ).fetchall()
+                for case_row in case_rows:
+                    case_id = str(case_row["case_id"])
+                    if wanted_cases and case_id not in wanted_cases:
+                        continue
+                    scope = {
+                        "database": str(database_path),
+                        "case_id": case_id,
+                        "scope": f"{label}:{case_id}",
+                    }
+                    scopes.append(_index_case(connection, scope, hash_index, path_index, artifact_index))
+                    contacts.read_case(connection, scope)
+
+        if len(scopes) < 2:
+            raise CrossCaseError(
+                "cross-case correlation requires at least two case scopes"
+                + (" matching --case-id" if wanted_cases else "")
+            )
+        shared_contacts, contacts_truncated, contacts_coverage = contacts.result(limit)
+
     shared_hashes, hashes_truncated = _shared_groups(
         hash_index, limit, lambda key: {"algorithm": key[0], "value": key[1]}
     )
@@ -247,12 +253,17 @@ def correlate_case_databases(
             "shared_path_count": len(shared_paths),
             "shared_artifact_identifier_count": len(shared_artifacts),
             "correlated_scope_pair_count": len(correlated_pairs),
-            "truncated": hashes_truncated or paths_truncated or artifacts_truncated,
+            "truncated": hashes_truncated or paths_truncated or artifacts_truncated or contacts_truncated,
+            "shared_contact_count": len(shared_contacts),
+            "shared_contact_counts": {kind: sum(entry["kind"] == kind for entry in shared_contacts) for kind in CONTACT_KINDS},
+            "shared_contacts_truncated": contacts_truncated,
         },
         "shared_hashes": shared_hashes,
         "shared_paths": shared_paths,
         "shared_artifact_identifiers": shared_artifacts,
         "correlated_scope_pairs": correlated_pairs,
+        "shared_contacts": shared_contacts,
+        "shared_contacts_coverage": contacts_coverage,
         "commercial_claim_allowed": False,
     }
     report["report_hash"] = hashlib.sha256(
@@ -266,6 +277,9 @@ def correlate_case_databases(
             },
             sort_keys=True,
         ).encode("utf-8", "backslashreplace")
+    ).hexdigest()
+    report["shared_contacts_sha256"] = hashlib.sha256(
+        json.dumps(shared_contacts, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return report
 

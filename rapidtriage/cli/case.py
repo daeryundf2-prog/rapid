@@ -482,6 +482,14 @@ def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.Argum
             f"{summary['shared_artifact_identifier_count']} artifact identifiers"
         )
         print(f"Correlated scope pairs: {summary['correlated_scope_pair_count']}")
+        counts, coverage = summary["shared_contact_counts"], payload["shared_contacts_coverage"]
+        print(f"같은 값: 전화번호 {counts['phone']}건, 메일 주소 {counts['mail']}건, 우편 주소 {counts['address']}건")
+        if summary["shared_contacts_truncated"]:
+            print(f"전체 {coverage['shared_value_total']}건 가운데 앞의 {summary['shared_contact_count']}건만 적었습니다.")
+        print(coverage["note"])
+        for scope in coverage["scopes"]:
+            if scope["note"]:
+                print(f"{scope['scope']}: {scope['note']}")
     return 0
 
 
