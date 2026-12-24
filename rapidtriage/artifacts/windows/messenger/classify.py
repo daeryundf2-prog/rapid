@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..._markup import strip_certain_tags
 from ..._shared import portable_iso_text, sha256_text
 from .carving import _maybe_json
@@ -195,14 +196,29 @@ def _listed_files(lower: Mapping[str, object]) -> list[dict[str, object]]:
     return files
 
 
-def _first_time(lower: Mapping[str, object]) -> tuple[str, str, str]:
-    """``(field, ISO time, raw text)`` of the first time field that holds a usable instant."""
+def wall_clock(value: object) -> str:
+    """ISO text of a written date and time that names no offset, else ``""``."""
+    raw = str(value).strip() if isinstance(value, str) else ""
+    if not re.match(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", raw):
+        return ""
+    try:
+        moment = dt.datetime.fromisoformat(portable_iso_text(raw.replace("Z", "+00:00").replace(" ", "T", 1)))
+    except ValueError:
+        return ""
+    return moment.isoformat() if moment.tzinfo is None and 2000 <= moment.year < 2100 else ""
+
+
+def _first_time(lower: Mapping[str, object]) -> tuple[str, str, str, str]:
+    """``(field, ISO time, raw text, wall clock)`` of the first time field that holds an instant, else a wall clock."""
+    clock = ("", "", "", "")
     for key in TIME_KEYS:
         if key in lower and lower[key] not in (None, ""):
             iso, raw_time = parse_chat_time(lower[key])
             if iso:
-                return key, iso, raw_time
-    return "", "", ""
+                return key, iso, raw_time, ""
+            if not clock[0] and (local := wall_clock(lower[key])):
+                clock = (key, "", raw_time, local)
+    return clock
 
 
 def _direction(lower: Mapping[str, object], owner: str = "") -> str:
@@ -240,7 +256,8 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         # A message deleted in the app keeps its row with an emptied body (Skype ``body_xml = ''``).
         text_key = next((key for key in TEXT_KEYS if isinstance(lower.get(key), str)), "")
         text_value = "" if text_key else None
-    time_key, iso, raw_time = _first_time(lower)
+    time_key, iso, raw_time, local_time = _first_time(lower)
+    open_zone = {"local_timestamp": local_time, "timezone": UNDECLARED_WALL_CLOCK_TIMEZONE} if local_time else {}
     sender_key, sender_value = _first(lower, SENDER_KEYS)
     sender = _scalar_text(sender_value)
     conversation = _scalar_text(_first(lower, CONVERSATION_KEYS)[1])
@@ -256,7 +273,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         for item in classify_object(properties, max_text_chars=max_text_chars, owner=owner, _depth=_depth + 1):
             if item.artifact_type == "chat-attachment":
                 files.append(item.fields)
-    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(iso or sender or conversation)
+    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(iso or local_time or sender or conversation)
     if message_like and text_value is not None:
         text, text_format, truncated = clean_message_text(text_value, max_text_chars)
         direction = _direction(lower, owner)
@@ -267,6 +284,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         edit_iso = parse_chat_time(_first(lower, EDIT_KEYS)[1])[0]
         fields: dict[str, object] = {
             "timestamp": iso,
+            **open_zone,
             "timestamp_raw": raw_time,
             "timestamp_source": f"field:{time_key}" if time_key else "none-no-message-time",
             "timestamp_kind": "sent" if time_key else "",
@@ -301,6 +319,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
                 {
                     **item,
                     "timestamp": iso,
+                    **open_zone,
                     "timestamp_raw": raw_time,
                     "timestamp_source": f"field:{time_key}" if time_key else "none-no-transfer-time",
                     "sender": sender,
