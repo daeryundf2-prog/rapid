@@ -111,7 +111,7 @@ def mail_party(value: object) -> str:
     return f"{name} <{address}>" if name and address and name != address else address or name
 
 
-def mail_body_text(value: object) -> str:
+def html_or_text_body(value: object) -> str:
     """Text of a body cell; Graph writes ``{"contentType": "html" | "text", "content": …}``."""
     if not isinstance(value, Mapping):
         return optional_text(value)
@@ -157,7 +157,7 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
 
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
-    body = mail_body_text(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
+    body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
     thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]

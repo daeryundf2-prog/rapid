@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .._shared import normalize_key, optional_text, sha256_text
+from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
@@ -21,7 +22,8 @@ def normalize_cloud_message_text(value: object) -> str:
     if isinstance(value, Mapping):
         content = first_value(value, ("content", "text", "plainText", "body"))
         if content:
-            return optional_text(content)
+            text = optional_text(content)
+            return " ".join(strip_html(text).split()) if optional_text(value.get("contentType")).lower() == "html" else text
         return preview_json(value)
     return optional_text(value)
 
