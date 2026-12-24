@@ -19,7 +19,7 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
-from .link_safe_walk import RootLinkGuard, info_is_link, lstat_is_link
+from .link_safe_walk import RootLinkGuard, info_is_link
 from .private_files import OWNER_ONLY
 from .stream_digest import update_digests
 
@@ -66,7 +66,7 @@ def build_input_root_record(
             break
         try:
             stat_result = path.lstat()
-            link_target = os.readlink(path) if info_is_link(stat_result) else None
+            link_target = _link_target(path, stat_result)
         except OSError:
             gaps["unreadable"] += 1
             continue
@@ -106,6 +106,20 @@ def build_input_root_record(
     }
 
 
+def _link_target(path: Path, info: os.stat_result) -> str | None:
+    """Where the link ``path`` with the ``lstat`` result ``info`` leads; ``None`` when it is no link.
+
+    WHY: a cloud folder or file (OneDrive) also carries a reparse point but holds its own evidence, and ``lstat``
+    gives no tag that would tell the two apart. Only a link has a stored target.
+    """
+    if not info_is_link(info):
+        return None
+    try:
+        return os.readlink(path)
+    except ValueError:
+        return None
+
+
 def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter[str]) -> Iterable[Path]:
     """Files and links under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``, ``outside_link``).
 
@@ -134,7 +148,7 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter
                 continue
             try:
                 if entry.is_dir():
-                    if lstat_is_link(entry):
+                    if _link_target(entry, os.lstat(entry)) is not None:
                         yield entry
                     else:
                         pending.append(entry)

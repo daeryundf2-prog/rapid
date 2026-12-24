@@ -173,7 +173,7 @@ def _link_target(path: Path) -> str:
     """Where the link ``path`` leads; empty when Windows gives no target for this kind of link."""
     try:
         return os.readlink(path)
-    except OSError:
+    except (OSError, ValueError):
         return ""
 
 
