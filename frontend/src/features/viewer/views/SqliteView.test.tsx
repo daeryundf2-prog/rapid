@@ -66,7 +66,10 @@ describe("SqliteView", () => {
 
   it("says how a journal beside the database was read", () => {
     installFetch({ "source-sqlite-table": tablePage });
-    const source = sqlitePreview({ requires_wal_review: true, sidecars: { rollback_journal: { exists: true } } });
+    const source = sqlitePreview({
+      requires_wal_review: true,
+      sidecars: { rollback_journal: { exists: true } },
+    });
     const note = "SQLite DB 옆의 저널을 적용하지 않고 DB에 저장된 그대로 읽었습니다.";
     if (source.sqlite) source.sqlite.database_metadata = { sqlite_snapshot: { journal_note_ko: note } };
     render(<SqliteView runId="r1" preview={source} />);
