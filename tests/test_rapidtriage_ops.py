@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -2542,8 +2543,11 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIsNotNone(future.exception(timeout=30))
             failed = store.get(queued.run_id)
 
+            busy = threading.Event()
+            store._executor.submit(busy.wait, 30)
             retry = store.retry(failed.run_id)
             canceled = store.cancel(retry.run_id)
+            busy.set()
             store._executor.shutdown(wait=True)
 
             self.assertEqual(failed.status, "failed")
@@ -2553,7 +2557,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(failed.to_dict()["error_type"], "RunModeError")
             self.assertTrue(any(item["event_type"] == "job-failed" for item in failed.transition_log))
             self.assertIn(canceled.status, {"queued", "running", "cancelled", "failed"})
-            self.assertTrue(canceled.cancellation_requested or canceled.status == "failed")
+            self.assertTrue(canceled.cancellation_requested)
             self.assertIn("#69", canceled.to_dict()["job_queue_assessment"]["commercial_gap_ids"])
             self.assertEqual(canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["gap_id"], "#69")
             self.assertIn("step progress recorded", canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"])
