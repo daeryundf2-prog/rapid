@@ -30,10 +30,10 @@ from rapidtriage.core.search_budget import (
     resolve_scan_budget_seconds,
 )
 from rapidtriage.core.search_fts import (
+    _read_vocabulary,
     candidate_needles,
     keyword_needles,
     regex_leading_literal,
-    table_vocabulary,
 )
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -539,10 +539,10 @@ class MidWordIndexParityTests(unittest.TestCase):
                 writer.execute("INSERT INTO event_fts(description) VALUES ('홍길동이송금했다')")
                 writer.commit()
                 with contextlib.closing(sqlite3.connect(db_path)) as reader:
-                    self.assertEqual(table_vocabulary(reader, db_path, "event_fts"), "\n홍길동이송금했다\n")
+                    self.assertEqual(_read_vocabulary(reader, db_path, "event_fts")[0], "\n홍길동이송금했다\n")
                     writer.execute("INSERT INTO event_fts(description) VALUES ('추가입금')")
                     writer.commit()
-                    self.assertEqual(table_vocabulary(reader, db_path, "event_fts"), "\n추가입금\n홍길동이송금했다\n")
+                    self.assertEqual(_read_vocabulary(reader, db_path, "event_fts")[0], "\n추가입금\n홍길동이송금했다\n")
 
     def test_a_vocabulary_past_the_size_cap_walks_the_index_rows(self) -> None:
         with mock.patch("rapidtriage.core.search_fts.MAX_CACHED_VOCABULARY_CHARS", 4):
@@ -563,15 +563,15 @@ class MidWordIndexParityTests(unittest.TestCase):
                 connection.commit()
                 statements: list[str] = []
                 connection.set_trace_callback(statements.append)
-                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertIsNone(_read_vocabulary(connection, db_path, "event_fts")[0])
                 self.assertTrue(any("rt_vocab_event_fts" in statement for statement in statements))
                 statements.clear()
-                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertIsNone(_read_vocabulary(connection, db_path, "event_fts")[0])
                 self.assertFalse(any("rt_vocab_event_fts" in statement for statement in statements))
                 connection.execute("INSERT INTO event_fts(description) VALUES ('추가입금')")
                 connection.commit()
                 statements.clear()
-                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertIsNone(_read_vocabulary(connection, db_path, "event_fts")[0])
                 self.assertTrue(any("rt_vocab_event_fts" in statement for statement in statements))
 
     def test_vocabulary_cache_eviction_tolerates_a_concurrent_evictor(self) -> None:
@@ -592,7 +592,7 @@ class MidWordIndexParityTests(unittest.TestCase):
                 connection.execute("CREATE VIRTUAL TABLE event_fts USING fts5(description)")
                 connection.execute("INSERT INTO event_fts(description) VALUES ('홍길동이송금했다')")
                 connection.commit()
-                self.assertEqual(table_vocabulary(connection, db_path, "event_fts"), "\n홍길동이송금했다\n")
+                self.assertEqual(_read_vocabulary(connection, db_path, "event_fts")[0], "\n홍길동이송금했다\n")
 
 
 def write_synthetic_run(root: Path, *, events: int, needle_every: int) -> dict:

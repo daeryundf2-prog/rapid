@@ -17,15 +17,11 @@ except ModuleNotFoundError as exc:
         raise
 
 if HAS_FASTAPI:
-    from rapidtriage.api.app import (
-        build_source_preview,
-        build_source_search,
-        build_sqlite_preview,
-        build_sqlite_table_page,
-        first_sqlite_table_name,
-        is_probably_binary,
-        is_sqlite_candidate,
-    )
+    from rapidtriage.api.app.helpers import is_probably_binary, is_sqlite_candidate
+    from rapidtriage.api.app.runops.source_preview import build_source_preview
+    from rapidtriage.api.app.runops.source_search import build_source_search
+    from rapidtriage.api.app.sqlite.preview import build_sqlite_preview
+    from rapidtriage.api.app.sqlite.table_page import build_sqlite_table_page
 from rapidtriage.core.source_reader import (
     is_probably_binary as core_is_probably_binary,
 )
@@ -105,7 +101,6 @@ class RapidTriageSqliteFuzzTests(unittest.TestCase):
                     self.assertIn(result["preview_type"], {"binary", "sqlite"})
                     if result["preview_type"] == "binary":
                         self.assertIn("error", result["sqlite"])
-                    self.assertIsInstance(first_sqlite_table_name(path), str)
 
     def test_sqlite_table_page_fails_closed_on_corrupt_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -158,7 +153,6 @@ class RapidTriageSqliteFuzzTests(unittest.TestCase):
                 before = _file_sha256(path)
                 with self.subTest(path=path.name):
                     build_sqlite_preview(path)
-                    first_sqlite_table_name(path)
                     try:
                         build_sqlite_table_page(
                             run_id="fuzz-run",

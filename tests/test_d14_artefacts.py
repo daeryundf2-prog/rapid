@@ -97,7 +97,7 @@ def build_wal_only_history(root: Path, users: tuple[str, ...]) -> Path:
     return inputs
 
 
-class BrowserTimelineDiffUserTests(unittest.TestCase):
+class BrowserTimelineUserTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -105,14 +105,13 @@ class BrowserTimelineDiffUserTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def test_missing_user_rows_fail_and_complete_rows_pass(self) -> None:
+    def test_same_visit_of_two_users_is_one_row_each(self) -> None:
         inputs = build_wal_only_history(self.root, ("profile-a", "profile-b"))
         records = list(browser.WindowsBrowserArtifactsProvider().collect(inputs))
         aggregates = [r.details for r in records if r.artifact_type == "browser-history-downloads"]
         self.assertEqual(sorted(d["user"] for d in aggregates), ["profile-a", "profile-b"])
         name, _parts = browser.CHROMIUM_BROWSER_ROOTS[0]
         oracle_time = (datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=WEBKIT_STAMP)).isoformat()
-        # The reference names each row's acquisition (D22-4: rows without one stay unresolved).
         databases = {d["user"]: d["source_path"] for d in aggregates}
         reference = [
             {
@@ -129,26 +128,9 @@ class BrowserTimelineDiffUserTests(unittest.TestCase):
             }
             for user in ("profile-a", "profile-b")
         ]
-        one_user = [d["unified_timeline"][0] for d in aggregates if d["user"] == "profile-b"]
-        both_users = [d["unified_timeline"][0] for d in aggregates]
-
-        missing = browser.build_browser_timeline_trusted_diff(one_user, reference, trusted_tool="sqlite")
-        self.assertEqual(missing["status"], "diffs-present")
-        self.assertFalse(missing["commercial_grade_evidence"])
-        self.assertEqual(missing["rapid_indexed_count"], 1)
-        self.assertEqual(missing["trusted_indexed_count"], 2)
-        self.assertEqual(missing["extra_in_trusted_count"], 1)
-
-        complete = browser.build_browser_timeline_trusted_diff(both_users, reference, trusted_tool="sqlite")
-        self.assertEqual(complete["status"], "pass")
-        self.assertEqual(complete["rapid_indexed_count"], 2)
-
-    def test_duplicate_rows_are_counted_not_collapsed(self) -> None:
-        row = {"browser": "Chrome", "profile": "Default", "user": "u", "timeline_type": "visit",
-               "timestamp": "2024-01-01T00:00:00+00:00", "url": URL}
-        result = browser.build_browser_timeline_trusted_diff([row], [row, dict(row)], trusted_tool="sqlite")
-        self.assertEqual(result["status"], "diffs-present")
-        self.assertEqual(result["trusted_indexed_count"], 2)
+        fields = tuple(reference[0])
+        rows = [d["unified_timeline"][0] for d in sorted(aggregates, key=lambda d: d["user"])]
+        self.assertEqual([{field: row[field] for field in fields} for row in rows], reference)
 
     def test_wal_only_visits_cite_wal_fingerprint(self) -> None:
         inputs = build_wal_only_history(self.root, ("profile-a",))

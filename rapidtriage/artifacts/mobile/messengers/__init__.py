@@ -42,7 +42,6 @@ from .telegram import (
     telegram_database_review_payload,
     telegram_message_review_profile,
 )
-from .trusted_diff import build_chat_app_trusted_diff
 from .whatsapp import (
     build_whatsapp_parser_manifest,
     build_whatsapp_report_grade_validation_plan,
@@ -51,7 +50,6 @@ from .whatsapp import (
 )
 
 __all__ = [
-    "build_chat_app_trusted_diff",
     "build_extended_messenger_parser_manifest",
     "build_extended_messenger_report_grade_validation_plan",
     "build_kakaotalk_parser_manifest",

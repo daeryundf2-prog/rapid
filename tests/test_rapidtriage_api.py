@@ -28,45 +28,40 @@ except ModuleNotFoundError as exc:
         raise
 
 if HAS_FASTAPI:
-    from rapidtriage.api.app import (
-        build_email_conversation_trusted_diff,
-        build_hex_viewer_trusted_diff,
-        build_large_sqlite_fts_trusted_diff,
-        build_media_transcript_trusted_diff,
+    from rapidtriage.api.app import create_app
+    from rapidtriage.api.app.models import CaseDbReportExportRequest
+    from rapidtriage.api.app.pagination import (
         build_pagination_cursor_manifest,
         build_pagination_cursor_report_grade_validation_plan,
-        build_pagination_trusted_diff,
-        build_preview_sandbox_trusted_diff,
-        build_run_validation_diff_inventory,
-        build_run_validation_package,
-        build_source_preview,
-        build_source_search,
-        build_sqlite_viewer_trusted_diff,
-        build_ui_virtualization_manifest,
-        build_ui_virtualization_report_grade_validation_plan,
-        build_ui_virtualization_trusted_diff,
-        build_xml_preview,
-        create_app,
-        email_viewer_core_accuracy_gates,
+    )
+    from rapidtriage.api.app.previews import build_xml_preview
+    from rapidtriage.api.app.runops.resume_tokens import (
         encode_source_search_file_resume_token,
         encode_source_search_resume_token,
-        hex_viewer_core_accuracy_gates,
-        large_sqlite_fts_core_accuracy_gates,
-        media_viewer_core_accuracy_gates,
+    )
+    from rapidtriage.api.app.runops.source_preview import build_source_preview
+    from rapidtriage.api.app.runops.source_search import build_source_search
+    from rapidtriage.api.app.runops.validation_package import (
+        build_run_validation_package,
+    )
+    from rapidtriage.api.app.sqlite.database import sqlite_wal_sidecar_info
+    from rapidtriage.api.app.viewer_core.cursor_pagination import (
         pagination_core_accuracy_gates,
-        preview_sandbox_core_accuracy_gates,
-        sqlite_viewer_core_accuracy_gates,
-        sqlite_wal_sidecar_info,
+    )
+    from rapidtriage.api.app.viewer_core.run_validation import (
+        build_run_validation_diff_inventory,
+    )
+    from rapidtriage.api.app.viewer_core.ui_virtualization import (
+        build_ui_virtualization_manifest,
+        build_ui_virtualization_report_grade_validation_plan,
         ui_virtualization_core_accuracy_gates,
     )
-    from rapidtriage.api.app.models import CaseDbReportExportRequest
 from rapidtriage import __version__
 from rapidtriage.cli import build_web_parser
 from rapidtriage.core import collection_index, sqlite_snapshot
 from rapidtriage.core.crash import write_crash_report
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.keyword_packs import (
-    build_keyword_pack_trusted_diff,
     keyword_pack_core_accuracy_gates,
 )
 from rapidtriage.core.run import run_triage_mode
@@ -926,7 +921,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertIsNone(loop_plans["zz"]["row_count"])
         self.assertEqual(loop_plans["notes"]["row_count"], 1)
         self.assertIn("preview_row_count:None", loop_fts["core_accuracy_gates"][0]["evidence_refs"])
-        self.assertIsNone(sqlite_viewer.large_sqlite_fts_diff_value(loop_fts)["preview_row_count"])
         self.assertEqual(preview.status_code, 200, preview.text)
         tables = {table["name"]: table for table in preview.json()["sqlite"]["tables"]}
         self.assertEqual(set(tables), {"notes", "note_bodies"})
@@ -935,7 +929,6 @@ class RapidTriageApiTests(unittest.TestCase):
         fts = preview.json()["sqlite"]["large_sqlite_fts_optimization"]
         self.assertEqual(fts["preview_row_count"], 2)
         self.assertEqual(fts["uncounted_table_count"], 0)
-        self.assertEqual(sqlite_viewer.large_sqlite_fts_diff_value(fts)["preview_row_count"], 2)
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["pagination"]["returned"], 1)
 
@@ -1307,15 +1300,13 @@ class RapidTriageApiTests(unittest.TestCase):
             keyword_packs["packs"][0]["keyword_pack_report_grade_validation_plan_hash"],
         )
         self.assertEqual(keyword_packs["packs"][0]["commercial_uplift_evidence"]["batch_id"], "commercial-uplift-061-065")
-        trusted_pack = build_keyword_pack_trusted_diff(["Password", "token"], ["password", "TOKEN"])
         pack_gates = keyword_pack_core_accuracy_gates(
             pack_count=1,
             keyword_count=2,
             custom_file_count=1,
             provenance_refs=["unit-pack"],
-            trusted_diff=trusted_pack,
+            trusted_diff={"status": "pass"},
         )
-        self.assertEqual(trusted_pack["status"], "pass")
         self.assertIn("trusted keyword-pack expansion diff pass", pack_gates[0]["satisfied_checks"])
         index_response = client.get("/")
 
@@ -2064,19 +2055,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(preview_payload["viewer_sandbox"]["trusted_preview_sandbox_diff"]["status"], "missing")
-            sandbox_diff = build_preview_sandbox_trusted_diff(
-                preview_payload["viewer_sandbox"],
-                preview_payload["viewer_sandbox"],
-            )
-            sandbox_gates = preview_sandbox_core_accuracy_gates(
-                source_path=Path(document_match["path"]),
-                active_content_blocked=preview_payload["viewer_sandbox"]["active_content_blocked"],
-                max_chars=preview_payload["viewer_sandbox"]["max_inline_text_chars"],
-                policy_profile=preview_payload["viewer_sandbox"]["preview_sandbox_policy_profile"],
-                trusted_diff=sandbox_diff,
-            )
-            self.assertEqual(sandbox_diff["status"], "pass")
-            self.assertIn("trusted preview sandbox/no-exec diff pass", sandbox_gates[0]["satisfied_checks"])
             self.assertIn("#51", preview_payload["review_workflow"]["commercial_gap_ids"])
             self.assertIn("#52", preview_payload["compare_workflow"]["commercial_gap_ids"])
             self.assertEqual(preview_payload["analyst_workbench_profile"]["commercial_batch_id"], "commercial-uplift-051-060")
@@ -2382,20 +2360,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["trusted_large_sqlite_fts_diff"]["status"],
                 "missing",
             )
-            fts_diff = build_large_sqlite_fts_trusted_diff(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"],
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"],
-            )
-            fts_gates = large_sqlite_fts_core_accuracy_gates(
-                database_metadata=sqlite_preview["sqlite"]["database_metadata"],
-                previews=sqlite_preview["sqlite"]["tables"],
-                searchable_text_column_count=sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["searchable_text_column_count"],
-                preview_row_count=sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["preview_row_count"],
-                query_plan_profile=sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"],
-                trusted_diff=fts_diff,
-            )
-            self.assertEqual(fts_diff["status"], "pass")
-            self.assertIn("trusted large SQLite/FTS query-plan diff pass", fts_gates[0]["satisfied_checks"])
             self.assertEqual(sqlite_preview["sqlite"]["table_profiles"][0]["name"], "notes")
             self.assertGreaterEqual(sqlite_preview["sqlite"]["table_profiles"][0]["searchable_text_column_count"], 1)
             self.assertTrue(any("SQLite 미리보기는" in item for item in sqlite_preview["viewer_limitations"]))
@@ -3244,25 +3208,12 @@ class RapidTriageApiTests(unittest.TestCase):
                 paged_files["pagination"]["ui_virtualization"]["trusted_ui_virtualization_diff"]["status"],
                 "missing",
             )
-            pagination_diff = build_pagination_trusted_diff(paged_files["pagination"], paged_files["pagination"])
-            pagination_gates = pagination_core_accuracy_gates(
-                "candidates",
-                total=paged_files["pagination"]["total"],
-                returned=paged_files["pagination"]["returned"],
-                has_more=paged_files["pagination"]["has_more"],
-                trusted_diff=pagination_diff,
-            )
-            ui_diff = build_ui_virtualization_trusted_diff(
-                paged_files["pagination"]["ui_virtualization"],
-                paged_files["pagination"]["ui_virtualization"],
-            )
             ui_gates = ui_virtualization_core_accuracy_gates(
                 label="candidates",
                 total=paged_files["pagination"]["ui_virtualization"]["total_rows"],
                 visible=paged_files["pagination"]["ui_virtualization"]["visible_rows"],
                 api_pagination=True,
                 row_window_manifest=paged_files["pagination"]["ui_virtualization"]["row_window_manifest"],
-                trusted_diff=ui_diff,
                 validation_plan=paged_files["pagination"]["ui_virtualization"][
                     "ui_virtualization_report_grade_validation_plan"
                 ],
@@ -3290,10 +3241,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 manual_ui_validation_plan["validation_plan_sha256"],
                 paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan_hash"],
             )
-            self.assertEqual(pagination_diff["status"], "pass")
-            self.assertIn("trusted pagination cursor manifest diff pass", pagination_gates[0]["satisfied_checks"])
-            self.assertEqual(ui_diff["status"], "pass")
-            self.assertIn("trusted UI virtualization manifest diff pass", ui_gates[0]["satisfied_checks"])
             self.assertIn("UI virtualization report-grade validation plan emitted", ui_gates[0]["satisfied_checks"])
             cursor_files_response = client.get(
                 f"/api/runs/{run_id}/files",
@@ -3355,85 +3302,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(first_artifact_group["pagination"]["collection"], "artifacts")
             self.assertLessEqual(len(first_artifact_group["artifacts"]), 1)
 
-    def test_viewer_trusted_diffs_control_core_accuracy_gates(self) -> None:
-        hex_rows = [{"offset": 0, "offset_hex": "0x00000000", "hex": "52 61 70 69 64", "ascii": "Rapid"}]
-        hex_diff = build_hex_viewer_trusted_diff(hex_rows, list(hex_rows), trusted_tool="known-byte-offset-manifest")
-        self.assertEqual(hex_diff["status"], "pass")
-        hex_gate = hex_viewer_core_accuracy_gates(
-            source_path=Path("fixture.bin"),
-            rows=hex_rows,
-            preview_hashes={"sha256": "preview-hash"},
-            truncated=False,
-            trusted_diff=hex_diff,
-        )[0]
-        self.assertIn("trusted hex offset manifest diff pass", hex_gate["satisfied_checks"])
-
-        sqlite_tables = [
-            {
-                "name": "notes",
-                "columns": ["id", "body"],
-                "row_count": 1,
-                "schema_sql": "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT)",
-                "rows": [{"row_number": 1, "values": {"id": 1, "body": "password"}}],
-            }
-        ]
-        sqlite_diff = build_sqlite_viewer_trusted_diff(sqlite_tables, list(sqlite_tables), trusted_tool="sqlite3-cli-oracle")
-        self.assertEqual(sqlite_diff["status"], "pass")
-        sqlite_gate = sqlite_viewer_core_accuracy_gates(
-            source_path=Path("fixture.sqlite"),
-            database_metadata={"page_size": 4096, "page_count": 1},
-            tables=sqlite_tables,
-            trusted_diff=sqlite_diff,
-        )[0]
-        self.assertIn("trusted sqlite query/schema diff pass", sqlite_gate["satisfied_checks"])
-
-        email_threads = [
-            {
-                "thread_id": "thread-1",
-                "subject": "Password review",
-                "message_count": 1,
-                "participants": ["alice@example.test", "bob@example.test"],
-                "attachment_count": 1,
-                "message_order": [{"index": 1, "message_id": "<m1@example.test>"}],
-            }
-        ]
-        email_diff = build_email_conversation_trusted_diff(email_threads, list(email_threads), trusted_tool="mail-client-thread-export")
-        self.assertEqual(email_diff["status"], "pass")
-        email_gate = email_viewer_core_accuracy_gates(
-            source_path=Path("fixture.eml"),
-            messages=[{"from": "alice@example.test", "subject": "Password review", "attachment_count": 1}],
-            conversation={"threads": email_threads},
-            trusted_diff=email_diff,
-        )[0]
-        self.assertIn("trusted email thread/export diff pass", email_gate["satisfied_checks"])
-
-        mismatch = build_hex_viewer_trusted_diff(
-            hex_rows,
-            [{**hex_rows[0], "ascii": "Wrong"}],
-            trusted_tool="known-byte-offset-manifest",
-        )
-        self.assertEqual(mismatch["status"], "fail")
-        self.assertEqual(mismatch["blocker_id"], "hex-viewer-trusted-offset-manifest-required")
-
-        sidecars = [
-            {
-                "path": "/case/audio.wav.srt",
-                "sha256": "sidecar-hash",
-                "cue_count": 1,
-                "preview": "password spoken",
-                "cues": [{"start": "00:00:00,000", "end": "00:00:01,000", "text": "password spoken"}],
-            }
-        ]
-        media_diff = build_media_transcript_trusted_diff(sidecars, list(sidecars), trusted_tool="transcript-cue-manifest")
-        self.assertEqual(media_diff["status"], "pass")
-        media_gate = media_viewer_core_accuracy_gates(
-            source_path=Path("/case/audio.wav"),
-            metadata={"duration_seconds": 1.0},
-            sidecars=sidecars,
-            trusted_diff=media_diff,
-        )[0]
-        self.assertIn("trusted transcript cue/alignment diff pass", media_gate["satisfied_checks"])
-
+    def test_pagination_validation_plan_feeds_the_core_gate(self) -> None:
         pagination_manifest = build_pagination_cursor_manifest(
             collection_name="candidates",
             offset=0,

@@ -395,8 +395,3 @@ def _scrub_ip(text: str, keep) -> str:
     except ValueError:
         return text
     return text if address.is_loopback or address.is_unspecified else keep(ADDRESS)
-
-
-def scrub_text(text: str, known: Iterable[str] = ()) -> str:
-    """``text`` without paths, names, e-mail addresses, tokens and IP addresses."""
-    return Scrubber(known).text(text)

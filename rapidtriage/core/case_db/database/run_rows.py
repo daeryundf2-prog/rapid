@@ -22,10 +22,6 @@ def recorded_candidate_hashes(row: Mapping[str, object]) -> dict[str, str]:
     }
 
 
-# Key added to imported artifact rows: which run output row they came from.
-ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
-
-
 def iter_output_member(
     outputs: Mapping[str, object], name: str, member: str, *, on_unread: Callable[[str], None] | None = None
 ) -> Iterator[object]:

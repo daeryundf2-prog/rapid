@@ -36,16 +36,17 @@ from rapidtriage.core.docs import (
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.models import DocumentCandidate
-from rapidtriage.core.run import RUN_MAX_INDICATORS, timeline_reference_time
 from rapidtriage.core.run.checkpoints import (
     record_run_checkpoint,
     write_run_checkpoints,
 )
+from rapidtriage.core.run.stages import RUN_MAX_INDICATORS
 from rapidtriage.core.run.steps import apply_row_truncation_warnings
 from rapidtriage.core.run.summary import (
     build_run_disclosures,
     infer_processing_profile_label,
 )
+from rapidtriage.core.run.timeline_reference import timeline_reference_time
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineStats,

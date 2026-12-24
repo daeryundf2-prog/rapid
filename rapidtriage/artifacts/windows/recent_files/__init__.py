@@ -27,7 +27,6 @@ from .lnk import (
 )
 from .lnk_review import lnk_core_accuracy_gates, lnk_target_context_citation_profile
 from .provider import WindowsRecentFilesProvider
-from .trusted_diff import build_jumplist_trusted_diff, build_lnk_trusted_diff
 from .values import extract_windows_paths
 
 __all__ = [
@@ -40,8 +39,6 @@ __all__ = [
     "WindowsRecentFilesProvider",
     "appid_resolution_fields",
     "build_appid_index",
-    "build_jumplist_trusted_diff",
-    "build_lnk_trusted_diff",
     "extract_jumplist_destinations",
     "extract_windows_paths",
     "file_hashes",

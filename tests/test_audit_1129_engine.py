@@ -17,7 +17,8 @@ from unittest.mock import patch
 from rapidtriage.artifacts import media
 from rapidtriage.cli.runops import replay_engine_differences
 from rapidtriage.core import artifact_store, native_engines
-from rapidtriage.core.run import native_engine_executions, run_tool_build_identity
+from rapidtriage.core.run import run_tool_build_identity
+from rapidtriage.core.run.receipt import native_engine_executions
 
 try:
     from PIL import Image

@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .audit import AUDIT_HASH_WORKERS
-from .bundle.constants import stable_payload_sha256
 from .case_report import CASE_REPORT_EXPORTS
+from .compare import stable_payload_sha256
 from .deliverable_files import (
     CHUNK_BYTES,
     DeliverableError,

@@ -63,7 +63,6 @@ REASON_LABELS: dict[str, str] = {
     "future_time": "미래 시각",
     "wiped_time": "지워진 시각(1601년 부근)",
 }
-REASON_CODES: tuple[str, ...] = tuple(REASON_LABELS)
 # Reasons the triage catalogue also flags on the MFT row itself (cross-link).
 REASON_RULES: dict[str, str] = {
     "zero_subsecond": "ntfs.zero_subsecond",

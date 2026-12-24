@@ -463,10 +463,6 @@ def list_tables(connection: sqlite3.Connection) -> list[str]:
     return [str(row["name"]) for row in rows]
 
 
-def table_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
-    return [str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table_name})")]
-
-
 def ensure_case_exists(connection: sqlite3.Connection, case_id: str) -> None:
     if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone() is None:
         raise CaseDatabaseError(f"case not found: {case_id}")

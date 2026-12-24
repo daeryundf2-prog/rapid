@@ -269,24 +269,12 @@ BROWSER_REPORT_GRADE_BLOCKERS = [
 ]
 BROWSER_SECRET_TRUSTED_DIFF_BLOCKER = "browser-secret-authority-diff-required"
 BROWSER_SECRET_REPORT_GRADE_VALIDATION_PLAN_VERSION = "browser-secret-report-grade-validation-plan-v1"
-BROWSER_TRUSTED_TOOLS = {"browserhistoryview", "hindsight", "sqlite", "browser native query", "velociraptor"}
 BROWSER_SECRET_TRUSTED_TOOLS = {
     "browser-native-store-inventory",
     "dpapi-known-answer",
     "keychain-known-answer",
     "legal-authority-record",
     "audit-log-export",
-}
-AI_TRANSCRIPT_TRUSTED_TOOLS = {
-    "chatgpt export",
-    "claude export",
-    "gemini export",
-    "perplexity export",
-    "service export",
-    "google takeout",
-    "browser native query",
-    "hindsight",
-    "velociraptor",
 }
 AI_TRANSCRIPT_BLOCKERS = [
     "service-side-transcript-export-not-validated",

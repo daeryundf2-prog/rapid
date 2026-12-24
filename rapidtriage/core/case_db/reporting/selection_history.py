@@ -15,7 +15,6 @@ from ..constants import (
 from ..helpers import parse_json_list, parse_json_object, stable_payload_sha256
 from ..review_undo import UNDO_KIND
 from ..validation_plans import external_slot, ready_slot
-from .indexed_diff import indexed_trusted_diff
 from .uplift import case_report_commercial_uplift_evidence
 
 
@@ -366,39 +365,6 @@ def evidence_history_row_hash(history_row: Mapping[str, object]) -> str:
         **{key: history_row[key] for key in ("change_kind", "undo") if key in history_row},
     }
     return stable_payload_sha256(payload)
-
-
-def build_evidence_history_trusted_diff(
-    rapid_history: Sequence[Mapping[str, object]],
-    trusted_history: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "review-history-manifest",
-) -> dict[str, object]:
-    return indexed_trusted_diff(
-        {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in rapid_history},
-        {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in trusted_history},
-        profile="evidence-history-trusted-version-diff-v1",
-        item_number=65,
-        trusted_tool=trusted_tool,
-    )
-
-
-def evidence_history_diff_key(item: Mapping[str, object]) -> str:
-    return "|".join(
-        [
-            str(item.get("review_citation_id") or ""),
-            str(item.get("version") or ""),
-            str(item.get("changed_at") or ""),
-        ]
-    )
-
-
-def evidence_history_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "changed_fields": sorted(str(field) for field in item.get("changed_fields") or []),
-        "previous": item.get("previous") or {},
-        "current": item.get("current") or {},
-    }
 
 
 def evidence_selection_core_accuracy_gates(

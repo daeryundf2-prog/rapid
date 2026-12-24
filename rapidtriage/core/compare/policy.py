@@ -41,10 +41,3 @@ COMPARE_REPORT_GRADE_BLOCKERS = [
     "compare-trusted-expected-diff-required",
 ]
 COMPARE_TRUSTED_DIFF_BLOCKER = "compare-trusted-expected-diff-required"
-COMPARE_TRUSTED_TOOLS = {
-    "expected-diff-manifest",
-    "analyst-compare-workbook",
-    "beyond-compare-export",
-    "git-diff-ground-truth",
-    "vendor-compare-export",
-}

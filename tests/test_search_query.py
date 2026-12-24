@@ -29,8 +29,8 @@ from rapidtriage.core.search_index.query import (
     QueryError,
     Term,
     parse_query,
-    required_literal,
 )
+from rapidtriage.core.search_index.regex_guard import analyze_regex
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.search_index.textutil import ms_to_iso
 from tests.search_index_fixture import build_fixture_run
@@ -134,10 +134,10 @@ class QueryGrammarTests(unittest.TestCase):
 
     def test_two_char_warning_and_required_literal(self) -> None:
         self.assertEqual(parse_query("급여").warnings, ["2자 이하 검색어는 느립니다"])
-        self.assertEqual(required_literal("급여\\s*대장"), "급여")
-        self.assertEqual(required_literal("AnyDesk\\.exe"), "AnyDesk.exe")
-        self.assertEqual(required_literal("abcd?ef"), "abc")
-        self.assertEqual(required_literal("foo|barbaz"), "")
+        self.assertEqual(analyze_regex("급여\\s*대장").literal, "급여")
+        self.assertEqual(analyze_regex("AnyDesk\\.exe").literal, "AnyDesk.exe")
+        self.assertEqual(analyze_regex("abcd?ef").literal, "abc")
+        self.assertEqual(analyze_regex("foo|barbaz").literal, "")
 
 
 class TimeBoundTests(unittest.TestCase):

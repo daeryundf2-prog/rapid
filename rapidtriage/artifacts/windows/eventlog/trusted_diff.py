@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 
 from ..._shared import mapping_field
-from ..row_values import keyed_rows
 from .constants import (
     EVTX_TRUSTED_DIFF_COMPARE_FIELDS,
     EVTX_TRUSTED_DIFF_IDENTITY_FIELDS,
     TRUSTED_EVTX_TOOL_HINTS,
 )
-from .values import list_field
 
 
 def evtx_commercial_blocker_analysis(blockers: Sequence[object]) -> list[dict[str, object]]:
@@ -190,142 +187,6 @@ def _pair_identical_evtx_diff_rows(
     return leftovers(rapid), leftovers(trusted), sum(common.values())
 
 
-def build_evtx_message_rendering_diff(
-    rapid_records: Sequence[Mapping[str, object]],
-    trusted_records: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-) -> dict[str, object]:
-    """Compare rendered EVTX messages against Event Viewer or trusted parser exports."""
-
-    tool_name = str(trusted_tool or "").strip()
-    rapid_by_key = keyed_rows(rapid_records, _normalize_evtx_message_record)
-    trusted_by_key = keyed_rows(trusted_records, _normalize_evtx_message_record)
-
-    missing_in_trusted = sorted(key for key in rapid_by_key if key not in trusted_by_key)
-    extra_in_trusted = sorted(key for key in trusted_by_key if key not in rapid_by_key)
-    mismatches: list[dict[str, object]] = []
-    matched_count = 0
-    for key in sorted(set(rapid_by_key) & set(trusted_by_key)):
-        rapid = rapid_by_key[key]
-        trusted = trusted_by_key[key]
-        if rapid.get("message_normalized") == trusted.get("message_normalized"):
-            matched_count += 1
-            continue
-        mismatches.append(
-            {
-                "record_key": key,
-                "rapid_message_sha256": rapid.get("message_sha256", ""),
-                "trusted_message_sha256": trusted.get("message_sha256", ""),
-                "rapid_preview": rapid.get("message_preview", ""),
-                "trusted_preview": trusted.get("message_preview", ""),
-            }
-        )
-
-    status = _diff_status(
-        bool(tool_name and rapid_by_key and trusted_by_key),
-        bool(missing_in_trusted or extra_in_trusted or mismatches),
-    )
-    trusted_tool_recognized = _is_trusted_evtx_tool(tool_name)
-    return {
-        "profile_version": "evtx-rendered-message-diff-v1",
-        "trusted_tool": tool_name,
-        "trusted_tool_recognized": trusted_tool_recognized,
-        "rapid_record_count": len(rapid_by_key),
-        "trusted_record_count": len(trusted_by_key),
-        "matched_count": matched_count,
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing_in_trusted),
-        "extra_in_trusted_count": len(extra_in_trusted),
-        "status": status,
-        "commercial_grade_evidence": status == "pass" and trusted_tool_recognized,
-        "missing_in_trusted": missing_in_trusted[:100],
-        "extra_in_trusted": extra_in_trusted[:100],
-        "mismatches": mismatches[:100],
-        "reportability_decision": {
-            "decision": "rendered-message-diff-passed" if status == "pass" else "do-not-use-rendered-message-as-final",
-            "allowed_use": (
-                "support report-grade rendered-message wording with attached corpus/signoff"
-                if status == "pass" and trusted_tool_recognized
-                else "triage-only wording until Event Viewer/trusted parser message diff is clean"
-            ),
-            "blockers": [] if status == "pass" and trusted_tool_recognized else ["trusted-rendered-message-diff-required"],
-        },
-    }
-
-
-_RECOVERY_DIFF_FIELDS = (
-    "record_sha256",
-    "declared_size",
-    "allocation_status",
-    "recovery_status",
-    "candidate_reason",
-    "chunk_boundary_status",
-)
-
-
-def build_evtx_recovery_corpus_diff(
-    rapid_candidates: Sequence[Mapping[str, object]],
-    oracle_candidates: Sequence[Mapping[str, object]],
-    *,
-    oracle: str,
-) -> dict[str, object]:
-    """Compare recovered/corrupt EVTX candidates with hand-labeled or second-parser offsets."""
-
-    oracle_name = str(oracle or "").strip()
-    rapid_by_key = keyed_rows(rapid_candidates, _normalize_evtx_recovery_candidate)
-    oracle_by_key = keyed_rows(oracle_candidates, _normalize_evtx_recovery_candidate)
-
-    missing_in_oracle = sorted(key for key in rapid_by_key if key not in oracle_by_key)
-    extra_in_oracle = sorted(key for key in oracle_by_key if key not in rapid_by_key)
-    mismatches: list[dict[str, object]] = []
-    matched_count = 0
-    for key in sorted(set(rapid_by_key) & set(oracle_by_key)):
-        rapid = rapid_by_key[key]
-        oracle_row = oracle_by_key[key]
-        field_diffs = [
-            {"field": field, "rapid": rapid[field], "oracle": oracle_row[field]}
-            for field in _RECOVERY_DIFF_FIELDS
-            if rapid[field] != oracle_row[field]
-        ]
-        if field_diffs:
-            mismatches.append({"candidate_key": key, "field_diffs": field_diffs})
-        else:
-            matched_count += 1
-
-    status = _diff_status(
-        bool(oracle_name and rapid_by_key and oracle_by_key),
-        bool(missing_in_oracle or extra_in_oracle or mismatches),
-    )
-    recognized_oracle = bool(re.search(r"(hand|labeled|oracle|evtxecmd|hayabusa|chainsaw|velociraptor)", oracle_name, re.IGNORECASE))
-    return {
-        "profile_version": "evtx-recovery-corpus-diff-v1",
-        "oracle": oracle_name,
-        "oracle_recognized": recognized_oracle,
-        "compare_fields": ["record_offset", *_RECOVERY_DIFF_FIELDS],
-        "rapid_candidate_count": len(rapid_by_key),
-        "oracle_candidate_count": len(oracle_by_key),
-        "matched_count": matched_count,
-        "mismatch_count": len(mismatches),
-        "missing_in_oracle_count": len(missing_in_oracle),
-        "extra_in_oracle_count": len(extra_in_oracle),
-        "status": status,
-        "commercial_grade_evidence": status == "pass" and recognized_oracle,
-        "missing_in_oracle": missing_in_oracle[:100],
-        "extra_in_oracle": extra_in_oracle[:100],
-        "mismatches": mismatches[:100],
-        "reportability_decision": {
-            "decision": "recovery-corpus-diff-passed" if status == "pass" else "do-not-report-recovered-record-as-fact",
-            "allowed_use": (
-                "support report-grade recovered-record assertions with attached corpus/signoff"
-                if status == "pass" and recognized_oracle
-                else "triage-only recovered-record pivot until offset corpus diff is clean"
-            ),
-            "blockers": [] if status == "pass" and recognized_oracle else ["deleted-corrupt-recovery-corpus-diff-required"],
-        },
-    }
-
-
 def _diff_status(has_evidence: bool, has_differences: bool) -> str:
     if not has_evidence:
         return "not-enough-evidence"
@@ -376,96 +237,6 @@ def _normalize_evtx_diff_record(record: Mapping[str, object]) -> tuple[str, dict
     return key, normalized
 
 
-def _normalize_evtx_message_record(record: Mapping[str, object]) -> tuple[str, dict[str, str]]:
-    record = _evtx_row_payload(record)
-    key = _first_present_string(
-        record,
-        ("record_id", "event_record_id", "event_record_number", "record_number", "recordid"),
-    )
-    if not key:
-        return "", {}
-    message_rendering = mapping_field(record, "message_rendering")
-    message = _first_present_string(record, ("event_message", "message", "rendered_message"))
-    if not message and message_rendering:
-        message = str(message_rendering.get("message") or message_rendering.get("event_message") or "")
-    message_normalized = normalize_evtx_rendered_message(message)
-    return key, {
-        "record_id": key,
-        "message_normalized": message_normalized,
-        "message_sha256": hashlib.sha256(message_normalized.encode("utf-8", errors="replace")).hexdigest()
-        if message_normalized
-        else "",
-        "message_preview": message_normalized[:240],
-    }
-
-
-def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple[str, dict[str, str]]:
-    candidate = _evtx_row_payload(candidate)
-    evidence = mapping_field(candidate, "evtx_recovery_evidence")
-    context = mapping_field(candidate, "evtx_recovery_context")
-    integrity = mapping_field(candidate, "evtx_record_integrity")
-    chunk = mapping_field(candidate, "evtx_chunk_context")
-    manifest = mapping_field(candidate, "evtx_recovery_report_citation_manifest")
-    manifest_identity = mapping_field(manifest, "row_identity")
-    manifest_refs = list_field(manifest, "citation_refs")
-    manifest_record_ref = _citation_ref(manifest_refs, "evtx-recovery-record-offset")
-    manifest_chunk_ref = _citation_ref(manifest_refs, "evtx-recovery-chunk-boundary")
-    offset = _first_present_string(candidate, ("evtx_record_offset", "record_offset", "offset", "byte_offset"))
-    if not offset:
-        offset = _first_value_string(
-            evidence.get("record_offset"),
-            manifest_identity.get("record_offset"),
-            manifest_record_ref.get("record_offset"),
-        )
-    if not offset:
-        return "", {}
-    key = _normalize_numeric_string(offset)
-    return key, {
-        "record_offset": key,
-        "record_sha256": _first_value_string(
-            _first_present_string(candidate, ("evtx_record_sha256", "record_sha256", "sha256")),
-            manifest_identity.get("record_sha256"),
-            manifest_record_ref.get("record_sha256"),
-        ),
-        "declared_size": _normalize_numeric_string(
-            _first_value_string(
-                _first_present_string(candidate, ("evtx_declared_size", "declared_size", "record_size")),
-                evidence.get("declared_size"),
-                integrity.get("declared_size"),
-                manifest_record_ref.get("declared_size"),
-            )
-        ),
-        "allocation_status": _first_value_string(
-            _first_present_string(candidate, ("evtx_allocation_status", "allocation_status")),
-            evidence.get("allocation_status"),
-            context.get("allocation_status"),
-            manifest_identity.get("allocation_status"),
-        ),
-        "recovery_status": _first_value_string(
-            _first_present_string(candidate, ("evtx_recovery_status", "recovery_status", "status")),
-            evidence.get("recovery_status"),
-            context.get("status"),
-            manifest_identity.get("recovery_status"),
-        ),
-        "candidate_reason": _first_value_string(
-            _first_present_string(candidate, ("candidate_reason", "evtx_candidate_reason")),
-            evidence.get("candidate_reason"),
-            context.get("candidate_reason"),
-            manifest_identity.get("candidate_reason"),
-        ),
-        "chunk_boundary_status": _first_value_string(
-            _first_present_string(candidate, ("chunk_boundary_status", "evtx_chunk_boundary_status")),
-            evidence.get("chunk_boundary_status"),
-            chunk.get("chunk_boundary_status"),
-            manifest_chunk_ref.get("chunk_boundary_status"),
-        ),
-    }
-
-
-def _citation_ref(refs: Sequence[object], ref_id: str) -> Mapping[str, object]:
-    return next((item for item in refs if isinstance(item, Mapping) and item.get("ref_id") == ref_id), {})
-
-
 def _evtx_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
     """Accept flat exports and RapidTriage artifact rows with nested details."""
 
@@ -480,30 +251,9 @@ def _evtx_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
     return flattened
 
 
-def _normalize_numeric_string(value: str) -> str:
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return text
-
-
-def normalize_evtx_rendered_message(message: str) -> str:
-    return re.sub(r"\s+", " ", html.unescape(str(message or ""))).strip()
-
-
 def _first_present_string(record: Mapping[str, object], keys: Sequence[str]) -> str:
     for key in keys:
         value = record.get(key)
-        if value is not None and str(value) != "":
-            return str(value)
-    return ""
-
-
-def _first_value_string(*values: object) -> str:
-    for value in values:
         if value is not None and str(value) != "":
             return str(value)
     return ""

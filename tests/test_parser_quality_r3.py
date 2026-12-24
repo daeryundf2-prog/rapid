@@ -31,7 +31,6 @@ from rapidtriage.core.case_db.helpers import normalize_path_for_db
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.indicators import build_indicator_summary, url_indicator_status
 from rapidtriage.core.rules import load_rule_set
-from rapidtriage.core.run import timeline_reference_time
 from rapidtriage.core.run.scheduler import build_parser_scheduler_manifest
 from rapidtriage.core.run.steps import apply_row_truncation_warnings
 from rapidtriage.core.run.summary import (
@@ -40,6 +39,7 @@ from rapidtriage.core.run.summary import (
     derive_counts,
     summarize_file_candidates,
 )
+from rapidtriage.core.run.timeline_reference import timeline_reference_time
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineBuilder,

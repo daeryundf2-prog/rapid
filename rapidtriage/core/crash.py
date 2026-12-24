@@ -17,10 +17,10 @@ from pathlib import Path
 
 from .. import __version__
 from . import telemetry
+from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .redaction import Scrubber
 from .telemetry.derive import crash_component
-from .trusted_diff import canonical_mismatches, trusted_diff_result
 
 _LOG = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def export_crash_report_bundle(
         "operator_review_required": True,
         "blockers": sorted({CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105, *CRASH_REPORT_GRADE_BLOCKERS}),
     }
-    manifest["manifest_hash"] = stable_crash_sha256(manifest)
+    manifest["manifest_hash"] = json_sha256(manifest)
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(report_path.name, json.dumps(scrub_crash_report(payload), ensure_ascii=False, indent=2) + "\n")
         archive.writestr("crash-export-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
@@ -210,7 +210,7 @@ def build_crash_trend_dashboard(reports: list[dict[str, object]], *, directory: 
         "automatic_upload_enabled": False,
         "commercial_claim_allowed": False,
     }
-    dashboard["dashboard_hash"] = stable_crash_sha256(dashboard)
+    dashboard["dashboard_hash"] = json_sha256(dashboard)
     return dashboard
 
 
@@ -469,32 +469,6 @@ def crash_reporting_functional_profile(
     }
 
 
-def build_crash_report_trusted_diff(
-    rapid_report: Mapping[str, object],
-    trusted_report: Mapping[str, object],
-    *,
-    trusted_tool: str = "crash-redaction-checklist",
-) -> dict[str, object]:
-    compared_fields = [
-        "local_only",
-        "privacy_note",
-        "context",
-        "crash_export_evidence_manifest_hash",
-        "crash_no_upload_manifest_hash",
-        "crash_redaction_matrix_hash",
-        "crash_report_grade_validation_plan_hash",
-        "export_evidence_slots",
-    ]
-    return trusted_diff_result(
-        trusted_tools=CRASH_REPORT_TRUSTED_TOOLS,
-        gap_id=CRASH_REPORTING_GAP_ID,
-        blocker=CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=canonical_mismatches(rapid_report, trusted_report, compared_fields),
-    )
-
-
 def crash_report_core_accuracy_gates(
     *,
     crash_id: str,
@@ -554,10 +528,6 @@ def crash_report_core_accuracy_gates(
     ]
 
 
-def stable_crash_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
-
-
 def build_crash_export_evidence_manifest(
     payload: Mapping[str, object],
     *,
@@ -577,7 +547,7 @@ def build_crash_export_evidence_manifest(
         "report_path": str(report_path),
         "local_only": bool(payload.get("local_only")),
         "no_upload_policy": payload.get("privacy_note"),
-        "runtime_metadata_hash": stable_crash_sha256(runtime),
+        "runtime_metadata_hash": json_sha256(runtime),
         "context_key_count": len(context),
         "redacted_context_keys": redacted_keys,
         "redaction_matrix": redaction_matrix,
@@ -608,7 +578,7 @@ def build_crash_export_evidence_manifest(
         "trusted_diff_blocker": trusted_diff.get("blocker"),
         "blockers": [CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105],
     }
-    manifest["manifest_hash"] = stable_crash_sha256(manifest)
+    manifest["manifest_hash"] = json_sha256(manifest)
     return manifest
 
 
@@ -619,10 +589,10 @@ def build_crash_redaction_matrix(context: Mapping[str, object]) -> dict[str, obj
         row_core = {
             "key": str(key),
             "redacted": value == "<redacted>",
-            "value_hash": stable_crash_sha256(str(value)),
+            "value_hash": json_sha256(str(value)),
             "value_length": len(str(value)),
         }
-        rows.append({**row_core, "row_hash": stable_crash_sha256(row_core)})
+        rows.append({**row_core, "row_hash": json_sha256(row_core)})
     matrix: dict[str, object] = {
         "profile_version": "crash-redaction-matrix-v1",
         "item_number": 105,
@@ -631,7 +601,7 @@ def build_crash_redaction_matrix(context: Mapping[str, object]) -> dict[str, obj
         "rows": rows,
         "commercial_claim_allowed": False,
     }
-    matrix["matrix_hash"] = stable_crash_sha256(matrix)
+    matrix["matrix_hash"] = json_sha256(matrix)
     return matrix
 
 
@@ -652,7 +622,7 @@ def build_crash_no_upload_manifest(
         "operator_export_required": True,
         "known_upload_endpoint_count": 0,
         "known_upload_endpoints": [],
-        "privacy_note_hash": stable_crash_sha256(str(payload.get("privacy_note") or "")),
+        "privacy_note_hash": json_sha256(str(payload.get("privacy_note") or "")),
         "export_manifest_hash": export_manifest.get("manifest_hash", ""),
         "redacted_context_key_count": len(export_manifest.get("redacted_context_keys") or []),
         "storage_boundary": {
@@ -668,7 +638,7 @@ def build_crash_no_upload_manifest(
         ],
         "validation_status": "implemented-usable-external-export-smoke-required",
     }
-    manifest["manifest_hash"] = stable_crash_sha256(manifest)
+    manifest["manifest_hash"] = json_sha256(manifest)
     return manifest
 
 
@@ -690,7 +660,7 @@ def build_crash_report_grade_validation_plan(
             "slot_id": "local-crash-report-json",
             "status": "ready",
             "evidence_ref": "crash_report_path",
-            "evidence_hash": stable_crash_sha256(report_path.name),
+            "evidence_hash": json_sha256(report_path.name),
         },
         {
             "slot_id": "redaction-matrix",
@@ -714,13 +684,13 @@ def build_crash_report_grade_validation_plan(
             "slot_id": "local-dashboard-and-api",
             "status": "ready",
             "evidence_ref": "/api/crash-reports + /api/crash-reports/{crash_id}/export",
-            "evidence_hash": stable_crash_sha256("local crash dashboard/list/detail/export API"),
+            "evidence_hash": json_sha256("local crash dashboard/list/detail/export API"),
         },
         {
             "slot_id": "trusted-diff-boundary",
             "status": "ready" if trusted_diff.get("status") == "pass" else "ready-with-blocker",
             "evidence_ref": "trusted_crash_report_diff",
-            "evidence_hash": stable_crash_sha256(trusted_diff),
+            "evidence_hash": json_sha256(trusted_diff),
         },
     ]
     blocking_slots = []
@@ -803,7 +773,7 @@ def build_crash_report_grade_validation_plan(
         "blockers": blockers,
         "report_use_warning": "Use as local crash-reporting evidence only; do not claim commercial crash reporting until blocking slots are satisfied.",
     }
-    plan["validation_plan_hash"] = stable_crash_sha256(plan)
+    plan["validation_plan_hash"] = json_sha256(plan)
     return plan
 
 

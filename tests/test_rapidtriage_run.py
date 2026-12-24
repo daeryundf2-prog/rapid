@@ -16,21 +16,24 @@ from rapidtriage.core.docs import MANIFEST_COLLECT_MAX_WORKERS
 from rapidtriage.core.input_root import InputRoot
 from rapidtriage.core.run import (
     RUN_PROFILES,
-    build_checkpoint_resume_trusted_diff,
-    build_incremental_indexing_trusted_diff,
-    build_memory_cap_trusted_diff,
-    build_parser_crash_trusted_diff,
-    build_parser_scheduler_manifest,
-    build_scheduler_trusted_diff,
-    checkpoint_resume_core_accuracy_gates,
+    run_triage_mode,
+)
+from rapidtriage.core.run.checkpoints import checkpoint_resume_core_accuracy_gates
+from rapidtriage.core.run.incremental_indexing import (
     incremental_indexing_core_accuracy_gates,
-    isolated_parser_error_payload,
+)
+from rapidtriage.core.run.memory import (
     memory_cap_enforcement_assessment,
     memory_cap_policy_profile,
     memory_cap_stage_check_row,
-    parallel_parser_scheduler_assessment,
+)
+from rapidtriage.core.run.parser_isolation import (
+    isolated_parser_error_payload,
     parser_crash_isolation_assessment,
-    run_triage_mode,
+)
+from rapidtriage.core.run.scheduler import (
+    build_parser_scheduler_manifest,
+    parallel_parser_scheduler_assessment,
 )
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.run_workflow import (
@@ -307,13 +310,11 @@ class RapidTriageRunTests(unittest.TestCase):
                 "parser crash report-grade ready slots emitted",
                 payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
             )
-            crash_diff = build_parser_crash_trusted_diff(payload, payload)
             crash_gates = parser_crash_isolation_assessment(
                 error_count=1,
-                trusted_diff=crash_diff,
+                trusted_diff={"status": "pass"},
                 validation_plan=crash_validation_plan,
             )
-            self.assertEqual(crash_diff["status"], "pass")
             self.assertIn("trusted parser crash-corpus diff pass", crash_gates["core_accuracy_gates"][0]["satisfied_checks"])
 
         stage_rows = [
@@ -386,9 +387,7 @@ class RapidTriageRunTests(unittest.TestCase):
         self.assertIn("memory cap report-grade validation plan emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
         self.assertIn("memory cap report-grade ready slots emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
         self.assertIn("trusted-memory-cap-rss-diff-missing", assessment["blockers"])
-        memory_diff = build_memory_cap_trusted_diff(assessment, assessment)
-        memory_assessment = memory_cap_enforcement_assessment(memory_cap_bytes=123456, trusted_diff=memory_diff)
-        self.assertEqual(memory_diff["status"], "pass")
+        memory_assessment = memory_cap_enforcement_assessment(memory_cap_bytes=123456, trusted_diff={"status": "pass"})
         self.assertIn("trusted memory cap/RSS diff pass", memory_assessment["core_accuracy_gates"][0]["satisfied_checks"])
 
         policy = memory_cap_policy_profile(memory_cap_bytes=100, current_rss_bytes=125)
@@ -422,9 +421,7 @@ class RapidTriageRunTests(unittest.TestCase):
             "parser scheduler report-grade validation plan emitted",
             scheduler["core_accuracy_gates"][0]["satisfied_checks"],
         )
-        scheduler_diff = build_scheduler_trusted_diff(scheduler, scheduler)
-        scheduler_trusted = parallel_parser_scheduler_assessment(["browser", "windows"], trusted_diff=scheduler_diff)
-        self.assertEqual(scheduler_diff["status"], "pass")
+        scheduler_trusted = parallel_parser_scheduler_assessment(["browser", "windows"], trusted_diff={"status": "pass"})
         self.assertIn("trusted scheduler manifest diff pass", scheduler_trusted["core_accuracy_gates"][0]["satisfied_checks"])
 
     def test_run_supports_read_only_extract_safety(self) -> None:
@@ -1259,7 +1256,6 @@ class RapidTriageRunTests(unittest.TestCase):
                 "trusted-incremental-reuse-manifest-diff-missing",
                 fingerprint["commercial_uplift_evidence"]["remaining_external_validation"],
             )
-            fingerprint_diff = build_incremental_indexing_trusted_diff(fingerprint, fingerprint)
             fingerprint_gates = incremental_indexing_core_accuracy_gates(
                 scanned_files=fingerprint["summary"]["scanned_file_count"],
                 max_files=fingerprint["summary"]["max_files"],
@@ -1267,9 +1263,8 @@ class RapidTriageRunTests(unittest.TestCase):
                 fingerprint=fingerprint["fingerprint"],
                 reuse_disabled=False,
                 validation_plan=validation_plan,
-                trusted_diff=fingerprint_diff,
+                trusted_diff={"status": "pass"},
             )
-            self.assertEqual(fingerprint_diff["status"], "pass")
             self.assertIn("trusted incremental reuse diff pass", fingerprint_gates[0]["satisfied_checks"])
             self.assertIn(
                 "incremental indexing report-grade validation plan emitted",
@@ -1279,16 +1274,14 @@ class RapidTriageRunTests(unittest.TestCase):
                 "trusted-checkpoint-resume-manifest-diff-missing",
                 checkpoints["commercial_uplift_evidence"]["remaining_external_validation"],
             )
-            checkpoint_diff = build_checkpoint_resume_trusted_diff(checkpoints["checkpoints"], checkpoints["checkpoints"])
             checkpoint_gates = checkpoint_resume_core_accuracy_gates(
                 checkpoints=checkpoints["checkpoints"],
                 resume_requested=checkpoints["resume"]["requested"],
                 resume_effective=checkpoints["resume"]["effective"],
                 decision_manifest_hash=checkpoints["checkpoint_resume_decision_manifest_hash"],
                 validation_plan=checkpoint_validation_plan,
-                trusted_diff=checkpoint_diff,
+                trusted_diff={"status": "pass"},
             )
-            self.assertEqual(checkpoint_diff["status"], "pass")
             self.assertIn("trusted checkpoint/resume manifest diff pass", checkpoint_gates[0]["satisfied_checks"])
             self.assertIn(
                 "checkpoint resume report-grade validation plan emitted",
@@ -2179,10 +2172,10 @@ class RapidTriageRunTests(unittest.TestCase):
             build_run_fixture(root)
             import rapidtriage.core.run as run_module
 
-            original = run_module.convert_jsonl_to_parquet
+            original = run_module.columnar_sidecar.convert_jsonl_to_parquet
 
             def unavailable(*, input_jsonl, output_parquet, row_group_size=100_000):
-                raise run_module.ColumnarStoreUnavailable("pyarrow is not installed")
+                raise run_module.columnar_sidecar.ColumnarStoreUnavailable("pyarrow is not installed")
 
             run_module.columnar_sidecar.convert_jsonl_to_parquet = unavailable
             try:

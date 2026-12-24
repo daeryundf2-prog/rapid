@@ -271,42 +271,12 @@ class _IndexedSnapshotEntries:
 
 
 class _EvidencePathSnapshot:
-    __slots__ = ("entries", "root_text", "sorted_all", "sorted_files")
+    __slots__ = ("entries", "root_text")
 
     def __init__(self, root_text: str, entries: Iterable[tuple[Path, str]]) -> None:
         self.root_text = root_text
         # (path as yielded by the walk, path relative to the snapshot root)
         self.entries = entries
-        self.sorted_all: tuple[Path, ...] | None = None
-        self.sorted_files: tuple[Path, ...] | None = None
-
-
-def _listed_paths(paths: tuple[Path, ...], scope: CollectionScope) -> Sequence[Path]:
-    if scope.index is None:
-        return paths
-    return [path for path in paths if collection_index.present(path)]
-
-
-def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
-    """Paths in stable, case-insensitive order, shared by passes over the same run root."""
-    scope = current_scope()
-    if scope is not None and not scope.legacy:
-        with scope.lock:
-            snapshot = scope.snapshots.get(_evidence_cache_key(root))
-            # Aliases and subroots retain the path spelling of the caller.
-            if snapshot is not None and snapshot.root_text == str(root):
-                if snapshot.sorted_all is None:
-                    paths = (path for path, _ in snapshot.entries)
-                    snapshot.sorted_all = tuple(sorted(paths, key=lambda path: str(path).lower()))
-                if not files_only:
-                    return _listed_paths(snapshot.sorted_all, scope)
-                if snapshot.sorted_files is None:
-                    snapshot.sorted_files = tuple(path for path in snapshot.sorted_all if path.is_file())
-                return _listed_paths(snapshot.sorted_files, scope)
-    entries = iter_evidence_paths(root, "*")
-    if files_only:
-        entries = (path for path in entries if path.is_file())
-    return sorted(entries, key=lambda path: str(path).lower())
 
 
 # Compatibility for callers inspecting the current run's cache diagnostics.

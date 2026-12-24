@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import json
-
-
-def stable_large_case_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+from .evidence_text import json_sha256
 
 
 def build_source_search_full_cursor_contract() -> dict[str, object]:
@@ -38,4 +33,4 @@ def build_source_search_full_cursor_contract() -> dict[str, object]:
             "large-sqlite-current-file-search-benchmark-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_large_case_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}

@@ -1,6 +1,6 @@
 """Parity of the mobile messenger row perf fixes with the per-row code they replaced.
 
-1. ``collect_mobile_export`` wraps the export path in ``collector._SourcePath`` so the dozen
+1. ``collect_mobile_export`` wraps the export path in ``collector.snapshot._SourcePath`` so the dozen
    ``path.resolve()`` calls per row (getcwd + lstat per component) run once per source.
 2. ``build_mobile_schema_compatibility_matrix`` takes a per-source ``source_cache``: the matrix of
    rows with the same inputs is built once; each row only gets its ``source_index`` and
@@ -23,44 +23,50 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
+from rapidtriage.artifacts._shared import optional_text
 from rapidtriage.artifacts.mobile import collector, vendor
-from rapidtriage.artifacts.mobile.collector import (
+from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
+from rapidtriage.artifacts.mobile.collector.records import build_record
+from rapidtriage.artifacts.mobile.collector.snapshot import _SourcePath
+from rapidtriage.artifacts.mobile.constants import (
+    CHAT_APP_PROFILES,
     MAX_ROWS_PER_SOURCE,
-    ArtifactRecord,
-    MobileExportProvider,
-    build_mobile_correlation_summary,
-    build_mobile_export_source_profile,
-    build_mobile_vendor_export_report_grade_validation_plan,
-    build_mobile_vendor_schema_mapper_manifest,
-    build_record,
-    build_vendor_export_manifest_profile,
-    compute_hashes,
+    VENDOR_SCHEMA_REGISTRY,
+)
+from rapidtriage.artifacts.mobile.correlation import build_mobile_correlation_summary
+from rapidtriage.artifacts.mobile.detect import (
     detect_artifact_type,
     detect_source_tool,
-    load_rows,
-    mobile_export_blockers,
-    normalize_keys,
-    normalize_mobile_row,
-    source_format_for,
-    source_record_id,
-    source_validation_checks,
+    service_family,
 )
-from rapidtriage.artifacts.mobile.roots import MobileAcquisitionRoot
-from rapidtriage.artifacts.mobile.vendor import (
-    CHAT_APP_PROFILES,
-    VENDOR_SCHEMA_REGISTRY,
+from rapidtriage.artifacts.mobile.gates import build_mobile_export_source_profile
+from rapidtriage.artifacts.mobile.helpers import (
     _gap_item_numbers,
     _matrix_item_numbers,
     _mobile_matrix_status,
     chat_app_blockers,
     chat_app_gap_ids,
-    chat_app_profile,
-    optional_text,
-    service_family,
+    mobile_export_blockers,
+    normalize_keys,
+    source_format_for,
+    source_record_id,
+    source_validation_checks,
     stable_mobile_sha256,
+)
+from rapidtriage.artifacts.mobile.loaders import load_rows
+from rapidtriage.artifacts.mobile.messengers import chat_app_profile
+from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
+from rapidtriage.artifacts.mobile.roots import MobileAcquisitionRoot
+from rapidtriage.artifacts.mobile.vendor.export_manifest import (
+    build_mobile_vendor_export_report_grade_validation_plan,
+    build_mobile_vendor_schema_mapper_manifest,
+    build_vendor_export_manifest_profile,
 )
 from rapidtriage.core import files
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.files.evidence_paths import sorted_evidence_files
+from rapidtriage.core.models import ArtifactRecord
+from rapidtriage.core.submission import compute_hashes
 
 # WHY: The renamed pre-cache functions preserve the reference rows and schema matrix for parity tests.
 
@@ -725,7 +731,7 @@ class MessengerResolveParityTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
             files.enable_evidence_path_cache(self.base)
         self.addCleanup(files.disable_evidence_path_cache, self.base)
-        indexed_path, = collector.sorted_evidence_files(self.base)
+        indexed_path, = sorted_evidence_files(self.base)
         rows = collector.collect_mobile_export(indexed_path)
         self.assertEqual(next(rows).details["message_text"], "a1")
         replacement = self.base / "replacement"
@@ -785,7 +791,7 @@ class MessengerResolveParityTest(unittest.TestCase):
         missing = self.base / "exp" / "nope" / ".." / "gone.csv"
 
         def assert_resolves_like_path(raw: Path) -> None:
-            wrapped = collector._SourcePath(raw)
+            wrapped = _SourcePath(raw)
             self.assertEqual(str(wrapped.resolve()), str(Path(raw).resolve()))
             self.assertIs(wrapped.resolve(), wrapped.resolve())
             self.assertEqual(str(wrapped.parent.resolve()), str(Path(raw).parent.resolve()))
@@ -801,8 +807,8 @@ class MessengerResolveParityTest(unittest.TestCase):
         finally:
             os.chdir(previous)
         with self.assertRaises(FileNotFoundError):
-            collector._SourcePath(missing).resolve(strict=True)
-        self.assertEqual(str(collector._SourcePath(real).resolve(strict=True)), str(real.resolve(strict=True)))
+            _SourcePath(missing).resolve(strict=True)
+        self.assertEqual(str(_SourcePath(real).resolve(strict=True)), str(real.resolve(strict=True)))
 
     def test_acquisition_root_preserves_absolute_path_across_windows_drives(self) -> None:
         evidence = PureWindowsPath(r"C:\EVIDEN~1\Export")

@@ -17,7 +17,6 @@ from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.search_index.build import (
-    BuildCancelled,
     BuildHooks,
     build_search_index,
     index_meta,
@@ -495,6 +494,9 @@ class SearchIndexMutationTests(unittest.TestCase):
         build_search_index(self.run_dir, self.summary)
         old_build = index_meta(self.index)["build_id"]
         calls = {"n": 0}
+
+        class BuildCancelled(Exception):
+            pass
 
         def cancel() -> None:
             calls["n"] += 1
