@@ -845,6 +845,9 @@
 
 ### Fixed
 
+- `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
+  success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
+  failed copy ends with an error code, and folder import in the window works again.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
