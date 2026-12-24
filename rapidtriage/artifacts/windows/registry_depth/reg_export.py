@@ -86,6 +86,13 @@ def decode_export_value(raw: str, *, ansi: bool = False) -> object:
     return value
 
 
+def is_cut_string(literal: str) -> bool:
+    """A quoted ``.reg`` string without its closing quote: the text goes on in lines that are not read."""
+    value = literal.strip()
+    body = value[1:].removesuffix('"')
+    return value.startswith('"') and (len(value) < 2 or not value.endswith('"') or (len(body) - len(body.rstrip("\\"))) % 2 == 1)
+
+
 def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]:
     """``(line number, text)`` of a ``.reg`` text with ``\\`` continuation lines joined into their value.
 
@@ -163,6 +170,8 @@ def iter_export_keys(
             continue
         if literal.strip() == "-":
             continue
+        if stats is not None and is_cut_string(literal):
+            stats.cut_values.append(f"{current}:{name}:{number}"[:300])
         values[name] = decode_export_value(literal, ansi=ansi)
     if current:
         yield current, values, current_line

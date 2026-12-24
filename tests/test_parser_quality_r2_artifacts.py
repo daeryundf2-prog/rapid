@@ -161,6 +161,32 @@ class UaspDiskTests(unittest.TestCase):
         self.assertEqual((mount["removable_usb"], mount["usb_serial_number"]), (True, "S5T7NS0R123456"))
 
 
+    def uasp(self, containers: list[str], disks: list[tuple[str, str]]) -> list[tuple[object, object]]:
+        """``(serial_number, usb_join_method)`` of the USB rows for UASP devices SER1.. and disks ``(name, ContainerID)``."""
+        root = Key("ROOT")
+        root.path("Select").value("Current", 4, (1).to_bytes(4, "little"))
+        enum = "ControlSet001\\Enum"
+        for number, container in enumerate(containers, 1):
+            root.path(f"{enum}\\USB\\VID_04E8&PID_4001\\SER{number}").value("Service", REG_SZ, sz("UASPStor")).value("ContainerID", REG_SZ, sz(container))
+        for name, container in disks:
+            root.path(f"{enum}\\SCSI\\Disk&Ven_X&Prod_{name}\\5&1&0&000000").value("ContainerID", REG_SZ, sz(container))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SYSTEM", HiveWriter().build(root))
+            return [
+                (record.details["serial_number"], record.details["usb_join_method"])
+                for record in WindowsRegistryProvider().collect(Path(tmp))
+                if record.artifact_type == "windows-usb-device"
+            ]
+
+    def test_container_id_of_the_computer_itself_names_no_device(self) -> None:
+        shared = "{00000000-0000-0000-ffff-ffffffffffff}"
+        self.assertEqual(self.uasp([shared], [("NVMe", shared)]), [])
+
+    def test_container_id_of_two_devices_gives_no_serial_number(self) -> None:
+        container = "{5e2f1c1a-1111-5222-8333-944455556666}"
+        self.assertEqual(self.uasp([container, container], [("A", container), ("B", container)]), [("", "ambiguous-container-id")] * 2)
+
+
 def amcache_hive() -> bytes:
     root = Key("{11517B7C-E79D-4e20-961B-75A811715ADD}")
     inventory = root.path("Root")

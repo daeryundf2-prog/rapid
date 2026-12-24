@@ -11,6 +11,7 @@ from ..._shared import file_hashes
 from ..registry_depth import (
     SECRET_PLACEHOLDER,
     is_ansi_export,
+    is_cut_string,
     is_secret_value,
     iter_logical_lines,
     read_export_snapshot,
@@ -30,6 +31,7 @@ from .user_activity import (
 from .values import clean_reg_value
 
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
+CUT_VALUE_NOTE_KO = "값 안에 줄바꿈이 있어 첫 줄까지만 읽었습니다. 나머지는 원본 .reg 파일에서 확인하세요."
 RUN_KEY_PATTERN = re.compile(r"\\run(?:once(?:ex)?|services(?:once)?)?(?:\\|$)", re.IGNORECASE)
 REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"(?:[^"\\]|\\.)+")=(?P<value>.*)$')
 
@@ -76,12 +78,16 @@ def _export_key_records(
     path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, *, ansi: bool
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
+    cut = [name for name, value in values.items() if is_cut_string(value)]
     records = [
         build_registry_record(path, key, values, source_hashes, ansi=ansi),
         build_registry_user_activity_from_reg(path, key, values, source_hashes, ansi=ansi),
     ]
     for record in records:
         if record is not None:
+            if cut:
+                record.details["cut_value_names"] = cut
+                record.details["cut_value_note_ko"] = CUT_VALUE_NOTE_KO
             if oversized:
                 record.details["oversized_value_count"] = oversized
             yield record

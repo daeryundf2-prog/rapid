@@ -93,6 +93,14 @@ class WindowsXpRegistryTests(unittest.TestCase):
 
 
 class RunKeyTests(unittest.TestCase):
+    def test_exported_string_cut_at_a_line_break_is_marked(self) -> None:
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        text = f'Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n"a"="cmd.exe /c x\r\npowershell -enc AAAA"\r\n"b"="C:\\\\b\\\\"\r\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "run.reg").write_bytes(text.encode("utf-16"))
+            [run] = [row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "registry-run-key"]
+        self.assertEqual(run["cut_value_names"], ["a"])
+
     def test_run_once_ex_commands_are_below_the_key(self) -> None:
         root = Key("ROOT")
         root.path(f"{RUN}\\RunOnceEx\\0001").value("", REG_SZ, sz("Section title")).value("a", REG_SZ, sz("||c:\\evil.exe"))
