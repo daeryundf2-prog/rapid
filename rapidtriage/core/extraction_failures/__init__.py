@@ -43,6 +43,7 @@ from .fls_listing import (
     parse_fls_line,
     parse_fls_listing_bytes,
 )
+from .incomplete_copies import incomplete_copy_summary
 from .listing_match import (
     ExtractedFile,
     iter_extracted_files,
@@ -70,6 +71,7 @@ from .sidecars import (
     iter_extraction_sidecar_files,
     iter_recovered_ads_rows,
     load_extraction_inode_index,
+    load_incomplete_copy_index,
 )
 from .stage_files import (
     ADS_MAP_NAME,
@@ -121,6 +123,7 @@ __all__ = [
     "gap_recovery_enabled",
     "gap_recovery_workers",
     "has_wall_clock",
+    "incomplete_copy_summary",
     "is_extracted_copy",
     "iso_to_epoch",
     "iter_extracted_files",
@@ -130,6 +133,7 @@ __all__ = [
     "iter_recovered_ads_rows",
     "load_extraction_inode_index",
     "load_fat_listing",
+    "load_incomplete_copy_index",
     "match_extracted_to_listing",
     "normalize_relative_key",
     "parse_fls_line",

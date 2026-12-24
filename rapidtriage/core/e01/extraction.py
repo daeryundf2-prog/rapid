@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Mapping
 from pathlib import Path
 
 from ..e01_lazy import ensure_lazy_tree
@@ -40,7 +39,12 @@ from .external_extraction import (
     EWFMOUNT_STRATEGY,
     extract_e01_external,
     probe_direct_ewf,
-    run_e01_extraction_gap_stage,
+)
+from .gap_stage import (
+    gap_notes,
+    gap_stage_done,
+    recorded_recovery_stderr,
+    run_extraction_gap_stage,
 )
 from .native_extraction import _extract_e01_native_fallback
 from .result import E01ExtractionResult
@@ -51,6 +55,7 @@ from .segments import (
     is_e01_path,
 )
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
+from .workflow_records import table_sector_size
 
 E01_ENGINE_ENV_VAR = "RAPIDTRIAGE_E01_ENGINE"
 E01_ENGINE_CHOICES = ("auto", "native", "external")
@@ -191,33 +196,30 @@ def _resume_completed_extraction(
     warnings = [
         "E01 extraction resumed from a completed filesystem recovery checkpoint; verify checkpoint provenance before report use."
     ]
-    gap_stage = dict(checkpoint.get("stages") or {}).get("extraction-gap-recovery")
     raw_image = Path(str(checkpoint.get("raw_image_path") or context.mount_dir / "ewf1"))
-    gap_stage_done = isinstance(gap_stage, Mapping) and gap_stage.get("status") in {"completed", "skipped"}
-    if not gap_stage_done and checkpoint.get("mount_strategy") == DIRECT_EWF_STRATEGY and raw_image.is_file():
+    if not gap_stage_done(checkpoint) and checkpoint.get("mount_strategy") == DIRECT_EWF_STRATEGY and raw_image.is_file():
         # Pre-P14 checkpoint: recover coverage gaps without re-running tsk_recover.
-        command_history = [dict(row) for row in checkpoint.get("command_history") or [] if isinstance(row, Mapping)]
-        recover_row = next(
-            (row for row in command_history if row.get("purpose") == "read-only-filesystem-recovery"),
-            None,
-        )
         checkpoint = {**checkpoint, "extract_dir_layout": e01_extract_dir_layout(context.extract_dir)}
         warnings.extend(
-            run_e01_extraction_gap_stage(
+            run_extraction_gap_stage(
                 stage=context.stage,
                 extract_dir=context.extract_dir,
-                raw_image=raw_image,
+                image_paths=(raw_image,),
                 start_sector=selected_start_sector,
+                sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
                 runner=runner,
                 stream_runner=stream_runner,
                 tool_resolver=tool_resolver,
-                # Older checkpoints only kept the 2000-char stderr preview.
-                tsk_stderr=str(recover_row.get("stderr_preview") or "") if recover_row else None,
+                tsk_stderr=recorded_recovery_stderr(checkpoint),
                 checkpoint_payload=checkpoint,
                 checkpoint_path=context.checkpoint_path,
-                command_history=command_history,
+                command_history=list(checkpoint.get("command_history") or ()),
             )
         )
+    elif gap_stage_done(checkpoint):
+        warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
+    else:
+        warnings.extend(gap_notes({"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))
     return E01ExtractionResult(
         source_path=context.source_path,
         stage_dir=context.stage,

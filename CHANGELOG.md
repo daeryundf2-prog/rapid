@@ -845,6 +845,14 @@
 
 ### Fixed
 
+- Raw, split and virtual disks extracted with Sleuth Kit had no `Zone.Identifier` rows (where a file was downloaded
+  from), no zero-byte files and none of the files with very long paths, without a word about it. They are recovered as
+  for E01 images now, and `--resume` adds them to an earlier extraction. What cannot be read is named in the run report.
+- A file Sleuth Kit could not copy in full was listed as a complete file, often with 0 bytes. Its row now says that the
+  content was not read and gives the size in the file system, and the run report counts and names such files.
+- Large raw and virtual disks stopped after one hour. The time limit grows with the size, as for E01 images.
+- A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
+  the same at a damaged table name.
 - `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
   success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
   failed copy ends with an error code, and folder import in the window works again.
