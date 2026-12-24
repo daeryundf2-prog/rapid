@@ -18,6 +18,7 @@ export interface UserActivityCategory {
 export interface UserActivitySummary {
   run_id: string;
   categories: UserActivityCategory[];
+  unreadable_outputs?: UnreadableOutput[];
 }
 
 export interface UserActivityPage {

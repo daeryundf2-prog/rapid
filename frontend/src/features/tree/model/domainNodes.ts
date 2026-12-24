@@ -240,6 +240,7 @@ export function domainNodes(input: TreeModelInput): TreeModelNode[] {
         ...(target.cf?.length && !node.nonEvidence ? { note: filteredNote(target, input.tree) } : {}),
         ...(node.note && !node.nonEvidence ? { note: node.note } : {}),
         ...(recordFieldsKey(target.fields) && !node.note ? { note: fieldsNote(target) } : {}),
+        ...(state.note ? { note: state.note } : {}),
         ...(flagCounts && Object.values(flagCounts).some((n) => (n ?? 0) > 0) ? { flagCounts } : {}),
         ...(hiddenReason ? { hiddenReason } : {}),
         ...(checkedEmpty ? { checkedEmpty: true } : {}),

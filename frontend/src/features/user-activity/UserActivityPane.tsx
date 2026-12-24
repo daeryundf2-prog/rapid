@@ -42,6 +42,8 @@ export function UserActivityPane() {
   if (!runId) return null;
 
   const categories = summary.data?.categories ?? [];
+  // WHY: with an unread output, a category without rows may still have evidence.
+  const incomplete = Boolean(summary.data?.unreadable_outputs?.length);
   const activeCategory = categories.find((item) => item.id === category);
   const errorMessages = [
     summary.isError ? errorText(summary.error) : null,
@@ -68,9 +70,15 @@ export function UserActivityPane() {
               onClick={() => navigate({ runId, collection: "user-activity", kind: item.id })}
             >
               {item.label}
-              <span className="derived-tab-count">{item.count.toLocaleString("ko-KR")}</span>
-              {" · "}
-              {directInferredChipText(item.direct_count, item.inferred_count, item.unknown_count)}
+              {incomplete && item.count === 0 ? (
+                <span className="derived-tab-count">확인 못 함</span>
+              ) : (
+                <>
+                  <span className="derived-tab-count">{item.count.toLocaleString("ko-KR")}</span>
+                  {" · "}
+                  {directInferredChipText(item.direct_count, item.inferred_count, item.unknown_count)}
+                </>
+              )}
             </button>
           ))}
         </nav>

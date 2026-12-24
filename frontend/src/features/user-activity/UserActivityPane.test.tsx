@@ -149,6 +149,30 @@ describe("UserActivityPane", () => {
     expect(screen.getByRole("button", { name: "더 불러오기" })).toBeTruthy();
   });
 
+  it("a category without rows is not called 0 while an output could not be read", async () => {
+    useAppStore.getState().navigate({ runId: RUN, collection: "user-activity" });
+    const none = { direct_count: 0, inferred_count: 0, unknown_count: 0 };
+    const unreadable_outputs = [{ kind: "windows-registry", reason: "내용이 잘렸거나 깨졌습니다" }];
+    installFetch({
+      "/user-activity/rows": () => jsonResponse({ run_id: RUN, total: 0, rows: [], unreadable_outputs }),
+      "/user-activity": () =>
+        jsonResponse({
+          run_id: RUN,
+          categories: [
+            { id: "document-open", label: "문서 열람", count: 0, ...none },
+            { id: "logon", label: "로그온", count: 2, ...none, direct_count: 2 },
+          ],
+          unreadable_outputs,
+        }),
+    });
+    renderWithClient(<UserActivityPane />);
+    expect((await screen.findByRole("button", { name: /문서 열람/ })).textContent).toBe(
+      "문서 열람확인 못 함",
+    );
+    expect(screen.getByRole("button", { name: /로그온/ }).textContent).toContain("2 · 직접 2");
+    expect((await screen.findByRole("note")).textContent).toContain("내용이 잘렸거나 깨졌습니다");
+  });
+
   it("shows empty message when category has no rows and surfaces summary/rows API errors", async () => {
     installFetch({
       "/user-activity/rows": () => jsonResponse({ run_id: RUN, total: 0, rows: [] }),
