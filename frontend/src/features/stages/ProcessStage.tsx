@@ -113,7 +113,11 @@ export function ProcessPage() {
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;
   const progress = run ? runProgressText(run) : "";
-  const elapsed = run ? elapsedOf(run, now) : "—";
+  // A run that finished whole reads its time on the plan's own line. WHY: a run whose process died has
+  // no end time there (the server counts on to now), so every other state keeps 소요 here.
+  const planSaysElapsed =
+    shownRunStatus(run ?? {}) === "completed" && typeof plan.data?.elapsed_ms === "number";
+  const elapsed = run && !planSaysElapsed ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
   const errors = active ? (run?.progress?.error_count ?? undefined) : undefined;

@@ -28,6 +28,7 @@ export interface PlanRowProps {
 
 interface PlanRowState {
   rowProps: PlanRowProps;
+  /** A finished plan has no row action, so it has no action column. */
   runActive: boolean;
   busy: boolean;
   send: SendPlanControl;
@@ -47,7 +48,7 @@ export function PlanGroupRow({
   onToggle: () => void;
 }) {
   const action = groupAction(group);
-  const reason = busy ? "요청을 보내는 중입니다" : rowActionReason(runActive, action, group.skippable);
+  const reason = busy ? "요청을 보내는 중입니다" : rowActionReason(action, group.skippable);
   const verb = action === "skip" ? "건너뛰기" : "취소";
   const done = doneCount(group.counts);
   return (
@@ -93,25 +94,27 @@ export function PlanGroupRow({
         {group.counts.skipped ? `건너뜀 ${group.counts.skipped}` : ""}
         {group.counts.cancelled ? `${group.counts.skipped ? " · " : ""}취소 ${group.counts.cancelled}` : ""}
       </td>
-      <td>
-        <DisabledReason reason={reason}>
-          <button
-            data-testid="run-plan-table.button.icon-btn-run-plan-x"
-            type="button"
-            className="icon-btn run-plan-x"
-            aria-label={`${group.label} 그룹 ${verb}`}
-            tabIndex={-1}
-            data-action-for={rowProps["data-row-key"]}
-            data-action={action ?? "none"}
-            onClick={() => {
-              if (!action) return;
-              void send(action, [{ group: group.id }], `${group.label} 그룹 ${verb}`);
-            }}
-          >
-            <Icon name="close" />
-          </button>
-        </DisabledReason>
-      </td>
+      {runActive ? (
+        <td>
+          <DisabledReason reason={reason}>
+            <button
+              data-testid="run-plan-table.button.icon-btn-run-plan-x"
+              type="button"
+              className="icon-btn run-plan-x"
+              aria-label={`${group.label} 그룹 ${verb}`}
+              tabIndex={-1}
+              data-action-for={rowProps["data-row-key"]}
+              data-action={action ?? "none"}
+              onClick={() => {
+                if (!action) return;
+                void send(action, [{ group: group.id }], `${group.label} 그룹 ${verb}`);
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </DisabledReason>
+        </td>
+      ) : null}
     </tr>
   );
 }
@@ -129,7 +132,7 @@ export function PlanTaskRow({
 }) {
   const { timezone } = useTimezone();
   const action = taskAction(task);
-  const reason = busy ? "요청을 보내는 중입니다" : rowActionReason(runActive, action, task.skippable);
+  const reason = busy ? "요청을 보내는 중입니다" : rowActionReason(action, task.skippable);
   const verb = action === "skip" ? "건너뛰기" : "취소";
   const running = task.status === "running";
   const taskStart = startedMs(task.started_at);
@@ -173,29 +176,31 @@ export function PlanTaskRow({
       <td className="process-plan-note" title={tooltip}>
         {note || "—"}
       </td>
-      <td>
-        <DisabledReason reason={reason}>
-          <button
-            data-testid="run-plan-table.button.icon-btn-run-plan-x-2"
-            type="button"
-            className="icon-btn run-plan-x"
-            aria-label={`${task.label} ${verb}`}
-            tabIndex={-1}
-            data-action-for={rowProps["data-row-key"]}
-            data-action={action ?? "none"}
-            onClick={() => {
-              if (!action) return;
-              void send(
-                action,
-                (task.members ?? [task.id]).map((id) => ({ task: id })),
-                `${task.label} ${verb}`,
-              );
-            }}
-          >
-            <Icon name="close" />
-          </button>
-        </DisabledReason>
-      </td>
+      {runActive ? (
+        <td>
+          <DisabledReason reason={reason}>
+            <button
+              data-testid="run-plan-table.button.icon-btn-run-plan-x-2"
+              type="button"
+              className="icon-btn run-plan-x"
+              aria-label={`${task.label} ${verb}`}
+              tabIndex={-1}
+              data-action-for={rowProps["data-row-key"]}
+              data-action={action ?? "none"}
+              onClick={() => {
+                if (!action) return;
+                void send(
+                  action,
+                  (task.members ?? [task.id]).map((id) => ({ task: id })),
+                  `${task.label} ${verb}`,
+                );
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </DisabledReason>
+        </td>
+      ) : null}
     </tr>
   );
 }

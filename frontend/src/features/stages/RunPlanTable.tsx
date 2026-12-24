@@ -165,9 +165,11 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
                 소요
               </th>
               <th scope="col">비고</th>
-              <th scope="col">
-                <span className="visually-hidden">동작</span>
-              </th>
+              {runActive ? (
+                <th scope="col">
+                  <span className="visually-hidden">동작</span>
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
