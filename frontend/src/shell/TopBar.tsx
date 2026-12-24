@@ -16,11 +16,6 @@ import { CasePickerCombobox } from "./CasePickerCombobox";
 import { SettingsMenu } from "./SettingsMenu";
 import { Slot } from "./slots";
 
-/** Default case picker (S4 may register a richer "case-picker" slot): the case combobox (review #5). */
-export function CasePickerFallback() {
-  return <CasePickerCombobox />;
-}
-
 function GlobalSearch() {
   const { route, openCollection } = useRoute();
   const showNotice = useAppStore((s) => s.showNotice);
@@ -131,7 +126,7 @@ export function TopBar() {
     <header className="topbar" data-testid="topbar">
       <Brand />
       <div className="topbar-case">
-        <Slot name="case-picker" fallback={<CasePickerFallback />} />
+        <CasePickerCombobox />
         {/* Evidence integrity seal (F8): stays visible at every width, compact on phones. */}
         <Slot name="integrity-seal" />
       </div>

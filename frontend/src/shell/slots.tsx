@@ -8,7 +8,6 @@ export interface SlotProps {
   grid: Record<never, never>;
   /** `drawer` is true when the viewer is rendered as the < 1200 px overlay drawer. */
   viewer: { drawer: boolean };
-  "case-picker": Record<never, never>;
   /** Evidence integrity seal after the case picker (F8, features/case/IntegritySeal). */
   "integrity-seal": Record<never, never>;
   /** Extra status-bar chips (analysis job progress). */
@@ -71,7 +70,6 @@ const SLOT_LABELS: Record<SlotName, string> = {
   tree: "탐색 트리",
   grid: "목록",
   viewer: "원본 뷰어",
-  "case-picker": "케이스 선택",
   "integrity-seal": "무결성 표시",
   "status-extra": "상태 표시",
 };
