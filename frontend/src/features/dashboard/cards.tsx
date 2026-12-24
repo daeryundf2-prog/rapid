@@ -125,9 +125,6 @@ export function EvidenceCard({
   const selected = source.partitions.find((partition) => partition.selected);
   return (
     <div className="dash-evidence">
-      <p className="dash-evidence-name">
-        <span className="mono break-all">{source.name}</span>
-      </p>
       <dl className="detail-grid">
         <dt>유형</dt>
         <dd>{source.kind === "image" ? "디스크 이미지" : source.kind === "file" ? "파일" : "폴더"}</dd>
@@ -139,7 +136,7 @@ export function EvidenceCard({
         <dd>
           {items !== undefined
             ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
-            : "처리 작업이 완료되면 표시됩니다"}
+            : "끝까지 처리된 작업에서만 셉니다"}
         </dd>
         <dt>선택 파티션</dt>
         <dd>{selected ? partitionLabel(selected) : source.partitions.length ? "선택 기록 없음" : "—"}</dd>

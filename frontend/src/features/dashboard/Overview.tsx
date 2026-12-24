@@ -33,7 +33,8 @@ import type { RunDetail } from "./useDashboardData";
 export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
   const status = shownRunStatus(run);
   const showStatus = status !== "completed";
-  if (!showStatus && !caseDetail) return null;
+  const closed = caseDetail?.status === "closed";
+  if (!showStatus && !closed) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
       {showStatus ? (
@@ -44,10 +45,10 @@ export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: Ca
           </dd>
         </div>
       ) : null}
-      {caseDetail ? (
+      {closed ? (
         <div>
           <dt>사건</dt>
-          <dd>{caseDetail.status === "closed" ? "종결" : "진행 중"}</dd>
+          <dd>종결</dd>
         </div>
       ) : null}
     </dl>
@@ -65,22 +66,22 @@ const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
 export function Briefing({
   lines,
   processLines,
-  ready,
+  notice = null,
   onOpen,
 }: {
   lines: BriefingLine[];
   /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
   processLines: number;
-  // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
-  ready: boolean;
+  /** Why there is no briefing yet or at all; null once it was read (then an empty one is genuine). */
+  notice?: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {
   const headingId = useId();
   return (
     <section className="dash-briefing" aria-labelledby={headingId} data-testid="dash-briefing">
       <h2 id={headingId}>브리핑</h2>
-      {!ready ? (
-        <p className="dash-note">처리가 끝나면 브리핑이 표시됩니다.</p>
+      {notice ? (
+        <p className="dash-note">{notice}</p>
       ) : lines.length ? (
         <ul className="dash-briefing-list">
           {lines.map((line) => (
@@ -401,8 +402,7 @@ export function OverviewFigures({
   const { openCollection } = useRoute();
   const status = normalizeRunStatus(run.status);
   const failed = status === "failed" || status === "cancelled" || status === "interrupted";
-  const active = status === "queued" || status === "running";
-  const range = useActivity(run.run_id ?? "", !failed && !active && Boolean(events));
+  const range = useActivity(run.run_id ?? "", !failed && Boolean(events));
   let body: ReactNode;
   if (failed) {
     body = (
@@ -423,12 +423,6 @@ export function OverviewFigures({
           </button>
         </div>
       </div>
-    );
-  } else if (active) {
-    body = (
-      <p className="dash-note" data-testid="overview-waiting">
-        처리 중입니다. 끝나면 사건 숫자가 채워집니다.
-      </p>
     );
   } else if (error) {
     body = <p className="error-banner">사건 숫자를 불러오지 못했습니다: {error}</p>;

@@ -334,18 +334,13 @@ button.dash-figure:disabled {
   cursor: pointer;
 }
 
-.dash-card-toggle h2,
-.dash-card-title-static {
+.dash-card-toggle h2 {
   margin: 0;
   overflow: hidden;
   font-size: var(--fs-panel-title);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dash-card-title-static {
-  padding: var(--space-1) 0;
 }
 
 .dash-card-meta {
@@ -361,14 +356,6 @@ button.dash-figure:disabled {
 
 .dash-card-body > * + * {
   margin-block-start: var(--space-2);
-}
-
-/* Loading shells (review #11): skeleton lines (.skeleton, controls.css) in the final card. */
-.dash-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-2) 0;
 }
 
 .dash-empty-title {
@@ -454,14 +441,6 @@ textarea.dash-input {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.dash-evidence-name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-weight: 600;
 }
 
 .dash-link {

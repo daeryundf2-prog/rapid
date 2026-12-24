@@ -5298,7 +5298,7 @@
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
       "api": [],
-      "context": "features/dashboard/DashboardSkeleton.tsx#DashboardSkeleton"
+      "context": "features/dashboard/CaseDashboard.tsx#CaseDashboard"
     },
     "data-grid.button.cycle-sort": {
       "label": "data-grid.button.cycle-sort",
@@ -7901,17 +7901,6 @@
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
       "api": ["POST /api/runs/{runId}/retry"],
-      "context": "features/dashboard/Overview.tsx#OverviewFigures"
-    },
-    "overview-waiting": {
-      "label": "overview-waiting",
-      "kind": "panel",
-      "selector": {
-        "testId": "overview-waiting"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
     "paged-rows-note.button.button": {

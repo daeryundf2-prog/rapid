@@ -255,7 +255,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
   );
   const rows = summarizeRunRequest(body.request ?? null, names);
   const keywords = body.profile?.keywords ?? [];
-  const kinds = body.profile?.artifacts_kinds ?? [];
   // The full table renders only while open: the folded card reads one line (and one copy of each
   // value, so the summary is the only "처리 모드" on screen).
   const [open, setOpen] = useState(false);
@@ -268,8 +267,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
         {open ? (
           <>
             <dl className="detail-grid">
-              <dt>기록한 시각</dt>
-              <dd>{formatTimestamp(snapshot.captured_at, timezone)}</dd>
               {body.evidence?.evidence_number ? (
                 <>
                   <dt>증거</dt>
@@ -288,12 +285,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
                 <>
                   <dt>기본 키워드</dt>
                   <dd>{[...keywords].sort(koCompare).join(", ")}</dd>
-                </>
-              ) : null}
-              {kinds.length ? (
-                <>
-                  <dt>수집 항목</dt>
-                  <dd>{formatCount(kinds.length)}종</dd>
                 </>
               ) : null}
               {body.file ? (
@@ -325,9 +316,7 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
 export function ProblemsCard({ runId, problems }: { runId: string; problems: RunProblems }) {
   const openDialog = useCaseDialogs((s) => s.openDialog);
   if (problems.total === 0) {
-    return (
-      <CardEmpty title="기록된 처리 문제 없음">경고·파서 오류·실패 단계가 기록되지 않았습니다.</CardEmpty>
-    );
+    return <CardEmpty title="기록된 처리 문제(경고·파서 오류·실패 단계) 없음" />;
   }
   return (
     <ul className="dash-problems" aria-label="처리 문제 사유별" data-testid="problems">
@@ -371,9 +360,7 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
 // WHY: mirrors the run_problems.py unanalyzed schema (reason_id, label_ko, count, missing_ko) as-is.
 export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }) {
   if (unanalyzed.total === 0) {
-    return (
-      <CardEmpty title="읽지 못했다고 기록된 데이터 없음">읽지 못한 데이터가 기록되지 않았습니다.</CardEmpty>
-    );
+    return <CardEmpty title="읽지 못했다고 기록된 데이터 없음" />;
   }
   return (
     <ul className="dash-unanalyzed" aria-label="분석 못 한 데이터 사유별" data-testid="unanalyzed">

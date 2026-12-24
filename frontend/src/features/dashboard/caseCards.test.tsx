@@ -304,7 +304,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(useCaseDialogs.getState().target).toMatchObject({ runId: "r1", reasonId: "no-rows" });
   });
 
-  it("puts a broken seal first in 먼저 할 일, re-checks the mismatched evidence, and says 사건 with its status", async () => {
+  it("puts a broken seal first in 먼저 할 일, re-checks the mismatched evidence, and names an open case's status once", async () => {
     window.localStorage.clear();
     // The run's own evidence is the mismatched E-10 (the seal speaks for the run's evidence).
     const mismatched = "2026-고단-1234-EVID-000002";
@@ -329,11 +329,23 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("사건진행 중"));
-    // Case identity stays open on a first visit; the case-info card keeps its own status row.
+    // The head leaves an open case's 진행 중 and number to the crumb and the 사건 정보 card.
+    await waitFor(() =>
+      expect(within(cardOf("사건 정보")).getByText("사건 상태").nextElementSibling?.textContent).toBe(
+        "진행 중",
+      ),
+    );
+    expect(screen.queryByTestId("dash-status")).toBeNull();
+    expect(screen.getByTestId("case-crumb").textContent).toContain("2026-고단-1234");
     expect(
       within(cardOf("사건 정보")).getByRole("button", { name: "사건 정보" }).getAttribute("aria-expanded"),
     ).toBe("true");
+  });
+
+  it("says 종결 in the head of a closed case", async () => {
+    mockFetch({ ...routes(true), "GET /api/cases/case-1": { case: { ...caseDetail, status: "closed" } } });
+    renderWithQuery(<CaseDashboard runId="r1" />);
+    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toBe("사건종결"));
   });
 
   it("does not flag a sibling evidence item's mismatch on this run's 먼저 할 일 (review #101 P1-1 scope)", async () => {

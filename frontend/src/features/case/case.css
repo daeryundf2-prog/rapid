@@ -512,7 +512,7 @@
   list-style: none;
 }
 
-.case-tree ul {
+ul.case-tree ul {
   padding-inline-start: var(--space-4);
   border-inline-start: 1px solid var(--line);
 }
