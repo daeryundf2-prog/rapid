@@ -43,7 +43,7 @@ thead th{background:#eef1f3;border-bottom:1px solid #9aa4ad;font-weight:600}
 .facts th{width:32mm;color:#4b555e;font-weight:600}
 .blank{height:1.7em}
 .short{white-space:nowrap}
-code{font:inherit}
+code{font:inherit;unicode-bidi:isolate}
 pre{white-space:pre-wrap;font-size:9pt}
 figure{margin:0 0 4mm;break-inside:avoid}
 figure img{max-width:80mm;max-height:70mm;border:1px solid #d5dade}

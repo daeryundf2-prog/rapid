@@ -41,9 +41,12 @@ the joined row (none without the join; the ``/files`` route resolves it per row 
 never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges).
 A wall clock whose zone the evidence does not establish -- offset-free ``YYYY-MM-DD[T ]HH:MM:SS``
 text whose zone label (timeline ``timezone``, files ``fs_timezone``, else ``details.timestamp_timezone``) is one of
-``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- never passes ``from``/``to``, and the clock
+``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- passes ``from``/``to`` only when every UTC offset puts it
+inside (``filetime.clock_in_window``). When only some do, the predicate answers ``None``: the row is not listed, and
+the page counts it as ``time_undecided_rows`` if it meets every other condition. The clock
 conditions read its written weekday and hour, never shifted into ``tz`` (the console's
-``rowWallClock``). Any other row time without an offset (naive text) is read as UTC -- never in
+``rowWallClock``). A recorded day without a time of day (``time_precision: date``, ``YYYY-MM-DD``) meets a
+weekday but never an hour. The zone of an artifact row's time is ``core.evidence_zone.field_time_zone``. Any other row time without an offset (naive text) is read as UTC -- never in
 ``tz`` -- like the console's ``parseInstant``.
 """
 
@@ -60,7 +63,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...core.filetime import LOCAL_TIMEZONE_LABELS
+from ...core.evidence_zone import field_time_zone
+from ...core.filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    bound_unit,
+    clock_in_window,
+    is_date_only,
+)
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
@@ -223,8 +232,6 @@ COORDINATE_KEYS: tuple[tuple[str, str], ...] = (
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
-_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_CLOCK_PART = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}(:\d{2})?(:\d{2})?([.,]\d+)?")
 _WALL_CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$", re.ASCII)
 MAX_OFFSET = dt.timedelta(hours=14)
 WEEKDAY_NAMES: dict[str, int] = {
@@ -294,7 +301,19 @@ def needs_ntfs_time(row: object) -> bool:
 def _wall_clock(value: object, zone: object) -> bool:
     """Offset-free text (``YYYY-MM-DD[T ]HH:MM:SS[.fff]``) labelled with an undetermined zone; the
     console's ``wallClockOf``."""
-    return str(zone or "") in LOCAL_TIMEZONE_LABELS and isinstance(value, str) and _WALL_CLOCK.match(value.strip()) is not None
+    if str(zone or "") not in LOCAL_TIMEZONE_LABELS or not isinstance(value, str):
+        return False
+    return _WALL_CLOCK.match(value.strip()) is not None or is_date_only(value)
+
+
+def _records_day_only(row: Mapping[str, object], collection: str) -> bool:
+    """The row's time (:func:`row_reading`) is a recorded day without a time of day."""
+    if collection == "timeline":
+        return _details(row).get("time_precision") == "date"
+    if collection == "files":
+        return is_date_only(row.get("fs_modified_at"))
+    details = _details(row)
+    return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
 
 
 def row_reading(
@@ -310,7 +329,8 @@ def row_reading(
             if _scalar(value):
                 moment = parse_moment(value)
                 if moment is not None:
-                    return moment, _wall_clock(value, details.get("timestamp_timezone"))
+                    artifact_type = str(row.get("artifact_type") or "")
+                    return moment, _wall_clock(value, field_time_zone(artifact_type, details, key))
         return None, False
     if collection == "files":
         fs_time = row.get("fs_modified_at")
@@ -508,29 +528,16 @@ def parse_bound(name: str, raw: str | None, tz: dt.tzinfo) -> dt.datetime | None
     return moment
 
 
-def bound_unit(raw: str | None) -> dt.timedelta:
-    """The span a ``to`` value covers (module doc): a day for a date, an hour / minute / second
-    for a clock written to that precision, 1 µs (exact) for a value with a fraction or another
-    ISO form."""
-    text = (raw or "").strip()
-    if _DATE_ONLY.match(text):
-        return dt.timedelta(days=1)
-    match = _CLOCK_PART.match(text)
-    if match is None or match.group(3):
-        return dt.timedelta(microseconds=1)
-    if match.group(2):
-        return dt.timedelta(seconds=1)
-    if match.group(1):
-        return dt.timedelta(minutes=1)
-    return dt.timedelta(hours=1)
-
-
-def _split(values: Iterable[str]) -> list[str]:
-    return [part.strip() for value in values for part in str(value).split(",") if part.strip()]
+def _split(name: str, values: Sequence[str]) -> list[str]:
+    """The comma-joined or repeated values of ``name``; empty only when none was sent."""
+    parts = [part.strip() for value in values for part in str(value).split(",") if part.strip()]
+    if values and not parts:
+        raise ValueError(f"{name} 값이 비어 있습니다 — 값을 지정하거나 조건을 빼세요")
+    return parts
 
 
 def parse_weekdays(values: Sequence[str]) -> frozenset[int] | None:
-    parts = _split(values)
+    parts = _split("weekday", values)
     if not parts:
         return None
     days: set[int] = set()
@@ -559,7 +566,7 @@ def parse_hours(raw: str | None) -> tuple[int, int] | None:
 
 
 def parse_content(values: Sequence[str]) -> frozenset[str] | None:
-    parts = _split(values)
+    parts = _split("content", values)
     if not parts:
         return None
     for part in parts:
@@ -590,7 +597,7 @@ MAX_FAMILIES = 512
 
 
 def parse_family(values: Sequence[str]) -> frozenset[str] | None:
-    parts = _split(values)
+    parts = _split("family", values)
     if not parts:
         return None
     if len(parts) > MAX_FAMILIES:
@@ -681,13 +688,28 @@ class RowConditions:
             return False
         return self.hours is None or in_hours(local.hour, self.hours)
 
-    def matches_moment(self, moment: dt.datetime | None, wall_clock: bool = False) -> bool:
-        """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`)."""
+    def _day_matches(self, day: dt.datetime) -> bool:
+        """The clock conditions of a recorded day: it has a weekday, but no hour to compare."""
+        if self.offhours:
+            return day.weekday() in (self.weekdays if self.weekdays is not None else DEFAULT_WEEKEND)
+        return self.hours is None and self.weekdays is not None and day.weekday() in self.weekdays
+
+    def matches_moment(
+        self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False
+    ) -> bool | None:
+        """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`);
+        ``day_only``: it is the midnight of a recorded day. ``None``: its zone decides, and nobody stated it."""
         if moment is None:
             return False
+        if day_only and self.clock:
+            unbounded = replace(self, weekdays=None, hours=None, offhours=False)
+            return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock, day_only=True)
         if wall_clock:
-            # WHY: an undetermined wall clock is no UTC instant for from/to; its written timestamp fields are its clock.
-            return self.time_from is None and self.time_to is None and self._clock_matches(moment, dt.timezone.utc)
+            # WHY: the written timestamp fields of an undetermined wall clock are its clock.
+            if self.clock and not self._clock_matches(moment, dt.timezone.utc):
+                return False
+            last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
+            return clock_in_window(moment, self.time_from, last, day_only=day_only)
         try:
             if self.time_from is not None and moment < self.time_from:
                 return False
@@ -697,11 +719,17 @@ class RowConditions:
             return False
         return not self.clock or self._clock_matches(moment)
 
-    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
+    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool | None:
+        """``None``: every other condition holds, and the unknown zone of the row's time decides about ``from``/``to``."""
+        in_time: bool | None = True
         if self.catalog_family is not None and not self.catalog_family.matches(row):
             return False
-        if self.uses_time and not self.matches_moment(*row_reading(row, collection, ntfs_time)):
-            return False
+        if self.uses_time:
+            moment, wall_clock = row_reading(row, collection, ntfs_time)
+            midnight = (self.clock or wall_clock) and moment is not None and moment.time() == dt.time.min
+            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and _records_day_only(row, collection))
+            if in_time is False:
+                return False
         if self.partial and not row_is_partial(row):
             return False
         if self.content is not None and self.content.isdisjoint(row_content_types(row, collection)):
@@ -714,9 +742,11 @@ class RowConditions:
                 return False
         if self.family is not None and event_family(row) not in self.family:
             return False
-        return True
+        return in_time
 
-    def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
+    def predicate(
+        self, collection: str, ntfs_time: NtfsTime | None = None
+    ) -> Callable[[Mapping[str, object]], bool | None]:
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def without_family(self) -> RowConditions | None:
@@ -891,14 +921,33 @@ def output_stamp(*paths: object) -> tuple[object, ...]:
     return tuple(stamp)
 
 
+NumberedRows = Iterable[tuple[int, object]]
+
+
 def matched_indices(
-    rows: Sequence[object], predicate: Callable[[Mapping[str, object]], bool], cache_key: tuple[object, ...] | None = None
-) -> array:
-    """Positions of ``rows`` passing ``predicate`` (cached under ``cache_key`` when given)."""
-    return MATCH_CACHE.get_or_compute(
-        cache_key,
-        lambda: (index for index, row in enumerate(rows) if isinstance(row, Mapping) and predicate(row)),
-    )
+    source: Callable[[], tuple[NumberedRows, NumberedRows]],
+    predicate: Callable[[Mapping[str, object]], bool | None],
+    cache_key: tuple[object, ...] | None = None,
+) -> tuple[array, array]:
+    """Positions of the rows ``predicate`` lists, and of those it leaves undecided (``None``); cached under
+    ``cache_key`` when given. ``source`` (read only without a cached answer) gives ``(position, row)`` pairs: the rows
+    to decide, and rows an earlier condition left undecided, which stay so when they pass."""
+
+    def scan() -> array:
+        listed, unknown = array("L"), array("L")
+        rows, undecided = source()
+        for index, row in rows:
+            verdict = predicate(row) if isinstance(row, Mapping) else False
+            if verdict:
+                listed.append(index)
+            elif verdict is None:
+                unknown.append(index)
+        unknown.extend(index for index, row in undecided if isinstance(row, Mapping) and predicate(row) in (True, None))
+        return array("L", [len(unknown)]) + unknown + listed
+
+    found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    start = 1 + found[0]
+    return found[start:], found[1:start]
 
 
 # WHY: Reading through short gaps saves indexed reads; sparse source record offsets should not

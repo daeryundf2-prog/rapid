@@ -180,11 +180,41 @@ class MftUsnLinkTests(unittest.TestCase):
             journal.extend(data)
         (self.root / "$J").write_bytes(journal)
 
+        provider = WindowsFilesystemProvider()
         rows = {
             row.details["file_name"]: row.details["usn_bounded_mft_path"]
-            for row in WindowsFilesystemProvider().collect(self.root)
+            for row in provider.collect(self.root)
             if row.artifact_type == "usn-record"
         }
+        self.assertEqual(provider.collection_notes, [])
+        (self.root / "$J").unlink()
+        list(provider.collect(self.root))
+        self.assertTrue(any("$UsnJrnl" in note for note in provider.collection_notes))
+        for exported in ("$UsnJrnl_$J", "$UsnJrnl.$J", "$UsnJrnl%3A$J", "UsnJrnl_J.bin"):
+            with self.subTest(exported=exported):
+                (self.root / exported).write_bytes(journal)
+                names = {row.details["file_name"] for row in provider.collect(self.root) if row.artifact_type == "usn-record"}
+                (self.root / exported).unlink()
+                self.assertEqual((names, provider.collection_notes), ({"former.txt", "current.txt"}, []))
+        extracted = self.root / "$Extend" / "$UsnJrnl" / "$J"
+        extracted.parent.mkdir(parents=True)
+        extracted.write_bytes(journal)
+        list(provider.collect(self.root))
+        self.assertEqual(provider.collection_notes, [])
+        for unread in (b"", bytes(4096)):
+            extracted.write_bytes(unread)
+            list(provider.collect(self.root))
+            self.assertEqual(["읽은 기록이 없습니다" in note for note in provider.collection_notes], [True], f"{len(unread)} bytes")
+        extracted.unlink()
+        # WHY: format: MFTECmd puts "MFT" into the name of every export, so only the columns tell a journal.
+        header = "Name,Extension,EntryNumber,SequenceNumber,ParentEntryNumber,ParentSequenceNumber,ParentPath,UpdateSequenceNumber,UpdateTimestamp,UpdateReasons,FileAttributes,OffsetToData,SourceFile"
+        mft_only = "EntryNumber,FullPath,Deleted,Created0x10\n42,Users/a.txt,false,2024-01-01 00:00:00\n"
+        for text, noted in ((f"{header}\nformer.txt,.txt,42,3,11,2,.\\,0,2024-01-01 00:00:00.0000000,FileDelete,Archive,0,$J\n", False), (mft_only, True)):
+            with self.subTest(journal_exported=not noted):
+                (self.root / "20240101_MFTECmd_Output.csv").write_text(text, encoding="utf-8")
+                list(provider.collect(self.root))
+                self.assertEqual([("$UsnJrnl" in note, "\u2014" in note) for note in provider.collection_notes], [(True, False)] if noted else [])
+        (self.root / "20240101_MFTECmd_Output.csv").unlink()
 
         former = rows["former.txt"]
         self.assertTrue(former["file_reference_link"]["file_sequence_match"])

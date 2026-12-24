@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -2542,8 +2543,11 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIsNotNone(future.exception(timeout=30))
             failed = store.get(queued.run_id)
 
+            busy = threading.Event()
+            store._executor.submit(busy.wait, 30)
             retry = store.retry(failed.run_id)
             canceled = store.cancel(retry.run_id)
+            busy.set()
             store._executor.shutdown(wait=True)
 
             self.assertEqual(failed.status, "failed")

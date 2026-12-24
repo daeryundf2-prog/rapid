@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 try:
     from fastapi.testclient import TestClient
@@ -431,6 +432,74 @@ class RowConditionApiTests(unittest.TestCase):
         spring = "from=2025-03-09&to=2025-03-09&hours=02-03&tz=America/New_York"
         self.assertEqual(self.call("timeline", f"limit=50&{spring}")["matched"], 0)
         self.assertEqual(self.call("timeline-histogram", spring)["buckets"], [])
+
+    def test_a_time_of_unknown_zone_is_listed_left_out_or_counted(self) -> None:
+        # WHY: civil UTC offsets span -12:00..+14:00, so 2025-05-28T14:00 without a zone is an instant between
+        # 05-28T00:00Z and 05-29T02:00Z, and the day 2025-05-28 one between 05-27T10:00Z and 05-29T12:00Z.
+        local = {"timestamp": "2025-05-28T14:00:00", "timestamp_timezone": "local-unknown"}
+        rows = [
+            {"artifact_type": "sample", "path": r"C:\a.db", "details": {**local}},
+            {"artifact_type": "other", "path": r"C:\b.db", "details": {**local, "parser_error": True}},
+            {"artifact_type": "sample", "path": r"C:\a.db", "details": {**local, "timestamp": "2025-05-28"}},
+            {"artifact_type": "sample", "path": r"C:\a.db", "details": {"timestamp": "2025-05-28T14:00:00Z"}},
+        ]
+        with (self.run_dir / "browser.jsonl").open("w", encoding="utf-8") as handle:
+            handle.writelines(json.dumps(row) + "\n" for row in rows)
+        payload = json.loads(self.artifact_paths["browser"].read_text(encoding="utf-8"))
+        self.artifact_paths["browser"].write_text(json.dumps({**payload, "record_count": 4, "summary": {}}), encoding="utf-8")
+        self.write_timeline([{"timestamp": row["details"]["timestamp"], "timezone": row["details"].get("timestamp_timezone", "UTC"), "summary": row["path"], "source": "artifacts",
+                              "details": {"kind": row["artifact_type"], **({"time_precision": "date"} if n == 2 else {})}} for n, row in enumerate(rows)])
+        files = {"candidates": [
+            {"path": row["path"], "name": f"{n}", "categories": ["other"], "fs_modified_at": row["details"]["timestamp"],
+             "fs_timezone": row["details"].get("timestamp_timezone", "UTC")} for n, row in enumerate(rows)
+        ], "inventory": []}
+        (self.run_dir / "files.json").write_text(json.dumps(files), encoding="utf-8")
+
+        def sorted_page(query: str) -> dict[str, object]:
+            deadline = time.monotonic() + 10
+            while True:
+                page = self.call("artifacts", f"limit=50&sort=timestamp&{query}")
+                block = page["cross_kind"] if "cross_kind" in page else page["artifacts"]["browser"]
+                if block["sort"]["status"] != "building" or time.monotonic() > deadline:
+                    return page
+                time.sleep(0.05)
+
+        def answers(window: str) -> dict[str, tuple[object, object]]:
+            kind = "kind=browser"
+            blocks = {
+                "kind": self.call("artifacts", f"limit=50&{kind}&{window}")["artifacts"]["browser"]["pagination"],
+                "sorted": sorted_page(f"{kind}&{window}")["artifacts"]["browser"]["pagination"],
+                "across": self.call("artifacts", f"limit=50&artifact_type=sample&artifact_type=other&{window}")["cross_kind"],
+                "time order": sorted_page(f"{kind}&kind=eventlog&artifact_type=sample&artifact_type=other&{window}")["cross_kind"],
+                "files": self.call("files", f"limit=50&{window}")["pagination"],
+                "timeline": self.call("timeline", f"limit=50&{window}")["pagination"],
+            }
+            return {name: (block["matched"], block.get("time_undecided_rows")) for name, block in blocks.items()}
+
+        for window, expected in (
+            ("from=2025-05-27&to=2025-05-30", (4, None)),
+            ("from=2025-05-28&to=2025-05-29T02:00:00Z", (3, 1)),
+            ("from=2025-05-28T13:00:00Z&to=2025-05-28T15:00:00Z", (1, 3)),
+            ("from=2025-06-01&to=2025-06-30", (0, None)),
+        ):
+            with self.subTest(window=window):
+                self.assertEqual(answers(window), dict.fromkeys(answers(window), expected))
+        narrow = "from=2025-05-28T13:00:00Z&to=2025-05-28T15:00:00Z"
+        # WHY: an evidence row another condition leaves out is not counted, whichever part of the listing applies it.
+        for query in ("kind=browser&artifact_type=sample", "kind=browser&path_contains=a.db", "kind=browser&q=a.db"):
+            for page in (self.call("artifacts", f"limit=50&{query}&{narrow}"), sorted_page(f"{query}&{narrow}")):
+                self.assertEqual(page["artifacts"]["browser"]["pagination"]["time_undecided_rows"], 2, query)
+        for query in ("family=sample", "q=a.db"):
+            self.assertEqual(self.call("timeline", f"limit=50&{query}&{narrow}")["pagination"]["time_undecided_rows"], 2, query)
+        self.assertEqual(self.call("timeline-histogram", narrow)["time_undecided_rows"], 3)
+        page = self.call("artifacts", "limit=1&artifact_type=sample&artifact_type=other&from=2025-05-28&to=2025-05-29T02:00:00Z")["cross_kind"]
+        seen = page["returned"]
+        while page["has_more"]:
+            page = self.call("artifacts", f"limit=1&artifact_type=sample&artifact_type=other&from=2025-05-28&to=2025-05-29T02:00:00Z&after={quote(page['next_after'])}")["cross_kind"]
+            seen += page["returned"]
+        self.assertEqual((seen, page["matched"], page["time_undecided_rows"]), (3, 3, 1))
+        chosen = self.client.post(f"/api/runs/{self.run_id}/actions/select", json={"selection": {"timeline": {"from": "2025-05-28T13:00:00Z", "to": "2025-05-28T15:00:00Z"}}}).json()
+        self.assertEqual((chosen["total"], chosen["time_undecided_rows"]), (1, 3))
 
     def test_grid_page_supplies_the_histogram_membership_of_its_rows(self) -> None:
         self.write_timeline([

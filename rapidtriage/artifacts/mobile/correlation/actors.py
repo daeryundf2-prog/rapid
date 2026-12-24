@@ -27,7 +27,7 @@ def build_unified_contact_call_sms_view(
     contact_rows: list[Mapping[str, object]],
     call_rows: list[Mapping[str, object]],
     *,
-    limit: int = 200,
+    limit: int | None = 200,
 ) -> list[dict[str, object]]:
     actors: dict[str, dict[str, object]] = {}
 

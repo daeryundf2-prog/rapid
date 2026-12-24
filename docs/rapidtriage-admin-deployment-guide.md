@@ -9,7 +9,7 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 - On Windows, run `check-rapidtriage.bat` and `rapidtriage.bat sample --run --output-dir <folder>` from the unpacked bundle (`scripts\windows\smoke-test-rapidtriage.ps1` tests a source checkout); on macOS/Linux, run `sh scripts/smoke-test-rapidtriage.sh` before handing the build to analysts.
 - Keep case output, logs, crash exports, and report bundles outside evidence roots.
 - Use `rapidtriage web --auth-token ...` for any non-localhost bind and record who received the token.
-- For several examiners, prefer per-user tokens (`RAPIDTRIAGE_TOKENS_FILE`, one `name=token` line per person, `chmod 600`): every write then records that person. The server re-reads the file when it changes, so add a person or delete their line (revoke) without a restart; a malformed edit is refused with a warning in the server log and the previous tokens stay in force. Each examiner can check the recorded name in the console's status bar ("기록 이름") or with `GET /api/whoami`.
+- For several examiners, prefer per-user tokens (`RAPIDTRIAGE_TOKENS_FILE`, one `name=token` line per person, `chmod 600`): every write then records that person. The server re-reads the file when it changes, so add a person or delete their line (revoke) without a restart; a malformed edit is refused with a warning in the server log and the previous tokens stay in force. Each examiner can check the recorded name in the console's status bar ("기록 이름") or with `GET /api/whoami`. Every file a person takes from the server is recorded in `evidence-downloads.jsonl` beside `runs.json`; keep it with the case records.
 - Use `rapidtriage web --crash-log-dir ...` for local-only crash report storage.
 - Back up Case DB files with `rapidtriage case-backup CASE.db --output-dir BACKUP`.
 - Restore with `rapidtriage case-restore BACKUP/rapidtriage-case-backup-manifest.json --output CASE-restored.db`. A backup whose SHA-256 differs from its manifest is not restored; `--force` restores it anyway and reports `hash_verified: false`.
@@ -116,5 +116,6 @@ CLI의 `--remote`와 비루프백 바인딩에서 사용자별 토큰을 쓰려�
 역방향 프록시를 붙여 공유할 때도 운영자가 이 설정을 명시해야 한다.
 
 공유 조회는 기존 연결 레코드에 기록된 증거·런 입력 경로와 산출물 위치가 현재 런과
-일치할 때만 제공한다. 연결 정보가 불완전한 예전 기록은 표시·다운로드를 보류하고,
+일치할 때만 제공한다. 원본 파일은 연결된 증거와 그 런의 산출물 폴더 안에서만 연다. 런 요약이
+다른 폴더를 적어 두었어도 열지 않는다. 연결 정보가 불완전한 예전 기록은 표시·다운로드를 보류하고,
 신뢰된 운영자가 원본 기록을 검토한다. 경로 일치는 획득 당시 바이트 일치의 증거가 아니다.

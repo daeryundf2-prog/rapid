@@ -13,6 +13,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from rapidtriage.cli import instance
 
 START_SECONDS = 120
 LAUNCHER = """
@@ -52,11 +55,11 @@ class SecondStartTests(unittest.TestCase):
             "PYTHONIOENCODING": "utf-8",
         }
 
-    def start(self) -> subprocess.Popen[bytes]:
+    def start(self, port: int | None = None) -> subprocess.Popen[bytes]:
         output = (self.base / f"output-{time.monotonic_ns()}.txt").open("w+b")
         self.addCleanup(output.close)
         process = subprocess.Popen(
-            [sys.executable, "-c", LAUNCHER, str(self.port)],
+            [sys.executable, "-c", LAUNCHER, str(port or self.port)],
             env=self.environment, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )
         process.output = output
@@ -106,6 +109,38 @@ class SecondStartTests(unittest.TestCase):
         for path in kept:
             if path.suffix != ".lock":
                 self.assertNotIn(token.encode(), path.read_bytes(), path.name)
+
+    def test_a_second_start_on_another_port_leaves_the_run_list_alone(self) -> None:
+        first = self.start()
+        self.wait_until_opened(first)
+        running = {"run_id": "live", "status": "running", "request": {"root": "x", "mode": "fraud"}}
+        self.state.write_text(json.dumps({"runs": [running]}), encoding="utf-8")
+        saved = self.state.read_bytes()
+
+        second = self.start(free_port())
+
+        self.assertEqual(second.wait(START_SECONDS), 1, self.output(second))
+        text = self.output(second)
+        self.assertIn(f"이미 실행 중입니다: http://127.0.0.1:{self.port}", text)
+        self.assertIn("RAPIDTRIAGE_STATE_PATH", text)
+        self.assertEqual(self.state.read_bytes(), saved)
+        self.assertEqual(len(self.opened()), 1)
+
+    def test_the_advice_for_a_second_server_works(self) -> None:
+        def claim(state: Path):
+            environment = mock.patch.dict(os.environ, {"RAPIDTRIAGE_STATE_PATH": str(state)})
+            return environment, instance.claimed_address("127.0.0.1", free_port())
+
+        first, running = claim(self.state)
+        with first, running, mock.patch.object(instance, "RUN_LIST_WAIT_SECONDS", 0.0):
+            same_folder, refused = claim(self.state.with_name("other.json"))
+            with same_folder, self.assertRaises(instance.ServerAlreadyRunning) as caught, refused:
+                pass
+            self.assertIn("다른 폴더의 목록 파일을 지정하세요", str(caught.exception))
+            self.assertIn(str(self.state.parent), str(caught.exception))
+            other_folder, accepted = claim(self.base / "second" / "runs.json")
+            with other_folder, accepted:
+                pass
 
     def test_a_double_click_starts_one_server(self) -> None:
         both = [self.start(), self.start()]

@@ -30,6 +30,10 @@ export interface RawPage {
   hasMore?: boolean;
   /** Rows scanned by a server-side filter. */
   scanned?: number;
+  /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
+  unreadableRows?: number;
+  /** WHY: rows left out only because their timestamp names no zone, so nothing decides whether it lies in the asked range. */
+  timeUndecidedRows?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
   kinds?: string[];
   artifactKindStarts?: ReadonlyMap<string, number>;
@@ -47,6 +51,11 @@ export function now(): number {
 
 export function asRows(value: unknown): RawRow[] {
   return Array.isArray(value) ? (value as RawRow[]) : [];
+}
+
+export function timeUndecided(...blocks: ({ time_undecided_rows?: unknown } | undefined)[]) {
+  const rows = blocks.reduce((sum, block) => sum + (asNumber(block?.time_undecided_rows) ?? 0), 0);
+  return rows ? { timeUndecidedRows: rows } : {};
 }
 
 export function asNumber(value: unknown): number | null {

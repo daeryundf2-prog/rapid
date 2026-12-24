@@ -11,13 +11,16 @@ import shutil
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .link_safe_walk import RootLinkGuard, info_is_link
+from .private_files import OWNER_ONLY
 from .stream_digest import update_digests
 
 LOGGER = logging.getLogger(__name__)
@@ -53,6 +56,7 @@ def build_input_root_record(
     digest = hashlib.sha256()
     file_count = 0
     total_size = 0
+    inside_links = 0
     truncated = False
     gaps: Counter[str] = Counter()
 
@@ -61,13 +65,18 @@ def build_input_root_record(
             truncated = True
             break
         try:
-            stat_result = path.stat()
+            stat_result = path.lstat()
+            link_target = _link_target(path, stat_result)
         except OSError:
             gaps["unreadable"] += 1
             continue
         relative = path.relative_to(input_root.root_path).as_posix()
         digest.update(relative.encode("utf-8", errors="surrogatepass"))
         digest.update(b"\0")
+        if link_target is not None:
+            digest.update(b"link\0" + os.fsencode(link_target) + b"\n")
+            inside_links += 1
+            continue
         digest.update(str(stat_result.st_size).encode("ascii"))
         digest.update(b"\0")
         digest.update(str(stat_result.st_mtime_ns).encode("ascii"))
@@ -87,6 +96,9 @@ def build_input_root_record(
         "inventory_truncated": truncated,
         # WHY: folders and files the walk could not list or stat are missing from this evidence inventory and its digest.
         "inventory_unreadable_count": gaps["unreadable"],
+        **({"inventory_outside_link_count": gaps["outside_link"]} if gaps["outside_link"] else {}),
+        # WHY: a link and the evidence file it leads to are one file; the digest names the link, the counts leave it out.
+        **({"inventory_inside_link_count": inside_links} if inside_links else {}),
         "inventory_limits": {
             "max_files": max_files,
             "max_dirs": max_dirs,
@@ -94,8 +106,27 @@ def build_input_root_record(
     }
 
 
+def _link_target(path: Path, info: os.stat_result) -> str | None:
+    """Where the link ``path`` with the ``lstat`` result ``info`` leads; ``None`` when it is no link.
+
+    WHY: a cloud folder or file (OneDrive) also carries a reparse point but holds its own evidence, and ``lstat``
+    gives no tag that would tell the two apart. Only a link has a stored target.
+    """
+    if not info_is_link(info):
+        return None
+    try:
+        return os.readlink(path)
+    except ValueError:
+        return None
+
+
 def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter[str]) -> Iterable[Path]:
-    """Files under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``)."""
+    """Files and links under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``, ``outside_link``).
+
+    A link whose target lies outside ``root`` is not evidence and is not followed, as in every other evidence walk.
+    A link inside ``root`` is yielded itself, also when it leads to a folder: its files are listed where they are.
+    """
+    guard = RootLinkGuard(root)
     pending = [root]
     visited_dirs = 0
     while pending:
@@ -112,9 +143,15 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter
             gaps["unreadable"] += 1
             continue
         for entry in entries:
+            if not guard.allows(entry):
+                gaps["outside_link"] += 1
+                continue
             try:
                 if entry.is_dir():
-                    pending.append(entry)
+                    if _link_target(entry, os.lstat(entry)) is not None:
+                        yield entry
+                    else:
+                        pending.append(entry)
                     continue
                 if entry.is_file():
                     yield entry
@@ -191,7 +228,11 @@ def _remove_stale_temps(path: Path) -> None:
         return
 
 
-def write_text_atomic(path: Path, text: str) -> None:
+def _open_owner_only(name: str, flags: int) -> int:
+    return os.open(name, flags, OWNER_ONLY)
+
+
+def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one.
 
     The text goes to a uniquely named temp file in the same folder (concurrent writers never
@@ -200,26 +241,36 @@ def write_text_atomic(path: Path, text: str) -> None:
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
     A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
-    the escape that reads back as the same character.
+    the escape that reads back as the same character. ``owner_only``: no other account can read the
+    file (POSIX mode 0600; Windows keeps the folder's access list).
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8", errors="backslashreplace") as handle:
+        opener = _open_owner_only if owner_only else None
+        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", opener=opener) as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        for attempt in range(REPLACE_ATTEMPTS):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                if attempt == REPLACE_ATTEMPTS - 1:
-                    raise
-                time.sleep(REPLACE_RETRY_SECONDS)
+        _replace_file(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    _flush_folder_entry(path)
+
+
+def _replace_file(temporary: Path, path: Path) -> None:
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS)
+
+
+def _flush_folder_entry(path: Path) -> None:
     # WHY: Windows cannot open a folder for fsync; on POSIX the rename of the evidence record is durable only after its folder entry is flushed.
     if os.name != "nt":
         try:
@@ -231,6 +282,97 @@ def write_text_atomic(path: Path, text: str) -> None:
         except OSError as exc:
             # WHY: some mounts (FUSE, vboxsf, WSL) refuse a folder fsync with EINVAL after the evidence record was already replaced; the write itself succeeded.
             LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
+
+
+_STAGE_NAME = re.compile(r"\.[0-9a-f]{12}\.part")
+_STAGE_LOCK_NAME = ".lock"
+
+
+@contextmanager
+def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
+    """Paths to write the files of one deliverable to; they replace ``targets`` (all in one folder) when the block ends.
+
+    The previous files stay, or are put back, when the block raises or one of them cannot be replaced (Windows
+    refuses that while a program holds the file open), so the files always belong together. ``targets`` are replaced
+    in their order: the hash list of the others comes last. Folders a killed process left behind are removed first.
+    """
+    parent = targets[0].parent
+    _remove_stale_stages(parent)
+    folder = parent / f".{uuid.uuid4().hex[:12]}.part"
+    folder.mkdir(parents=True)
+    lock = _lock_stage(folder)
+    try:
+        staged = [folder / target.name for target in targets]
+        yield staged
+        for path in staged:
+            with path.open("rb+") as handle:
+                os.fsync(handle.fileno())
+        _replace_together(staged, targets, folder)
+        _flush_folder_entry(targets[0])
+    finally:
+        if lock is not None:
+            os.close(lock)  # WHY: Windows does not delete an open file, and the unfinished evidence report must go.
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: Path) -> None:
+    previous = [_keep_aside(target, folder / f"previous-{number}") for number, target in enumerate(targets)]
+    replaced: list[tuple[Path, Path | None]] = []
+    try:
+        for path, target, kept in zip(staged, targets, previous, strict=True):
+            _replace_file(path, target)
+            replaced.append((target, kept))
+    except BaseException:
+        for target, kept in reversed(replaced):
+            try:
+                if kept is None:
+                    target.unlink()
+                else:
+                    _replace_file(kept, target)
+            except OSError as exc:
+                LOGGER.error("the previous %s could not be put back: %s", target, exc)
+        raise
+
+
+def _keep_aside(path: Path, kept: Path) -> Path | None:
+    """``kept`` as a second name of the file at ``path``, a copy where there are no hard links; ``None`` without a file."""
+    if not os.path.lexists(path):
+        return None
+    try:
+        if path.is_symlink():
+            raise OSError(errno.ENOTSUP, "a link is copied as a link")
+        os.link(path, kept)
+    except OSError:
+        shutil.copy2(path, kept, follow_symlinks=False)
+    return kept
+
+
+def _lock_stage(folder: Path) -> int | None:
+    try:
+        return try_lock_file(folder / _STAGE_LOCK_NAME)
+    except OSError:
+        return None  # WHY: some network mounts have no locks; the evidence report is written there without one.
+
+
+def _remove_stale_stages(parent: Path) -> None:
+    """Best-effort removal of the folders of killed :func:`staged_files` calls: old ones nobody holds the lock of."""
+    cutoff = time.time() - STALE_TEMP_SECONDS
+    try:
+        with os.scandir(parent) as entries:
+            stages = [
+                Path(entry.path)
+                for entry in entries
+                if _STAGE_NAME.fullmatch(entry.name)
+                and entry.is_dir(follow_symlinks=False)
+                and entry.stat(follow_symlinks=False).st_mtime < cutoff
+            ]
+    except OSError:
+        return
+    for stage in stages:
+        lock = _lock_stage(stage)
+        if lock is not None:
+            os.close(lock)
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:

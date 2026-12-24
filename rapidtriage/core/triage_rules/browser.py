@@ -6,6 +6,7 @@ import datetime as dt
 from collections import defaultdict
 from collections.abc import Iterator
 
+from ..evidence_json import decimal_number
 from .base import (
     FlagContext,
     RowRef,
@@ -251,7 +252,7 @@ class CredentialNewSite(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("date_created", "timestamp")
-        if not ctx.in_incident(moment):
+        if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(site=row.text("origin", "action_url", "signon_realm"), date_created=moment))
 
@@ -265,7 +266,7 @@ class TypedUrlDirect(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         transition = row.get("transition_core", "transition")
         text = str(transition or "").lower()
-        typed = text in {"typed", "1"} or (text.isdigit() and int(text) & 0xFF == 1)
+        typed = text in {"typed", "1"} or (decimal_number(text) or 0) & 0xFF == 1
         if not typed:
             return None
         url = row.text("url")

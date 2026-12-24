@@ -173,6 +173,8 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
                 for record in (details.get("source_record"), *details.get("also_in", ()), *details.get("key_rows", ())):
                     if isinstance(record, dict) and "input_file" in record:
                         record["input_file"] = Path(record["input_file"]).name
+            # WHY: this summary key was added after the digest was recorded; every other byte still has to match it.
+            result["summary"].pop("merged_event_type_counts")
             golden_file = root / "relative-timeline.json"
             write_timeline_result(result, golden_file)
             data = golden_file.read_bytes()
@@ -187,7 +189,8 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             for row, event in zip(rows, result["events"]):
                 self.assertTrue(row.startswith(f"- `{event['timestamp']}`"), row)
                 self.assertIn(f"`{event['event_type']}` `{event['path']}`: ", row)
-                self.assertTrue(row.partition(f"`{event['path']}`: ")[2].endswith(event["summary"].partition(": ")[2]), row)
+                summary = event["summary"].partition(": ")[2].replace("\0", "␀")
+                self.assertTrue(row.partition(f"`{event['path']}`: ")[2].endswith(summary), row)
 
             original = root / "reference.db"
             # The original importer expanded each row twice, independently

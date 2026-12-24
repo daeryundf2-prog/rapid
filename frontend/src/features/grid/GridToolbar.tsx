@@ -349,6 +349,8 @@ export interface GridFooterProps {
   total: number | null;
   shown: number;
   truncated: boolean;
+  unreadableRows?: number;
+  timeUndecidedRows?: number;
   filtering: boolean;
   serverTextFilter?: boolean;
   scanned?: number;
@@ -365,6 +367,14 @@ export interface GridFooterProps {
 
 export const TRUNCATED_NOTICE =
   "결과가 상한 또는 시간 제한으로 일부만 표시되었습니다. 키워드나 범위를 좁혀 다시 검색하세요.";
+
+/** WHY: rows a damaged result file lost are no cap; narrowing the search cannot bring that evidence back. */
+export const unreadableRowsNotice = (rows: number) =>
+  `결과 파일에서 ${formatCount(rows)}행 이상을 읽지 못해 목록과 건수에서 빠졌습니다. 처리 문제에서 원인을 확인하세요.`;
+
+/** WHY: evidence rows behind the loaded pages are not counted yet; `atLeast` says the number is a lower bound. */
+export const timeUndecidedNotice = (rows: number, atLeast = false) =>
+  `시간대가 기록되지 않아 시간 범위 안인지 정할 수 없는 ${formatCount(rows)}행${atLeast ? " 이상" : ""}을 목록과 건수에서 뺐습니다.`;
 
 export function GridFooter(props: GridFooterProps) {
   return (
@@ -395,7 +405,12 @@ export function GridFooter(props: GridFooterProps) {
       ) : null}
       {props.truncated ? (
         <span className="grid-note grid-warn" role="note">
-          {TRUNCATED_NOTICE}
+          {props.unreadableRows ? unreadableRowsNotice(props.unreadableRows) : TRUNCATED_NOTICE}
+        </span>
+      ) : null}
+      {props.timeUndecidedRows ? (
+        <span className="grid-note grid-warn" role="note">
+          {timeUndecidedNotice(props.timeUndecidedRows, props.total === null)}
         </span>
       ) : null}
       {props.canLoadMore ? (

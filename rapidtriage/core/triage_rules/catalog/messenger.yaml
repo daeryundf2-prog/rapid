@@ -585,7 +585,7 @@ rules:
   - https://dfrws.org/presentation/digital-forensic-analysis-of-encrypted-database-files-in-instant-messaging-applications-on-windows-operating-systems/
   - https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/
   - https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf
-  version: 1
+  version: 3
   status: verified
   params:
     tolerance_seconds: 60
@@ -596,7 +596,7 @@ rules:
   rationale_ko: '같은 메시지의 서버 시각과 단말 시각 차가 5분 초과: 시계 조작·시간대 설정 오류.'
   false_positive_ko: 오프라인 큐 지연.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     max_skew_minutes: 5
@@ -691,7 +691,7 @@ rules:
   rationale_ko: '현지 야간(기본 00–05시)에 짧은 시간 다수 발신: 조사 우선순위.'
   false_positive_ko: 시간대 오판, 야간 근무.
   sources: *id001
-  version: 2
+  version: 3
   status: provisional
   params:
     tz_offset_hours: 9

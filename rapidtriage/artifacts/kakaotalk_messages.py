@@ -30,7 +30,6 @@ import base64
 import datetime as dt
 import hashlib
 import heapq
-import json
 import math
 import os
 import re
@@ -42,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.aes_cbc import aes_cbc_decrypt, aes_cbc_encrypt, decrypt_round_keys
+from ..core.evidence_json import evidence_json
 from ..core.kakaotalk import (
     CHATLOG_PATTERN,
     DEVICEINFO_FIELDS,
@@ -64,6 +64,7 @@ from ..core.kakaotalk import (
 )
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
+from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
@@ -516,8 +517,8 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
     if text.strip() in ("", "{}", "[]", "null"):
         return []
     try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
+        parsed = evidence_json(text)
+    except JSON_READ_ERRORS:
         return [{"parse_error": True, "attachment_json_sha256": sha256_text(text)}]
     items = parsed if isinstance(parsed, list) else [parsed]
     out: list[dict[str, object]] = []
@@ -538,10 +539,12 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
     return out[:50]
 
 
-def deleted_state(message: Mapping[str, object], message_type: int) -> str:
+def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
     flag = message.get("deleted")
     if flag not in (None, "", 0, "0", False):
         return "deleted"
+    if message_type is None:
+        return "확인 못 함(메시지 종류 값 손상)"
     if message_type >= DELETED_TYPE_FLAG:
         return "확인 필요(type ≥ 16384 표식)"
     return ""
@@ -695,17 +698,14 @@ def message_details(
 ) -> dict[str, object]:
     matched = result.matched or {}
     user_hash = str(matched.get("user_id_sha256") or "")
-    raw_type = message.get("type")
-    try:
-        message_type = int(raw_type)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        message_type = 0
+    numbers, unread = read_numbers(message_type=message.get("type"))
+    message_type = numbers["message_type"]
     text_raw = message.get("text")
     text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
     chat_id = str(message.get("chat") or (chat_match.group("chat_id") if chat_match else ""))
-    attachments = message_attachments(message.get("attachment"), message_type)
+    attachments = message_attachments(message.get("attachment"), message_type or 0)
     direction = ""
     if user_hash and author:
         direction = "발신" if sha256_text(author) == user_hash else "수신"
@@ -739,6 +739,7 @@ def message_details(
         "parser_version": PARSER_VERSION,
         "validation_required": True,
         "privacy_legal_warning": "카카오톡 대화 본문입니다. 법적 권한 범위 안에서만 열람·보고하십시오.",
+        **unread,
     }
 
 

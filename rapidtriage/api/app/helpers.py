@@ -102,6 +102,10 @@ def allowed_api_hosts() -> set[str]:
 REQUEST_TOKEN_ACTOR: ContextVar[str | None] = ContextVar("rapidtriage_request_token_actor", default=None)
 
 
+# WHY: the evidence roots of a run differ per request: case grants (RAPIDTRIAGE_CASE_ACCESS_FILE) narrow them, set by the auth middleware.
+CASE_GRANTS_APPLY: ContextVar[bool] = ContextVar("rapidtriage_case_grants_apply", default=False)
+
+
 def token_actor() -> str | None:
     """The current request's per-user token name (``None`` in single-token or no-auth mode)."""
     return REQUEST_TOKEN_ACTOR.get()
@@ -526,6 +530,8 @@ def allowed_source_roots(summary: dict[str, object], *, job: RunJob | None, evid
     ``job`` is the registered run the summary belongs to (``None``: a summary read from a folder
     by path). A legacy import whose summary file was never recorded has no proven output folder
     (:func:`run_output_dir_or_none`), so it reads nothing. ``evidence_only`` leaves the run's own output folder out.
+    Under case grants a root the summary names counts only inside the run's evidence or output folder: the
+    case link vouches for those two, and a summary may name the evidence of another case.
     """
     from .analyses import confine_run_roots
 
@@ -557,6 +563,9 @@ def allowed_source_roots(summary: dict[str, object], *, job: RunJob | None, evid
             ordered.append((run_output_dir(summary), True))
     except RuntimeError:
         pass
+    if job is not None and CASE_GRANTS_APPLY.get():
+        linked = [Path(job.request.approved_root or job.request.root).expanduser().resolve(), run_output_dir_or_none(job)]
+        ordered = [item for item in ordered if any(own is not None and is_relative_to(item[0], own) for own in linked)]
     kept_inputs, kept_outputs = confine_run_roots(
         [root for root, is_output in ordered if not is_output], [root for root, is_output in ordered if is_output]
     )

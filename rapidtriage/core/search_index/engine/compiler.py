@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -14,7 +13,8 @@ from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
 from ..row_values import unindexed_value_note
 from ..schema import TOKENIZER_TRIGRAM
-from ..textutil import HASH_LENGTHS, fold, nfc, normalize_hash, path_key
+from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
+from ..zone import offset_sql
 from .values import (
     _bool,
     _items,
@@ -27,6 +27,7 @@ from .values import (
     parse_size,
     resolve_time,
 )
+from .wall_clocks import Window, inside_sql
 
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
@@ -107,7 +108,7 @@ class Driver:
 class CompileContext:
     connection: sqlite3.Connection
     tokenizer: str
-    tz: dt.timedelta
+    tz: Zone
     ref_ms: int | None
     options: SearchOptions
     review_provider: ReviewProvider | None = None
@@ -122,11 +123,30 @@ class CompileContext:
     attached: dict[str, str] = field(default_factory=dict)
     temp_tables: int = 0
     uses_review: bool = False
+    zone_undetermined: int = 0
+    # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
+    undecided_windows: list[Window] = field(default_factory=list)
+    fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
     def warn(self, message: str) -> None:
         if message not in self.warnings:
             self.warnings.append(message)
+
+    def warn_undetermined_times(self) -> None:
+        """The hour of the evidence clock and gaps need UTC instants; say how many indexed times are none."""
+        if self.fixed_offset_note:
+            self.warn(self.fixed_offset_note)
+        if self.zone_undetermined:
+            self.warn(
+                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {self.zone_undetermined:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
+            )
+
+
+def after_hours_sql(column: str, offset: str) -> str:
+    """``column`` (epoch ms) lies in the night hours of the clock ``offset`` seconds (SQL) east of UTC."""
+    clock = f"((({column} / 1000 + {offset}) % 86400) + 86400) % 86400"
+    return f"({clock} >= {AFTER_HOURS_START * 3600} OR {clock} < {AFTER_HOURS_END * 3600})"
 
 
 class Compiler:
@@ -235,8 +255,8 @@ class Compiler:
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
             self.add_driver(left, negated, top)
-            extra = "sx_near({text}, ?, ?, ?)"
-            params: list[object] = [left, right, distance]
+            extra = "sx_near({text}, ?, ?, ?, ?)"
+            params: list[object] = [left, right, distance, int(self.ctx.options.case_sensitive)]
             if self.mode == "set" and self._fts_ok(right):
                 extra += " AND {text} LIKE ?"
                 params.append(f"%{right}%")
@@ -265,10 +285,9 @@ class Compiler:
             extra = ""
             extra_params: list[object] = []
             if name == "word":
-                extra, extra_params = "sx_word({text}, ?)", [literal]
-            if self.ctx.options.case_sensitive:
-                extra = f"{extra} AND instr({{text}}, ?) > 0" if extra else "instr({text}, ?) > 0"
-                extra_params.append(literal)
+                extra, extra_params = "sx_word({text}, ?, ?)", [literal, int(self.ctx.options.case_sensitive)]
+            elif self.ctx.options.case_sensitive:
+                extra, extra_params = "instr({text}, ?) > 0", [literal]
             sql, sql_params = self.text_check(literal, extra, extra_params)
             parts.append(sql)
             params.extend(sql_params)
@@ -335,7 +354,22 @@ class Compiler:
         if high is not None:
             clauses.append("d.ts <= ?")
             params.append(high)
-        return " AND ".join(clauses), params
+        return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
+
+    def _with_wall_clocks(
+        self, instants: str, params: list[object], windows: list[int | None], negated: bool
+    ) -> tuple[str, list[object]]:
+        """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
+        if self.ctx.fixed_offset_note:
+            self.ctx.warn(self.ctx.fixed_offset_note)
+        if not self.ctx.zone_undetermined:
+            return instants, params
+        asked = [Window(low, high) for low, high in zip(windows[::2], windows[1::2], strict=True)]
+        if self.mode == "set":
+            self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
+        # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        return f"(({instants}) OR {walls})", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         items = _items(value)
@@ -355,7 +389,7 @@ class Compiler:
             params.extend([millis - window * 1000, millis + window * 1000])
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (min(times) - window * 1000, max(times) + window * 1000)
-        return " OR ".join(clauses), params
+        return self._with_wall_clocks(" OR ".join(clauses), params, list(params), negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
         connection = self.ctx.connection
@@ -384,7 +418,7 @@ class Compiler:
                 raise QueryError("around: 기준 로케이터가 여러 컬렉션에 있습니다. <컬렉션>:<종류>를 붙이세요", position)
         times = sorted({int(row[0]) for row in rows})
         if not times:
-            raise QueryError("around: 기준 행을 찾을 수 없거나 시각이 없습니다", position)
+            raise QueryError("around: 기준 행을 찾을 수 없거나, 시각이 없거나, 시간대를 알 수 없는 시각입니다", position)
         return times
 
     def field_tskind(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
@@ -445,13 +479,10 @@ class Compiler:
 
     def field_afterhours(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         wanted = _bool(value, "afterhours")
-        offset = int(self.ctx.tz.total_seconds())
-        expression = "(((d.ts / 1000 + ?) % 86400) + 86400) % 86400"
-        inside = f"({expression} >= ? OR {expression} < ?)"
-        params: list[object] = [offset, AFTER_HOURS_START * 3600, offset, AFTER_HOURS_END * 3600]
-        if wanted:
-            return f"d.ts IS NOT NULL AND {inside}", params
-        return f"d.ts IS NOT NULL AND NOT {inside}", params
+        self.ctx.warn_undetermined_times()
+        low, high = self.ctx.connection.execute("SELECT MIN(ts), MAX(ts) FROM search_doc").fetchone()
+        inside = after_hours_sql("d.ts", offset_sql(self.ctx.tz, "d.ts", low, high))
+        return f"d.ts IS NOT NULL AND {'' if wanted else 'NOT '}{inside}", []
 
     def field_gap(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         text = _scalar(value, "gap").lstrip(">=").strip()
@@ -459,6 +490,7 @@ class Compiler:
         if seconds < 60:
             raise QueryError("gap: 기간은 1m 이상이어야 합니다", value.pos or term.pos)
         self.ctx.gap_seconds = seconds
+        self.ctx.warn_undetermined_times()
         return "d.ts IS NOT NULL", []
 
     def _hash_clause(self, pairs: list[tuple[str, str]]) -> tuple[str, list[object]]:
@@ -665,7 +697,12 @@ class Compiler:
             if marks is None:
                 self.ctx.warn("케이스 DB가 없어 리뷰 조건과 일치하는 행이 없습니다")
                 marks = []
-            self.ctx._marks = [mark for mark in marks if mark.get("locator")]
+            self.ctx._marks = [mark for mark in marks if mark.get("locator") and mark.get("collection") in COLLECTIONS]
+            if left_out := len(marks) - len(self.ctx._marks):
+                self.ctx.warn(
+                    f"리뷰 표시 {left_out:,}건은 검색 색인에 없는 행(타임라인 등)에 달려 있어 이 결과에 반영되지 않았습니다. "
+                    "타임라인이나 리뷰 목록에서 확인하세요"
+                )
         return self.ctx._marks
 
     def review_table(self, predicate: Callable[[Mapping[str, object]], bool]) -> str:

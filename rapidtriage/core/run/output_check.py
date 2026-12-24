@@ -1,4 +1,4 @@
-"""Whether a run can write its results into an output folder: placement, write access and free space."""
+"""Whether a run can write its results into an output folder: placement, earlier results, write access, free space."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from ..e01_native.limits import native_min_free_bytes
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
 from ..write_probe import probe_write
+from .output_claim import other_evidence_problem
 
 OK = "ok"
 WARN = "warn"
@@ -192,6 +193,10 @@ def check_run_output(
         problem = _placement_problem(source, output_dir, allow_in_evidence=allow_in_evidence, read_only=read_only)
         if problem is not None:
             return blocked(output_dir, problem)
+        notes: list[str] = []
+        problem = other_evidence_problem(source, output_dir, notes)
+        if problem is not None:
+            return blocked(output_dir, problem)
         folder, problem = _existing_folder(output_dir)
         if folder is None:
             return blocked(output_dir, str(problem))
@@ -211,11 +216,11 @@ def check_run_output(
             return OutputCheck(
                 str(output_dir), usage.free, usage.total, True, WARN,
                 f"출력 드라이브의 남은 공간이 부족할 수 있습니다: {size_text(usage.free)} 남음, {size_text(wanted)} 이상 권장. "
-                "공간을 비우거나 다른 드라이브를 지정하세요.",
+                + " ".join(["공간을 비우거나 다른 드라이브를 지정하세요.", *notes]),
             )
         return OutputCheck(
-            str(output_dir), usage.free, usage.total, True, OK,
-            f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}.",
+            str(output_dir), usage.free, usage.total, True, WARN if notes else OK,
+            " ".join([*notes, f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}."]),
         )
 
     try:

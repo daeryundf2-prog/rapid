@@ -66,6 +66,7 @@ SUMMARY_STATE_KEYS = (
     "rule_limits",
     "rule_errors",
     "not_evaluated",
+    "incident_window",
     "elapsed_s",
     "limitation",
 )
@@ -123,10 +124,19 @@ def limit_messages(summary: Mapping[str, object]) -> list[str]:
     if isinstance(suppressed, Mapping) and suppressed:
         listed = ", ".join(f"{rule_id} {count}건" for rule_id, count in sorted(suppressed.items()))
         messages.append(f"특이사항 상한을 넘어 표시하지 않음: {listed}")
+    window = summary.get("incident_window")
+    undetermined = window.get("zone_undetermined_times") if isinstance(window, Mapping) else None
+    if undetermined:
+        messages.append(f"시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각: {undetermined}건")
     limits = summary.get("rule_limits")
     if isinstance(limits, Mapping) and limits:
-        listed = ", ".join(f"{rule_id} {entry['rows_not_fully_compared']}행" for rule_id, entry in sorted(limits.items()))
-        messages.append(f"비교 대상이 많아 일부만 비교한 규칙: {listed}")
+        for key, unit, text in (
+            ("rows_not_fully_compared", "행", "비교 대상이 많아 일부만 비교한 규칙"),
+            ("zone_undetermined_comparisons", "건", "한쪽 시각의 시간대를 알 수 없어 앞뒤를 판정하지 못한 비교"),
+        ):
+            listed = ", ".join(f"{rule_id} {entry[key]}{unit}" for rule_id, entry in sorted(limits.items()) if entry.get(key))
+            if listed:
+                messages.append(f"{text}: {listed}")
     return messages
 
 

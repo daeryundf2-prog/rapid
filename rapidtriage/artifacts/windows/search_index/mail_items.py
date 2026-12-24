@@ -136,6 +136,7 @@ def _mail_item_fields(item: IndexItem, url: str) -> dict[str, object]:
         "index_note_ko": INDEX_NOTE_KO,
         "source_offset": item.offset,
         "source_locator": dict(item.locator),
+        **item.damage_fields(),
     }
 
 

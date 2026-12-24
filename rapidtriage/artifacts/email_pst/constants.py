@@ -6,10 +6,10 @@ import re
 import subprocess
 from collections.abc import Callable
 
-PARSER_VERSION = "email-pst-normalizer-v1"
+PARSER_VERSION = "email-pst-normalizer-v2"
 NATIVE_PARSER_VERSION = "email-pst-native-v1"
 MSG_PARSER_VERSION = "email-msg-native-v1"
-ICS_PARSER_VERSION = "ics-vevent-v1"
+ICS_PARSER_VERSION = "ics-vevent-v2"
 PROVIDER_NAME = "email-artifacts"
 ICS_MAX_BYTES = 32 * 1024 * 1024
 ICS_EVENT_LIMIT = 20_000

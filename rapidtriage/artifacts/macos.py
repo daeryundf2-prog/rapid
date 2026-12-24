@@ -23,6 +23,7 @@ from ._shared import (
     file_hashes,
     hashed_source_or_refusal,
     plist_text,
+    read_numbers,
     regex_candidates,
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
@@ -392,12 +393,14 @@ def extract_safari_history(
                 ORDER BY last_visit_time DESC, url ASC
                 """
             ):
+                numbers, unread = read_numbers(visit_count=row["visit_count"])
                 rows.append(
                     {
                         "url": row["url"],
                         "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
+                        **numbers,
                         "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
+                        **unread,
                     }
                 )
             return rows
@@ -635,12 +638,12 @@ def allowed_from_tcc(*, auth_value: object, allowed: object) -> bool | str:
     if auth_value not in (None, ""):
         try:
             return TCC_AUTH_VALUES.get(int(auth_value), "unknown")
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return "unknown"
     if allowed not in (None, ""):
         try:
             return bool(int(allowed))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return "unknown"
     return "unknown"
 

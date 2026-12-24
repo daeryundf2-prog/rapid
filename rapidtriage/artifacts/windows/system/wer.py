@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.evidence_json import decimal_number
 from ....core.models import ArtifactRecord
 from ..._shared import read_u16, read_u32
 from ..._walk import iter_evidence_paths
@@ -127,7 +128,7 @@ def normalized_wer_report(
         "exception_code": exception_code,
         "event_time": event_time,
         "event_time_raw": event_time_raw,
-        "event_time_encoding": "filetime-utc" if event_time_raw.strip().isdigit() and int(event_time_raw.strip()) > 10_000_000_000 else "text",
+        "event_time_encoding": "filetime-utc" if (decimal_number(event_time_raw.strip()) or 0) > 10_000_000_000 else "text",
         "timestamp": event_time or "",
         "timestamp_source": "wer_event_time" if event_time else "missing_wer_event_time",
         "timestamp_kind": "event" if event_time else "",

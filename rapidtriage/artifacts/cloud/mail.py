@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, parse_mail_date, part_text
-from .._shared import mapping_field, normalize_timestamp, optional_text, sha256_text
+from ...core.mail_decoding import MAIL_POLICY, part_text
+from .._shared import mapping_field, optional_text, sha256_text
+from .._written_time import DayMonthOrder
 from ..email.message_parts import (
     attachment_parts,
     message_body_parts,
@@ -17,7 +17,10 @@ from ..email.message_parts import (
 from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import first_value
+from .values import cloud_time_fields, first_value, flag_value
+
+# WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
+MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
 
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
@@ -26,6 +29,8 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "subject": optional_text(message.get("subject", "")),
         "from": optional_text(message.get("from", "")),
         "to": optional_text(message.get("to", "")),
+        "cc": optional_text(message.get("cc", "")),
+        "bcc": optional_text(message.get("bcc", "")),
         "date": optional_text(message.get("date", "")),
         "messageId": optional_text(message.get("message-id", "")),
         "inReplyTo": optional_text(message.get("in-reply-to", "")),
@@ -95,21 +100,65 @@ def normalize_mail_thread_subject(subject: str) -> str:
         text = next_text
 
 
-def mail_timestamp(value: object) -> str:
-    """ISO 8601 of an export's time or of an RFC 5322 ``Date`` header; text that is neither stays as written."""
-    text = normalize_timestamp(value)
-    parsed = None if not text or text[:4].isdigit() else parse_mail_date(text)
-    if parsed is None:
-        return text
-    try:
-        return (parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed).isoformat()
-    except OverflowError:
-        return text
+def mail_party(value: object) -> str:
+    """Address text of a sender or recipient list; Graph writes ``{"emailAddress": {"name": …, "address": …}}``."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(filter(None, map(mail_party, value)))
+    if not isinstance(value, Mapping):
+        return optional_text(value)
+    party = mapping_field(value, "emailAddress") or value
+    name = optional_text(first_value(party, ("name", "displayName")))
+    address = optional_text(first_value(party, ("address", "email", "mail", "userPrincipalName")))
+    return f"{name} <{address}>" if name and address and name != address else address or name
 
 
-def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+def html_or_text_body(value: object) -> str:
+    """Text of a body cell; Graph writes ``{"contentType": "html" | "text", "content": …}``."""
+    if not isinstance(value, Mapping):
+        return optional_text(value)
+    text = optional_text(value.get("content"))
+    return strip_html(text) if optional_text(value.get("contentType")).lower() == "html" else text
+
+
+def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
+    for key in ("date", "sentDateTime", "time", "timestamp", "receivedDateTime", "createdDateTime"):
+        value = first_value(row, (key,))
+        if value:
+            fields = cloud_time_fields(value, order)
+            if key in MAIL_TIME_KINDS:
+                fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
+            elif fields["timestamp"]:
+                fields["date"] = fields["timestamp"]
+                if "timestamp_timezone" in fields:
+                    fields["date_timezone"] = fields["timestamp_timezone"]
+            received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
+            if received["timestamp"]:
+                fields["delivery_time"] = received["timestamp"]
+            return {"timestamp_raw": optional_text(value), **fields}
+    return {"timestamp": ""}
+
+
+def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
+    """The number of attachments when the row states it; a yes/no or names only say that there are some."""
+    value = first_value(row, ("attachmentCount", "attachments"))
+    if isinstance(value, (list, tuple)):
+        return {"attachment_count": str(len(value))}
+    text = optional_text(value).strip()
+    if text.isdecimal():
+        return {"attachment_count": text}
+    stated = text or first_value(row, ("hasAttachments",))
+    flag = flag_value(stated)
+    if flag is None and not text:
+        return {"attachment_count": ""}
+    fields: dict[str, object] = {"attachment_count": "", "has_attachments": flag is not False}
+    if flag is None:
+        fields["attachment_names_text"] = text[:1000]
+    return fields
+
+
+def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
-    body = optional_text(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
+    body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
     thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]
@@ -145,11 +194,13 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
     return {
         "service": service_from_path(source_path, default="gmail-takeout" if "takeout" in source_path.lower() else "cloud-mail"),
         "event_type": "mail",
-        "timestamp": mail_timestamp(first_value(row, ("date", "time", "timestamp", "createdDateTime", "receivedDateTime", "sentDateTime"))),
+        **mail_time_fields(row, order),
         "subject": subject,
-        "from": optional_text(first_value(row, ("from", "sender", "senderEmailAddress"))),
-        "to": optional_text(first_value(row, ("to", "recipients", "toRecipients"))),
-        "message_id": optional_text(first_value(row, ("messageId", "messageid", "id", "internetMessageId"))),
+        "from": mail_party(first_value(row, ("from", "sender", "senderEmailAddress"))),
+        "to": mail_party(first_value(row, ("to", "recipients", "toRecipients"))),
+        "cc": mail_party(first_value(row, ("cc", "ccRecipients"))),
+        "bcc": mail_party(first_value(row, ("bcc", "bccRecipients"))),
+        "message_id": optional_text(first_value(row, ("internetMessageId", "messageId", "id"))),
         "thread_root_id": optional_text(thread_profile.get("thread_root_id")),
         "thread_parent_id": optional_text(thread_profile.get("thread_parent_id")),
         "normalized_thread_subject": optional_text(thread_profile.get("normalized_subject")),
@@ -157,7 +208,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
         "body_preview": body[:1000],
         "body_sha256": sha256_text(body) if body else "",
         **({"body_unknown_charsets": row["body_unknown_charsets"]} if row.get("body_unknown_charsets") else {}),
-        "attachment_count": optional_text(first_value(row, ("attachmentCount", "attachments", "hasAttachments"))),
+        **mail_attachment_fields(row),
         "risk_flags": cloud_text_risk_flags(subject, body) + (["provider-archive-embedded-mail"] if archive_fields else []),
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-mail"),

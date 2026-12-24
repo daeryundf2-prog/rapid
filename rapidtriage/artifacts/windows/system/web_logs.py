@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import re
-import shlex
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
+from ..._shared import JSON_READ_ERRORS
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
@@ -130,16 +130,61 @@ def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str]
     return None, ""
 
 
-APACHE_COMBINED_RE = re.compile(
-    r'(?P<remote>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)")?'
+# WHY: format: the fields up to the time stand between single blanks, so a match starts where a token does; the part from
+# the "]" on is judged once per "]". One expression for the whole line read long evidence lines again and again.
+APACHE_HEAD_RE = re.compile(r"(?<!\S)(?P<remote>\S+) \S+ (?P<user>\S+) \[")
+APACHE_TAIL_RE = re.compile(
+    r'\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)")?'
 )
 
 
 def parse_apache_combined_line(line: str) -> dict[str, str] | None:
-    match = APACHE_COMBINED_RE.search(line)
-    if not match:
-        return None
-    return match.groupdict()
+    end, tail = -1, None
+    head = APACHE_HEAD_RE.search(line)
+    while head is not None:
+        if end < head.end():
+            end = line.find("]", head.end())
+            if end < 0:
+                return None
+            tail = APACHE_TAIL_RE.match(line, end)
+        if tail is not None and end > head.end():
+            fields = tail.groupdict()
+            return {"remote": head["remote"], "user": head["user"], "time": line[head.end() : end], **fields}
+        head = APACHE_HEAD_RE.search(line, head.start() + 1)
+    return None
+
+
+# WHY: file format: the quoting rules of the shell, as shlex.split reads them; that function builds each word one letter
+# at a time and took minutes for a long evidence line.
+_SHELL_PIECE_RE = re.compile(
+    r"""(?P<blank>[ \t\r\n]+)|(?P<plain>[^ \t\r\n'"\\]+)|'(?P<single>[^']*)'"""
+    r"""|"(?P<double>[^"\\]*(?:\\.[^"\\]*)*)"|\\(?P<escaped>.)""",
+    re.DOTALL,
+)
+_DOUBLE_QUOTED_ESCAPE_RE = re.compile(r'\\(["\\])')
+
+
+def split_shell_words(line: str) -> list[str]:
+    """``shlex.split(line)``; ``ValueError`` for a quote or a backslash without its end."""
+    words: list[str] = []
+    word: list[str] | None = None
+    position = 0
+    while position < len(line):
+        piece = _SHELL_PIECE_RE.match(line, position)
+        if piece is None:
+            raise ValueError("No closing quotation or escaped character")
+        position = piece.end()
+        if piece["blank"] is not None:
+            if word is not None:
+                words.append("".join(word))
+            word = None
+            continue
+        text = piece[piece.lastgroup or 0]
+        word = word or []
+        word.append(_DOUBLE_QUOTED_ESCAPE_RE.sub(r"\1", text) if piece.lastgroup == "double" else text)
+    if word is not None:
+        words.append("".join(word))
+    return words
 
 
 def parse_json_web_log_line(line: str) -> dict[str, str] | None:
@@ -147,8 +192,8 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
     if not stripped.startswith("{"):
         return None
     try:
-        payload = json.loads(stripped)
-    except json.JSONDecodeError:
+        payload = evidence_json(stripped)
+    except JSON_READ_ERRORS:
         return None
     if not isinstance(payload, dict):
         return None
@@ -185,7 +230,7 @@ def parse_key_value_web_log_line(line: str) -> dict[str, str] | None:
     if "=" not in line:
         return None
     try:
-        parts = shlex.split(line, posix=True)
+        parts = split_shell_words(line)
     except ValueError:
         parts = line.split()
     pairs: dict[str, str] = {}

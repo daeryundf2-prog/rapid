@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import datetime as dt
 import random
 import re
 import tempfile
@@ -20,6 +21,7 @@ from rapidtriage.core.search_index.engine import (
     run_count,
     run_query,
 )
+from rapidtriage.core.search_index.engine.values import resolve_time
 from rapidtriage.core.search_index.query import (
     MAX_CLAUSES,
     Group,
@@ -30,6 +32,7 @@ from rapidtriage.core.search_index.query import (
     required_literal,
 )
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
+from rapidtriage.core.search_index.textutil import ms_to_iso
 from tests.search_index_fixture import build_fixture_run
 
 try:
@@ -137,6 +140,16 @@ class QueryGrammarTests(unittest.TestCase):
         self.assertEqual(required_literal("foo|barbaz"), "")
 
 
+class TimeBoundTests(unittest.TestCase):
+    def test_a_bound_with_milliseconds_is_that_millisecond(self) -> None:
+        generator = random.Random(1224)
+        for _ in range(5000):
+            millis = generator.randrange(-2_000_000_000_000, 4_000_000_000_000)
+            text = ms_to_iso(millis).replace("+00:00", "Z")
+            for end in (False, True):
+                self.assertEqual(resolve_time(text, 0, end=end, tz=dt.timedelta(0), ref_ms=None), millis, text)
+
+
 class WordFunctionTests(unittest.TestCase):
     def test_word_boundaries(self) -> None:
         self.assertEqual(engine.sx_word("Alpha beta", "alpha"), 1)
@@ -145,6 +158,14 @@ class WordFunctionTests(unittest.TestCase):
         self.assertEqual(engine.sx_word("one .NET!", ".net"), 1)
         self.assertEqual(engine.sx_word("one.NET!", ".net"), 0)
         self.assertEqual(engine.sx_word("one\nalpha", "\nalpha"), 0)
+
+    def test_letter_case_belongs_to_the_word_itself(self) -> None:
+        """``Foo`` as a whole word with its case is not in a text that holds ``Foobar`` and ``foo``."""
+        for text, word, near in (("Foobar then foo here", 0, 0), ("then Foo here", 1, 1), ("then foo here", 0, 0)):
+            with self.subTest(text=text):
+                self.assertEqual(engine.sx_word(text, "Foo", 1), word)
+                self.assertEqual(engine.sx_near(text, "Foo", "here", 3, 1), 1 if "Foo" in text else near)
+                self.assertEqual(engine.sx_word(text, "Foo"), 1)
 
 
 def reference_near(text: str, left: str, right: str, distance: int) -> int:
@@ -402,6 +423,13 @@ class QueryEngineTests(unittest.TestCase):
         self.assertEqual(self.total("anydesk.com", options=SearchOptions(case_sensitive=True)), 1)
         self.assertEqual(self.total("ANYDESK.COM", options=SearchOptions(case_sensitive=True)), 0)
         self.assertEqual(self.total("급여", options=SearchOptions(whole_word=True)), 1)
+        whole, cased = (SearchOptions(whole_word=True, case_sensitive=value) for value in (False, True))
+        self.assertEqual(self.total("successfully", options=cased), self.total("successfully", options=whole))
+        self.assertGreater(self.total("near:(account, successfully, 3)", options=SearchOptions(case_sensitive=True)), 0)
+        for q in ("SUCCESSFULLY", "near:(ACCOUNT, successfully, 3)"):
+            with self.subTest(q=q):
+                self.assertGreater(self.total(q, options=whole), 0)
+                self.assertEqual(self.total(q, options=cased), 0)
         # In UTC the 00:00 KST logon is 15:00 (not after hours) and two early-morning UTC times are.
         self.assertEqual(self.total("afterhours:true", options=SearchOptions(tz="+00:00")), 2)  # 00:10Z, 01:00Z
         with self.assertRaises(QueryError):

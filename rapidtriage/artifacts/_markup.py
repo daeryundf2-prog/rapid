@@ -23,9 +23,37 @@ _LONE_TAGS = frozenset(
 _FLAG_ATTRIBUTES = frozenset({"allowfullscreen", "autoplay", "checked", "controls", "disabled", "hidden", "itemscope", "loop", "muted"})
 
 
+# WHY: format rule: a comment, a script and a style sheet are no text of the page (HTML specification, 13.1.6 and 4.2.6).
+_UNSHOWN_START = re.compile(r"<(?:(!--)|(script|style)\b)", re.IGNORECASE)
+_UNSHOWN_END = {
+    "!--": re.compile(r"-->"),
+    "script": re.compile(r"</script\b[^<>]*>", re.IGNORECASE),
+    "style": re.compile(r"</style\b[^<>]*>", re.IGNORECASE),
+}
+
+
+def _without_unshown(text: str) -> str:
+    """``text`` with a space for each comment, script and style element; one that never ends stays."""
+    kept: list[str] = []
+    position = search = 0
+    endless: set[str] = set()
+    while start := _UNSHOWN_START.search(text, search):
+        kind = (start[1] or start[2]).lower()
+        end = None if kind in endless else _UNSHOWN_END[kind].search(text, start.end())
+        if end is None:
+            endless.add(kind)
+            search = start.end()
+            continue
+        kept += (text[position : start.start()], " ")
+        position = search = end.end()
+    return "".join((*kept, text[position:]))
+
+
 def strip_html_tags(text: str) -> str:
-    """``text`` that is known to be HTML, with each tag replaced by a space."""
-    return _HTML_TAG_RE.sub(" ", text)
+    """The text a page of HTML shows: a space for each tag, and character references (``&#50504;``, ``&nbsp;``) read."""
+    text = _without_unshown(text)
+    last = text.rfind(">") + 1
+    return html.unescape(_HTML_TAG_RE.sub(" ", text[:last]) + text[last:])
 
 
 def strip_certain_tags(text: str) -> tuple[str, bool]:

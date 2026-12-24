@@ -5,13 +5,13 @@ import datetime as dt
 import gzip
 import hashlib
 import io
-import json
 import lzma
 import re
 import shlex
 from collections.abc import Callable, Generator, Iterable, Mapping
 from pathlib import Path
 
+from ..core.evidence_json import evidence_json
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._coverage import (
@@ -20,7 +20,7 @@ from ._coverage import (
     isolated_rows,
     truncated_source_record,
 )
-from ._shared import hashed_source_or_refusal, unpacked_prefix
+from ._shared import JSON_READ_ERRORS, hashed_source_or_refusal, unpacked_prefix
 from ._walk import sorted_evidence_files
 from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
@@ -541,7 +541,7 @@ def audit_command_line(event_type: str, fields: dict[str, str]) -> str:
         return ""
     parts: dict[int, dict[int, bytes]] = {}
     for name, value in fields.items():
-        if match := re.fullmatch(r"a(\d+)(?:\[(\d+)\])?", name):
+        if match := re.fullmatch(r"a(\d{1,9})(?:\[(\d{1,9})\])?", name):
             parts.setdefault(int(match[1]), {})[int(match[2] or 0)] = audit_bytes(value)
     return shlex.join(b"".join(piece for _, piece in sorted(parts[number].items())).decode("utf-8", "replace") for number in sorted(parts))
 
@@ -672,6 +672,15 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         source_hashes = source.hashes
         details = parse_docker_container_config(config_path, source.read())
+        if details is None:
+            yield failed_source_record(
+                LinuxSystemArtifactsProvider.name,
+                config_path,
+                f"Docker 컨테이너 설정 {config_path.parent.name}을(를) JSON으로 해석하지 못해 이미지와 실행 명령을 확인하지 못했습니다. "
+                "원본 파일을 직접 확인하세요.",
+                source_hashes=source_hashes,
+            )
+            details = {}
         flags = container_risk_flags(details)
         yield source_record(
             "linux-docker-container-config",
@@ -687,11 +696,12 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object]:
+def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object] | None:
+    """Container fields of a Docker config; None when it cannot be read as JSON."""
     try:
-        payload = json.loads(data.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return {}
+        payload = evidence_json(data.decode("utf-8"))
+    except JSON_READ_ERRORS:
+        return None
     if not isinstance(payload, dict):
         return {}
     config = payload.get("Config") if isinstance(payload.get("Config"), dict) else {}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
 from ..common import build_forensic_review
 from .cfb import CFB_SIGNATURE, parse_ole_compound_streams
@@ -41,7 +42,8 @@ def appid_resolution_fields(
     이름을 비우고 왜 비었는지 적는다. AppID 는 해시라 역산이 안 되므로, 증거에서 그 실행
     파일을 보지 못했으면 말할 수 있는 것이 없다.
     """
-    target = (appid_index or {}).get(application_id_hash.strip().lower(), "")
+    appid = application_id_hash.strip().lower()
+    target = (appid_index or {}).get(appid, "")
     if not target:
         return {
             "application_name": "",
@@ -49,9 +51,19 @@ def appid_resolution_fields(
             "application_name_status": "appid-not-matched-in-evidence",
             "application_name_basis": "",
         }
+    # WHY: evidence claim: the name matches either way, but a hash made with the GUID of another folder does not show
+    # that the program ran from the path seen in the evidence.
+    folder_confirmed = any(
+        candidate == appid and appid_folder_matches(target, hashed) for candidate, hashed in appid_candidates(target)
+    )
     return {
         "application_name": target.replace("/", "\\").rsplit("\\", 1)[-1],
-        "application_path": target,
+        "application_path": target if folder_confirmed else "",
+        **(
+            {}
+            if folder_confirmed
+            else {"application_path_candidate": target, "application_path_status": "folder-not-confirmed-by-appid"}
+        ),
         "application_name_status": "matched",
         # 이름의 출처를 행이 직접 말한다: 외운 표가 아니라 계산 결과다.
         "application_name_basis": "crc64-appid-of-shortcut-target",

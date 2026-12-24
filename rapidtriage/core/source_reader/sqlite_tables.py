@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
@@ -72,9 +73,10 @@ def sqlite_table_payload(
         params.append(f"%{escape_sqlite_like(where_contains)}%")
 
     total_rows = int(connection.execute(f"SELECT COUNT(*) FROM {quoted_table}{where_sql}", params).fetchone()[0])
-    has_rowid = sqlite_table_has_rowid(connection, table)
-    rowid_select = "rowid AS __rapid_rowid__, " if has_rowid else ""
-    order_sql = " ORDER BY rowid" if has_rowid else ""
+    rowid_name = sqlite_table_rowid_name(connection, table)
+    has_rowid = bool(rowid_name)
+    rowid_select = f"{rowid_name} AS __rapid_rowid__, " if has_rowid else ""
+    order_sql = f" ORDER BY {rowid_name}" if has_rowid else ""
     row_params = [*params, limit, offset]
     rows = connection.execute(
         f"SELECT {rowid_select}{select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
@@ -142,7 +144,7 @@ def list_sqlite_tables(connection: sqlite3.Connection) -> list[str]:
         SELECT name
         FROM sqlite_master
         WHERE type = 'table'
-          AND name NOT LIKE 'sqlite_%'
+          AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
         ORDER BY name
         """
     ).fetchall()
@@ -154,12 +156,26 @@ def sqlite_table_columns(connection: sqlite3.Connection, table: str) -> list[str
     return [str(row["name"] if isinstance(row, sqlite3.Row) else row[1]) for row in rows]
 
 
-def sqlite_table_has_rowid(connection: sqlite3.Connection, table: str) -> bool:
+def sqlite_rowid_name(connection: sqlite3.Connection, source_sql: str, params: Sequence[object] = ()) -> str:
+    """The name that reads SQLite's own row number FROM ``source_sql``; empty when columns took all three names.
+
+    A column named ``rowid``, ``_rowid_`` or ``oid`` hides that name (https://www.sqlite.org/lang_createtable.html#rowid).
+    """
+    columns = connection.execute(f"SELECT * FROM (SELECT * FROM {source_sql}) LIMIT 0", params).description
+    taken = {str(column[0]).lower() for column in columns}
+    return next((name for name in ("rowid", "_rowid_", "oid") if name not in taken), "")
+
+
+def sqlite_table_rowid_name(connection: sqlite3.Connection, table: str) -> str:
+    """:func:`sqlite_rowid_name` of ``table``; empty also for a table that has no row numbers."""
+    source = quote_sqlite_identifier(table)
     try:
-        connection.execute(f"SELECT rowid FROM {quote_sqlite_identifier(table)} LIMIT 1").fetchone()
-        return True
+        name = sqlite_rowid_name(connection, source)
+        if name:
+            connection.execute(f"SELECT {name} FROM {source} LIMIT 1").fetchone()
+        return name
     except sqlite3.DatabaseError:
-        return False
+        return ""
 
 
 def sqlite_row_payload(row: sqlite3.Row, columns: Sequence[str], *, include_rowid: bool) -> dict[str, object]:
@@ -222,11 +238,18 @@ def escape_sqlite_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def sqlite_number(value: float | None) -> int | float | str | None:
+    """``value``; the stored infinities, which JSON has no number for, as ``Infinity`` or ``-Infinity``."""
+    if value in (math.inf, -math.inf):
+        return "Infinity" if value > 0 else "-Infinity"
+    return value
+
+
 def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:
     if isinstance(value, bytes):
         preview = value[:64].hex()
         return {"type": "blob", "size": len(value), "hex_preview": preview, "truncated": len(value) > 64}
     if value is None or isinstance(value, (int, float)):
-        return value
+        return sqlite_number(value)
     text = str(value)
     return text if len(text) <= max_length else text[:max_length] + "...[truncated]"

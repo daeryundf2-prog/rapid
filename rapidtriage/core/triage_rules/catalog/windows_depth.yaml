@@ -205,6 +205,10 @@ families:
       plum-sqlite-row-normalized: DB 행 정규화
       plum-sqlite-bounded-string-recovery-candidate: 문자열 복구 후보
       sqlite-open-failed: DB 열기 실패
+      snt-note-storage-decoded: 메모 파일(.snt) 해석
+      snt-note-text-missing: 메모 본문 없음
+      snt-note-text-cut: 메모 본문이 중간에 끊김
+      compound-file-open-failed: 메모 파일 열기 실패
   - key: recovery_reason
     label: 복구 근거
   - key: color_hint
@@ -714,6 +718,12 @@ families:
   - key: index_item_id
     label: 색인 항목 번호
     format: number
+  - key: page_checksum
+    label: 색인 페이지 체크섬
+    value_labels:
+      page-checksum-mismatch: 맞지 않음
+  - key: page_checksum_note_ko
+    label: 체크섬 설명
   - key: source_path
     label: 색인 파일
     format: path
@@ -754,6 +764,12 @@ families:
   - key: index_item_id
     label: 색인 항목 번호
     format: number
+  - key: page_checksum
+    label: 색인 페이지 체크섬
+    value_labels:
+      page-checksum-mismatch: 맞지 않음
+  - key: page_checksum_note_ko
+    label: 체크섬 설명
   - key: source_path
     label: 색인 파일
     format: path
@@ -785,6 +801,12 @@ families:
   - key: index_item_id
     label: 색인 항목 번호
     format: number
+  - key: page_checksum
+    label: 색인 페이지 체크섬
+    value_labels:
+      page-checksum-mismatch: 맞지 않음
+  - key: page_checksum_note_ko
+    label: 체크섬 설명
   - key: source_path
     label: 색인 파일
     format: path

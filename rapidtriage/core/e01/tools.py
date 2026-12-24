@@ -168,6 +168,15 @@ def tsk_recover_timeout_seconds(partition_size_bytes: int | None) -> int:
     return max(default, scaled)
 
 
+def run_sized_command(
+    command: Sequence[str], size_bytes: int | None, *, runner: CommandRunner
+) -> subprocess.CompletedProcess[str]:
+    """Run a tool that reads ``size_bytes`` of an image; the default runner's time limit grows with them."""
+    if runner is not default_runner:
+        return runner(command)
+    return run_bounded_command(command, timeout_seconds=tsk_recover_timeout_seconds(size_bytes), encoding="utf-8")
+
+
 def collect_tool_preflight(
     tools: Sequence[str],
     *,

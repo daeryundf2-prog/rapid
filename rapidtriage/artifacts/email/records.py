@@ -7,6 +7,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from .._shared import open_zone_labels
 from .citations import (
     attach_email_attachment_locators,
     build_email_expansion_citation_manifest,
@@ -177,8 +178,10 @@ def build_message_record(
         "address_type": sender_address_type(sender),
         "to": recipients,
         "cc": copied,
+        "bcc": header_value(message, "Bcc"),
         "date": date,
         "sent_at": thread_profile["date_utc"],
+        **open_zone_labels({name: thread_profile["date_utc"] for name in ("sent_at", "date")}, ("sent_at", "date")),
         "body_preview": body_preview,
         "body_sha256": body_hash,
         "body_truncated": body_truncated,

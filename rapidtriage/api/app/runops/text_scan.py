@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import codecs
+import heapq
 import io
 import re
-from collections.abc import Mapping, Sequence
+import unicodedata
+from collections.abc import Iterator, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ....core.doc_text import decode_text_bytes, detect_and_decode_text
 from ....core.docs import redact_document_text
-from ....core.textnorm import lowered_offset_map
+from ....core.textnorm import (
+    FoldedText,
+    first_hits,
+    normalize_search_term,
+    normalize_search_text,
+)
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
 from ..search import snippet_around
@@ -27,28 +35,16 @@ MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은
 
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
     matches: list[dict[str, object]] = []
-    lowered = text.lower()
-    original_offset = lowered_offset_map(text, lowered)
-    for keyword in keywords:
-        start = 0
-        while len(matches) < limit:
-            index = lowered.find(keyword, start)
-            if index < 0:
-                break
-            offset = original_offset(index)
-            line_number = text.count("\n", 0, offset) + 1
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": line_number,
-                    "offset": offset,
-                    "snippet": snippet_around(text, offset, len(keyword), context=context),
-                }
-            )
-            start = index + max(len(keyword), 1)
-        if len(matches) >= limit:
-            break
-    matches.sort(key=lambda item: int(item["offset"]))
+    folded = FoldedText(text)
+    for begin, end, keyword in islice(first_hits(folded, keywords), limit):
+        matches.append(
+            {
+                "keyword": keyword,
+                "line": text.count("\n", 0, begin) + 1,
+                "offset": begin,
+                "snippet": snippet_around(text, begin, end - begin, context=context),
+            }
+        )
     return matches
 
 
@@ -64,22 +60,18 @@ def search_plain_text_file(
     text = redact_document_text(source_path, decode_text_bytes(source_path.read_bytes()))
     with io.StringIO(text, newline=None) as handle:
         for line_number, line in enumerate(handle, start=1):
-            lowered = line.lower()
-            original_offset = lowered_offset_map(line, lowered)
-            for keyword in keywords:
-                for match in re.finditer(re.escape(keyword), lowered):
-                    offset = original_offset(match.start())
-                    matches.append(
-                        {
-                            "keyword": keyword,
-                            "line": line_number,
-                            "offset": offset,
-                            "snippet": snippet_around(line.rstrip("\n"), offset, len(keyword), context=context),
-                        }
-                    )
-                    if len(matches) >= limit:
-                        truncated = True
-                        return matches, truncated
+            for begin, end, keyword in first_hits(FoldedText(line), keywords):
+                matches.append(
+                    {
+                        "keyword": keyword,
+                        "line": line_number,
+                        "offset": begin,
+                        "snippet": snippet_around(line.rstrip("\n"), begin, end - begin, context=context),
+                    }
+                )
+                if len(matches) >= limit:
+                    truncated = True
+                    return matches, truncated
     return matches, truncated
 
 
@@ -106,20 +98,22 @@ def search_binary_file(
 ) -> tuple[list[dict[str, object]], bool]:
     data = source_path.read_bytes()
     lowered = data.lower()
-    matches: list[dict[str, object]] = []
-    for keyword in keywords:
-        needle = keyword.encode("utf-8", errors="ignore").lower()
-        if not needle:
-            continue
-        start = 0
-        while len(matches) < limit:
-            index = lowered.find(needle, start)
-            if index < 0:
-                break
-            matches.append(_byte_match(data, index, keyword, needle, context=context))
-            start = index + max(len(needle), 1)
-    matches.sort(key=lambda item: int(item["offset"]))
-    return matches[:limit], len(matches) >= limit
+    # WHY: evidence bytes hold a Korean name composed (Windows) or decomposed (macOS); both forms are the keyword.
+    needles = dict.fromkeys(
+        (keyword, unicodedata.normalize(form, keyword).encode("utf-8", errors="ignore").lower())
+        for keyword in keywords
+        for form in ("NFC", "NFD")
+    )
+
+    def hits(keyword: str, needle: bytes) -> Iterator[tuple[int, str, bytes]]:
+        index = lowered.find(needle) if needle else -1
+        while index >= 0:
+            yield index, keyword, needle
+            index = lowered.find(needle, index + len(needle))
+
+    found = heapq.merge(*(hits(keyword, needle) for keyword, needle in needles), key=lambda hit: hit[0])
+    matches = [_byte_match(data, index, keyword, needle, context=context) for index, keyword, needle in islice(found, limit)]
+    return matches, len(matches) >= limit
 
 
 class _Encoding(NamedTuple):
@@ -258,7 +252,7 @@ def search_large_byte_window_file(
     max_scan_bytes: int,
     resume_state: Mapping[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
-    """Case-insensitive search of at most ``max_scan_bytes`` of a text file from the resume offset.
+    """Search of at most ``max_scan_bytes`` of a text file from the resume offset, without case or Unicode form.
 
     The text is decoded in steps of ``TEXT_SCAN_STEP_BYTES`` with the codec of the console's text view;
     ``offset`` and ``byte_length`` are those of the original bytes. A match is found once whichever
@@ -271,8 +265,9 @@ def search_large_byte_window_file(
     start_offset -= (start_offset - encoding.start) % encoding.unit
     scan_stop = min(file_size, start_offset + max(4, int(max_scan_bytes)))
     terms = [keyword for keyword in keywords if keyword]
-    pattern = re.compile("|".join(f"({re.escape(term)})" for term in terms), re.IGNORECASE)
-    margin = max(SOURCE_TEXT_REDACTION_MARGIN_BYTES, 4 * max(map(len, terms), default=0))
+    pattern = re.compile("|".join(f"({re.escape(normalize_search_term(term))})" for term in terms))
+    longest = max((len(unicodedata.normalize("NFD", term)) for term in terms), default=0)
+    margin = max(SOURCE_TEXT_REDACTION_MARGIN_BYTES, 4 * longest)
     margin += -margin % 4
     matches: list[dict[str, object]] = []
     codecs_used: set[str] = set()
@@ -287,10 +282,15 @@ def search_large_byte_window_file(
             shown = _LONE_SURROGATE.sub("\ufffd", window.text)
             masked: str | None = None
             measured, offset, last, position = window.first, window.start, window.last, window.end
-            for found in pattern.finditer(shown, window.first):
-                begin, end = found.span()
+            folded = FoldedText(shown)
+            previous = window.first - 1
+            for found in pattern.finditer(folded.folded, len(normalize_search_text(shown[: window.first]))):
+                begin, end = folded.span(*found.span())
                 if begin >= window.last:
                     break
+                if begin <= previous:
+                    continue
+                previous = begin
                 offset += _source_length(window.text[measured:begin], window.codec)
                 measured = begin
                 byte_length = _source_length(window.text[begin:end], window.codec)

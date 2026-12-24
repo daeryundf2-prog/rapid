@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
 from ....core.text_runs import ascii_runs
@@ -227,17 +228,17 @@ def list_field(source: Mapping[str, object], key: str) -> list[object]:
 
 
 def first_value(row: Mapping[str, object], *keys: str) -> object:
+    """First value among ``keys``: a number 0 is one, while JSON ``false`` and an empty list or object hold none."""
     for key in keys:
         value = row.get(normalize_key(key))
-        if value not in (None, ""):
+        if value is not False and value not in (None, "", [], {}):
             return value
     return ""
 
 
 def first_data_text(row: Mapping[str, object], *keys: str) -> str:
     lowered = {normalize_key(key): value for key, value in row.items()}
-    value = first_value(lowered, *keys)
-    return str(value or "")
+    return str(first_value(lowered, *keys))
 
 
 def data_text_picker(row: Mapping[str, object]):
@@ -245,9 +246,43 @@ def data_text_picker(row: Mapping[str, object]):
     lowered = {normalize_key(key): value for key, value in row.items()}
 
     def pick(*keys: str) -> str:
-        return str(first_value(lowered, *keys) or "")
+        return str(first_value(lowered, *keys))
 
     return pick
+
+
+_EVTXECMD_TARGET_RE = re.compile(r"^Target: (?:(?P<domain>[^\\]*)\\)?(?P<user>[^\\(]+?)(?: \((?P<sid>S-1-[\d-]+)\))?$")
+
+
+def exported_payload_fields(lowered: Mapping[str, object]) -> dict[str, object]:
+    """EventData/UserData fields of an EvtxECmd row (keys already normalized), ``{}`` when the row holds none.
+
+    ``Payload`` is the event's EventData or UserData as JSON. Without it ``PayloadData1`` may still name the account
+    (``Target: DOMAIN\\user``); the ``UserName`` column of the same row holds the subject.
+    """
+    payload = lowered.get("payload")
+    if isinstance(payload, str) and payload.lstrip().startswith("{"):
+        try:
+            payload = evidence_json(payload)
+        except (ValueError, RecursionError):
+            payload = None
+    fields: dict[str, object] = {}
+    if isinstance(payload, Mapping):
+        event_data = payload.get("EventData")
+        items = event_data.get("Data") if isinstance(event_data, Mapping) else None
+        for item in items if isinstance(items, list) else [items]:
+            if isinstance(item, Mapping) and item.get("@Name"):
+                fields.setdefault(str(item["@Name"]), str(item.get("#text") or ""))
+        user_data = payload.get("UserData")
+        for block in user_data.values() if isinstance(user_data, Mapping) else ():
+            for name, value in block.items() if isinstance(block, Mapping) else ():
+                if not str(name).startswith("@") and isinstance(value, (str, int, float)):
+                    fields.setdefault(str(name), str(value))
+    if not fields and (target := _EVTXECMD_TARGET_RE.match(str(lowered.get("payloaddata1") or ""))):
+        fields = {"TargetDomainName": target["domain"] or "", "TargetUserName": target["user"]}
+        if target["sid"]:
+            fields["TargetUserSid"] = target["sid"]
+    return fields
 
 
 def split_tags(value: object) -> list[str]:

@@ -7,11 +7,15 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ..extraction_failures import is_extraction_root
-from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE, event_timestamp_utc_ticks
+from ..filetime import (
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
+    event_timestamp_utc_ticks,
+    is_date_only,
+)
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
-from .times import _has_explicit_offset, normalize_event_time
+from .times import DATE_ONLY_NOTE, _has_explicit_offset, normalize_event_time
 
 FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("fs_created_at", "created"),
@@ -122,7 +126,7 @@ def iter_file_events(
                 continue
             timestamp, timezone, _source_timezone = normalized
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
-            date_only = len(str(raw)) == len("2026-12-23")
+            date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
                 file_times[path] = timestamp
             listed.append(timestamp)
@@ -134,7 +138,7 @@ def iter_file_events(
                 "event_type": event_type,
                 "path": path,
                 "input_file": str(input_path),
-                "summary": f"{'삭제된 ' if deleted else ''}파일 {label}{' (날짜만 기록됨)' if date_only else ''}: {name}",
+                "summary": f"{'삭제된 ' if deleted else ''}파일 {label}{DATE_ONLY_NOTE if date_only else ''}: {name}",
                 "details": {
                     "name": candidate.get("name"),
                     "extension": candidate.get("extension"),
@@ -143,6 +147,7 @@ def iter_file_events(
                     "field": field,
                     "time_origin": "unknown-legacy" if legacy else (candidate.get("modified_at_origin") or origin),
                     "is_deleted": candidate.get("is_deleted"),
+                    **({"time_precision": "date"} if date_only else {}),
                     **deleted,
                 },
                 "record_key": f"file:{path}",

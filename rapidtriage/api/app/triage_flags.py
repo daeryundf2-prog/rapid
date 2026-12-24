@@ -28,9 +28,11 @@ import json
 import threading
 import time
 from array import array
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -482,13 +484,20 @@ def flag_rows_source(
 
 
 def kind_rows_for_flags(join: FlagsJoin, query: FlagQuery):
-    """``rows_for(kind, payload, path, start)`` for :func:`artifact_filter.filter_across_kinds` (flag filter only)."""
+    """``rows_for(kind, payload, path, start)`` and ``recorded_for(kind, start)`` for
+    :func:`artifact_filter.filter_across_kinds` (flag filter only)."""
+
+    @cache
+    def flagged(kind: str) -> list[int]:
+        return join.require_index().matching(kind, query.rule_ids, query.grade)
 
     def rows_for(kind: str, payload: Mapping[str, object], payload_path: Path, start: int) -> Iterator[tuple[int, dict[str, object]]]:
-        indices = [item for item in join.require_index().matching(kind, query.rule_ids, query.grade) if item >= start]
-        return iter_records_at(payload, payload_path, indices)
+        return iter_records_at(payload, payload_path, flagged(kind)[bisect_left(flagged(kind), start) :])
 
-    return rows_for
+    def recorded_for(kind: str, start: int) -> int:
+        return len(flagged(kind)) - bisect_left(flagged(kind), start)
+
+    return rows_for, recorded_for
 
 
 def filter_files_rows(
@@ -501,7 +510,7 @@ def filter_files_rows(
     offset: int,
     limit: int,
     restrict: Sequence[int] | None = None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
 ) -> tuple[list[object], dict[str, object]]:
     """Files rows of ``collection`` after category/flag filters and ``row_filter`` (row conditions)
     (and the ``flags`` order): ``(page rows, pagination)``.
@@ -511,6 +520,7 @@ def filter_files_rows(
 
     kind = f"files:{collection}"
     eligible: set[int] | None = None
+    undecided = 0
     if query.filtered:
         eligible = set(join.require_index().matching(kind, query.rule_ids, query.grade))
     if restrict is not None and not query.active and not categories and row_filter is None:
@@ -526,8 +536,11 @@ def filter_files_rows(
                 values = file_row_categories(row, collection)
                 if not values or categories.isdisjoint(values):
                     continue
-            if row_filter is not None and not (isinstance(row, Mapping) and row_filter(row)):
-                continue
+            if row_filter is not None:
+                verdict = row_filter(row) if isinstance(row, Mapping) else False
+                undecided += verdict is None
+                if not verdict:
+                    continue
             matches.append(record_index)
         if query.sort and join.index is not None:
             index = join.index
@@ -551,6 +564,7 @@ def filter_files_rows(
         "flags": query.descriptor(),
         "scanned": len(restrict) if restrict is not None else len(rows),
         "truncated": False,
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
     if query.sort:
         pagination["sort"] = FLAGS_SORT_KEY
@@ -615,12 +629,16 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
         if spec is not None:
             not_evaluated.append({**entry, "label": spec.label_ko, "grade": spec.grade})
     policy = summary.get("policy_sources")
+    window = summary.get("incident_window")
+    undetermined = window.get("zone_undetermined_times") if isinstance(window, Mapping) else None
     section: dict[str, object] = {
         "total": int(summary.get("flagged_rows") or 0),
         "by_grade": _grade_counts(summary.get("rows_by_best_grade")),
         "by_rule": rules,
         # WHY: ``None`` marks an evidence flag set whose summary has no such field.
         "not_evaluated": not_evaluated if isinstance(summary.get("not_evaluated"), list) else None,
+        # WHY: timestamps whose zone the evidence leaves open and that may lie in the incident window; no flag rests on them.
+        "zone_undetermined_times": undetermined if isinstance(undetermined, int) else 0,
         "policy": [dict(item) for item in policy if isinstance(item, Mapping)] if isinstance(policy, list) else [],
         "versions": dict(summary.get("rule_versions") or {}) if isinstance(summary.get("rule_versions"), Mapping) else {},
         "catalog_version": summary.get("catalog_version"),

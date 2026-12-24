@@ -79,6 +79,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
             "windows-timezone",
             "windows-computer-name",
             "windows-control-set",
+            "windows-backup-exclusion",
             "windows-os-version",
             "windows-profile-list-entry",
             "windows-installed-program",

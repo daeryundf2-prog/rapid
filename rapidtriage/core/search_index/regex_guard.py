@@ -42,6 +42,8 @@ classes with ``]`` are all handled by the parser itself).
 
 from __future__ import annotations
 
+import functools
+import math
 import re
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -480,19 +482,24 @@ def _read_ahead(data: Iterable[tuple[object, object]]) -> int:
     return ahead
 
 
-def _windows(limit: int, text: str) -> Iterator[tuple[int, int, int | None]]:
+def _overlap(size: int) -> int:
+    return size * SLICE_OVERLAP // SLICE_CHARS
+
+
+def _windows(limit: int, text: str, size: int = SLICE_CHARS) -> Iterator[tuple[int, int, int | None]]:
     """``(start, end, next_start)`` over ``text[:limit]``; ``next_start`` is ``None`` for the last window."""
+    overlap = _overlap(size)
     start = 0
     while True:
-        end = min(limit, start + SLICE_CHARS)
+        end = min(limit, start + size)
         if end < limit:
-            cut = text.rfind("\n", start + SLICE_CHARS - SLICE_OVERLAP, end)
+            cut = text.rfind("\n", start + size - overlap, end)
             if cut > start:
                 end = cut + 1
         if end >= limit:
             yield start, end, None
             return
-        next_start = max(start + 1, end - SLICE_OVERLAP)
+        next_start = max(start + 1, end - overlap)
         yield start, end, next_start
         start = next_start
 
@@ -535,8 +542,41 @@ class GuardedRegex:
         """
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
-        deadline = time.monotonic() + self.row_seconds
-        for start, end, next_start in _windows(limit, text):
+        found = self._first(text, limit, SLICE_CHARS, time.monotonic() + self.row_seconds)
+        if found is None and limit < length:
+            raise RowTruncated(limit)
+        return found
+
+    def matches_by(self, text: str, deadline: float) -> bool:
+        """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when
+        that is not known by ``deadline`` (``time.monotonic``).
+
+        One ``search`` call cannot be stopped, so the first pass uses small windows. They miss a
+        match longer than their overlap; wider passes follow, up to the whole text, while the time
+        left allows for a pass that takes the square of the growth longer (two repeats that share
+        characters are cubic in the window)."""
+        size = SLICE_CHARS
+        while True:
+            began = time.monotonic()
+            if self._first(text, len(text), size, deadline) is not None:
+                return True
+            if size >= len(text) or self.longest + self.read_ahead <= _overlap(size):
+                return False
+            now = time.monotonic()
+            growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
+            if growth < 2:
+                raise RowTimeout()
+            size = min(len(text), int(size * growth))
+
+    @functools.cached_property
+    def longest(self) -> int:
+        """The most characters one match can have."""
+        return int(_sre_parse.parse(self.pattern, self.compiled.flags).getwidth()[1])
+
+    def _first(self, text: str, limit: int, size: int, deadline: float) -> tuple[int, int] | None:
+        """First match span in ``text[:limit]``, searched in windows of ``size`` characters."""
+        length = len(text)
+        for start, end, next_start in _windows(limit, text, size):
             pos = start
             while pos <= end:
                 found = self.compiled.search(text, pos, end)
@@ -547,17 +587,15 @@ class GuardedRegex:
                 begin = found.start()
                 if next_start is not None and begin >= next_start:
                     break
-                more = min(length, end + SLICE_CHARS)
+                more = min(length, end + size)
                 again = self.compiled.match(text, begin, more)
                 if again is not None and self._settled(again.end(), more, length):
                     return again.span()
                 if time.monotonic() > deadline:
                     raise RowTimeout()
                 pos = begin + 1
-            if time.monotonic() > deadline:
+            if next_start is not None and time.monotonic() > deadline:
                 raise RowTimeout()
-        if limit < length:
-            raise RowTruncated(limit)
         return None
 
     def spans(self, text: str, start: int, end: int, limit: int) -> list[tuple[int, int]]:

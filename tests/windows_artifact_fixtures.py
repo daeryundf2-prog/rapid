@@ -1697,13 +1697,16 @@ def _minimal_ese_database_with_catalog() -> bytes:
     return b"".join(blocks)
 
 
-def build_minimal_ese_database_with_lv(*, lv_chunks: list[bytes]) -> bytes:
+def build_minimal_ese_database_with_lv(
+    *, lv_chunks: list[bytes], names: tuple[str, str, str] = ("TestTable", "Label", "Blob"), label: bytes = b"hello"
+) -> bytes:
     """ESE fixture with a Separated tagged field resolved through an LV page.
 
     Layout: catalog (MSysObjects) at logical page 4, table leaf at page 5,
     LV leaf at page 6. The table row carries one tagged column (identifier
     256, LongBinary) flagged Separated; its data is the LV key, and the LV
-    leaf stores a header node plus one node per chunk.
+    leaf stores a header node plus one node per chunk. ``names``: the table,
+    its text column (which holds ``label``) and the tagged column.
     """
     page_size = 4096
     catalog_fixed_sizes = [4, 2, 4, 4, 4, 4, 4, 1, 2, 4, 2, 4]
@@ -1771,15 +1774,15 @@ def build_minimal_ese_database_with_lv(*, lv_chunks: list[bytes]) -> bytes:
     tagged_data = bytes([0x04]) + lv_key
     tagfld = (256 | ((0x4000 | 4) << 16)).to_bytes(4, "little")
     table_row = (0).to_bytes(2, "little") + record(
-        1, (42).to_bytes(4, "little"), [b"hello"], tagged=tagfld + tagged_data
+        1, (42).to_bytes(4, "little"), [label], tagged=tagfld + tagged_data
     )
     catalog_page = page(
         0x1 | 0x2,
         [
-            catalog_node({2: 1, 3: 2, 4: 5}, "TestTable"),
+            catalog_node({2: 1, 3: 2, 4: 5}, names[0]),
             catalog_node({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "Counter"),
-            catalog_node({1: 2, 2: 2, 3: 128, 4: 10, 7: 1252}, "Label"),
-            catalog_node({1: 2, 2: 2, 3: 256, 4: 11}, "Blob"),
+            catalog_node({1: 2, 2: 2, 3: 128, 4: 10, 7: 1252}, names[1]),
+            catalog_node({1: 2, 2: 2, 3: 256, 4: 11}, names[2]),
             # Every catalog record names its table by ObjidTable (field 1).
             catalog_node({1: 2, 2: 4, 3: 3, 4: 6}, "LvRoot"),
         ],

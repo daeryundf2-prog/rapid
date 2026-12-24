@@ -22,14 +22,26 @@ EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
     "4698": ("scheduled-task-created", "A scheduled task was created. Task={TaskName}; content={TaskContent|CommandLine}."),
     "4720": ("user-created", "A user account was created. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4726": ("user-deleted", "A user account was deleted. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
-    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|TargetUserName}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
+    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName}; member_sid={MemberSid}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
     "4738": ("user-changed", "A user account was changed. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4103": ("powershell-module", "PowerShell module logging recorded command activity. Command={CommandLine|Payload|ScriptBlockText}."),
     "4104": ("powershell-script-block", "PowerShell script block was recorded. Script={ScriptBlockText|CommandLine|Payload}."),
     "7045": ("service-installed", "A service was installed. Service={ServiceName}; image={ServiceFileName|ImagePath}; account={AccountName|User}."),
-    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName}; source={SourceNetworkAddress|IpAddress|SourceIp}."),
+    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName|Param1}; domain={Param2}; source={SourceNetworkAddress|IpAddress|SourceIp|Param3}."),
     "1102": ("audit-log-cleared", "The Security audit log was cleared. Subject={SubjectUserName|User}."),
     "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
+}
+
+_UMDF_DEVICE = "Device={InstanceId|instance|DeviceInstanceId}; lifetime={LifetimeId|lifetime}"
+_UMDF_REQUEST = (
+    f"{_UMDF_DEVICE}; major={{RequestMajorCode|MajorCode}}; minor={{RequestMinorCode|MinorCode}}; status={{Status}}"
+)
+# WHY: Windows driver kit specification (wdm.h): IRP_MJ_PNP is 27 (0x1b); its minor codes below start and remove a device.
+UMDF_PNP_MAJOR_CODE = "27"
+UMDF_PNP_MINOR_LABELS = {
+    "0": "IRP_MN_START_DEVICE, 장치 시작(연결)",
+    "2": "IRP_MN_REMOVE_DEVICE, 장치 제거(분리)",
+    "23": "IRP_MN_SURPRISE_REMOVAL, 예고 없는 제거(분리)",
 }
 
 PROVIDER_EVENT_MESSAGE_TEMPLATES = {
@@ -58,19 +70,19 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
         "410": "Kernel-PnP recorded device activity. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; status={Status|ProblemCode}.",
         "400": "Kernel-PnP recorded device configuration. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; driver={DriverName|ServiceName}.",
     },
-    # The events that say a device was plugged in and pulled out. DriverFrameworks-UserMode
-    # 2003/2100/2102 carry the device instance id (USBSTOR\…\<serial>), which is what ties the
-    # row to the registry's USB device and to SetupAPI's install.
+    # WHY: evidence: these rows carry the device instance id (USBSTOR\…\<serial>) that the registry and SetupAPI name too.
+    # The event IDs alone do not say plugged in or pulled out: 2100 is written for both, with the request codes telling
+    # which (https://github.com/Silv3rHorn/evtx2json/blob/master/resources/events.py).
     "driverframeworksusermode": {
-        "2003": "UMDF host started for a device (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
-        "2004": "UMDF host stopped for a device. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
-        "2100": "UMDF device started (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
-        "2101": "UMDF device stopped. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
-        "2102": "UMDF device was removed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
-        "2105": "UMDF device removal completed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2003": f"UMDF host was asked to load drivers for a device (연결 시 기록). {_UMDF_DEVICE}.",
+        "2004": f"UMDF host is loading a driver for a device (연결 시 기록). {_UMDF_DEVICE}.",
+        "2100": f"UMDF received a Pnp or Power operation for a device. {_UMDF_REQUEST}.",
+        "2101": f"UMDF completed a Pnp or Power operation for a device. {_UMDF_REQUEST}.",
+        "2102": f"UMDF forwarded a finished Pnp or Power operation to the lower driver. {_UMDF_REQUEST}.",
+        "2105": f"UMDF forwarded a Pnp or Power operation to the lower driver. {_UMDF_REQUEST}.",
     },
     "partition": {
-        "1006": "A storage device was attached or detached. Device={DeviceGuid|Guid}; serial={SerialNumber|Serial}; capacity={Capacity|DiskSize}; vendor={VendorId|Vendor}; product={ProductId|Product}.",
+        "1006": "A storage device was attached or detached. Device={DeviceGuid|Guid|ParentId}; serial={SerialNumber|Serial}; capacity={Capacity|DiskSize}; vendor={VendorId|Vendor|Manufacturer}; product={ProductId|Product|Model}.",
     },
     "wlanautoconfig": {
         "8001": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
@@ -78,12 +90,11 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
         "8003": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
     },
     "printservice": {
-        "307": "PrintService recorded document activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; pages={Pages|Param4}.",
-        "805": "PrintService recorded queue or render activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; status={Status|ErrorCode}.",
+        "307": "PrintService recorded document activity. Document={DocumentName|Param2}; printer={PrinterName|Param5}; user={UserName|Param3}; computer={Param4}; port={Param6}; bytes={Param7}; pages={Pages|Param8}; job={Param1}.",
     },
     "bitsclient": {
-        "59": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
-        "60": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
+        "59": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName|name|Id}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
+        "60": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName|name|Id}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
     },
 }
 
@@ -145,9 +156,19 @@ def render_event_message(
         return _catalog_message_rendering(catalog_entry, data, identity, is_native_evtx=is_native_evtx)
     template = event_message_template(provider, event_id, category)
     if template:
+        if PROVIDER_MESSAGE_FAMILIES.get(provider) == "driverframeworksusermode":
+            template += umdf_request_text(data)
         return _builtin_message_rendering(template, data, identity, is_native_evtx=is_native_evtx)
     preview = str(data.get("native_message_preview") or raw_preview or "")
     return _unresolved_message_rendering(preview, data, identity, is_native_evtx=is_native_evtx)
+
+
+def umdf_request_text(data: Mapping[str, object]) -> str:
+    """What the request codes of a UMDF event mean (``""`` for codes that neither start nor remove a device)."""
+    if first_data_text(data, "RequestMajorCode", "MajorCode") != UMDF_PNP_MAJOR_CODE:
+        return ""
+    label = UMDF_PNP_MINOR_LABELS.get(first_data_text(data, "RequestMinorCode", "MinorCode"))
+    return f" Operation={label}." if label else ""
 
 
 def _catalog_message_rendering(

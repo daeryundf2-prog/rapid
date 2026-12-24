@@ -29,11 +29,13 @@ Signatures (structure/magic based, never absolute-path substrings):
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from ...core.evidence_json import evidence_json
+from .._shared import JSON_READ_ERRORS
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
 
@@ -120,8 +122,8 @@ def _vendor_from_text(text: str) -> str:
 
 def _vendor_sidecar_tool(path: Path) -> str:
     try:
-        payload = json.loads(path.read_bytes().decode("utf-8", errors="replace"))
-    except (OSError, ValueError):
+        payload = evidence_json(path.read_bytes().decode("utf-8", errors="replace"))
+    except (OSError, *JSON_READ_ERRORS):
         return ""
     if not isinstance(payload, Mapping):
         return ""

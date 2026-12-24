@@ -52,10 +52,9 @@ from .review import ntfs_core_accuracy_gates
 from .signature_mismatch import (
     CONTENT_KIND_LABELS_KO,
     SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
-    SIGNATURE_STRICT_MAGIC_KINDS,
-    SIGNATURE_TOLERATED_EXTENSIONS,
     collect_signature_mismatch_artifacts,
     signature_mismatch_class,
+    strong_magic_contradicts,
 )
 from .signatures import (
     CONTENT_MAGIC_RULES,
@@ -107,8 +106,6 @@ __all__ = [
     "NTFS_FILE_ATTRIBUTE_NAMES",
     "PROVIDER_SCAN_REPORT_EVERY",
     "SIGNATURE_EXPECTED_KINDS_BY_EXTENSION",
-    "SIGNATURE_STRICT_MAGIC_KINDS",
-    "SIGNATURE_TOLERATED_EXTENSIONS",
     "SUPPORTED_SUFFIXES",
     "WindowsFilesystemProvider",
     "_blob_stats_native",
@@ -164,6 +161,7 @@ __all__ = [
     "sniff_content_kind",
     "sorted_evidence_files",
     "split_mft_reference",
+    "strong_magic_contradicts",
     "tempfile",
     "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",

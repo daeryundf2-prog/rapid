@@ -8,6 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..evidence_json import decimal_number
 from .base import (
     FlagContext,
     RowRef,
@@ -16,6 +17,7 @@ from .base import (
     RuleResult,
     as_list,
     as_number,
+    comparable,
     email_domain,
     evidence,
     org_domain,
@@ -95,7 +97,8 @@ def distance_km(left: tuple[float, float], right: tuple[float, float]) -> float:
 
 def takeout_time(row: RowView, name: str) -> dt.datetime | None:
     value = row.raw(f"{name}.timestamp", name)
-    return parse_time(int(value)) if isinstance(value, str) and value.isdigit() else parse_time(value)
+    seconds = decimal_number(value) if isinstance(value, str) else None
+    return parse_time(value if seconds is None else seconds)
 
 
 @register("cloud.bulk_download")
@@ -210,7 +213,7 @@ class DeleteAfterShare(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 60)))
         for moment, ref, item in self.deletes:
-            before = [at for at in self.touched.get(item, ()) if moment - window <= at <= moment]
+            before = [at for at in self.touched.get(item, ()) if comparable(at, moment) and moment - window <= at <= moment]
             if before:
                 yield ref, RuleResult(evidence(item=item, shared_or_downloaded_at=max(before), deleted_at=moment))
 

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
+from .._shared import (
+    JSON_READ_ERRORS,
+    normalize_key,
+    read_prefix,
+    sha256_text,
+    sqlite_table_names,
+)
 from .._walk import sorted_evidence_files
 from .constants import (
     DESKTOP_AI_TABLE_LIMIT,
@@ -345,8 +351,8 @@ def local_llm_jsonl_prompt_fragments(text: str) -> list[tuple[int, str]]:
 
 def jsonl_role_message(line: str) -> str:
     try:
-        item = json.loads(line)
-    except ValueError:
+        item = evidence_json(line)
+    except JSON_READ_ERRORS:
         return ""
     if not isinstance(item, dict):
         return ""

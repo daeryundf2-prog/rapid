@@ -64,6 +64,28 @@ APPID_PATH_VARIABLES: tuple[tuple[str, str], ...] = (
     (r"c:\program files", "%programfiles%"),
 )
 
+# WHY: 증거 판정: 폴더 GUID 가 실제로 가리키는 폴더. 32비트 윈도우에서는 SystemX86 이 System32 이고 ProgramFilesX86 이
+# Program Files 라, 어긋난다고 틀린 것은 아니지만 경로만 보고 그 폴더라고 말할 수는 없다.
+# (https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)
+APPID_GUID_FOLDERS: Mapping[str, str] = {
+    "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}": r"c:\windows\system32",
+    "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}": r"c:\windows\syswow64",
+    "{F7F1ED05-9F6D-47A2-AAAE-29D317C6F066}": r"c:\program files\common files",
+    "{6365D5A7-0F0D-45E5-87F6-0DA56B6A4F7D}": r"c:\program files\common files",
+    "{DE974D24-D9C6-4D3E-BF91-F4455120B917}": r"c:\program files (x86)\common files",
+    "{905E63B6-C1BF-494E-B29C-65B732D3D21A}": r"c:\program files",
+    "{6D809377-6AF0-444B-8957-A3773F02200E}": r"c:\program files",
+    "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}": r"c:\program files (x86)",
+}
+
+# WHY: 증거 판정: 바로 가기 대상은 환경 변수로 적히기도 한다. 폴더 GUID 와 비교하려면 그 변수의 기본 폴더로 푼다.
+_VARIABLE_FOLDERS: tuple[tuple[str, str], ...] = (
+    ("%windir%\\", "c:\\windows\\"),
+    ("%systemroot%\\", "c:\\windows\\"),
+    ("%programfiles(x86)%\\", "c:\\program files (x86)\\"),
+    ("%programfiles%\\", "c:\\program files\\"),
+)
+
 _TABLE: list[int] | None = None
 
 
@@ -132,6 +154,16 @@ def appid_candidates(path: str) -> list[tuple[str, str]]:
             add(guid + tail)
         break
     return candidates
+
+
+def appid_folder_matches(path: str, hashed_form: str) -> bool:
+    """해싱한 형태의 폴더 GUID 가 이 경로의 폴더를 가리키는가. GUID 가 폴더를 가르지 않으면 참."""
+    folder = APPID_GUID_FOLDERS.get(hashed_form.partition("\\")[0])
+    cleaned = path.strip().strip('"').strip().replace("/", "\\").lower()
+    for variable, default in _VARIABLE_FOLDERS:
+        if cleaned.startswith(variable):
+            cleaned = default + cleaned.removeprefix(variable)
+    return folder is None or cleaned.startswith(f"{folder}\\")
 
 
 def resolve_appid(

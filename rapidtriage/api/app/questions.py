@@ -1,8 +1,8 @@
 """The questions of the evidence tree (실행, 삭제·은닉, 문서 …): which rows answer each, and how many there are.
 
 ``GET /tree`` ``questions`` and the tiles of the case overview show ``count`` and open ``rows``, one listing
-request, so the number and the opened list are the same rows. What a question cannot put in that list is
-said in ``remark``.
+request, so the number and the opened list are the same rows. What a question cannot put in that list, and
+which result files that could hold an answer cannot be read, is said in ``remark``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .deleted_files import DELETED_SCOPE
+from .unread_outputs import unread_remark
 
 TypeCounts = Mapping[str, Mapping[str, int]]
 """kind -> artifact_type -> rows."""
@@ -20,10 +21,12 @@ TypeCounts = Mapping[str, Mapping[str, int]]
 class ArtifactQuestion:
     """A question answered by the rows of some artifact types, whatever collector wrote them.
 
-    ``damaged``: files that should have held an answer but cannot be read, by what they are called."""
+    ``outputs``: the run outputs that can hold them. ``damaged``: files that should have held an answer but cannot be
+    read, by what they are called."""
 
     id: str
     types: tuple[str, ...]
+    outputs: tuple[str, ...]
     damaged: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
@@ -53,12 +56,17 @@ QUESTIONS = (
             "powershell-history-command",
             "linux-shell-history",
         ),
+        ("artifacts_windows-prefetch", "artifacts_windows-execution", "artifacts_windows-registry", "artifacts_linux-system"),
         (
             ("손상된 프리패치", ("prefetch-invalid-content",)),
             ("읽을 수 없는 바로 가기", ("recent-shortcut-invalid-content", "shell-shortcut-invalid-content")),
         ),
     ),
-    ArtifactQuestion("usb", ("windows-usb-device", "windows-mounted-device", "usb-setupapi-device-install-candidate")),
+    ArtifactQuestion(
+        "usb",
+        ("windows-usb-device", "windows-mounted-device", "usb-setupapi-device-install-candidate"),
+        ("artifacts_windows-registry", "artifacts_windows-os-account", "artifacts_windows-system"),
+    ),
     ArtifactQuestion(
         "logon",
         (
@@ -74,13 +82,28 @@ QUESTIONS = (
             "linux-lastlog",
             "linux-user-profile",
         ),
+        ("artifacts_eventlog", "artifacts_windows-os-account", "artifacts_windows-registry", "artifacts_linux-system"),
     ),
-    ArtifactQuestion("hidden", TRACES_OF_DELETION),
-    ArtifactQuestion("photo", ("media-image",), (("읽을 수 없는 사진", ("media-image-unreadable",)),)),
-    ArtifactQuestion("download", ("browser-download", "macos-browser-history-downloads", "zone-identifier")),
+    ArtifactQuestion("hidden", TRACES_OF_DELETION, ("files", "artifacts_windows-filesystem", "artifacts_windows-registry")),
+    ArtifactQuestion(
+        "photo", ("media-image",), ("artifacts_media-image",), (("읽을 수 없는 사진", ("media-image-unreadable",)),)
+    ),
+    ArtifactQuestion(
+        "download",
+        ("browser-download", "macos-browser-history-downloads", "zone-identifier"),
+        ("artifacts_browser", "artifacts_macos-system", "artifacts_windows-filesystem", "artifacts_windows-system"),
+    ),
 )
 MAIL_KINDS = {"email": "email-message", "email-clients": "email-message", "cloud-export": "cloud-mail"}
 MAIL_CATEGORY = "mail"
+ANSWERED_FROM = {
+    **{question.id: question.outputs for question in QUESTIONS},
+    "docs": ("docs",),
+    "mail": tuple(f"artifacts_{kind}" for kind in MAIL_KINDS),
+    "browser": ("artifacts_browser",),
+    "time": ("timeline",),
+}
+"""question id -> the run outputs that can hold its answer."""
 
 
 def _count(counts: TypeCounts, types: Iterable[str]) -> int:
@@ -120,10 +143,26 @@ def _mail(counts: TypeCounts) -> dict[str, object]:
     }
 
 
+def _with_unread(answer: dict[str, object], unread: Mapping[str, str]) -> dict[str, object]:
+    """``answer`` with the reason of its outputs that cannot be read; no row found is then no count, never 0."""
+    lost = {name.removeprefix("artifacts_"): unread[name] for name in ANSWERED_FROM[str(answer["id"])] if name in unread}
+    if not lost:
+        return answer
+    remarks = [str(answer["remark"])] if "remark" in answer else []
+    return {**answer, "count": answer["count"] or None, "remark": "; ".join([*remarks, unread_remark(lost)])}
+
+
 def question_answers(
-    counts: TypeCounts, *, browser: int, deleted: int, documents: int | None, events: int | None
+    counts: TypeCounts,
+    *,
+    browser: int,
+    deleted: int,
+    documents: int | None,
+    events: int | None,
+    unread: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    """``{id, count, rows, remark?}`` of every question; ``count`` is ``None`` while the run has not got to it.
+    """``{id, count, rows, remark?}`` of every question; ``count`` is ``None`` while the run has not got to it, and when
+    no row was found but an output that can hold the answer cannot be read (``unread``: output name -> reason).
 
     ``rows``: the listing that answers (``collection``, ``kind``, ``category``, ``types`` as in the console route)."""
     answers: list[dict[str, object]] = []
@@ -141,4 +180,4 @@ def question_answers(
         {"id": "browser", "count": browser, "rows": {"collection": "artifacts", "kind": "browser"}},
         {"id": "time", "count": events, "rows": {"collection": "timeline"}},
     ]
-    return answers
+    return [_with_unread(answer, unread or {}) for answer in answers]

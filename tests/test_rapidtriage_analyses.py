@@ -394,6 +394,26 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(state["progress"]["percent"], 100.0)
         self.assertIn("후보 상한", state["progress"]["message"])
 
+    def test_carve_names_the_files_it_searched_in_part(self) -> None:
+        (self.evidence_real / "large.dat").write_bytes(bytes(3_000) + JPEG + bytes(3_000) + JPEG)
+        size = 6_000 + 2 * len(JPEG)
+
+        summary = self.wait(str(self.submit("carve", {"ext": ".dat", "max_scan_bytes": 4_000})["analysis_id"]))
+        self.assertIn("일부만 봄", summary["progress"]["message"])
+        summary = summary["summary"]
+        self.assertEqual((summary["search_coverage"], summary["partly_searched_count"], summary["candidate_count"]), ("partial", 1, 1))
+        [row] = summary["partly_searched"]
+        self.assertEqual((row["searched_bytes"], row["size"], row["reason"]), (4_000, size, "scan-size-cap"))
+        self.assertIn(f"{size:,}바이트 중 앞 4,000바이트", row["reason_ko"])
+
+        capped = self.wait(str(self.submit("carve", {"ext": ".dat", "max_candidates": 1})["analysis_id"]))["summary"]
+        self.assertEqual(
+            [(row["searched_bytes"], row["reason"]) for row in capped["partly_searched"]], [(3_001, "candidate-cap-reached")]
+        )
+
+        whole = self.wait(str(self.submit("carve", {"ext": ".dat"})["analysis_id"]))["summary"]
+        self.assertEqual((whole["search_coverage"], whole["partly_searched"]), ("complete", []))
+
     def test_same_kind_running_conflicts_and_cancel_keeps_partial_rows(self) -> None:
         # blob1.bin is scanned, blob2.bin is held: the cancel lands inside blob2's scan
         # (per-chunk check), so blob1's row is kept and blob2 yields none.

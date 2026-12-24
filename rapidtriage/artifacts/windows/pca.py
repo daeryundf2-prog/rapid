@@ -28,13 +28,20 @@ from .._shared import changed_source_record
 from .._walk import sorted_evidence_files
 
 PCA_PARSER = "windows-pca-text"
-PCA_PARSER_VERSION = "pca-text-v1"
+PCA_PARSER_VERSION = "pca-text-v2"
 MAX_PCA_FILE_BYTES = 64 * 1024 * 1024
 MAX_PCA_LINES = 200_000
 MAX_PCA_MESSAGE_CHARS = 1000
 PCA_FILE_NAMES = re.compile(r"^(pcaapplaunchdic\.txt|pcageneraldb\d\.txt)$", re.IGNORECASE)
 PCA_TIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?$")
-PCA_RECORD_TYPES = {"0": "실행", "1": "설치 관련", "2": "비정상 종료", "3": "호환성 문제"}
+# WHY: record type format: https://www.sygnia.co/blog/new-windows-11-pca-artifact/ ; the meaning of type 4 is not known.
+PCA_RECORD_TYPES = {
+    "0": "설치 프로그램 실패(Installer failed)",
+    "1": "드라이버 차단(Driver was blocked)",
+    "2": "비정상 종료(Abnormal process exit)",
+    "3": "PCA Resolve 호출",
+    "4": "뜻 확인 못 함(종류 4)",
+}
 
 
 def pca_time(text: str) -> str:

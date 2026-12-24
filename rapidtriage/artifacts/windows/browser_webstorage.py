@@ -35,7 +35,9 @@ reported as a candidate (the ``browser`` package wraps these rows as
   object-store / index ids and encoded index keys) and are **not** decoded: the
   row keeps a bounded hex preview. IndexedDB values are V8-serialized, so the
   value text is the bounded run of V8 strings found by
-  ``messenger.decode_v8_value`` (``value_encoding = "v8-string-scan"``).
+  ``messenger.decode_v8_value`` (``value_encoding = "v8-string-scan"``, or
+  ``"snappy+v8-string-scan"`` for a value Chromium compressed). A value kept in
+  a separate blob file has no text here (``"external-blob-reference"``).
 
 * **No structure is invented**: JSON inside a value stays text. The row keeps
   the length, the SHA-256 and a bounded preview; the full value is read from the
@@ -70,11 +72,12 @@ from .leveldb import (
     iter_log_records,
     iter_table_records,
     read_varint,
+    snappy_decompress,
 )
 from .messenger import decode_v8_value, localstorage_text
 
 WEB_STORAGE_PARSER = "chromium-web-storage"
-WEB_STORAGE_PARSER_VERSION = "chromium-web-storage-v2"
+WEB_STORAGE_PARSER_VERSION = "chromium-web-storage-v3"
 
 LOCAL_STORAGE = "local-storage"
 SESSION_STORAGE = "session-storage"
@@ -253,6 +256,9 @@ def _text_of(store_kind: str, raw: bytes, *, key: bool = False) -> tuple[str, st
         except UnicodeDecodeError:
             return "", f"invalid-{encoding}", False
     if store_kind == INDEXEDDB:
+        wrapped = indexeddb_wrapped_text(raw)
+        if wrapped is not None:
+            return wrapped
         if raw[:1] == b"\xff":
             strings, cut = v8_strings(raw)
             return " ".join(strings), "v8-string-scan", cut
@@ -267,6 +273,29 @@ def _text_of(store_kind: str, raw: bytes, *, key: bool = False) -> tuple[str, st
     if marker == b"\x01":
         return localstorage_text(raw), "latin-1", False
     return localstorage_text(raw), "unmarked-latin-1", False
+
+
+def indexeddb_wrapped_text(raw: bytes) -> tuple[str, str, bool] | None:
+    """:func:`_text_of` of a value Chromium compressed or moved to a blob file; ``None`` for a plain value.
+
+    Behind the record version such a value starts ``FF 11 02`` + Snappy data or ``FF 11 01`` + blob size and index
+    (Chromium ``third_party/blink/renderer/modules/indexeddb/idb_value_wrapping.cc``).
+    """
+    try:
+        _version, position = read_varint(raw, 0)
+    except LevelDBError:
+        return None
+    marker = raw[position : position + 3]
+    if marker == b"\xff\x11\x01":
+        return "", "external-blob-reference", False
+    if marker != b"\xff\x11\x02":
+        return None
+    try:
+        payload = snappy_decompress(raw[position + 3 :])
+    except LevelDBError:
+        return "", "snappy-undecodable", False
+    strings, cut = v8_strings(raw[:position] + payload)
+    return " ".join(strings), "snappy+v8-string-scan", cut
 
 
 def v8_payload_start(blob: bytes) -> int:

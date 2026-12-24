@@ -87,6 +87,13 @@ describe("selection summary", () => {
     expect(lines[3]?.value).toBe("파일 · 생성 4");
   });
 
+  it("says how many events it leaves out because their time names no zone", () => {
+    const left = summarize({ ...profile, time_undecided_rows: 1200 }, "utc").find(
+      (l) => l.label === "빠진 행",
+    );
+    expect(left?.value).toContain("1,200건: 시간대가 기록되지 않아");
+  });
+
   it("reads a selection span in the display zone, the end's date only when it differs", () => {
     expect(spanText("2026-04-18T05:01:07Z", "2026-04-18T05:01:07Z", "utc")).toBe("2026-04-18 05:01:07 UTC");
     expect(spanText("2026-04-18T14:00:00Z", "2026-04-18T16:00:00Z", "Asia/Seoul")).toBe(

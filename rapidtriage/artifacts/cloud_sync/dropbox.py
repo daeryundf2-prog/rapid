@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
+from .._shared import JSON_READ_ERRORS
 from .clients import (
     ClientInstance,
 )
@@ -109,8 +110,8 @@ def dropbox_rows(collector: CloudSyncCollector, instance: ClientInstance) -> Ite
 
 def dropbox_info(collector: CloudSyncCollector, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
     try:
-        payload = json.loads(decode_text(collector.read_bounded(path, MAX_CONFIG_BYTES)))
-    except json.JSONDecodeError as exc:
+        payload = evidence_json(decode_text(collector.read_bounded(path, MAX_CONFIG_BYTES)))
+    except JSON_READ_ERRORS as exc:
         raise CloudSyncParseError(f"info.json JSON 오류: {exc}") from exc
     if not isinstance(payload, Mapping):
         raise CloudSyncParseError("info.json 최상위가 객체가 아님")
@@ -160,6 +161,7 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
             return
         account = instance.primary_account
         emitted = 0
+        unknown: dict[str, int] = {}
         for rowid, cells in select_cells(connection, table, col, MAX_EVENT_ROWS_PER_SOURCE + 1):
             if emitted >= MAX_EVENT_ROWS_PER_SOURCE:
                 instance.unparsed.append(f"{path.name}/{table}: 이벤트 행 상한 {MAX_EVENT_ROWS_PER_SOURCE:,}건에서 중단")
@@ -168,7 +170,8 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
             direction = str(cells["direction"] or "")
             operation = dropbox_operation(event, direction)
             if operation is None:
-                continue
+                name = " / ".join(part for part in (event, direction) if part) or "이름 없음"
+                unknown[name] = unknown.get(name, 0) + 1
             moment = epoch_to_iso(cells["time"])
             item = str(cells["path"] or "") or None
             is_dir = as_flag(cells["is_dir"])
@@ -183,12 +186,12 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
                 actor=other or account or None,
                 account=account or None,
                 operation=operation,
-                operation_label=OPERATION_LABELS[operation],
-                operation_basis="sqlite-event-columns",
+                operation_label=OPERATION_LABELS[operation] if operation else "알 수 없는 동작",
+                operation_basis="sqlite-event-columns" if operation else "unknown-event-name",
                 event_type_raw=event or None,
                 direction_raw=direction or None,
                 timestamp=moment,
-                timestamp_kind=f"cloud-{operation}" if moment else None,
+                timestamp_kind=(f"cloud-{operation}" if operation else "event") if moment else None,
                 item_path=item,
                 is_folder=is_dir,
                 size=as_int(cells["size"]),
@@ -196,11 +199,16 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
                 other_user=other or None,
                 source_table=table,
                 source_rowid=rowid,
-                bulk_rule_eligible=bool(item) and not is_dir,
-                risk_flags=[f"cloud-sync-{operation}"],
+                bulk_rule_eligible=bool(item) and not is_dir and operation is not None,
+                risk_flags=[f"cloud-sync-{operation}"] if operation else [],
             )
             if record is None:
-                return
+                break
             emitted += 1
             instance.bump("events")
             yield record
+        if unknown:
+            names = ", ".join(f"{name[:80]} {count:,}건" for name, count in list(unknown.items())[:10])
+            instance.unparsed.append(
+                f"{path.name}/{table}: 동작 이름을 해석하지 못한 이벤트 {sum(unknown.values()):,}건은 '알 수 없는 동작'으로 남김({names})"
+            )

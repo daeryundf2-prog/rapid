@@ -5,20 +5,24 @@ imported again into its own index). Index readers must answer for the run the
 caller asked about, so every ``run.imported`` audit event records the
 ``evidence_source`` id it created and the run output files it read. A summary
 is attributed to a source only when the output files they share are the same
-paths, compared as the run recorded them (its folder may have been moved
-since); DBs written before this record can only be attributed when they hold a
-single source of the same evidence root.
+paths, compared as the run recorded them and where they are now (its folder
+may have been moved since). DBs written before this record can only be
+attributed when they hold a single source of the same evidence root.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from ..run_summary_file import recorded_outputs
 
 RUN_IMPORTED_ACTION = "run.imported"
+RUN_OUTPUTS_MOVED_ACTION = "run.outputs-moved"
+"""A resumed run in a moved folder kept its earlier import: the outputs now lie at the paths this event records."""
+RUN_CASE_DB_NAME = "rapidtriage-case.db"
 
 # Not row sources: the index itself and the summary that names it.
 _IDENTITY_EXCLUDED_OUTPUTS = frozenset({"case_db", "summary"})
@@ -44,12 +48,125 @@ def _source_roots(summary: Mapping[str, object]) -> tuple[str, str]:
     return str(payload.get("source_path") or root), str(payload.get("analysis_root") or root)
 
 
-def attributed_evidence_source_id(connection: sqlite3.Connection, summary: Mapping[str, object]) -> int | None:
-    """The ``evidence_source`` id holding ``summary``'s rows, or ``None`` when unprovable."""
-    wanted = run_output_identity(recorded_outputs(summary))
+def _import_records(connection: sqlite3.Connection, case_id: str) -> list[tuple[str, Mapping[str, object]]]:
+    """``(imported summary path, params)`` of the case's ``run.imported`` audit events."""
+    records = []
+    for target_id, params_json in connection.execute(
+        "SELECT target_id, params_json FROM audit_event WHERE case_id = ? AND action = ?", (case_id, RUN_IMPORTED_ACTION)
+    ):
+        try:
+            params = json.loads(params_json or "{}")
+        except json.JSONDecodeError:
+            params = {}
+        records.append((str(target_id or ""), params if isinstance(params, Mapping) else {}))
+    return records
+
+
+def stopped_run_imports(connection: sqlite3.Connection, case_id: str) -> list[int]:
+    """Evidence source ids of run imports that ended before their last step, the ``run.imported`` record.
+
+    Versions that imported in several transactions left such rows behind. A case with an import record
+    that does not name its evidence source (written before it was recorded) proves nothing: none is listed.
+    """
+    recorded = [params.get("evidence_source_id") for _summary, params in _import_records(connection, case_id)]
+    if not all(isinstance(source_id, int) for source_id in recorded):
+        return []
+    return [
+        int(row[0])
+        for row in connection.execute(
+            "SELECT id FROM evidence_source WHERE case_id = ? AND adapter_name = 'run-output-import' "
+            "AND source_type NOT IN ('vsc-compare', 'worker-jsonl') ORDER BY id",
+            (case_id,),
+        )
+        if int(row[0]) not in recorded
+    ]
+
+
+def replaced_stopped_imports(connection: sqlite3.Connection, case_id: str) -> tuple[list[int], list[int]]:
+    """``(replaced, unfinished)``: stopped imports a later whole import of the same evidence replaces, and the others."""
+    stopped = stopped_run_imports(connection, case_id)
+    if not stopped:
+        return [], []
+    rows = connection.execute("SELECT id, original_path, staged_path FROM evidence_source WHERE case_id = ?", (case_id,)).fetchall()
+    paths = {int(row[0]): (row[1], row[2]) for row in rows}
+    replaced = [
+        source_id
+        for source_id in stopped
+        if any(other > source_id and other not in stopped and paths[other] == paths[source_id] for other in paths)
+    ]
+    return replaced, [source_id for source_id in stopped if source_id not in replaced]
+
+
+def stopped_import_warning(connection: sqlite3.Connection, case_id: str) -> str:
+    """That an import of the case stopped and nothing replaced it: a part of its rows is missing (empty: none did)."""
+    if not replaced_stopped_imports(connection, case_id)[1]:
+        return ""
+    return "가져오기가 끝나지 않은 처리 작업이 있어 일부 행이 이 케이스 DB에 없습니다. 그 처리 작업을 케이스 DB로 다시 가져오세요"
+
+
+def run_is_imported(
+    connection: sqlite3.Connection, case_id: str, summary: Mapping[str, object], *, api_run_id: str | None = None
+) -> bool:
+    """Whether the case holds a whole import of the run ``summary`` describes."""
+    records = _import_records(connection, case_id)
+    if not records:
+        return False
+    found = _run_sources(connection, summary)
+    if found:
+        return any(_case_of(connection, source_id) == case_id for source_id in found)
+    if attributed_evidence_source_id(connection, summary, case_id=case_id) is not None:
+        return True
+    outputs = summary.get("outputs")
+    summary_paths = {str(place["summary"]) for place in (recorded_outputs(summary), outputs) if isinstance(place, Mapping) and place.get("summary")}
+    if any(path in summary_paths or (api_run_id and params.get("api_run_id") == api_run_id) for path, params in records):
+        return True
+    # WHY: an import record without output paths cannot name the evidence of a moved run folder; its own case DB still holds it.
+    return _is_own_database(connection, summary) and any(not isinstance(params.get("run_outputs"), Mapping) for _path, params in records)
+
+
+def _case_of(connection: sqlite3.Connection, source_id: int) -> str | None:
+    row = connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _is_own_database(connection: sqlite3.Connection, summary: Mapping[str, object]) -> bool:
+    """Whether the open DB is the one in the run's own output folder."""
+    database = next((str(row[2] or "") for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
+    output_dir = str(summary.get("output_dir") or "")
+    if not database or not output_dir:
+        return False
+    return Path(database).resolve() == Path(output_dir).expanduser().resolve() / RUN_CASE_DB_NAME
+
+
+def run_files(summary: Mapping[str, object]) -> tuple[dict[str, str], ...]:
+    """The run's output files at the paths the run recorded, and at the ones they have now (its folder may have moved)."""
+    outputs = summary.get("outputs")
+    return run_output_identity(recorded_outputs(summary)), run_output_identity(outputs if isinstance(outputs, Mapping) else {})
+
+
+def names_run_files(read: Mapping[str, object], files: Sequence[Mapping[str, str]]) -> bool | None:
+    """Whether an import that read ``read`` read the run's ``files`` (:func:`run_files`); ``None`` when they share no output."""
+    shared = read.keys() & files[0].keys()
+    return any(all(str(read[name]) == place[name] for name in shared) for place in files) if shared else None
+
+
+def _run_sources(connection: sqlite3.Connection, summary: Mapping[str, object]) -> list[int]:
+    """The evidence source ids of the imports of this run, by the output files each import recorded."""
+    files = run_files(summary)
+    return [source_id for source_id, read in recorded_run_outputs(connection).items() if names_run_files(read, files)]
+
+
+def outputs_moved(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> bool:
+    """Whether the import recorded its output files at other paths than ``outputs``."""
+    recorded, now = recorded_run_outputs(connection).get(evidence_source_id, {}), run_output_identity(outputs)
+    return any(recorded[key] != now[key] for key in recorded.keys() & now.keys())
+
+
+def recorded_run_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
+    """``{evidence source id: run outputs}`` of every import that recorded both, at the last place recorded."""
     recorded: dict[int, dict[str, str]] = {}
     for (params_json,) in connection.execute(
-        "SELECT params_json FROM audit_event WHERE action = ?", (RUN_IMPORTED_ACTION,)
+        "SELECT params_json FROM audit_event WHERE action IN (?, ?) ORDER BY id", (RUN_IMPORTED_ACTION, RUN_OUTPUTS_MOVED_ACTION)
     ):
         try:
             params = json.loads(params_json or "{}")
@@ -61,21 +178,60 @@ def attributed_evidence_source_id(connection: sqlite3.Connection, summary: Mappi
         run_outputs = params.get("run_outputs")
         if isinstance(source_id, int) and isinstance(run_outputs, Mapping):
             recorded[source_id] = {str(key): str(value) for key, value in run_outputs.items()}
-    matching = [
-        source_id
-        for source_id, run_outputs in recorded.items()
-        if (shared := run_outputs.keys() & wanted.keys())
-        and all(run_outputs[key] == wanted[key] for key in shared)
-    ]
+    return recorded
+
+
+def attributed_evidence_source_id(
+    connection: sqlite3.Connection, summary: Mapping[str, object], *, case_id: str | None = None
+) -> int | None:
+    """The ``evidence_source`` id holding ``summary``'s rows (in ``case_id`` when given), or ``None`` when unprovable."""
+    matching = _run_sources(connection, summary)
+    if case_id is not None:
+        matching = [source_id for source_id in matching if _case_of(connection, source_id) == case_id]
     if matching:
         # The same output files imported twice: the latest import reflects them.
         return max(matching)
-    sources = connection.execute("SELECT id, original_path, staged_path FROM evidence_source").fetchall()
+    sources = connection.execute("SELECT id, original_path, staged_path, case_id FROM evidence_source").fetchall()
     if len(sources) != 1:
         return None
-    source_id, original_path, staged_path = (sources[0][0], sources[0][1], sources[0][2])
-    if int(source_id) in recorded:
+    source_id, original_path, staged_path, source_case = sources[0]
+    if case_id not in (None, str(source_case)):
+        return None
+    if int(source_id) in recorded_run_outputs(connection) or int(source_id) in stopped_run_imports(connection, str(source_case)):
         return None
     if (str(original_path), str(staged_path)) != _source_roots(summary):
         return None
     return int(source_id)
+
+
+def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_id: int | None = None) -> str:
+    """That an import (``source_id``, else any of the case) could not read some run outputs (empty: it read all)."""
+    names: set[str] = set()
+    for _summary, params in _import_records(connection, case_id):
+        unread = params.get("unread_outputs")
+        if isinstance(unread, list) and source_id in (None, params.get("evidence_source_id")):
+            names.update(str(name) for name in unread)
+    if not names:
+        return ""
+    return f"가져올 때 읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(sorted(names))}"
+
+
+def mixed_evidence_warning(connection: sqlite3.Connection, case_id: str, database_path: Path) -> str:
+    """That a run's own case DB holds rows of more than one evidence source (empty: it does not).
+
+    Versions before the output folder check let a second evidence source into the folder of the first.
+    """
+    if database_path.name != RUN_CASE_DB_NAME:
+        return ""
+    paths = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT DISTINCT original_path FROM evidence_source WHERE case_id = ? AND original_path <> '' ORDER BY id", (case_id,)
+        )
+    ]
+    if len(paths) < 2:
+        return ""
+    return (
+        f"이 출력 폴더에서 서로 다른 증거 {len(paths)}개를 처리해 결과와 판정이 한 케이스 DB에 섞여 있습니다: {', '.join(paths)}. "
+        "행마다 원본 경로를 확인하고, 증거마다 새 출력 폴더에 다시 처리하세요."
+    )

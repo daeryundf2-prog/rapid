@@ -7,7 +7,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from rapidtriage.core.bundle import build_submission_bundle
+from rapidtriage.core.bundle import build_submission_bundle, render_reviewer_html
 
 
 def _case(tmp_path: Path) -> Path:
@@ -21,6 +21,13 @@ def _case(tmp_path: Path) -> Path:
     path = tmp_path / "case.json"
     path.write_text(json.dumps({"command": "case", "case_id": "C-1", "title": "t", "bookmarks": [bookmark]}), encoding="utf-8")
     return path
+
+
+def test_reviewer_page_lists_every_item() -> None:
+    items = [{"bookmark_id": f"B-{index}", "evidence": {"name": f"n-{index}.txt", "path": f"/e/n-{index}.txt"}} for index in range(1, 31)]
+    page = render_reviewer_html({"items": items}, {})
+
+    assert all(f">4.{index}</td>" in page and f"n-{index}.txt" in page for index in range(1, 31))
 
 
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:

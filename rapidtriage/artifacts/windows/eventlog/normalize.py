@@ -11,6 +11,7 @@ from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
     PROVIDER_EVENTLOG,
+    PROVIDER_PRINT_SERVICE,
     PROVIDER_SECURITY_AUDITING,
     PROVIDER_SERVICE_CONTROL_MANAGER,
     PROVIDER_SYSMON,
@@ -19,6 +20,7 @@ from .provider_identity import (
     recorded_provider_identity,
     resolved_event_provider,
 )
+from .record_subject import event_process_id, event_user_sid
 from .semantics import event_semantics_profile
 from .taxonomy import (
     EVENT_CATEGORY_LABELS_KO,
@@ -34,6 +36,7 @@ from .taxonomy import (
 )
 from .values import (
     data_text_picker,
+    exported_payload_fields,
     filetime_to_iso_100ns,
     first_value,
     int_text,
@@ -57,6 +60,7 @@ def details_from_mapping(
 ) -> dict[str, object]:
     lowered = {normalize_key(key): value for key, value in row.items()}
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
+    payload_fields = exported_payload_fields(lowered)
     details = normalize_event_details(
         parser=parser,
         source_format=source_format,
@@ -72,9 +76,11 @@ def details_from_mapping(
         computer=str(first_value(lowered, "computer", "computername", "hostname") or ""),
         event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or ""),
         data=dict(row),
+        # WHY: evidence: a flat row mixes record header columns with EventData; only a decoded payload tells them apart.
+        event_data=payload_fields or None,
         raw_preview=json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
-        user_sid=str(first_value(lowered, "usersid", "user_sid", "subjectusersid", "targetusersid") or ""),
-        user_name=str(first_value(lowered, "user", "username", "user_name", "subjectusername", "targetusername") or ""),
+        user_sid=str(first_value(lowered, "usersid", "user_sid") or ""),
+        user_name=str(first_value(lowered, "user", "username", "user_name") or ""),
         process_id=str(first_value(lowered, "processid", "process_id") or ""),
         process_name=str(first_value(lowered, "processname", "process_name", "image") or ""),
         command_line=str(first_value(lowered, "commandline", "command_line", "processcommandline") or ""),
@@ -106,6 +112,7 @@ def normalize_event_details(
     event_created_at: str,
     data: Mapping[str, object],
     raw_preview: str,
+    event_data: Mapping[str, object] | None = None,
     provider_guid: str = "",
     user_sid: str = "",
     user_name: str = "",
@@ -123,14 +130,19 @@ def normalize_event_details(
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
     rendered_message: str = "",
 ) -> dict[str, object]:
+    """``event_data`` holds the EventData/UserData fields alone; ``None`` when the source mixes them with the header."""
     normalized_event_id = normalize_event_id(event_id)
-    pick_data_text = data_text_picker(data)
+    fields = _event_fields(data, event_data)
+    pick_data_text = data_text_picker(fields)
     identity = resolve_event_identity(
         provider_name, channel, normalized_event_id, pick_data_text, provider_guid=provider_guid
     )
     pivots = _event_pivot_fields(
         pick_data_text,
         identity,
+        event_id=normalized_event_id,
+        pick_event_data=pick_data_text if event_data is None or fields is event_data else data_text_picker(event_data),
+        header_is_apart=event_data is not None,
         user_sid=user_sid,
         user_name=user_name,
         process_id=process_id,
@@ -156,7 +168,7 @@ def normalize_event_details(
         provider_guid=provider_guid,
         event_id=normalized_event_id,
         category=category,
-        data=data,
+        data=fields,
         raw_preview=raw_preview,
         is_native_evtx=is_native_evtx,
         message_catalog=message_catalog,
@@ -237,10 +249,25 @@ def normalize_event_details(
     }
 
 
+def _event_fields(data: Mapping[str, object], event_data: Mapping[str, object] | None) -> Mapping[str, object]:
+    """``data`` as the event wrote it: a header value never stands in for an event field of the same name.
+
+    Event 104 names the cleared log in ``Channel`` and WMI-Activity 5857 the loaded provider in ``ProviderName``.
+    """
+    if event_data is None:
+        return {key: value for key, value in data.items() if normalize_key(key) != "channel"}
+    if data is event_data or all(data.get(key) == value for key, value in event_data.items()):
+        return data
+    return {**data, **event_data}
+
+
 def _event_pivot_fields(
     pick: Callable[..., str],
     identity: Mapping[str, str],
     *,
+    event_id: str,
+    pick_event_data: Callable[..., str],
+    header_is_apart: bool,
     user_sid: str,
     user_name: str,
     process_id: str,
@@ -248,14 +275,24 @@ def _event_pivot_fields(
     process_name: str,
     command_line: str,
 ) -> dict[str, str]:
-    """Search and correlation pivots in row order; values the caller read itself win over the event data."""
+    """Search and correlation pivots in row order.
+
+    The account is the one the event's own rule names; an exporter's user column counts only without such a rule.
+    """
+    print_job = identity["user_name_source"] == PRINT_JOB_USER_SOURCE
+    by_event_rule = bool(identity["by_event_rule"] and identity["user_name"])
+    account = identity["user_name"] if by_event_rule else user_name or identity["user_name"]
+    account_source = "caller" if user_name and not by_event_rule else identity["user_name_source"]
     new_process_name = pick("NewProcessName", "ProcessName", "Image")
+    subject_process = event_process_id(
+        pick_event_data, event_id, process_id, header_is_apart=header_is_apart, names_process=bool(process_name or new_process_name)
+    )
     script_block_text = pick("ScriptBlockText")
     device_instance_id = pick("DeviceInstanceId", "DeviceInstanceID", "DeviceId", "DeviceID")
     return {
-        "user_sid": user_sid or pick("TargetUserSid", "SubjectUserSid", "UserSid"),
-        "user_name": user_name or identity["user_name"],
-        "user_name_source": "caller" if user_name else identity["user_name_source"],
+        **event_user_sid(pick, account, account_source, user_sid),
+        "user_name": account,
+        "user_name_source": account_source,
         "subject_user_name": identity["subject_user_name"],
         "target_user_name": identity["target_user_name"],
         "target_domain_name": pick("TargetDomainName", "AccountDomain"),
@@ -269,7 +306,7 @@ def _event_pivot_fields(
         "service_name": pick("ServiceName"),
         "service_file_name": pick("ServiceFileName", "ImagePath"),
         "service_account_name": identity["service_account_name"],
-        "process_id": process_id,
+        **subject_process,
         "thread_id": thread_id,
         "process_name": process_name or new_process_name,
         "new_process_name": new_process_name,
@@ -281,7 +318,7 @@ def _event_pivot_fields(
         "target_object": pick("TargetObject", "ObjectName", "ObjectValueName"),
         "image_loaded": pick("ImageLoaded", "LoadedImage"),
         "task_name": pick("TaskName", "TaskContent"),
-        "workstation_name": pick("WorkstationName", "Workstation"),
+        "workstation_name": pick("WorkstationName", "Workstation", *(("Param4",) if print_job else ())),
         "logon_process_name": pick("LogonProcessName"),
         "authentication_package_name": pick("AuthenticationPackageName"),
         "status_code": pick("Status", "SubStatus", "ErrorCode"),
@@ -292,9 +329,9 @@ def _event_pivot_fields(
         "device_id": device_instance_id,
         "ssid": pick("SSID", "Ssid", "ProfileName", "ConnectionName"),
         "interface_guid": pick("InterfaceGuid", "InterfaceGUID", "InterfaceGuidString"),
-        "document_name": pick("DocumentName", "Param1"),
-        "printer_name": pick("PrinterName", "Param2"),
-        "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName"),
+        "document_name": pick("DocumentName", *(("Param2",) if print_job else ())),
+        "printer_name": pick("PrinterName", *(("Param5",) if print_job else ())),
+        "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName", *(("Param1",) if print_job else ())),
         "url": pick("URL", "Url", "RemoteName", "OwnerUrl"),
         "remote_name": pick("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url"),
         "local_file": pick("LocalFile", "LocalName", "FileName", "Path"),
@@ -325,6 +362,11 @@ _IDENTITY_SUBJECT_EVENT_IDS = frozenset(
     }
 )
 _IDENTITY_PLACEHOLDERS = frozenset({"", "-", "n/a", "null"})
+# WHY: PrintService 307 (DocumentPrinted) schema: Param1 job number, Param2 document, Param3 user, Param4 client computer,
+# Param5 printer, Param6 port, Param7 bytes, Param8 pages
+# (https://github.com/EricZimmerman/evtx/blob/master/evtx/Maps/Microsoft-Windows-PrintService-Operational_Microsoft-Windows-PrintService_307.map).
+PRINT_JOB_EVENT_ID = "307"
+PRINT_JOB_USER_SOURCE = "UserName|Param3"
 
 
 def _identity_value(value: str) -> str:
@@ -335,7 +377,10 @@ def _identity_value(value: str) -> str:
 def resolve_event_identity(
     provider_name: str, channel: str, event_id: str, pick, *, provider_guid: str = ""
 ) -> dict[str, str]:
-    """user_name / target / subject / logon_id by event semantics (no string guessing)."""
+    """user_name / target / subject / logon_id by event semantics (no string guessing).
+
+    ``by_event_rule`` is false when no rule for the event exists and the name is the first account field found.
+    """
     provider = resolved_event_provider(provider_name, provider_guid)
     channel_only = not provider and not recorded_provider_identity(provider_guid)
     channel_key = normalize_key(channel)
@@ -349,6 +394,7 @@ def resolve_event_identity(
         "logon_id": "",
         "source_ip": "",
         "service_account_name": "",
+        "by_event_rule": "1",
     }
     security = provider == PROVIDER_SECURITY_AUDITING.casefold() or (channel_only and channel_key == "security")
     eventlog = provider == PROVIDER_EVENTLOG.casefold()
@@ -390,6 +436,13 @@ def resolve_event_identity(
         user = _identity_value(pick("User"))
         result.update(user_name=user, user_name_source="User" if user else "")
         return result
+    if event_id == PRINT_JOB_EVENT_ID and (
+        provider == PROVIDER_PRINT_SERVICE.casefold()
+        or (channel_only and channel.partition("/")[0].strip().casefold() == PROVIDER_PRINT_SERVICE.casefold())
+    ):
+        result.update(user_name=_identity_value(pick("UserName", "Param3")), user_name_source=PRINT_JOB_USER_SOURCE)
+        return result
+    result["by_event_rule"] = ""
     for key in ("TargetUserName", "SubjectUserName", "UserName", "User", "AccountName", "Owner"):
         value = _identity_value(pick(key))
         if value:

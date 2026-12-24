@@ -8,11 +8,13 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { shownPath } from "../../state/evidenceView";
 
 export interface ChatMessage {
   row: GridRow;
   conversationId: string;
   conversationLabel: string;
+  store: string;
   service: string;
   sender: string;
   recipient: string;
@@ -139,10 +141,14 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   const fallback = participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화";
   const conversationId = explicitId || title || fallback;
   const label = title || explicitId || fallback;
+  const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")
+    ? text(details.source_path) || row.sourcePath || ""
+    : "";
   return {
     row,
     conversationId,
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
+    store: [text(details.user), database].filter(Boolean).join("\n"),
     service: serviceOf(details, row),
     sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
     recipient: firstText(sources, ["recipient", "to", "receiver"]),
@@ -161,6 +167,18 @@ function timeValue(value: string | null): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+function accountOf(store: string): string {
+  const user = store.match(/[\\/]Users[\\/]([^\\/\n]+)[\\/](?:AppData|Library)[\\/]/i)?.[1] ?? "";
+  const folder = store.match(/[\\/]users[\\/]([0-9a-f]{40}[^\\/\n]*)/i)?.[1] ?? "";
+  return (
+    [user, folder].filter(Boolean).join(" · ") ||
+    store
+      .split("\n")
+      .map((part) => shownPath(part))
+      .join(" · ")
+  );
+}
+
 /**
  * Group message rows into conversations. Messages are in time order (rows
  * without a time keep their source order after the timed ones of the same
@@ -171,22 +189,30 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   rows.forEach((row) => {
     if (!isMessageRow(row)) return;
     const message = chatMessageFromRow(row);
-    let conversation = map.get(message.conversationId);
+    // WHY: the evidence can hold two accounts of one room; both chatLogs databases then carry the same room id.
+    const id = message.store ? `${message.conversationId}\n${message.store}` : message.conversationId;
+    let conversation = map.get(id);
     if (!conversation) {
       conversation = {
-        id: message.conversationId,
+        id,
         label: message.conversationLabel,
         service: message.service,
         participants: [],
         messages: [],
         lastTimestamp: null,
       };
-      map.set(message.conversationId, conversation);
+      map.set(id, conversation);
     }
     conversation.messages.push(message);
   });
   const conversations = [...map.values()];
+  const labelCounts = new Map<string, number>();
+  for (const { label } of conversations) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   for (const conversation of conversations) {
+    const store = conversation.messages[0]?.store;
+    if (store && (labelCounts.get(conversation.label) ?? 0) > 1) {
+      conversation.label = `${conversation.label}: ${accountOf(store)}`;
+    }
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
     indexed.sort((a, b) => {
       if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;

@@ -249,10 +249,12 @@ class WarningLevelTests(unittest.TestCase):
     def test_step_rows_print_their_own_level_and_notices_are_not_issues(self) -> None:
         steps = [
             {"name": "artifacts-email", "status": "completed", "artifact_count": 0, "warning_level": "notice", "warning_messages": ["email: 수집된 행 없음", "email: 메일 폴더 없음"]},
+            {"name": "artifacts-linux-system", "status": "completed", "artifact_count": 0, "warning_level": "notice", "warning_messages": ["linux-system: 수집된 행 없음"]},
             {"name": "docs", "status": "completed", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
         ]
         report = build_run_report({"steps": steps})
-        self.assertIn("다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 이메일(PST·ICS 포함).", report)
+        self.assertIn("다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: Linux 시스템.", report)
+        self.assertIn("- 이메일(PST·ICS 포함): 메일 폴더 없음.", report)
         self.assertNotIn("수집된 행 없음", report)
         self.assertRegex(report, r"문서 검색·색인: 문서 8건.*크기 상한")
         self.assertNotIn("too-large", report)

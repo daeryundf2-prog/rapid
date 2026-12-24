@@ -8,6 +8,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from .incomplete_copies import is_incomplete_copy
 from .stage_files import (
     ADS_MAP_NAME,
     ADS_SOURCE_ID,
@@ -15,6 +16,7 @@ from .stage_files import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
     E01_STAGE_STATUS_NAME,
+    EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
     LONG_PATH_MAP_NAME,
@@ -173,6 +175,18 @@ def load_extraction_inode_index(root: Path) -> dict[str, int]:
     except OSError:
         return {}
     return index
+
+
+def load_incomplete_copy_index(root: Path) -> dict[str, Mapping[str, object]]:
+    """Normalized relative path -> failure row of each copy the extraction could not write in full."""
+    stage = extraction_stage_for_root(root)
+    payload = _load_json(stage / EXTRACTION_FAILURES_NAME) if stage is not None else None
+    rows = [row for row in (payload or {}).get("failures") or () if isinstance(row, Mapping)]  # type: ignore[attr-defined]
+    return {
+        normalize_relative_key(str(row["relative_path"])): row
+        for row in rows
+        if is_incomplete_copy(row) and row.get("relative_path")
+    }
 
 
 def iter_recovered_ads_rows(root: Path) -> Iterator[Mapping[str, object]]:

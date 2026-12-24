@@ -23,6 +23,13 @@ classifiers = [
 # import site already guards them with try/except or function-local imports.
 dependencies = [
   "fastapi>=0.110",
+  # Every Starlette advisory published up to 2026-12-24 is fixed in 1.11.2. Below 1.0.1 a crafted
+  # Host header skips path-based access checks (CVE-2026-48710).
+  "starlette>=1.11.2; python_version >= '3.11'",
+  # 1.7.0 is the last release for Python 3.10. The advisories fixed after it need request.form(), a
+  # route with two parameters in one segment (Rapid has neither), a trailing line break in the path
+  # (factory/middleware.py routed_path) or StaticFiles on Windows (the public console bundle only).
+  "starlette>=1.7; python_version < '3.11'",
   # FastAPI 0.165's built-in telemetry calls opentelemetry._logs.get_logger with the
   # pre-1.46 signature; opentelemetry-api 1.46.0 (2026-12-04) raises TypeError on every
   # request. Lift the cap once FastAPI ships a release that supports 1.46.

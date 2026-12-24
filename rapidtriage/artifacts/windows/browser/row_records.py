@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.collector_errors import classify_collector_error
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import SqliteSourceChangedError, sqlite_snapshot_reference
+from ..._shared import JSON_READ_ERRORS
 from ..common import open_sqlite_snapshot
 from .constants import PARSER_VERSION
 from .values import SQLITE_HEADER
@@ -215,8 +216,8 @@ def read_profile_json(
         return None
     data = profile.get("data") or b""
     try:
-        payload = json.loads(bytes(data).decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
+        payload = evidence_json(bytes(data).decode("utf-8-sig"))
+    except JSON_READ_ERRORS as exc:
         errors.append(browser_parse_error_record(context, resolved, reason="JSON 파싱 실패", error=exc))
         return None
     return payload if isinstance(payload, Mapping) else None

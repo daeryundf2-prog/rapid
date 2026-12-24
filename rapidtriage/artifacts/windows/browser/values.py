@@ -189,6 +189,11 @@ def browser_int(value: object) -> int | None:
         return None
 
 
+def row_number(value: object) -> int | None:
+    """Row id of a table; None for a cell that holds no whole number."""
+    return value if isinstance(value, int) else browser_int(value)
+
+
 def epoch_offset_to_iso(epoch: dt.datetime, value: object, unit: dt.timedelta) -> str | None:
     """``epoch`` plus a positive whole number of ``unit``, integer math only; None when absent or out of range."""
     number = browser_int(value)

@@ -461,7 +461,9 @@ class OffHoursLogon(Rule):
         moment = row.time("timestamp", "time_created")
         if moment is None or self.counted.is_repeat(row, moment):
             return None
-        self.logons[user.lower()].append((hour_of(moment, float(self.param("tz_offset_hours", 9))), row.ref, moment))
+        hour = hour_of(moment, float(self.param("tz_offset_hours", 9)))
+        if hour is not None:
+            self.logons[user.lower()].append((hour, row.ref, moment))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:

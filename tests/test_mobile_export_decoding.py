@@ -31,6 +31,7 @@ from rapidtriage.artifacts.mobile.correlation.media_timeline import (
     build_message_media_links,
 )
 from rapidtriage.artifacts.mobile.ios import backup as ios_backup
+from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
 from tests.test_r6_s2_adb_inner import ab, tar_bytes
 
 INSTANT = "2023-11-14T22:13:20+00:00"
@@ -145,10 +146,38 @@ class NormalizerTests(unittest.TestCase):
             ('{"a": "one", "b": null, "c": "two"}', ["one", "two"]),
             ("one; two|three,,four", ["one", "two", "three", "four"]),
             ("[broken, list", ["[broken", "list"]),
+            ("a, b", ["a", "b"]),
+            ("Kim, Minsu | Lee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ("Kim, Minsu\r\nLee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ('"Kim, Minsu" <kim@example.test>, "Lee; Young" <lee@example.test>', ['"Kim, Minsu" <kim@example.test>', '"Lee; Young" <lee@example.test>']),
+            ("a@x.com, b@x.com;", ["a@x.com", "b@x.com"]),
+            ("홍길동, 김철수;", ["홍길동", "김철수"]),
+            ("+82 10-1111-2222, +82 10-3333-4444; +82 10-5555-6666", ["+82 10-1111-2222", "+82 10-3333-4444", "+82 10-5555-6666"]),
+            ("8210@s.whatsapp.net, 8211@s.whatsapp.net\n홍길동", ["8210@s.whatsapp.net", "8211@s.whatsapp.net", "홍길동"]),
+            ("a@x.com, Kim, Minsu; Lee, Young <b@x.com>, c@x.com", ["a@x.com", "Kim, Minsu", "Lee, Young <b@x.com>", "c@x.com"]),
+            ('5" screen, Park', ['5" screen', "Park"]),
+            (["Kim, Minsu", None, "Lee"], ["Kim, Minsu", "Lee"]),
             (None, []),
         ):
             with self.subTest(value=value):
-                self.assertEqual(helpers.split_participants(value), expected)
+                self.assertEqual(helpers.split_participants(value)[0], expected)
+
+    def test_a_comma_beside_another_separator_parts_people_or_is_reported_as_open(self) -> None:
+        for value, expected, comma_open in (
+            ("홍길동(010-1111-2222), 김철수(010-3333-4444); 이영희", ["홍길동(010-1111-2222)", "김철수(010-3333-4444)", "이영희"], False),
+            ("Kim, Minsu <kim@x.com>; Lee, Young <lee@x.com>", ["Kim, Minsu <kim@x.com>", "Lee, Young <lee@x.com>"], False),
+            ('"Kim, Minsu", Park; Lee', ['"Kim, Minsu"', "Park", "Lee"], False),
+            ("Alice, Bob; Carol", ["Alice", "Bob", "Carol"], True),
+            ("홍길동(팀장), 김철수(대리); 이영희", ["홍길동(팀장)", "김철수(대리)", "이영희"], True),
+            ("홍길동, 김철수, 박민수; 이영희", ["홍길동", "김철수", "박민수", "이영희"], True),
+            ("Kim, Minsu; Lee, Young", ["Kim, Minsu", "Lee, Young"], True),
+            ("Alice; Bob", ["Alice", "Bob"], False),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(helpers.split_participants(value), (expected, comma_open))
+                row = normalize_mobile_row("mobile-message", {"participants": value, "message": "hi"})
+                self.assertEqual((row["participants"], row["participant_count"]), (expected, len(expected)))
+                self.assertEqual(row.get("participants_status"), "comma-in-name-or-between-people" if comma_open else None)
 
     def test_coordinates_in_degrees_and_e7(self) -> None:
         """Google Location History stores ``latitudeE7``: degrees times 10**7 as an integer."""

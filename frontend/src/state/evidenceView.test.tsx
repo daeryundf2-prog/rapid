@@ -1,6 +1,8 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { col } from "../features/grid/columns/common";
+import { kindColumn } from "../features/grid/columns/artifacts/kindColumn";
+import { col, makeRow } from "../features/grid/columns/common";
+import { catalogColumn } from "../features/grid/columns/families";
 import { pathCell } from "../features/grid/columns/PathCell";
 import { evidencePath, evidenceView, recoveredName, storedPathText } from "../utils/evidencePath";
 import { shownName, shownPath, shownValue, storedText, useEvidenceViews } from "./evidenceView";
@@ -83,6 +85,20 @@ describe("paths of the open run", () => {
     expect(shownValue("\\Device\\HarddiskVolume3\\a.exe")).toBe("\\Device\\HarddiskVolume3\\a.exe");
     expect(shownValue(["x", `${ROOT}\\a.txt`])).toBe("x, kim.dd › \\a.txt");
     expect(shownValue(3)).toBe("3");
+  });
+
+  it("the selection CSV writes a record path whole and names it like the cell", () => {
+    const folder = "가".repeat(400);
+    const row = makeRow(
+      { collection: "artifacts", locator: "/artifacts/0" },
+      { title: "x" },
+      { details: { target_path: `${ROOT}\\${folder}\\a.txt` } },
+    );
+    for (const spec of [
+      kindColumn({ keys: ["target_path"], header: "대상" }),
+      catalogColumn({ key: "target_path", label: "대상", format: "path" }),
+    ])
+      expect(spec.exportFormat?.(row)).toBe(`kim.dd › \\${folder}\\a.txt`);
   });
 
   it("a title taken from the file name gets the original name, any other title stays", () => {

@@ -40,6 +40,7 @@ from .hoist_rules import (
 )
 from .hoisting import _split, hoist_constant_blocks
 from .output_rows import (
+    MissingRecordsError,
     iter_artifact_output_row_views,
     iter_artifact_output_rows,
     iter_payload_records,
@@ -62,6 +63,7 @@ __all__ = [
     "PROFILES_PAYLOAD_KEY",
     "PROFILE_REF_KEY",
     "_MISSING",
+    "MissingRecordsError",
     "StreamingProfileBuilder",
     "_TemplateTracker",
     "_any_key",

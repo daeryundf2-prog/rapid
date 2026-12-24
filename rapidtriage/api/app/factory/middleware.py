@@ -28,6 +28,15 @@ SECURITY_HEADERS = (
 )
 
 
+def routed_path(request: Request) -> str:
+    """The path the router matches, for every access decision.
+
+    ``request.url`` is rebuilt from the client's Host header, so it can name another path. The trailing
+    line break goes because a route pattern's ``$`` also matches before it.
+    """
+    return str(request.scope["path"]).removesuffix("\n")
+
+
 class SecurityHeaders:
     """Add ``SECURITY_HEADERS`` to every HTTP response that does not set them itself."""
 
@@ -83,7 +92,7 @@ def _route_group(path: str) -> str:
 # Mutating run sub-routes write into the run's output folder (extract, notes,
 # reports, bookmarks, analyses, search history...). Cancelling only stops work;
 # retry checks its own paths (``check_retry_paths``).
-RUN_WRITE_PATH = re.compile(r"/api/runs/(?P<run_id>[^/]+)/(?P<rest>.+)")
+RUN_WRITE_PATH = re.compile(r"/api/runs/(?P<run_id>[^/]+)/(?P<rest>.+)", re.DOTALL)
 RUN_WRITE_EXEMPT = re.compile(r"cancel|retry|analyses/[^/]+/cancel")
 # GET run sub-routes that also write into the run's output folder: deliverables
 # (and their audit records) regenerated on download, the extract zip. The
@@ -103,7 +112,7 @@ def _install_run_write_guard(api: FastAPI, store: RunJobStore) -> None:
         through the GET routes that regenerate a file (#91 re-review B4).
         Registered before the auth middleware, so it runs after it.
         """
-        match = RUN_WRITE_PATH.fullmatch(request.url.path)
+        match = RUN_WRITE_PATH.fullmatch(routed_path(request))
         method = request.method.upper()
         if match is not None and (
             (method in MUTATING_METHODS and not RUN_WRITE_EXEMPT.fullmatch(match["rest"]))

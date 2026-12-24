@@ -51,8 +51,14 @@ def target_path_key(value: str) -> str:
     return text
 
 
-def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) -> int | None:
-    """ISO 8601 text -> epoch milliseconds (UTC). Naive values use ``default_offset`` (UTC when None)."""
+def epoch_ms(moment: dt.datetime) -> int:
+    """Epoch milliseconds of an aware ``moment``, in whole numbers (``timestamp() * 1000`` can lose one)."""
+    delta = moment - EPOCH
+    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+
+
+def parse_ts_ms(value: object) -> int | None:
+    """ISO 8601 text -> epoch milliseconds (UTC). Naive values are read as UTC."""
     if value is None or isinstance(value, bool):
         return None
     text = str(value).strip()
@@ -66,22 +72,29 @@ def parse_ts_ms(value: object, *, default_offset: dt.timedelta | None = None) ->
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone(default_offset or dt.timedelta(0)))
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
     try:
-        delta = parsed - EPOCH
+        millis = epoch_ms(parsed)
     except (OverflowError, ValueError):
         return None
-    millis = delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
     # 1601..9999 sanity window (FILETIME zero, far-future garbage are not times).
     if millis < -11_644_473_600_000 or millis > 253_402_300_799_000:
         return None
     return millis
 
 
-def ms_to_iso(millis: int | None, offset: dt.timedelta | None = None) -> str | None:
+Zone = dt.timedelta | dt.tzinfo
+"""A fixed UTC offset, or a zone whose offset depends on the time."""
+
+
+def as_zone(zone: Zone | None) -> dt.tzinfo:
+    return zone if isinstance(zone, dt.tzinfo) else dt.timezone(zone or dt.timedelta(0))
+
+
+def ms_to_iso(millis: int | None, offset: Zone | None = None) -> str | None:
     if millis is None:
         return None
-    zone = dt.timezone(offset or dt.timedelta(0))
+    zone = as_zone(offset)
     try:
         moment = EPOCH + dt.timedelta(milliseconds=int(millis))
         return moment.astimezone(zone).isoformat(timespec="milliseconds")

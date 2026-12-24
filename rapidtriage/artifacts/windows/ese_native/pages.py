@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from .constants import (
     COLUMN_TYPES,
     PAGE_FLAG_LEAF,
+    PAGE_FLAG_NEW_CHECKSUM_FORMAT,
     PAGE_FLAG_ROOT,
     TAG_FLAG_COMPRESSED,
     TAG_FLAG_DELETED,
@@ -20,6 +21,35 @@ def read_u16(buf: bytes | memoryview, offset: int) -> int:
 
 def read_u32(buf: bytes | memoryview, offset: int) -> int:
     return int.from_bytes(buf[offset : offset + 4], "little")
+
+
+def _xor_dwords(data: bytes) -> int:
+    value, bits = int.from_bytes(data, "little"), len(data) * 8
+    while bits > 32:
+        bits //= 2
+        value = (value >> bits) ^ (value & ((1 << bits) - 1))
+    return value
+
+
+def page_checksum_residual(num: int, buf: bytes) -> tuple[int, ...]:
+    """The bits in which the XOR half of the page checksum is off, one number per part; all 0 when it holds.
+
+    Format (Extensible-Storage-Engine sources, ``checksum.cxx``): the XOR of all 32 bit words after the first eight bytes,
+    and of the page number. A page over 8 KiB has four of them, one per quarter, the last three from offset 40 on.
+    """
+    parts = 1 if len(buf) <= 8192 else 4
+    size = len(buf) // parts
+    return tuple(
+        _xor_dwords(buf[index * size : (index + 1) * size] if index else bytes(8) + buf[8:size])
+        ^ num
+        ^ read_u32(buf, 32 + 8 * index if index else 0)
+        for index in range(parts)
+    )
+
+
+def page_checksum_matches(num: int, buf: bytes) -> bool:
+    """Whether the page checksum holds; True for a page in the older format, which is not checked."""
+    return not read_u32(buf, 36) & PAGE_FLAG_NEW_CHECKSUM_FORMAT or not any(page_checksum_residual(num, buf))
 
 
 class EseColumn:
@@ -137,21 +167,24 @@ class EsePage:
         "tag_count",
     )
 
-    def __init__(self, num: int, buf: bytes, *, is_small_page: bool):
+    def __init__(self, num: int, buf: bytes, *, is_small_page: bool, itag_state: int | None = None):
+        """``itag_state``: the tag state of a damaged page, as :func:`damaged_page` makes it out; its free-space offset is not used."""
         self.num = num
         self.buf = buf
         self.is_small_page = is_small_page
-        self.data_start = 40
+        self.data_start = _data_start(is_small_page)
         self.next_page = read_u32(buf, 20)
-        if not is_small_page:
-            self.data_start += 40
-        ib_mic_free = read_u16(buf, 32)
-        itag_state = read_u16(buf, 34)
+        damaged = itag_state is not None
+        ib_mic_free = 0 if damaged else read_u16(buf, 32)
+        if itag_state is None:
+            itag_state = read_u16(buf, 34)
         self.flags = read_u32(buf, 36)
         tag_reserved = (itag_state >> 12) or 1
         self.tag_count = itag_state & 0x0FFF
         self.node_count = self.tag_count - tag_reserved
-        self.data = buf[self.data_start : self.data_start + ib_mic_free]
+        if not self.tag_count or self.data_start + ib_mic_free + 4 * self.tag_count > len(buf):
+            raise IndexError("page header and tag array do not fit the page")
+        self.data = buf[self.data_start : len(buf) - 4 * self.tag_count if damaged else self.data_start + ib_mic_free]
         self.key_prefix = b"" if self.is_root else self._tag_data(0)
 
     def _tag_data(self, num: int) -> bytes:
@@ -191,3 +224,51 @@ class EsePage:
                 yield EseNode(tag, self)
             except (IndexError, struct.error):
                 continue
+
+
+def page_objid(buf: bytes) -> int:
+    """The object (table or long-value tree) a page says it belongs to."""
+    return read_u32(buf, 24)
+
+
+def _data_start(is_small_page: bool) -> int:
+    return 40 if is_small_page else 80
+
+
+def _tags_are_whole(buf: bytes, itag_state: int, *, is_small_page: bool) -> bool:
+    """Whether every tag of the array lies in the data area and none overlaps another."""
+    count = itag_state & 0x0FFF
+    room = len(buf) - 4 * count - _data_start(is_small_page)
+    if not count or room < 0:
+        return False
+    mask = 0x1FFF if is_small_page else 0x7FFF
+    tags = sorted(
+        (read_u16(buf, position + 2) & mask, read_u16(buf, position) & mask) for position in range(len(buf) - 4 * count, len(buf), 4)
+    )
+    end = 0
+    for offset, size in tags:
+        if size:
+            if offset < end:
+                return False
+            end = offset + size
+    return end <= room
+
+
+def damaged_page(num: int, buf: bytes, residual: tuple[int, ...], objid: int | None, *, is_small_page: bool) -> EsePage:
+    """A page whose checksum is off by ``residual``, when it is still known to be this page; ``IndexError`` when it is not.
+
+    ``objid``: the object the B-tree belongs to that led here. WHY: format: a page names its object at offset 24, and one over
+    8 KiB its own number at offset 64. On 3,700 pages of 17 real databases both were always right, while foreign data has them
+    by chance once in 2^32. One changed bit leaves exactly that bit in the residual, so it may be in the object id itself."""
+    single = residual[0] if residual[0].bit_count() == 1 and not any(residual[1:]) else 0
+    difference = None if objid is None else page_objid(buf) ^ objid
+    own_number = not is_small_page and int.from_bytes(buf[64:72], "little") == num
+    if difference != 0 and not (own_number and (difference is None or difference.bit_count() == 1)) and not (single and single == difference):
+        raise IndexError("the page is not one of this object")
+    itag_state = read_u16(buf, 34)
+    restored = itag_state ^ (single >> 16)
+    if restored != itag_state and restored >> 12 <= 1 and _tags_are_whole(buf, restored, is_small_page=is_small_page):
+        # WHY: format: the upper four bits count the reserved tags, 0 or 1. The changed bit is in this word when the tags fit better without it.
+        if itag_state >> 12 > 1 or restored > itag_state or not _tags_are_whole(buf, itag_state, is_small_page=is_small_page):
+            itag_state = restored
+    return EsePage(num, buf, is_small_page=is_small_page, itag_state=itag_state)

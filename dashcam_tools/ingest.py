@@ -4,13 +4,18 @@
 from __future__ import annotations
 import argparse
 import datetime as dt
+import filecmp
+import itertools
+import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterator, List, Optional
+
+from rapidtriage.core.e01 import partitions
+from rapidtriage.core.extraction_failures import EXTRACTION_FAILURES_NAME, record_tsk_recover_stderr
 
 from . import module_command, module_environment
 
@@ -19,6 +24,30 @@ VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
+
+
+def holds_other_content(src: Path, folder: Path) -> bool:
+    """Whether ``folder`` has a file of ``src`` under the same path with other content; rsync would skip that one."""
+    for dirpath, _, files in os.walk(src):
+        for name in files:
+            source = Path(dirpath) / name
+            target = folder / source.relative_to(src)
+            if not (target.is_file() and source.is_file()):
+                continue
+            try:
+                if not filecmp.cmp(source, target, shallow=False):
+                    return True
+            except OSError:
+                # WHY: an evidence file nobody can open is for rsync to report; an unread copy is not proof of the same content.
+                if os.access(source, os.R_OK):
+                    return True
+    return False
+
+
+def numbered_folders(folder: Path) -> Iterator[Path]:
+    yield folder
+    for number in itertools.count(2):
+        yield folder.with_name(f"{folder.name}-{number}")
 
 
 def rsync_copy(src: Path, dst: Path) -> None:
@@ -54,22 +83,14 @@ def ensure_tools_or_warn() -> None:
 
 
 def mmls_first_filesystem(raw_path: Path) -> Optional[int]:
+    """Start of the partition to recover, in 512-byte sectors (what ``tsk_recover -o`` counts for a raw image)."""
     try:
         out = subprocess.check_output(["mmls", str(raw_path)], stderr=subprocess.STDOUT)
-        text = out.decode("utf-8", errors="ignore")
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return None
-    best_start = None
-    best_size = -1
-    for line in text.splitlines():
-        m = re.search(r"^\s*\d+:\s+(\d+)\s+(\d+)\s+(.+)$", line)
-        if not m:
-            continue
-        start = int(m.group(1)); size = int(m.group(2)); desc = m.group(3).lower()
-        if any(k in desc for k in ("fat", "exfat", "ntfs", "basic data", "msdos")):
-            if size > best_size:
-                best_size = size; best_start = start
-    return best_start
+    text = out.decode("utf-8", errors="replace")
+    start = partitions.mmls_first_filesystem(text)
+    return None if start is None else start * partitions.mmls_sector_size_bytes(text) // 512
 
 
 def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
@@ -84,11 +105,16 @@ def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
             print(f"[error] ewfmount failed for {e01}: {p.stderr.strip()}"); return None
         start = mmls_first_filesystem(raw_img)
         if start is None:
-            print(f"[error] mmls could not find a FAT/exFAT/NTFS partition in {e01}"); return None
+            print(f"[error] mmls could not find a partition in {e01}"); return None
         extract_dir = stage_dir / "_extract"; extract_dir.mkdir(parents=True, exist_ok=True)
-        rec = subprocess.run(["tsk_recover", "-e", "-a", "-o", str(start), str(raw_img), str(extract_dir)], capture_output=True, text=True)
+        rec = subprocess.run(["tsk_recover", "-e", "-o", str(start), str(raw_img), str(extract_dir)],
+                             capture_output=True, encoding="utf-8", errors="surrogateescape")
         if rec.returncode != 0:
             print(f"[error] tsk_recover failed: {rec.stderr.strip()}"); return None
+        incomplete = record_tsk_recover_stderr(stage_dir, extract_dir, rec.stderr)
+        if incomplete:
+            names = ", ".join(str(row["relative_path"] or f"inode {row['inode']}") for row in incomplete[:5])
+            print(f"[warn] {len(incomplete)} files of {e01} could not be read completely: {names}", file=sys.stderr)
         return extract_dir
     finally:
         if mount_dir.exists():
@@ -101,20 +127,48 @@ def extract_from_e01(e01: Path, stage_dir: Path) -> Optional[Path]:
                 print(f"[warn] cleanup failed for mount {mount_dir}: {messages}", file=sys.stderr)
 
 
-def collect_videos(src_root: Path, dest_root: Path) -> int:
-    count = 0
-    for dirpath, _, files in os.walk(src_root):
-        for name in files:
-            p = Path(dirpath) / name
-            if p.suffix.lower() in VIDEO_EXTS:
-                rel = p.relative_to(src_root)
-                dst = dest_root / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    shutil.copy2(p, dst); count += 1
-                except Exception as e:
-                    print(f"[warn] copy failed {p} -> {dst}: {e}")
-    return count
+def videos_below(root: Path) -> list[Path]:
+    return [
+        path for folder, _, names in os.walk(root) for name in names
+        if (path := Path(folder) / name).suffix.lower() in VIDEO_EXTS and path.is_file()
+    ]
+
+
+def missing_copies(src: Path, folder: Path) -> list[Path]:
+    """Videos of ``src`` that ``folder`` does not have in full, whatever the exit code of the copy said."""
+    missing = []
+    for path in videos_below(src):
+        copy = folder / path.relative_to(src)
+        if not copy.is_file() or copy.stat().st_size != path.stat().st_size:
+            missing.append(path)
+    return missing
+
+
+def unread_videos(stage_dir: Path) -> int:
+    """Allocated videos ``tsk_recover`` did not read to the end; a file it gives no name for counts as one."""
+    record = stage_dir / EXTRACTION_FAILURES_NAME
+    if not record.is_file():
+        return 0
+    rows = json.loads(record.read_text(encoding="utf-8"))["failures"]
+    return sum(
+        1 for row in rows
+        if not row.get("deleted") and (not row["path"] or Path(row["path"]).suffix.lower() in VIDEO_EXTS)
+    )
+
+
+def collect_videos(src_root: Path, dest_root: Path) -> tuple[int, int]:
+    """``(moved videos, videos that could not be moved)``; a copy left behind would reach the renamer a second time."""
+    moved = failed = 0
+    for path in videos_below(src_root):
+        dst = dest_root / path.relative_to(src_root)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(path, dst)
+            moved += 1
+        except OSError as exc:
+            failed += 1
+            print(f"[error] move failed {path} -> {dst}: {exc}", file=sys.stderr)
+    return moved, failed
 
 
 def run_renamer(dest_root: Path, profiles: List[str], strict_ocr: bool, prefer_start: bool,
@@ -165,9 +219,10 @@ def cli(argv=None):
         if not src.exists():
             print(f"[skip] not found: {src}"); failures += 1; continue
         stamp = dt.datetime.now().strftime("%Y/%m/%d")
-        rollin = dest_root / stamp / src.stem
-        rollin.mkdir(parents=True, exist_ok=True)
+        folders = numbered_folders(dest_root / stamp / src.stem)
         if src.is_dir():
+            # WHY: two cards often use the same folder and file names (DCIM/0001.mp4); each evidence source keeps all its files.
+            rollin = next(folder for folder in folders if not folder.exists() or not holds_other_content(src, folder))
             print(f"[ingest:dir] {src} -> {rollin}")
             try:
                 rsync_copy(src, rollin)
@@ -175,19 +230,24 @@ def cli(argv=None):
                 print(f"[error] {exc}", file=sys.stderr)
                 failures += 1
                 continue
+            missing = missing_copies(src, rollin)
+            for path in missing:
+                print(f"[error] not copied in full: {path}", file=sys.stderr)
+            total_copied += len(videos_below(src)) - len(missing)
+            failures += len(missing)
         elif src.suffix.lower() == ".e01":
+            rollin = next(folder for folder in folders if not folder.exists())
+            rollin.mkdir(parents=True)
             print(f"[ingest:e01] {src} -> {rollin}"); ensure_tools_or_warn()
             extract_dir = extract_from_e01(src, rollin / "_stage")
             if extract_dir is None:
                 print(f"[skip:e01] could not extract from {src}"); failures += 1; continue
-            total_copied += collect_videos(extract_dir, rollin)
+            copied, failed = collect_videos(extract_dir, rollin)
+            total_copied += copied
+            failures += failed + unread_videos(rollin / "_stage")
         else:
             print(f"[skip] unsupported source type: {src}"); failures += 1; continue
-        for dirpath, _, files in os.walk(rollin):
-            for name in files:
-                if Path(name).suffix.lower() in VIDEO_EXTS:
-                    total_copied += 1
-    print(f"Ingest complete. copied~={total_copied}")
+    print(f"Ingest complete. videos={total_copied} failures={failures}")
     failures += run_renamer(dest_root, profiles, args.strict_ocr, args.prefer_start, args.workers, args.max_ocr_per_run, extra_args)
     return 1 if failures else 0
 

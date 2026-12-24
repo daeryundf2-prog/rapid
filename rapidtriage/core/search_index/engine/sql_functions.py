@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import functools
 import re
 import sqlite3
 from collections.abc import Iterator
 
-from ..textutil import fold, nfc
+from ...filetime import clock_in_window, is_date_only, parse_iso_utc
+from ..textutil import EPOCH, fold, nfc
 
 # ---------------------------------------------------------------------------
 # SQL functions (row-level predicates; linear time -- regexes never run in SQLite)
@@ -15,11 +17,11 @@ from ..textutil import fold, nfc
 
 
 @functools.lru_cache(maxsize=256)
-def _word_regex(term: str) -> re.Pattern[str]:
+def _word_regex(term: str, cased: bool = False) -> re.Pattern[str]:
     # WHY: Seeking the first literal skips unrelated offsets. Check the boundary
     # before the rest of the term, even when the first character is a newline.
     left = r"(?<!\w.)" if term else r"(?<!\w)"
-    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.IGNORECASE | re.DOTALL)
+    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.DOTALL | (0 if cased else re.IGNORECASE))
 
 
 @functools.lru_cache(maxsize=256)
@@ -27,21 +29,22 @@ def _literal_regex(term: str) -> re.Pattern[str]:
     return re.compile(re.escape(term), re.IGNORECASE)
 
 
-def sx_word(text: object, term: object) -> int:
+def sx_word(text: object, term: object, cased: object = 0) -> int:
     if not isinstance(text, str) or not isinstance(term, str):
         return 0
-    return 1 if _word_regex(nfc(term)).search(text) else 0
+    return 1 if _word_regex(nfc(term), bool(cased)).search(text) else 0
 
 
 _WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
-def sx_near(text: object, left: object, right: object, distance: object) -> int:
-    """Both phrases occur within ``distance`` words of each other (case-insensitive)."""
+def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0) -> int:
+    """Both phrases occur within ``distance`` words of each other (without case unless ``cased``)."""
     if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
         return 0
-    folded = fold(text)
-    a, b = fold(left), fold(right)
+    form = nfc if cased else fold
+    folded = form(text)
+    a, b = form(left), form(right)
     first_a, first_b = folded.find(a), folded.find(b)
     if first_a < 0 or first_b < 0:
         return 0
@@ -105,7 +108,21 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
     return 0
 
 
+def sx_wall(text: object, *windows: object) -> int | None:
+    """Whether a time of unknown zone lies in one of ``windows`` (low, high, ... in epoch ms, inclusive; NULL = open).
+
+    ``None``: its zone decides (:func:`clock_in_window`)."""
+    clock = parse_iso_utc(text)
+    if clock is None:
+        return None
+    bounds = [EPOCH + dt.timedelta(milliseconds=ms) if isinstance(ms, int) else None for ms in windows]
+    day_only = is_date_only(text)
+    answers = {clock_in_window(clock, first, last, day_only=day_only) for first, last in zip(bounds[::2], bounds[1::2], strict=True)}
+    return 1 if True in answers else None if None in answers else 0
+
+
 def register_functions(connection: sqlite3.Connection) -> None:
-    connection.create_function("sx_word", 2, sx_word, deterministic=True)
-    connection.create_function("sx_near", 4, sx_near, deterministic=True)
+    connection.create_function("sx_word", 3, sx_word, deterministic=True)
+    connection.create_function("sx_near", 5, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
+    connection.create_function("sx_wall", -1, sx_wall, deterministic=True)

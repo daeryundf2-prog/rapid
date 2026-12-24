@@ -41,6 +41,8 @@ class SeparatedVersions:
     mixed: set[str] = field(default_factory=set)
     """Keys of tree files that still hold the bytes of several versions."""
     rewritten: int = 0
+    read_whole: set[tuple[str, int]] = field(default_factory=set)
+    """Path key and record of each version whose whole content was read again."""
     warnings: list[str] = field(default_factory=list)
 
 
@@ -103,9 +105,8 @@ def separate_deleted_versions(
         partial.unlink(missing_ok=True)
         return problem
 
-    def separate(group: tuple[str, list[FlsEntry]]) -> tuple[str, str, list[tuple[str, FlsEntry]]]:
-        key, versions = group
-        owner, *others = versions
+    def separate(group: tuple[str, list[FlsEntry]]) -> tuple[str, list[tuple[str, FlsEntry]]]:
+        owner, *others = group[1]
         written = []
         for entry in others:
             relative = f"{DELETED_SWEEP_DIR}/{entry.inode}-{entry.name_hint.rpartition('/')[2]}"
@@ -113,16 +114,19 @@ def separate_deleted_versions(
                 written.append((relative, entry))
         # WHY: a record in use by another file holds that file's bytes; the evidence listing still says the name is deleted.
         problem = "" if owner.realloc else write(owner, extract_dir / owner.name_hint)
-        return key, problem, written
+        return problem, written
 
     if groups:
         os.makedirs(extended_length_path(folder), exist_ok=True)
         with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:
-            for key, problem, written in pool.map(separate, groups):
+            for (key, (owner, *_others)), (problem, written) in zip(groups, pool.map(separate, groups)):
                 result.deleted.update(written)
+                result.read_whole.update((key, entry.inode) for _relative, entry in written)
                 result.rewritten += not problem
                 if problem:
                     result.mixed.add(key)
+                elif not owner.realloc:
+                    result.read_whole.add((key, owner.inode))
         if not result.deleted:
             os.rmdir(extended_length_path(folder))
     if result.mixed:

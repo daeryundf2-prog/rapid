@@ -65,7 +65,9 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     profile["catalog_record_failure_count"] = len(catalog_failures)
     profile["catalog_anomaly_count"] = len(database.catalog_anomalies)
     profile["catalog_incomplete_tables"] = [table.name for table in database.tables if table.catalog_incomplete]
-    profile["catalog_unreadable_pages"] = sorted({number for number, _reason in database.page_failures})
+    profile["catalog_unreadable_pages"] = sorted({number for number, _reason in database.page_failures} - database.damaged_pages)
+    profile["catalog_damaged_pages"] = sorted(database.damaged_pages)
+    profile["catalog_unchecked_pages"] = sorted(database.unchecked_pages)
     profile["table_count"] = len(database.tables)
     if not database.tables:
         return profile
@@ -77,6 +79,8 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
         or database.catalog_anomalies
         or profile["catalog_incomplete_tables"]
         or profile["catalog_unreadable_pages"]
+        or profile["catalog_damaged_pages"]
+        or database.suspect_pages
     )
     profile["catalog_status"] = "incomplete" if incomplete else "complete"
     profile["catalog_decoded"] = profile["catalog_status"] == "complete"

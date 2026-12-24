@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
+    payload_record_count,
     read_artifact_output_head,
     resolve_records_path,
 )
@@ -38,11 +39,13 @@ from .row_values import (
     VALUE_MAX_CHARS,
     BuildContext,
     Doc,
+    DocTime,
     _usable_text,
     is_noise_key,
     ts_family,
 )
-from .textutil import fold, nfc, parse_offset, path_key, target_path_key
+from .textutil import fold, format_offset, nfc, parse_offset, path_key, target_path_key
+from .zone import daylight_zone_name
 
 BATCH_ROWS = 4000
 # Small artifact types (aggregates such as browser-history-downloads, jumplist
@@ -57,7 +60,7 @@ SMALL_TYPE_LIST_MAX_ITEMS = 1000
 
 DOC_COLUMNS = (
     "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
-    "ext, size, ts, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
     "sig_mismatch, in_archive, pii_count, truncated"
 )
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
@@ -102,13 +105,14 @@ class IndexWriter:
         name = fold_path.rsplit("/", 1)[-1]
         ext = name.rsplit(".", 1)[-1] if "." in name and not name.startswith("!") else ""
         hashes = {alg: value for alg, value in doc.hashes}
-        times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
+        # WHY: a time that names no UTC instant sorts after the instants, by the digits the evidence holds.
+        times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
         fields = doc.fields
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
-        for position, (millis, label, labels) in enumerate(times):
+        for position, (millis, label, labels, wall) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
             extra = [item for item in labels if item != label]
@@ -130,6 +134,7 @@ class IndexWriter:
                     ext[:16],
                     doc.size,
                     millis,
+                    wall[:64],
                     label,
                     ts_family(label) if label else "",
                     ",".join(extra),
@@ -200,7 +205,18 @@ def _registry_offset(row: Mapping[str, object]) -> dt.timedelta | None:
     return parse_offset(details.get("utc_offset"))
 
 
-def _timeline_offset(path: Path | None) -> dt.timedelta | None:
+def _zone_meta(ctx_zone: Mapping[str, object] | None, timeline_zone: Mapping[str, object] | None, offset: dt.timedelta | None) -> dict[str, str]:
+    """``tz_name`` of an evidence zone with daylight saving, else the note that its change is not applied."""
+    fields = ctx_zone or timeline_zone or {}
+    if offset is None or fields.get("dynamic_daylight_time_disabled") == 1:
+        return {"tz_name": "", "tz_note": ""}
+    name = daylight_zone_name(fields.get("time_zone_key_name") or fields.get("name"))
+    unapplied = not name and isinstance(fields.get("daylight_start"), Mapping)
+    note = f"증거 시간대의 서머타임 전환을 반영하지 못해 UTC{format_offset(offset)} 고정으로 계산했습니다" if unapplied else ""
+    return {"tz_name": name, "tz_note": note}
+
+
+def _timeline_zone(path: Path | None) -> Mapping[str, object] | None:
     if path is None or not path.is_file():
         return None
     try:
@@ -209,8 +225,14 @@ def _timeline_offset(path: Path | None) -> dt.timedelta | None:
         summary = read_member(path, "summary")
     except (JsonStreamError, OSError, ValueError, KeyError):
         return None
-    evidence = summary.get("timezone", {}).get("evidence_timezone") if isinstance(summary, Mapping) and isinstance(summary.get("timezone"), Mapping) else None
-    if not isinstance(evidence, Mapping):
+    zone = summary.get("timezone") if isinstance(summary, Mapping) else None
+    evidence = zone.get("evidence_timezone") if isinstance(zone, Mapping) else None
+    return evidence if isinstance(evidence, Mapping) else None
+
+
+def _timeline_offset(path: Path | None) -> dt.timedelta | None:
+    evidence = _timeline_zone(path)
+    if evidence is None:
         return None
     # WHY: utc_offset comes from ActiveTimeBias; Bias alone leaves out daylight saving and moves a wall-clock timestamp by an hour.
     active = parse_offset(evidence.get("utc_offset"))
@@ -237,25 +259,31 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
     head_signature = source_signature(path)
     if head_signature is None:
         ctx.skipped["missing-output"] += 1
+        ctx.rows_not_read(kind, 1)
         return
     sources[str(path)] = head_signature
     shared: dict[str, dict[str, str]] = {}
+    recorded = 0
     try:
         kind_head = read_artifact_output_head(path)
         large = large_types(kind_head)
         shared = _shared_values(kind_head, large)
+        if resolve_records_path(kind_head, path) is not None:
+            recorded = payload_record_count(kind_head)
     except (JsonStreamError, OSError, ValueError):
         large = set()
-    count = 0
+    count = invalid = 0
     for record_index, row, text in iter_kind_output(path):
         count += 1
         if count % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if row is None:
             ctx.skipped["invalid-record"] += 1
+            invalid += 1
             continue
         if kind == "windows-registry" and ctx.tz_offset is None and row.get("artifact_type") == "windows-timezone":
             ctx.tz_offset = _registry_offset(row)
+            ctx.zone_fields = row["details"] if ctx.tz_offset is not None else None
         if str(row.get("artifact_type") or "") in large:
             ctx.row_text_cap, ctx.row_list_cap = ARTIFACT_TEXT_MAX_CHARS, LIST_MAX_ITEMS
         else:
@@ -267,6 +295,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
                 ctx.shared_values[str(row["artifact_type"])] = left_out
         for doc in docs:
             writer.add(doc)
+    ctx.rows_not_read(kind, max(recorded, count) - (count - invalid))
     try:
         head = read_artifact_output_head(path)
         records = resolve_records_path(head, path)
@@ -281,10 +310,12 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
 def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> int:
     analysis_id = str(analysis["analysis_id"])
     rows_path = ctx.output_dir / "analyses" / analysis_id / "rows.jsonl"
+    recorded = int(analysis.get("row_count") or 0)
     if not rows_path.is_file():
+        ctx.rows_not_read(f"분석 {analysis_id}", recorded)
         return 0
     written = 0
-    for index, row in iter_jsonl_rows(rows_path, limit=int(analysis.get("row_count") or 0)):
+    for index, row in iter_jsonl_rows(rows_path, limit=recorded):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if row is None:
@@ -292,6 +323,7 @@ def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[st
             continue
         writer.add(flatten_analysis_row(ctx, analysis_id, str(analysis.get("kind") or ""), index, row))
         written += 1
+    ctx.rows_not_read(f"분석 {analysis_id}", recorded - written)
     return written
 
 

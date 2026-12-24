@@ -9,6 +9,11 @@ from pathlib import Path
 from ..analysis import build_search_analysis
 from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
+from ..search_sources import (
+    RUN_SEARCH_SOURCES,
+    SearchSourceError,
+    checked_search_sources,
+)
 from ..textnorm import normalize_search_text
 from .filters import (
     apply_known_good_search_suppression,
@@ -91,8 +96,13 @@ def run_unified_search(
         reject_unsafe_regexes(normalized)
     normalized_fuzzy_distance = max(0, min(int(fuzzy_distance or 0), 2))
     normalized_proximity_window = max(0, min(int(proximity_window or 0), 100))
-    normalized_sources = {item.strip().lower() for item in (sources or []) if item.strip()}
-    normalized_extensions = normalize_extensions(extensions or [])
+    try:
+        normalized_sources = checked_search_sources(sources, RUN_SEARCH_SOURCES)
+    except SearchSourceError as exc:
+        raise SearchError(str(exc)) from exc
+    normalized_extensions = normalize_extensions(extensions or []) - {"."}
+    if extensions and not normalized_extensions:
+        raise SearchError("확장자(extension) 값이 비어 있습니다. 예: pdf")
     normalized_path_fragment = normalize_search_text((path_contains or "").strip())
 
     outputs = summary.get("outputs")
@@ -209,6 +219,13 @@ def run_unified_search(
         warnings.append(f"케이스 DB 색인을 쓰지 못해 산출물을 훑어 검색했습니다: {index_error}")
     if budget.truncated:
         warnings.append(f"시간 제한({budget.seconds:g}초)에 걸려 산출물 일부는 검색하지 못했습니다. 범위를 줄이거나 케이스 DB 색인을 만드세요")
+    if budget.unread_documents:
+        warnings.append(
+            f"문서 {budget.unread_documents:,}건은 원본을 읽지 못해 본문을 검색하지 못했습니다. 검색어가 없다는 뜻이 아닙니다. "
+            "증거 원본이 이 PC에 연결되어 있는지 확인하세요"
+        )
+    if budget.unread_outputs:
+        warnings.append(f"읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(budget.unread_outputs)}")
     if limit_cut:
         warnings.append(f"결과가 {limit:,}건을 넘어 처음 {limit:,}건만 보여 줍니다. 조건을 좁히거나 한도를 늘리세요")
     payload["warnings"] = warnings

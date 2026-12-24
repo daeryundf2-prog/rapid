@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -13,11 +12,13 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.collection_scope import image_copy
+from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
 from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
+    JSON_READ_ERRORS,
     hashed_source_or_refusal,
     mapping_field,
     stable_json_sha256_lossy,
@@ -386,8 +387,8 @@ def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) 
     try:
         if path.stat().st_size > max_bytes:
             return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = evidence_json(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, *JSON_READ_ERRORS) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
 

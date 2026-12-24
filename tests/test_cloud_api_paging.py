@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+from rapidtriage.core.cloud_api.collection import run_cloud_api_collection
 from rapidtriage.core.cloud_api.pagination import next_page_url_from_value
 from rapidtriage.core.cloud_api.requests import (
     encode_body,
@@ -227,6 +228,83 @@ class CloudApiHttpTests(unittest.TestCase):
             self.assertEqual((failed["error"], failed["attempt_count"]), ("io-error", 1))
             self.assertNotIn("response_path", failed)
             self.assertEqual(self.collect(f"{server.url}/drop", retry={"max_attempts": 2})["status"], 200)
+
+
+    def test_body_is_never_sent_to_another_server(self) -> None:
+        other = self.serve(next=page({"value": ["paged"]}))
+        first = self.serve(search=page({"value": [1], "nextLink": f"{other.url}/next"}), own=lambda _number: (200, {}, b"{}"))
+        first.routes["/local"] = page({"nextLink": "/own"})
+        row = self.collect(f"{first.url}/search", method="post", body={"query": "case-term"}, pagination=self.PAGING)
+        self.assertEqual(other.requests, [])
+        self.assertEqual(row["error"], "refused-hop")
+        self.assertIn("another server", row["reason"])
+        profile = row["pagination_execution_profile"]
+        self.assertEqual((profile["status"], profile["page_count"]), ("stopped-refused-hop", 1))
+        self.assertEqual(row["response_sha256"], hashlib.sha256(Path(row["response_path"]).read_bytes()).hexdigest())
+        same = self.collect(f"{first.url}/local", method="post", body={"query": "case-term"}, pagination=self.PAGING)
+        self.assertEqual((same.get("error"), same["pagination_execution_profile"]["page_count"]), (None, 2))
+        self.assertEqual(first.requests[-1][3], b'{"query": "case-term"}')
+
+    def test_redirected_response_names_where_it_came_from(self) -> None:
+        other = self.serve(login=lambda _number: (200, {"Content-Type": "text/html"}, b"<h1>Sign in</h1>"))
+        other.routes["/data?token=s3cr3tvalue"] = page({"v": 1})
+        first = self.serve(
+            expired=lambda _number: (302, {"Location": f"{other.url}/login"}, b""),
+            moved=lambda _number: (302, {"Location": f"{other.url}/data?token=s3cr3tvalue"}, b""), plain=page({}),
+        )
+        login = self.collect(f"{first.url}/expired")
+        self.assertEqual((login["error"], login["status"]), ("redirected-to-html", 200))
+        self.assertTrue(login["response_sha256"])
+        moved = self.collect(f"{first.url}/moved")
+        self.assertNotIn("error", moved)
+        entry, = moved["redirected_responses"]
+        self.assertEqual((entry["page"], entry["cross_origin"]), (1, True))
+        self.assertTrue(entry["final_url"].startswith(f"{other.url}/data"))
+        self.assertNotIn("s3cr3tvalue", json.dumps(moved))
+        self.assertEqual(self.collect(f"{first.url}/plain")["redirected_responses"], [])
+
+
+class CollectionRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.server = LocalServer({
+            "/ok": page({"value": [1]}), "/next": page({"value": [2], "nextLink": "http://cloud.example.invalid/x"}),
+            "/broken": page({"nextLink": "https://[broken"}), "/away": lambda _number: (302, {"Location": "http://cloud.example.invalid/x"}, b""),
+        })
+        self.addCleanup(self.server.close)
+
+    def run_manifest(self, *requests: dict[str, object], out: str = "out") -> dict[str, object]:
+        manifest = self.base / "manifest.json"
+        manifest.write_text(json.dumps({"requests": list(requests)}), encoding="utf-8")
+        return run_cloud_api_collection(manifest, output_dir=self.base / out, timeout_seconds=5)
+
+    def request(self, path: str) -> dict[str, object]:
+        return {"name": path, "url": f"{self.server.url}/{path}", "pagination": CloudApiHttpTests.PAGING}
+
+    def test_a_refused_address_fails_its_request_only(self) -> None:
+        payload = self.run_manifest(*map(self.request, ("ok", "next", "away", "broken", "ok")))
+        rows = payload["requests"]
+        self.assertEqual([row.get("error") for row in rows], [None, "refused-hop", "http-error", "invalid-url", None])
+        self.assertEqual((payload["summary"]["collected_count"], payload["summary"]["error_count"]), (2, 3))
+        recorded = {row["response_path"]: row["response_sha256"] for row in rows if row.get("response_path")}
+        saved = {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() for path in (self.base / "out" / "responses").iterdir()}
+        self.assertEqual(recorded, saved)
+        self.assertTrue((self.base / "out" / "rapidtriage-cloud-collect.json").is_file())
+
+    def test_a_manifest_error_is_found_before_anything_is_sent(self) -> None:
+        with self.assertRaises(CloudApiCollectionError):
+            self.run_manifest(self.request("ok"), {"url": "ftp://a.example/"})
+        self.assertEqual(self.server.requests, [])
+
+    def test_a_folder_with_earlier_responses_is_not_reused(self) -> None:
+        self.run_manifest(self.request("ok"))
+        saved = sorted((self.base / "out" / "responses").iterdir())
+        with self.assertRaisesRegex(CloudApiCollectionError, "earlier collection"):
+            self.run_manifest(self.request("ok"))
+        self.assertEqual((len(self.server.requests), sorted((self.base / "out" / "responses").iterdir())), (1, saved))
+        self.assertEqual(self.run_manifest(self.request("ok"), out="second")["summary"]["collected_count"], 1)
 
 
 class NextPageAddressTests(unittest.TestCase):

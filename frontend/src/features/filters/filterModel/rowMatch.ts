@@ -1,8 +1,8 @@
 import type { GridRow } from "../../../contracts/collection";
 import { shownPath } from "../../../state/evidenceView";
-import { parseInstant } from "../../../utils/time";
+import { dateOnlyOf, parseInstant } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
-import { rowMatchesConditions, rowWallClock, timeWindow } from "../rowConditions";
+import { rowMatchesConditions, rowWallClock, timeWindow, wallClockInWindow } from "../rowConditions";
 import { type FilterState, hasActiveFilters, normalizeExt } from "./state";
 
 // --- client predicate --------------------------------------------------------
@@ -31,13 +31,14 @@ function rowKind(row: GridRow): string {
  */
 export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"): boolean {
   // `[from, until)`: in order, `to` covering the whole minute / second / day it names (server rule).
-  const { from, until } = timeWindow(filters.from, filters.to);
+  const window = timeWindow(filters.from, filters.to);
+  const { from, until } = window;
   if (from !== null || until !== null) {
-    // WHY: a wall clock of undetermined zone is no UTC instant; the server time condition (row_conditions) drops it too, so its written timestamp never meets an instant bound.
-    const at = rowWallClock(row) ? null : (parseInstant(row.timestamp)?.getTime() ?? null);
+    const at = parseInstant(row.timestamp)?.getTime() ?? null;
     if (at === null) return false;
-    if (from !== null && at < from) return false;
-    if (until !== null && at >= until) return false;
+    if (rowWallClock(row)) {
+      if (!wallClockInWindow(at, dateOnlyOf(row.timestamp) !== null, window)) return false;
+    } else if ((from !== null && at < from) || (until !== null && at >= until)) return false;
   }
   if (filters.statuses.length) {
     const ok = filters.statuses.some((s) =>

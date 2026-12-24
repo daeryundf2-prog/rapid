@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from array import array
 from bisect import bisect_left
+from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
 
@@ -91,3 +92,24 @@ def open_existing_listing(root: Path) -> ExistingListing:
         pass
     log.close()
     return ExistingListing(None)
+
+
+def folder_exists(root: Path, folder: Path) -> bool | None:
+    """Whether ``folder`` of the extracted tree ``root`` is a folder of the volume; ``None`` when no log was written.
+
+    WHY: recovered deleted files of the evidence can be the only reason that a folder is in the tree."""
+    path = existing_log_path(root.parent)
+    if not is_extraction_root(root) or not path.is_file():
+        return None
+    written = path.stat()
+    folders = _existing_folders(path, (written.st_mtime_ns, written.st_ino))
+    return None if folders is None else normalize_relative_key(folder.relative_to(root).as_posix()) in folders
+
+
+@lru_cache(maxsize=1)
+def _existing_folders(path: Path, _version: tuple[int, int]) -> frozenset[str] | None:
+    with path.open("rb") as log:
+        if json.loads(log.readline() or b"{}").get("log") != EXISTING_FILE_LOG_VERSION:
+            return None
+        rows = (json.loads(line) for line in log if b'"folder": true' in line)
+        return frozenset(normalize_relative_key(row["output_path"]) for row in rows if row.get("folder"))

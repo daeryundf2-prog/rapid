@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.json_safe import escape_lone_surrogates
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import (
@@ -16,7 +17,7 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import CSV_EXTRA_FIELDS_KEY, file_hashes, local_name
+from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, file_hashes, local_name
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -228,6 +229,7 @@ def collect_xml_events(
             computer=text_from_child(system, "Computer"),
             event_created_at=attr_from_child(system, "TimeCreated", "SystemTime"),
             data=data,
+            event_data=data,
             raw_preview=ET.tostring(event, encoding="unicode")[:2000],
             user_sid=attr_from_child(system, "Security", "UserID"),
             process_id=attr_from_child(system, "Execution", "ProcessID"),
@@ -439,7 +441,7 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 yield None, row
             else:
                 record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
-    except (OSError, UnicodeError, json.JSONDecodeError, NotStreamable) as exc:
+    except (OSError, NotStreamable, *JSON_READ_ERRORS) as exc:
         record_export_read_error(stats, exc)
 
 
@@ -453,9 +455,10 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
             if not line:
                 continue
             try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                record_export_row_failure(stats, {"line": line_number, "error": f"JSONDecodeError: {exc.msg}"})
+                row = evidence_json(line)
+            except JSON_READ_ERRORS as exc:
+                reason = exc.msg if isinstance(exc, json.JSONDecodeError) else exc
+                record_export_row_failure(stats, {"line": line_number, "error": f"{type(exc).__name__}: {reason}"})
                 continue
             if isinstance(row, Mapping):
                 yield line_number, row
@@ -470,7 +473,7 @@ def _event_list(path: Path) -> Iterable[object]:
             return iter_event_list(path, find_event_list(path))
         except NotStreamable:
             pass
-    payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    payload = evidence_json(path.read_text(encoding="utf-8-sig"))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, Mapping):

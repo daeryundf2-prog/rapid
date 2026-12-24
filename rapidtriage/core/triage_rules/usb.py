@@ -14,6 +14,7 @@ from .base import (
     Rule,
     RuleResult,
     evidence,
+    is_wall_clock,
     parse_time,
     register,
     select,
@@ -68,7 +69,7 @@ class NewDevice(Rule):
         if not ctx.has_incident_window:
             return None
         moment = row.time("first_install_at", "install_at", "timestamp")
-        if not ctx.in_incident(moment):
+        if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=moment))
 
@@ -123,7 +124,7 @@ class MassStorageActivity(Rule):
                     self.devices.append((row.ref, row.text("friendly_name", "product"), moments))
             return None
         moment = row.time("key_last_written_at", "last_written_at") or shortcut_written(row, ctx)
-        if moment is not None:
+        if moment is not None and not is_wall_clock(moment):
             self.activity.append(moment)
         return None
 
@@ -176,7 +177,7 @@ class NonStorageHid(Rule):
         enumerator = (row.text("enumerator") or row.text("device_instance_id").split("\\", 1)[0]).lower()
         if enumerator and enumerator in {str(item).lower() for item in self.param("exclude_enumerators", [])}:
             return None
-        if ctx.has_incident_window and not ctx.in_incident(moment):
+        if ctx.has_incident_window and not ctx.in_incident(moment, row.ref):
             return None
         result = RuleResult(evidence(device=row.text("friendly_name", "description", "product"), first_install_at=moment, class_hint=text[:120]))
         self.candidates.append((row.ref, minute, result))

@@ -2,6 +2,7 @@ import type { RunSummary, RunTree } from "../../../api/runs";
 import type { IconName } from "../../../icons";
 import { targetKey } from "../domains";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
+import { UNKNOWN_COUNT } from "./analysisCounts";
 import { NO_DATA_REASON } from "./domainCounts";
 import type { DomainRoute, TreeModelNode } from "./types";
 
@@ -215,7 +216,9 @@ export function questionNodes(
     const remark = answer?.remark;
     // WHY: while its artifact collector is still to run, no rows yet is not an answer.
     const waiting = !answer?.count && source?.count === undefined && Boolean(source?.disabledReason);
-    const count = waiting ? undefined : (answer?.count ?? undefined);
+    // WHY: the server names a result file it cannot read; the evidence rows it held are unknown, not 0.
+    const unread = !waiting && answer?.count === null && Boolean(remark);
+    const count = waiting ? undefined : unread ? UNKNOWN_COUNT : (answer?.count ?? undefined);
     const empty = count === 0;
     const reason = waiting
       ? source?.disabledReason
@@ -225,7 +228,7 @@ export function questionNodes(
           : (source?.disabledReason ?? NO_DATA_REASON)
         : undefined;
     const gap = empty && !waiting ? questionGap(question.id, tasks) : undefined;
-    const marker = waiting ? source?.marker : gap && GAP_LABEL[gap];
+    const marker = waiting ? source?.marker : unread ? "확인 못 함" : gap && GAP_LABEL[gap];
     return {
       id: `question:${question.id}`,
       label: question.label,

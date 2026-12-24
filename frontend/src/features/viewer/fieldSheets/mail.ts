@@ -16,6 +16,7 @@ export const MAIL_CORE: FieldDef[] = [
       date && !submit_time && !delivery_time ? { value: date, from: "date" } : null,
   },
   t(["timestamp"], "내보내기에 적힌 시각", "sent"),
+  { key: ["tsZone"], label: "시간대" },
   { key: ["folder"], label: "폴더" },
   { key: ["attachment_count"], label: "첨부", format: "number" },
 ];

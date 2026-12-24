@@ -14,7 +14,7 @@ from ..input_root import resolve_input_root
 from ..provider_progress import stage_cancelled
 from ..rules import RuleSet, StreamingTimelineAnnotator
 from .artifact_events import iter_artifact_events
-from .builder import TimelineBuilder
+from .builder import TimelineBuilder, event_types
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
     ListedMftRecords,
@@ -105,12 +105,14 @@ def run_timeline(
             builder.extend(iter_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats, mft_records=mft_records))
 
     event_type_counts: Counter[str] = Counter()
+    merged_type_counts: Counter[str] = Counter()
     source_counts: Counter[str] = Counter()
     kind_counts: Counter[str] = Counter()
     basis = TimeBasisCounts()
     earliest = latest = None
     for event in store:
         event_type_counts[str(event["event_type"])] += 1
+        merged_type_counts.update(event_types(event)[1:])
         source_counts[str(event["source"])] += 1
         kind_counts[str(event.get("timestamp_kind") or "")] += 1
         basis.add(event)
@@ -134,6 +136,7 @@ def run_timeline(
             "event_count": len(store),
             "source_counts": dict(source_counts),
             "event_type_counts": dict(event_type_counts),
+            "merged_event_type_counts": dict(merged_type_counts),
             "timestamp_kind_counts": dict(kind_counts),
             "earliest_event_at": earliest,
             "latest_event_at": latest,

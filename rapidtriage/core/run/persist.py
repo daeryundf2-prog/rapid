@@ -24,18 +24,27 @@ from ..case_db.base import CaseDatabaseError, now_iso
 from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.parallel_fts import parallel_index_workers
 from ..case_db.row_links import link_marked_rows
-from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
+from ..case_db.run_attribution import (
+    RUN_CASE_DB_NAME,
+    RUN_IMPORTED_ACTION,
+    RUN_OUTPUTS_MOVED_ACTION,
+    attributed_evidence_source_id,
+    outputs_moved,
+    run_import_attribution,
+)
 from ..case_db.run_search_rows import (
     index_run_rows,
     run_rows_digest,
     upgrade_run_import,
 )
+from ..case_db.superseded import record_superseded_rows
 from ..docs import extract_document_text
 from ..docs.archive_members import ContainerDocuments
 from ..evidence_text import json_text
 from ..provider_progress import CountMessage
+from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 
-CASE_DB_FILE_NAME = "rapidtriage-case.db"
+CASE_DB_FILE_NAME = RUN_CASE_DB_NAME
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
 SEARCH_BACKEND_FTS = "fts"
 SEARCH_BACKEND_SCAN = "scan"
@@ -202,7 +211,7 @@ def _last_completed_source(
     connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str, fingerprint: str | None,
 ) -> int | None:
     latest = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
-    if latest is None or attributed_evidence_source_id(connection, summary) != latest:
+    if latest is None or attributed_evidence_source_id(connection, summary, case_id=case_id) != latest:
         return None
     receipt = connection.execute(
         "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
@@ -219,6 +228,24 @@ def _last_completed_source(
     if params.get("input_fingerprint", fingerprint) != fingerprint:
         return None
     return latest
+
+
+def _run_before_resume(output_dir: Path) -> dict[str, object]:
+    """What the summary the resumed run has not replaced yet names: the run's case, and the folder it was made in when that was moved."""
+    try:
+        summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(summary, dict):
+        return {}
+    known: dict[str, object] = {}
+    persisted = summary.get("case_db")
+    if isinstance(persisted, dict) and persisted.get("case_id"):
+        known["case_db"] = {"case_id": persisted["case_id"]}
+    for made_in in (summary.get("recorded_output_dir"), summary.get("output_dir")):
+        if isinstance(made_in, str) and made_in and made_in != str(output_dir):
+            return {**known, "recorded_output_dir": made_in}
+    return known
 
 
 def _relink_bookmarks(
@@ -259,6 +286,9 @@ def build_run_case_db(
     row counts and, on failure, the error text. Never raises for import
     errors: a failed index leaves the run usable with the scan backend.
     """
+    # WHY: run_case reads the import receipts through this module, so a module-level import is an ImportError.
+    from ..case_db.run_case import run_case_in
+
     db_path = output_dir / CASE_DB_FILE_NAME
     started_at = time.time()
     record: dict[str, object] = {
@@ -269,6 +299,7 @@ def build_run_case_db(
     }
     summary = {
         "root": root,
+        "output_dir": str(output_dir),
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
     }
@@ -289,14 +320,11 @@ def build_run_case_db(
             pass
         database = CaseDatabase(db_path, bulk_load=created)
         with database.atomic_run_import() as (importer, connection):
-            case_ids = [run_case_id(output_dir), *legacy_run_case_ids(output_dir)]
-            if run_id:
-                case_ids.insert(0, f"run-{run_id}")
-            cases = {row[0] for row in connection.execute("SELECT case_id FROM case_record")}
-            case_id = next((candidate for candidate in case_ids if candidate in cases), run_case_id(output_dir))
+            before = {**summary, **_run_before_resume(output_dir)}
+            case_id = run_case_in(connection, before, run_id, new_case=run_case_id(output_dir)).case_id
             record["case_id"] = case_id
-            previous = _last_completed_source(connection, summary, case_id, input_fingerprint) if same_evidence else None
-            earlier = attributed_evidence_source_id(connection, summary)
+            previous = _last_completed_source(connection, before, case_id, input_fingerprint) if same_evidence else None
+            earlier = attributed_evidence_source_id(connection, before, case_id=case_id)
             if previous is not None:
                 try:
                     record["search_index_upgraded"] = upgrade_run_import(connection, previous, outputs)
@@ -330,6 +358,11 @@ def build_run_case_db(
                 if not same_rows:
                     index_run_rows(connection, previous, outputs)
                 record["reused"] = True
+                if outputs_moved(connection, previous, outputs):
+                    importer.add_audit_event(
+                        case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
+                        params_json=json_text(run_import_attribution(previous, outputs), sort_keys=True),
+                    )
             elif earlier is not None:
                 marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=same_evidence, linked_at=now_iso())
                 if marks["linked"] or marks["not_linked"]:
@@ -339,6 +372,8 @@ def build_run_case_db(
                         params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, sort_keys=True),
                         result="partial" if marks["not_linked"] else "ok",
                     )
+            if not record.get("reused") and (same := record_superseded_rows(connection, case_id, current)):
+                record["same_rows_of_earlier_imports"] = same
             if earlier is not None:
                 # WHY: the case JSON is written before the import commits. After a stop in between, the next resume
                 # finds the bookmarks on the right rows by their digests; the other order would lose the old rows' positions.

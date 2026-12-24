@@ -19,8 +19,8 @@ from ....core.jobs import (
 )
 from ....core.run.plan import plan_counts_brief
 from ..analysis_kinds import cross_case_eligibility
-from ..case_access import request_case_access
-from ..case_workspace import checked_run_summary_path
+from ..case_access import refuse_folder_of_another_case, request_case_access
+from ..case_workspace import CaseWorkspace, checked_run_summary_path
 from ..helpers import (
     direct_read_stats_payload,
     get_job,
@@ -91,7 +91,7 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
     }
 
 
-def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits) -> None:
+def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits, workspace: CaseWorkspace) -> None:
     """Create, import, list, read, remove, cancel and retry runs."""
     counted: dict[str, tuple[object, dict[str, int]]] = {}
 
@@ -106,7 +106,9 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
     async def create_run(request: RunCreateRequest) -> dict[str, Any]:
         def queue_run() -> str:
             run_request = run_request_from_body(request)
-            validate_run_evidence_source(run_request.approved_root or run_request.root, run_request.approved_inputs)
+            root = run_request.approved_root or run_request.root
+            validate_run_evidence_source(root, run_request.approved_inputs)
+            refuse_folder_of_another_case(store, workspace, run_request.output_dir, root, None)
             try:
                 return store.submit(run_request, owner=server_actor()).run_id
             except RunOutputDirBusy as exc:

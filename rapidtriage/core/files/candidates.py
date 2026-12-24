@@ -128,7 +128,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS:
+    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
@@ -522,6 +522,19 @@ def mark_unlisted_deleted_file(candidate: FileCandidate) -> None:
         source_path=candidate.path,
         limitation="삭제된 파일입니다. 원래 경로와 시각, 덮어쓰기 여부를 적은 기록이 이 결과에는 없습니다.",
     )
+
+
+def apply_incomplete_copy(candidate: FileCandidate, row: Mapping[str, object]) -> None:
+    """Mark a file the extraction could not copy in full: what the scan reads from it is not the original."""
+    listed = row.get("listing_size")
+    candidate.recovery["content_status"] = row["reason"]
+    candidate.recovery["listing_size"] = listed
+    candidate.recovery["confidence"] = "low"
+    original = f"원본은 {listed:,}바이트인데 " if isinstance(listed, int) else ""
+    candidate.recovery["limitations"] = [
+        *candidate.recovery.get("limitations", ()),
+        f"내용을 끝까지 꺼내지 못했습니다(확인 못 함). {original}사본은 {candidate.size:,}바이트이며, 크기와 해시는 원본의 값이 아닙니다.",
+    ]
 
 
 def _listed_only_candidate(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
+from ....core.evidence_json import decimal_number
 from ..registry.values import filetime_to_iso_ticks, registry_unix_time_iso
 from .constants import (
     AMCACHE_EXTENDED_SECTIONS,
@@ -58,7 +59,7 @@ def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
     sha1 = amcache_file_id_sha1(file_id)
     size = str(values.get("Size") or "")
     # WHY: evidence semantics: Windows hashes at most this many bytes (NVISO Labs, 2022-03-07, measured on Windows 10).
-    partial = bool(sha1) and section == "InventoryApplicationFile" and size.isdecimal() and int(size) > AMCACHE_SHA1_BYTES
+    partial = bool(sha1) and section == "InventoryApplicationFile" and (decimal_number(size) or 0) > AMCACHE_SHA1_BYTES
     return {
         "executable_path": str(values.get("LowerCaseLongPath") or values.get("FullPath") or ""),
         "program_name": str(values.get("Name") or ""),
@@ -122,10 +123,10 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
         return str(values.get(name) or "")
 
     if section == "InventoryDriverBinary":
-        link_seconds = get("DriverTimeStamp")
+        link_seconds = decimal_number(get("DriverTimeStamp")) or 0
         link_time = ""
-        if link_seconds.isdigit() and 0 < int(link_seconds) < 0xFFFFFFFF:
-            link_time = dt.datetime.fromtimestamp(int(link_seconds), tz=dt.timezone.utc).isoformat()
+        if 0 < link_seconds < 0xFFFFFFFF:
+            link_time = dt.datetime.fromtimestamp(link_seconds, tz=dt.timezone.utc).isoformat()
         return {
             "driver_path": key_name,
             "driver_name": get("DriverName"),
@@ -189,11 +190,11 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "program_id": get("ShortcutProgramId"),
         }
     if section == "DeviceCensus":
-        last_full_sync = get("lastFullSync")
+        last_full_sync = decimal_number(get("lastFullSync"))
         return {
             "census_category": key_name or "(root)",
             "os_version": get("OsVersion"),
-            "last_full_sync_at": filetime_to_iso_ticks(int(last_full_sync)) if last_full_sync.isdigit() else "",
+            "last_full_sync_at": filetime_to_iso_ticks(last_full_sync) if last_full_sync is not None else "",
             "os_oobe_at": amcache_us_datetime_iso(get("OSOOBEDateTime")),
         }
     return {}
@@ -338,8 +339,8 @@ def decode_amcache_schema_rows_native(hive: object) -> tuple[list[dict[str, obje
 def amcache_link_date_iso(value: str) -> str:
     """ISO text of a link date: ``MM/DD/YYYY HH:MM:SS`` text, or Unix seconds in Root\\File."""
     text = str(value or "").strip()
-    if text.isdigit():
-        return registry_unix_time_iso(int(text))
+    if (seconds := decimal_number(text)) is not None:
+        return registry_unix_time_iso(seconds)
     for pattern in ("%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
             return dt.datetime.strptime(text, pattern).replace(tzinfo=dt.timezone.utc).isoformat()

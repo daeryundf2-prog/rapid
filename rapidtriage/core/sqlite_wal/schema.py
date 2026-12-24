@@ -132,7 +132,7 @@ def sqlite_schema_profile(database_path: Path) -> dict[str, object]:
                 """
                 SELECT type, name, tbl_name, rootpage, sql
                 FROM sqlite_schema
-                WHERE name NOT LIKE 'sqlite_%'
+                WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!'
                 ORDER BY type, name
                 """
             ).fetchall()

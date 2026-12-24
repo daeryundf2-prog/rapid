@@ -28,6 +28,7 @@ from ..extraction_failures import (
     load_deleted_listing,
     load_extraction_inode_index,
     load_fat_listing,
+    load_incomplete_copy_index,
     normalize_relative_key,
     open_existing_listing,
 )
@@ -48,6 +49,7 @@ from .candidates import (
     apply_deleted_file,
     apply_existing_file,
     apply_fat_entry,
+    apply_incomplete_copy,
     apply_listing_times,
     build_fat_lost_candidate,
     build_file_candidate,
@@ -225,7 +227,7 @@ def run_files_scan(
         fuzzy_text_groups=duplicates.text_groups,
         fuzzy_profile=duplicates.text_stats,
     )
-    hash_cache_manifest = build_hash_cache_manifest()
+    hash_cache_manifest = build_hash_cache_manifest(scope=input_root.root_path.resolve())
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
     payload = {
         "command": "files",
@@ -602,6 +604,7 @@ class _CandidateWalk:
         extracted = self.extraction_stage is not None
         self.inode_index = load_extraction_inode_index(tree) if extracted else {}
         self.listing_times = load_listing_time_index(tree) if extracted else {}
+        self.incomplete_copies = load_incomplete_copy_index(tree) if extracted else {}
         self.fat_rows = load_fat_listing(tree)
         self.deleted_listing = load_deleted_listing(tree)
         self.existing_listing = open_existing_listing(tree)
@@ -831,6 +834,9 @@ class _CandidateWalk:
             if listing:
                 apply_listing_times(candidate, listing)
         self._apply_entry_log(candidate, file.key)
+        incomplete = self.incomplete_copies.get(file.key)
+        if incomplete is not None:
+            apply_incomplete_copy(candidate, incomplete)
         return candidate
 
     def _apply_entry_log(self, candidate: FileCandidate, key: str) -> None:

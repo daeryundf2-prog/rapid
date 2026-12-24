@@ -216,7 +216,9 @@ def handle_kakaotalk_macos_report(args: argparse.Namespace, parser: argparse.Arg
                 f"Databases: {summary['processed_database_count']}/{summary['database_count']}  "
                 f"SQLCipher opened: {summary['sqlcipher_opened_count']}  "
                 f"Plain SQLite opened: {summary['plain_sqlite_opened_count']}  "
-                f"Messages: {summary['message_count']}  "
+                f"Messages: {summary['message_count']}/{summary['message_row_count_total']}"
+                f"{'+' if summary['message_row_count_total_is_minimum'] else ''} "
+                f"({summary['message_export_status']}, databases not fully read: {summary['not_fully_read_database_count']})  "
                 f"Media refs: {summary['media_reference_count']}  "
                 f"Context truncated: {summary.get('context_truncated_table_count', 0)}"
             )

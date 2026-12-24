@@ -72,7 +72,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from ..evidence_zone import field_time_zone
+from ..filetime import is_date_only, is_undetermined_time
 from ..json_safe import json_default
 from ..triage_rules.base import EVENT_DATA_KEYS, parse_time
 from ..triage_rules.catalog import Catalog, load_catalog
@@ -467,12 +468,11 @@ def _round_robin(samples: Mapping[str, list[tuple[int, str, str, str, str | None
     return picked
 
 
-def _row_time(details: Mapping[str, object], plan: FamilyPlan) -> dt.datetime | None:
+def _row_time(details: Mapping[str, object], plan: FamilyPlan, artifact_type: str = "") -> dt.datetime | None:
     # WHY: a wall-clock timestamp of a row whose zone is unknown is no UTC instant, so it bounds no first or last sighting.
-    local = details.get("timestamp_timezone") in LOCAL_TIMEZONE_LABELS
-    hits = (read_column(details, candidates) for candidates in plan.time_keys)
-    for value in (*(hit[0] for hit in hits if hit is not None), details.get("timestamp")):
-        if local and event_timestamp_utc_ticks(value)[1] == "iso-no-offset-assumed-utc":
+    hits = [hit for candidates in plan.time_keys if (hit := read_column(details, candidates)) is not None]
+    for value, key in (*hits, (details.get("timestamp"), "timestamp")):
+        if is_undetermined_time(value, field_time_zone(artifact_type, details, key)) or is_date_only(value):
             continue
         moment = parse_time(value)
         if moment is not None:
@@ -514,7 +514,7 @@ def collect_row(
                 untabled[column.semantic] = untabled.get(column.semantic, 0) + 1
             continue
         if not timed:
-            moment, timed = _row_time(details, plan), True
+            moment, timed = _row_time(details, plan, artifact_type), True
         for item in iter_items(hit[0], column.semantic):
             if collector.add(
                 column.table,

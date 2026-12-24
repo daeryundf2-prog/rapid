@@ -62,6 +62,23 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe("fetchSearchPage on an index of an earlier version", () => {
+  it.each(["review:relevant", "near:(급여, 대장, 5)", "급여 AND 대장", "급여대장"])(
+    "%s shows the server's reason and never becomes a scan",
+    async (query) => {
+      const detail = "검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요";
+      const calls = installFetch({
+        "/search/query": () => jsonResponse({ detail, position: 0 }, 409),
+        "/search": scanOf(0),
+      });
+      const search = { ...SPEC, keywords: [query], queries: [query] };
+      await expect(fetchSearchPage("r1", { search, offset: 0, limit: PAGE })).rejects.toThrow(detail);
+      expect(calls).toHaveLength(1);
+      expect(useSearchActivity.getState().pending).toBeNull();
+    },
+  );
+});
+
 describe("fetchSearchPage on the index", () => {
   it("asks for rows only, then pages by the cursor of the page before", async () => {
     const calls = installFetch({ "/search/query": indexOf(300) });

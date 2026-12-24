@@ -116,6 +116,13 @@
             "type": "integer"
           }
         },
+        "merged_event_type_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "$comment": "Times of a type merged into an event of another type at the same instant (its labels)"
+        },
         "earliest_event_at": {
           "type": [
             "string",

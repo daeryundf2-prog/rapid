@@ -5,6 +5,7 @@ from __future__ import annotations
 import email
 import hashlib
 import re
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ from ..email_pst import (
 from ..windows.common import collect_user_homes, open_sqlite_snapshot
 from .constants import (
     _SECRET_MARKERS,
+    CALENDAR_ALL_DAY,
+    CALENDAR_DELETED_RECORD,
     CLIENT_IDS,
     CLIENT_LABELS_KO,
     CREDENTIAL_STORE_FILES,
@@ -36,6 +39,7 @@ from .constants import (
     MAX_MESSAGES_PER_ROOT,
     MAX_PREFS_BYTES,
     MAX_PROFILE_MBOX_BYTES,
+    MAX_SQLITE_ROWS,
     MOZ_EXPUNGED,
     MOZ_MARKED,
     MOZ_READ,
@@ -50,6 +54,7 @@ from .constants import (
 )
 from .mail_stores import (
     address_candidates,
+    calendar_time,
     iter_mbox_messages,
     mozilla_status,
     normalize_message_id,
@@ -220,7 +225,7 @@ class EmailClientsProvider:
         if status is not None:
             # Only Mozilla's status flags say whether a message is live; without them the state stays empty.
             deleted = "deleted-or-recovered-candidate" if status & MOZ_EXPUNGED else (deleted or "live")
-        message = mbox_message(parsed, folder=folder, deleted=deleted)  # type: ignore[arg-type]
+        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw)  # type: ignore[arg-type]
         if status is not None:
             message["read_state"] = "읽음" if status & MOZ_READ else "읽지 않음"
             message["x_mozilla_status"] = f"{status:04x}"
@@ -321,6 +326,14 @@ class EmailClientsProvider:
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
                             "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
 
+    @staticmethod
+    def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
+        """Rows of a client table up to the cap; a table that holds more says so in the row of the profile."""
+        rows = _rows(connection, table, MAX_SQLITE_ROWS + 1)
+        if len(rows) > MAX_SQLITE_ROWS:
+            run.cap(f"sqlite-row-cap:{table}")
+        return rows[:MAX_SQLITE_ROWS]
+
     def _gloda(self, run: _ClientRun, path: Path) -> None:
         if not _sqlite_ok(path):
             run.sources.append({"path": str(path), "format": "thunderbird-gloda", "status": "not-sqlite-or-too-large"})
@@ -330,13 +343,13 @@ class EmailClientsProvider:
             tables = _tables(connection)
             folders: dict[str, str] = {}
             if "folderlocations" in tables:
-                for row in _rows(connection, tables["folderlocations"]):
+                for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
             texts: dict[str, dict[str, object]] = {}
             if "messagestext_content" in tables:
                 texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(_rows(connection, tables["messages"])):
+                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:
@@ -374,8 +387,8 @@ class EmailClientsProvider:
                     emitted += 1
             people = 0
             if "identities" in tables and "contacts" in tables:
-                names = {str(row.get("id")): str(row.get("name") or "") for row in _rows(connection, tables["contacts"])}
-                for row in _rows(connection, tables["identities"]):
+                names = {str(row.get("id")): str(row.get("name") or "") for row in self._table_rows(run, connection, tables["contacts"])}
+                for row in self._table_rows(run, connection, tables["identities"]):
                     if str(row.get("kind") or "") != "email" or not row.get("value"):
                         continue
                     card = {"display_name": names.get(str(row.get("contactid")), ""), "emails": [str(row.get("value"))]}
@@ -394,7 +407,7 @@ class EmailClientsProvider:
         with open_sqlite_snapshot(path) as connection:
             tables = _tables(connection)
             if "properties" in tables:
-                for row in _rows(connection, tables["properties"]):
+                for row in self._table_rows(run, connection, tables["properties"]):
                     card = cards.setdefault(str(row.get("card")), {})
                     name = str(row.get("name") or "")
                     if name and len(card) < 64:
@@ -429,13 +442,13 @@ class EmailClientsProvider:
             tables = _tables(connection)
             properties: dict[tuple[object, str, object], dict[str, str]] = {}
             if "cal_properties" in tables:
-                for row in _rows(connection, tables["cal_properties"]):
+                for row in self._table_rows(run, connection, tables["cal_properties"]):
                     key = event_key(row, "item_id")
                     if key[1]:
                         properties.setdefault(key, {})[str(row.get("key") or "").upper()] = str(row.get("value") or "")
             attendees: dict[tuple[object, str, object], list[str]] = {}
             if "cal_attendees" in tables:
-                for row in _rows(connection, tables["cal_attendees"]):
+                for row in self._table_rows(run, connection, tables["cal_attendees"]):
                     key = event_key(row, "item_id")
                     if not key[1]:
                         continue
@@ -444,17 +457,26 @@ class EmailClientsProvider:
                     attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
-                for row in _rows(connection, tables["cal_events"]):
+                for row in self._table_rows(run, connection, tables["cal_events"]):
                     key = event_key(row, "id")
                     extra = properties.get(key, {})
-                    zone = str(row.get("event_start_tz") or "")
+                    zones = {name: str(row[name] or "") if name in row else None for name in ("event_start_tz", "event_end_tz")}
+                    zone = zones["event_start_tz"] or ""
+                    floating = zones["event_start_tz"] in ("", "floating")
+                    flags = row.get("flags")
+                    all_day = isinstance(flags, int) and bool(flags & CALENDAR_ALL_DAY)
+                    start = calendar_time(row.get("event_start"), zones["event_start_tz"], all_day=all_day)
+                    end = calendar_time(row.get("event_end"), zones["event_end_tz"], all_day=all_day)
                     event = {
                         "summary": str(row.get("title") or ""),
-                        "dtstart": prtime_iso(row.get("event_start")),
-                        "dtend": prtime_iso(row.get("event_end")),
-                        "all_day": zone == "floating" and bool(row.get("event_start")) and int(row.get("event_start") or 0) % 86_400_000_000 == 0,
+                        "dtstart": start["time"],
+                        "dtstart_timezone": start.get("zone"),
+                        "dtend": end["time"],
+                        "dtend_timezone": end.get("zone"),
+                        "all_day": all_day,
                         "timezone": zone,
-                        "timezone_status": "floating-local" if zone == "floating" else ("zoned" if zone else ""),
+                        "timezone_status": "all-day" if all_day else "floating-local" if floating else ("zoned" if zone else ""),
+                        "deleted_state": "deleted-or-recovered-candidate" if row.get("offline_journal") == CALENDAR_DELETED_RECORD else "",
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
@@ -579,6 +601,7 @@ class EmailClientsProvider:
         tables: list[dict[str, object]] = []
         decode_status = "not-attempted"
         decode_error = ""
+        page_states: dict[str, object] = {}
         if signature_ok and size <= MAX_ESE_BYTES:
             try:
                 with path.open("rb") as handle:
@@ -606,6 +629,11 @@ class EmailClientsProvider:
                         break
                 decode_status = "catalog-decoded" if database.tables else "no-tables"
                 decode_error = "; ".join(str(item) for item in database.errors[:5])
+                page_states = {
+                    "ese_unreadable_page_count": len({number for number, _reason in database.page_failures} - database.damaged_pages),
+                    "ese_damaged_page_count": len(database.damaged_pages),
+                    "ese_unchecked_page_count": len(database.unchecked_pages),
+                }
             except Exception as exc:  # the ESE decoder is bounded but a crafted file may still fail
                 decode_status = "decode-failed"
                 decode_error = f"{type(exc).__name__}: {exc}"[:300]
@@ -624,6 +652,8 @@ class EmailClientsProvider:
             "ese_decode_error": decode_error,
             "ese_tables": tables,
             "ese_table_count": len(tables),
+            # WHY: evidence: rows of a page that could not be read, or was written over, are missing from the counts.
+            **page_states,
             "address_candidates": candidates,
             "address_candidate_count": len(candidates),
             "address_scan_bytes": len(head),

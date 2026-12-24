@@ -65,6 +65,8 @@ def parse_type_values(
         if norm:
             cleaned.append(norm)
     unique = frozenset(cleaned)
+    if values and not unique:
+        raise ValueError(f"{param} 값이 비어 있습니다 — 값을 지정하거나 조건을 빼세요")
     if len(unique) > MAX_TYPE_FILTER_VALUES:
         raise ValueError(f"{param} 값은 최대 {MAX_TYPE_FILTER_VALUES}개까지 지정할 수 있습니다")
     return unique or None
@@ -207,16 +209,24 @@ def file_row_extension(row: Mapping[str, object]) -> str:
 
 
 def combine_predicates(
-    *predicates: Callable[[Mapping[str, object]], bool] | None,
-) -> Callable[[Mapping[str, object]], bool] | None:
+    *predicates: Callable[[Mapping[str, object]], bool | None] | None,
+) -> Callable[[Mapping[str, object]], bool | None] | None:
+    """All of ``predicates`` as one: ``None`` (undecided) when none answers ``False`` and one leaves the row undecided."""
     active = [pred for pred in predicates if pred is not None]
     if not active:
         return None
     if len(active) == 1:
         return active[0]
 
-    def combined(row: Mapping[str, object]) -> bool:
-        return all(pred(row) for pred in active)
+    def combined(row: Mapping[str, object]) -> bool | None:
+        verdict: bool | None = True
+        for pred in active:
+            answer = pred(row)
+            if answer is None:
+                verdict = None
+            elif not answer:
+                return False
+        return verdict
 
     return combined
 

@@ -101,7 +101,7 @@ def _state_filter(state: str) -> tuple[str, ...]:
 
 def _kind_filter(kind: str | None) -> tuple[str, ...]:
     kinds = tuple(part.strip() for part in (kind or "").split(",") if part.strip())
-    if any(item not in MEMORY_KINDS for item in kinds):
+    if (kind is not None and not kinds) or any(item not in MEMORY_KINDS for item in kinds):
         raise HTTPException(status_code=422, detail="kind는 fact, decision, open_item, hypothesis 중에서 고르세요.")
     return kinds
 

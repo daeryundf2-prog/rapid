@@ -10,6 +10,8 @@ from pathlib import Path
 
 from ....core.source_reader.sqlite_tables import (
     quote_sqlite_identifier,
+    sqlite_number,
+    sqlite_rowid_name,
     sqlite_text_only_sql,
 )
 from ....core.sqlite_snapshot import open_sqlite_snapshot
@@ -33,7 +35,7 @@ def first_sqlite_table_name(source_path: Path) -> str:
     try:
         with open_sqlite_snapshot(source_path) as connection:
             row = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 1"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name LIMIT 1"
             ).fetchone()
     except (sqlite3.DatabaseError, OSError):
         return ""
@@ -46,7 +48,7 @@ def list_sqlite_tables(connection: sqlite3.Connection) -> list[str]:
         SELECT name
         FROM sqlite_master
         WHERE type IN ('table', 'view')
-          AND name NOT LIKE 'sqlite_%'
+          AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
         ORDER BY name
         """
     ).fetchall()
@@ -179,7 +181,7 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
 
 def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:
     if value is None or isinstance(value, (int, float)):
-        return value
+        return sqlite_number(value)
     if isinstance(value, bytes):
         return f"<blob {len(value)} bytes sha256={compute_hashes_for_bytes(value)['sha256'][:16]}>"
     text = str(value)
@@ -212,8 +214,10 @@ def select_sqlite_rows(
         sqlite_text_only_sql(column) if column in text_only else quote_sqlite_identifier(column) for column in columns
     )
     try:
-        return connection.execute(f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {source_sql}", params), True
+        rowid_name = sqlite_rowid_name(connection, source_sql, params)
+        if rowid_name:
+            return connection.execute(f"SELECT {rowid_name} AS __rapid_source_rowid, {select_clause} FROM {source_sql}", params), True
     except sqlite3.DatabaseError as exc:
         if _sqlite_interrupted(exc):
             raise
-        return connection.execute(f"SELECT {select_clause} FROM {source_sql}", params), False
+    return connection.execute(f"SELECT {select_clause} FROM {source_sql}", params), False

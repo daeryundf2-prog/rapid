@@ -10,6 +10,8 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ...email_pst.constants import EXPORT_ITEM_LIMIT
 from ...email_pst.records import base_details
+from ..evidence_presence import EvidenceTree, Presence
+from .constants import SEARCH_EDB_PATH
 from .file_items import (
     FILE_TYPE,
     ITEM_PROPERTIES,
@@ -23,10 +25,9 @@ from .file_items import (
     page_row,
 )
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
-from .presence import EvidenceTree, Presence
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v2"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v3"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
@@ -78,11 +79,18 @@ def _has_no_row(kind: str, store: str, rest: str) -> bool:
     return len(parts) < (3 if kind == _NOTE else 2) or store == "winrt" and "ActivityData" in parts
 
 
+def _index_volume(index_path: Path) -> Path | None:
+    """The volume folder of a search index in its original place; ``None`` for one that is elsewhere."""
+    parts = tuple(part.casefold() for part in index_path.parts[-len(SEARCH_EDB_PATH) : -1])
+    at_home = parts == tuple(part.casefold() for part in SEARCH_EDB_PATH[:-1])
+    return index_path.parents[len(SEARCH_EDB_PATH) - 1] if at_home else None
+
+
 def search_index_rows(path: Path, inventory_hashes: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, object]]:
     """``(rows, what was read)`` of one ``Windows.edb`` or ``Windows.db``."""
     status = IndexReadStatus()
     reader = read_db_items if path.suffix.lower() == ".db" else read_edb_items
-    tree = EvidenceTree(path)
+    tree = EvidenceTree(_index_volume(path), system_volume=True)
     selection = _Selection(tree)
     mails: list[IndexItem] = []
     records: list[ArtifactRecord] = []
@@ -117,11 +125,12 @@ def _summary(
     status.limitations.extend(
         f"{_KIND_KO[kind]} 항목 {count:,}개는 상한에 걸려 행으로 만들지 않음" for kind, count in selection.left_out.items()
     )
-    lost = status.unreadable_items or status.unreadable_pages or status.unreadable_values or status.limitations
+    unsound = status.unreadable_pages or status.damaged_pages or status.suspect_pages
+    lost = unsound or status.unreadable_items or status.unreadable_values or status.limitations
     return {
         "status": "error" if status.error else "partial" if lost else "read",
         "table": status.table,
-        "table_decoded": bool(status.table and not status.error and (status.items or not status.unreadable_pages)),
+        "table_decoded": bool(status.table and not status.error and (status.items or not unsound)),
         "indexed_items": status.items,
         **mail_counts,
         "file_rows": types[FILE_TYPE] + types[MISSING_FILE_TYPE],
@@ -134,6 +143,8 @@ def _summary(
         "items_over_limit": dict(selection.left_out),
         "unreadable_items": status.unreadable_items,
         "unreadable_pages": status.unreadable_pages,
+        "damaged_pages": status.damaged_pages,
+        "unchecked_pages": status.unchecked_pages,
         "unreadable_values": dict(status.unreadable_values),
         "limitations": status.limitations,
         "error": status.error,
@@ -170,6 +181,16 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
     ]
     if any(count for count, _noun in lost):
         notes.append(f"{path.name}: 읽지 못한 색인 " + ", ".join(f"{noun} {count:,}개" for count, noun in lost if count))
+    if summary["damaged_pages"]:
+        notes.append(
+            f"{path.name}: 색인 페이지 {summary['damaged_pages']:,}개는 읽었지만 체크섬이 맞지 않음. "
+            "그 페이지의 행은 빠졌거나 값이 틀릴 수 있음(읽은 행에는 page_checksum 표시)"
+        )
+    if summary["unchecked_pages"]:
+        notes.append(
+            f"{path.name}: 색인 페이지 {summary['unchecked_pages']:,}개에는 체크섬이 없음(옛 형식이거나 다른 내용이 덮어쓴 페이지). "
+            "그 페이지의 행이 빠졌거나 값이 틀려도 알 수 없음"
+        )
     if summary["limitations"]:
         notes.append(f"{path.name}: " + "; ".join(str(item) for item in summary["limitations"]))
     if summary["error"]:

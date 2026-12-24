@@ -12,6 +12,7 @@ from .candidates import _CLAIM_END, _buffer_matches, _build_candidate_entry, _Cl
 from .publication import _stage_extracts
 from .signatures import STATUS_REJECTED, CarvingError, CarvingSignature
 from .sources import SCAN_CHUNK_BYTES, _hash_window, _open_source, _SourceStamp
+from .zip_members import ZipMembers
 
 SCAN_OVERLAP_BYTES = 4096
 # With ``count_rejected=False`` (API) a signature kind whose rejections in one source exceed
@@ -94,6 +95,7 @@ def _scan_source(
             if _hash_window(source, read_limit, copy_to=handle) != expected_sha256:
                 raise CarvingError(f"input source changed before scan: {path}")
             handle.seek(0)
+        zip_members = ZipMembers(lambda at, size: _read_probe(handle, b"", 0, at, size, read_limit), read_limit)
         while True:
             if check_cancel is not None:
                 check_cancel()
@@ -118,6 +120,8 @@ def _scan_source(
                 if counted >= remaining:
                     break
                 if claims.covers(signature.group, offset) or signature.kind in capped_kinds:
+                    continue
+                if signature.group == "zip" and zip_members.belongs_to_seen_archive(offset, generic=signature.fallback):
                     continue
                 if check_cancel is not None:
                     check_cancel()
@@ -150,6 +154,8 @@ def _scan_source(
                 if entry is None:
                     continue  # silently not this format
                 claims.claim(signature, entry)
+                if signature.group == "zip" and entry.get("status") != STATUS_REJECTED:
+                    zip_members.cover(int(entry["end_offset"]))  # type: ignore[call-overload]
                 entry.pop(_CLAIM_END, None)
                 if count_rejected or entry.get("status") != STATUS_REJECTED:
                     counted += 1

@@ -8,6 +8,8 @@ import struct
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime
+from email import message_from_bytes
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -15,6 +17,9 @@ from rapidtriage.artifacts.email import EmailArtifactsProvider
 from rapidtriage.cli import main
 from rapidtriage.core.doc_text.ole import OleError, OleFile, OleStream
 from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.mail_decoding import MAIL_POLICY, parse_mail_date
+from rapidtriage.core.pst.mail import to_message
+from rapidtriage.core.pst.msg import MsgFile
 from tests.msg_builder import (
     FLOAT64,
     msg_compound,
@@ -122,6 +127,25 @@ class ItemTests(MsgCase):
                 self.assertEqual((row["subject"], row["body_preview"]), ("똠방각하 견적", "펩시 콜라"))
                 self.assertEqual(row["attachments"][0]["filename"], "계약서.hwp")
                 self.assertEqual((row["text_codecs"], row["code_page_source"]), ([codec], source))
+
+    def test_a_date_without_a_zone_is_utc_neither_in_the_row_nor_in_the_shown_mail(self) -> None:
+        cases = (
+            ("Mon, 05 Jan 2026 09:30:00", "2026-01-05T09:30:00", "local-unknown"),
+            ("Mon, 05 Jan 2026 09:30:00 KST", "2026-01-05T09:30:00", "local-unknown"),
+            ("Mon, 05 Jan 2026 09:30:00 -0000", "2026-01-05T09:30:00Z", None),
+            ("Mon, 05 Jan 2026 09:30:00 +0900", "2026-01-05T00:30:00Z", None),
+        )
+        for header, sent, zone in cases:
+            item = mail("날짜", props={(0x007D, STRING): f"Date: {header}\r\n\r\n"}, attachments=[attached("a.txt", b"a")])
+            for stored in ((0x0039, TIME), (0x0E06, TIME)):
+                del item.props[stored]
+            data = msg_file(item)
+            message, attachment = (row.details for row in self.rows(data))
+            shown = message_from_bytes(to_message(MsgFile(data).item, attachment_limit=1024).as_bytes(), policy=MAIL_POLICY)
+            with self.subTest(header=header):
+                self.assertEqual((message["sent_at"], message.get("sent_at_timezone")), (sent, zone))
+                self.assertEqual((attachment["message_date"], attachment.get("message_date_timezone")), (sent, zone))
+                self.assertEqual(parse_mail_date(str(shown["Date"])), datetime.fromisoformat(sent.replace("Z", "+00:00")))
 
     def test_bodies_in_html_and_compressed_rtf(self) -> None:
         page = "<html><body><p>첫 줄&nbsp;&amp;</p><p>둘째</p></body></html>"

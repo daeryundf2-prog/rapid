@@ -10,8 +10,10 @@ from collections.abc import Iterator, Mapping
 from email.utils import getaddresses, parseaddr
 from typing import NamedTuple
 
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..mail_decoding import parse_mail_date
 from .base import (
+    WALL_CLOCK,
     FlagContext,
     RowRef,
     RowView,
@@ -22,6 +24,8 @@ from .base import (
     email_domain,
     evidence,
     extension,
+    is_wall_clock,
+    least_gap,
     org_domain,
     parse_time,
     register,
@@ -130,7 +134,7 @@ def received_times(row: RowView) -> list[dt.datetime]:
             continue
         moment = parse_mail_date(line.rsplit(";", 1)[1].strip())
         if moment is not None:
-            times.append(moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc))
+            times.append(moment if moment.tzinfo else moment.replace(tzinfo=WALL_CLOCK))
     return times
 
 
@@ -140,8 +144,8 @@ def header_date(row: RowView) -> dt.datetime | None:
         return None
     moment = parse_mail_date(text)
     if moment is None:
-        return parse_time(text)  # ISO-8601 (normalised PST rows)
-    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+        return parse_time(text, UNDECLARED_WALL_CLOCK_TIMEZONE)  # ISO-8601 (normalised PST rows)
+    return moment if moment.tzinfo else moment.replace(tzinfo=WALL_CLOCK)
 
 
 def sender_address(row: RowView) -> str:
@@ -313,7 +317,7 @@ class DateReceivedSkew(Rule):
         received = received_times(row)
         if date is None or not received:
             return None
-        skew = abs((received[0] - date).total_seconds())
+        skew = abs(least_gap(received[0], date))
         if skew <= float(self.param("max_skew_hours", 24)) * 3600:
             return None
         return RuleResult(evidence(date=date, received=received[0], skew_hours=round(skew / 3600, 1)))
@@ -488,12 +492,15 @@ def mailbox_time(row: RowView, now: dt.datetime) -> dt.datetime | None:
 
 
 def attachment_inline(item: Mapping[str, object]) -> bool:
-    """Inline body part (signature / embedded image): ``inline`` flag, ``Content-Disposition: inline`` or an image with a Content-ID."""
+    """Image shown in the body (signature, pasted picture): ``inline`` flag, ``Content-Disposition: inline`` or a Content-ID.
+
+    Another file type marked ``inline`` (Apple Mail sends PDFs so) is a sent file."""
     if as_bool(item.get("inline")) is True:
         return True
+    content_type = str(item.get("content_type") or "").lower()
     if str(item.get("content_disposition") or "").strip().lower() == "inline":
-        return True
-    return bool(item.get("content_id")) and str(item.get("content_type") or "").lower().startswith("image/")
+        return not content_type or content_type.startswith("image/")
+    return bool(item.get("content_id")) and content_type.startswith("image/")
 
 
 def attachment_total(row: RowView) -> int:
@@ -585,7 +592,7 @@ class ExternalBulkAttachments(Rule):
             external = sorted({target for target in fact.targets if org_domain(target.rsplit("@", 1)[-1]) != owner_org})
             if external:
                 try:
-                    day = (fact.moment + offset).date()
+                    day = (fact.moment if is_wall_clock(fact.moment) else fact.moment + offset).date()
                 except OverflowError:
                     day = fact.moment.date()
                 days[(fact.mailbox, day)].append((fact.ref, fact.count, external))

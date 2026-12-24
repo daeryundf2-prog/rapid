@@ -1,6 +1,28 @@
+import { flatValue } from "../../../utils/flatValue";
 import { eventSummaryKo, fieldOf } from "../../derived/derivedFields";
 import { fromEventData, fromNested, isLogonEvent } from "./fieldValues";
 import { type FieldDef, t } from "./model";
+
+// WHY: evidence: S-1-0-0 (Nobody) fills the unused side of an event; it is no account.
+const NULL_SID = "S-1-0-0";
+const SID_NAMES: Record<string, readonly string[]> = {
+  TargetUserName: ["TargetUserSid", "TargetSid"],
+  SubjectUserName: ["SubjectUserSid"],
+};
+
+// WHY: evidence: the SID must come from the same side of the event as the account shown as 사용자.
+const accountSid: NonNullable<FieldDef["derive"]> = (fields) => {
+  const names = SID_NAMES[flatValue(fields.user_name_source)] ?? [
+    "TargetUserSid",
+    "SubjectUserSid",
+    "UserSid",
+  ];
+  for (const name of names) {
+    const hit = fromEventData(name)(fields);
+    if (hit && flatValue(hit.value) !== NULL_SID) return hit;
+  }
+  return null;
+};
 
 export const EVENT_CORE: FieldDef[] = [
   { key: ["event_id", "eventId", "EventID"], label: "이벤트 ID", format: "mono" },
@@ -23,8 +45,9 @@ export const EVENT_CORE: FieldDef[] = [
     key: ["user_sid", "sid", "subject_user_sid"],
     label: "사용자 SID",
     format: "sid",
-    derive: fromEventData("TargetUserSid", "SubjectUserSid", "UserSid"),
+    derive: accountSid,
   },
+  { key: ["record_user_sid"], label: "기록한 계정 SID", format: "sid" },
   { key: "subject_user_name", label: "주체 사용자", derive: fromEventData("SubjectUserName") },
   { key: "target_user_name", label: "대상 사용자", derive: fromEventData("TargetUserName") },
   { key: "target_domain_name", label: "대상 도메인", derive: fromEventData("TargetDomainName") },
@@ -68,6 +91,8 @@ export const EVENT_CORE: FieldDef[] = [
     derive: fromEventData("NewProcessName", "ProcessName", "Image"),
   },
   { key: ["process_id"], label: "프로세스 ID", format: "mono" },
+  { key: ["process_id_source"], label: "프로세스 ID 출처" },
+  { key: ["record_process_id"], label: "기록한 프로세스 ID", format: "mono" },
   { key: ["thread_id"], label: "스레드 ID", format: "mono" },
   { key: ["command_line"], label: "명령줄", format: "mono", derive: fromEventData("CommandLine") },
   {

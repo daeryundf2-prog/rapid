@@ -5,13 +5,13 @@ from __future__ import annotations
 import codecs
 import csv
 import io
-import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from ..core.evidence_json import evidence_json
 from ..core.models import ArtifactRecord
-from ._shared import CSV_EXTRA_FIELDS_KEY
+from ._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 
 EXPORT_JSON_LINES_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 _READ_SIZE = 1 << 20
@@ -87,8 +87,8 @@ class ExportRows:
             if not line:
                 continue
             try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
+                row = evidence_json(line)
+            except JSON_READ_ERRORS:
                 row = None
             if isinstance(row, Mapping):
                 yield row
@@ -98,9 +98,9 @@ class ExportRows:
 
     def _json_document(self, text: io.TextIOWrapper) -> Iterator[Mapping[str, object]]:
         try:
-            payload = json.loads(text.read())
-        except json.JSONDecodeError as exc:
-            self.error = f"JSONDecodeError: {exc}"
+            payload = evidence_json(text.read())
+        except JSON_READ_ERRORS as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
             return
         rows = payload.get("rows") if isinstance(payload, Mapping) else payload
         found = [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []

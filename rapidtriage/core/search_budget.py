@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 
 SCAN_BUDGET_ENV = "RAPIDTRIAGE_SEARCH_SCAN_BUDGET_SECONDS"
 DEFAULT_SCAN_BUDGET_SECONDS = 20.0
@@ -31,16 +32,25 @@ def resolve_scan_budget_seconds(value: float | None = None) -> float:
 
 
 class SourceScan:
-    """Per-source scan slice: counts rows and enforces the slice deadline."""
+    """Per-source scan slice: counts rows and enforces the slice deadline.
 
-    __slots__ = ("deadline", "elapsed", "matches", "rows", "source", "started", "stopped")
+    ``unchecked`` counts the rows that were read but not searched to their end in time,
+    ``unread_documents`` the documents whose text could not be read again.
+    """
+
+    __slots__ = (
+        "deadline", "elapsed", "matches", "rows", "source", "started", "stopped", "unchecked", "unread_documents", "unread_outputs",
+    )
 
     def __init__(self, source: str, deadline: float | None) -> None:
         self.source = source
         self.deadline = deadline
         self.rows = 0
         self.matches = 0
+        self.unchecked = 0
         self.stopped = ""
+        self.unread_documents = 0
+        self.unread_outputs: list[str] = []
         self.started = time.monotonic()
         self.elapsed = 0.0
 
@@ -52,6 +62,11 @@ class SourceScan:
         self.rows += 1
         return True
 
+    def unreadable(self, path: Path) -> None:
+        """Note an output file that is missing or damaged: what it held was not searched."""
+        if path.name not in self.unread_outputs:
+            self.unread_outputs.append(path.name)
+
     def finish(self, *, matches: int, limit_reached: bool) -> None:
         self.matches = matches
         if not self.stopped and limit_reached:
@@ -62,9 +77,12 @@ class SourceScan:
         return {
             "rows": self.rows,
             "matches": self.matches,
-            "complete": not self.stopped,
+            "complete": not (self.stopped or self.unchecked or self.unread_documents or self.unread_outputs),
+            "unchecked_rows": self.unchecked,
             "stopped": self.stopped or None,
             "elapsed_ms": round(self.elapsed * 1000, 1),
+            **({"unread_documents": self.unread_documents} if self.unread_documents else {}),
+            **({"unread_outputs": list(self.unread_outputs)} if self.unread_outputs else {}),
         }
 
 
@@ -101,7 +119,15 @@ class SearchBudget:
 
     @property
     def truncated(self) -> bool:
-        return any(scan.stopped == "budget" for scan in self.sources.values())
+        return any(scan.stopped == "budget" or scan.unchecked for scan in self.sources.values())
+
+    @property
+    def unread_outputs(self) -> list[str]:
+        return sorted({name for scan in self.sources.values() for name in scan.unread_outputs})
+
+    @property
+    def unread_documents(self) -> int:
+        return sum(scan.unread_documents for scan in self.sources.values())
 
     def elapsed_ms(self) -> float:
         return round((time.monotonic() - self.started) * 1000, 1)

@@ -7,9 +7,11 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
+from ..report_markdown import markdown_code, markdown_line
 from ..report_text import TIME_ORIGIN_LABELS, event_text, label, row_limits
 from .spool import EventSpool, encode_event
 from .times import _is_wall_clock
@@ -62,7 +64,7 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
         "",
         time_basis_header(basis),
         (
-            f"- 증거 시스템 시간대: `{evidence_tz.get('name')}` ("
+            f"- 증거 시스템 시간대: {markdown_code(evidence_tz.get('name'))} ("
             + (f"UTC{evidence_tz.get('utc_offset')}, " if evidence_tz.get("utc_offset") else "")
             + f"bias {evidence_tz.get('bias_minutes')} min, 레지스트리 보고)"
             if isinstance(evidence_tz, Mapping)
@@ -119,8 +121,10 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
     lines.extend(["## 이벤트 종류별 수", ""])
     event_type_counts = summary.get("event_type_counts", {})
     if isinstance(event_type_counts, dict) and event_type_counts:
-        for name, count in sorted(event_type_counts.items()):
-            lines.append(f"- `{name}`: {count}")
+        merged = as_mapping(summary.get("merged_event_type_counts"))
+        for name in sorted({*event_type_counts, *merged}):
+            note = f" (같은 시각의 다른 종류 이벤트에 합쳐진 {merged[name]}건 별도)" if merged.get(name) else ""
+            lines.append(f"- `{name}`: {event_type_counts.get(name, 0)}{note}")
     else:
         lines.append("- 없음")
 
@@ -143,8 +147,22 @@ def _event_line(event: Mapping[str, object]) -> str:
     kind_text = f" [{kind}]" if kind else ""
     return (
         f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-        f"`{event.get('path')}`: {event_text(event.get('summary'))}{suffix}"
+        f"{markdown_code(event.get('path'))}: {markdown_line(event_text(event.get('summary')))}{suffix}"
     )
+
+
+_OTHER_RECYCLE_BODIES = {
+    "empty": "$R이 비었음",
+    "zero-filled": "$R 내용이 전부 0",
+    "size-mismatch": "$R 크기가 기록과 다름",
+    "reused": "$R 저장 자리를 다른 파일이 씀",
+    "partly-reused": "$R 저장 자리 일부를 다른 파일이 씀",
+    "unconfirmed": "복구한 $R이 원래 내용인지 확인 못 함",
+    "incomplete-copy": "$R을 이미지에서 끝까지 꺼내지 못함",
+    "folder-files": "지워진 폴더 안의 파일을 복구함",
+    "unreadable": "$R을 읽지 못함",
+    "ambiguous": "$R이 어느 것인지 알 수 없음",
+}
 
 
 class ActivityCounts:
@@ -170,9 +188,7 @@ class ActivityCounts:
         active, recovered, recycle = self.active, self.recovered, self.recycle
 
         def by_type(counter: Counter[str]) -> str:
-            ordered = sorted(
-                counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0])
-            )
+            ordered = sorted(counter.items(), key=lambda item: ((number := decimal_number(item[0])) is None, number or 0, item[0]))
             return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
 
         lines = ["## 활동 집계", ""]
@@ -183,10 +199,12 @@ class ActivityCounts:
                 ": 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
             )
         if recycle:
+            unknown = sum(count for status, count in recycle.items() if status not in ("present", "missing", *_OTHER_RECYCLE_BODIES))
             lines.append(
                 f"- 휴지통($I) 항목: {sum(recycle.values())}건. 대응 $R 본문 있음 {recycle['present']}건,"
                 f" 대응 본문 없음 {recycle['missing']}건"
-                + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
+                + "".join(f", {shown} {recycle[status]}건" for status, shown in _OTHER_RECYCLE_BODIES.items() if recycle[status])
+                + (f", 확인 불가 {unknown}건" if unknown else "")
             )
         if len(lines) == 2:
             lines.append("- 해당 없음")

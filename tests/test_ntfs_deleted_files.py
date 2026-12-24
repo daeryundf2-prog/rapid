@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.filesystem import collect_recycle_bin_artifacts
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.extraction_failures import (
@@ -285,6 +286,21 @@ class SleuthKitDeletedFileTests(unittest.TestCase):
         taken = rows["docs/old name.txt"]
         self.assertEqual((taken["fs_modified_at"], taken["recovery"]["content_state"]), (None, "reused"))
         self.assertIn("이 파일의 것이 아니고", taken["recovery"]["limitations"][0])
+
+    def test_an_emptied_bin_is_not_a_live_one(self) -> None:
+        """Sleuth Kit writes the deleted $I and $R files to their old place in the bin; only fls says that they are deleted."""
+        user = "$Recycle.Bin/S-1-5-21-1-2-3-1001"
+        index = b"".join(value.to_bytes(8, "little") for value in (1, 12, 130_717_015_020_000_000)) + "C:\\a.txt".encode("utf-16le").ljust(520, b"\x00")
+        files = {"30": (f"{user}/$IAAAAAA.txt", index), "31": (f"{user}/$RAAAAAA.txt", b"twelve bytes"), "32": (f"{user}/$IBBBBBB.txt", index)}
+        for inode, (name, body) in files.items():
+            self.write(name, body)
+            self.content[inode] = body
+            self.listing += listed(f"{'r/r' if inode == '32' else '-/r *'} {inode}-128-1", name, len(body))
+        self.recover()
+        rows = {Path(row.path).name: row.details for row in collect_recycle_bin_artifacts(self.root)}
+        states = {name: (row["index_file_state"], row["recovery"]["deletion_state"], row["recycle_body_status"]) for name, row in rows.items()}
+        self.assertEqual(states, {"$IAAAAAA.txt": ("deleted", "unknown", "unconfirmed"), "$IBBBBBB.txt": ("live", "recycled", "missing")})
+        self.assertIn("may have been restored", " ".join(rows["$IAAAAAA.txt"]["recovery"]["limitations"]))
 
     def test_a_mixed_file_that_cannot_be_separated_is_neither_existing_nor_deleted(self) -> None:
         summary, rows = self.recover(unreadable="10")

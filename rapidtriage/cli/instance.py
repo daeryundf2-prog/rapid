@@ -1,4 +1,4 @@
-"""One web server per address: find a running one before the app loads, and wait for the new one to answer.
+"""One web server per address and run list: find a running one before the app loads, and wait for the new one to answer.
 
 Nothing here imports the app or reads the session token.
 """
@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from ..core.audit import try_lock_file
 from ..core.jobs import default_state_path
@@ -22,6 +23,8 @@ HEALTH_PATH = "/api/health"
 PROBE_SECONDS = 2.0
 POLL_SECONDS = 0.2
 START_WAIT_SECONDS = 60.0
+RUN_LIST_WAIT_SECONDS = 10.0
+RUN_LIST_LOCK_NAME = "web-server.lock"
 
 RUNNING_MESSAGE = """RapidTriage가 이미 실행 중입니다: {url}
 처음 실행할 때 열린 브라우저 창을 그대로 사용하세요.
@@ -31,6 +34,11 @@ STARTING_MESSAGE = """다른 RapidTriage가 {url} 주소로 시작하는 중이�
 잠시 기다린 뒤 다시 실행하세요. 계속 같으면 먼저 실행한 콘솔 창을 닫은 뒤 다시 실행하세요."""
 PORT_TAKEN_MESSAGE = """포트 {port}번을 사용할 수 없어 RapidTriage를 시작하지 못했습니다. 다른 프로그램이 사용 중이거나 Windows가 예약한 포트입니다.
 다른 포트로 실행하세요. 예: rapidtriage web --port {other}"""
+
+RUN_LIST_TAKEN_MESSAGE = """RapidTriage가 다른 주소에서 이미 실행 중입니다: {url}
+서버 두 개가 한 폴더({folder})의 처리 작업 목록과 사건 목록을 함께 쓰면 진행 중인 작업이 중단된 것으로 바뀌고 목록이 서로 지워지므로 시작하지 않습니다.
+실행 중인 콘솔을 사용하거나, 그 콘솔 창에서 Ctrl+C로 종료한 뒤 다시 실행하세요.
+따로 실행해야 하면 환경 변수 RAPIDTRIAGE_STATE_PATH에 다른 폴더의 목록 파일을 지정하세요. 같은 폴더의 다른 파일로는 시작하지 않습니다."""
 
 
 class ServerAlreadyRunning(Exception):
@@ -89,12 +97,55 @@ def port_is_free(host: str, port: int) -> bool:
     return True
 
 
+def _lock_run_list(path: Path) -> int | None:
+    """A lock on ``path``; ``None`` when this folder cannot be locked. Raises when another server holds it."""
+    deadline = time.monotonic() + RUN_LIST_WAIT_SECONDS
+    try:
+        while (descriptor := try_lock_file(path)) is None:
+            if time.monotonic() >= deadline:
+                raise ServerAlreadyRunning(
+                    RUN_LIST_TAKEN_MESSAGE.format(url=_recorded_url(path) or "주소 확인 못 함", folder=path.parent)
+                )
+            time.sleep(POLL_SECONDS)
+    except OSError:
+        return None
+    return descriptor
+
+
+@contextmanager
+def _claimed_run_list(url: str) -> Iterator[None]:
+    """Hold the run list for the server at ``url``. Opening it marks the runs of its last server as interrupted."""
+    descriptor = _lock_run_list(default_state_path().with_name(RUN_LIST_LOCK_NAME))
+    try:
+        if descriptor is not None:
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, f" {url}".encode())
+        yield
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _recorded_url(path: Path) -> str:
+    """The address the holder of the lock file wrote behind its first byte (Windows refuses reads of the locked byte)."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.lseek(descriptor, 1, os.SEEK_SET)
+            return os.read(descriptor, 200).decode("utf-8", "replace")
+        finally:
+            os.close(descriptor)
+    except OSError:
+        return ""
+
+
 @contextmanager
 def claimed_address(host: str, port: int) -> Iterator[None]:
     """Hold ``host``:``port`` for this process, or raise :class:`ServerAlreadyRunning`.
 
     The app takes seconds to load before it listens, so a double click starts two processes that
     both see a free port. A lock file beside the run list makes the second one wait for the first.
+    A server on another port is refused too while one uses the same run list.
     """
     url = f"http://{browser_host(_reachable_host(host))}:{port}"
     deadline = time.monotonic() + START_WAIT_SECONDS
@@ -116,7 +167,8 @@ def claimed_address(host: str, port: int) -> Iterator[None]:
             raise ServerAlreadyRunning(
                 RUNNING_MESSAGE.format(url=url) if running else PORT_TAKEN_MESSAGE.format(port=port, other=port % 65535 + 1)
             )
-        yield
+        with _claimed_run_list(url):
+            yield
     finally:
         if descriptor != -1:
             os.close(descriptor)

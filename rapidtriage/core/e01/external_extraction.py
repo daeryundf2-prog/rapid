@@ -3,22 +3,12 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..e01_native import media
 from ..e01_native.vss_volume import blkcat_volume, image_volume, write_vss_volume_copy
 from ..ewf_chunks import acquisition_error_facts
-from ..extraction_failures import (
-    StreamRunner,
-    default_stream_runner,
-    gap_recovery_enabled,
-    gap_recovery_workers,
-    record_tsk_recover_stderr,
-    run_extraction_gap_recovery,
-    text_runner_stream_adapter,
-)
-from ..process_bounds import run_bounded_command
+from ..extraction_failures import StreamRunner
 from .checkpoint import (
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
@@ -34,7 +24,7 @@ from .contract import (
     ToolResolver,
 )
 from .damage_warnings import UNCHECKED_CHUNKS_WARNING, acquisition_error_warnings
-from .fat_times import record_fat_times
+from .gap_stage import resolve_stream_runner, run_extraction_gap_stage
 from .partitions import (
     build_partition_selection_metadata,
     fsstat_filesystem_description,
@@ -42,6 +32,7 @@ from .partitions import (
     mmls_first_filesystem,
     parse_mmls_partitions,
     select_mmls_filesystem,
+    selected_partition_bytes,
 )
 from .recovered_root import (
     build_recovered_root_manifest,
@@ -49,10 +40,11 @@ from .recovered_root import (
 )
 from .result import E01ExtractionResult
 from .segments import describe_source_integrity, discover_e01_segments
+from .stage_folder import refuse_other_partition
 from .tools import (
     command_record,
-    default_runner,
     e01_preflight_summary,
+    run_sized_command,
     sleuthkit_direct_e01_probe,
     sleuthkit_direct_fs_probe,
     tsk_recover_timeout_seconds,
@@ -81,88 +73,6 @@ def probe_direct_ewf(
             command_record("whole-volume-filesystem-detection", ["fsstat", "-o", "0", str(source_path)], volume)
         )
     return None, volume
-
-
-def _resolve_stream_runner(runner: CommandRunner, stream_runner: StreamRunner | None) -> tuple[StreamRunner, int]:
-    if stream_runner is not None:
-        return stream_runner, 1
-    if runner is default_runner:
-        return default_stream_runner, gap_recovery_workers()
-    return text_runner_stream_adapter(runner), 1
-
-
-def run_e01_extraction_gap_stage(
-    *,
-    stage: Path,
-    extract_dir: Path,
-    raw_image: Path | Sequence[Path],
-    start_sector: int,
-    sector_size: int,
-    runner: CommandRunner,
-    stream_runner: StreamRunner | None,
-    tool_resolver: ToolResolver,
-    tsk_stderr: str | None,
-    checkpoint_payload: dict[str, object],
-    checkpoint_path: Path,
-    command_history: list[dict[str, object]],
-) -> list[str]:
-    """P14/P15/P17: persist tsk_recover stderr, then recover coverage gaps.
-
-    Never fails the extraction: errors become a ``failed`` stage row plus a warning.
-    """
-    warnings: list[str] = []
-    gap_row: dict[str, object]
-    missing = [tool for tool in ("fls", "icat") if tool_resolver(tool) is None]
-    if not gap_recovery_enabled() or missing:
-        if tsk_stderr is not None:
-            record_tsk_recover_stderr(stage, extract_dir, tsk_stderr)
-        if missing and gap_recovery_enabled():
-            gap_row = {"status": "skipped", "reason": "missing tools", "missing_tools": missing}
-            warnings.append(
-                "Sleuth Kit fls/icat not found; long-path, zero-byte, and ADS coverage gaps of tsk_recover were not recovered."
-            )
-        else:
-            gap_row = {"status": "skipped", "reason": "disabled by RAPIDTRIAGE_E01_GAP_RECOVERY"}
-    else:
-        effective_runner, workers = _resolve_stream_runner(runner, stream_runner)
-        try:
-            summary = run_extraction_gap_recovery(
-                stage=stage,
-                extract_dir=extract_dir,
-                image=raw_image,
-                offset_sector=start_sector,
-                sector_size=sector_size,
-                stream_runner=effective_runner,
-                tsk_stderr=tsk_stderr,
-                workers=workers,
-            )
-        except Exception as exc:
-            gap_row = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
-            warnings.append(f"Extraction coverage-gap recovery failed: {type(exc).__name__}: {exc}")
-        else:
-            for row in summary.get("commands") or ():
-                if isinstance(row, Mapping):
-                    command_history.append({"stage": "extraction-gap-recovery", **dict(row)})
-            gap_row = {key: value for key, value in summary.items() if key != "commands"}
-            warnings.extend(str(item) for item in summary.get("warnings") or ())
-            first_part = raw_image if isinstance(raw_image, Path) else raw_image[0]
-            warnings.extend(record_fat_times(stage, first_part, start_sector * sector_size))
-            long_path = summary.get("long_path") if isinstance(summary.get("long_path"), Mapping) else {}
-            if long_path and int(long_path.get("recovered_count") or 0):
-                warnings.append(
-                    f"{long_path.get('recovered_count')} files beyond Windows MAX_PATH were recovered with icat into "
-                    f"{stage / 'long'}; the files index shows their original paths."
-                )
-    deleted_files = gap_row.get("deleted_files")
-    if isinstance(deleted_files, Mapping) and deleted_files["separated_path_count"]:
-        # WHY: a resume compares the tree with this manifest's digests, and separating the versions rewrote files.
-        recovered_manifest = build_recovered_root_manifest(extract_dir)
-        checkpoint_payload["recovered_root_manifest"] = recovered_manifest
-        checkpoint_payload["recovered_inventory_fingerprint"] = recovered_inventory_fingerprint(recovered_manifest)
-    set_checkpoint_stage(checkpoint_payload, "extraction-gap-recovery", gap_row)
-    checkpoint_payload["command_history"] = command_history
-    write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-    return warnings
 
 
 def extract_e01_external(
@@ -230,6 +140,7 @@ def extract_e01_external(
             partition_table, recommended_sector, start_sector = _enumerate_partitions(
                 context, checkpoint_payload, raw_image, partition_probe, runner
             )
+        refuse_other_partition(extract_dir, context.earlier_start_sector, start_sector)
         partition_selection = build_partition_selection_metadata(
             partition_table,
             selected_start_sector=start_sector,
@@ -256,10 +167,10 @@ def extract_e01_external(
         checkpoint_payload["recovered_root_manifest"] = recovered_manifest
         checkpoint_payload["recovered_inventory_fingerprint"] = recovered_inventory_fingerprint(recovered_manifest)
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        gap_warnings = run_e01_extraction_gap_stage(
+        gap_warnings = run_extraction_gap_stage(
             stage=context.stage,
             extract_dir=extract_dir,
-            raw_image=raw_image,
+            image_paths=(raw_image,),
             start_sector=start_sector,
             sector_size=table_sector_size(partition_table),
             runner=runner,
@@ -273,7 +184,7 @@ def extract_e01_external(
         sector_size = table_sector_size(partition_table)
         if media.pyewf is None and media.is_ewf_file(raw_image) and tool_resolver("blkcat") is not None:
             blkcat = ["blkcat", *sector_offset_arguments(start_sector, sector_size), str(raw_image)]
-            effective_runner, _workers = _resolve_stream_runner(runner, stream_runner)
+            effective_runner, _workers = resolve_stream_runner(runner, stream_runner)
             write_vss_volume_copy(extract_dir, lambda: blkcat_volume(blkcat, effective_runner))
         else:
             write_vss_volume_copy(extract_dir, lambda: image_volume(raw_image, start_sector * sector_size))
@@ -438,29 +349,15 @@ def _run_tsk_recover(
         str(raw_image),
         str(context.extract_dir),
     ]
-    selected_partition = next(
-        (p for p in partition_table if p.get("start_sector") == start_sector),
-        {},
+    # WHY: a whole-volume recovery has no partition row; the compressed EWF segment total is a lower bound on the bytes to walk.
+    recovered_bytes = selected_partition_bytes(partition_table, start_sector) or int(
+        str(context.segment_set_profile.get("total_size_bytes") or 0)
     )
-    selected_partition_bytes = int(
-        selected_partition.get("size_bytes")
-        or int(selected_partition.get("sector_count") or 0)
-        * int(selected_partition.get("sector_size_bytes") or 512)
-        # Whole-volume recovery has no partition row — the compressed
-        # segment total is a lower bound on the bytes to walk.
-        or context.segment_set_profile.get("total_size_bytes")
-        or 0
-    )
-    recover_timeout = tsk_recover_timeout_seconds(selected_partition_bytes)
     checkpoint_payload["tool_inputs"].update(
-        tsk_recover_argv=recover_command, tsk_recover_timeout_seconds=recover_timeout
+        tsk_recover_argv=recover_command,
+        tsk_recover_timeout_seconds=tsk_recover_timeout_seconds(recovered_bytes),
     )
-    if runner is default_runner:
-        recover_result = run_bounded_command(
-            recover_command, timeout_seconds=recover_timeout, encoding="utf-8"
-        )
-    else:
-        recover_result = runner(recover_command)
+    recover_result = run_sized_command(recover_command, recovered_bytes, runner=runner)
     context.command_history.append(command_record("read-only-filesystem-recovery", recover_command, recover_result))
     set_checkpoint_stage(
         checkpoint_payload,

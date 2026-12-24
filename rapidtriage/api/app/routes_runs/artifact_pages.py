@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -19,6 +20,7 @@ from ..artifact_filter import (
     filter_across_kinds,
     filter_artifact_page,
     kind_matches,
+    mark_unreadable_rows,
     row_matcher,
 )
 from ..artifact_sort import (
@@ -142,7 +144,7 @@ class ArtifactFilters:
         return self.selects_rows or self.flag_query.filtered
 
     @cached_property
-    def row_filter(self) -> Callable[[Mapping[str, object]], bool] | None:
+    def row_filter(self) -> Callable[[Mapping[str, object]], bool | None] | None:
         """The row conditions and text query as one predicate."""
         tokens = self.text_tokens
         return combine_predicates(
@@ -218,9 +220,10 @@ def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set
 
 def _matching_records(
     store: RunJobStore, run_id: str, output_name: str, payload: dict[str, object], filters: ArtifactFilters
-) -> tuple[set[int], bool]:
-    """Record indices passing the field filters and ``row_filter``, cached per output revision, and
-    whether the scan stopped at its row cap before the end of the kind."""
+) -> tuple[set[int], set[int], bool, int]:
+    """Record indices passing the field filters and ``row_filter``, and those only their unknown time zone
+    leaves undecided, cached per output revision; whether the scan stopped at its row cap before the end of
+    the kind, and how many recorded rows it could not read."""
     payload_path = get_output_path(store, run_id, output_name)
     conditions, text_tokens = filters.conditions, filters.text_tokens
     cache_key = (
@@ -238,18 +241,21 @@ def _matching_records(
     )
 
     def scan() -> list[int]:
-        truncation: dict[str, bool] = {}
+        truncation: dict[str, int] = {}
+        undecided: set[int] = set()
         found = field_matching_records(
             payload,
             payload_path=payload_path,
             fields=filters.fields,
             row_filter=filters.row_filter,
             truncation=truncation,
+            undecided=undecided,
         )
-        return [int(bool(truncation)), *found]
+        head = [int(truncation.get("truncated", False)), truncation.get("unreadable_rows", 0), len(undecided)]
+        return [*head, *undecided, *found]
 
-    truncated, *found = MATCH_CACHE.get_or_compute(cache_key, scan)
-    return set(found), bool(truncated)
+    truncated, unreadable, count, *records = MATCH_CACHE.get_or_compute(cache_key, scan)
+    return set(records[count:]), set(records[:count]), bool(truncated), unreadable
 
 
 def _sorted_kind_page(
@@ -273,16 +279,20 @@ def _sorted_kind_page(
     allowed_records: set[int] | None = (
         set(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
     )
-    truncated = False
+    undecided: set[int] = set()
+    truncated, unreadable = False, 0
     if filters.fields or filters.row_filter is not None:
         # The sort index has no field filter / row conditions: narrow it to the matching records.
-        matching, truncated = _matching_records(store, run_id, output_name, payload, filters)
+        matching, undecided, truncated, unreadable = _matching_records(store, run_id, output_name, payload, filters)
+        if allowed_records is not None:
+            undecided &= allowed_records
         allowed_records = matching if allowed_records is None else allowed_records & matching
+    payload_path = get_output_path(store, run_id, output_name)
     page = paginate_sorted_artifact_output(
         payload,
         run_id=run_id,
         kind=kind,
-        payload_path=get_output_path(store, run_id, output_name),
+        payload_path=payload_path,
         sort=sort_key,
         order=sort_order,
         offset=offset,
@@ -295,9 +305,18 @@ def _sorted_kind_page(
         allowed_records=allowed_records,
     )
     pagination = page.get("pagination")
+    if undecided and isinstance(pagination, dict):
+        count = len(undecided)
+        if (filters.path_contains or filters.artifact_types or filters.channels) and page["sort"]["status"] == "ready":
+            # WHY: the pager applies these artifact filters itself; the matching records do not know them.
+            with suppress(SortUnsupported):
+                _, count = _listed_records(KindSource(kind, payload, payload_path), filters, join)
+        if count:
+            pagination["time_undecided_rows"] = count
     if truncated and isinstance(pagination, dict) and pagination.get("filtered"):
         # WHY: evidence rows behind the scan cap were not tested, so the count of matches so far is not a total.
         pagination.update(total=None, truncated=True)
+    mark_unreadable_rows(page, unreadable)
     if flag_query.filtered:
         mark_flag_page(page, flag_query)
     return _echo_conditions(page, filters.conditions)
@@ -329,6 +348,14 @@ def _flagged_kind_page(
         row_filter=filters.row_filter,
         rows_source=flag_rows_source(payload, payload_path, kind=kind, join=join, query=flag_query),
     )
+    pagination = page["pagination"]
+    if isinstance(pagination, dict) and pagination["total"] is not None:
+        expected = (
+            len(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade))
+            if flag_query.filtered
+            else payload_record_count(payload)
+        )
+        mark_unreadable_rows(page, expected - int(pagination["scanned"]))
     mark_flag_page(
         page,
         flag_query,
@@ -479,13 +506,20 @@ def time_sorted_across_kinds(
 ) -> dict[str, object]:
     """The matches of several kinds in one time order (``artifact_sort_merged``), as a ``cross_kind`` page with ``sort``.
 
+    ``unreadable_rows`` counts recorded rows the files no longer give: what they held is unknown, so ``matched`` is no total.
     ``building`` pages have no rows; an ``unsupported`` sort answers in record order with the reason."""
     sources = _kind_sources(store, run_id, outputs, kinds)
-    state, indexes = merged_states(run_id, sources)
+    try:
+        state, indexes = merged_states(run_id, sources)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     allowed: list[set[int] | None] = [None] * len(sources)
+    undecided = 0
     if state.status == "ready":
         try:
-            allowed = [_listed_records(source, filters, join) for source in sources]
+            listings = [_listed_records(source, filters, join) for source in sources]
+            allowed = [records for records, _ in listings]
+            undecided = sum(count for _, count in listings)
         except SortUnsupported as exc:
             state = SortState("unsupported", 0.0, reason=str(exc))
     descriptor = sort_descriptor(MERGED_SORT_KEY, order, state)
@@ -499,7 +533,11 @@ def time_sorted_across_kinds(
     rows: dict[str, list[object]] = {source.kind: [] for source in sources}
     listed: list[list[object]] = []
     matched: int | None = None
+    unreadable = 0
     if state.status == "ready":
+        unreadable = sum(
+            max(0, count - (index.total - len(index.invalid))) for count, index in zip(counts.values(), indexes, strict=True)
+        )
         key = (run_id, tuple(counts), repr(filters), repr(join.info) if filters.flag_query.filtered else None)
         merged = merged_order(key, indexes, order, allowed)
         rows, listed = merged_page(sources, indexes, merged, offset=offset, limit=limit)
@@ -515,26 +553,29 @@ def time_sorted_across_kinds(
             "returned": len(listed),
             "order": listed,
             "record_count": sum(counts.values()),
-            "matched": matched,
+            "matched": None if unreadable else matched,
             "has_more": has_more,
             "next_offset": offset + len(listed) if has_more else None,
             "next_after": None,
+            **({"unreadable_rows": unreadable, "truncated": not has_more} if unreadable else {}),
+            **({"time_undecided_rows": undecided} if undecided else {}),
             "sort": descriptor,
         },
     }
 
 
-def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoin) -> set[int] | None:
-    """Record indices of ``source`` that pass the filters; ``None`` when nothing filters its rows."""
+def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoin) -> tuple[set[int] | None, int]:
+    """Record indices of ``source`` that pass the filters (``None`` when nothing filters its rows), and how many rows
+    only their unknown time zone leaves undecided."""
     flag_query = filters.flag_query
     flagged = (
         set(join.require_index().matching(source.kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
     )
     if not filters.selects_rows:
-        return flagged
+        return flagged, 0
     records_path = sort_records_path(source.payload, source.payload_path)
     if records_path is None:
-        return set()
+        return set(), 0
     conditions = filters.conditions
     found = kind_matches(
         (
@@ -562,7 +603,9 @@ def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoi
     if found is None:
         raise too_many_records(payload_record_count(source.payload), sort_max_records())
     records = set(found.records)
-    return records if flagged is None else records & flagged
+    if flagged is None:
+        return records, len(found.undecided)
+    return records & flagged, len(flagged.intersection(found.undecided))
 
 
 def _may_hold(payload: Mapping[str, object], types: frozenset[str] | None) -> bool:
@@ -591,6 +634,7 @@ def _artifacts_across_kinds(
         if _may_hold(item.payload, filters.artifact_types)
     ]
     flag_query, conditions = filters.flag_query, filters.conditions
+    rows_for, recorded_for = kind_rows_for_flags(join, flag_query) if flag_query.filtered else (None, None)
     try:
         return filter_across_kinds(
             sources,
@@ -600,7 +644,8 @@ def _artifacts_across_kinds(
             offset=offset,
             limit=limit,
             after=after,
-            rows_for=kind_rows_for_flags(join, flag_query) if flag_query.filtered else None,
+            rows_for=rows_for,
+            recorded_for=recorded_for,
             extra={
                 **({"flags": flag_query.descriptor()} if flag_query.filtered else {}),
                 **({"conditions": conditions.describe()} if conditions is not None else {}),

@@ -18,6 +18,7 @@ from ..schema import (
     open_read_only,
 )
 from ..textutil import parse_offset
+from ..zone import index_zone
 from .budget import Budget, Interrupted
 from .compiler import (
     CompileContext,
@@ -28,6 +29,7 @@ from .compiler import (
 )
 from .sql_functions import register_functions
 from .values import ascii_lower, resolve_time
+from .wall_clocks import undecided_count_sql
 
 # The aggregate pass materialises at most this many matching rows (memory guard).
 TOTAL_CAP = 1_000_000
@@ -35,6 +37,8 @@ GRACE_SECONDS = QUERY_GRACE_SECONDS
 PROGRESS_OPCODES = 20_000
 REGEX_FETCH = 256
 REGEX_CHECK_ROWS = 64
+UNDECIDED_COUNT_MAX = 10_000
+UNDECIDED_COUNT_SECONDS = 0.5
 
 
 @dataclass
@@ -91,6 +95,30 @@ class SearchIndex:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
+    def warn_undecided_times(self, ctx: CompileContext) -> None:
+        """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
+
+        Called with the result at hand: the count has its own short budget and takes nothing from the search."""
+        if not ctx.undecided_windows or self.budget.cancelled:
+            return
+        search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
+        try:
+            sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
+            count = int(self.connection.execute(sql, params).fetchone()[0])
+        except sqlite3.OperationalError:
+            if not self.budget.expired():
+                raise
+            ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
+            return
+        finally:
+            self.budget = search
+        if count:
+            number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
+            ctx.warn(
+                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
+                "(다른 검색 조건은 따지지 않은 수)"
+            )
+
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
         if not self.budget.cancelled:
@@ -113,6 +141,12 @@ class SearchIndex:
         # WHY: Older index builds do not store digest coverage, so derive it from the indexed rows.
         return media_missing_hash_counts(self.connection)
 
+    @property
+    def zone_undetermined(self) -> int:
+        summary = self.meta.get("summary")
+        count = summary.get("zone_undetermined_count") if isinstance(summary, Mapping) else None
+        return count if isinstance(count, int) else 0
+
     def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
         counts = {}
         for algorithm in sorted(set(algorithms)):
@@ -122,15 +156,15 @@ class SearchIndex:
                 warnings.append(f"이 색인의 미디어 행 {count:,}건에 {algorithm.upper()} 해시가 없어 이 알고리즘으로 대조할 수 없습니다")
         return counts
 
-    def tz(self, override: str | None) -> dt.timedelta:
+    def tz(self, override: str | None) -> dt.tzinfo:
         if override:
             offset = parse_offset(override)
             if offset is None:
                 raise QueryError("options.tz는 +09:00 같은 UTC 오프셋이어야 합니다")
-            return offset
-        return parse_offset(self.meta.get("tz")) or dt.timedelta(0)
+            return dt.timezone(offset)
+        return index_zone(self.meta)
 
-    def reference_ms(self, override: str | None, tz: dt.timedelta) -> int | None:
+    def reference_ms(self, override: str | None, tz: dt.tzinfo) -> int | None:
         if override:
             return resolve_time(override, 0, end=False, tz=tz, ref_ms=None)
         row = self.connection.execute("SELECT MAX(ts) FROM search_doc").fetchone()
@@ -154,6 +188,8 @@ class SearchIndex:
             options=options,
             review_provider=review_provider,
             hashset_resolver=hashset_resolver,
+            zone_undetermined=self.zone_undetermined,
+            fixed_offset_note="" if options.tz else str(self.meta.get("tz_note") or ""),
         )
         ctx.warnings.extend(parsed.warnings)
         compiler = Compiler(ctx)

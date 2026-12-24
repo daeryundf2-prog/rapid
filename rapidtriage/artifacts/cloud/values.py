@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
+import itertools
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -11,13 +13,20 @@ from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
 
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .._json_prefix import json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
+from .._shared import (
+    CSV_EXTRA_FIELDS_KEY,
+    mapping_field,
+    normalize_key,
+    optional_text,
+)
 from .._text_encoding import (
     codec_and_errors,
     decode_export_text,
     detect_text_encoding,
 )
+from .._written_time import ZONE_UNRECORDED, DayMonthOrder, read_time
 
 CSV_HEAD_BYTES = 64 * 1024
 CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
@@ -70,6 +79,11 @@ class CsvExportRows:
             except (csv.Error, UnicodeError) as exc:
                 self.error = str(exc)
 
+    def reread(self) -> Iterator[Mapping[str, object]]:
+        """The rows handed out, once more and without touching the counts."""
+        with self._open_stream() as handle, contextlib.suppress(csv.Error, UnicodeError):
+            yield from itertools.islice(_csv_rows(handle, self.encoding), self._limit)
+
 
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
@@ -100,6 +114,8 @@ def first_csv_row(path: Path) -> Mapping[str, object] | None:
 
 def normalize_cloud_actor(value: object) -> str:
     """Return the most useful review label from Graph/Purview-style actor objects."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(filter(None, map(normalize_cloud_actor, value)))
     if isinstance(value, Mapping):
         user = value.get("user") if isinstance(value.get("user"), Mapping) else value
         email_value = first_value(
@@ -168,6 +184,50 @@ def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
             if candidate in normalized and normalized[candidate] not in (None, ""):
                 return normalized[candidate]
     return ""
+
+
+def scalar_text(row: Mapping[str, object], keys: Iterable[str]) -> str:
+    """Text of the first ``keys`` field that holds one; a list or an object is no text.
+
+    Azure writes coded fields as ``{"value": …, "localizedValue": …}``: the code is the text.
+    """
+    for key in keys:
+        value = first_value(row, (key,))
+        if isinstance(value, Mapping):
+            value = value.get("value") or value.get("localizedValue")
+        if value not in (None, "") and not isinstance(value, (Mapping, list, tuple)):
+            return str(value)
+    return ""
+
+
+def flag_value(value: object) -> bool | None:
+    """A yes/no cell of an export (a CSV writes ``False`` as text); None for anything else."""
+    if isinstance(value, bool):
+        return value
+    return {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}.get(str(value).strip().lower())
+
+
+def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_by_format: bool = False) -> dict[str, str]:
+    """``timestamp`` of an export cell, the text itself when it is no time, and the zone when the cell names none.
+
+    ``order`` reads the cells of the same file. ``utc_by_format``: the provider documents the field as UTC, so a time without an offset is UTC.
+    """
+    raw = optional_text(value).strip()
+    if not raw:
+        return {"timestamp": ""}
+    text, status = order.read(raw) if order else read_time(raw)
+    if not text:
+        return {"timestamp": raw, "timestamp_status": status}
+    if not status:
+        return {"timestamp": text}
+    if utc_by_format and status == ZONE_UNRECORDED:
+        return {"timestamp": f"{text}+00:00", "timestamp_raw": raw}
+    return {
+        "timestamp": text,
+        "timestamp_raw": raw,
+        "timestamp_status": status,
+        "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE,
+    }
 
 
 def e7_to_decimal(value: object) -> float | None:

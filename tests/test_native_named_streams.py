@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import main
 from rapidtriage.core.e01_native import EwfSectorReader, RawMediaHandle
@@ -70,12 +71,15 @@ class NamedStreamTests(unittest.TestCase):
         payload = self.recover(max_streams=1)
         self.assertEqual([row["stream_name"] for row in payload["streams"]], ["Zone.Identifier"])
         self.assertIn("1개만 복구", payload["warnings"][0])
-        rows = self.mine(self.recover(max_stream_bytes=1000))
+        payload = self.recover(max_stream_bytes=1000)
+        self.assertIn("크기 제한을 넘은 대체 스트림 2개", payload["warnings"][0])
+        rows = self.mine(payload)
         self.assertEqual((rows["긴스트림"]["status"], rows["긴스트림"]["listing_size"]), ("skipped-size-cap", 9000))
 
     def test_a_run_on_the_image_reports_the_download_source(self) -> None:
         output = self.base / "out"
-        self.assertEqual(main(["run", str(self.image), "--mode", "hacking", "--output-dir", str(output)]), 0)
+        with mock.patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", return_value=["mmls", "tsk_recover"]):
+            self.assertEqual(main(["run", str(self.image), "--mode", "hacking", "--output-dir", str(output)]), 0)
         rows = [
             json.loads(line)
             for path in output.glob("artifacts/*windows-filesystem.jsonl")

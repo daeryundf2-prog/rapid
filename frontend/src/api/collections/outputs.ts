@@ -3,7 +3,7 @@ import { pathArgument } from "../../contracts/evidenceText";
 import { api } from "../client";
 import { type ArtifactKindPage, sortStateOf } from "./artifactRequests";
 import { type FlagFilter, flagQueryString, hasConditions, textAndValuesQuery } from "./listingFilters";
-import { asNumber, asRows, enc, now, type RawPage, type TimelineHistogramRow } from "./page";
+import { asNumber, asRows, enc, now, type RawPage, type TimelineHistogramRow, timeUndecided } from "./page";
 
 async function jsonPaged(
   runId: string,
@@ -40,6 +40,10 @@ async function jsonPaged(
   for (const key of ["scope", "inventory_count", "candidate_count"] as const) {
     if (key in payload) meta[key] = payload[key];
   }
+  const pagination =
+    payload.pagination && typeof payload.pagination === "object" && !Array.isArray(payload.pagination)
+      ? (payload.pagination as Record<string, unknown>)
+      : {};
   const base = {
     ...(Array.isArray(payload.histogram_rows)
       ? { histogramRows: payload.histogram_rows as TimelineHistogramRow[] }
@@ -48,13 +52,10 @@ async function jsonPaged(
     offset,
     backend: "file",
     elapsedMs: Math.round(now() - started),
+    ...timeUndecided(pagination),
     ...(Object.keys(meta).length ? { meta } : {}),
     ...(sort ? { sort: sortStateOf(payload as ArtifactKindPage, sort) } : {}),
   };
-  const pagination =
-    payload.pagination && typeof payload.pagination === "object" && !Array.isArray(payload.pagination)
-      ? (payload.pagination as Record<string, unknown>)
-      : {};
   if ((category || serverFiltered) && ("matched" in payload || "truncated" in pagination)) {
     // A category-filtered files page (artifact_filter.filter_files_by_category) counts its
     // matches: `matched` is exact, or null when the scan hit its cap (`pagination.truncated`).

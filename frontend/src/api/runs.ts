@@ -228,6 +228,8 @@ export interface TreeNode {
   /** Live run (R4 V1): the kind cannot be read yet; `reason` says why ("처리 중 (그룹 이벤트 로그)"). */
   disabled?: boolean;
   reason?: string;
+  /** WHY: 설치 프로그램 / 사용자 행위 join several outputs; with one unread the evidence count is open and `count` is absent without a row. */
+  unreadable_outputs?: { kind: string; reason: string }[];
   /**
    * Analysis nodes: newest completed job; R3 §3.3 sub-view counts ride along (`source_counts` of
    * ntfs-meta, `source_in_use_counts` (`timestamp-mismatch:in-use` / `:deleted`), `kind_counts` of carve).
@@ -325,6 +327,8 @@ export interface TreeFlagsSection {
     reason: string;
     reason_ko: string;
   }> | null;
+  /** WHY: timestamps of unknown zone that may lie in the incident window. */
+  zone_undetermined_times?: number;
   /** Rule-set versions the summary was computed with. */
   versions?: Record<string, string | number>;
 }

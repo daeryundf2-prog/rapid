@@ -82,7 +82,7 @@
   are listed per index, and the notes give the number left out.
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
-  the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a
+  the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
   recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
   an unknown format are counted on the client's inventory row.
 - The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
@@ -548,6 +548,9 @@
 
 ### Changed
 
+- `body_sha256` of HTML mail in EML, EMLX and mbox files and in cloud mail exports differs from earlier releases: the
+  text it is taken from has character references (`&nbsp;`) decoded and no comments, scripts or style sheets. Compare a
+  hash cited in an earlier report with a run of that release. PST, OST and MSG rows are not affected.
 - 파일이 많은 증거를 더 빠르고 적은 메모리로 처리합니다. 수집기 여러 개가 같은 폴더를 동시에 훑던 것을
   한 번으로 줄였고, 파일 앞부분은 여덟 개씩 미리 읽습니다. 파일 목록과 타임라인 이벤트는 메모리 대신
   출력 폴더의 임시 파일에 두고, 단계가 끝나면 지웁니다. 16 MB가 넘는 문서 본문은 최대 네 개의 연결이
@@ -580,6 +583,10 @@
 - 메타 탭의 항목 이름과 값, 뷰어의 한계 안내를 한국어로 적습니다. 콘솔 전체에서 분석관과 검토자라는 말만 씁니다.
 - 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
   표시와 함께 목록에 나옵니다.
+- A list or search condition that is sent without a usable value (`extension=`, `weekday=,`, `source=,`) is a 422, and so are
+  unknown run ids of `GET /api/ioc/cross-device`. They were dropped before, and every row was shown as if it had matched.
+  Unknown search sources, review statuses and verification statuses are refused; they gave 0 hits. `docs` is accepted
+  for `documents`.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
   (API `docs_index: true`). It was built in memory on every run although only
   `docs-index-search` reads it; console and unified search use the case DB. Scripts that
@@ -1025,6 +1032,346 @@
   built-in reader could not be used; `--resume` corrects earlier results.
 - A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
   as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
+- A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
+  when the evidence is unchanged and the recorded names, times and values of the row agree. A mark whose row cannot be
+  told for certain, or whose recorded value was corrected, is listed as not carried over.
+- A time without a known zone is listed under `from`/`to` when every UTC offset puts it inside, in the lists, the
+  timeline, the action API and the search. The lists count the rows only their zone decides about as `time_undecided_rows`,
+  the search names their number for the asked range.
+- A review mark no longer waits while an import into the same case database hashes files and extracts texts. If the
+  database stays locked, the mark is refused with 503 and what to do, not with an error 500.
+- Another USB stick at the same drive letter is no longer processed into the output folder of the first one. Files with
+  another time are compared by content; the output folder check names how many it could not compare.
+- A message without a time zone no longer hides that the messages around it run backwards; comparisons its missing zone
+  leaves open are counted in the run warnings.
+- A OneDrive folder in the evidence ended the whole run, because it carries a reparse point that is no link. Its files
+  are read and counted now.
+- One unreadable `$R` file emptied the whole Windows file system kind. Its row stays with the state 읽지 못함, and the
+  number of such files is named. Two recovered Recycle Bin entries of one name claim no body; the candidates are listed.
+- The program of a jump list was emptied when its shortcut names the folder with `%windir%` or `%ProgramFiles%`.
+- An American zone name (`CST`, `EST`, `PST`) in a mobile or cloud export cell is not read as US time, because other
+  countries use the same names: the wall clock stays, with `zone-name-unresolved`. A numeric offset still decides, and the
+  Date header of a mail follows RFC 5322.
+- Three people in one participant cell with commas and semicolons became two; a list that does not settle what its comma
+  means carries `participants_status`.
+- A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
+- A Google Drive permission change without a sharing state in the log is a permission change, not a share.
+- Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
+  what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
+  documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
+  files and archives behind a text, sound, video or OneNote extension, the service pack and Internet
+  Explorer version, volume labels with their serial numbers, and the files that shadow copies and backups
+  leave out.
+- A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
+  zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
+  the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
+  named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
+  A header that belongs to the newer file is not a sign of a disguise. Content that was itself deleted and recovered is
+  named also for an item still in the bin, and a folder that only recovered files brought back is not called there again.
+- A database page of `Windows.edb`, `WebCacheV01.dat`, `SRUDB.dat` or a Windows Mail store that other data was written
+  over is reported as unreadable, and each of them says how many of its pages have no checksum.
+- A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
+  it cannot read instead of reporting that `ewfmount` failed.
+- The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
+  Excel showed zeros for its last digits.
+- A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
+  named a Google Drive database after OneDrive. Only the evidence side of the path counts now,
+  also when the evidence folder is a part of the client's own folder (`DriveFS`, `OneDrive\settings`).
+- Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line
+  break, quoted names, and names a JSON export lists one by one now stay whole. Mail addresses and phone numbers are
+  still split at every comma.
+- An E01 image whose media cannot be decoded is no longer shown as hashed ("계산만 됨"): the evidence says that the
+  media hash could not be computed (`hash_status` `media-not-hashed`) and why. Evidence registered earlier is shown the same way.
+- E01 and raw images read with Sleuth Kit: without a named partition the EFI partition is no longer taken when a larger one
+  has a name that does not tell its type, and a large partition with a Korean or unreadable name wins over a small
+  "Basic data partition". A result an earlier version took from the EFI partition is refused instead of continued.
+- Alternate data streams over the size limit are named in the extraction warnings, also by the built-in reader.
+- `dashcam-ingest`: the partition table of an E01 is read (cards with an MBR were always "not found"); a clip that could not
+  be moved, was not read to its end, or is missing after the copy counts as a failure (exit code 1); a recovered clip is no
+  longer left a second time under `_stage`, where the renamer took it again.
+- One number of more than 4,300 digits in an exported JSON file (event log, `$MFT`/`$UsnJrnl`, SRUM, Windows Search,
+  Volatility, phone export and others) lost the rest of the file, for some kinds the rest of the step. The row stays now,
+  and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
+- A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
+  break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
+  their path and time, and the client's inventory row counts them by name.
+- The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.
+- The run report names the links that carving did not follow because they lead out of the evidence.
+- A collector that made no rows but left a note, for example about an export file of unknown format, was reported as
+  "checked, nothing found", and only the technical report showed the note. Every report shows it now, and the collector
+  is listed with 0 rows instead.
+- With an old SQLite library (3.38, for example in Python 3.11.0) some damage of a database went unnoticed, because its
+  quick check does not see it. The full check is used there.
+- Damage in a SQLite database with a text order of its own (Android `LOCALIZED`, `PHONEBOOK`) went unnoticed, and rows
+  behind it were missing without a notice.
+- Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again or
+  use `--resume` to correct them (`parser_version` `eventlog-normalized-v22` or later).
+  - Print jobs (PrintService 307) showed the job number as the document and the document as the printer.
+  - A cleared log (104) was always named "System".
+  - USB driver events (DriverFrameworks 2004, 2101, 2105) that are written when a device is plugged in were worded as
+    stopped or removed. The wording follows the request codes of the event now.
+  - Logons of exported JSON, CSV and EvtxECmd logs named the computer account, so logon and logoff did not meet.
+  - The user SID could be the empty `S-1-0-0` or that of the service writing the log, and the process ID that of the
+    writing service. `record_user_sid` and `record_process_id` keep the writer's.
+- PCA records of failed installers were labelled "실행", and those of blocked drivers "설치 관련".
+- Windows 11 was reported as "Windows 10 Pro", the name Windows itself keeps in the registry. `os_name` goes by the
+  build number; `product_name` stays as stored.
+- UserAssist run counts of Windows XP and 2003 were 5 too high. `run_counter_raw` keeps the stored number.
+- Korean wireless network names stored in CP949 were garbled. `ssid_hex` keeps the stored bytes.
+- The registration time of a scheduled task was missing from the timeline.
+- Compressed IndexedDB values of Chromium browsers lost part of their text without a word about it.
+- A jump list of a 32-bit program could name the 64-bit folder, or the reverse. Without proof of the folder the path is
+  shown as `application_path_candidate`.
+- Shortcuts without LinkInfo showed a relative target path although the link holds the absolute one.
+- Firefox history showed 0 for typed counts and visit durations it does not record.
+- The administrators group was not recognised on Windows versions that translate its name.
+- Attachments inside an alternative, a signed mail or a mail that is only a file were missing from Thunderbird, Windows
+  Mail, Live Mail and `readpst` rows, and a forwarded message had size 0. Such rows now list what the `.eml` rows list.
+- A phone call, location or other mobile row whose time names no offset was shown as UTC, nine hours late in Korea. It
+  is marked as a local time of unknown zone now. Cellebrite times such as `1/15/2024 1:30:00 AM(UTC+0)` are converted;
+  day and month are read only when a date in the same file settles their order. A date and a time in two columns are one
+  time, and a zero, a nine-digit number or unreadable text is no time (`timestamp_raw`, `timestamp_status`).
+- Telegram exports use the exact UTC times beside the local ones, also for edits.
+- A Microsoft Graph mail with `hasAttachments` ended the read of its export file. Graph mail rows show the sent time,
+  addresses and body as text. Azure rows name the account, not the caller's IP address, and what was done. A cell
+  `False` is no deletion, and a Teams message with a reaction is not an edited one. Mail of a Takeout ZIP is on the
+  timeline.
+- Two messenger messages with the same text, sender and second, or of a store without time zones, became one row.
+- Calendar events without a time zone were stored as UTC times, all-day events by guess, and events before 2000 without
+  a time.
+- Character references in HTML mail and HTML documents (`&#50504;`) are read, and style sheets and scripts are no text.
+- MP4 times written on the Unix epoch were read as 1958. The duration of a streamed or cut WAV file is that of the
+  sound in the file.
+- A resumed run kept wrong rows of an earlier version. `--resume` collects a kind again when the version of any parser
+  its rows come from has changed, for every collector (Windows, KakaoTalk, mail, mobile, macOS, plugins and so on).
+  The first resume after this update collects every kind again. Rows and search indexes of finished runs keep the old
+  values until then.
+- A desktop messenger message kept both in a SQLite table and in the LevelDB of the same app was listed twice.
+- Times the evidence records without a time zone were read as UTC after the parser and shown 9 hours late in KST:
+  network profile connections, USB first install (SetupAPI), task registration, antivirus detections, saved KakaoTalk
+  pictures. Lists, the record view, the selection CSV, citations, the map and 사용자 행위 now show them as written,
+  marked 현지(미확정), and time conditions do not decide them as UTC.
+- The search index stored such times as UTC, so an afternoon entry was found by a night search. They are kept as
+  written (`ts_wall`), time conditions leave them out and the search says how many. This includes times of the Windows
+  activity history (`ActivitiesCache.db`) that are stored as text without an offset. An index built earlier has to be
+  rebuilt; the console asks for it.
+- 특이사항 read message times without an offset as UTC: afternoon messages were a night burst and night messages were
+  not. Hours are read as written now, and `incident_window.zone_undetermined_times` counts times of unknown zone that
+  may or may not lie in the incident window.
+- A date without a time of day (install date, FAT access date, password change) was an event at midnight and moved to
+  the day before in some time zones. It stays that date, and hour conditions do not match it.
+- `timeline-export --end 2025-05-30` left out all of that day but its first instant.
+- An event type condition missed a time that was merged into another event of the same instant (a file created and
+  modified at once), and the timeline report counted it only once.
+- Local times of the search index were an hour off for half of the year when the evidence zone has daylight saving.
+- The run count of 설치 프로그램 added Prefetch and UserAssist, which count the same runs. Each source has its own
+  number now (`run_counts`); `run_count` is `null` when several sources state one.
+- Calls and places of mobile exports were missing from the timeline.
+- Mobile and cloud exports read a time cell the same way. `10:30 PM` and mail dates are read. `5/1/2024` is read when
+  another time of the same file shows whether the day or the month comes first. A day without a clock stays a day.
+  Mobile exports also join a date and a clock from two columns, and a cell with an offset or a Unix time comes before a
+  local clock beside it. A time that is not certain keeps the text of the cell and says why.
+- AI conversation exports that start with a byte order mark gave no messages.
+- A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
+  activity now, and lies in the incident window only when the whole day does.
+- 특이사항 and the run briefing say how many times could not be placed in or out of the incident window. A time that
+  several rules ask about counts once.
+- Time filters of a column header used UTC days beside times shown in KST. They follow the time zone shown, and times
+  of undetermined zone are compared as written.
+- The case report no longer calls a bookmarked UTC time undetermined, and Microsoft 365 audit rows exported with few
+  columns are read as UTC.
+- The case report says when a bookmarked time has no offset or is only a date, and the CASE/UCO export no longer
+  writes such a date as `xsd:dateTime`.
+- One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
+  Every row SQLite can still read is kept now, also rows that only an index holds and rows with one unreadable value,
+  and a damaged table is always named. `WITHOUT ROWID` tables are read on both sides of the damage.
+- A healthy database with a computed column was reported as read in part although no collector reads that column.
+- Carving left out the end of a ZIP archive longer than the carving limit (50 MB by default) and still reported
+  complete coverage. Further candidates reach the end of the archive now.
+- Carving stopped altogether, or read files of the analysis PC, at a Windows junction that leads out of the evidence.
+  The junction is not entered now and is listed in `skipped_links`.
+- A very long web log line, or a FileZilla settings file with many unfinished password tags, held the analysis for
+  seconds to minutes.
+- `POST /actions/select` and `/actions/mark` selected the whole timeline when a condition name was mistyped
+  (`event_type`) or its value was blank. Unknown keys and blank conditions are refused with a 422 now.
+- 관련 항목 표시 around a row whose time zone is unknown read its clock as UTC and marked rows of another hour.
+  It is refused now; send `at` with an offset.
+- Searching inside a source file, `source-search` and 관련 항목 표시 missed Korean stored as separate jamo
+  (macOS file names, for example) while the search index found it. Both forms match now; offsets and
+  snippets are still those of the stored text.
+- `review:`, `tag:` and `note:` searches left out marks on timeline rows without a word, and read a case
+  database that could not be opened as a case without marks. The search names the number of marks it
+  cannot show, and answers 503 when the case database is unreadable. An outdated search index is a 409.
+- A common regular expression (`\w+@\w+`) on a long unbroken run of characters held `/search` far past its time
+  limit. The limit holds now; rows it could not check to the end are counted (`scanned.*.unchecked_rows`)
+  and the result is marked as cut by time. The proximity search of long documents is faster.
+- Search index: 대소문자 구분 with 단어 단위 also returned rows that hold the word only in another case, and
+  `near:` ignored the option. An end time with milliseconds could miss the row of exactly that time. A hash
+  list that runs out of time answers 503 with the reason instead of an internal error.
+- `/api/ioc/cross-device` with a blank `run_ids` compared every run; it is refused now.
+- The table list of a KakaoTalk memory database counted the rows of another table when a table name holds a quotation mark.
+- `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
+  It stops there now and records the reason.
+- `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.
+  `redirected_responses` names the real address, and an HTML page after a redirect counts as an error.
+- One refused address ended a whole `cloud-collect` run and left the responses received so far without a hash
+  record. Only that request fails now, and the manifest is checked before the first request is sent.
+- `cloud-collect` into a folder with responses of an earlier collection mixed both. Such a folder is refused.
+- Raw, split and virtual disks extracted with Sleuth Kit had no `Zone.Identifier` rows (where a file was downloaded
+  from), no zero-byte files and none of the files with very long paths, without a word about it. They are recovered as
+  for E01 images now, and `--resume` adds them to an earlier extraction. What cannot be read is named in the run report.
+- A file Sleuth Kit could not copy in full was listed as a complete file, often with 0 bytes. Its row now says that the
+  content was not read and gives the size in the file system, and the run report counts and names such files.
+- A second image extracted into the same output folder (E01, raw, virtual disk) was mixed with the files of the first.
+  It is refused now, as is another partition of the same image, also when no partition was named, when the first
+  extraction was cut off, or when another extraction tool picks another one; choose an empty output folder. Resuming
+  the same image works as before. When the image itself has changed, the earlier result is moved to
+  `<folder>-previous-1` first.
+- Large raw and virtual disks stopped after one hour. The time limit grows with the size, as for E01 images.
+- A virtual disk extraction stopped when a tool printed a character that is not UTF-8. The KakaoTalk for Mac reader did
+  the same at a damaged table name.
+- A virtual disk could name any file of the analysis PC, or a network address, as its parent and have it read as evidence.
+  Such a disk is refused with the reason, as is one with a missing parent file or a VMDK descriptor line that cannot be
+  interpreted.
+- `dashcam-ingest` skipped the videos of a second card whose folder and file names were those of the first, and reported
+  success. Each card keeps all its files now (`DCIM`, `DCIM-2`). Deleted files of an E01 image are recovered as well, a
+  failed copy ends with an error code, and folder import in the window works again.
+- The cover of the artifact workbook names the examined image instead of its extraction folder, and states the SHA-256
+  the run recorded for it. It always said `미확인` before. It does not call the hash verified.
+
+- Security: a line break or markup in evidence text (a PowerShell script, a mail subject) added rows to the timeline
+  report or an image link to it. Paths and summaries are encoded as in the run report, and so are collection notes that
+  name an evidence path.
+
+- Security: a direction control in a file name (U+202E) reversed what a report shows after it, up to the SHA-256 on the
+  same line. Reports print it as `[U+202E]`; the JSON files keep the name as it is. The carving lists, the computer
+  name and time zone read from the registry, and the image extraction notes of the run report follow the same rule.
+- A line of an analyst note that starts with a no-break or ideographic space, or follows a bare CR, no longer becomes a
+  heading or list entry of the report. A name with U+FFFE or U+FFFF no longer makes the DOCX report unreadable.
+
+- The HTML viewer of `kakaotalk-macos-report` shows at most 5,000 messages and 20 cut tables, and now says so with the
+  totals and the file that holds the rest.
+
+- Security: `scripts/kakaotalk_zip_to_report.py` wrote chat text such as `=HYPERLINK(…)` as a live formula into its
+  workbook. Its XLSX and CSV files, and the hash list of a KakaoTalk collection, now follow the rules of the other exports.
+  The workbook also keeps every digit of long log IDs, and one control character in a message no longer stops the report:
+  `control_char_cells` and `cut_text_cells` on the Summary sheet count the changed cells.
+
+- A run into an output folder that holds the results of another evidence source is refused. Both used one case
+  DB before: the case search and the review board of the second run showed rows and verdicts of the first, and the
+  first run listed the files of the second. A folder another run is writing into is refused too. A case DB that
+  is already mixed is still readable; its search names the evidence sources. With case grants, a run whose folder
+  another evidence source wrote into is not opened; a run that was cancelled or refused before it wrote does not count,
+  and evidence of the same case may share a folder. On a server with case grants, a run into a folder that holds
+  evidence of another case is refused at the start (409), where it finished before and could not be opened.
+- Report, reviewer bundle and submission manifest stop with the reason when the case DB cannot be read. They were
+  written without the marked items before.
+- A run is imported into its case DB as a whole or not at all. An import that stopped was taken for a finished one:
+  searches found nothing in the part that was missing. `case-db/ensure` completes such an import and keeps the
+  verdicts made on it. Requests at the same time import once.
+- `case-search` with a review status, verification status or metadata condition finds rows behind the first 500 hits.
+- Searches name what they could not read: damaged run outputs, outputs an import could not read, and sources
+  that were not searched to the end. The command line prints these warnings.
+- A result file that lost rows no longer looks like a smaller result: pages carry `unreadable_rows` and `truncated`,
+  and `matched` is empty. Analysis rows without their file answer 404.
+- A copied, moved or renamed run folder is searched through its own case DB and search index, also on a computer
+  without the evidence and when the folder was made on Windows. The review board of a renamed folder shows its
+  verdicts; they were missing before. A search that has to read the documents again says how many it could not read.
+  A case with verdicts comes before the empty one that earlier versions made for the new name. After a resume
+  with other rules, another mode or another program version, case search shows a row once when both imports hold it with
+  the same values, and says how many it left out (`same_row_in_later_import_count`). Rows that differ, and rows only the
+  earlier import holds, are all shown. Both imports stay in the case DB.
+- A rows file that ends between two rows is noticed by its recorded row count: the search index, the import into the case
+  DB, the search without an index and the cover of the artifact export name the output. Totals of such an index are not called exact.
+- `source-search` reads a text file in its own encoding (UTF-8, CP949, UTF-16 with a byte order mark) and names it
+  (`text_encoding`). Korean words in CP949 files were not found. A word that the end of a byte window cuts is found too,
+  and a file that mixes code pages is read line by line.
+- The SQLite viewer, its search and `source-read` show SQLite's own row number when a table has a column named `rowid`,
+  and stored infinities as `Infinity` and `-Infinity`; they were shown as empty.
+- The input inventory of the run audit counts a file once when links inside the evidence lead to it again. A link to a
+  parent folder counted one file 33 times. `inventory_inside_link_count` says how many links there are.
+- A search cut at its limit shows the first hits of the file. With several words, hits of the first word used up the limit
+  and earlier hits of the others were left out.
+- The hash cache section of a run's file list and of a file's metadata names only files of that evidence. On a server it also named files
+  of cases processed before.
+- A submission manifest is not built from a case report that is being written. The hash list of an artifact export is
+  not served until the export is finished. A case report or artifact export that fails or is cancelled leaves the previous
+  one as it was, also when a program holds one of its files open on Windows. What a killed server left of one is removed
+  by the next one an hour later. An unchanged submission manifest is not written again, so the file shown is the file downloaded.
+- The Markdown and HTML case reports have the same bytes, and so the same hash, on Windows as on other systems.
+- A run goes on when the run list cannot be saved between two steps, and a cancel request then still reaches it.
+  Cancelling a finished run changes nothing.
+- A second `rapidtriage web` on another port does not start while a server uses a run list in the same folder. It marked the
+  running runs as interrupted, and the two servers overwrote each other's list.
+- The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not
+  replace a case by an import that lacks some of its runs. Two case numbers that are stored under one id
+  (`2026/1`, `2026-1`) are not joined; the id shown in the list means the case it is shown for.
+- A run that could not be recorded in its case is cancelled, and the answer names it.
+- The input inventory of an audit receipt leaves out files that a link reaches outside the evidence, and counts such links.
+- One damaged value, page or file no longer hides the readable evidence around it.
+  - A SQLite database with damaged pages lost every row of the table, for Skype and other messengers without
+    any notice. The rows before, between and after the damage are read now, and a `collection-error` row names
+    the table, the number of rows read, and that the rest could not be checked.
+  - A web address that is not valid UTF-8, or text in a number column, emptied the whole Chrome, Firefox or
+    Safari history. Only that value is affected now (undecodable bytes show as `�`).
+  - A number that cannot be read (visit count, size, duration, state, KakaoTalk message type) is empty with
+    `unread_fields` and 확인 못 함, no longer 0.
+  - A JSON file nested too deeply or a cut property list emptied all rows of its kind (file system, system,
+    media, KakaoTalk for Mac, cloud, event logs, memory). It is named as unread now. A collector that still
+    stops early keeps the rows it found: `collection_status` is `unreadable-partial`, no longer `failed-isolated`.
+  - A web log line with a very long address took minutes.
+- A database of a few kilobytes can no longer fill memory and disk: columns that SQLite computes from an
+  expression are left empty and named in a `collection-error` row, and one value is limited to four times the
+  size of its file. Stored values are read as before.
+- A second ISO, DMG or WIM image processed into the same output folder showed files of the first one as its
+  own. The folder holds only the files of the current image now. Tool messages with file names in another
+  encoding no longer end the extraction, and a stopped tool keeps what it had printed.
+- Carving says what it did not search. A file longer than the scan cap (256 MB), or one in which the candidate
+  cap was reached, is listed in `partly_searched` with the searched range; `search_coverage` is `partial`, and
+  the run report names the files. The carving of the console reports the same. `status` keeps its meaning (read or write failures).
+- Carving no longer follows links that lead out of the evidence folder. They are listed in `skipped_links`.
+- An ordinary ZIP counts as one carving candidate, not one per file inside, and no longer uses up the candidate
+  cap. Documents stored inside a ZIP are still found. Archives with thousands of files are searched in seconds.
+- HTML, PDF, INI, `.reg`, McAfee and `apt` files with long repetitive content are read in one pass. Files of
+  some 100 KB took from ten seconds to hours. The extracted text is the same.
+- The viewer could open the bytes of another ZIP member when the raw name of one equalled the unreadable form of
+  the other. It opens the member that was listed.
+- An Android backup that states a huge name or attribute header is refused at 16 MB, with the members before it
+  kept. One megabyte of backup could take gigabytes of memory.
+- A run folder copied or moved elsewhere opens with **불러오기** again. Its files, timeline and artifact rows were
+  refused (403) because the recorded output paths still named the old place. Copies already in the list open after a restart.
+- **전체 아티팩트 내보내기** could take rows from a file outside the run folder when an imported run named one.
+  Such an output, or one whose rows file lies outside, is left out and named on the cover.
+- An artifact export that failed while it was saved (full disk) was offered as the finished workbook. The earlier
+  workbook now stays, and a workbook that does not match its hash list is refused (409).
+- On a server with case grants, an imported run whose summary named the evidence of another case opened that
+  evidence, or rows of its outputs, to people without a grant for it. Only the linked evidence and the run's own
+  output folder are read there.
+- An output that is missing, cut off or outside the run folder is listed under 처리 문제 (`output-unreadable`) and
+  greyed out in the tree with the reason. It was shown as 0 rows without a problem, and a cut-off one broke the tree.
+- 설치 프로그램 and 사용자 행위 leave the count open when an output they join cannot be read in full. Their answers name
+  it (`unreadable_outputs`), and the registry explorer no longer says that such a run has no registry keys. The two
+  tables and the tree show 확인 못 함 with the reason, not "no rows", and the tables load every row, not the first 250.
+- A missing or cut rows file is also noticed for outputs over 1 MB, which a browser history of a few hundred rows
+  reaches. The tree counted all of its rows and 처리 문제 was empty.
+- A sorted list, and a list of flagged rows, no longer show an exact count when rows of the file could not be read. The
+  note below the list says so, not that a limit was reached.
+- Lists over several artifact kinds, and 같은 원본 파일 in the viewer, no longer show an exact count when rows of a
+  result file could not be read. One kind without its rows file no longer stops the list of the others.
+- The console's search sends every option to the source scan, stays with the index or the scan it started on, and names
+  a damaged index. Operators and field conditions (`review:`, `near:`, `AND`) are refused with a reason where only the
+  scan is available. An index of an earlier version shows the request to rebuild it.
+- Tables of a SQLite file whose name starts with `sqlite` but not `sqlite_` (`sqlitebackup`) are listed and searched.
+- Security: an install now needs Starlette 1.11.2 or newer (1.7.0, the last one, on Python 3.10). With a version
+  before 1.0.1 a crafted `Host` header skipped the token check (CVE-2026-48710). The check itself no longer depends
+  on that header. The Windows bundle already had 1.11.2.
+- Security: with per-user tokens, every file taken from the server is recorded in `evidence-downloads.jsonl` beside
+  the run list (time, person, run, file, and which attachment of a mail). Wrong tokens are counted in the program log. A shared token shorter than
+  24 characters gets a warning at start.
+- Security: the run list, its logs and the workspace case database can be read by the server's account only (macOS,
+  Linux). Files of an earlier version are narrowed when they are opened.
+- The support bundle also removes secrets written with an encoded separator (`token%3D…`).
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - After a verdict key the cursor stays on the judged row. It moved to the next row, so `R` followed by `Shift+R` put the

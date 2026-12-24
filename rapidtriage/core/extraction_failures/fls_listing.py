@@ -13,6 +13,12 @@ from pathlib import Path
 
 from .stage_files import extended_length_path
 
+# WHY: names Sleuth Kit gives to structures of an HFS+ or exFAT volume format, which it lists as files.
+_VOLUME_STRUCTURE_NAMES = frozenset(
+    {"$ExtentsFile", "$CatalogFile", "$BadBlockFile", "$AllocationFile", "$StartupFile", "$AttributesFile", "$ALLOC_BITMAP", "$UPCASE_TABLE"}
+)
+_VOLUME_LABEL_SUFFIX = " (Volume Label Entry)"
+
 FLS_LEGACY_ENCODING_ENV = "RAPIDTRIAGE_FLS_LEGACY_ENCODING"
 
 NTFS_METAFILE_NAMES = frozenset(
@@ -102,7 +108,16 @@ class FlsEntry:
     @property
     def is_system_metafile(self) -> bool:
         head = self.name_hint.split("/", 1)[0].split(":", 1)[0]
-        return head in NTFS_METAFILE_NAMES
+        return head in NTFS_METAFILE_NAMES or self._is_volume_structure
+
+    @property
+    def _is_volume_structure(self) -> bool:
+        """A row of an HFS+, FAT or exFAT listing that stands for no file; such a listing has no attribute numbers."""
+        if self.attr_type is not None or "/" in self.name_hint:
+            return False
+        if self.name_hint.endswith(_VOLUME_LABEL_SUFFIX):
+            return self.size == 0
+        return self.name_hint in _VOLUME_STRUCTURE_NAMES and not any(self.timestamps().values())
 
     @property
     def is_orphan(self) -> bool:

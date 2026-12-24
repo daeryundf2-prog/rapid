@@ -11,13 +11,20 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .case import source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
+from .evidence_zone import field_time_zone
 from .image_thumbnail import report_picture
 from .report_codes import comparison_text
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
-from .report_text import CATEGORY_LABELS, REVIEW_LABELS, event_text, label
+from .report_text import (
+    CATEGORY_LABELS,
+    REVIEW_LABELS,
+    event_text,
+    label,
+)
 from .report_times import instant, time_cell, time_lines
 from .submission import cited_row
 from .triage_rules.catalog import load_catalog
@@ -147,7 +154,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.deleted = True
         item.state = "삭제된 파일에서 복구한 사본 안의 기록"
     if not item.time and snapshot.get("timestamp"):
-        item.time, item.time_label = snapshot["timestamp"], "기록 시각"
+        item.time = source_row_time(row) or snapshot["timestamp"]
+        item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
@@ -244,11 +252,12 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     title = next((str(fields[key]) for key in _TITLE_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
     if title:
         item.title = _shortened(title, 120)
-    zone = fields.get("timestamp_timezone") or fields.get("timezone")
     columns = _columns(family)
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
-            shown = _time_label(column, name, family)
+            shown, zone = _time_label(column, name, family), _zone_of(row, name)
+            if value == row.get("timestamp"):
+                value = source_row_time(row)  # WHY: the timeline orders a recorded day at its midnight, which is no time of the evidence.
             if not item.time and time_lines(value) and not isinstance(value, list):
                 item.time, item.time_label, item.time_zone = value, shown, zone
                 continue
@@ -261,12 +270,36 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
                 cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
         if cell:
             item.details.append((markdown_text(shown), cell))
+    if "original_path_in_evidence" in fields:
+        kind = "폴더" if fields.get("original_path_kind") == "folder" else "파일"
+        item.details.append((f"원래 경로의 {kind}", markdown_text(_original_path_state(fields, kind))))
+    if fields.get("recycle_body_note_ko"):
+        item.details.append(("$R 설명", markdown_text(f"{fields['recycle_body_note_ko']}.")))
     if not item.time:
         path, shown = _HOST_FILE_TIME
         item.time, item.time_label = _field(fields, path), shown
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
+
+
+def _original_path_state(fields: Mapping[str, object], kind: str) -> str:
+    """Whether a file is at the original path of an item whose Recycle Bin entry was itself deleted, by emptying or by restoring."""
+    present, note = fields["original_path_in_evidence"], str(fields.get("presence_note_ko") or "")
+    if present:
+        return f"지금 증거에 있습니다. 휴지통에서 복원했거나 같은 이름으로 다시 만든 {kind}일 수 있습니다."
+    if present is None:
+        return f"있는지 확인하지 못했습니다. {f'사유: {note}. ' if note else ''}휴지통에서 복원했을 수도 있습니다."
+    return note or "지금 증거에 없습니다."
+
+
+def _zone_of(row: Mapping[str, object], name: str) -> object:
+    """What the record says about the zone of its time ``name``; the fields of one record can differ."""
+    details = mapping(row.get("details"))
+    if _field(details, name) in (None, ""):
+        return row.get("timezone")
+    stated = details.get("timezone")
+    return field_time_zone(str(row.get("artifact_type") or ""), details, name) or (stated if isinstance(stated, str) else None)
 
 
 def _columns(family: Mapping[str, object] | None) -> list[Mapping[str, object]]:

@@ -235,7 +235,7 @@ rules:
   rationale_ko: '한 추출물에서 짧은 시간에 통화·문자가 임계값 이상(사건 시간대 지정 시 그 안): 연관 정황.'
   false_positive_ko: 우연.
   sources: *id001
-  version: 3
+  version: 4
   status: verified
   params:
     window_minutes: 30
@@ -247,7 +247,7 @@ rules:
   rationale_ko: '메신저·VPN·정리/삭제 앱 설치(사건 시간대 지정 시 그 안): 의도 정황.'
   false_positive_ko: 일반 앱 설치.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     app_keywords:

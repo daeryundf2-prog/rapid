@@ -99,6 +99,8 @@ def _load_checkpoint(
     recorded = state.get("source_stamps")
     if not isinstance(recorded, dict):
         raise CarvingError("cannot resume: missing checkpoint source identities")
+    if state.get("outside_links", {}) != inventory.outside_links:
+        raise CarvingError("cannot resume: input source changed: links that lead out of the input root differ")
     hashes = state.get("scanned_sha256")
     if not isinstance(hashes, dict) or not hashes.keys() <= recorded.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
@@ -337,6 +339,7 @@ def _write_checkpoint(
         "source_stamps": inventory.stamps,
         "directory_errors": inventory.directory_errors,
         "pending_entry_ids": inventory.pending_entry_ids,
+        "outside_links": inventory.outside_links,
         "scanned_sha256": scanned_hashes,
         "complete": complete,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),

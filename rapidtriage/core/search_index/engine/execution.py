@@ -11,6 +11,7 @@ from pathlib import Path
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
+from ..staleness import rows_not_read
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -218,7 +219,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped
+            complete = truncated_reason is None and not capped and not rows_not_read(meta)
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -269,6 +270,7 @@ def _run_query(
             truncated_reason = truncated_reason or index.budget.reason
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
+    index.warn_undecided_times(ctx)
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
@@ -474,9 +476,10 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    item["count_exact"] = not (rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
+                    index.warn_undecided_times(prepared.ctx)
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {
@@ -512,8 +515,26 @@ def run_hashes(
     budget: Budget,
     docs_per_hash: int = 50,
 ) -> dict[str, object]:
-    """Hash list lookup: ``hashes`` are normalized ``(algorithm, value)`` pairs."""
+    """Hash list lookup: ``hashes`` are normalized ``(algorithm, value)`` pairs.
+
+    A lookup cut by the time budget is a 503, never a list with hashes missing from it."""
     _check_index(meta)
+    try:
+        return _lookup_hashes(index_path, meta, hashes, budget=budget, docs_per_hash=docs_per_hash)
+    except (Interrupted, sqlite3.OperationalError, OverflowError) as exc:
+        if budget.expired():
+            raise QueryError(f"{budget.reason} 해시 목록을 나누어 다시 찾으세요", status=503) from exc
+        raise _sql_error(exc) from exc
+
+
+def _lookup_hashes(
+    index_path: Path,
+    meta: Mapping[str, object],
+    hashes: list[tuple[str, str]],
+    *,
+    budget: Budget,
+    docs_per_hash: int,
+) -> dict[str, object]:
     matched: list[dict[str, object]] = []
     with SearchIndex(index_path, meta, budget=budget) as index:
         connection = index.connection

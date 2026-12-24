@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 RECENT_ROOT = ("AppData", "Roaming", "Microsoft", "Windows", "Recent")
-PARSER_VERSION = "windows-recent-files-v9"
+PARSER_VERSION = "windows-recent-files-v10"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
@@ -69,8 +69,10 @@ JUMPLIST_CAPABILITIES = {
     # 그 경로를 증거에서 보지 못한 AppID 는 이름이 비고, 행이 그 사실을 적는다.
     "appid_hash_mapping": True,
 }
+# WHY: evidence from Office has names like "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
+SHORTCUT_PATTERN = "*.[lL][nN][kK]"
 RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (
-    ("recent-shortcut", "*.lnk", ()),
+    ("recent-shortcut", SHORTCUT_PATTERN, ()),
     ("jumplist-automatic", "*.automaticDestinations-ms", ("AutomaticDestinations",)),
     ("jumplist-custom", "*.customDestinations-ms", ("CustomDestinations",)),
 )

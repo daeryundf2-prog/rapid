@@ -6,7 +6,7 @@ import datetime as dt
 import unicodedata
 from dataclasses import dataclass, field
 
-from ...evidence_text import json_text
+from ...evidence_text import BIDI_CONTROLS, json_text
 from ..base import CaseDatabaseError
 
 MEMORY_KINDS = ("fact", "decision", "open_item", "hypothesis")
@@ -67,17 +67,13 @@ class MemoryDraft:
     supersedes: str = ""
 
 
-# WHY: embedding, override and isolate controls reorder how the rest of a line displays, so a note
-# could name an evidence file differently in the brief and the report than it was written (U+202E RLO).
-_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-
-
 def _clean_text(value: object, *, label: str, limit: int) -> str:
     # WHY: Windows clients send CRLF; LF is the one line end the brief and the report formats render.
     text = unicodedata.normalize("NFC", str(value or "")).replace("\r\n", "\n").strip()
     if any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text):
         raise CaseMemoryError(f"{label}에 제어 문자를 쓸 수 없습니다.")
-    if any(ch in _BIDI_CONTROLS for ch in text):
+    # WHY: a note could name an evidence file differently in the brief and the report than it was written (U+202E RLO).
+    if any(ch in BIDI_CONTROLS for ch in text):
         raise CaseMemoryError(f"{label}에 글자 방향 제어 문자(U+202A–U+202E, U+2066–U+2069)를 쓸 수 없습니다.")
     if len(text) > limit:
         raise CaseMemoryError(f"{label}은(는) {limit:,}자 이하여야 합니다(지금 {len(text):,}자).")

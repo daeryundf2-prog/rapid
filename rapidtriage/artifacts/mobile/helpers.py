@@ -9,8 +9,10 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from ...core.stream_digest import update_digests
 from .._shared import (
+    JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
     normalize_key,
     normalize_timestamp,
@@ -295,24 +297,72 @@ def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], pro
     )
 
 
-def split_participants(value: object) -> list[str]:
-    text = optional_text(value)
-    if not text:
-        return []
-    if text.startswith("[") or text.startswith("{"):
+# WHY: exports write "Kim, Minsu; Lee, Young" and mail clients the format "Kim, Minsu" <address>: a quoted start is one
+# name, and beside another separator a comma followed by a space may belong to the name.
+_PARTICIPANT_IN_LIST_RE = re.compile(r'\s*(?:"[^"\r\n]*")?(?:[^,;|\r\n]|, )*')
+_PARTICIPANT_RE = re.compile(r'\s*(?:"[^"\r\n]*")?[^,]*')
+_QUOTED_NAME_RE = re.compile(r'"[^"\r\n]*"')
+_BRACKETED_RE = re.compile(r".*(?:<(?P<angle>[^<>]+)>|[(（](?P<round>[^()（）]+)[)）])\s*")
+
+
+def _is_address(text: str) -> bool:
+    return is_email_address(text) or is_whatsapp_jid(text) or is_phone_number(text)
+
+
+def _names_nobody_else(part: str) -> bool:
+    """Whether ``part`` ends a person: an address, a quoted name, or a name with its address or number in brackets."""
+    bracketed = _BRACKETED_RE.fullmatch(part)
+    return (
+        _is_address(part)
+        or _QUOTED_NAME_RE.fullmatch(part) is not None
+        or bracketed is not None and (bracketed["angle"] is not None or _is_address(bracketed["round"].strip()))
+    )
+
+
+def _comma_runs(item: str) -> list[list[str]]:
+    """The parts of an item of a ``;`` list between its commas; bare names stay in one run up to the part that ends a person."""
+    runs: list[list[str]] = []
+    open_run = False
+    for part in (part.strip() for part in _PARTICIPANT_RE.findall(item)):
+        if not part:
+            continue
+        if open_run and not _is_address(part):
+            runs[-1].append(part)
+        else:
+            runs.append([part])
+        open_run = not _names_nobody_else(part)
+    return runs
+
+
+def split_participants(value: object) -> tuple[list[str], bool]:
+    """The people of a participant cell, and whether the cell leaves open if a comma stands in a name or between two people.
+
+    In a ``;`` list, "Kim, Minsu" is one person when every bare name of the list is written with one comma. A bare name
+    without one ("Alice, Bob; Carol") shows that commas part people. Neither proves it, so both are reported as open.
+    """
+    parsed = value
+    text = "" if isinstance(value, (list, Mapping)) else optional_text(value).strip()
+    if text.startswith(("[", "{")):
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            parsed = evidence_json(text)
+        except JSON_READ_ERRORS:
             parsed = None
-        if isinstance(parsed, list):
-            return [optional_text(item) for item in parsed if optional_text(item)]
-        if isinstance(parsed, Mapping):
-            return [optional_text(item) for item in parsed.values() if optional_text(item)]
-    return [
-        item.strip()
-        for item in text.replace(";", ",").replace("|", ",").split(",")
-        if item.strip()
-    ]
+    if isinstance(parsed, (list, Mapping)):
+        members = parsed.values() if isinstance(parsed, Mapping) else parsed
+        return [optional_text(item) for item in members if optional_text(item)], False
+    text = text.strip(" ,;|\t\r\n")
+    if not re.search(r"[;|\r\n]", _QUOTED_NAME_RE.sub("", text)):
+        return [item.strip() for item in _PARTICIPANT_RE.findall(text) if item.strip()], False
+    runs = [run for item in _PARTICIPANT_IN_LIST_RE.findall(text) for run in _comma_runs(item)]
+    single_name = any(len(run) == 1 and not _names_nobody_else(run[0]) for run in runs)
+    people: list[str] = []
+    comma_open = False
+    for run in runs:
+        one_name = len(run) == 2 and not single_name
+        people += [", ".join(run)] if one_name else run
+        # WHY: format of mail clients: Kim, Minsu <address>; the address ends the one person the item names.
+        comma_open = comma_open or (len(run) > 1 and not (one_name and _names_nobody_else(run[-1])))
+    return people, comma_open
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
@@ -675,7 +725,7 @@ def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
         return [
             str(row[0])
             for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
             )
         ]
     except sqlite3.Error:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import random
 import sqlite3
 import tempfile
 import unicodedata
@@ -31,11 +32,24 @@ from rapidtriage.core.search import (
     match_keywords,
     normalize_keywords,
 )
+from rapidtriage.core.source_reader.search import (
+    search_preview_text,
+    search_sqlite_source,
+)
 from rapidtriage.core.textnorm import (
+    FoldedText,
     locate_normalized,
     normalize_nfc,
     normalize_search_text,
 )
+
+try:
+    from rapidtriage.api.app import actions
+    from rapidtriage.api.app.runops import build_source_search
+
+    HAS_FASTAPI = True
+except ModuleNotFoundError:  # pragma: no cover - optional dependency
+    HAS_FASTAPI = False
 
 KEYWORD = "진정서"
 NFC_NAME = "진정서(배○현)_2024-005727.txt"
@@ -46,6 +60,66 @@ NFD_BODY = unicodedata.normalize("NFD", NFC_BODY)
 
 def nfd(value: str) -> str:
     return unicodedata.normalize("NFD", value)
+
+
+class SourceSearchFormTests(unittest.TestCase):
+    """A hit in decomposed text cites the offsets of the text as it is stored."""
+
+    def test_span_covers_the_original_text_of_every_match(self) -> None:
+        generator = random.Random(1224)
+        alphabet = [*"ab ß\n가각éİ漢ㄱﬁά", "\u1100", "\u1161", "\u11a8", "e", "\u0301", "\u0323", "\u0f73", "\u0344", "\u09c7", "\u09be"]
+        for case in range(4000):
+            text = "".join(generator.choices(alphabet, k=generator.randint(1, 14)))
+            folded = FoldedText(text)
+            start = generator.randrange(len(folded.folded))
+            stop = generator.randint(start + 1, len(folded.folded))
+            begin, end = folded.span(start, stop)
+            with self.subTest(case=case, text=ascii(text), start=start, stop=stop):
+                parts = [normalize_search_text(part) for part in (text[:begin], text[begin:end], text[end:])]
+                self.assertEqual("".join(parts), normalize_search_text(text))
+                self.assertIn(folded.folded[start:stop], parts[1])
+
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required")
+    def test_source_search_finds_decomposed_text_where_it_is_stored(self) -> None:
+        line = f"x {nfd(KEYWORD)} y"
+        with tempfile.TemporaryDirectory() as tmp:
+            text, large, binary, database = (Path(tmp) / name for name in ("a.txt", "large.log", "a.bin", "a.sqlite"))
+            text.write_text(f"첫 줄\n{line}\n", encoding="utf-8", newline="\n")
+            padding = "가나다 abc\n" * 200_000
+            large.write_text(f"{padding}{line}\n", encoding="utf-8", newline="\n")
+            binary.write_bytes(bytes(range(256)) * 20 + line.encode())
+            with contextlib.closing(sqlite3.connect(database)) as connection:
+                connection.execute("CREATE TABLE t (v TEXT)")
+                connection.execute("INSERT INTO t VALUES (?)", (line,))
+                connection.commit()
+            in_file = text.read_text(encoding="utf-8").index(nfd(KEYWORD))
+            for path, offset in (
+                (text, in_file), (large, len(padding.encode()) + 2), (binary, 256 * 20 + 2), (database, 2),
+            ):
+                for keyword in (KEYWORD, nfd(KEYWORD)):
+                    with self.subTest(path=path.name, composed=keyword == KEYWORD):
+                        result = build_source_search(path, [keyword], context=0)
+                        match, = result["matches"]
+                        self.assertEqual((match["keyword"], match["offset"]), (KEYWORD, offset))
+                        if path != binary:
+                            self.assertIn(nfd(KEYWORD), match["snippet"])
+                        if path == large:
+                            self.assertEqual(match["byte_length"], len(nfd(KEYWORD).encode()))
+            rows, _summary = search_sqlite_source(database, [KEYWORD], relative_path="a.sqlite", limit=5, context=1)
+            self.assertEqual([(row["offset"], row["snippet"]) for row in rows], [(2, f" {nfd(KEYWORD)} ")])
+        hit, = search_preview_text(line, [KEYWORD], relative_path="a.txt", limit=5, context=1)
+        self.assertEqual((hit["offset"], hit["snippet"]), (2, f" {nfd(KEYWORD)} "))
+
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required")
+    def test_action_selection_matches_either_form(self) -> None:
+        events = [{"event_type": "a", "path": f"/Users/a/{name}"} for name in (NFC_NAME, NFD_NAME, "other.txt")]
+        for selection in (
+            {"timeline": {"contains": KEYWORD}}, {"related": {"relation": "same_name", "path": NFC_NAME}},
+            {"related": {"relation": "same_path", "path": f"/Users/a/{NFD_NAME}"}},
+        ):
+            with self.subTest(selection=selection):
+                resolved = actions.resolve_selection(actions.ActionSelection.model_validate(selection), lambda: events)
+                self.assertEqual([index for index, _ in resolved.events], [0, 1])
 
 
 class NormalizeSearchTextTests(unittest.TestCase):

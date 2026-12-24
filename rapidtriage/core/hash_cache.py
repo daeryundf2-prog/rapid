@@ -36,7 +36,7 @@ _HASH_CACHE_STATS = {
     "misses": 0,
     "invalidations": 0,
 }
-_HASH_CACHE_EVENTS: list[dict[str, object]] = []
+_HASH_CACHE_EVENTS: list[tuple[str, dict[str, object]]] = []  # WHY: (evidence path, event)
 _HASH_CACHE_SESSION_SEQUENCE = 0
 _HASH_CACHE_SESSION_ID = hashlib.sha256(b"rapidtriage-hash-cache-session-0").hexdigest()
 
@@ -302,25 +302,39 @@ def invalidate_hash_cache_paths(paths: Iterable[Path]) -> int:
 
 
 def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, int, int], *, cache_hit: bool) -> None:
-    _HASH_CACHE_EVENTS.append(
-        {
-            "action": action,
-            "path_hash": hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest(),
-            "name": path.name,
-            "size": key[1],
-            "mtime_ns": key[2],
-            "inode": key[3],
-            "device": key[4],
-            "cache_hit": cache_hit,
-        }
-    )
+    event = {
+        "action": action,
+        "path_hash": hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest(),
+        "name": path.name,
+        "size": key[1],
+        "mtime_ns": key[2],
+        "inode": key[3],
+        "device": key[4],
+        "cache_hit": cache_hit,
+    }
+    _HASH_CACHE_EVENTS.append((str(path), event))
     if len(_HASH_CACHE_EVENTS) > HASH_CACHE_EVENT_LIMIT:
         del _HASH_CACHE_EVENTS[:-HASH_CACHE_EVENT_LIMIT]
 
 
-def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) -> dict[str, object]:
+def _in_scope(path_text: str, scope: Path | None) -> bool:
+    return scope is None or path_text == str(scope) or path_text.startswith(os.path.join(str(scope), ""))
+
+
+def _scoped_cache(scope: Path | None) -> dict[HashCacheKey, dict[str, str]]:
+    return {key: hashes for key, hashes in list(_HASH_CACHE.items()) if _in_scope(key[0], scope)}
+
+
+def build_hash_cache_manifest(*, scope: Path | None = None, max_entries: int = 100, max_events: int = 100) -> dict[str, object]:
+    """The cache's entries and events for files at or below the resolved path ``scope`` (all when ``None``).
+
+    WHY: one server process hashes the evidence of many cases; an unscoped manifest put the file names and
+    digests of one case into the outputs of the next.
+    """
+    cache = _scoped_cache(scope)
+    events = [event for path_text, event in list(_HASH_CACHE_EVENTS) if _in_scope(path_text, scope)]
     entries = []
-    for key, hashes in sorted(_HASH_CACHE.items(), key=lambda item: (item[0][0], item[0][1], item[0][2]))[:max_entries]:
+    for key, hashes in sorted(cache.items(), key=lambda item: (item[0][0], item[0][1], item[0][2]))[:max_entries]:
         path_text, size, mtime_ns, inode, device = key
         path = Path(path_text)
         entries.append(
@@ -335,19 +349,19 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
                 "sha256": hashes.get("sha256", ""),
             }
         )
-    recent_events = _HASH_CACHE_EVENTS[-max_events:]
+    recent_events = events[-max_events:]
     entries_head_hash = hashlib.sha256(json.dumps(entries, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     events_head_hash = hashlib.sha256(json.dumps(recent_events, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
-    persistence_manifest = build_hash_cache_persistence_manifest(max_entries=max_entries)
+    persistence_manifest = build_hash_cache_persistence_manifest(scope=scope, max_entries=max_entries)
     manifest_core = {
         "profile": "hash-cache-manifest-v1",
         "profile_version": "hash-cache-manifest-v1",
         "item_number": 76,
         "cache_session_id": _HASH_CACHE_SESSION_ID,
-        "entry_count": len(_HASH_CACHE),
-        "event_count": len(_HASH_CACHE_EVENTS),
-        "entries_truncated": len(_HASH_CACHE) > max_entries,
-        "events_truncated": len(_HASH_CACHE_EVENTS) > max_events,
+        "entry_count": len(cache),
+        "event_count": len(events),
+        "entries_truncated": len(cache) > max_entries,
+        "events_truncated": len(events) > max_events,
         "entries_head_hash": entries_head_hash,
         "events_head_hash": events_head_hash,
         "persistence_manifest": persistence_manifest,
@@ -366,9 +380,9 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         },
         "invalidation_proof": {
             "invalidations": _HASH_CACHE_STATS["invalidations"],
-            "same_path_invalidation_events": sum(1 for event in _HASH_CACHE_EVENTS if event.get("action") == "invalidated"),
+            "same_path_invalidation_events": sum(1 for event in events if event.get("action") == "invalidated"),
             "latest_invalidation_event": next(
-                (event for event in reversed(_HASH_CACHE_EVENTS) if event.get("action") == "invalidated"),
+                (event for event in reversed(events) if event.get("action") == "invalidated"),
                 None,
             ),
         },
@@ -377,7 +391,7 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    cached_digests = list(_HASH_CACHE.values())
+    cached_digests = list(cache.values())
     if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in cached_digests):
         counts = Counter(name for hashes in cached_digests for name in hashes)
         manifest_core.update(algorithms=sorted(counts), algorithm_entry_counts=dict(counts))
@@ -385,9 +399,9 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
-def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str, object]:
+def build_hash_cache_persistence_manifest(*, scope: Path | None = None, max_entries: int = 100) -> dict[str, object]:
     rows = []
-    for key, hashes in sorted(_HASH_CACHE.items(), key=lambda item: (item[1].get("sha256", ""), item[0][0]))[:max_entries]:
+    for key, hashes in sorted(_scoped_cache(scope).items(), key=lambda item: (item[1].get("sha256", ""), item[0][0]))[:max_entries]:
         path_text, size, mtime_ns, inode, device = key
         row_core = {
             "content_address_key": hashes.get("sha256", ""),
@@ -510,8 +524,9 @@ def hash_cache_assessment(
     *,
     cache_manifest: Mapping[str, object] | None = None,
     trusted_diff: Mapping[str, object] | None = None,
+    scope: Path | None = None,
 ) -> dict[str, object]:
-    manifest = dict(cache_manifest) if cache_manifest else build_hash_cache_manifest()
+    manifest = dict(cache_manifest) if cache_manifest else build_hash_cache_manifest(scope=scope)
     validation_plan = hash_cache_report_grade_validation_plan(
         cache_manifest=manifest,
         trusted_diff=trusted_diff,
@@ -550,7 +565,7 @@ def hash_cache_assessment(
         "algorithm_count": len(manifest.get("algorithms", HASH_ALGORITHMS)),
         "algorithms": list(manifest.get("algorithms", HASH_ALGORITHMS)),
         "cache_session_id": str(manifest.get("cache_session_id") or ""),
-        "entry_count": len(_HASH_CACHE),
+        "entry_count": int(manifest.get("entry_count") or 0),
         "hit_count": _HASH_CACHE_STATS["hits"],
         "miss_count": _HASH_CACHE_STATS["misses"],
         "invalidation_count": _HASH_CACHE_STATS["invalidations"],
@@ -569,7 +584,7 @@ def hash_cache_assessment(
                 76,
                 satisfied_checks=satisfied,
                 evidence_refs=[
-                    f"entry_count:{len(_HASH_CACHE)}",
+                    f"entry_count:{int(manifest.get('entry_count') or 0)}",
                     f"hit_count:{_HASH_CACHE_STATS['hits']}",
                     f"miss_count:{_HASH_CACHE_STATS['misses']}",
                     f"manifest_hash:{manifest.get('manifest_hash', '')}",

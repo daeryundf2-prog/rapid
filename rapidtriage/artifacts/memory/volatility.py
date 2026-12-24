@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import ipaddress
-import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
-from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
+from .._coverage import failed_source_record
+from .._shared import JSON_READ_ERRORS, SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from .constants import (
     LOCAL_NETWORKS,
     PARSER_VERSION,
@@ -26,11 +27,18 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
     if isinstance(source, ArtifactRecord):
         yield source
         return
+    problems: list[str] = []
     with source, source.open() as handle:
-        rows = load_rows(path, handle)
+        rows = load_rows(path, handle, problems)
     file_hashes = source.hashes
-    if not rows:
-        return
+    if problems:
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"Volatility 출력 {path.name}에서 {len(problems):,}곳을 해석하지 못했습니다(첫 번째: {problems[0]}). "
+            "그 부분의 내용은 확인하지 못했습니다. 원본 출력을 확인하고 다시 내보내세요.",
+            source_hashes=source.hashes,
+        )
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
@@ -60,26 +68,32 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
-    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8."""
+def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8.
+
+    What could not be read is added to ``problems``."""
+    problems = [] if problems is None else problems
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
         try:
-            for line in io.TextIOWrapper(handle, encoding="utf-8"):
+            for number, line in enumerate(io.TextIOWrapper(handle, encoding="utf-8"), 1):
                 if not line.strip():
                     continue
                 try:
-                    value = json.loads(line)
-                except json.JSONDecodeError:
+                    value = evidence_json(line)
+                except JSON_READ_ERRORS as exc:
+                    problems.append(f"{number}번째 줄, {type(exc).__name__}")
                     continue
                 if isinstance(value, Mapping):
                     rows.append(value)
-        except UnicodeDecodeError:
+        except UnicodeDecodeError as exc:
+            problems.append(f"UTF-8이 아님, {exc.reason}")
             return []
         return rows
     try:
-        payload = json.load(io.TextIOWrapper(handle, encoding="utf-8", newline=""))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = evidence_json(io.TextIOWrapper(handle, encoding="utf-8", newline="").read())
+    except JSON_READ_ERRORS as exc:
+        problems.append(f"파일 전체, {type(exc).__name__}")
         return []
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, Mapping)]

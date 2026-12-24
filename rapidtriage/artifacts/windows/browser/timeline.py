@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
-from ..._shared import stable_json_sha256
+from ..._shared import carried_numbers, stable_json_sha256
 from .constants import (
     BROWSER_NATIVE_CAPABILITIES,
     BROWSER_REPORT_GRADE_BLOCKERS,
@@ -294,6 +294,7 @@ def build_unified_browser_timeline(
     for index, row in enumerate(history_rows):
         url = str(row.get("url") or "")
         ai_row = ai_urls.get(url, {})
+        numbers, unread = carried_numbers(row, "visit_count", "typed_count", "visit_duration_micros")
         rows.append(
             {
                 "timeline_type": "visit",
@@ -304,11 +305,11 @@ def build_unified_browser_timeline(
                 "url": url,
                 "title": row.get("title") or "",
                 "domain": normalize_host(safe_parse_url(url).netloc),
-                "visit_count": int(row.get("visit_count") or 0),
-                "typed_count": int(row.get("typed_count") or 0),
+                "visit_count": numbers["visit_count"],
+                "typed_count": numbers["typed_count"],
                 "transition": "" if row.get("transition") is None else row.get("transition"),
                 "transition_core": str(row.get("transition_core") or ""),
-                "visit_duration_micros": int(row.get("visit_duration_micros") or 0),
+                "visit_duration_micros": numbers["visit_duration_micros"],
                 "ai_service": ai_row.get("ai_service") or detect_ai_service(url, str(row.get("title") or "")),
                 "query_hint": row.get("query_hint") or extract_query_hint(url),
                 "source_path": resolve_path(history_path),
@@ -317,10 +318,12 @@ def build_unified_browser_timeline(
                 "source_index": index,
                 "source_row_id": row.get("source_row_id"),
                 "validation_status": "normalized-candidate",
+                **unread,
             }
         )
     for index, row in enumerate(download_rows):
         source_url = str(row.get("source_url") or row.get("tab_url") or "")
+        numbers, unread = carried_numbers(row, "total_bytes", "state")
         row_source_path = Path(str(row.get("source_path") or source_path))
         row_source_hashes = row.get("source_hashes") if isinstance(row.get("source_hashes"), Mapping) else source_hashes
         rows.append(
@@ -334,8 +337,7 @@ def build_unified_browser_timeline(
                 "title": "",
                 "domain": normalize_host(safe_parse_url(source_url).netloc),
                 "target_path": row.get("target_path") or "",
-                "total_bytes": int(row.get("total_bytes") or 0),
-                "state": int(row.get("state") or 0),
+                **numbers,
                 "ended_at": row.get("ended_at"),
                 "source_path": resolve_path(str(row_source_path)),
                 "source_sha256": str(row_source_hashes.get("sha256") or ""),
@@ -347,6 +349,7 @@ def build_unified_browser_timeline(
                 "download_source": row.get("download_source") or "",
                 "agent_name": row.get("agent_name") or "",
                 "validation_status": "normalized-candidate",
+                **unread,
             }
         )
     # Uncapped (parser-quality-r1): every URL/download row is in the timeline.

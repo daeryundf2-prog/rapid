@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import io
 import itertools
-import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ..._shared import normalize_key, stable_json_sha256
+from ....core.evidence_json import evidence_json
+from ..._json_prefix import CUT_MARK, json_until_break
+from ..._shared import JSON_READ_ERRORS, normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
 from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
@@ -20,22 +21,37 @@ from .urls import detect_ai_service
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
-def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
-    if suffix == ".jsonl":
+def parse_ai_export_payloads(text: str, *, suffix: str, problems: list[str] | None = None) -> list[Any]:
+    """JSON documents of an export; a damaged one gives what stands before the break (see ``CUT_MARK``).
+
+    The reason goes to ``problems``, also for a document that is JSON but nested too deeply for the reader."""
+    problems = [] if problems is None else problems
+    if suffix == ".jsonl" or _is_json_lines(text):
         payloads: list[Any] = []
-        for line in itertools.islice(io.StringIO(text, newline=""), MAX_AI_CONVERSATION_ROWS):
+        for number, line in enumerate(itertools.islice(io.StringIO(text, newline=""), MAX_AI_CONVERSATION_ROWS), 1):
             line = line.strip()
-            if not line:
-                continue
-            try:
-                payloads.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+            if line:
+                payloads += _readable_document(line, f"{number}번째 줄", problems)
         return payloads
+    return _readable_document(text, "파일", problems)
+
+
+def _is_json_lines(text: str) -> bool:
+    """Whether a ``.json`` file holds a document on each line: its first line is one and the whole file is none."""
+    first, _, rest = text.lstrip().partition("\n")
+    if not rest.strip():
+        return False
     try:
-        return [json.loads(text)]
-    except json.JSONDecodeError:
-        return []
+        return isinstance(evidence_json(first), Mapping)
+    except JSON_READ_ERRORS:
+        return False
+
+
+def _readable_document(text: str, where: str, problems: list[str]) -> list[Any]:
+    errors: list[str] = []
+    payload = json_until_break(text, errors)
+    problems += (f"{where}, {error}" for error in errors)
+    return [] if errors and payload is None else [payload]
 
 
 def extract_ai_export_rows(
@@ -91,8 +107,9 @@ def walk_ai_export_payload(
         )
     elif isinstance(value, Mapping):
         context = ai_export_context_for(value, context)
-        node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
-        rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
+        if CUT_MARK not in value:
+            node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
+            rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
         children = ai_export_children(value, json_pointer)
     else:
         return

@@ -140,7 +140,7 @@ class PersistenceLastWrite(Rule):
         if not ctx.has_incident_window:
             return None
         moment = row.time("key_last_written_at", "last_written_at")
-        if not ctx.in_incident(moment):
+        if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(key_path=row.text("key_path", "key"), key_last_written_at=moment))
 
@@ -158,6 +158,8 @@ class UsbSerialCross(Rule):
         self.mounted_guids: dict[str, list[str]] = {}
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type == "windows-mounted-device" and row.text("mount_kind") == "volume-label":
+            return None
         if row.type == "windows-mounted-device":
             label = row.text("drive_letter", "mount_name", "value_name")
             serial = normalize_serial(row.get("usb_serial_number"))

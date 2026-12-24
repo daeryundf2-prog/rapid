@@ -12,6 +12,7 @@ from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
 from .report_times import time_cell
 from .run_summary_file import recorded_path_here
+from .windows_versions import windows_os_name
 
 IMAGE_OUTPUT_NAMES = ("e01", "disk_image", "virtual_disk", "archive_image")
 FILESYSTEM_NAMES = {
@@ -246,8 +247,11 @@ def _system_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:
     registry = mapping(mapping(run_summary.get("disclosures")).get("registry_context"))
     version = registry.get("os_version")
     if isinstance(version, Mapping):
-        named = (version.get("product_name"), version.get("display_version"), version.get("current_build"))
-        version = " ".join(str(part) for part in named if part)
+        product, build = str(version.get("product_name") or ""), str(version.get("current_build") or "")
+        # WHY: provenance: runs made before os_name existed hold the registry's ProductName and build only.
+        name = str(version.get("os_name") or windows_os_name(product, build))
+        stored = f" (레지스트리의 제품 이름: {product})" if product and product != name else ""
+        version = " ".join(str(part) for part in (name, version.get("display_version"), build) if part) + stored
     zone = evidence_timezone(run_summary)
     facts = [
         ("컴퓨터 이름", markdown_text(registry.get("computer_name") or "")),

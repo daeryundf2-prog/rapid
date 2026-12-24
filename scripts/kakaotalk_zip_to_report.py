@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from rapidtriage.core.kakaotalk import (
     run_kakaotalk_decrypt,
     run_kakaotalk_sqlcipher_probe,
 )
+from rapidtriage.core.spreadsheet_cells import spreadsheet_csv_cell
 
 FORBIDDEN_SECRET_KEYS = {
     "key_hex",
@@ -672,7 +674,7 @@ def write_csv(path: Path, rows: Sequence[Mapping[str, object]]) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=headers)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: spreadsheet_csv_cell(value) for key, value in row.items()} for row in rows)
 
 
 def write_xlsx(
@@ -687,17 +689,32 @@ def write_xlsx(
         from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill
         from openpyxl.utils import get_column_letter
+
+        from rapidtriage.core.artifact_export import xlsx_cell_value
     except ImportError:
         return False
     workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Summary"
-    sheet.append(["metric", "value"])
-    for key, value in summary.items():
-        sheet.append([key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value])
-    append_sheet(workbook, "Rooms", rooms)
-    append_sheet(workbook, "Messages", messages)
-    append_sheet(workbook, "Media", media)
+    altered: Counter[str] = Counter()
+    cut: Counter[str] = Counter()
+
+    def append_row(sheet: object, values: Sequence[object]) -> None:
+        texts = (json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value for value in values)
+        sheet.append([xlsx_cell_value(sheet, value, altered, cut) for value in texts])
+
+    summary_sheet = workbook.active
+    summary_sheet.title = "Summary"
+    append_row(summary_sheet, ["metric", "value"])
+    for item in summary.items():
+        append_row(summary_sheet, item)
+    for title, rows in (("Rooms", rooms), ("Messages", messages), ("Media", media)):
+        sheet = workbook.create_sheet(title)
+        headers = sorted({key for row in rows for key in row.keys()})
+        append_row(sheet, headers)
+        for row in rows:
+            append_row(sheet, [row.get(key, "") for key in headers])
+    # WHY: a cell without its control characters or its end differs from the evidence text; the CSV keeps it whole.
+    append_row(summary_sheet, ["control_char_cells", sum(altered.values())])
+    append_row(summary_sheet, ["cut_text_cells", sum(cut.values())])
     for sheet in workbook.worksheets:
         sheet.freeze_panes = "A2"
         for cell in sheet[1]:
@@ -707,14 +724,6 @@ def write_xlsx(
             sheet.column_dimensions[get_column_letter(column)].width = 22
     workbook.save(path)
     return True
-
-
-def append_sheet(workbook: object, title: str, rows: Sequence[Mapping[str, object]]) -> None:
-    sheet = workbook.create_sheet(title)
-    headers = sorted({key for row in rows for key in row.keys()})
-    sheet.append(headers)
-    for row in rows:
-        sheet.append([json.dumps(row.get(key, ""), ensure_ascii=False) if isinstance(row.get(key, ""), (dict, list)) else row.get(key, "") for key in headers])
 
 
 def chat_id_from_name(name: str) -> str:

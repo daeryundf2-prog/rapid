@@ -35,9 +35,10 @@ class TimelineField(NamedTuple):
 
 
 def field_timezone(field: TimelineField, details: Mapping[str, object]) -> str:
-    """The time-zone label of ``field`` in ``details``: the row's own label when it has one."""
-    if field.timezone_key:
-        value = details.get(field.timezone_key)
+    """The time-zone label of ``field`` in ``details``: ``<field>_timezone`` (or ``timezone_key``)
+    of the row when it has one, else the declared zone."""
+    for key in (f"{field.path}_timezone", field.timezone_key):
+        value = details.get(key) if key else None
         if isinstance(value, str) and value.strip():
             return value.strip()
     return field.timezone
@@ -225,6 +226,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_removal_at", "last-removal"),
         F("key_last_written_at", "last-written"),
     ),
+    "windows-backup-exclusion": (F("key_last_written_at", "last-written"),),
     "windows-mounted-device": (F("key_last_written_at", "last-written"),),
     # SetupAPI section start is local wall-clock text without a UTC offset: it keeps the raw
     # value with zone undetermined (local-unknown), never a guessed KST/UTC offset.
@@ -325,7 +327,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "memory-minidump": (F("dump_time", "crash"), F("process_create_time", "process-created")),
     "notification-row-candidate": (F("normalized_time", "notification", timezone=""),),
     "webshell-source-candidate": (F("normalized_time", "event", timezone=""),),
-    "task-scheduler-task": (F("registration_date", "registered", timezone="local-unknown"),),
+    "task-scheduler-task": (F("task_temporal_profile.registration_date", "registered", timezone="local-unknown"),),
     "windows-search-index-entry": (
         F("created_at", "indexed-created"),
         F("modified_at", "indexed-modified"),
@@ -389,6 +391,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "cloud-export-archive": (
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
     ),
+    "mobile-call": (F("timestamp", "call", timezone=""),),
+    "mobile-location": (F("timestamp", "located", timezone=""),),
     "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
     "cloud-message": (F("timestamp", "message", timezone=""),),
     # Cloud sync clients (R2 M4): events/files use the row-level contract

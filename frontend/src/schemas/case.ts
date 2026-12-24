@@ -78,6 +78,10 @@ summary: string
  * Row record state when the source states one (EVTX: live, slack-recovered, ...)
  */
 record_state?: string
+/**
+ * WHY: a timestamp without an offset is only read correctly with the zone its source states. UTC, or local-unknown when the source records none
+ */
+time_zone?: string
 }
 }[]
 }

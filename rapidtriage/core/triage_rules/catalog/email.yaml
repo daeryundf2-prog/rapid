@@ -148,6 +148,12 @@ families:
     width: 170
   - key: index_note_ko
     label: 검색 색인 안내
+  - key: page_checksum
+    label: 색인 페이지 체크섬
+    value_labels:
+      page-checksum-mismatch: 맞지 않음
+  - key: page_checksum_note_ko
+    label: 체크섬 설명
   rules:
   - email.spf_fail
   - email.dkim_fail
@@ -219,6 +225,12 @@ families:
     label: 문서 제목(색인)
   - key: body_excerpt
     label: 색인에 남은 본문(앞부분)
+  - key: page_checksum
+    label: 색인 페이지 체크섬
+    value_labels:
+      page-checksum-mismatch: 맞지 않음
+  - key: page_checksum_note_ko
+    label: 체크섬 설명
   - key: export_item
     label: 내보내기 항목
     format: path
@@ -504,6 +516,15 @@ families:
   aux_columns:
   - key: ese_tables
     label: 표 목록
+  - key: ese_unreadable_page_count
+    label: 읽지 못한 페이지 수
+    format: number
+  - key: ese_damaged_page_count
+    label: 체크섬이 틀린 페이지 수
+    format: number
+  - key: ese_unchecked_page_count
+    label: 체크섬이 없는 페이지 수
+    format: number
   - key: ese_decode_error
     label: 해석 오류
   - key: note_ko
@@ -651,7 +672,7 @@ rules:
   rationale_ko: 'Date 헤더와 수신 서버 Received 시각 차가 하루 초과: 시계 조작·백데이트.'
   false_positive_ko: 큐 지연, 시계 오류.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_skew_hours: 24
@@ -700,7 +721,7 @@ rules:
   - https://attack.mitre.org/techniques/T1048/
   - https://attack.mitre.org/techniques/T1114/
   - https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagclientsubmittime-canonical-property
-  version: 2
+  version: 3
   status: provisional
   params:
     min_attachments: 10

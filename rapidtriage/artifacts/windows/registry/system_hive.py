@@ -96,6 +96,33 @@ def system_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecor
     yield from service_records(context, ccs)
     yield from network_interface_records(context, ccs)
     yield from usb_and_mounted_device_records(context, ccs)
+    yield from backup_exclusion_records(context, ccs)
+
+
+def backup_exclusion_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:
+    """Files that shadow copies (``FilesNotToSnapshot``) and backups (``FilesNotToBackup``) leave out: why an old version
+    of a file, an Outlook OST for one, is not in a shadow copy."""
+    hive = context.hive
+    for name, scope in (("FilesNotToSnapshot", "섀도 복사본"), ("FilesNotToBackup", "백업")):
+        relative = f"{ccs}\\Control\\BackupRestore\\{name}"
+        key = hive.open_key(relative)
+        for value in hive.values(key) if key is not None else []:
+            data = hive.value_data(value)
+            paths = [str(item) for item in data if str(item)] if isinstance(data, list) else [registry_text(data)]
+            yield context.row(
+                "windows-backup-exclusion",
+                label=f"{scope}에서 제외한 파일",
+                relative_key=relative,
+                key=key,
+                fields={
+                    "exclusion_list": name,
+                    "value_name": str(value.name),
+                    "excluded_paths": paths,
+                    "control_set": ccs,
+                    "evidence_note": "키 마지막 기록 시각은 목록 전체에 공통입니다. 프로그램이 설치되면서 넣는 항목이 많습니다.",
+                },
+                raw_preview=f"{scope} 제외 {value.name}: {', '.join(paths)}",
+            )
 
 
 def service_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:

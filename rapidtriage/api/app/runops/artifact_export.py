@@ -4,28 +4,37 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Mapping
-from pathlib import Path
 
-from ....core.audit import audit_path_for, write_audit_record
+from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJobStore
+from ....core.report_evidence import file_name, source_parts
+from ....core.report_run_record import (
+    HASH_STATUS_TEXT,
+    UNKNOWN,
+    load_run_audit,
+    mapping,
+    rows,
+)
 from ..finished_runs import get_finished_job
 
 
-def _integrity_state(summary: Mapping[str, object]) -> str:
-    """The integrity state of the evidence (표지 sheet) from the run summary.
+def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] | None) -> str:
+    """What the run recorded about the hash of the evidence (표지 sheet).
 
-    # WHY: the run validation package (core/run_validation.py, served at
-    # /api/runs/{run_id}/validation-package) already records whether the source was hash-verified;
-    # this reads the same ``validation`` block the case report's accuracy gates read rather than
-    # recomputing a hash here.
+    A recorded hash is not called verified: no record here compares it with the acquisition hash.
     """
-    validation = summary.get("validation")
-    if isinstance(validation, Mapping) and validation.get("commercial_grade_ready"):
-        return "검증됨"
-    if isinstance(validation, Mapping) and validation.get("validation_required"):
-        return "추가 검증 필요"
-    return "미확인"
+    parts = source_parts(summary, audit)
+    if not parts:
+        return "미확인"
+    integrity = mapping(summary.get("source")).get("source_integrity")
+    reasons = {
+        str(part.get("path") or "").casefold(): HASH_STATUS_TEXT.get(str(part.get("hash_status")), UNKNOWN)
+        for part in rows(integrity if isinstance(integrity, list) else [integrity])
+    }
+    listed = "; ".join(f"{file_name(path)} {digest or f'({reasons.get(path.casefold(), UNKNOWN)})'}" for path, _size, digest in parts)
+    computed = sum(bool(digest) for _path, _size, digest in parts)
+    return f"원본 SHA-256 기록 {computed}/{len(parts)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
 
 
 def build_run_artifact_export(
@@ -53,26 +62,33 @@ def build_run_artifact_export(
         write_artifact_export_manifest,
     )
     from ....core.artifact_profiles import (
+        MissingRecordsError,
         iter_artifact_output_rows,
         read_artifact_output_head,
+        resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
-    from ..helpers import default_artifact_export_path
+    from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
     display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
+    output_dir = served_run_output_dir(job)
 
     type_sources: list[ArtifactTypeSource] = []
     unread: list[str] = []
     total_rows = 0
-    for output_name, raw_path in outputs.items():
+    for output_name in outputs:
         if not str(output_name).startswith("artifacts_"):
             continue
-        path = Path(str(raw_path)).expanduser().resolve()
         kind = str(output_name).removeprefix("artifacts_")
-        if not path.is_file():
+        try:
+            path = store.output_path(run_id, str(output_name))
+        except PermissionError:
+            unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 파일이라 읽지 않음")
+            continue
+        except FileNotFoundError:
             unread.append(f"{kind}: 파일 없음")
             continue
         # WHY: legacy inline evidence can lack a row count and only later records may have
@@ -82,10 +98,16 @@ def build_run_artifact_export(
         row_count = 0
         try:
             head = read_artifact_output_head(path)
+            records = resolve_records_path(head, path)
+            if records is not None and not records.resolve().is_relative_to(output_dir):
+                unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
+                continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
                 fields.update(row)
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+        except MissingRecordsError as exc:
+            unread.append(f"{kind}: 기록된 {exc.recorded:,}행 중 {exc.given:,}행만 읽음")
         except (JsonStreamError, UnicodeDecodeError, OSError) as exc:
             # WHY: one damaged artifact output must not stop the export; the rows before the damage go in and the cover names the output.
             unread.append(f"{kind}: {row_count}행까지만 읽음 ({type(exc).__name__})")
@@ -106,15 +128,18 @@ def build_run_artifact_export(
         total_rows=total_rows,
         time_zone_label=str(job.summary.get("time_zone") or "UTC"),
         evidence_name=display.evidence,
-        evidence_integrity_state=_integrity_state(job.summary),
+        evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
-    stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-    # WHY: the CSV can list only the finished workbook's digests. The audit hashes both files after the CSV closes.
-    write_artifact_export_manifest(manifest_path, [output_path])
+    # WHY: a cancelled or failed export must leave the earlier evidence workbook with its own hash list.
+    with staged_files([output_path, manifest_path]) as (staged_workbook, staged_manifest):
+        stats = build_artifact_export_workbook(staged_workbook, cover=cover, type_sources=type_sources, progress=progress)
+        write_artifact_export_manifest(staged_manifest, [staged_workbook])
+        if progress is not None:
+            progress(total_rows)
     write_audit_record(
         audit_path_for(output_path),
         command="artifact-export",

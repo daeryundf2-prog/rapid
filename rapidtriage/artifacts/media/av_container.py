@@ -25,7 +25,13 @@ def media_container_timestamp_fields(container_profile: Mapping[str, object]) ->
                 "timestamp_kind": "mp4-mvhd-creation",
                 "timestamp_label": "created",
                 "timestamp_timezone": "UTC",
-                "timestamp_note": "MP4/MOV mvhd 생성 시각(1904 기준 초, 규격상 UTC). 장치가 현지 시각을 기록했을 수 있어 검증이 필요합니다.",
+                "timestamp_note": "MP4/MOV mvhd 생성 시각("
+                + (
+                    "1904 기준 초, 규격상 UTC"
+                    if mvhd.get("time_basis") != "unix-1970-epoch-assumed-from-value"
+                    else f"원래 값 {mvhd.get('creation_time_raw')}. 규격대로 1904 기준으로 읽으면 1970년 이전이라 1970 기준 초로 읽음"
+                )
+                + "). 장치가 현지 시각을 기록했을 수 있어 검증이 필요합니다.",
             }
         )
     if modification:
@@ -40,7 +46,7 @@ def media_container_profile(path: Path, *, media_kind: str) -> dict[str, object]
     blob = read_prefix(path, 4096)
     suffix = path.suffix.lower()
     if media_kind == "audio" and blob.startswith(b"RIFF") and blob[8:12] == b"WAVE":
-        return wav_container_profile(blob)
+        return wav_container_profile(blob, file_size=path.stat().st_size)
     if is_bmff_header(blob):
         return mp4_file_profile(path, media_kind=media_kind)
     return {
@@ -68,7 +74,7 @@ def _wav_chunk_offset(blob: bytes, tag: bytes) -> int:
     return -1
 
 
-def wav_container_profile(blob: bytes) -> dict[str, object]:
+def wav_container_profile(blob: bytes, *, file_size: int) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "media-container-profile-v1",
         "media_kind": "audio",
@@ -96,9 +102,16 @@ def wav_container_profile(blob: bytes) -> dict[str, object]:
     if data_offset >= 0:
         data_size = int.from_bytes(blob[data_offset + 4 : data_offset + 8], "little", signed=False)
         profile["data_size"] = data_size
+        available = max(0, file_size - data_offset - 8)
+        # WHY: format: a streamed file has all ones as its data size, a cut one the size it should have had.
+        played = min(data_size, available)
+        if played != data_size:
+            profile["duration_basis"] = "data-present-in-file"
+        elif available and not data_size:
+            profile["duration_basis"] = "data-size-unset"
         byte_rate = profile.get("byte_rate")
         if isinstance(byte_rate, int) and byte_rate > 0:
-            profile["estimated_duration_seconds"] = round(data_size / byte_rate, 3)
+            profile["estimated_duration_seconds"] = round(played / byte_rate, 3)
     return profile
 
 

@@ -314,6 +314,7 @@ class GapRecoveryTests(unittest.TestCase):
             self.assertEqual(payload["zone_identifier_count"], 1)
             self.assertEqual(payload["streams"][0]["stream_name"], "Zone.Identifier")
             self.assertEqual(payload["streams"][1]["status"], "skipped-size-cap")
+            self.assertEqual(payload["warnings"], [], "the Korean note of the stage states the skipped stream")
             self.assertEqual(calls, [["icat", "-o", "0", "case.E01", "64-128-5"]])
             self.assertTrue((stage / "ads" / "64-128-5.bin").is_file())
 

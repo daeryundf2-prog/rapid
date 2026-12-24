@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from .. import e01_native
 from ..e01_extract_engine import (
@@ -28,6 +30,7 @@ from ..e01_native import (
     ntfs_engine_choice,
     ntfs_engine_label,
 )
+from ..e01_native.partitions import select_native_partition
 from .checkpoint import (
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
@@ -49,6 +52,18 @@ from .recovered_root import (
 )
 from .result import E01ExtractionResult
 from .segments import describe_source_integrity, discover_e01_segments
+
+
+def native_start_sector(open_image: Callable[[], Any], requested: int | None) -> int | None:
+    """The partition ``extract_e01_native`` takes from this image; ``None`` when it cannot take any."""
+    try:
+        with contextlib.closing(open_image()) as handle:
+            partitions, _sector_size = e01_native.native_partition_table(handle)
+            e01_native.identify_partition_filesystems(handle, partitions)
+            return select_native_partition(partitions, preferred_start_sector=requested)
+    except (OSError, ValueError, RuntimeError, e01_native.NativeImageError):
+        # WHY: evidence extracted where pyewf is installed can be resumed on a machine without it (RuntimeError).
+        return None
 
 
 def _extract_e01_native_fallback(

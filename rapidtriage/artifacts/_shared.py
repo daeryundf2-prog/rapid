@@ -26,8 +26,10 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
+from ..core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..core.models import ArtifactRecord
 from ..core.stream_digest import BUFFER_BYTES, update_digests
 
@@ -35,6 +37,12 @@ SNAPSHOT_HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
+# WHY: the JSON format limits neither nesting nor number length; Python answers the first with RecursionError and a
+# number over 4,300 digits with a plain ValueError, and one such file must not end the read of the other evidence.
+JSON_READ_ERRORS = (ValueError, RecursionError)
+# WHY: plistlib raises all of these for a damaged property list (ExpatError for cut XML, AttributeError for a bad
+# <date>, LookupError for an unknown encoding), and one damaged evidence file must not end the collection.
+PLIST_READ_ERRORS = (OSError, ValueError, LookupError, AttributeError, RecursionError, ExpatError)
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
 CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"
@@ -374,6 +382,42 @@ def plist_date_text(value: dt.datetime) -> str:
     return value.replace(tzinfo=dt.timezone.utc).isoformat()
 
 
+def open_zone_labels(details: Mapping[str, object], names: Iterable[str]) -> dict[str, str]:
+    """``<name>_timezone`` = ``local-unknown`` for each ISO time in ``details`` that names no offset."""
+    return {
+        f"{name}_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE
+        for name in names
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", str(details.get(name) or ""))
+    }
+
+
+def read_numbers(**cells: object) -> tuple[dict[str, int | None], dict[str, object]]:
+    """``(values, note)`` of number cells: an absent value is 0, one that holds no number is None and named in ``note``.
+
+    SQLite keeps text, bytes or infinity in any column. ``note`` is empty or goes into the row as it is."""
+    values: dict[str, int | None] = {}
+    for name, cell in cells.items():
+        try:
+            values[name] = int(cell or 0)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            values[name] = None
+    return values, unread_note(name for name, value in values.items() if value is None)
+
+
+def unread_note(names: Iterable[str]) -> dict[str, object]:
+    """Row fields that say which values the evidence holds but nobody could read."""
+    unread = list(names)
+    return {"unread_fields": unread, "unread_note_ko": f"확인 못 함(원본 값 손상): {', '.join(unread)}"} if unread else {}
+
+
+def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, int | None], dict[str, object]]:
+    """Numbers and note of a row made with :func:`read_numbers`, for a row derived from it."""
+    unread = [name for name in names if name in (row.get("unread_fields") or ())]  # type: ignore[operator]
+    # WHY: evidence: a present None says the source does not record the number; it is not a count of 0.
+    absent = {name for name in names if name in unread or (name in row and row[name] is None)}
+    return {name: None if name in absent else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
@@ -546,6 +590,6 @@ def quote_sqlite_identifier(value: str) -> str:
 
 def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
     rows = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
     ).fetchall()
     return [str(row[0]) for row in rows]

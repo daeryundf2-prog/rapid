@@ -57,6 +57,7 @@ class _DateParsing:
             and parse_mail_date(value) != moment.replace(tzinfo=dt.timezone.utc)
         ):
             kwds["decoded"] = " ".join(value.split())
+            kwds["parse_tree"] = cls.value_parser(kwds["decoded"])
 
 
 class _MailDateHeader(_DateParsing, DateHeader):

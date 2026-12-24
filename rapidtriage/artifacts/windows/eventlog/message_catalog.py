@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.safe_xml import UnsafeXmlError, safe_xml_fromstring
-from ..._shared import local_name
+from ..._shared import JSON_READ_ERRORS, local_name
 from ..._walk import sorted_evidence_files
 from .provider_identity import PROVIDER_MESSAGE_FAMILIES, resolved_event_provider
 from .values import normalize_event_id, normalize_key
@@ -85,8 +85,8 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
             return catalog
 
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
+        payload = evidence_json(text)
+    except JSON_READ_ERRORS:
         return catalog
 
     if isinstance(payload, Mapping):

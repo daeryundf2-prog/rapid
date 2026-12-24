@@ -100,6 +100,9 @@ export interface CollectionQueryResult {
   refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
+  /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
+  unreadableRows: number;
+  timeUndecidedRows: number;
   elapsedMs: number;
   /** True when no page has total info for server-side text filtering: text is applied to loaded rows. */
   textFilterIsClientSide: boolean;
@@ -356,7 +359,7 @@ export function useCollectionQuery(
     if (!clientFiltering) return unfilteredRows;
     const rows = applyClientFilters(unfilteredRows, clientFilters, timezone);
     return clientFilters.columns.length
-      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn)
+      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn, timezone)
       : rows;
   }, [clientFiltering, unfilteredRows, clientFilters, resolveColumn, timezone]);
 
@@ -528,6 +531,8 @@ export function useCollectionQuery(
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
+    unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
+    timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
     textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),
     canLoadMore,

@@ -1,0 +1,115 @@
+"""Two messages stay two rows however alike they read; one record found twice is one row with ``duplicate_count``."""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.messenger.app_run import AppRun
+from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
+from rapidtriage.artifacts.windows.messenger.classify import classify_object
+from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
+
+
+class MessengerMessageIdentityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.skype = self.root / "Users/kim/AppData/Roaming/Skype"
+
+    def messages(self) -> list[dict[str, object]]:
+        return [row.details for row in WindowsMessengerProvider().collect(self.root) if row.artifact_type == "chat-message"]
+
+    def store(self, columns: str, rows: list[tuple[object, ...]], account: str = "kim.id") -> Path:
+        path = self.skype / account / "main.db"
+        path.parent.mkdir(parents=True)
+        connection = sqlite3.connect(path)
+        with connection:
+            connection.execute(f"CREATE TABLE Messages ({columns})")
+            connection.executemany(f"INSERT INTO Messages VALUES ({', '.join('?' * len(rows[0]))})", rows)
+        connection.close()
+        return path
+
+    def test_equal_messages_of_one_second_are_two(self) -> None:
+        columns = "id INTEGER PRIMARY KEY, convo_id INTEGER, author TEXT, timestamp INTEGER, body_xml TEXT"
+        path = self.store(columns, [(number, 5, "lee.id", 1705282200, "네") for number in (1, 2)])
+        self.assertEqual([(row["message_id"], row.get("duplicate_count")) for row in self.messages()], [("1", None), ("2", None)])
+        # WHY: evidence identity: a backup copy of the database holds the same two records.
+        copy = self.skype / "kim.id.backup"
+        copy.mkdir()
+        shutil.copy(path, copy / "main.db")
+        self.assertEqual([(row["message_id"], row.get("duplicate_count")) for row in self.messages()], [("1", 1), ("2", 1)])
+
+    def test_rows_without_an_id_are_counted_by_row(self) -> None:
+        self.store("chat_id TEXT, author TEXT, timestamp INTEGER, body TEXT", [("r1", "lee", 1705282200, "네")] * 3)
+        self.assertEqual(len(self.messages()), 3)
+
+    def test_a_time_without_a_zone_is_kept_and_tells_messages_apart(self) -> None:
+        self.store("chat_id TEXT, author TEXT, created_at TEXT, body TEXT", [("r1", "lee", f"2024-01-{day:02d} 10:30:00", "네") for day in range(1, 11)])
+        rows = self.messages()
+        self.assertEqual([row["local_timestamp"] for row in rows], [f"2024-01-{day:02d}T10:30:00" for day in range(1, 11)])
+        self.assertEqual({(row["timestamp"], row["timezone"], row["timestamp_source"]) for row in rows}, {("", "local-unknown", "field:created_at")})
+        self.assertEqual(rows[0]["timestamp_raw"], "2024-01-01 10:30:00")
+
+    def carved(self, *found: tuple[dict[str, object], str, int, int]) -> list[object]:
+        """``(object, LevelDB key, sequence, offset in the value)`` of each find, in the order the store gives them."""
+        run = AppRun(next(spec for spec in APPS if spec.app_id == "slack"), "kim", self.root, MessengerLimits())
+        for record, key, sequence, offset in found:
+            for candidate in classify_object(record, max_text_chars=100):
+                run.emit(candidate, self.root / "1.ldb", "leveldb-table", recovery_method="carved", offset=0, extra={"leveldb_key_preview": key, "leveldb_sequence": sequence, "carve_value_offset": offset})
+        return [row.details.get("duplicate_count", 0) for row in run.rows]
+
+    def test_carved_records(self) -> None:
+        message = {"channel": "C1", "user": "U1", "text": "ok"}
+        timed = {**message, "ts": "1705282200.000100"}
+        self.assertEqual(self.carved((timed, "a", 1, 0), (timed, "b", 2, 9)), [1])
+        self.assertEqual(self.carved(({**timed, "client_msg_id": "x"}, "a", 1, 0), ({**timed, "client_msg_id": "y"}, "a", 1, 9)), [0, 0])
+        self.assertEqual(self.carved(({**timed, "client_msg_id": "x"}, "a", 1, 0), (timed, "a", 1, 9)), [1])
+        self.assertEqual(self.carved((timed, "a", 1, 0), ({**timed, "client_msg_id": "x"}, "a", 1, 5), ({**timed, "client_msg_id": "y"}, "a", 1, 9)), [1, 0])
+        self.assertEqual(self.carved((timed, "a", 1, 0), ({**timed, "client_msg_id": "x"}, "a", 1, 5), ({**timed, "client_msg_id": "y"}, "a", 1, 9), (timed, "b", 2, 0)), [2, 0])
+        # WHY: evidence identity: with neither id nor time, only the same place of the same record is the same message.
+        self.assertEqual(self.carved((message, "a", 1, 0), (message, "a", 1, 50), (message, "b", 2, 0), (message, "a", 1, 0)), [1, 0, 0])
+
+
+    def test_a_message_of_the_table_and_of_the_leveldb_is_one(self) -> None:
+        run = AppRun(next(spec for spec in APPS if spec.app_id == "slack"), "kim", self.root, MessengerLimits())
+        message = {"channel": "C1", "user": "U1", "text": "ok", "ts": "1705282200.000100"}
+
+        def find(message_id: str, table: str | None) -> None:
+            extra = {"source_table": table} if table else {"leveldb_key_preview": "a", "leveldb_sequence": 1}
+            for candidate in classify_object({**message, "client_msg_id": message_id}, max_text_chars=100):
+                run.emit(candidate, self.root / (table or "1.ldb"), "sqlite" if table else "leveldb-table",
+                         recovery_method="parsed" if table else "carved", offset=0, extra=extra)
+
+        for message_id, table in (("x", "messages"), ("y", "messages"), ("y", "messages"), ("x", None), ("y", None), ("z", None)):
+            find(message_id, table)
+        # WHY: evidence identity: x and y are found again by id; the second y row of the table and the unknown z stay apart.
+        self.assertEqual(
+            [(row.details["message_id"], row.details.get("duplicate_count", 0)) for row in run.rows],
+            [("x", 1), ("y", 1), ("y", 0), ("z", 0)],
+        )
+
+    def test_many_equal_messages_are_told_apart_without_scanning_them(self) -> None:
+        class Looked(dict):
+            """A lookup table that counts the entries an iteration visits."""
+
+            visited = 0
+
+            def __iter__(self):
+                for key in super().__iter__():
+                    Looked.visited += 1
+                    yield key
+
+        run = AppRun(next(spec for spec in APPS if spec.app_id == "slack"), "kim", self.root, MessengerLimits())
+        candidate, = classify_object({"channel": "C1", "user": "U1", "text": "ok"}, max_text_chars=100)
+        run.message_ids.setdefault("same", Looked())
+        prints = {run._message_fingerprint("same", candidate, self.root / "a.db", {"source_table": "m"}) for _ in range(3000)}
+        self.assertEqual((len(prints), Looked.visited), (3000, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

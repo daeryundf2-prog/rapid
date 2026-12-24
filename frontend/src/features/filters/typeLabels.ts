@@ -44,6 +44,7 @@ export const UNLISTED_TYPE_LABELS: Readonly<Record<string, string>> = {
   "windows-account-lifecycle": "Windows 계정 수명 주기",
   "memory-minidump": "메모리 미니덤프",
   "windows-search-index-entry": "Windows 검색 색인 항목",
+  "windows-backup-exclusion": "백업·섀도 복사본 제외 목록",
   "windows-filesystem-usn": "USN 저널 레코드",
   "usn-journal-inventory": "USN 저널 목록",
   "browser-history-visit": "브라우저 방문 기록",

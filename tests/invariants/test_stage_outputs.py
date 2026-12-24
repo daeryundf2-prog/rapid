@@ -125,13 +125,14 @@ class ImageAndScanContract(unittest.TestCase):
 
         volume = SimpleNamespace(
             mft_record_count=0, volume_name="", serial=None, dump_mft=Mock(side_effect=KeyError("no system records")),
-            iter_records=lambda: iter(()),
+            iter_records=lambda: iter(()), open_stream=lambda _record: None,
         )
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
             patch("rapidtriage.core.docs.manifest.all_providers", return_value=[provider]),
             patch.object(artifacts.collection, "get_artifact_collector", {provider.name: provider}.__getitem__),
             patch.object(e01.extraction, "native_e01_available", return_value=True),
+            patch.object(e01.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native.extraction, "NtfsMetadataStreams", return_value=volume),
             patch.object(run.input_preparation, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),

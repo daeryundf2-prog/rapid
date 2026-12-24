@@ -12,6 +12,15 @@ from . import module_command, module_environment
 PROFILES = ["blackvue", "thinkware", "generic"]
 
 
+def ingest_command(src, dest, profiles, strict_ocr, prefer_start):
+    cmd = [*module_command('ingest'), '--src', src, '--dest', dest, '--profiles', ",".join(profiles)]
+    if strict_ocr:
+        cmd.append('--strict-ocr')
+    if prefer_start:
+        cmd.append('--prefer-start')
+    return cmd
+
+
 def run_cmd_async(cmd, log_fn, done_fn):
     def worker():
         try:
@@ -99,24 +108,11 @@ def main():
         if not profiles:
             messagebox.showerror("Error", "Select at least one profile")
             return
-        # If it's E01, call ingest; otherwise rsync folder, then run renamer
         set_running(True)
         Path(dest).mkdir(parents=True, exist_ok=True)
-        if src.lower().endswith('.e01'):
-            cmd = [*module_command('ingest'), '--src', src, '--dest', dest,
-                   '--profiles', ",".join(profiles)]
-            if strict_ocr.get(): cmd.append('--strict-ocr')
-            if prefer_start.get(): cmd.append('--prefer-start')
-            append("[start] " + " ".join(cmd))
-            run_cmd_async(cmd, append, lambda: set_running(False))
-        else:
-            # rsync copy then run renamer
-            append(f"[copy] {src} -> {dest}")
-            cmd_copy = [*module_command('ingest'), '--src', src, '--dest', dest,
-                        '--profiles', ",".join(profiles), '--renamer-args', '--only-unnamed']
-            if strict_ocr.get(): cmd_copy += ['--strict-ocr']
-            if prefer_start.get(): cmd_copy += ['--prefer-start']
-            run_cmd_async(cmd_copy, append, lambda: set_running(False))
+        cmd = ingest_command(src, dest, profiles, strict_ocr.get(), prefer_start.get())
+        append("[start] " + " ".join(cmd))
+        run_cmd_async(cmd, append, lambda: set_running(False))
 
     run_btn.config(command=on_run)
     root.mainloop()

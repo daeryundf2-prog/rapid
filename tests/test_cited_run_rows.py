@@ -327,6 +327,9 @@ class CrossDeviceRouteTests(_RunCase):
         self.assertEqual({device["run_id"] for device in package["devices"]}, {self.ids[0], self.ids[2]})
         self.assertEqual(package["shared_iocs"], [])
         self.assertEqual(self.compare(min_runs=3)["shared_iocs"], [])
+        for blank in ("", " , "):
+            with self.subTest(run_ids=blank):
+                self.assertEqual(self.client.get("/api/ioc/cross-device", params={"run_ids": blank}).status_code, 422)
 
 
 if __name__ == "__main__":

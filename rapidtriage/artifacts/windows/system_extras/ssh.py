@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
+from ....core.evidence_json import decimal_number
 from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
@@ -300,7 +301,7 @@ def parse_ssh_config(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                 "session_name": alias[:200],
                 "host_name": values.get("host_name", "") or ("" if any(char in alias for char in "*?") else alias.split()[0]),
                 "user_name": values.get("user_name", ""),
-                "port": int(port) if port.isdigit() else None,
+                "port": decimal_number(port),
                 "identity_file": values.get("identity_file", ""),
                 "proxy_jump": values.get("proxy_jump", ""),
                 "proxy_command": values.get("proxy_command", ""),
@@ -408,7 +409,7 @@ def _ppk_info(text_value: str) -> dict[str, object]:
         key, _, value = lines[index].partition(":")
         key = key.strip().lower()
         if key == "public-lines":
-            count = int(value.strip()) if value.strip().isdigit() else 0
+            count = decimal_number(value.strip()) or 0
             public_lines = [line.strip() for line in lines[index + 1 : index + 1 + min(count, 64)]]
             index += 1 + min(count, 64)
             continue
@@ -515,7 +516,7 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                     "session_name": winscp_text(section.split("\\", 1)[1]),
                     "host_name": host,
                     "user_name": user_name,
-                    "port": int(port) if port.isdigit() else None,
+                    "port": decimal_number(port),
                     "protocol": WINSCP_PROTOCOLS.get(folded.get("fsprotocol", ""), folded.get("fsprotocol", "")),
                     "public_key_file": winscp_text(folded.get("publickeyfile", "")),
                     "proxy_host": winscp_text(folded.get("proxyhost", "")),

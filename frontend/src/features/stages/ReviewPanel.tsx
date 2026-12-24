@@ -185,6 +185,12 @@ export function ReviewPanel() {
               이 처리 작업에서 A·B 등급 특이사항에 걸린 행이 없습니다.
             </p>
           )}
+          {flags.zoneUndetermined ? (
+            <p className="stage-note" data-testid="review-flags-zone-undetermined">
+              시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각이{" "}
+              {formatCount(flags.zoneUndetermined)}건 있습니다. 특이사항에 넣지 않았습니다.
+            </p>
+          ) : null}
           {flags.notEvaluated?.length ? (
             <p className="stage-note" data-testid="review-flags-not-evaluated">
               입력이 없어 판정하지 않은 지표가 {formatCount(flags.notEvaluated.length)}종 있습니다. 탐색

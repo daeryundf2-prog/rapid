@@ -376,9 +376,48 @@ families:
     semantic: path
     label: $R 파일
     format: path
+  - key: recycle_body_status
+    label: $R 파일 상태
+    value_labels:
+      present: 대응 $R 본문 있음
+      missing: 대응 본문 없음
+      empty: 대응 $R 파일이 비어 있음
+      zero-filled: 대응 $R 파일의 내용이 전부 0
+      size-mismatch: 대응 $R 파일의 크기가 $I 기록과 다름
+      reused: 대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)
+      partly-reused: 대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)
+      unconfirmed: 대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함
+      incomplete-copy: 대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)
+      folder-files: 지워진 폴더 안에 있던 파일을 복구함
+      unreadable: 대응 $R 파일을 읽지 못함
+      ambiguous: 이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음
   - key: format_version
     label: 형식 버전
-  aux_columns: []
+  aux_columns:
+  # 지워진 뒤 복구한 $I에만 있다: 휴지통을 비워도, 항목을 되돌려도 $I는 지워진다.
+  - key: original_path_in_evidence
+    label: 원래 경로가 증거에 있음
+    value_labels:
+      'true': 있음(되돌렸거나 같은 이름으로 다시 만든 것)
+      'false': 없음
+  - key: original_path_kind
+    label: 원래 경로에 있는 것
+    value_labels:
+      file: 파일
+      folder: 폴더
+  - key: presence_note_ko
+    label: 증거 확인 설명
+  - key: recycle_body_note_ko
+    label: $R 설명
+  - key: paired_payload_candidates
+    label: 이름이 같은 $R 파일
+  - key: recovered_folder_file_count
+    label: 폴더에서 복구한 파일 수
+    format: number
+  - key: recovered_folder_files
+    label: 폴더에서 복구한 파일
+  - key: paired_payload_hash_note_ko
+    label: $R 해시 설명
   rules:
   - ntfs.deletion_trace
 - id: file

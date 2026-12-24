@@ -6,6 +6,8 @@
 
 import { api } from "../../api/client";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
+import { wallClockOf } from "../../utils/time";
+import { rowTimeZone } from "../grid/columns/common";
 import { reviewLocatorTarget } from "../grid/reviewActions";
 
 export type Relation = "time_window" | "same_path" | "same_name";
@@ -35,6 +37,8 @@ export interface SelectionProfile {
   over_limit: boolean;
   by_collection: Record<string, number>;
   timeline_rows: number;
+  /** WHY: events left out because their timestamp names no zone, so nothing decides whether they lie in the asked range. */
+  time_undecided_rows?: number;
   time_range: { first: string; last: string } | null;
   by_source: Record<string, number>;
   by_event_type: Record<string, number>;
@@ -88,6 +92,8 @@ export function rowsSelection(rows: readonly GridRow[]): { rows: RowTarget[] } {
  * the value the relation needs.
  */
 export function relatedSelection(row: GridRow, relation: Relation, windowS: number): ActionSelection | null {
+  // WHY: a wall-clock timestamp without a recorded zone has no UTC instant; a window around it would mark unrelated rows.
+  if (relation === "time_window" && wallClockOf(row.timestamp, rowTimeZone(row))) return null;
   const isTimeline = row.ref.collection === "timeline" && row.ref.locator.startsWith("/events/");
   if (isTimeline) {
     const anchor = { collection: "timeline", locator: row.ref.locator };
@@ -102,5 +108,8 @@ export function relatedSelection(row: GridRow, relation: Relation, windowS: numb
 /** Korean reason the row cannot anchor `relation`; undefined when it can. */
 export function relationReason(row: GridRow, relation: Relation): string | undefined {
   if (relatedSelection(row, relation, 300)) return undefined;
-  return relation === "time_window" ? "이 행에는 시각이 없습니다" : "이 행에는 경로가 없습니다";
+  if (relation !== "time_window") return "이 행에는 경로가 없습니다";
+  return row.timestamp
+    ? "이 행의 시각은 시간대를 알 수 없어 앞뒤 범위를 정할 수 없습니다"
+    : "이 행에는 시각이 없습니다";
 }

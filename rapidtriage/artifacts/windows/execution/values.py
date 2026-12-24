@@ -150,7 +150,10 @@ def number_value(value: object) -> int | float | str:
     if not text:
         return ""
     if re.fullmatch(r"[+-]?\d+", text):
-        return int(text)
+        try:
+            return int(text)
+        except ValueError:
+            return text
     try:
         number = float(text)
     except ValueError:

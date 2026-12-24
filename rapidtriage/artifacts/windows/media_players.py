@@ -415,7 +415,7 @@ class WindowsMediaPlayersProvider:
                 continue
             position = times[index] if index < len(times) else ""
             extra: dict[str, object] = {"mru_order": index, "raw_value": item[:512]}
-            if re.fullmatch(r"-?\d+", position or ""):
+            if re.fullmatch(r"-?\d{1,19}", position or ""):
                 extra["resume_position_ms"] = int(position)
                 extra["resume_position_seconds"] = round(int(position) / 1000, 3)
             self._emit(

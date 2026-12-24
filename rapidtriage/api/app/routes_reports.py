@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import threading
 import time
@@ -16,7 +17,10 @@ from fastapi.responses import (
 )
 
 from ...core import telemetry
-from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
+from ...core.artifact_export import (
+    ARTIFACT_EXPORT_MANIFEST_NAME,
+    artifact_export_is_whole,
+)
 from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
@@ -87,6 +91,7 @@ CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
+EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
 
 
 def recorded_actor() -> str:
@@ -288,13 +293,35 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
 
 def _write_submission_manifest(
     store: RunJobStore, run_id: str, *, include_all: bool, max_items: int
-) -> tuple[Path, dict[str, object]]:
-    """Build the submission manifest and write it with its audit record."""
+) -> tuple[Path, dict[str, object], bytes]:
+    """The run's submission manifest, its path and file bytes; the evidence is hashed at every call.
+
+    The file and its audit record are written only when something but the time differs from the stored one, so
+    repeated requests serve one file and its audit record stays that of the first."""
     manifest_path = default_submission_manifest_path(store, run_id)
-    manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-    write_json_file(manifest_path, manifest)
-    write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
-    return manifest_path, manifest
+    # WHY: a report being generated is moved and rewritten under this lock; the manifest must not describe half of that evidence.
+    with run_deliverable_lock(run_id):
+        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        stored = _stored_submission_manifest(manifest_path, manifest)
+        if stored is not None:
+            return manifest_path, *stored
+        write_json_file(manifest_path, manifest)
+        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+        return manifest_path, manifest, manifest_path.read_bytes()
+
+
+def _stored_submission_manifest(manifest_path: Path, manifest: dict[str, object]) -> tuple[dict[str, object], bytes] | None:
+    """The stored manifest and its bytes when only its time differs from ``manifest`` and its audit record names it."""
+    try:
+        content = manifest_path.read_bytes()
+        stored = json.loads(content)
+        outputs = json.loads(audit_path_for(manifest_path).read_bytes())["integrity"]["generated_outputs"]
+        if [item["sha256"] for item in outputs] != [hashlib.sha256(content).hexdigest()]:
+            return None
+        same = json.loads(json.dumps({**manifest, "generated_at": stored["generated_at"]})) == stored
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (stored, content) if same else None
 
 
 def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
@@ -325,9 +352,13 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
         run_id: str,
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
-    ) -> FileResponse:
-        manifest_path, _ = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-        return FileResponse(manifest_path, filename=manifest_path.name)
+    ) -> Response:
+        manifest_path, _, content = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{manifest_path.name}"'},
+        )
 
 
     @router.get("/api/runs/{run_id}/validation-package")
@@ -449,6 +480,8 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         output_path = default_artifact_export_path(store, run_id)
         if not output_path.is_file():
             raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
+        if not artifact_export_is_whole(output_path, output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)):
+            raise HTTPException(status_code=409, detail=EXPORT_CONFLICT_MESSAGE)
         return FileResponse(
             output_path,
             filename=output_path.name,
@@ -461,6 +494,10 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         output_path = default_artifact_export_path(store, run_id)
         manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
         if not manifest_path.is_file():
+            raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
+        # WHY: the running export job writes this evidence hash list row by row.
+        latest = ANALYSIS_RUNNER.latest(run_scope(store, run_id, require_ready=False).output_dir, [ARTIFACT_EXPORT_KIND])
+        if latest is not None and latest.get("status") in ACTIVE_STATUSES:
             raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
         return FileResponse(manifest_path, filename=manifest_path.name, media_type="text/csv")
 

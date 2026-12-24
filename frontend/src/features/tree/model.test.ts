@@ -5,6 +5,7 @@ import type { RunSummary, RunTree, TreeQuestion } from "../../api/runs";
 import { formatRoute, parseRoute, sameRoute } from "./adapter";
 import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
+import { UNKNOWN_COUNT } from "./model/analysisCounts";
 import { NO_DATA_REASON } from "./model/domainCounts";
 import { findTreeNode, TREE_QUESTIONS } from "./model/questions";
 
@@ -220,6 +221,18 @@ describe("질문 노드 (트리 첫 단계)", () => {
     expect(question("photo")).toMatchObject({ disabledReason: NO_DATA_REASON });
     expect(question("photo")?.marker).toBeUndefined();
     for (const node of model) if (node.caption) expect(node.caption).not.toMatch(/[‘’]|목록/);
+  });
+
+  it("a question whose result file cannot be read is unknown with the reason, never 0", () => {
+    const remark = "확인 못 함: windows-system 파일이 없습니다";
+    const tree: RunTree = {
+      ...questionTree,
+      questions: answers.map((answer) => (answer.id === "usb" ? { ...answer, count: null, remark } : answer)),
+    };
+    const usb = buildTreeModel({ summary: summary({}), tree }).find((n) => n.id === "question:usb");
+    expect(usb).toMatchObject({ count: UNKNOWN_COUNT, marker: "확인 못 함" });
+    expect(usb?.caption).toContain(remark);
+    expect(usb?.disabledReason).toBeUndefined();
   });
 
   it("lists what the main list cannot hold under the question, never the main list again", () => {

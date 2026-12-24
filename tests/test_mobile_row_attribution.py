@@ -19,6 +19,7 @@ from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
     collect_ios_plist_metadata,
 )
+from rapidtriage.artifacts.mobile.correlation import build_mobile_correlation_summary
 from rapidtriage.artifacts.mobile.correlation.actors import (
     build_unified_contact_call_sms_view,
 )
@@ -117,6 +118,19 @@ class MobileRowAttributionTests(unittest.TestCase):
                 path.write_bytes(data)
                 self.assertEqual(collect_ios_plist_metadata(path).details["timestamp"], "2024-01-01T12:00:00+00:00")
                 self.assertEqual(emlx_trailer_metadata(data)["trailer_metadata"]["Last Backup Date"], "2024-01-01T12:00:00+00:00")
+
+    def test_a_shortened_list_keeps_the_whole_count(self) -> None:
+        calls = [{"artifact_type": "mobile-call", "phone_number": f"010-0000-{number:04d}", "timestamp": ""} for number in range(300)]
+        messages = [{"artifact_type": "mobile-message", "message_id": str(number), "participants": [], "media_reference": f"{number}.jpg", "timestamp": ""} for number in range(101)]
+        for rows, actors, links in (([*calls, *messages], (300, 200, True), (100, True)), ([*calls[:200], *messages[:100]], (200, 200, False), (100, False))):
+            with self.subTest(actors=actors):
+                summary = build_mobile_correlation_summary(rows)
+                self.assertEqual(
+                    (summary["unified_contact_call_sms_view_count"], len(summary["unified_contact_call_sms_view"]), summary["unified_contact_call_sms_view_truncated"]), actors
+                )
+                self.assertEqual(summary["mobile_actor_review_profile"]["actor_count"], actors[0])
+                self.assertEqual(summary["mobile_actor_citation_manifest"]["actor_entries_truncated"], actors[2])
+                self.assertEqual((summary["media_message_link_count"], summary["media_message_links_truncated"]), links)
 
     def test_actors_and_timeline_follow_the_clock_and_not_the_spelling(self) -> None:
         """RFC 3339 section 5.1: times sort as text only when they share one offset. A name is no phone number and a JID

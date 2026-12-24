@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
-from ..content_signatures import WINDOWS_MEMORY_FILE_NAMES
+from ..content_signatures import (
+    RECYCLE_BIN_NAME,
+    WINDOWS_MEMORY_FILE_NAMES,
+    is_swept_recycle_index,
+)
+from ..deleted_storage import storage_reuse
 from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
@@ -26,6 +31,7 @@ from .categories import (
 
 SIGNATURE_MISMATCH_GAP_ID = "visible-file-signature-mismatch"
 MAX_SIGNATURE_HEADER_BYTES = 64
+STORAGE_REUSED_FLAG = "signature-mismatch-class:storage-reused"
 SIGNATURE_RULES: tuple[dict[str, object], ...] = (
     {"id": "windows-pe", "extensions": (".exe", ".dll", ".sys", ".scr", ".com"), "magics": (b"MZ",)},
     {"id": "pdf", "extensions": (".pdf",), "magics": (b"%PDF-",)},
@@ -84,6 +90,8 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
         return SignatureScan({**signature, "status": "read-error", "error": read_error}, read_error=True)
     if not header:
         return SignatureScan(signature, empty=True)
+    if is_swept_recycle_index(name, header):
+        return SignatureScan(signature, skipped="recycle-bin-index-or-data")
     detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
     direction = ""
     checked = False
@@ -91,12 +99,13 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
         checked = True
         if detected not in expected:
             direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
-    elif basis == "magic" and detected in rules["strict"]:
-        checked = True
-        if extension not in rules["tolerated"].get(detected, frozenset()):
-            direction = "magic-not-expected-for-extension"
     else:
-        return SignatureScan(signature)
+        contradicts = rules["contradicts"](detected, extension) if basis == "magic" else None
+        if contradicts is None:
+            return SignatureScan(signature)
+        checked = True
+        if contradicts:
+            direction = "magic-not-expected-for-extension"
     if not direction:
         return SignatureScan({**signature, "status": "signature-matches-extension", "detected": detected}, checked=checked)
     risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
@@ -246,7 +255,7 @@ def apply_file_signature_profile(
     inventory_count = 0 if inventory is None else len(inventory)
     population = len(candidate_payloads) + inventory_count
 
-    def tally(outcome: SignatureScan | None, extension: str) -> dict[str, object]:
+    def tally(outcome: SignatureScan | None, path_text: str, extension: str) -> dict[str, object]:
         if stage_tick("파일 서명 검사 중 · 파일", counts["visited"], population):
             return cancelled_signature(extension)
         counts["visited"] += 1
@@ -264,6 +273,8 @@ def apply_file_signature_profile(
             counts["read_error"] += 1
         if outcome.unrecognized:
             counts["unrecognized"] += 1
+        if outcome.mismatch_direction and storage_reuse(Path(path_text)) == "start":
+            return {**outcome.signature, "risk_flags": [*outcome.signature["risk_flags"], STORAGE_REUSED_FLAG]}  # type: ignore[misc]
         return outcome.signature
 
     def cancelled_signature(extension: str) -> dict[str, object]:
@@ -286,7 +297,9 @@ def apply_file_signature_profile(
                 "source_viewer_locator": {"source": "files", "path": path_text, "viewer": "file-header"},
                 "forensic_review": {
                     "status": "needs-review",
-                    "reason": "file extension does not match detected header signature",
+                    "reason": "other files use the storage of this deleted file now; the header is theirs"
+                    if STORAGE_REUSED_FLAG in signature["risk_flags"]  # type: ignore[operator]
+                    else "file extension does not match detected header signature",
                     "report_use_warning": "Confirm with a second parser or manual hex review before report-grade use.",
                 },
             }
@@ -294,7 +307,7 @@ def apply_file_signature_profile(
 
     targets = ((candidate.path, candidate.name, candidate.extension) for candidate in candidates)
     for candidate, payload, (_target, outcome) in zip(candidates, candidate_payloads, read_ahead(targets, scan)):
-        signature = tally(outcome, candidate.extension)
+        signature = tally(outcome, candidate.path, candidate.extension)
         payload["file_signature"] = signature
         if signature and signature.get("mismatch"):
             record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, candidate.modified_at, signature)
@@ -307,7 +320,7 @@ def apply_file_signature_profile(
     def check_inventory(records: Iterable[dict[str, object]]) -> Iterator[dict[str, object]]:
         for record, outcome in read_ahead(records, lambda record: scan(inventory_target(record))):
             path_text, name, extension = inventory_target(record)
-            signature = tally(outcome, extension)
+            signature = tally(outcome, path_text, extension)
             if signature and signature.get("status") not in ("not-applicable",):
                 record["file_signature"] = signature
             if signature and signature.get("mismatch"):
@@ -367,7 +380,7 @@ def apply_file_signature_profile(
 
 def _signature_skip_reason(name: str, extension: str) -> str:
     """Files the ``windows-filesystem`` signature scan skips (same population)."""
-    if name.startswith(("$I", "$R")):
+    if RECYCLE_BIN_NAME.match(name):
         return "recycle-bin-index-or-data"
     if not extension:
         return "extensionless"
@@ -382,17 +395,15 @@ def _shared_signature_rules_full() -> dict[str, object]:
     try:
         from ...artifacts.windows.filesystem import (
             SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
-            SIGNATURE_STRICT_MAGIC_KINDS,
-            SIGNATURE_TOLERATED_EXTENSIONS,
             sniff_content_kind,
+            strong_magic_contradicts,
         )
     except ImportError:  # pragma: no cover - provider package always ships with core
-        return {"expected": EXPECTED_SIGNATURES_BY_EXTENSION, "sniff": None, "strict": frozenset(), "tolerated": {}}
+        return {"expected": EXPECTED_SIGNATURES_BY_EXTENSION, "sniff": None, "contradicts": lambda _kind, _extension: None}
     return {
         "expected": SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
         "sniff": sniff_content_kind,
-        "strict": SIGNATURE_STRICT_MAGIC_KINDS,
-        "tolerated": SIGNATURE_TOLERATED_EXTENSIONS,
+        "contradicts": strong_magic_contradicts,
     }
 
 

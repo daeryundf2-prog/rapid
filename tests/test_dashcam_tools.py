@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import importlib
 import json
+import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dashcam_tools import _rename_impl as rename_impl
 from dashcam_tools import ingest, report
@@ -53,6 +56,77 @@ class DashcamToolsTests(unittest.TestCase):
 
         self.assertEqual(failures, 1)
         self.assertEqual([call[-1] for call in calls], ["good", "bad"])
+
+    def ingest(self, root: Path, *sources: Path) -> tuple[int, dict[str, bytes]]:
+        """Ingest ``sources``; the exit code and the video files below the destination."""
+
+        def copy(src: Path, dst: Path) -> None:
+            """What ``rsync -a --ignore-existing`` does."""
+            for path in src.rglob("*"):
+                target = dst / path.relative_to(src)
+                if path.is_file() and not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, target)
+
+        argv = [part for source in sources for part in ("--src", str(source))]
+        with patch.object(ingest, "rsync_copy", copy), patch.object(ingest, "run_renamer", return_value=0):
+            code = ingest.cli([*argv, "--dest", str(root / "out")])
+        files = {path.relative_to(root / "out").as_posix(): path.read_bytes() for path in (root / "out").rglob("*.mp4")}
+        return code, files
+
+    def test_ingest_keeps_the_videos_of_two_cards_with_the_same_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            cards = [root / name / "DCIM" for name in ("front", "rear")]
+            for card, content in zip(cards, (b"front", b"rear")):
+                card.mkdir(parents=True)
+                (card / "0001.mp4").write_bytes(content)
+            code, files = self.ingest(root, *cards)
+            self.assertEqual((code, sorted(files.values())), (0, [b"front", b"rear"]))
+            self.assertEqual(self.ingest(root, *cards)[1], files, "the same cards again add nothing")
+            (cards[0] / "0001.mp4").write_bytes(b"third")
+            self.assertEqual(sorted(self.ingest(root, cards[0])[1].values()), [b"front", b"rear", b"third"])
+
+    def test_ingest_of_an_e01_recovers_deleted_files_and_reports_failed_copies(self) -> None:
+        commands: list[list[str]] = []
+
+        def tool(cmd: list[str], **_options: object):
+            commands.append(cmd)
+            if cmd[0] == "ewfmount":
+                (Path(cmd[-1]) / "ewf1").write_bytes(b"raw")
+            if cmd[0] == "tsk_recover":
+                (Path(cmd[-1]) / "a.mp4").write_bytes(b"video")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            images = [root / name / "card.E01" for name in ("front", "rear")]
+            for image in images:
+                image.parent.mkdir()
+                image.write_bytes(b"EVF")
+            with (
+                patch.object(ingest, "have", return_value=True),
+                patch.object(ingest, "mmls_first_filesystem", return_value=2048),
+                patch("dashcam_tools.ingest.subprocess.run", side_effect=tool),
+            ):
+                code, files = self.ingest(root, *images)
+                self.assertEqual((code, len([name for name in files if "_stage" not in name])), (0, 2))
+                with patch("dashcam_tools.ingest.shutil.move", side_effect=OSError("disk full")):
+                    self.assertEqual(self.ingest(root, images[0])[0], 1)
+        recover = next(command for command in commands if command[0] == "tsk_recover")
+        self.assertIn("-e", recover)
+        self.assertNotIn("-a", recover)
+
+    def test_the_window_starts_a_command_the_ingester_accepts(self) -> None:
+        toolkit = {name: MagicMock() for name in ("tkinter", "tkinter.filedialog", "tkinter.messagebox")}
+        with patch.dict(sys.modules, toolkit):
+            gui = importlib.import_module("dashcam_tools.gui")
+        self.addCleanup(sys.modules.pop, "dashcam_tools.gui", None)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            command = gui.ingest_command(str(Path(tmp_dir) / "missing"), str(Path(tmp_dir) / "out"), ["blackvue"], True, True)
+            with patch.object(ingest, "run_renamer", return_value=0) as renamer:
+                self.assertEqual(ingest.cli(command[command.index("--src"):]), 1)
+        self.assertEqual(renamer.call_args.args[1:4], (["blackvue"], True, True))
 
     def test_rename_main_returns_nonzero_when_file_rename_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

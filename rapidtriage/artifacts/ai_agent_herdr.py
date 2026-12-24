@@ -22,6 +22,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
 from ._shared import dict_or_empty
 from .ai_agent_records import (
@@ -158,7 +159,7 @@ def herdr(src, path: Path, mode: str, pane_history_text: bool = False):
         return
     try:
         text = raw.decode("utf-8-sig")
-        doc = tomllib.loads(text) if path.suffix.lower() == ".toml" else json.loads(text)
+        doc = tomllib.loads(text) if path.suffix.lower() == ".toml" else evidence_json(text)
     except (ValueError, RecursionError):
         yield src.note("invalid-document")
         return

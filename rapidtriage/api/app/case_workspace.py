@@ -9,6 +9,7 @@ snapshot of every run started for a case. Runs keep their own per-run
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -26,6 +27,7 @@ from ...core.case_db.intake import (
     CASES_DB_ENV,
     CASES_DB_NAME,
     EVIDENCE_HASH_LENGTHS,
+    MEDIA_NOT_HASHED,
     CaseIntake,
     ensure_intake_schema,
 )
@@ -35,8 +37,10 @@ from ...core.e01_hash import run_e01_streaming_hash
 from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
+from ...core.private_files import ensure_owner_only, restrict_to_owner
 from ...core.run.profiles import RUN_PROFILES
 from ...core.run_summary_file import RUN_SUMMARY_NAME
+from ...core.sqlite_files import SIDECAR_SUFFIXES, sidecar
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -150,22 +154,22 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     return None
 
 
-def same_output_path(left: str, right: str) -> bool:
-    """Compare output folders even before a queued job creates them.
+def path_keys(value: str) -> frozenset[str]:
+    """The spellings of a path, also of one that does not exist yet: two paths that share one name the same place.
 
     CI runners spell the temp folder with an 8.3 short name on Windows or under /private on
     macOS; a resolved request path must still match a job's unresolved output folder.
     """
-    def keys(value: str) -> set[str]:
-        absolute = os.path.normcase(os.path.abspath(value))
-        out = {absolute}
-        try:
-            out.add(os.path.normcase(os.path.realpath(value)))
-        except OSError:
-            pass
-        return out
+    absolute = os.path.normcase(os.path.abspath(value))
+    try:
+        return frozenset({absolute, os.path.normcase(os.path.realpath(value))})
+    except OSError:
+        return frozenset({absolute})
 
-    return bool(keys(left) & keys(right))
+
+def same_output_path(left: str, right: str) -> bool:
+    """Compare output folders even before a queued job creates them (:func:`path_keys`)."""
+    return not path_keys(left).isdisjoint(path_keys(right))
 
 
 def expected_hash_algorithm(value: str) -> str | None:
@@ -337,7 +341,14 @@ class CaseWorkspace:
     def intake(self) -> CaseIntake:
         with self._lock:
             if self._intake is None:
-                database = CaseDatabase(self.path())
+                path = self.path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                ensure_owner_only(path)
+                for suffix in SIDECAR_SUFFIXES:
+                    restrict_to_owner(sidecar(path, suffix))
+                for backup in path.parent.glob(f"{glob.escape(path.name)}.schema-v*.bak"):
+                    restrict_to_owner(backup)
+                database = CaseDatabase(path)
                 database.initialize()
                 with database.connect() as connection:
                     ensure_intake_schema(connection)
@@ -397,10 +408,14 @@ class CaseWorkspace:
             else:
                 compared_digests = container_digests
             reference = ""
-            if expected and source_is_e01 and not media_available:
+            if source_is_e01 and not media_available:
                 algorithm = ""
-                status = "computed"
-                message = f"EWF 매체를 복호화할 수 없어 기대값과 비교하지 못했습니다: {media.get('reason') or '알 수 없는 오류'}"
+                status = MEDIA_NOT_HASHED
+                compared = "" if not expected else " 기대값과 비교하지 않았습니다."
+                message = (
+                    f"EWF 매체를 복호화할 수 없어 매체 해시를 계산하지 못했습니다(컨테이너 파일의 해시만 감사 기록에 있음).{compared} "
+                    f"이유: {media.get('reason') or '알 수 없는 오류'}"
+                )
             elif expected:
                 algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "")
                 actual = compared_digests.get(algorithm, "")

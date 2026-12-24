@@ -530,7 +530,7 @@ The tables above describe commit `4a538c439`. The full run and the count of 196 
 - The ShimCache of Windows 7 is decoded.
 - The messages of the OST file, the mails that exist only in `Windows.edb` and the Google Drive log are read, each with its own comparison below.
 - The files of media 2 and 3 are read, and deleted ones are labelled with their times. See "USB sticks, camera cards and discs" below.
-- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records and no $UsnJrnl rows; the NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
+- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records of the $MFT. From the $UsnJrnl it delivers the renames of user files, searched in the whole journal, and the first 5,000 other records; see "Existing NTFS files and the change journal" below. The NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
 
 ## Outlook mailboxes (PST and OST)
 
@@ -714,3 +714,69 @@ Reading the names and times took 7.0 s and copying the journal 0.6 s of an extra
 Of the 912, 717 have free clusters now, 32 partly reused, 28 fully reused, 110 are resident and 25 empty; in 12 less than the file size was ever written. The file stage marked the same 912 rows deleted and the other 80,089 existing.
 
 The Sleuth Kit route on the same image listed 905 deleted files. All 887 non-empty files of the built-in route are among them, with equal modification times, and 876 are equal byte for byte. The other 14 of the 890 compared are the three `~DF*.TMP` files and 11 files where Sleuth Kit writes zeros past the valid data length and the built-in engine of that run the bytes on disk; the built-in engine writes zeros there too since then (not compared again). 133 paths held more than one file and were read again; 19 deleted versions with a record of their own were written apart. The file stage marked those 905 rows deleted, the other 80,089 existing and none unknown.
+
+## Question by question (NIST data leakage PC)
+
+NIST publishes 60 questions on this case with possible answers ([revision 1.32](https://cfreds-archive.nist.gov/data_leakage_case/leakage-answers.pdf)). The table gives the result of 57 of them; questions 58 to 60 ask for a narrative and are not scored. It was measured on commit `ec3bd008e`, a branch that did not yet have the mailbox, search index, Google Drive log, change journal and disc readers described above. The questions were not scored again after that branch and these readers were joined. That measurement was no full run of the PC image: the extraction wrote only the files the questions need, and more than 70,000 other files, mostly programs, were left out for lack of disk space. An earlier full run of the same branch had the same 57 results. Removable media 2 and 3 were run in full.
+
+*Right* means that the default run has the answer, checked in UTC against the raw source. *Stated* means that the run has no answer and says so, or names the analysis that has it. A question with parts gets its worst part.
+
+| Question | Topic | Result at `ec3bd008e` |
+| --- | --- | --- |
+| 1 | Image hashes | Stated |
+| 2 | Partitions | Right |
+| 3 | Operating system and install time | Right |
+| 4, 5 | Time zone, computer name | Right |
+| 6, 7 | Accounts, logon counts, last logon | Right |
+| 8, 9 | Last shutdown, DHCP interface | Right |
+| 10 | Installed programs | Right |
+| 11 | Execution traces | Right |
+| 12 | Power and logon events | Right |
+| 13 | Browsers and versions | Right |
+| 14, 15 | Browser history paths, visited pages | Right |
+| 16 | Web search terms | Right |
+| 17 | Explorer search terms | Right |
+| 18, 19, 20 | Mail program, store, account | Right |
+| 21 | Messages in the OST | Stated |
+| 22 | USB devices | Right |
+| 23 | Renamed files | Stated |
+| 24, 25, 26, 27 | Network drive, folders and files opened on it and on medium 2 | Right |
+| 28 | Files opened from the network drive | Right |
+| 29 | Cloud service traces | Right |
+| 30, 31 | Google Drive deletions, account | Right |
+| 32, 33 | CD burning method and times | Right |
+| 34 | Files staged for the CD | Stated |
+| 35 | Files opened from the CD | Right |
+| 36 | Times of one document | Stated |
+| 37 | Printing to XPS | Right |
+| 38, 39 | Thumbnail cache | Right |
+| 40, 41 | Sticky Notes | Right |
+| 42 | Windows Search switched on | Right |
+| 43, 44, 45, 46 | Windows Search index content | Right |
+| 47 | Volume shadow copy and its time | Right |
+| 48, 49 | Files inside the shadow copy | Stated |
+| 50 | Files excluded from shadow copies | Right |
+| 51 | Emptied Recycle Bin | Right |
+| 52 | Anti-forensic activity | Stated |
+| 53, 54, 55 | Deleted files on medium 2 | Right |
+| 56, 57 | Deleted files on medium 3 | Stated |
+
+Another part of the product answers these questions now. Each has its own comparison above:
+
+- **21:** the built-in reader reads the messages of the OST file. See "Outlook mailboxes".
+- **23:** a normal run reads the change journal and lists the 48 renames. See "Existing NTFS files and the change journal".
+- **30, 31 and 43 to 46:** the reader of that branch for `sync_log.log` and its row reader for `Windows.edb` were not kept. The published answers were checked with the readers that are in the product. See "Mail copies in the Windows Search index and the Google Drive log" and "Files, pages and notes in the Windows Search index".
+- **36:** a normal run now lists the recorded times of existing and deleted files. The document of this question was not checked again.
+- **56, 57:** the disc is read. See "USB sticks, camera cards and discs".
+
+Questions 48 and 49 still need another tool: the run gives the creation time and the store of a shadow copy, not its content.
+
+Further facts from the same measurement at `ec3bd008e`:
+
+- Of the ten `$R` files that came back from the emptied Recycle Bin, nine had no content. The run calls them empty, not present.
+- Of 17 deleted Office files on medium 2 with a text, media or other false extension, 15 got a row for the mismatch. The other two are an Office file named `.zip`, which it also is, and an old Excel file named `.db`, as Windows names its own `Thumbs.db`.
+- The checksum held for all used pages of the seven ESE databases on the PC. With ten pages of `Windows.edb` zeroed in part, 233 of its 464 rows were lost, and the run said so.
+- Files recovered from deleted records are not passed to the collectors that look in fixed folders, except the Recycle Bin. This image has 11 deleted shortcuts among them.
+- Items inside a ZIP folder keep a placeholder name in ShellBags. The same folders have their names in the jump list rows.
+
+The answer sheet differs from the raw data in places, besides those named above. Answers 6 and 10 leave out daylight saving time, so their times are an hour earlier than the same events in answer 12. Answer 2 marks the second partition as active, but the partition table marks the first. Answer 11 gives one download 15:56:33 where ShimCache holds 15:56:53. Answer 12 has event 4637 for 4634. Answer 15 gives one page the time of the redirect to it, 11:09:01, where the history has 11:09:21 and answer 44 has 11:09:22. Answer 19 names the wrong folder for the OST, and answer 38 a `thumbcache_64.db` where the disk has `thumbcache_96.db`.

@@ -34,7 +34,7 @@ class MergedSortTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         artifact_sort.SORT_INDEX_CACHE.clear()
-        run_dir = Path(folder.name).resolve() / "run"
+        run_dir = self.run_dir = Path(folder.name).resolve() / "run"
         run_dir.mkdir()
         outputs: dict[str, str] = {}
         for kind, rows in (("email", EMAIL), ("cloud-export", CLOUD), ("browser", None)):
@@ -89,6 +89,15 @@ class MergedSortTests(unittest.TestCase):
             body = self.page(offset=2, limit=2)
         self.assertEqual(self.subjects(body), ["b", "c"])
         self.assertEqual((len(reads), body["cross_kind"]["next_offset"]), (2, 4))
+
+    def test_rows_the_file_no_longer_gives_leave_the_count_open(self) -> None:
+        records = self.run_dir / "email.jsonl"
+        records.write_bytes(b"".join(records.read_bytes().splitlines(keepends=True)[:2]))
+        first, last = self.page(limit=1), self.page(offset=1)
+        for body in (first, last):
+            self.assertEqual((body["cross_kind"]["matched"], body["cross_kind"]["unreadable_rows"]), (None, 2))
+        self.assertEqual((first["cross_kind"]["has_more"], last["cross_kind"]["has_more"]), (True, False))
+        self.assertEqual(self.subjects(last), ["b", "c", "d"])
 
     def test_a_kind_that_cannot_be_sorted_is_named_and_the_rows_stay_listed(self) -> None:
         body = self.page(("email", "browser"))

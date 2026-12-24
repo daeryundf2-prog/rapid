@@ -15,7 +15,6 @@ the report and bundle stop on it instead of leaving it out.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from .case import (
     normalize_tags,
     upsert_bookmark,
 )
+from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.run_locator import RunLocatorIndex, location_source
@@ -48,25 +48,18 @@ def review_mark_bookmarks(
     """Every active review mark of ``case_id`` as a case bookmark (oldest first).
 
     ``outputs`` is the run summary's output map; only outputs under
-    ``output_dir`` are read."""
-    if not database.is_file():
-        return []
+    ``output_dir`` are read. No case DB (or one without review tables) has no
+    marks; one that cannot be read raises ``CaseDatabaseUnreadableError``."""
     output_root = output_dir.expanduser().resolve()
-    try:
-        connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
-        connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        return []
-    try:
-        try:
-            rows = connection.execute(
-                "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-                "reviewer, created_at, updated_at "
-                f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
-                (case_id,),
-            ).fetchall()
-        except sqlite3.Error:
-            return []  # a case DB without review tables has no marks
+    with reading_table(database, "review_mark") as connection:
+        if connection is None:
+            return []
+        rows = connection.execute(
+            "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
+            "reviewer, created_at, updated_at "
+            f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
+            (case_id,),
+        ).fetchall()
         index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_root)
         sources: dict[Path, dict[str, object]] = {}
         bookmarks: list[dict[str, object]] = []
@@ -112,8 +105,6 @@ def review_mark_bookmarks(
             bookmark["reference"]["case_db"] = case_db
             bookmarks.append(bookmark)
         return bookmarks
-    finally:
-        connection.close()
 
 
 def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, object]]) -> dict[str, object]:

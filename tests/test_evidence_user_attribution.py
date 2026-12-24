@@ -90,6 +90,32 @@ class EvidenceUserTests(unittest.TestCase):
         self.assertNotIn("examiner", (export.details["user"], export.details["source_profile"]["profile_name"]))
         self.assertEqual(profile_for(database, self.case), "")
 
+    def test_sync_client_is_named_from_the_evidence_side_of_the_path(self) -> None:
+        store = "AppData/Local/Google/DriveFS/1/metadata_sqlite_db"
+        for root, relative, expected in (
+            ("OneDrive/case", f"Users/kim/{store}", ["google-drive"]),
+            ("OneDrive/case", "Users/kim/notes.db", []),
+            ("case/OneDrive", "settings/Personal/x.db", ["onedrive"]),
+            ("copy/DriveFS/1157", "metadata_sqlite_db", ["google-drive"]),
+            ("copy/DriveFS/1157", "mirror/x.sqlite", ["google-drive"]),
+            ("copy/1157", "metadata_sqlite_db", ["google-drive"]),
+            ("copy/OneDrive/settings/Personal", "SyncEngineDatabase.db", ["onedrive"]),
+            ("copy/OneDrive/settings/Personal", "other.db", ["onedrive"]),
+            ("copy/Personal", "SyncEngineDatabase.db", ["onedrive"]),
+            ("case/Users/kim/AppData/Local/Google/DriveFS/1", "metadata_sqlite_db", ["google-drive"]),
+            ("case/Users/kim/AppData/Local/Google/DriveFS/1", "mirror/x.sqlite", ["google-drive"]),
+        ):
+            with self.subTest(root=root, relative=relative), tempfile.TemporaryDirectory() as folder:
+                evidence = Path(folder) / "Users" / "examiner" / root
+                (evidence / relative).parent.mkdir(parents=True)
+                with closing(sqlite3.connect(evidence / relative)) as db:
+                    db.execute("CREATE TABLE files (name TEXT)")
+                    db.commit()
+                rows = list(collect_desktop_cloud_sync_db_artifacts(evidence))
+                self.assertEqual([row.details["sync_provider"] for row in rows], expected)
+                for row in rows:
+                    self.assertIn(f"desktop-cloud-sync:{expected[0]}", row.details["risk_flags"])
+
     def test_remote_control_template_flag_is_about_the_evidence_profile(self) -> None:
         """Only ``Users\\Default`` is the template for new accounts; a Chrome profile folder is named Default too."""
         self.write("Users/Default/AppData/Roaming/teamviewer.log")

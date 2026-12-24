@@ -19,6 +19,7 @@ from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from ..case_access import case_access_dependency
 from ..case_workspace import CaseWorkspace
+from ..download_log import DownloadLog
 from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
     job_output_dir,
@@ -110,7 +111,7 @@ def _include_routers(
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
     api.include_router(build_memory_router(store, case_db_router, case_workspace))
-    api.include_router(build_runs_router(store, run_waits))
+    api.include_router(build_runs_router(store, run_waits, case_workspace))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))
@@ -195,7 +196,7 @@ def create_app(
 
     _install_run_write_guard(api, store)
     _install_latency_telemetry(api)
-    _install_auth(api, auth, private_responses=bool(case_access_path))
+    _install_auth(api, auth, DownloadLog(store.state_path), case_grants=bool(case_access_path))
     # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
     # else once the bytes read pass the cap (audit GAP-6).
     api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)

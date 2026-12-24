@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths
@@ -234,6 +235,8 @@ def activity_style_row_details(
         "timeline_type": timeline_type,
         "normalized_time": sample.get("normalized_time"),
         "timestamp": sample.get("normalized_time"),
+        # WHY: evidence text without an offset stays the wall clock it is; without this label a reader takes it for UTC.
+        **({"timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE} if sample.get("time_parse_status") == "iso8601-naive" else {}),
         "timestamp_source": sample.get("time_column") or "sqlite_timeline_candidate",
         "time_parse_status": sample.get("time_parse_status"),
         "secondary_times": dict(mapping_field(sample, "secondary_times")),

@@ -14,7 +14,9 @@ import unittest
 from email import policy
 from pathlib import Path
 
-from rapidtriage.artifacts._markup import strip_certain_tags
+from rapidtriage.artifacts._markup import strip_certain_tags, strip_html_tags
+from rapidtriage.artifacts.cloud.mail import extract_email_text_body
+from rapidtriage.artifacts.cloud.messages import normalize_cloud_message
 from rapidtriage.artifacts.email.message_parts import message_body_summary
 from rapidtriage.artifacts.email_pst.pffexport import pffexport_message
 from rapidtriage.artifacts.email_pst.readpst import mbox_message
@@ -109,6 +111,28 @@ class MailTextTests(unittest.TestCase):
             path = Path(temp) / "a.html"
             path.write_text(body, encoding="utf-8")
             self.assertEqual(extract_text(path, "html"), "a < 5 and b > 3")
+
+    def test_html_mail_shows_its_characters(self) -> None:
+        """HTML specification 13.5 (named character references) and 13.2.5.80 (numeric): U+C548 is 50504, U+B155 is 45397."""
+        body = "<style>p{color:red}</style><p>&#50504;&#xB155; A&nbsp;B &amp;lt; C</p><script>x()</script><!-- hidden > note -->"
+        expected = "안녕 A B &lt; C"
+        message = email.message_from_string(f"Content-Type: text/html\n\n{body}", policy=policy.default)
+        self.assertEqual(message_body_summary(message)[0], expected)
+        self.assertEqual(mbox_message(message, folder="Inbox", deleted="")["body_preview"], expected)
+        self.assertEqual(extract_email_text_body(message).split(), expected.split())
+        teams = normalize_cloud_message({"id": "1", "chatId": "c", "body": {"contentType": "html", "content": body}}, source_path="teams/a.json")
+        self.assertEqual(teams["message_text_preview"], expected)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "a.html"
+            path.write_text(body.replace("<!-- hidden > note -->", ""), encoding="utf-8")
+            self.assertEqual(extract_text(path, "html"), expected)
+
+    def test_damaged_mail_markup_takes_linear_time(self) -> None:
+        for piece in ("<a", "<!--", "<style ", "<script>", "<style></style ", "</style>", "<!-- <style"):
+            with self.subTest(piece=piece):
+                started = time.process_time()
+                strip_html_tags(piece * (400_000 // len(piece)))
+                self.assertLess(time.process_time() - started, 5)
 
 
 if __name__ == "__main__":
