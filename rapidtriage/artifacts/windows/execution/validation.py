@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ....core.command_terms import command_terms
 from .constants import (
     EXECUTION_DIFF_REQUIRED_FIELDS_BY_FAMILY,
     EXECUTION_REPORT_GRADE_BLOCKERS,
@@ -261,8 +262,8 @@ def execution_correlation_targets(artifact_type: str) -> list[str]:
 
 
 def execution_risk_flags(artifact_type: str, executable_path: str, values: Mapping[str, str]) -> list[str]:
-    haystack = " ".join([executable_path, *values.keys(), *values.values()]).lower()
-    flags = [f"suspicious-command:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term in haystack]
+    haystack = " ".join([executable_path, *values.keys(), *values.values()])
+    flags = [f"suspicious-command:{term}" for term in command_terms(haystack, SUSPICIOUS_COMMAND_TERMS)]
     flags.extend(execution_path_risk_flags(executable_path))
     if artifact_type == "shimcache-entry":
         flags.append("shimcache-not-proof-of-execution")
