@@ -197,7 +197,7 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             if status == "partial" and not requested:
                 label = "일부 완료(읽기 오류)" if task.get("parser_error_count") else "일부 완료"
             notes.append(
-                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or task.get('message') or ''}"
+                f"부분 처리 작업: 그룹 {group.get('label')} · {task.get('label')} {label} ({who}) — {task.get('reason') or task.get('message') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
         notes.append(f"처리 작업 결과: {plan.get('outcome')}")

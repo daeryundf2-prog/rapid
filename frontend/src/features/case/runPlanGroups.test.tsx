@@ -140,7 +140,7 @@ describe("RunDialog 처리 그룹", () => {
       "POST /api/runs": { run_id: "new1", status: "queued" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     await waitFor(() =>
       expect((document.querySelector('[data-group="email"]') as HTMLInputElement | null)?.checked).toBe(
         false,
@@ -173,7 +173,7 @@ describe("RunDialog 처리 그룹", () => {
       "POST /api/runs": { run_id: "synthetic", status: "queued" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const residue = (await screen.findByRole("checkbox", { name: "잔류 흔적 분석" })) as HTMLInputElement;
     expect(residue.checked).toBe(false);
@@ -196,7 +196,7 @@ describe("RunDialog 처리 그룹", () => {
       "POST /api/runs": { run_id: "new1", status: "queued" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const fieldset = await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
@@ -286,7 +286,7 @@ describe("RunDialog 처리 그룹", () => {
       "POST /api/runs": { run_id: "new1", status: "queued" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const fieldset = await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(3));
@@ -320,7 +320,7 @@ describe("RunDialog 처리 그룹", () => {
   it("says so when the preview is unavailable and posts without skip_groups", async () => {
     const { calls } = mockFetch({ "POST /api/runs": { run_id: "new1", status: "queued" } });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     expect(await screen.findByTestId("run-plan-groups-error")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
@@ -344,7 +344,7 @@ describe("CaseWizard step 3 처리 그룹", () => {
       "POST /api/cases/evidence-check": { ok: true, problem: "", runnable: true, run_blocked_reason: "" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<CaseWizard onClose={onClose} />);
     fireEvent.change(screen.getByLabelText("사건 번호", { exact: false }), { target: { value: "2026-1" } });
     fireEvent.click(screen.getByTestId("wizard-next"));
     await screen.findByTestId("wizard-step-evidence");

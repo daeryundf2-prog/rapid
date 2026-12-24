@@ -173,7 +173,7 @@ describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션"
     expect(empty(logfile.target, { logfile_status: "absent" })).toContain("$LogFile 입력 없음");
     expect(empty(logfile.target, { logfile_status: "disabled" })).toContain("$LogFile 파싱 꺼짐");
     expect(empty(logfile.target, { logfile_status: "failed", logfile_error: "권한 없음" })).toBe(
-      "$LogFile 읽기 실패 — 권한 없음",
+      "$LogFile 읽기 실패: 권한 없음",
     );
     expect(empty(logfile.target, { logfile_status: "parsed" })).toBe(
       "이 처리 작업에는 해당 데이터가 없습니다",
@@ -186,7 +186,7 @@ describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션"
     );
   });
 
-  it("never ran: hidden with the ntfs-meta reason; an older job without source counts shows —", () => {
+  it("never ran: hidden with the ntfs-meta reason; an older job without source counts shows: ", () => {
     const never = domainNodeCount(mismatch.target, { analyses: [] });
     expect(never.neverRan).toBe(true);
     expect(emptyNodeReason(never)).toBe(NTFS_META_NEVER_RAN);

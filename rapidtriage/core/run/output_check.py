@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import os
 import shutil
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -15,8 +14,10 @@ from typing import TypeVar
 
 from ..disk_image import is_raw_image_path
 from ..e01 import discover_e01_segments, is_e01_path
+from ..e01_native.limits import native_min_free_bytes
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
+from ..write_probe import probe_write
 
 OK = "ok"
 WARN = "warn"
@@ -113,9 +114,14 @@ def _wanted_free_bytes(source: Path) -> int:
     try:
         if source.is_dir():
             return max(MIN_FREE_BYTES, int(_folder_size_bytes(source) * FOLDER_FREE_RATIO))
-        return max(MIN_FREE_BYTES, int(evidence_size_bytes(source) * IMAGE_FREE_RATIO))
+        return max(MIN_FREE_BYTES, _reserved_free_bytes(source) + int(evidence_size_bytes(source) * IMAGE_FREE_RATIO))
     except OSError:
         return MIN_FREE_BYTES
+
+
+def _reserved_free_bytes(source: Path) -> int:
+    """What the reader of an image leaves free on the output drive: it takes nothing out of the image below that."""
+    return native_min_free_bytes() if is_e01_path(source) or is_raw_image_path(source) else 0
 
 
 def size_text(size: int) -> str:
@@ -155,11 +161,12 @@ def _existing_folder(output_dir: Path) -> tuple[Path | None, str | None]:
 def _write_problem(folder: Path) -> str | None:
     """Create and remove a folder with one small file in ``folder``."""
     try:
-        with tempfile.TemporaryDirectory(prefix=".rapidtriage-write-test-", dir=folder) as probe:
-            (Path(probe) / "probe").write_bytes(b"rapidtriage")
+        probe_write(folder)
     except OSError as exc:
         if exc.errno == errno.ENOSPC:
             return f"출력 드라이브에 남은 공간이 없습니다: {folder}. 공간을 비우거나 다른 드라이브를 지정하세요."
+        if getattr(exc, "winerror", None) == 206:
+            return f"출력 폴더의 경로가 너무 길어 결과를 저장할 수 없습니다: {folder}. 경로가 짧은 폴더를 지정하세요."
         return (
             f"출력 폴더에 쓸 수 없습니다: {folder} (원인: {exc.strerror or exc}). "
             "쓰기 권한과 쓰기 방지 설정을 확인하거나 다른 폴더를 지정하세요."
@@ -193,6 +200,13 @@ def check_run_output(
         if problem is not None:
             return OutputCheck(str(output_dir), usage.free, usage.total, False, BLOCK, problem)
         wanted = _wanted_free_bytes(source) if measure_space else 0
+        reserved = _reserved_free_bytes(source) if measure_space else 0
+        if reserved and usage.free <= reserved:
+            return OutputCheck(
+                str(output_dir), usage.free, usage.total, True, BLOCK,
+                f"출력 드라이브의 남은 공간이 부족해 이미지 안의 파일을 꺼낼 수 없습니다: {size_text(usage.free)} 남음, "
+                f"{size_text(wanted)} 이상 필요. 공간을 비우거나 다른 드라이브의 폴더를 지정하세요.",
+            )
         if usage.free < wanted:
             return OutputCheck(
                 str(output_dir), usage.free, usage.total, True, WARN,
@@ -201,7 +215,7 @@ def check_run_output(
             )
         return OutputCheck(
             str(output_dir), usage.free, usage.total, True, OK,
-            f"결과를 저장할 수 있습니다. 남은 공간 {size_text(usage.free)}.",
+            f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}.",
         )
 
     try:

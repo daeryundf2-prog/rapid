@@ -25,9 +25,23 @@ export function tabModes(modes: readonly ViewerModeState[], recordFirst = false)
   return [...meta, ...usable.filter((m) => m.mode !== "meta")];
 }
 
-/** The modes this row cannot show, with their reasons (loading ones are not "cannot"). */
-export function unusableModes(modes: readonly ViewerModeState[]): ViewerModeState[] {
-  return modes.filter((m) => !m.available && m.reason !== REASONS.loading);
+const NOT_THIS_KIND: ReadonlySet<string | undefined> = new Set([
+  REASONS.loading,
+  REASONS.noRow,
+  REASONS.notText,
+  REASONS.documentHere,
+  REASONS.emailHere,
+  REASONS.notSqlite,
+  REASONS.notImage,
+  REASONS.notDocument,
+  REASONS.notEmail,
+  REASONS.notMedia,
+  REASONS.notArchive,
+]);
+
+export function unusableReasons(modes: readonly ViewerModeState[]): string[] {
+  const reasons = modes.flatMap((m) => (m.available || NOT_THIS_KIND.has(m.reason) ? [] : (m.reason ?? [])));
+  return [...new Set(reasons)];
 }
 
 interface ModeTabsProps {
@@ -37,15 +51,10 @@ interface ModeTabsProps {
   recordFirst?: boolean;
 }
 
-/**
- * WAI-ARIA tabs with automatic activation over the modes this row can show. The modes it cannot
- * show are one 쓸 수 없는 보기 n disclosure after the tabs, each with its reason as text (F25: no
- * dimmed tab at 2.65:1, no reason that lives only in a tooltip).
- */
 export function ModeTabs({ modes, active, onSelect, recordFirst = false }: ModeTabsProps) {
   const refs = useRef(new Map<ViewerMode, HTMLButtonElement>());
   const tabs = tabModes(modes, recordFirst);
-  const unusable = unusableModes(modes);
+  const reasons = unusableReasons(modes);
   const loading = modes.some((m) => !m.available && m.reason === REASONS.loading);
 
   const focusAt = (index: number) => {
@@ -118,18 +127,10 @@ export function ModeTabs({ modes, active, onSelect, recordFirst = false }: ModeT
           })}
         </div>
       ) : null}
-      {unusable.length ? (
-        <details className="viewer-tabs-unavailable" data-testid="viewer-unusable-modes">
-          <summary>쓸 수 없는 보기 {unusable.length}</summary>
-          <ul>
-            {unusable.map((state) => (
-              <li key={state.mode} data-mode={state.mode}>
-                <strong>{MODE_LABELS[state.mode]}</strong>
-                <span>{state.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
+      {reasons.length ? (
+        <span className="viewer-tabs-unavailable" data-testid="viewer-unusable-modes">
+          {reasons.join(" ")}
+        </span>
       ) : loading ? (
         <span className="viewer-tabs-unavailable viewer-tabs-loading">보기 확인 중…</span>
       ) : null}

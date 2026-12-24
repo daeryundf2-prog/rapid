@@ -142,7 +142,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       */}
       {threads.length ? (
         <details className="email-threads" open={threads.length <= 12} data-testid="email-threads">
-          <summary>대화 {threads.length}개 — 누가, 언제부터 언제까지</summary>
+          <summary>대화 {threads.length}개: 누가, 언제부터 언제까지</summary>
           <ol>
             {threads.map((thread, order) => (
               <li key={thread.thread_id ?? `${thread.subject}-${order}`}>

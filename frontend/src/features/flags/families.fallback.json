@@ -1,5 +1,5 @@
 {
- "version": "8b176fedd49ad52b",
+ "version": "e63684aa0735e162",
  "families": [
   {
    "id": "sam-account",
@@ -1073,7 +1073,7 @@
      "key": "count_truncated",
      "label": "격리 파일 수 잘림",
      "value_labels": {
-      "true": "예(상한 5,000개 도달 — 실제는 더 많음)",
+      "true": "예(상한 5,000개 도달, 실제는 더 많음)",
       "false": "아니요"
      }
     },
@@ -1081,7 +1081,7 @@
      "key": "walk_truncated",
      "label": "폴더 탐색 잘림",
      "value_labels": {
-      "true": "예(항목 상한 도달 — 일부만 셈)",
+      "true": "예(항목 상한 도달, 일부만 셈)",
       "false": "아니요"
      }
     },
@@ -21111,7 +21111,7 @@
    "family": "media-image",
    "grade": "C",
    "label_ko": "다른 폴더의 유사 이미지(검증 필요)",
-   "rationale_ko": "서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩 후보. pHash는 밝기만 보므로 중복 판정 아님 — 근거 color_check에 2×2 색 비교 결과(일치·다름·미비교)를 남기며, 어느 쪽도 판정이 아님(흑백·세피아 사본은 색이 달라도 같은 그림, 문서·템플릿은 색이 같아도 다른 그림일 수 있음).",
+   "rationale_ko": "서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩 후보. pHash는 밝기만 보므로 중복 판정이 아닙니다. 근거 color_check에 2×2 색 비교 결과(일치·다름·미비교)를 남기며, 어느 쪽도 판정이 아님(흑백·세피아 사본은 색이 달라도 같은 그림, 문서·템플릿은 색이 같아도 다른 그림일 수 있음).",
    "false_positive_ko": "썸네일, 템플릿류, 같은 서식의 다른 문서, 밝기 패턴만 같은 다른 이미지(같은 그라데이션의 다른 색 등).",
    "sources": [
     "https://exiftool.org/TagNames/EXIF.html",
@@ -21739,7 +21739,7 @@
    "id": "ntfs.zone_identifier",
    "family": "zone",
    "grade": "C",
-   "label_ko": "인터넷 다운로드 표시(ZoneId=3)",
+   "label_ko": "내려받은 주소가 남은 파일",
    "rationale_ko": "Zone.Identifier ZoneId=3과 HostUrl: 파일의 다운로드 출처.",
    "false_positive_ko": "해당 없음(출처 정보).",
    "sources": [

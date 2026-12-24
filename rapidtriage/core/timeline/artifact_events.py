@@ -229,7 +229,7 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         bits = [
             "SetupAPI device install section start:",
             str(context.get("device_id") or Path(artifact_path).name),
-            f"— 원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
+            f"원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
             "(시간대 미확정: UTC 오프셋 없음)",
         ]
         return " ".join(bit for bit in bits if bit)

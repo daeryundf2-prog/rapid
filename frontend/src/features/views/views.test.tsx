@@ -851,7 +851,7 @@ describe("ThumbnailView", () => {
     fireEvent.click(screen.getByTestId("media-panel-similar"));
     expect(screen.getByTestId("media-panel-similar").getAttribute("aria-pressed")).toBe("true");
     const panel = await screen.findByTestId("media-panel");
-    expect(panel.textContent).toContain("유사 사진 찾기 — a.jpg");
+    expect(panel.textContent).toContain("유사 사진 찾기: a.jpg");
     await waitFor(() => expect(panel.textContent).toContain("pHash 거리 3"));
     fireEvent.click(screen.getByRole("button", { name: "격자에 이 묶음만" }));
     expect(await screen.findByRole("grid", { name: /이미지 2개/ })).toBeTruthy();

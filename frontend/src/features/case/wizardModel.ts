@@ -82,7 +82,7 @@ export function newEvidenceDraft(existing: EvidenceDraft[]): EvidenceDraft {
     displayName: "",
     sourceType: "e01",
     path: "",
-    verifyHash: false,
+    verifyHash: true,
     expectedHash: "",
   };
 }

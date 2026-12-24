@@ -27,6 +27,7 @@ from .sqlite_files import (
 )
 from .trusted_diff import canonical_mismatches, trusted_diff_result
 from .validation_state import move_unrecorded_slots
+from .write_probe import probe_write
 
 LOGGER = logging.getLogger(__name__)
 
@@ -133,6 +134,7 @@ def build_case_backup(
         raise BackupError(f"백업 폴더가 원본 DB가 있는 폴더입니다: {destination_dir}. 다른 폴더를 지정하세요.")
     audit_heads = _record_backup_audit_heads(source)
     destination_dir.mkdir(parents=True, exist_ok=True)
+    probe_write(destination_dir)
     with tempfile.TemporaryDirectory(prefix=".rapidtriage-backup-", dir=destination_dir) as staging:
         staged = Path(staging) / source.name
         try:
@@ -242,6 +244,7 @@ def restore_case_backup(
     if _same_file(source, destination):
         raise BackupError(f"백업 파일 자신에게는 복원할 수 없습니다: {destination}. 다른 경로를 지정하세요.")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    probe_write(destination.parent)
     with tempfile.TemporaryDirectory(prefix=".rapidtriage-restore-", dir=destination.parent) as staging:
         staged, content, matched = _stage_backup(entries, manifest_file, Path(staging), force=force)
         _replace_database(staged, destination, overwrite=overwrite)

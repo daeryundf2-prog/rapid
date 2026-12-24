@@ -64,7 +64,7 @@ export function PopoutRail() {
         type="button"
         className="viewer-rail-button"
         aria-label="창으로 보는 중 · 되돌리기 (뷰어 창을 닫고 이 열에 다시 표시)"
-        title="되돌리기 — 뷰어 창을 닫고 이 열에 다시 표시"
+        title="되돌리기: 뷰어 창을 닫고 이 열에 다시 표시"
         data-testid="viewer-popout-return"
         onClick={() => {
           returnViewerFromPopout();

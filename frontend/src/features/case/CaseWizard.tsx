@@ -22,15 +22,13 @@ import { EVIDENCE_TYPE_LABEL, outputDirReason, WIZARD_STEPS } from "./wizardMode
 const INPUT_TYPES_WITHOUT_ENTER = new Set(["checkbox", "radio", "button", "submit", "reset", "file"]);
 
 export function CaseWizard({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
-  const wizard = useCaseWizard({ runIsActive, onClose, onNotice });
+  const wizard = useCaseWizard({ onClose, onNotice });
   const {
     step,
     busy,

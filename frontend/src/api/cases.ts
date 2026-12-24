@@ -37,6 +37,7 @@ export interface CaseEvidence {
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
+  hash_progress?: { percent: number; remaining_seconds: number | null } | null;
   /** WHY: The compared digest may use any of MD5, SHA-1 or SHA-256; null means no comparison was made. */
   hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
   /** WHY: what the match/mismatch compared against: the EWF's own acquisition hash or the examiner's entered value. */

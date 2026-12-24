@@ -11,6 +11,7 @@ import type { GridRow } from "../../../contracts/collection";
 import { isServerSortKey } from "../../../router";
 import { shownValue } from "../../../state/evidenceView";
 import { clipValue, flatValue, isScalarish } from "../../../utils/flatValue";
+import { fieldLabel } from "../../viewer/fieldSheets/keyLabels";
 import type { ColumnSpec } from "../types";
 import { isRecord } from "./common";
 
@@ -191,8 +192,8 @@ export interface PromotedColumnOptions {
 
 /** Column for one promoted details key. Visible in every preset (survives preset changes). */
 export function promotedColumn(key: string, options: PromotedColumnOptions = {}): ColumnSpec {
-  const label = FIELD_LABELS[key];
-  const header = label ? (options.takenHeaders?.has(label) ? `${label} (${key})` : label) : key;
+  const label = FIELD_LABELS[key] ?? fieldLabel(key);
+  const header = options.takenHeaders?.has(label) ? `${label} (${key})` : label;
   return {
     id: fieldColumnId(key),
     header,
@@ -283,6 +284,8 @@ export function fieldMenuEntries(
   const needle = search.trim().toLowerCase();
   if (!needle) return all;
   return all.filter(
-    (f) => f.key.toLowerCase().includes(needle) || (FIELD_LABELS[f.key] ?? "").toLowerCase().includes(needle),
+    (f) =>
+      f.key.toLowerCase().includes(needle) ||
+      (FIELD_LABELS[f.key] ?? fieldLabel(f.key)).toLowerCase().includes(needle),
   );
 }

@@ -129,6 +129,7 @@ describe("files NTFS columns (plan analysis-workbench-p1 U-P1-3)", () => {
       // No "→ 실행" link inside the header any more.
       expect(within(cell).queryByRole("button", { name: "NTFS 메타 분석 실행…" })).toBeNull();
     }
+    fireEvent.click(screen.getByRole("button", { name: "열 설정" }));
     const note = screen.getByTestId("grid-column-note");
     expect(note.textContent).toContain(NTFS_EMPTY_HINT);
     fireEvent.click(within(note).getByRole("button", { name: "NTFS 메타 분석 실행…" }));

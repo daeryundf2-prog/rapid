@@ -22,6 +22,7 @@ from ...core.report_disclosures import (
     SILENT_STEP,
     absent_sentence,
     collect_disclosures,
+    failure_checks,
     grouped_lines,
 )
 from ...core.report_evidence import evidence_timezone
@@ -114,18 +115,13 @@ def partial_items(summary: Mapping[str, object]) -> list[dict[str, Any]]:
     ]
 
 
-def _checks(summary: Mapping[str, object]) -> list[Mapping[str, Any]]:
-    silent = summary.get("silent_failure_detection")
-    return _rows(silent.get("checks")) if isinstance(silent, Mapping) else []
-
-
 def _failed_step_items(summary: Mapping[str, object], unread: set[str]) -> Iterator[dict[str, Any]]:
     case_db = summary.get("case_db")
     case_db_error = {"persist": case_db.get("error")} if isinstance(case_db, Mapping) else {}
     for step in _rows(summary.get("steps")):
         name, status = str(step.get("name") or ""), str(step.get("status") or "")
         # WHY: a verdict on a step repeats the evidence errors and failed checks that are already listed.
-        if "fail" not in status or name == SILENT_STEP and _checks(summary) or status == "failed_isolated" and name in unread:
+        if "fail" not in status or name == SILENT_STEP and failure_checks(summary) or status == "failed_isolated" and name in unread:
             continue
         message = str(step.get("error") or step.get("message") or case_db_error.get(name) or "끝까지 처리하지 못했습니다.")
         yield _item("step-failed", "error", message_text(message, step=name), step=name, source="step")
@@ -141,7 +137,7 @@ def _unsaid_warnings(summary: Mapping[str, object]) -> Iterator[dict[str, Any]]:
     for warning in _warnings(summary):
         step, message = str(warning.get("step") or ""), str(warning.get("message") or "")
         shown = message_text(message, step=step)
-        if (step, message) in said or step == SILENT_STEP or _checks(summary) and shown.startswith("누락 위험 점검"):
+        if (step, message) in said or step == SILENT_STEP or failure_checks(summary) and shown.startswith("누락 위험 점검"):
             continue
         level = _level(warning.get("level") or "warning")
         sentences, unknown = message_sentences(message, step)
@@ -154,7 +150,7 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     found = collect_disclosures(summary)
     unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
     items = [*_failed_step_items(summary, unread), *_unsaid_warnings(summary)]
-    for check in _checks(summary):
+    for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)
         if level not in ("error", "warning") or f"artifacts-{kind}" in unread and str(check.get("id")).startswith(PARSER_CHECK):

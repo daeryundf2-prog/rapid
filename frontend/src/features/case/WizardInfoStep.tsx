@@ -1,3 +1,4 @@
+import { FolderInput } from "./FolderInput";
 import type { CaseWizardState } from "./useCaseWizard";
 import { CASE_TYPE_SUGGESTIONS, type CaseInfoForm } from "./wizardModel";
 
@@ -90,16 +91,16 @@ export function WizardInfoStep({
       </div>
       <div className="case-field">
         <label htmlFor={`${baseId}-root`}>케이스 폴더 (선택)</label>
-        <input
+        <FolderInput
+          name="케이스 폴더"
           id={`${baseId}-root`}
           data-testid="case-wizard.textbox.info-case-root"
-          type="text"
           value={info.caseRoot}
           maxLength={1024}
           disabled={caseLocked}
           aria-invalid={Boolean(infoErrors.caseRoot)}
           aria-describedby={`${baseId}-root-hint`}
-          onChange={(e) => setField("caseRoot", e.target.value)}
+          onChange={(path) => setField("caseRoot", path)}
         />
         <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
           {infoErrors.caseRoot ??

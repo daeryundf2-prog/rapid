@@ -199,9 +199,9 @@ class PlanConstructionTests(unittest.TestCase):
             validate_skip_targets("hacking", ["nope"])
         with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 그룹입니다: report"):
             validate_skip_targets("hacking", ["report"])
-        with self.assertRaisesRegex(PlanTargetError, "알 수 없는 태스크입니다: zzz"):
+        with self.assertRaisesRegex(PlanTargetError, "알 수 없는 항목입니다: zzz"):
             validate_skip_targets("hacking", [], ["zzz"])
-        with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 태스크입니다: manifest"):
+        with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 항목입니다: manifest"):
             validate_skip_targets("hacking", [], ["manifest"])
         preview = plan_preview("hacking")
         by_id = {group["id"]: group for group in preview["groups"]}
@@ -228,7 +228,7 @@ class PlanConstructionTests(unittest.TestCase):
         self.assertEqual(accepted, [{"group": "messaging"}])
         self.assertEqual(
             [item["reason"] for item in rejected],
-            ["이미 시작된 태스크는 건너뛸 수 없습니다. 취소를 사용하세요", "이미 끝난 태스크입니다"],
+            ["이미 시작된 항목은 건너뛸 수 없습니다. 취소를 사용하세요", "이미 끝난 항목입니다"],
         )
         self.assertEqual(set(effects.values()), {"skip"})
         _accepted, _rejected, effects = evaluate_control(plan, "cancel", [{"task": "eventlog"}, {"task": "browser"}])

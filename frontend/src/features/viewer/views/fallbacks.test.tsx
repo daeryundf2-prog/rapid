@@ -22,7 +22,7 @@ afterEach(() => {
 /** The "cannot show here" block: a reason and the 원본 열기 button. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
-describe("ImageView — a format the browser cannot decode", () => {
+describe("ImageView: a format the browser cannot decode", () => {
   it("shows the server's JPEG instead, then 원본 열기 when that cannot be shown either", async () => {
     const calls = installFetch({
       "source-file": () => new Response("II*"),
@@ -72,7 +72,7 @@ describe("ImageView — a format the browser cannot decode", () => {
   });
 });
 
-describe("ImageView — an SVG original", () => {
+describe("ImageView: an SVG original", () => {
   it("shows it from a data: URL, never a blob: URL in the console's origin", async () => {
     installFetch({
       "source-file": () =>
@@ -109,7 +109,7 @@ describe("ImageView — an SVG original", () => {
   });
 });
 
-describe("ImageView — a server without an image decoder", () => {
+describe("ImageView: a server without an image decoder", () => {
   const renderJpeg = (image: Record<string, unknown>) => {
     installFetch({
       "source-file": () => new Response("jpeg", { headers: { "content-type": "image/jpeg" } }),
@@ -158,7 +158,7 @@ describe("ImageView — a server without an image decoder", () => {
   });
 });
 
-describe("MediaView — a codec the browser cannot play", () => {
+describe("MediaView: a codec the browser cannot play", () => {
   it("replaces the player with the reason and 원본 열기", async () => {
     installFetch({ "source-file": () => new Response("mp4v") });
     const onOpenOriginal = vi.fn();
@@ -187,7 +187,7 @@ describe("MediaView — a codec the browser cannot play", () => {
   });
 });
 
-describe("SourceView — a text file the server previewed as bytes (over its size limit)", () => {
+describe("SourceView: a text file the server previewed as bytes (over its size limit)", () => {
   const oversized = preview({
     path: "C:/evidence/big.log",
     name: "big.log",
@@ -230,7 +230,7 @@ describe("SourceView — a text file the server previewed as bytes (over its siz
 /** A BitLocker recovery key as the server masks it (antiforensics.mask_recovery_password). */
 const MASKED_KEY = "XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXX53";
 
-describe("SourceView — secrets in the text views", () => {
+describe("SourceView: secrets in the text views", () => {
   const masked = (complete: boolean) => ({
     text: `복구 키: ${MASKED_KEY}\n`,
     size: 30_000_000,

@@ -258,7 +258,7 @@ function urlCarveNotes(summary: Record<string, unknown>): string[] {
   if (summary.candidate_cap_reached === true) {
     const found = count(summary.candidate_count);
     notes.push(
-      `URL 후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""} — 남은 영역은 스캔하지 않았습니다`,
+      `URL 후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""}: 남은 영역은 스캔하지 않았습니다`,
     );
   }
   return notes;
@@ -298,7 +298,7 @@ export function summaryNotes(job: AnalysisState): string[] {
     notes.push("입력: 추출한 $MFT 파일(USN 저널 없음)");
   }
   if (job.kind === "ntfs-meta" && summary.extraction_status === "boot-only-native") {
-    notes.push(`$Boot만 읽음 — $MFT·USN·$LogFile을 꺼내지 못했습니다${skippedReason(summary)}`);
+    notes.push(`$Boot만 읽음: $MFT·USN·$LogFile을 꺼내지 못했습니다${skippedReason(summary)}`);
   }
   if (job.kind === "url-carve") notes.push(...urlCarveNotes(summary));
   if (job.status === "failed" && job.error) notes.push(`실패 사유: ${job.error}`);

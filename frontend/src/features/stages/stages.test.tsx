@@ -638,7 +638,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
 });
 
 describe("ProcessPage run load states", () => {
-  it("distinguishes loading, error, and missing runId instead of spinning on loading forever", () => {
+  it("distinguishes loading, error, and missing runId instead of spinning on loading forever", async () => {
     installFetch({
       "/runs/missing-run": () => jsonResponse({ detail: "not found" }, 404),
       "/runs/missing-run/plan": () => jsonResponse({ detail: "not found" }, 404),
@@ -661,7 +661,7 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithClient(<ProcessPage />);
-    const missingBox = screen.getByTestId("process-run-missing");
+    const missingBox = await screen.findByTestId("process-run-missing");
     expect(within(missingBox).getByRole("alert").textContent).toContain("찾을 수 없습니다");
     expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
   });

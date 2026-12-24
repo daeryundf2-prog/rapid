@@ -5,10 +5,11 @@ import { isRunActive } from "../../state/slices/runs";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { reviewMapKey } from "../grid/reviewMap";
+import { planTaskStates } from "../tree/model/questions";
 import { useTreeState } from "../tree/useTreeModel";
 import { useCaseIntakeData } from "./caseCards";
 import { keywordRows } from "./model";
-import { planTaskStates, questionCards, todoItems } from "./overviewModel";
+import { questionCards, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 
 export function useIntakeOverview(runId: string) {

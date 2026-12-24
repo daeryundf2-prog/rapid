@@ -367,7 +367,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     await waitFor(() =>
       expect(
         within(screen.getByTestId("process-snapshot")).getByText(
-          "케이스 없이 실행된 처리 작업 — 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
+          "케이스 없이 실행된 처리 작업: 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
         ),
       ).toBeTruthy(),
     );

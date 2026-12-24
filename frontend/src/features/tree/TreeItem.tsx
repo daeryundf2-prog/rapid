@@ -141,6 +141,7 @@ export function TreeItem({
         </span>
       ) : (
         node.count !== undefined &&
+        !(node.count === 0 && node.marker) &&
         showCount && (
           <span
             className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}

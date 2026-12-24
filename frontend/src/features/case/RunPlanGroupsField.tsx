@@ -135,7 +135,7 @@ export function RunPlanGroupsField({
       {preview.isPending ? <p className="case-reason">처리 그룹을 불러오는 중…</p> : null}
       {preview.isError ? (
         <p className="case-reason" data-testid="run-plan-groups-error">
-          처리 그룹 목록을 불러오지 못했습니다 — 모드 기본값으로 실행합니다.
+          처리 그룹 목록을 불러오지 못했습니다. 모드 기본값으로 실행합니다.
         </p>
       ) : null}
       {groups.length ? (

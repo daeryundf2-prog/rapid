@@ -14,6 +14,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -221,7 +222,7 @@ def run_readiness(path: Path) -> tuple[bool, str]:
         return True, ""
     detected = str(result.get("detected_format") or path.suffix.lstrip(".") or "알 수 없음")
     return False, (
-        f"바로 처리할 수 없는 형식입니다 ({detected}) — 증거로 등록만 됩니다. "
+        f"바로 처리할 수 없는 형식입니다 ({detected}): 증거로 등록만 됩니다. "
         "마운트하거나 압축을 푼 폴더를 증거로 추가해 실행하세요"
     )
 
@@ -312,6 +313,7 @@ class CaseWorkspace:
         self._hash_threads: dict[str, threading.Thread] = {}
         # Citation ids whose hash worker this process started (running or finished).
         self._hash_started: set[str] = set()
+        self._hash_progress: dict[str, tuple[float, float]] = {}
         self._readiness: dict[tuple[str, int, int], tuple[bool, str]] = {}
         # Rows saved as `hashing` before this server started have no worker any more.
         self._started_at = now_iso()
@@ -368,9 +370,11 @@ class CaseWorkspace:
         thread.start()
 
     def _hash_worker(self, case_id: str, citation_id: str, path: Path, expected: str) -> None:
+        started = time.monotonic()
         try:
             payload = run_e01_streaming_hash(
-                source_path=path, output_dir=self.hash_dir(case_id, citation_id), overwrite=True
+                source_path=path, output_dir=self.hash_dir(case_id, citation_id), overwrite=True,
+                on_progress=lambda part: self._hash_progress.__setitem__(citation_id, (started, part)),
             )
             container_digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
             media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
@@ -442,6 +446,7 @@ class CaseWorkspace:
         finally:
             with self._lock:
                 self._hash_threads.pop(citation_id, None)
+                self._hash_progress.pop(citation_id, None)
 
     def hash_running(self, citation_id: str) -> bool:
         with self._lock:
@@ -492,6 +497,13 @@ class CaseWorkspace:
                 started_here or str(evidence.get("added_at") or "") < self._started_at
             ):
                 evidence = {**evidence, "hash_status": "interrupted", "hash_status_label": "해시 계산 중단됨 (서버 재시작)"}
+        if evidence.get("hash_status") == "hashing" and (progress := self._hash_progress.get(citation_id)):
+            started, part = progress
+            elapsed = time.monotonic() - started
+            evidence = {**evidence, "hash_progress": {
+                "percent": int(part * 100),
+                "remaining_seconds": round(elapsed * (1 - part) / part) if part and elapsed >= 5 else None,
+            }}
         runnable, reason = self.readiness(str(evidence.get("path") or ""))
         return {**evidence, "runnable": runnable, "run_blocked_reason": reason}
 

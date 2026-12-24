@@ -16,7 +16,7 @@ import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage } from "./ProcessStage";
 import { RunPlanTable } from "./RunPlanTable";
-import { groupAriaLabel, planSummaryText } from "./runPlanModel";
+import { groupAriaLabel, groupedTasks, planSummaryText } from "./runPlanModel";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -168,10 +168,10 @@ describe("처리 계획표 (RunPlanTable)", () => {
     const summary = screen.getByTestId("run-plan-summary").textContent ?? "";
     expect(summary).toMatch(/^완료 1\/7 · 부분 1 · 건너뜀 1 · 경과 \d\d:\d\d$/);
     const grid = screen.getByRole("treegrid", { name: "처리 계획표" });
-    const eventlog = within(grid).getByRole("row", { name: "이벤트 로그, 실행 중, 0/2 태스크" });
+    const eventlog = within(grid).getByRole("row", { name: "이벤트 로그, 실행 중, 0/2 항목" });
     expect(eventlog.getAttribute("aria-level")).toBe("1");
     expect(eventlog.getAttribute("aria-expanded")).toBe("true"); // running groups open
-    expect(eventlog.textContent).toContain("0/2 태스크");
+    expect(eventlog.textContent).toContain("0/2");
     expect(within(eventlog).getByRole("progressbar", { name: "이벤트 로그 진행률" })).toBeTruthy();
     // The running task: live rows and a ticking elapsed clock.
     const running = screen.getByTestId("run-plan-task-eventlog");
@@ -179,9 +179,9 @@ describe("처리 계획표 (RunPlanTable)", () => {
     expect(running.textContent).toContain("행 12,340");
     expect(running.textContent).toMatch(/03:1\d 경과/);
     expect(within(running).getByText("실행 중")).toBeTruthy();
-    expect(screen.getByRole("row", { name: "메일, 일부 완료, 1/1 태스크" }).textContent).toContain("51건");
-    expect(screen.getByRole("row", { name: "레지스트리, 건너뜀, 0/1 태스크" })).toBeTruthy();
-    expect(groupAriaLabel(fixture().groups[0] as PlanGroup)).toBe("준비, 완료, 1/1 태스크");
+    expect(screen.getByRole("row", { name: "메일, 일부 완료, 1/1 항목" }).textContent).toContain("51건");
+    expect(screen.getByRole("row", { name: "레지스트리, 건너뜀, 0/1 항목" })).toBeTruthy();
+    expect(groupAriaLabel(fixture().groups[0] as PlanGroup)).toBe("준비, 완료, 1/1 항목");
     // Reasons of partial / skipped tasks are visible once the group is open.
     fireEvent.keyDown(screen.getByTestId("run-plan-group-email"), { key: "Enter" });
     const partial = screen.getByTestId("run-plan-task-email");
@@ -299,7 +299,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
     // Finished and required rows explain why they cannot run (and send nothing).
     const finished = screen.getByRole("button", { name: "레지스트리 그룹 취소" });
     expect(finished.getAttribute("aria-disabled")).toBe("true");
-    expect(finished.getAttribute("data-disabled-reason")).toBe("이미 끝난 태스크입니다");
+    expect(finished.getAttribute("data-disabled-reason")).toBe("이미 끝난 항목입니다");
     const required = screen.getByRole("button", { name: "보고서 그룹 건너뛰기" });
     expect(required.getAttribute("data-disabled-reason")).toBe(
       "필수 단계는 건너뛰거나 따로 취소할 수 없습니다",
@@ -318,7 +318,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
             rejected: [
               {
                 target: { group: "browser" },
-                reason: "이미 시작된 태스크는 건너뛸 수 없습니다. 취소를 사용하세요",
+                reason: "이미 시작된 항목은 건너뛸 수 없습니다. 취소를 사용하세요",
               },
             ],
             plan: fixture(),
@@ -330,7 +330,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
     fireEvent.click(screen.getByRole("button", { name: "웹 브라우저 그룹 건너뛰기" }));
     await waitFor(() =>
       expect(announceMock).toHaveBeenCalledWith(
-        "웹 브라우저 그룹 건너뛰기 거부: 이미 시작된 태스크는 건너뛸 수 없습니다. 취소를 사용하세요",
+        "웹 브라우저 그룹 건너뛰기 거부: 이미 시작된 항목은 건너뛸 수 없습니다. 취소를 사용하세요",
         { politeness: "assertive" },
       ),
     );
@@ -477,4 +477,17 @@ describe("처리 page with a plan", () => {
     // A 404 is "no plan" (older run): no error note.
     expect(screen.queryByTestId("run-plan-error")).toBeNull();
   });
+});
+
+it("lists the collectors of AI coding tools in one row, but never hides one that failed", () => {
+  const ai = (id: string, status: string, artifact_count = 0) =>
+    task({ id, group: "execution", label: id, status, artifact_count });
+  const rows = groupedTasks([
+    ai("windows-execution", "completed"),
+    ai("artifacts-claude-code", "completed", 2),
+    ai("orca-bots", "completed", 1),
+    ai("codex-cli", "failed"),
+  ]);
+  expect(rows.map((row) => row.label)).toEqual(["windows-execution", "AI 코딩 도구 기록 2종", "codex-cli"]);
+  expect(rows[1]).toMatchObject({ artifact_count: 3, members: ["artifacts-claude-code", "orca-bots"] });
 });

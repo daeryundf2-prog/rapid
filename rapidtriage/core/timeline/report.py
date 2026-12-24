@@ -143,7 +143,7 @@ def _event_line(event: Mapping[str, object]) -> str:
     kind_text = f" [{kind}]" if kind else ""
     return (
         f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-        f"`{event.get('path')}` — {event_text(event.get('summary'))}{suffix}"
+        f"`{event.get('path')}`: {event_text(event.get('summary'))}{suffix}"
     )
 
 
@@ -180,11 +180,11 @@ class ActivityCounts:
             lines.append(
                 f"- 로그온 성공(4624): 활성 {sum(active.values())}건 ({by_type(active)})"
                 f" / 복원 후보 {sum(recovered.values())}건 ({by_type(recovered)})"
-                " — 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
+                ": 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
             )
         if recycle:
             lines.append(
-                f"- 휴지통($I) 항목: {sum(recycle.values())}건 — 대응 $R 본문 있음 {recycle['present']}건,"
+                f"- 휴지통($I) 항목: {sum(recycle.values())}건. 대응 $R 본문 있음 {recycle['present']}건,"
                 f" 대응 본문 없음 {recycle['missing']}건"
                 + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
             )

@@ -4,7 +4,7 @@ import type { GridRow } from "../../../contracts/collection";
 import { cellTime } from "./common";
 
 /** Title of a modified cell whose time is the acquisition copy's host mtime (parser-quality r1). */
-export const COPY_TIME_TITLE = "취득 사본의 시각 — 원본 시각 아님";
+export const COPY_TIME_TITLE = "취득 사본의 시각: 원본 시각 아님";
 
 /** Short marker after an acquisition-copy time (F27: said in words, not by italics alone). */
 export const COPY_TIME_MARK = "사본";
@@ -56,7 +56,7 @@ export function fileNameCell(row: GridRow): ReactNode {
 }
 
 /** Title of an "unknown" 삭제 value: the scan could not tell allocated from deleted. */
-export const DELETION_UNKNOWN_TITLE = "삭제 여부 확인 불가 — 파일시스템 목록·MFT 정보가 없습니다";
+export const DELETION_UNKNOWN_TITLE = "삭제 여부 확인 불가: 파일시스템 목록·MFT 정보가 없습니다";
 
 /**
  * 삭제 cell from `deletion_state`: a "삭제됨" danger chip, a neutral "할당" chip, a muted

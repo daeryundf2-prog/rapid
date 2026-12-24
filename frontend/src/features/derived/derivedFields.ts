@@ -114,7 +114,7 @@ const logon = (get: Get) => {
   const type = get("logon_type", "LogonType");
   return type ? ` (로그온 유형 ${logonTypeLabel(type)})` : "";
 };
-const by = (get: Get) => part(" — 계정 ", subject(get));
+const by = (get: Get) => part(": 계정 ", subject(get));
 /** Security-audit message insertion strings (`%%23xx`) and NTSTATUS codes of failed logons. */
 const LOGON_FAILURE_TEXT: Record<string, string> = {
   "%%2304": "로그온 중 오류",
@@ -149,7 +149,7 @@ const failure = (get: Get) => {
   const reason = get("failure_reason", "FailureReason");
   const parts = [reason ? failureText(reason) : "", status ? `상태 ${failureText(status)}` : ""];
   if (sub && sub !== status && !/^0x0+$/i.test(sub)) parts.push(`세부 ${failureText(sub)}`);
-  return part(" — ", parts.filter(Boolean).join(", "));
+  return part(": ", parts.filter(Boolean).join(", "));
 };
 const member = (get: Get) => or(get("MemberName", "MemberSid"), "(구성원 미상)");
 const shareTarget = (get: Get) => {
@@ -192,7 +192,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "4648",
     scope: SECURITY,
     text: (g) =>
-      `계정 ${account(g, "subject_user_name", "SubjectUserName")}이(가) 명시적 자격 증명으로 ${account(g, "target_user_name", "TargetUserName")} 로그온 시도${part(" — 대상 서버 ", g("TargetServerName"))}${processPart(g)}`,
+      `계정 ${account(g, "subject_user_name", "SubjectUserName")}이(가) 명시적 자격 증명으로 ${account(g, "target_user_name", "TargetUserName")} 로그온 시도${part(": 대상 서버 ", g("TargetServerName"))}${processPart(g)}`,
   },
   {
     id: "4672",
@@ -262,7 +262,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "4769",
     scope: SECURITY,
     text: (g) =>
-      `Kerberos 서비스 티켓 요청: ${or(g("service_name", "ServiceName"), "(서비스 미상)")} — 계정 ${account(g, "target_user_name", "TargetUserName")}${remote(g)}`,
+      `Kerberos 서비스 티켓 요청: ${or(g("service_name", "ServiceName"), "(서비스 미상)")}: 계정 ${account(g, "target_user_name", "TargetUserName")}${remote(g)}`,
   },
   {
     id: "4771",
@@ -276,7 +276,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     text: (g) => {
       const status = g("status_code", "Status");
       const failed = status && !/^0x0+$/i.test(status) && status !== "0";
-      return `NTLM 자격 증명 확인${failed ? " 실패" : ""}: 계정 ${account(g, "target_user_name", "TargetUserName")}${part(" (워크스테이션 ", g("workstation_name", "Workstation"), ")")}${failed ? ` — 상태 ${status}` : ""}`;
+      return `NTLM 자격 증명 확인${failed ? " 실패" : ""}: 계정 ${account(g, "target_user_name", "TargetUserName")}${part(" (워크스테이션 ", g("workstation_name", "Workstation"), ")")}${failed ? `: 상태 ${status}` : ""}`;
     },
   },
   {
@@ -296,7 +296,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "4697",
     scope: SECURITY,
     text: (g) =>
-      `서비스 설치(보안 감사): ${or(g("service_name", "ServiceName"), "(서비스 미상)")}${part(" — ", g("service_file_name", "ServiceFileName"))}${by(g)}`,
+      `서비스 설치(보안 감사): ${or(g("service_name", "ServiceName"), "(서비스 미상)")}${part(": ", g("service_file_name", "ServiceFileName"))}${by(g)}`,
   },
   {
     id: "5140",
@@ -329,7 +329,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "7045",
     scope: SYSTEM_SCM,
     text: (g) =>
-      `서비스 설치: ${or(g("service_name", "ServiceName"), "(서비스 미상)")}${part(" — ", g("service_file_name", "ImagePath"))}${part(" (계정 ", g("service_account_name", "AccountName"), ")")}`,
+      `서비스 설치: ${or(g("service_name", "ServiceName"), "(서비스 미상)")}${part(": ", g("service_file_name", "ImagePath"))}${part(" (계정 ", g("service_account_name", "AccountName"), ")")}`,
   },
   {
     id: "7034",
@@ -372,7 +372,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   {
     id: "40",
     scope: LSM,
-    text: (g) => `세션 ${or(g("Session", "SessionID"), "?")} 연결 끊김${part(" — 사유 코드 ", g("Reason"))}`,
+    text: (g) => `세션 ${or(g("Session", "SessionID"), "?")} 연결 끊김${part(": 사유 코드 ", g("Reason"))}`,
   },
   { id: "41", scope: LSM, text: (g) => `원격 데스크톱 세션 중재 시작: ${rdpUser(g)}` },
   {
@@ -401,13 +401,13 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "1116",
     scope: DEFENDER,
     text: (g) =>
-      `악성코드 탐지: ${or(g("Threat Name", "ThreatName"), "(이름 미상)")}${part(" — ", g("Path"))}`,
+      `악성코드 탐지: ${or(g("Threat Name", "ThreatName"), "(이름 미상)")}${part(": ", g("Path"))}`,
   },
   {
     id: "1117",
     scope: DEFENDER,
     text: (g) =>
-      `악성코드 대응 조치: ${or(g("Threat Name", "ThreatName"), "(이름 미상)")}${part(" — ", g("Action Name", "ActionName"))}`,
+      `악성코드 대응 조치: ${or(g("Threat Name", "ThreatName"), "(이름 미상)")}${part(": ", g("Action Name", "ActionName"))}`,
   },
   { id: "5001", scope: DEFENDER, text: () => "Defender 실시간 보호 꺼짐" },
   {
@@ -420,7 +420,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     id: "1000",
     scope: { providers: ["application error"], channels: ["application"] },
     text: (g) =>
-      `응용 프로그램 오류: ${or(g("AppName", "param1", "Param1"), "(앱 미상)")}${part(" — 오류 모듈 ", g("ModuleName", "param4"))}`,
+      `응용 프로그램 오류: ${or(g("AppName", "param1", "Param1"), "(앱 미상)")}${part(": 오류 모듈 ", g("ModuleName", "param4"))}`,
   },
   {
     id: "1001",

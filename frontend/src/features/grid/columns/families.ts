@@ -485,7 +485,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       const raw = catalogValueReading(def, hit.value) ? ` (원래 값: ${flatValue(hit.value)})` : "";
       const hint = nameColumn(def) && isUnresolvedNameId(hit.value) ? ` ${UNRESOLVED_NAME_HINT}` : "";
       const shown = `${text}${raw}${hint}${kind}`;
-      return hit.from === def.key ? shown : `${shown} — ${hit.from}`;
+      return hit.from === def.key ? shown : `${shown}: ${hit.from}`;
     },
     ...(def.format === "time" ? catalogTimeParts(def, read) : {}),
     ...(def.format === "path"

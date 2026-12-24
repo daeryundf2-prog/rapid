@@ -5,7 +5,7 @@ import { domainNodeCount, NO_DATA_REASON, NO_REGISTRY_TREE_REASON } from "./mode
 import { domainNodes } from "./model/domainNodes";
 import { evidenceNode } from "./model/evidence";
 import { flagsSectionNode } from "./model/flags";
-import { questionNodes } from "./model/questions";
+import { planTaskStates, questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
 
@@ -175,7 +175,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
   const flags = flagsSectionNode(input.tree);
   return [
     evidenceNode(input.evidence, counts),
-    ...questionNodes(input.tree, [...viewChildren, ...domains, flags]),
+    ...questionNodes(input.tree, [...viewChildren, ...domains, flags], planTaskStates(input.summary)),
     flags,
     views,
     sources,

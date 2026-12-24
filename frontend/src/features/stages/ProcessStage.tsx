@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRunProblems } from "../../api/cases";
 import { ApiError } from "../../api/client";
-import { useRunPlan } from "../../api/runPlan";
+import { type RunPlan, useRunPlan } from "../../api/runPlan";
 import {
   type DirectReadStats,
   normalizeRunStatus,
@@ -76,7 +76,7 @@ function RunProblemsSection({ runId }: { runId: string }) {
   );
 }
 
-function RunSettingsSection({ runId }: { runId: string }) {
+function RunSettingsSection({ runId, plan }: { runId: string; plan?: RunPlan }) {
   const snapshot = useRunCaseLink(runId);
   return (
     <section
@@ -90,7 +90,7 @@ function RunSettingsSection({ runId }: { runId: string }) {
       ) : snapshot.isError || !snapshot.data ? (
         <CardError error={snapshot.error} />
       ) : (
-        <SnapshotCard snapshot={snapshot.data} />
+        <SnapshotCard snapshot={snapshot.data} plan={plan} />
       )}
     </section>
   );
@@ -188,7 +188,7 @@ export function ProcessPage() {
               onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
             />
           </div>
-        ) : runsStatus === "ok" ? (
+        ) : runsStatus === "ok" && plan.isError ? (
           <div data-testid="process-run-missing">
             <ErrorState message={`처리 작업을 찾을 수 없습니다 (${runId}).`} />
           </div>
@@ -242,7 +242,7 @@ export function ProcessPage() {
           ))}
         </div>
       </section>
-      <RunSettingsSection runId={runId} />
+      <RunSettingsSection runId={runId} plan={plan.data} />
     </section>
   );
 }

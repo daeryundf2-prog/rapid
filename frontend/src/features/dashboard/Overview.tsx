@@ -417,7 +417,7 @@ export function OverviewFigures({
         <RunFailureNote run={{ ...run, run_id: run.run_id ?? "" }} />
         <p className="dash-note">끝까지 처리되지 않아 사건 숫자를 세지 않습니다.</p>
         <div className="dash-row">
-          <CommandButton command="case.retry" label="다시 실행" variant="primary" showReason />
+          <CommandButton command="run.resume" label="이어서 실행" variant="primary" showReason />
           <button type="button" className="button" onClick={() => openCollection("process")}>
             처리 단계 보기
           </button>

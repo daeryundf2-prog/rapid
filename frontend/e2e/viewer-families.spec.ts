@@ -93,7 +93,7 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   expect(popup.url()).not.toContain("token");
   await expect(popup.getByTestId("popout-shell")).toBeVisible();
   await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
-  await expect(popup).toHaveTitle(/^뷰어 — .+/);
+  await expect(popup).toHaveTitle(/^뷰어: .+/);
   const firstTitle = await popup.title();
   // The main pane is a rail that says where the viewer is.
   await expect(page.getByTestId("viewer-popout-rail")).toBeVisible();

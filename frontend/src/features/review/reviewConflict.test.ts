@@ -154,7 +154,7 @@ describe("conflict wording (F14, P2-1, P3-4)", () => {
     expect(conflictSentence(conflict, "utc", now)).toBe("김철수가 05:05 UTC에 ‘재검토’로 바꿈 (메모도 바뀜)");
   });
 
-  it("a note-only change says the note changed, by its writer — not that the verdict did", () => {
+  it("a note-only change says the note changed, by its writer: not that the verdict did", () => {
     const conflict = parse({
       status: "relevant",
       reviewer: "lee",
@@ -409,7 +409,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
       }),
     ).toBe("kim v1 취소 → 판정 없음으로 복원 (되돌린 사람 kim)");
     expect(KEY_DESCRIPTIONS.undoVerdict).toBe(
-      "직전 판정을 되돌림 — 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
+      "직전 판정을 되돌림: 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
     );
   });
 

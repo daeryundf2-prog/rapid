@@ -19,7 +19,7 @@ import {
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import { formatCount } from "../grid/gridUtils";
 import { NO_DATA_REASON, PROVIDER_NOT_RUN } from "../tree/model/domainCounts";
-import { findTreeNode } from "../tree/model/questions";
+import { findTreeNode, questionGap } from "../tree/model/questions";
 import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
@@ -217,29 +217,10 @@ const QUESTION_CARDS: ReadonlyArray<{
   { id: "download", nodes: [["question:download", "다운로드"]] },
 ];
 
-const CARD_TASKS: Readonly<Record<string, readonly string[]>> = {
-  exec: ["windows-execution"],
-  usb: ["windows-registry", "windows-os-account", "windows-system"],
-  logon: ["eventlog", "windows-os-account"],
-  hidden: ["windows-filesystem", "windows-registry"],
-  photo: ["media-image"],
-  docs: ["docs"],
-  mail: ["email", "email-clients", "cloud-export"],
-  download: ["browser", "windows-filesystem"],
-};
-const NOT_RUN: ReadonlySet<string> = new Set(["skipped", "failed", "cancelled"]);
-
-export function planTaskStates(summary: RunSummary | undefined): ReadonlyMap<string, string> {
-  const tasks = summary?.plan?.groups?.flatMap((group) => group.tasks ?? []) ?? [];
-  return new Map(tasks.map((task) => [task.id, task.status]));
-}
-
 function cardGap(id: string, node: TreeModelNode, tasks: ReadonlyMap<string, string>): QuestionCard["gap"] {
   if (node.count !== 0) return undefined;
-  const states = (CARD_TASKS[id] ?? []).flatMap((task) => tasks.get(task) ?? []);
-  const notRun = states.filter((state) => NOT_RUN.has(state)).length;
-  if (states.length > 0 && notRun === states.length) return "unprocessed";
-  if (notRun > 0 || states.includes("partial")) return "partial";
+  const state = questionGap(id, tasks);
+  if (state) return state;
   const reason = node.disabledReason ?? "";
   if (reason.startsWith(PROVIDER_NOT_RUN)) return "unprocessed";
   return reason.startsWith(`${NO_DATA_REASON} · `) ? "partial" : undefined;

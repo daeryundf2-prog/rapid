@@ -46,7 +46,7 @@ export function EntryList({
         const tooltip = [
           entry.key,
           entry.derived ? "(다른 필드에서 읽음)" : "",
-          entry.missing ? "(이 이벤트에 있어야 할 필드 — 파서 출력에 없음)" : "",
+          entry.missing ? "(이 이벤트에 있어야 할 필드: 파서 출력에 없음)" : "",
           entry.aliases.length ? `같은 값: ${entry.aliases.join(", ")}` : "",
         ]
           .filter(Boolean)

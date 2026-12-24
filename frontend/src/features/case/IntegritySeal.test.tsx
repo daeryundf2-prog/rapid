@@ -92,7 +92,7 @@ describe("IntegritySeal (F8)", () => {
     const seal = await screen.findByTestId("integrity-seal");
     expect(seal.getAttribute("data-seal")).toBe("matched");
     expect(seal.getAttribute("aria-label")).toMatch(
-      /^증거 무결성: 대조 일치, SHA-256 a1b2c3d4, 마지막 검증 2026-11-01 \d\d:02:03 \S+ — 증거별 해시 보기$/,
+      /^증거 무결성: 대조 일치, SHA-256 a1b2c3d4, 마지막 검증 2026-11-01 \d\d:02:03 \S+: 증거별 해시 보기$/,
     );
     expect(seal.getAttribute("title")).toMatch(/^마지막 검증 2026-11-01/);
     expect(seal.querySelector(".seal-word-long")?.textContent).toBe("대조 일치");

@@ -126,7 +126,9 @@ describe("run option summary", () => {
 });
 
 function fill(label: string, value: string, scope: HTMLElement = document.body) {
-  fireEvent.change(within(scope).getByLabelText(label, { exact: false }), { target: { value } });
+  fireEvent.change(within(scope).getByLabelText(label, { exact: false, selector: "input, textarea" }), {
+    target: { value },
+  });
 }
 
 describe("CaseWizard (Q-X1)", () => {
@@ -147,7 +149,7 @@ describe("CaseWizard (Q-X1)", () => {
     });
     const onClose = vi.fn();
     const onNotice = vi.fn();
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={onClose} onNotice={onNotice} />);
+    renderWithQuery(<CaseWizard onClose={onClose} onNotice={onNotice} />);
 
     // Step 1: 사건 번호 is required (Korean reason on the inert 다음 button).
     expect(screen.getByRole("dialog", { name: "케이스 만들기" })).toBeTruthy();
@@ -157,7 +159,7 @@ describe("CaseWizard (Q-X1)", () => {
     // Accessible names come from the visible labels / button text, not placeholder or reason.
     expect(screen.getByLabelText("사건 번호", { exact: false }).getAttribute("aria-required")).toBe("true");
     for (const label of ["사건명", "사건 유형", "분석관", "의뢰처", "소속", "설명", "케이스 폴더"]) {
-      expect(screen.getByLabelText(label, { exact: false })).toBeTruthy();
+      expect(screen.getByLabelText(label, { exact: false, selector: "input, textarea" })).toBeTruthy();
     }
     expect(screen.getByRole("button", { name: /다음/ })).toBe(next);
     expect(next.getAttribute("aria-describedby")).toBeTruthy();
@@ -178,7 +180,6 @@ describe("CaseWizard (Q-X1)", () => {
     expect(items).toHaveLength(2);
     fill("증거 경로", "D:\\ev\\a.E01", items[0] as HTMLElement);
     expect(within(items[0] as HTMLElement).getByRole("switch", { name: /^해시 계산/ })).toBeTruthy();
-    fireEvent.click(within(items[0] as HTMLElement).getByRole("switch"));
     fill("증거 경로", "D:\\ev\\b.E01", items[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "증거 E-02 삭제" }));
     expect(within(step2).getAllByTestId("wizard-evidence")).toHaveLength(1);
@@ -205,6 +206,7 @@ describe("CaseWizard (Q-X1)", () => {
       output_dir: null,
       mode: "fraud",
       read_only: true,
+      overwrite: false,
     });
     expect(posts[2]?.body).toMatchObject({ case_number: "2026-고단-1234", examiner: "홍길동" });
     expect(posts[3]?.body).toMatchObject({ evidence_number: "E-01", source_type: "e01", verify_hash: true });
@@ -223,7 +225,7 @@ describe("CaseWizard (Q-X1)", () => {
           : { evidence: { citation_id: "9-EVID-000001", runs: [] } },
       "POST /api/cases/case-9/runs": { run: { run_id: "run-9" }, snapshot: {} },
     });
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} />);
     fill("사건 번호", "9");
     fireEvent.click(screen.getByTestId("wizard-next"));
     await screen.findByTestId("wizard-step-evidence");
@@ -236,19 +238,6 @@ describe("CaseWizard (Q-X1)", () => {
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(window.location.hash).toBe("#/case/run-9/intake"));
     expect(calls.filter((call) => call.url === "/api/cases").length).toBe(1);
-  });
-
-  it("blocks 실행 while another run is active", async () => {
-    mockFetch({});
-    renderWithQuery(<CaseWizard runIsActive onClose={vi.fn()} />);
-    fill("사건 번호", "1");
-    fireEvent.click(screen.getByTestId("wizard-next"));
-    await screen.findByTestId("wizard-step-evidence");
-    fill("증거 경로", "D:\\x.E01");
-    fireEvent.click(screen.getByTestId("wizard-next"));
-    await screen.findByTestId("wizard-step-options");
-    expect(screen.getByTestId("wizard-submit").getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getAllByText("실행 중 처리 작업이 있습니다").length).toBeGreaterThan(0);
   });
 });
 
@@ -326,9 +315,7 @@ describe("case link: commands and citation prefix", () => {
     });
     expect(find("case.edit")?.disabledReason?.(ctx)).toBeUndefined();
     expect(find("case.link")?.disabledReason?.(ctx)).toBe("이미 케이스 2026-1에 연결된 처리 작업입니다");
-    expect(find("case.run.add")?.disabledReason?.({ ...ctx, runIsActive: true })).toBe(
-      "실행 중 처리 작업이 있습니다",
-    );
+    expect(find("case.run.add")?.disabledReason?.({ ...ctx, runIsActive: true })).toBeUndefined();
   });
 
   it("prefixes citations with 사건 번호 and 증거 번호", () => {

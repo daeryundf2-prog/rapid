@@ -478,7 +478,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     render4624(LOGON);
     const core = screen.getByRole("region", { name: "레코드 핵심" });
     const text = core.textContent ?? "";
-    expect(text).toContain("로그온 유형10 — 원격 대화형(RDP)");
+    expect(text).toContain("로그온 유형10: 원격 대화형(RDP)");
     expect(text).toContain("출발지 IP10.0.0.5");
     expect(text).toContain("로그온 ID0x3e7");
     expect(text).toContain("레벨로그 항상(0)");

@@ -111,8 +111,6 @@ export function getRegisteredCommands(): Command[] {
 // ---- live run progress ------------------------------------------------------
 
 export interface RunLive {
-  /** true while any run is queued/running. */
-  anyActive: boolean;
   /** this run is queued/running. */
   active: boolean;
   completed: number | null;
@@ -125,7 +123,6 @@ export function useRunLive(runId: string | null): RunLive {
   const rows = useRunsPoll().data ?? [];
   const mine = runId ? rows.find((r) => r.run_id === runId) : undefined;
   return {
-    anyActive: rows.some(isRunActive),
     active: isRunActive(mine),
     completed: mine?.progress?.completed_count ?? null,
     total: mine?.progress?.total_count ?? null,

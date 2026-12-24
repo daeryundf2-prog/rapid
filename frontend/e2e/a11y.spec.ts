@@ -511,7 +511,7 @@ test("viewer-families: the viewer window, the 조건 panel and shown empty famil
   await page.keyboard.press("Control+Shift+V");
   const popup = await popupPromise;
   await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
-  await expect(popup).toHaveTitle(/^뷰어 — /);
+  await expect(popup).toHaveTitle(/^뷰어: /);
   const violations = (await audit(popup)).filter((v) => !v.rule.startsWith("skip-link"));
   expect(violations).toEqual([]);
   expect(await audit(page)).toEqual([]);

@@ -409,6 +409,7 @@ export interface RunOutputCheckBody {
   output_dir: string | null;
   mode: string;
   read_only: boolean;
+  overwrite: boolean;
 }
 
 export function checkRunOutput(body: RunOutputCheckBody): Promise<RunOutputCheck> {

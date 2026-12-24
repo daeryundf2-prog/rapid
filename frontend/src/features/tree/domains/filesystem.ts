@@ -64,13 +64,13 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       id: "fs-carve",
       label: "복구/카빙",
       target: run("carve"),
-      note: "카빙 작업의 모든 후보 행 — 오탐으로 거부된 후보(복구 방법: 거부됨)도 포함합니다. 복구된 파일만 보려면 '복구됨(카빙) 전체(오탐 제외)'",
+      note: "카빙 작업의 모든 후보 행: 오탐으로 거부된 후보(복구 방법: 거부됨)도 포함합니다. 복구된 파일만 보려면 '복구됨(카빙) 전체(오탐 제외)'",
     },
     {
       id: "fs-carved",
       label: `${CARVED_LABEL} 전체(오탐 제외)`,
       target: carved([]),
-      note: "카빙으로 복구된 파일만(복구 방법: 카빙) — 계열별 '복구됨(카빙)' 노드의 합. 거부된 후보까지 보려면 '복구/카빙'",
+      note: "카빙으로 복구된 파일만(복구 방법: 카빙): 계열별 '복구됨(카빙)' 노드의 합. 거부된 후보까지 보려면 '복구/카빙'",
     },
     {
       id: "fs-databases-carved",
@@ -83,14 +83,14 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       id: "fs-vss-shadow-copy",
       label: "볼륨 쉐도 복사본(발견)",
       target: a("windows-filesystem", ["vss-shadow-copy"]),
-      note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록 — 생성 시각·식별자·스토어 파일까지이고 과거 시점 파일 내용은 복원하지 않습니다",
+      note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록: 생성 시각·식별자·스토어 파일까지이고 과거 시점 파일 내용은 복원하지 않습니다",
     },
     {
       id: "fs-vss-catalog",
       label: "볼륨 쉐도 카탈로그",
       target: a("windows-filesystem", ["vss-store-catalog"]),
       detail: true,
-      note: "VSS 카탈로그 파일을 읽은 결과 — 쉐도 복사본이 없거나 카탈로그가 깨졌을 때도 그 사유를 이 행에서 확인합니다",
+      note: "VSS 카탈로그 파일을 읽은 결과: 쉐도 복사본이 없거나 카탈로그가 깨졌을 때도 그 사유를 이 행에서 확인합니다",
     },
     { id: "fs-recycle", label: "휴지통", target: a("windows-filesystem", ["recycle-bin-entry"]) },
     // R5 L2: $Boot VBR + $Volume record (VSN pivots with LNK/Prefetch volume serials).
@@ -104,7 +104,7 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       label: "NTFS 볼륨 정보(NTFS 메타 분석)",
       target: ntfsRows(["volume-information"]),
       detail: true,
-      note: "NTFS 메타 분석이 $Boot(VBR)·$Volume 레코드에서 읽은 볼륨 일련번호(VSN)·클러스터 크기·레이블 — $MFT를 읽지 못해도 $Boot만으로 만듭니다",
+      note: "NTFS 메타 분석이 $Boot(VBR)·$Volume 레코드에서 읽은 볼륨 일련번호(VSN)·클러스터 크기·레이블: $MFT를 읽지 못해도 $Boot만으로 만듭니다",
     },
     {
       id: "fs-mismatch",
@@ -130,7 +130,7 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
         "indx-slack-entry": "$I30 슬랙(삭제 후보)",
         "indx-allocated-entry": "$I30 사용 중 항목",
       },
-      note: "디렉터리 인덱스 노드의 슬랙에 남은 $FILE_NAME 항목 — MFT 레코드가 재사용된 뒤에도 이름과 네 가지 시각이 남습니다",
+      note: "디렉터리 인덱스 노드의 슬랙에 남은 $FILE_NAME 항목: MFT 레코드가 재사용된 뒤에도 이름과 네 가지 시각이 남습니다",
     },
     {
       id: "fs-strings",

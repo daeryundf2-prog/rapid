@@ -245,12 +245,12 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     moveResult = "unloaded";
     await runCommand("review.mark.relevant");
     expect(useAppStore.getState().notice?.text).toBe(
-      "관련 있음 1건 · Z 되돌리기 · 불러온 마지막 행 — 아래로 스크롤해 더 불러오기",
+      "관련 있음 1건 · Z 되돌리기 · 불러온 마지막 행: 아래로 스크롤해 더 불러오기",
     );
     useVerdictPrefs.getState().setAdvance("next-unreviewed");
     await runCommand("review.mark.relevant");
     expect(useAppStore.getState().notice?.text).toBe(
-      "관련 있음 1건 · Z 되돌리기 · 불러온 행 중 미판정 없음 — 아래로 스크롤해 더 불러오기",
+      "관련 있음 1건 · Z 되돌리기 · 불러온 행 중 미판정 없음: 아래로 스크롤해 더 불러오기",
     );
     moveResult = "end";
     await runCommand("review.mark.relevant");

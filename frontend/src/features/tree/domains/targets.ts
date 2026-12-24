@@ -139,7 +139,7 @@ export function orderGroup(nodes: readonly DomainNodeDef[]): DomainNodeDef[] {
  * rows (웹·브라우저) and the sync clients' account / file / event rows (클라우드).
  */
 export const CLOUD_SYNC_CROSS_NOTE =
-  "같은 질문의 다른 원본 — 웹·브라우저 › 클라우드 저장소 동기화(브라우저 측 DB)와 클라우드 › 동기화 계정·폴더/파일/이벤트(동기화 클라이언트)를 함께 보세요";
+  "같은 질문의 다른 원본: 웹·브라우저 › 클라우드 저장소 동기화(브라우저 측 DB)와 클라우드 › 동기화 계정·폴더/파일/이벤트(동기화 클라이언트)를 함께 보세요";
 
 /**
  * Cross-link of the PCA sources (R3 O1): the PCA text files (실행 흔적) and the Compatibility
@@ -147,11 +147,11 @@ export const CLOUD_SYNC_CROSS_NOTE =
  * 실행 흔적) answer the same question — "was this program run here".
  */
 export const PCA_CROSS_NOTE =
-  "같은 질문의 다른 원본 — 실행 흔적 › 프로그램 호환성 도우미(PCA 기록 파일: 실행·PCA 이벤트 시각)와 레지스트리 › 프로그램 호환성 도우미(Compatibility Assistant Store: 키 마지막 기록)를 함께 보세요";
+  "같은 질문의 다른 원본: 실행 흔적 › 프로그램 호환성 도우미(PCA 기록 파일: 실행·PCA 이벤트 시각)와 레지스트리 › 프로그램 호환성 도우미(Compatibility Assistant Store: 키 마지막 기록)를 함께 보세요";
 
 /** Tooltip of a non-evidence node (string pivots the parser could not tie to a record). */
 export const NON_EVIDENCE_NOTE =
-  "문자열 후보 — 레코드 구조로 해석되지 않은 문자열 피벗입니다. 증거 레코드가 아니므로 개수 합계에서 뺍니다.";
+  "문자열 후보: 레코드 구조로 해석되지 않은 문자열 피벗입니다. 증거 레코드가 아니므로 개수 합계에서 뺍니다.";
 
 export interface DomainDef {
   id: string;
@@ -225,9 +225,9 @@ export const carved = (kinds: string[]): DomainTarget => ({
 /** Label suffix of a family's carved sub-view. */
 export const CARVED_LABEL = "복구됨(카빙)";
 export const NTFS_META_NEVER_RAN =
-  "NTFS 메타 분석 안 됨 — 처리 단계에서 NTFS 메타(MFT/USN)를 실행하면 결과가 여기에 나타납니다";
+  "NTFS 메타 분석 안 됨: 처리 단계에서 NTFS 메타(MFT/USN)를 실행하면 결과가 여기에 나타납니다";
 export const CARVE_NEVER_RAN =
-  "카빙 분석 안 됨 — 처리 단계에서 카빙을 실행하면 복구된 파일이 여기에 나타납니다";
+  "카빙 분석 안 됨: 처리 단계에서 카빙을 실행하면 복구된 파일이 여기에 나타납니다";
 /** Signature kinds per family (core/carving.py CARVED_FAMILIES). */
 export const CARVED_KINDS = {
   audio: ["wav", "mp3", "m4a"],

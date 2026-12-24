@@ -307,13 +307,13 @@ describe("record-field columns (열 설정 › 레코드 필드 추가)", () => 
     // run_count is already a prefetch kind column: not offered.
     expect(picker().queryByRole("checkbox", { name: /^run_count/ })).toBeNull();
     fireEvent.change(search, { target: { value: "serial" } });
-    const box = picker().getByRole("checkbox", { name: /volume_serial/ });
+    const box = picker().getByRole("checkbox", { name: "볼륨 시리얼" });
     fireEvent.click(box);
     expect(useGridLocalStore.getState().route.cols).toEqual(["details.volume_serial"]);
     expect(JSON.parse(window.localStorage.getItem(fieldColumnsStorageKey(KIND)) ?? "null")).toEqual([
       "details.volume_serial",
     ]);
-    const col = header("volume_serial");
+    const col = header("볼륨 시리얼");
     expect(col).toBeTruthy();
     expect(within(rowAt(0)).getByText("VS-0")).toBeTruthy();
     // The promoted column is server sortable.
@@ -328,9 +328,9 @@ describe("record-field columns (열 설정 › 레코드 필드 추가)", () => 
 
     // Unchecking removes it again.
     fireEvent.click(menuButton);
-    fireEvent.click(picker().getByRole("checkbox", { name: /volume_serial/ }));
+    fireEvent.click(picker().getByRole("checkbox", { name: "볼륨 시리얼" }));
     expect(useGridLocalStore.getState().route.cols).toBeUndefined();
-    expect(hasHeader("volume_serial")).toBe(false);
+    expect(hasHeader("볼륨 시리얼")).toBe(false);
   });
 
   it("lists keys of every artifact type on the loaded page; the second type's keys are searchable", async () => {
@@ -364,11 +364,11 @@ describe("record-field columns (열 설정 › 레코드 필드 추가)", () => 
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(rows().length).toBe(3));
     fireEvent.click(screen.getByRole("button", { name: "열 설정" }));
-    expect(picker().getByRole("checkbox", { name: "prefetch_version" })).toBeTruthy();
+    expect(picker().getByRole("checkbox", { name: "Prefetch 버전" })).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox", { name: "필드 검색" }), {
       target: { value: "extension" },
     });
-    const box = picker().getByRole("checkbox", { name: "referenced_extension" });
+    const box = picker().getByRole("checkbox", { name: "참조 확장자" });
     fireEvent.click(box);
     expect(useGridLocalStore.getState().route.cols).toEqual(["details.referenced_extension"]);
   });
@@ -377,12 +377,12 @@ describe("record-field columns (열 설정 › 레코드 필드 추가)", () => 
     window.localStorage.setItem(fieldColumnsStorageKey(KIND), JSON.stringify(["details.volume_serial"]));
     await renderArtifacts();
     await waitFor(() => expect(useGridLocalStore.getState().route.cols).toEqual(["details.volume_serial"]));
-    expect(header("volume_serial")).toBeTruthy();
+    expect(header("볼륨 시리얼")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^조건/ }));
     fireEvent.change(screen.getByRole("combobox", { name: "열 구성" }), { target: { value: "compact" } });
-    expect(header("volume_serial")).toBeTruthy();
+    expect(header("볼륨 시리얼")).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: "열 구성" }), { target: { value: "source" } });
-    expect(header("volume_serial")).toBeTruthy();
+    expect(header("볼륨 시리얼")).toBeTruthy();
   });
 
   it("the URL's cols win over the stored set", async () => {
@@ -390,7 +390,7 @@ describe("record-field columns (열 설정 › 레코드 필드 추가)", () => 
     useGridLocalStore.setState((s) => ({ route: { ...s.route, cols: ["details.last_run_at"] } }));
     await renderArtifacts();
     expect(header("최근 실행")).toBeTruthy();
-    expect(hasHeader("volume_serial")).toBe(false);
+    expect(hasHeader("볼륨 시리얼")).toBe(false);
   });
 });
 
@@ -445,14 +445,14 @@ describe("artifact-columns review fixes", () => {
   it("re-promoting a field the checkbox list had hidden shows it again", async () => {
     await renderArtifacts();
     fireEvent.click(screen.getByRole("button", { name: "열 설정" }));
-    fireEvent.click(picker().getByRole("checkbox", { name: "volume_serial" }));
-    expect(hasHeader("volume_serial")).toBe(true);
+    fireEvent.click(picker().getByRole("checkbox", { name: "볼륨 시리얼" }));
+    expect(hasHeader("볼륨 시리얼")).toBe(true);
     const shown = within(screen.getByRole("group", { name: "표시할 열" }));
-    fireEvent.click(shown.getAllByRole("checkbox", { name: "volume_serial" })[0] as HTMLElement);
-    expect(hasHeader("volume_serial")).toBe(false);
-    fireEvent.click(picker().getByRole("checkbox", { name: "volume_serial" })); // remove
-    fireEvent.click(picker().getByRole("checkbox", { name: "volume_serial" })); // promote again
-    expect(hasHeader("volume_serial")).toBe(true);
+    fireEvent.click(shown.getAllByRole("checkbox", { name: "볼륨 시리얼" })[0] as HTMLElement);
+    expect(hasHeader("볼륨 시리얼")).toBe(false);
+    fireEvent.click(picker().getByRole("checkbox", { name: "볼륨 시리얼" })); // remove
+    fireEvent.click(picker().getByRole("checkbox", { name: "볼륨 시리얼" })); // promote again
+    expect(hasHeader("볼륨 시리얼")).toBe(true);
   });
 
   it("list keys: promoted column is not sortable (reason); unshareable keys are greyed with a reason; counts are descriptions", async () => {
@@ -472,7 +472,7 @@ describe("artifact-columns review fixes", () => {
     );
     fireEvent.click(bad);
     expect(useGridLocalStore.getState().route.cols).toBeUndefined();
-    const serial = picker().getByRole("checkbox", { name: "serial" });
+    const serial = picker().getByRole("checkbox", { name: "시리얼" });
     const desc = (serial.getAttribute("aria-describedby") ?? "").split(" ")[0] ?? "";
     expect(document.getElementById(desc)?.textContent).toBe("불러온 행 중 1행에 값 있음");
     fireEvent.click(picker().getByRole("checkbox", { name: "tags" }));

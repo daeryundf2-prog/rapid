@@ -4,6 +4,7 @@ import { focusGridWhenReady } from "../../commands/paneFocus";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
+import { openList } from "../filters/filterStore";
 import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { LiveRunBanner } from "./LiveRunBanner";
@@ -50,7 +51,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
       if (node.activate) node.activate();
       else if (node.target) {
         // Domain nodes carry their server filters (`types=` → artifact_type, `ext=`).
-        useAppStore.getState().navigate({ runId, ...node.target });
+        openList({ runId, ...node.target });
         focusGridWhenReady();
       } else navigate({ runId, ...node.route });
     },

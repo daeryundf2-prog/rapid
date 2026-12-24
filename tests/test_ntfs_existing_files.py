@@ -239,7 +239,7 @@ class ExistingFileTests(unittest.TestCase):
             result = extract(self.image, self.base / "limited", engines()[0])
         rows = listed(result.extract_dir)
         self.assertTrue(result.recovered_root_manifest["native_extraction_stats"]["truncated"])
-        self.assertTrue(any("70-file safety cap" in text for text in result.warnings))
+        self.assertTrue(any("상한 70개" in text for text in result.warnings))
         self.assertTrue(all(Path(row["path"]).is_file() for name, row in rows.items() if ":" not in name and not row["is_deleted"]))
         self.assertEqual({row["modified_at_origin"] for row in rows.values()}, {"listing"})
 

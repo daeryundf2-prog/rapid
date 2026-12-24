@@ -108,7 +108,7 @@ describe("RunDialog", () => {
       "GET /api/collect/profiles": { profiles: ["intrusion"] },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     const submit = screen.getByRole("button", { name: "실행" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(submit.getAttribute("title")).toBe("증거 경로를 입력하세요.");
@@ -151,9 +151,9 @@ describe("RunDialog", () => {
       "POST /api/runs": { run_id: "new1", status: "queued" },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/ev" } });
-    const field = screen.getByLabelText(/출력 폴더/);
+    const field = screen.getByRole("textbox", { name: /출력 폴더/ });
     fireEvent.change(field, { target: { value: "D:/ev/out" } });
     const submit = screen.getByRole("button", { name: "실행" });
     fireEvent.click(submit);
@@ -170,14 +170,6 @@ describe("RunDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it("is blocked while a run is active", () => {
-    mockFetch({});
-    renderWithQuery(<RunDialog runIsActive onClose={() => undefined} />);
-    const submit = screen.getByRole("button", { name: "실행" });
-    expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(submit.getAttribute("title")).toBe("실행 중 처리 작업이 있습니다");
-  });
-
   it("browses the server filesystem and picks a path", async () => {
     const { calls } = mockFetch({
       "GET /api/browse": {
@@ -192,7 +184,7 @@ describe("RunDialog", () => {
         hidden_count: 0,
       },
     });
-    renderWithQuery(<RunDialog runIsActive={false} onClose={() => undefined} />);
+    renderWithQuery(<RunDialog onClose={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "찾아보기" }));
     fireEvent.click(await screen.findByRole("button", { name: /disk\.E01/ }));
     expect((screen.getByLabelText(/증거 경로/) as HTMLInputElement).value).toBe("/ev/disk.E01");
@@ -204,10 +196,12 @@ describe("RunDialog", () => {
 describe("ImportDialog", () => {
   it("requires a folder and posts { output_dir }", async () => {
     const { calls } = mockFetch({ "POST /api/runs/import": { run_id: "imp1", status: "completed" } });
-    renderWithQuery(<ImportDialog runIsActive={false} onClose={() => undefined} />);
+    renderWithQuery(<ImportDialog onClose={() => undefined} />);
     const submit = screen.getByRole("button", { name: "불러오기" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.change(screen.getByLabelText(/출력 폴더/), { target: { value: "D:/out/run1" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /출력 폴더/ }), {
+      target: { value: "D:/out/run1" },
+    });
     fireEvent.click(submit);
     await waitFor(() => expect(window.location.hash).toBe("#/case/imp1/intake"));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ output_dir: "D:/out/run1" });
@@ -441,10 +435,9 @@ describe("case / search commands", () => {
     );
   });
 
-  it("run/import/sample are disabled while a run is active", () => {
-    for (const id of ["case.run", "case.import", "case.sample"]) {
-      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBe("실행 중 처리 작업이 있습니다");
-      expect(find(id)?.disabledReason?.(ctx)).toBeUndefined();
+  it("new work can be given while a run is active: the server takes it in turn", () => {
+    for (const id of ["case.create", "case.run", "case.import", "case.sample"]) {
+      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBeUndefined();
     }
   });
 

@@ -445,7 +445,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
         .closest("details")?.open,
     ).toBe(false);
     expect(within(failed).getByTestId("support-file")).toBeTruthy();
-    expect(within(failed).getByRole("button", { name: /다시 실행/ })).toBeTruthy();
+    expect(within(failed).getByRole("button", { name: /이어서 실행/ })).toBeTruthy();
     fireEvent.click(within(failed).getByRole("button", { name: "처리 단계 보기" }));
     expect(useAppStore.getState().route.collection).toBe("process");
     expect(screen.getByTestId("dash-status").textContent).toContain("실패");

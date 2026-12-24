@@ -1,4 +1,4 @@
-import type { RunTree } from "../../../api/runs";
+import type { RunSummary, RunTree } from "../../../api/runs";
 import type { IconName } from "../../../icons";
 import { targetKey } from "../domains";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
@@ -137,6 +137,37 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   },
 ];
 
+const QUESTION_TASKS: Readonly<Record<string, readonly string[]>> = {
+  exec: ["windows-execution"],
+  usb: ["windows-registry", "windows-os-account", "windows-system"],
+  logon: ["eventlog", "windows-os-account"],
+  hidden: ["windows-filesystem", "windows-registry"],
+  photo: ["media-image"],
+  docs: ["docs"],
+  mail: ["email", "email-clients", "cloud-export"],
+  browser: ["browser"],
+  download: ["browser", "windows-filesystem"],
+  time: ["timeline"],
+};
+const NOT_RUN: ReadonlySet<string> = new Set(["skipped", "failed", "cancelled"]);
+const GAP_LABEL = { unprocessed: "처리 안 함", partial: "일부만 처리" } as const;
+
+export function planTaskStates(summary: RunSummary | undefined): ReadonlyMap<string, string> {
+  const tasks = summary?.plan?.groups?.flatMap((group) => group.tasks ?? []) ?? [];
+  return new Map(tasks.map((task) => [task.id, task.status]));
+}
+
+export function questionGap(
+  id: string,
+  tasks: ReadonlyMap<string, string>,
+): keyof typeof GAP_LABEL | undefined {
+  if (tasks.get("image-extract") === "partial") return "partial";
+  const states = (QUESTION_TASKS[id] ?? []).flatMap((task) => tasks.get(task) ?? []);
+  const notRun = states.filter((state) => NOT_RUN.has(state)).length;
+  if (states.length > 0 && notRun === states.length) return "unprocessed";
+  return notRun > 0 || states.includes("partial") ? "partial" : undefined;
+}
+
 const DELETED_FILES_CAPTION = "삭제된 파일";
 
 export function findTreeNode(nodes: readonly TreeModelNode[], id: string): TreeModelNode | undefined {
@@ -165,7 +196,11 @@ function memberNodes(pool: readonly TreeModelNode[], id: string): TreeModelNode[
 }
 
 // WHY: Examiners ask the same questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
-export function questionNodes(tree: RunTree | undefined, pool: readonly TreeModelNode[]): TreeModelNode[] {
+export function questionNodes(
+  tree: RunTree | undefined,
+  pool: readonly TreeModelNode[],
+  tasks: ReadonlyMap<string, string> = new Map(),
+): TreeModelNode[] {
   return TREE_QUESTIONS.map((question) => {
     const answer = tree?.questions?.find((item) => item.id === question.id);
     const source = findTreeNode(pool, question.source);
@@ -189,7 +224,8 @@ export function questionNodes(tree: RunTree | undefined, pool: readonly TreeMode
           ? `${caption} 없음. ${remark}`
           : (source?.disabledReason ?? NO_DATA_REASON)
         : undefined;
-    const marker = waiting ? source?.marker : undefined;
+    const gap = empty && !waiting ? questionGap(question.id, tasks) : undefined;
+    const marker = waiting ? source?.marker : gap && GAP_LABEL[gap];
     return {
       id: `question:${question.id}`,
       label: question.label,

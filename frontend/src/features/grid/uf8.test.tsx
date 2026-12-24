@@ -321,7 +321,7 @@ describe("adversarial review round 1", () => {
     expect(flagsUnavailableReason(tree("skipped"))).toMatch(/건너뛰었습니다/);
     expect(flagsUnavailableReason(tree("no_source"))).toMatch(/특이사항 분석을 실행하세요/);
     expect(flagsUnavailableReason(tree("weird", "디스크 오류"))).toBe(
-      "특이사항 결과를 쓸 수 없습니다 — 상태: weird (디스크 오류)",
+      "특이사항 결과를 쓸 수 없습니다. 상태: weird (디스크 오류)",
     );
     expect(flagsUnavailableReason({ run_id: "r", root: {}, nodes: [] } as never)).toMatch(/실행하세요/);
     expect(flagsUnavailableReason(tree("joined"))).toBeUndefined();
@@ -361,7 +361,7 @@ describe("D1 follow-up: partial flag coverage and run-stage ids", () => {
       analysis_id: "run-triage-flags-20261017T010203123456Z",
     });
     expect(flagsPartialNotice(tree)).toBe(
-      "특이사항 분석이 일부 소스를 읽지 못했습니다 (EVTX 이벤트 로그, 파일 후보, 분석 결과(abc)) — 행 소스를 읽는 중 오류가 났습니다 · 손상된 지표 2개 제외",
+      "특이사항 분석이 일부 소스를 읽지 못했습니다 (EVTX 이벤트 로그, 파일 후보, 분석 결과(abc)): 행 소스를 읽는 중 오류가 났습니다 · 손상된 지표 2개 제외",
     );
     // Still a usable (joined) set: not "unavailable", and the tree section carries the notice.
     expect(flagsUnavailableReason(tree)).toBeUndefined();

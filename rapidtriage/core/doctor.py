@@ -8,12 +8,12 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import __version__
+from .write_probe import probe_write
 from .wsl import WSL_DRIVE_WARNING, warn_wsl_drive_paths
 
 ToolResolver = Callable[[str], str | None]
@@ -250,9 +250,7 @@ def check_app_data_dir(app_data_dir: Path, *, write_probe: bool) -> DoctorCheck:
         )
     try:
         target.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(prefix="rapidtriage-doctor-", dir=target, delete=True) as handle:
-            handle.write(b"ok")
-            handle.flush()
+        probe_write(target)
         return DoctorCheck(
             name="app-data-dir",
             category="storage",

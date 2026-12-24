@@ -4,6 +4,43 @@ import { statusLabel } from "../../components/Badge";
 import { formatElapsed } from "../../shell/runProgressText";
 import { formatCount } from "../grid/gridUtils";
 
+const AI_TOOL_KINDS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "codex-cli",
+  "gemini-cli",
+  "omp-pi",
+  "editor-chat",
+  "agent-mcp",
+  "cataly-hub",
+  "dori-state",
+  "herdr-sessions",
+  "orca-bots",
+]);
+
+export function groupedTasks(tasks: readonly PlanTask[]): Array<PlanTask & { members?: string[] }> {
+  const rows: Array<PlanTask & { members?: string[] }> = [];
+  const merged = new Map<string, PlanTask & { members: string[] }>();
+  for (const task of tasks) {
+    const plain = ["queued", "completed", "skipped"].includes(task.status);
+    if (!plain || !AI_TOOL_KINDS.has(task.id.replace(/^artifacts-/, ""))) {
+      rows.push(task);
+      continue;
+    }
+    const row = merged.get(task.status);
+    if (!row) {
+      const first = { ...task, id: `ai-tools-${task.status}`, members: [task.id] };
+      merged.set(task.status, first);
+      rows.push(first);
+      continue;
+    }
+    row.members.push(task.id);
+    row.artifact_count = (row.artifact_count ?? 0) + (task.artifact_count ?? 0);
+    row.duration_ms = (row.duration_ms ?? 0) + (task.duration_ms ?? 0);
+  }
+  for (const row of merged.values()) row.label = `AI 코딩 도구 기록 ${row.members.length}종`;
+  return rows;
+}
+
 /** A required group / task (준비 · 지문 · 보고서): never skipped or cancelled alone. */
 export const REQUIRED_TASK_REASON = "필수 단계는 건너뛰거나 따로 취소할 수 없습니다";
 
@@ -27,7 +64,7 @@ export function planSummaryText(plan: RunPlan, opts: { elapsed?: string } = {}):
 
 /** "이벤트 로그, 실행 중, 3/5 태스크" — a group row's accessible name. */
 export function groupAriaLabel(group: PlanGroup): string {
-  return `${group.label}, ${statusLabel(group.status)}, ${doneCount(group.counts)}/${group.counts.total} 태스크`;
+  return `${group.label}, ${statusLabel(group.status)}, ${doneCount(group.counts)}/${group.counts.total} 항목`;
 }
 
 /** What a group's × does now: cancel while a task runs, skip while the rest is queued, else nothing. */

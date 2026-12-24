@@ -28,7 +28,7 @@ import {
   STATUS_ORDER,
 } from "./FilterPopover";
 import { activeChips, type FilterChip, hasActiveFilters, removeChip } from "./filterModel";
-import { type FilterReport, filterReportScope, useFilterStore } from "./filterStore";
+import { type FilterReport, filterReportScope, useFilterStore, userFilters } from "./filterStore";
 import { artifactTypeLabel } from "./typeLabels";
 import "./filters.css";
 
@@ -153,7 +153,8 @@ export function FilterBar(props: FilterBarProps) {
   // 보고: the type filter is the output kind (종류).
   const chipLabel = (chip: FilterChip) =>
     variant === "report" && chip.key === "type" ? `종류 ${chip.value ?? ""}` : chip.label;
-  const chips: RowChip[] = activeChips(filters, (s) => REVIEW_LABELS[s], {
+  const own = userFilters(filters);
+  const chips: RowChip[] = activeChips(own, (s) => REVIEW_LABELS[s], {
     channelGroupLabels: props.channelGroupLabels,
     timezone,
     typeLabel: artifactTypeLabel,
@@ -164,7 +165,7 @@ export function FilterBar(props: FilterBarProps) {
   }));
   // 표시 settings (열 구성 · 밀도) are not conditions: their own chips, outside the count / label.
   const displayChips = displaySettingChips(display);
-  const filtersActive = hasActiveFilters(filters);
+  const filtersActive = hasActiveFilters(own);
   const anyActive = filtersActive || query.trim() !== "";
   const count = chips.length;
   const statusText = filterStatusText(report, filtersActive);
@@ -294,8 +295,8 @@ export function FilterBar(props: FilterBarProps) {
             aria-keyshortcuts="F"
             title={
               count
-                ? `조건 — ${chips.map((chip) => chip.label).join(" · ")} (F)`
-                : "조건 — 검색 조건·특이사항·열 구성·밀도 (F)"
+                ? `조건: ${chips.map((chip) => chip.label).join(" · ")} (F)`
+                : "조건: 검색 조건·특이사항·열 구성·밀도 (F)"
             }
             data-testid="filter-popover-button"
             onClick={() => setPopoverOpen(!popoverOpen)}
@@ -367,7 +368,7 @@ export function FilterBar(props: FilterBarProps) {
                       from: undefined,
                       to: undefined,
                       statuses: [],
-                      types: [],
+                      types: own.types.length ? [] : filters.types,
                       tags: [],
                       ext: [],
                       path: "",

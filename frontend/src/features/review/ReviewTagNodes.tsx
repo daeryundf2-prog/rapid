@@ -36,7 +36,7 @@ export function ReviewTagNodes({
               href={serializeRoute({ runId, collection: "review", tags: [tag.name] })}
               aria-current={current === tag.name ? "page" : undefined}
               aria-label={label}
-              title={tag.description ? `${tag.name} — ${tag.description}` : tag.name}
+              title={tag.description ? `${tag.name}: ${tag.description}` : tag.name}
             >
               <span className="stage-tag-label">
                 <span

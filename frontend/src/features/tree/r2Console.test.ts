@@ -28,7 +28,7 @@ const kind = (id: string, kindName: string, count: number, extra: Partial<TreeNo
 });
 
 const DISABLED_REASON =
-  "외부 도구 실행 꺼짐(기본값) — RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1로 켜면 설치된 pffexport/readpst로 내보냅니다";
+  "외부 도구 실행 꺼짐(기본값): RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1로 켜면 설치된 pffexport/readpst로 내보냅니다";
 
 const tree: RunTree = {
   run_id: "r2",
@@ -85,7 +85,7 @@ const tree: RunTree = {
               status: "no-key-material",
               status_label: "복호 키 없음",
               count: 1,
-              reason: "복호 키 없음 — 키 재료 후보로 키를 만들 수 없음",
+              reason: "복호 키 없음: 키 재료 후보로 키를 만들 수 없음",
             },
           ],
         }),
@@ -205,7 +205,7 @@ describe("M4: empty typed nodes say why (PST tools off, KakaoTalk key missing)",
 
   it("카카오톡 메시지 reads the decryption status", () => {
     expect(reason("domain:messaging:msg-kakao-messages")).toBe(
-      "카카오톡 프로필 1개: 복호 키 없음 — 키 재료 후보로 키를 만들 수 없음",
+      "카카오톡 프로필 1개: 복호 키 없음: 키 재료 후보로 키를 만들 수 없음",
     );
   });
 

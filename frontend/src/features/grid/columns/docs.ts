@@ -135,7 +135,7 @@ export const docsCollection: CollectionDef = {
       tooltip: (r) =>
         [textStatusLabel(fieldStr(r, "textStatus"), fieldStr(r, "textReason")), fieldStr(r, "textReason")]
           .filter(Boolean)
-          .join(" — "),
+          .join(": "),
     }),
     // Next to 본문 so the state and the amount read together: 본문 있음 · 12 글자 is a stub.
     col.field(
@@ -155,13 +155,13 @@ export const docsCollection: CollectionDef = {
         tooltip: (r) => {
           const length = r.fields.textLength;
           if (typeof length === "number")
-            return `추출한 본문 ${length.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
+            return `추출한 본문 ${length.toLocaleString("ko-KR")}자: 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
           const status = fieldStr(r, "textStatus");
           if (!status) return "본문 글자 수를 기록하지 않은 행입니다";
           const why = [textStatusLabel(status, fieldStr(r, "textReason")), fieldStr(r, "textReason")]
             .filter(Boolean)
             .join(": ");
-          return `본문을 추출하지 못해 글자 수를 모릅니다 — ${why}`;
+          return `본문을 추출하지 못해 글자 수를 모릅니다. ${why}`;
         },
       },
     ),

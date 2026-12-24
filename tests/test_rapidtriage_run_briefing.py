@@ -132,7 +132,7 @@ class RunBriefingTests(unittest.TestCase):
         run_id = self.write_run_summary()
         self.write_flag_set([])
         payload = self.client.get(f"/api/runs/{run_id}/briefing").json()
-        self.assertEqual(payload["lines"], [{"severity": "정상", "text": "분석 완료 — 오류 없음", "route": None}])
+        self.assertEqual(payload["lines"], [{"severity": "정상", "text": "분석 완료: 오류 없음", "route": None}])
 
     def test_missing_flag_set_and_unjudged_rules_are_not_a_clean_result(self) -> None:
         """A run without flag set has not been checked; a rule without input has judged nothing."""
@@ -145,7 +145,7 @@ class RunBriefingTests(unittest.TestCase):
         summary.write_text(json.dumps({**json.loads(summary.read_text(encoding="utf-8")), "not_evaluated": [entry]}), encoding="utf-8")
         triage_flags.clear_flags_index_cache()
         lines = self.client.get(f"/api/runs/{run_id}/briefing").json()["lines"]
-        self.assertEqual([line["text"] for line in lines], ["판정하지 않은 특이사항 지표 1종(입력 없음)", "분석 완료 — 오류 없음"])
+        self.assertEqual([line["text"] for line in lines], ["판정하지 않은 특이사항 지표 1종(입력 없음)", "분석 완료: 오류 없음"])
         section = self.client.get(f"/api/runs/{run_id}/tree").json()["flags"]
         self.assertEqual(section["not_evaluated"], [{**entry, "label": section["not_evaluated"][0]["label"], "grade": "A"}])
 

@@ -20,7 +20,7 @@ export function TimelineJump({ tz }: { tz: TimezoneChoice }) {
   const submitJump = () => {
     const jump = parseJumpTime(jumpText, tz);
     if (!jump) {
-      setJumpError(`날짜 또는 날짜 시:분 (${zone}) — 예: 2026-04-18 14:30`);
+      setJumpError(`날짜 또는 날짜 시:분 (${zone}): 예: 2026-04-18 14:30`);
       return;
     }
     setJumpError("");
