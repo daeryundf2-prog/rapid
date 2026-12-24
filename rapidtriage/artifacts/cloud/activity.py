@@ -107,13 +107,16 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dic
     unified_audit = is_m365_unified_audit_row({normalize_key(key) for key in row})
     if unified_audit and not service.startswith("microsoft"):
         service = "microsoft-365-audit"
+    # WHY: format: CreationTime and CreationDate are UTC by the audit schema; an export may leave out its other columns.
+    audit_time = first_value(row, ("creationTime", "creationDate"))
+    named_audit = service.startswith("microsoft") and first_value(row, ("operation", "operations")) and first_value(row, ("userId", "userIds"))
     return {
         "service": service,
         "event_type": "audit",
         # WHY: the unified audit schema documents CreationTime as UTC and writes the timestamp without an offset.
         **cloud_time_fields(
             first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate")),
-            utc_by_format=unified_audit,
+            utc_by_format=unified_audit or bool(named_audit and audit_time and not first_value(row, ("createdDateTime", "time", "timestamp", "date"))),
         ),
         "operation": operation,
         # WHY: format: the unified audit schema also has an "Actor" list of coded identities beside UserId.

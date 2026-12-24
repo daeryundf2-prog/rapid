@@ -458,6 +458,10 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
     unjudged = section.get("not_evaluated") if section is not None else None
     if unjudged:
         lines.append({"severity": "정보", "text": f"판정하지 않은 특이사항 지표 {len(unjudged)}종(입력 없음)", "route": None})
+    undetermined = section.get("zone_undetermined_times") if section is not None else None
+    if undetermined:
+        text = f"시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각 {undetermined}건"
+        lines.append({"severity": "정보", "text": text, "route": None})
     lines.sort(key=lambda item: SEVERITY_RANK.get(str(item["severity"]), len(SEVERITY_RANK)))
     if len(lines) > BRIEFING_MAX_LINES:
         kept = BRIEFING_MAX_LINES - 1

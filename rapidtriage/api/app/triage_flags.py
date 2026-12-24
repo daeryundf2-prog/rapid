@@ -624,12 +624,16 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
         if spec is not None:
             not_evaluated.append({**entry, "label": spec.label_ko, "grade": spec.grade})
     policy = summary.get("policy_sources")
+    window = summary.get("incident_window")
+    undetermined = window.get("zone_undetermined_times") if isinstance(window, Mapping) else None
     section: dict[str, object] = {
         "total": int(summary.get("flagged_rows") or 0),
         "by_grade": _grade_counts(summary.get("rows_by_best_grade")),
         "by_rule": rules,
         # WHY: ``None`` marks an evidence flag set whose summary has no such field.
         "not_evaluated": not_evaluated if isinstance(summary.get("not_evaluated"), list) else None,
+        # WHY: timestamps whose zone the evidence leaves open and that may lie in the incident window; no flag rests on them.
+        "zone_undetermined_times": undetermined if isinstance(undetermined, int) else 0,
         "policy": [dict(item) for item in policy if isinstance(item, Mapping)] if isinstance(policy, list) else [],
         "versions": dict(summary.get("rule_versions") or {}) if isinstance(summary.get("rule_versions"), Mapping) else {},
         "catalog_version": summary.get("catalog_version"),

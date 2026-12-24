@@ -11,15 +11,19 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
+from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
 from rapidtriage.artifacts.windows.system.setupapi_usb import (
+    collect_setupapi_usb_artifacts,
     setupapi_usb_device_rows,
 )
-from rapidtriage.core.case import source_row_time
+from rapidtriage.core.case import source_row_time, source_row_zone
 from rapidtriage.core.case_db.time_analysis import with_labelled_offset
 from rapidtriage.core.case_export import _file_record_node
 from rapidtriage.core.case_report import bookmark_record_time_line
+from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
 from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
@@ -38,6 +42,7 @@ from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 from rapidtriage.core.triage_rules import messenger, mobile  # noqa: F401
 from rapidtriage.core.triage_rules.base import RULE_CLASSES, FlagContext, RowView
+from rapidtriage.core.triage_rules.stage import limit_messages
 from rapidtriage.core.user_activity import classify_row
 from tests.search_index_fixture import build_fixture_run, write_kind
 
@@ -331,6 +336,73 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual((both.run_counts, both.run_count), ({"Prefetch": 5, "UserAssist": 5}, None))
         (one,) = build_installed_program_rows([], traces[:1])
         self.assertEqual((one.run_counts, one.run_count), ({"Prefetch": 5}, 5))
+
+
+class RecordedDayRuleTests(unittest.TestCase):
+    """A day without a time of day has no hour, no place in a 30 minute window and no order within its day."""
+
+    @staticmethod
+    def hits(rule_id: str, stamps: list[str], ctx: FlagContext) -> int:
+        rule = RULE_CLASSES[rule_id]()
+        for index, stamp in enumerate(stamps):
+            details = {"source_path": "sms.csv", "message_id": index, "direction": "outgoing", "timestamp": stamp, "timestamp_timezone": "local-unknown"}
+            row = {"artifact_type": "mobile-message", "path": "sms.csv", "details": details}
+            rule.apply(RowView(kind="mobile-export", collection="artifacts", source_kind="mobile-export", index=index, row=row), ctx)
+        return len(list(rule.finalize(ctx)))
+
+    def test_days_are_no_night_burst_and_no_reversed_order(self) -> None:
+        days = ["2024-01-15"] * 20
+        self.assertEqual(self.hits("messenger.late_night_burst", days, FlagContext()), 0)
+        self.assertEqual(self.hits("mobile.call_burst_event", days, FlagContext()), 0)
+        self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15"], FlagContext()), 0)
+        self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15", "2024-01-15T09:30:00"], FlagContext()), 1)
+
+    def test_a_day_is_inside_a_window_only_as_a_whole(self) -> None:
+        day = RowView(kind="k", collection="artifacts", source_kind="k", index=0, row={"details": {"timestamp": "2024-01-15", "timestamp_timezone": "local-unknown"}}).time("timestamp")
+        at = dt.datetime.fromisoformat
+        # WHY: at UTC-12:00 the day ends at 2024-01-16T12:00Z, at UTC+14:00 it starts at 2024-01-14T10:00Z.
+        self.assertTrue(FlagContext(incident_start=at("2024-01-14T10:00:00+00:00"), incident_end=at("2024-01-16T12:00:00+00:00")).in_incident(day))
+        partly = FlagContext(incident_start=at("2024-01-14T10:00:00+00:00"), incident_end=at("2024-01-16T11:00:00+00:00"))
+        self.assertEqual((partly.in_incident(day), partly.incident_undetermined), (False, 1))
+
+    def test_the_undetermined_count_is_reported(self) -> None:
+        self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 20}}), ["시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각: 20건"])
+        self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 0}}), [])
+
+
+class RowZoneStatementTests(unittest.TestCase):
+    def test_the_log_level_setupapi_row_states_its_zone(self) -> None:
+        body = ">>>  [Device Install - USB\\VID_0781&PID_5581\\1]\n>>>  Section start 2024/03/05 08:00:00.000\n<<<  Section end 2024/03/05 08:00:01.000\n"
+        for text, zone in ((body, "local-unknown"), ("dvi: USB\\VID_0781&PID_5581\\1\n", "UTC")):
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "setupapi.dev.log").write_text(text, encoding="utf-8")
+                row = next(iter(collect_setupapi_usb_artifacts(Path(folder))))
+                self.assertEqual((row.artifact_type, row.details["timestamp_timezone"]), ("usb-setupapi-device-install-candidate", zone))
+                item = {"artifact_type": row.artifact_type, "details": row.details}
+                self.assertEqual(row_reading(item, "artifacts")[1], zone == "local-unknown")
+
+    def test_a_bookmarked_utc_time_is_not_called_undetermined(self) -> None:
+        for zone, note in (("UTC", " (UTC)"), ("local-unknown", " (시간대 미확정: 원문에 오프셋이 없는 시각)")):
+            with self.subTest(zone=zone):
+                item = {"artifact_type": "av-detection-log", "details": {"timestamp": "2025-10-18 07:07:02", "timestamp_timezone": zone}}
+                self.assertEqual(source_row_zone(item), zone)
+                snapshot = {"timestamp": source_row_time(item), "time_zone": source_row_zone(item)}
+                self.assertEqual(bookmark_record_time_line({"snapshot": snapshot}), f"- 기록 시각: `2025-10-18 07:07:02`{note}")
+        self.assertIsNone(source_row_zone({"timestamp": "2024-01-15T01:30:00+00:00", "timezone": "UTC"}))
+        self.assertEqual(source_row_zone({"fs_modified_at": "2024-01-15T10:30:00", "fs_timezone": "local-unknown"}), "local-unknown")
+
+    def test_a_derived_sighting_needs_an_instant(self) -> None:
+        plan = SimpleNamespace(time_keys=(("sent_at",),))
+        wall = {"sent_at": "2024-01-15T10:30:00", "sent_at_timezone": "local-unknown"}
+        self.assertIsNone(_row_time(wall, plan, "email-message"))
+        self.assertIsNone(_row_time({"sent_at": "2024-01-15"}, plan, "email-message"))
+        self.assertEqual(_row_time({"sent_at": "2024-01-15T10:30:00+09:00"}, plan, "email-message"), dt.datetime(2024, 1, 15, 1, 30, tzinfo=dt.timezone.utc))
+
+    def test_an_audit_row_without_its_detail_columns_is_utc(self) -> None:
+        """Office 365 Management Activity API, common schema: CreationTime is the UTC date and time of the action."""
+        row = {"CreationTime": "2024-01-15T01:30:00", "Operation": "FileDeleted", "UserId": "kim@c.com"}
+        self.assertEqual(normalize_cloud_audit(row, source_path="/x/m365/audit/a.json")["timestamp"], "2024-01-15T01:30:00+00:00")
+        self.assertEqual(normalize_cloud_audit(row, source_path="/x/other/a.json")["timestamp_timezone"], "local-unknown")
 
 
 class DateOnlyTests(unittest.TestCase):

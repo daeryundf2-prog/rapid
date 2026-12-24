@@ -299,7 +299,7 @@ rules:
   - https://learn.microsoft.com/purview/audit-solutions-overview
   - https://exiftool.org/forum/index.php?msg=90811
   - https://support.apple.com/en-qa/108306
-  version: 2
+  version: 3
   status: verified
   params:
     window_minutes: 10

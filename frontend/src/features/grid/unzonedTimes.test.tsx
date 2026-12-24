@@ -121,6 +121,7 @@ describe("a day without a time of day", () => {
 it("text that is neither ISO nor names a zone is not read as the examiner's own clock", () => {
   expect(parseInstant("5/1/2024")).toBeNull();
   expect(formatGridTime("5/1/2024", KST)).toBe("5/1/2024");
+  expect(parseInstant("3/5/2024 10:30:00 PM UTC")).toBeNull();
   expect(parseInstant("Wed, 01 May 2024 10:00:00 +0900")?.toISOString()).toBe("2024-05-01T01:00:00.000Z");
 });
 

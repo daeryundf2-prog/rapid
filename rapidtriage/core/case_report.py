@@ -328,14 +328,17 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
         state_text = " (레코드 상태: 활성)"
     else:
         state_text = f" (레코드 상태: 복원 후보 {markdown_code(state)} — 활성 기록이 아니며 활성 합계에 넣지 않음)"
-    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{_unzoned_note(timestamp)}{state_text}"
+    zone_text = _unzoned_note(timestamp, snapshot.get("time_zone"))
+    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{zone_text}{state_text}"
 
 
-def _unzoned_note(timestamp: str) -> str:
-    """What the bookmarked time does not say; read from its own text, so cases saved earlier state it too."""
+def _unzoned_note(timestamp: str, time_zone: object) -> str:
+    """What the bookmarked time does not say itself. ``time_zone`` is the row's statement; a case saved earlier has none."""
     if is_date_only(timestamp):
         return " (날짜만 기록됨)"
     if event_timestamp_utc_ticks(timestamp)[1] == "iso-no-offset-assumed-utc":
+        if time_zone and time_zone not in LOCAL_TIMEZONE_LABELS:
+            return f" ({time_zone})"
         return " (시간대 미확정: 원문에 오프셋이 없는 시각)"
     return ""
 

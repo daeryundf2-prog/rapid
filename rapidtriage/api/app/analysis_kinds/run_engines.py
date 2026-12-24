@@ -297,6 +297,7 @@ def run_triage_flags_kind(ctx: AnalysisContext) -> None:
                 "rule_limits",
                 "rule_errors",
                 "not_evaluated",
+                "incident_window",
                 "elapsed_s",
                 "limitation",
             )

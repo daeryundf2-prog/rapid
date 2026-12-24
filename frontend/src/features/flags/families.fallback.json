@@ -1,5 +1,5 @@
 {
- "version": "1e06fd954af5a943",
+ "version": "0197d527b311f291",
  "families": [
   {
    "id": "sam-account",
@@ -19342,7 +19342,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 10,
@@ -20901,7 +20901,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tolerance_seconds": 60

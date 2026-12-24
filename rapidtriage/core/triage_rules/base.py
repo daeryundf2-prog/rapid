@@ -26,6 +26,7 @@ from ..filetime import (
     UNDECLARED_WALL_CLOCK_TIMEZONE,
     WALL_CLOCK_MAX_EAST,
     WALL_CLOCK_MAX_WEST,
+    is_date_only,
 )
 
 GRADES = ("A", "B", "C")
@@ -144,7 +145,10 @@ class RowView:
     def time(self, *keys: str) -> dt.datetime | None:
         """The first readable time among ``keys``; one whose zone the record leaves open is a wall clock (:data:`WALL_CLOCK`)."""
         for key in keys:
-            moment = parse_time(self.get(key), self.time_zone(key))
+            value = self.get(key)
+            if key == "timestamp" and self.details.get("timestamp_status") == "date-only":
+                value = str(value)[:10]
+            moment = parse_time(value, self.time_zone(key))
             if moment is not None:
                 return moment
         return None
@@ -314,11 +318,12 @@ class FlagContext:
         if moment is None or (self.incident_start is None and self.incident_end is None):
             return False
         if is_wall_clock(moment):
-            inside = [self._in_window(moment - offset) for offset in (WALL_CLOCK_MAX_EAST, -WALL_CLOCK_MAX_WEST)]
-            if all(inside):
+            first = moment - WALL_CLOCK_MAX_EAST
+            last = moment + WALL_CLOCK_MAX_WEST + (_DAY if is_day_only(moment) else dt.timedelta(0))
+            if self._in_window(first) and self._in_window(last):
                 return True
             start, end = self.incident_start, self.incident_end
-            if (end is None or moment - WALL_CLOCK_MAX_EAST <= end) and (start is None or moment + WALL_CLOCK_MAX_WEST >= start):
+            if (end is None or first <= end) and (start is None or last >= start):
                 self.incident_undetermined += 1
             return False
         return self._in_window(moment)
@@ -375,15 +380,28 @@ class _WallClock(dt.tzinfo):
 
 
 WALL_CLOCK = _WallClock()
+DAY_ONLY = _WallClock()
+"""Zone of a recorded day: its midnight orders it, but the record holds no hour."""
+_DAY = dt.timedelta(days=1)
 
 
 def is_wall_clock(moment: dt.datetime) -> bool:
-    return moment.tzinfo is WALL_CLOCK
+    return isinstance(moment.tzinfo, _WallClock)
 
 
-def parse_time(value: object, zone: str = "UTC") -> dt.datetime | None:
+def is_day_only(moment: dt.datetime) -> bool:
+    return moment.tzinfo is DAY_ONLY
+
+
+def comparable(one: dt.datetime, other: dt.datetime) -> bool:
+    """Whether the distance of two times is known: both instants, or both read from one kind of clock."""
+    return is_wall_clock(one) == is_wall_clock(other) and not is_day_only(one) and not is_day_only(other)
+
+
+def parse_time(value: object, zone: str | None = None) -> dt.datetime | None:
     """ISO-8601 text (``Z``, 7-digit fractions) or epoch seconds -> aware UTC datetime. Text without an
-    offset is UTC, or a wall clock when ``zone`` is a label of an undetermined zone."""
+    offset is UTC, or a wall clock when ``zone`` is a label of an undetermined zone. A time read for a record
+    (``zone`` given) whose text is a date alone is that day (:data:`DAY_ONLY`)."""
     if isinstance(value, dt.datetime):
         return value
     if value is None or isinstance(value, bool):
@@ -412,7 +430,8 @@ def parse_time(value: object, zone: str = "UTC") -> dt.datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc)
+        undetermined = WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc
+        moment = moment.replace(tzinfo=DAY_ONLY if zone is not None and is_date_only(text) else undetermined)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
     if is_wall_clock(moment):
@@ -483,6 +502,8 @@ def short(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [short(item) for item in list(value)[:10]]
     if isinstance(value, dt.datetime):
+        if is_day_only(value):
+            return value.date().isoformat()
         return value.replace(tzinfo=None).isoformat() if is_wall_clock(value) else value.isoformat()
     return value
 
@@ -726,19 +747,20 @@ def hex_hash(value: object) -> int | None:
     return int(text, 16)
 
 
-def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int:
-    """Local hour of an instant ``offset_hours`` from UTC; a wall clock already shows the local hour."""
+def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int | None:
+    """Local hour of an instant ``offset_hours`` from UTC; a wall clock already shows it, a recorded day has none."""
+    if is_day_only(moment):
+        return None
     if is_wall_clock(moment):
         return moment.hour
     return (moment + dt.timedelta(hours=offset_hours)).hour
 
 
 def least_gap(later: dt.datetime, earlier: dt.datetime) -> float:
-    """Seconds between two times, sign kept; when only one is an instant, the least the unknown offset allows."""
+    """Seconds between two times, sign kept; the least that an unknown offset or an unknown hour allows."""
     seconds = (later - earlier).total_seconds()
-    if is_wall_clock(later) == is_wall_clock(earlier):
-        return seconds
-    slack = WALL_CLOCK_MAX_EAST.total_seconds()
+    slack = 0.0 if is_wall_clock(later) == is_wall_clock(earlier) else WALL_CLOCK_MAX_EAST.total_seconds()
+    slack += _DAY.total_seconds() if is_day_only(later) or is_day_only(earlier) else 0.0
     return max(0.0, seconds - slack) if seconds > 0 else min(0.0, seconds + slack)
 
 
@@ -746,7 +768,10 @@ def window_groups(
     items: list[tuple[dt.datetime, RowRef]], window: dt.timedelta, minimum: int
 ) -> list[list[tuple[dt.datetime, RowRef]]]:
     """Runs where at least ``minimum`` items fall within ``window``, windows sharing an item joined
-    (items sorted in place). Instants and wall clocks are grouped apart: their distance is not known."""
+    (items sorted in place). Instants and wall clocks are grouped apart: their distance is not known.
+    A recorded day has no place within a window."""
+    if any(is_day_only(item[0]) for item in items):
+        return window_groups([item for item in items if not is_day_only(item[0])], window, minimum)
     clocks = [item for item in items if is_wall_clock(item[0])]
     if clocks and len(clocks) < len(items):
         instants = [item for item in items if not is_wall_clock(item[0])]

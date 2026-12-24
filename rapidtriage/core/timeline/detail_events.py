@@ -39,6 +39,7 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
 # WHY: these rows are the source records themselves, while their path or row number repeats within one timestamp:
 # one SRUM interval holds a row per user and interface, and a row number is unique only within its SQLite table.
 ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate"})
+UNREAD_TIMESTAMP_STATUSES = frozenset({"unparsed", "day-month-order-unrecorded", "epoch-unrecorded", "zero-is-unset"})
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 
 
@@ -111,6 +112,13 @@ def iter_artifact_detail_events(
         if event is not None:
             yield event
         return
+    if details.get("timestamp") and details.get("timestamp_status") in UNREAD_TIMESTAMP_STATUSES:
+        # WHY: the export reader found no certain timestamp in this cell; its text must not be read again by looser formats.
+        if stats is not None:
+            stats.unparseable[f"{artifact_type}.details.timestamp"] += 1
+        details = {**details, "timestamp": ""}
+    elif details.get("timestamp_status") == "date-only":
+        details = {**details, "timestamp": str(details.get("timestamp") or "")[:10]}
     fields = TIMELINE_FIELD_MAP.get(artifact_type)
     explicit = explicit_row_timestamp(details)
     if fields is None and explicit is None and not details.get("timeline_events"):

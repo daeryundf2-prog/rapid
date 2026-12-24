@@ -34,6 +34,8 @@ export function dateOnlyOf(value: unknown): string | null {
 
 /** WHY: `new Date` reads other text ("5/1/2024") as a clock of the examiner's PC, so only a timestamp that names its zone is an instant. */
 const NAMES_ZONE = /(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})(?:\s*\([^)]*\))?$/i;
+/** WHY: `new Date` takes "3/5/2024" for March 5; the evidence does not say whether the day or the month of a timestamp stands first. */
+const OPEN_DAY_MONTH = /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/;
 
 const ISO_INPUT =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
@@ -75,7 +77,7 @@ export function parseInstant(value: string | number | Date | null | undefined): 
     const text = value.trim();
     if (!validIsoInput(text)) return null;
     const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
-    if (!ISO_INPUT.test(text) && !NAMES_ZONE.test(text)) return null;
+    if (!ISO_INPUT.test(text) && (!NAMES_ZONE.test(text) || OPEN_DAY_MONTH.test(text))) return null;
     const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) && !hasZone;
     // 7-digit FILETIME fractions ("…56.1234567Z"): Date keeps milliseconds only.
     const ms = text.replace(/(\.\d{3})\d+/, "$1");

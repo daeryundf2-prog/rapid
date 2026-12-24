@@ -29,6 +29,8 @@ export interface FlagsSummary {
   policy: Array<{ id: string; label?: string; count: number; note?: string }>;
   /** WHY: rules without evidence input; undefined when the flag set does not record them. */
   notEvaluated?: Array<{ id: string; label: string; reason: string }>;
+  /** WHY: timestamps whose zone the evidence leaves open and that may lie in the incident window; no flag rests on them. */
+  zoneUndetermined?: number;
   /** Flag-set provenance (`source.status`: "joined" / "skipped" / "too_large" …). */
   source?: Record<string, unknown>;
 }
@@ -104,6 +106,9 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
     rules,
     policy,
     ...(notEvaluated ? { notEvaluated } : {}),
+    ...(typeof raw.zone_undetermined_times === "number" && raw.zone_undetermined_times > 0
+      ? { zoneUndetermined: raw.zone_undetermined_times }
+      : {}),
     ...(source ? { source } : {}),
   };
 }
