@@ -10,8 +10,6 @@ import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
 import { runDeleteBlockedReason } from "./runDeleteRule";
 
-export { runDeleteBlockedReason };
-
 export function runLabel(run: RunListItem): string {
   const root = run.request?.root || run.request?.output_dir || "";
   const name = root

@@ -44,7 +44,6 @@ import {
   normalizeHours,
   normalizeWeekdays,
   parseGeo,
-  WEEKDAY_IDS,
 } from "./features/filters/conditionValues";
 
 /** Workflow stages of the rail (console-ia §3), in rail order. */
@@ -273,9 +272,6 @@ export function defaultExplorerView(
     ? "thumbnails"
     : "columns";
 }
-
-/** Weekday ids of `wd=` (r4 §2.3; Monday first, like the server's `weekday=`). */
-export { WEEKDAY_IDS };
 
 function listParam(value: string): string[] {
   return value
