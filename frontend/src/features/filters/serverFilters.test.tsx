@@ -46,7 +46,6 @@ describe("server-side type and quick filters (console gap #1)", () => {
         clientLabels: [],
         loaded: 5,
         shown: 5,
-        serverTotal: 5,
         matched: 5,
         capped: false,
         truncated: false,

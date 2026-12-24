@@ -29,8 +29,6 @@ export interface FilterReport {
   loaded: number;
   /** Rows after client filters. */
   shown: number;
-  /** Total reported by the server (null = unknown). */
-  serverTotal: number | null;
   /** More rows exist on the server than were loaded/scanned for client filtering. */
   capped: boolean;
   /** The API flagged the result as truncated. */
