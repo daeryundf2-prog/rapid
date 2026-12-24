@@ -847,7 +847,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `details.also_in_count` counts every row merged into an event; `details.also_in` is cut when `also_in_truncated` is `true`.
 - `details.timestamp_utc_basis` `iso-no-offset-assumed-utc`: the stored time names no zone and was read as UTC.
 - `timeline` summary `merged_event_type_counts`: times that share the instant of another event of their record and are kept as its `labels` (a file created and modified at once is one `file-created` event and counts here as `file-modified`). An event type condition (`event_type=`, `timeline-export --event-type`, action selections) matches those too. An event of a recorded day without a time of day has `details.time_precision: "date"`; its `timestamp` is that midnight only for ordering.
-- `triage-flags` summary `incident_window.zone_undetermined_times`: times of unknown zone that some UTC offsets put inside the incident window; no flag rests on them.
+- `triage-flags` summary `incident_window.zone_undetermined_times`: times of unknown zone that some UTC offsets put inside the incident window; no flag rests on them. The run tree gives the number as `flags.zone_undetermined_times`.
+- Case bookmarks: `snapshot.time_zone` is what the source row says about the zone of a time without an offset (`UTC`, `local-unknown`); it is absent when the row says nothing.
 - `timeline-export --end` covers the unit it is written to: a date the whole UTC day, `HH:MM` the whole minute.
 - `timeline-export` summary: `matched_event_count`, `omitted_by_limit_count`, `unreadable_event_count`, `zone_undetermined_event_count`. A time bound that cannot be read, or a negative limit, is an error.
 - Correlated timeline (`/analysis`): `original_event_count` is the count before the limit.

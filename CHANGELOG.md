@@ -932,6 +932,17 @@
 - The run count of 설치 프로그램 added Prefetch and UserAssist, which count the same runs. Each source has its own
   number now (`run_counts`); `run_count` is `null` when several sources state one.
 - Calls and places of mobile exports were missing from the timeline.
+- Mobile and cloud exports read a time cell the same way. `10:30 PM`, mail dates, day-first dates and a date and clock
+  in two columns are read; a cell with an offset or a Unix time comes before a local clock beside it. A time that is
+  not certain keeps the text of the cell and says why. An evening time (`PM`) in a mail `Date` header is no longer
+  read as the morning.
+- A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
+  activity now, and lies in the incident window only when the whole day does.
+- 특이사항 and the run briefing say how many times could not be placed in or out of the incident window.
+- Time filters of a column header used UTC days beside times shown in KST. They follow the time zone shown, and times
+  of undetermined zone are compared as written.
+- The case report no longer calls a bookmarked UTC time undetermined, and Microsoft 365 audit rows exported with few
+  columns are read as UTC.
 - The case report says when a bookmarked time has no offset or is only a date, and the CASE/UCO export no longer
   writes such a date as `xsd:dateTime`.
 - One damaged row number in a SQLite evidence file (browser history, messenger) made rows disappear without a notice.
