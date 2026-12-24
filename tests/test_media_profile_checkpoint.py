@@ -29,6 +29,21 @@ class MediaCheckpointTests(unittest.TestCase):
         full = run_stage_reuse_bindings(**args, collector_options={"media-image": {"media_hash_profile": "full"}})
         self.assertEqual(full, legacy)
 
+    def test_a_corrected_parser_is_not_resumed_from_its_old_rows(self):
+        kinds = ["email", "mobile-export", "prefetch"]
+        args = dict(
+            evidence_identity={"source_path": "fixture"}, input_fingerprint="fixture-fingerprint",
+            mode="fraud", input_kind="folder", artifact_kinds=kinds, max_file_count=10,
+            rule_set=None, known_good={}, extract={}, collector_options=None,
+        )
+        current = run_stage_reuse_bindings(**args)
+        with patch("rapidtriage.artifacts.mobile.constants.PARSER_VERSION", "older"):
+            older = run_stage_reuse_bindings(**args)
+        self.assertEqual(
+            {stage for stage in current if current[stage] != older[stage]},
+            {"artifacts-mobile-export", "manifest", "timeline", "indicators"},
+        )
+
     def test_old_sha256_only_evidence_checkpoint_is_invalidated(self):
         source = {"evidence_identity": {"source_path": "fixture"}, "input_fingerprint": "fixture-fingerprint"}
         prior_options = {"media_hash_profile": "evidence"}
