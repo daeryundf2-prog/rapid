@@ -849,6 +849,9 @@
 
 ### Fixed
 
+- The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
+  Excel showed zeros for its last digits.
+- The preview of the reviewer page shows six cards and now says how many items there are.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
   named a Google Drive database after OneDrive. Only the evidence side of the path counts now.
 - Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line

@@ -35,6 +35,16 @@ def test_reviewer_page_prints_zero_counts(count: int) -> None:
     assert ">관련 있음: 0</span>" in page
 
 
+@pytest.mark.parametrize(("count", "notice"), [(6, False), (7, True)])
+def test_reviewer_page_says_how_many_previews_it_left_out(count: int, notice: bool) -> None:
+    items = [{"bookmark_id": f"B-{index}", "summary": f"s-{index}"} for index in range(count)]
+    page = render_reviewer_html({"summary": {}}, {"items": items}, "")
+
+    assert page.count('<article class="card">') == 6
+    assert (f"전체 {count}건 중 처음 6건" in page) is notice
+    assert all(f"<td>B-{index}</td>" in page for index in range(count))
+
+
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:
     case_json = _case(tmp_path)
 
