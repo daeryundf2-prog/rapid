@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import plistlib
 from collections.abc import Iterator
@@ -193,6 +194,11 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
     }
 
 
+def read_preview_text(source_path: Path) -> str:
+    """A small text file decoded by its BOM, UTF-8 or CP949 (``decode_text_bytes``), line ends as ``\\n``."""
+    return io.StringIO(decode_text_bytes(source_path.read_bytes()), newline=None).read()
+
+
 def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
     if source_path.stat().st_size > STRUCTURED_PREVIEW_MAX_BYTES:
         return {
@@ -202,7 +208,7 @@ def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
             "json": {"error": "file-too-large"},
         }
     try:
-        text = source_path.read_text(encoding="utf-8", errors="replace")
+        text = read_preview_text(source_path)
     except OSError as exc:
         return {
             "preview_type": "text",
@@ -367,7 +373,7 @@ def build_xml_preview(source_path: Path) -> dict[str, object]:
             "xml": {"error": "file-too-large"},
         }
     try:
-        text = source_path.read_text(encoding="utf-8", errors="replace")
+        text = read_preview_text(source_path)
     except OSError as exc:
         return {
             "preview_type": "text",
@@ -381,7 +387,8 @@ def build_xml_preview(source_path: Path) -> dict[str, object]:
     # where character references are decoded.
     masked = redact_document_text(source_path, text)
     try:
-        root = safe_xml_fromstring(masked.encode("utf-8", errors="replace"))
+        # WHY: a str is parsed as decoded; re-encoded bytes would be read again as the charset the XML declares.
+        root = safe_xml_fromstring(masked)
     except (ET.ParseError, UnsafeXmlError) as exc:
         return {
             "preview_type": "text",
@@ -405,7 +412,8 @@ def build_xml_preview(source_path: Path) -> dict[str, object]:
             "root_attributes": dict(root.attrib),
             "nodes": nodes,
             "node_limit": XML_PREVIEW_NODE_LIMIT,
-            "truncated": len(nodes) >= XML_PREVIEW_NODE_LIMIT,
+            # WHY: at most 20 children of a node are listed, so an XML tree under the node cap can be cut too.
+            "truncated": sum(1 for _ in root.iter()) > len(nodes),
         },
     }
 

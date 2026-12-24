@@ -462,7 +462,10 @@ def live_run_block(store: RunJobStore, run_id: str, job: Any | None = None) -> d
 def build_live_run_tree(store: RunJobStore, run_id: str, job: Any) -> dict[str, Any]:
     """Evidence tree of a run without a summary: finished provider kinds open, the rest dimmed with a reason."""
     live = live_run_block(store, run_id, job)
-    if not live["available_kinds"] and not live["kind_states"] and job.status not in {"queued", "running"}:
+    # WHY: a run cancelled or interrupted before its plan was recorded still has a tree of its evidence families.
+    if not live["available_kinds"] and not live["kind_states"] and job.status not in {
+        "queued", "running", "interrupted", "cancelled"
+    }:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     states: dict[str, dict[str, Any]] = live.pop("kind_states")
     kind_summaries: dict[str, dict[str, Any]] = {}
@@ -912,6 +915,21 @@ def build_analyses_node(output_dir: Path | None, web_log_summary: dict[str, Any]
     return _node("analyses", "분석 작업", len([item for item in states if item.get("kind")]), children=children, collection="analysis")
 
 
+def output_parser_errors(store: RunJobStore, run_id: str, name: str) -> tuple[list[Any], str | None]:
+    """``parser_errors`` of an artifact output, and why the output itself cannot be read (``None``: it can)."""
+    try:
+        path = get_output_path(store, run_id, name)
+    except HTTPException as exc:
+        return [], f"결과 파일을 열 수 없습니다: {exc.detail}"
+    errors = read_output_key(path, "parser_errors")
+    if errors is None:
+        try:
+            read_output_json(path)
+        except (OSError, ValueError) as exc:
+            return [], f"결과 파일을 읽을 수 없습니다({path.name}): {exc}"
+    return errors if isinstance(errors, list) else [], None
+
+
 def build_run_issues(store: RunJobStore, run_id: str) -> dict[str, Any]:
     """Normalize validation issues for the tree's "검증 이슈" collection.
 
@@ -946,13 +964,11 @@ def build_run_issues(store: RunJobStore, run_id: str) -> dict[str, Any]:
             if not name.startswith("artifacts_"):
                 continue
             kind = name.removeprefix("artifacts_")
-            try:
-                path = get_output_path(store, run_id, name)
-            except HTTPException:
-                continue
-            parser_errors = read_output_key(path, "parser_errors")
-            if not isinstance(parser_errors, list):
-                continue
+            parser_errors, unreadable = output_parser_errors(store, run_id, name)
+            if unreadable is not None:
+                rows.append(
+                    {"step": f"artifacts-{kind}", "kind": "결과 파일 오류", "level": "error", "message": unreadable}
+                )
             for error in parser_errors:
                 message = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
                 rows.append(

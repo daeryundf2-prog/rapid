@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.case_db.run_locator import parse_ordinal
 from .routes_runs import row_conditions_or_422
+from .row_conditions import row_reading
+from .text_filter import nfc_fold
 
 API_VERSION = "1"
 # Same ceiling as hash propagation (routes_review_tools): above it nothing is applied.
@@ -28,7 +30,7 @@ MAX_TARGETS = 10_000
 EVENTS_PREFIX = "/events/"
 
 
-class RowTarget(BaseModel):
+class RowTarget(BaseModel, frozen=True):
     collection: str = Field(..., min_length=1)
     kind: str = ""
     locator: str = Field(..., min_length=1)
@@ -72,7 +74,7 @@ def event_index(target: RowTarget) -> int | None:
 
 
 def _norm_path(value: object) -> str:
-    return str(value or "").replace("/", "\\").rstrip("\\").casefold()
+    return nfc_fold(str(value or "").replace("/", "\\").rstrip("\\"))
 
 
 def _name_of(value: object) -> str:
@@ -99,13 +101,13 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
         content=[],
     )
     in_time = conditions.predicate("timeline") if conditions is not None else None
-    needle = (selection.contains or "").strip().casefold()
+    needle = nfc_fold((selection.contains or "").strip())
     types = {item.strip() for item in selection.event_types if item.strip()}
 
     def keep(event: Mapping[str, object]) -> bool:
         if types and str(event.get("event_type") or "") not in types:
             return False
-        if needle and not any(needle in str(event.get(key) or "").casefold() for key in ("summary", "path", "event_type")):
+        if needle and not any(needle in nfc_fold(event.get(key)) for key in ("summary", "path", "event_type")):
             return False
         return in_time is None or in_time(event)
 
@@ -130,13 +132,20 @@ def _related_predicate(related: RelatedSelection, events: Sequence[object]) -> C
     anchor = _anchor_event(related, events)
     match related.relation:
         case "time_window":
+            if related.at is None and row_reading(anchor, "timeline")[1]:
+                raise HTTPException(
+                    status_code=422,
+                    detail="기준 행의 시각은 시간대가 확인되지 않은 현지 시각이라 앞뒤 시간으로 고를 수 없습니다. at에 시간대를 포함한 ISO 시각을 보내세요.",
+                )
             at = _parse_instant(related.at or anchor.get("timestamp"))
             if at is None:
                 raise HTTPException(status_code=422, detail="기준 시각을 알 수 없습니다. at에 ISO 시각을 보내거나 시각이 있는 기준 행을 고르세요.")
             window = dt.timedelta(seconds=related.window_s)
-            return _timeline_predicate(
-                TimelineSelection(time_from=(at - window).isoformat(), time_to=(at + window).isoformat())
-            )
+            try:
+                time_from, time_to = at - window, at + window
+            except OverflowError as exc:
+                raise HTTPException(status_code=422, detail="기준 시각이 날짜 범위(0001~9999년)의 끝이라 앞뒤 시간을 계산할 수 없습니다.") from exc
+            return _timeline_predicate(TimelineSelection(time_from=time_from.isoformat(), time_to=time_to.isoformat()))
         case "same_path" | "same_name":
             key = _norm_path if related.relation == "same_path" else _name_of
             wanted = key(related.path or anchor.get("path"))
@@ -151,7 +160,7 @@ def resolve_selection(selection: ActionSelection, load_events: Callable[[], Sequ
     if len(forms) != 1:
         raise HTTPException(status_code=422, detail="selection에는 rows, timeline, related 중 하나만 보내세요.")
     if selection.rows is not None:
-        targets = [row.model_dump() for row in selection.rows]
+        targets = [row.model_dump() for row in dict.fromkeys(selection.rows)]
         indexes: list[int] = []
         for row in selection.rows:
             index = event_index(row)
@@ -184,7 +193,9 @@ def _timeline_rows(events: Sequence[object], keep: Callable[[Mapping[str, object
 def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
     """What the selection holds: counts, time span, top values and a few sample rows."""
     rows = [event for _, event in resolved.events]
-    instants = sorted(t for event in rows if (t := _parse_instant(event.get("timestamp"))) is not None)
+    readings = [row_reading(event, "timeline") for event in rows]
+    # WHY: a wall clock of undetermined zone is no UTC instant, so it cannot bound a UTC time range.
+    instants = sorted(moment for moment, wall_clock in readings if moment is not None and not wall_clock)
     return {
         "total": len(resolved.targets),
         "limit": MAX_TARGETS,
@@ -192,6 +203,7 @@ def profile(resolved: Resolved, *, sample: int) -> dict[str, object]:
         "by_collection": dict(Counter(target["collection"] for target in resolved.targets)),
         "timeline_rows": len(rows),
         "time_range": {"first": instants[0].isoformat(), "last": instants[-1].isoformat()} if instants else None,
+        "zone_undetermined_rows": sum(1 for _, wall_clock in readings if wall_clock),
         "by_source": dict(Counter(str(event.get("source") or "") for event in rows).most_common(10)),
         "by_event_type": dict(Counter(str(event.get("event_type") or "") for event in rows).most_common(10)),
         "top_paths": [

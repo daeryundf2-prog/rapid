@@ -154,7 +154,7 @@ def _integrity_size(integrity: object) -> int | None:
     if isinstance(integrity, list):
         sizes = [_int_or_none(item.get("size")) for item in integrity if isinstance(item, Mapping)]
         known = [size for size in sizes if size is not None]
-        return sum(known) if known else None
+        return sum(known) if known and len(known) == len(sizes) else None
     return None
 
 
@@ -266,7 +266,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         try:
             output_path = get_output_path(store, run_id, name)
             payload = read_output_json(output_path)
-        except (HTTPException, OSError, json.JSONDecodeError):
+        except (HTTPException, OSError, ValueError):
             continue
         if not isinstance(payload, Mapping):
             continue
@@ -363,7 +363,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
                 summary = manifest_payload.get("summary") if isinstance(manifest_payload, dict) else None
                 if isinstance(summary, dict):
                     extracted = _int_or_none(summary.get("extracted_count"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 pass
             entries.append(
                 {
@@ -385,6 +385,12 @@ BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
 NO_ISSUES_TEXT = "분석 완료 — 오류 없음"
+UNFINISHED_TEXT = {
+    "failed": "처리 작업이 실패로 끝났습니다 — 결과가 일부만 있습니다",
+    "cancelled": "처리 작업이 취소되었습니다 — 결과가 일부만 있습니다",
+    "interrupted": "처리 작업이 중단되었습니다 — 결과가 일부만 있습니다",
+    "partial": "처리 작업이 일부만 끝났습니다 — 빠진 단계를 확인하세요",
+}
 
 
 def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:
@@ -438,8 +444,11 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
             )
     issues = build_run_issues(store, run_id)["issues"]
     # WHY: level distinguishes parser evidence errors (already counted rows) from step warnings.
-    error_count = sum(1 for row in issues if row.get("level") == "error")
+    error_count = sum(1 for row in issues if row.get("level") in ("error", "failed"))
     warning_count = len(issues) - error_count
+    unfinished = next((UNFINISHED_TEXT[state] for state in (job.status, job.plan_outcome) if state in UNFINISHED_TEXT), None)
+    if unfinished:
+        lines.append({"severity": "주의", "text": unfinished, "route": {"collection": "process"}})
     if error_count:
         lines.append({"severity": "경고", "text": f"처리 오류 {error_count}건", "route": {"collection": "process"}})
     if warning_count:

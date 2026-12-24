@@ -18,8 +18,8 @@ from fastapi import HTTPException
 
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
-from .helpers import get_job, get_output_path
-from .tree import read_output_key
+from .helpers import get_job
+from .tree import output_parser_errors
 from .unanalyzed import build_unanalyzed_summary
 
 PROBLEM_PREVIEW_LIMIT = 20
@@ -45,6 +45,8 @@ FIXED_REASONS = {
     "silent-failure": "조용한 실패 위험",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
+    "run-interrupted": "처리 작업 중단됨",
+    "output-unreadable": "결과 파일을 읽을 수 없음",
     "other-warning": "기타 경고",
     "other-notice": "기타 알림",
 }
@@ -81,14 +83,21 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
     items: list[dict[str, Any]] = []
     summary = job.summary
     if summary is None:
-        if job.status in ("failed", "cancelled", "canceled"):
-            reason = "run-failed" if job.status == "failed" else "run-cancelled"
-            items.append({"reason_id": reason, "source": "run", "step": "", "level": "error",
-                          "message": job.error or ("처리 작업이 실패했습니다" if reason == "run-failed" else "처리 작업이 취소되었습니다")})
+        ended = {
+            "failed": ("run-failed", "처리 작업이 실패했습니다"),
+            "cancelled": ("run-cancelled", "처리 작업이 취소되었습니다"),
+            "canceled": ("run-cancelled", "처리 작업이 취소되었습니다"),
+            "interrupted": ("run-interrupted", "처리 작업이 중단되었습니다"),
+        }.get(job.status)
+        if ended is not None:
+            items.append({"reason_id": ended[0], "source": "run", "step": "", "level": "error",
+                          "message": job.error or ended[1]})
         return items
     for warning in _warnings(summary):
         message = str(warning.get("message") or "")
         level = str(warning.get("level") or "warning")
+        # WHY: a step reports its worst level as "failed"; this list's levels are error, warning, notice.
+        level = "error" if level == "failed" else level
         items.append({"reason_id": classify_warning(message, level), "source": "warning",
                       "step": str(warning.get("step") or ""), "level": level, "message": message})
     # Steps already count each provider's parser errors: outputs with a recorded 0 are not opened
@@ -103,16 +112,13 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
         for name in sorted(outputs):
             if not str(name).startswith("artifacts_"):
                 continue
-            if recorded_errors.get(f"artifacts-{str(name).removeprefix('artifacts_')}") == 0:
-                continue
-            try:
-                path = get_output_path(store, run_id, str(name))
-            except HTTPException:
-                continue
-            errors = read_output_key(path, "parser_errors")
-            if not isinstance(errors, list):
-                continue
             kind = str(name).removeprefix("artifacts_")
+            if recorded_errors.get(f"artifacts-{kind}") == 0:
+                continue
+            errors, unreadable = output_parser_errors(store, run_id, str(name))
+            if unreadable is not None:
+                items.append({"reason_id": "output-unreadable", "source": "output", "step": f"artifacts-{kind}",
+                              "level": "error", "message": unreadable})
             for error in errors:
                 message = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
                 reason = error.get("reason") if isinstance(error, Mapping) else None

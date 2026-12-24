@@ -94,7 +94,7 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
                 uplift_targets=limit,
                 uplift_batch_size=5,
             )
-        except CommercialReadinessError as exc:
+        except (CommercialReadinessError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return build_commercial_readiness_api_payload(
             report,

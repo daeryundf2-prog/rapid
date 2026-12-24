@@ -25,6 +25,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ...core import telemetry
+from ...core.archive_entry import ArchiveEntryError
 from ...core.case_access_policy import CASE_ACCESS_ENV
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
@@ -390,6 +391,12 @@ def create_app(
         except UnicodeEncodeError:
             # A lone surrogate in the body (valid JSON escape, invalid text) must stay a 422, not a 500.
             return JSONResponse(status_code=422, content={"detail": _without_surrogates(jsonable_encoder(exc.errors()))})
+
+    @api.exception_handler(ArchiveEntryError)
+    async def unreadable_archive_entry(_request: Request, exc: ArchiveEntryError) -> JSONResponse:
+        """A ZIP member that turns out damaged while a route reads it: its Korean reason, not a 500."""
+        return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
+
     static_dir = Path(__file__).resolve().parent.parent.parent / "web" / "static"
     auth_disabled = truthy_env("RAPIDTRIAGE_DISABLE_AUTH") or require_auth is False
     if auth_disabled and (auth_token or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN")):

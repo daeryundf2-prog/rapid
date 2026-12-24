@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import unicodedata
@@ -506,7 +507,7 @@ def parse_cross_kind_after(token: str | None) -> tuple[str, int, int] | None:
     if not token:
         return None
     parts = token.rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1].isdigit() or not parts[2].isdigit():
+    if len(parts) != 3 or not parts[0] or any(not re.fullmatch(r"[0-9]{1,18}", part) for part in parts[1:]):
         raise ValueError("after 값은 <kind>:<record_index>:<matched> 형식(숫자는 0 이상 정수)이어야 합니다")
     return parts[0], int(parts[1]), int(parts[2])
 

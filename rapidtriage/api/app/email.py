@@ -3,18 +3,20 @@ from __future__ import annotations
 import base64
 import email
 import hashlib
+import io
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timezone
-from email import policy
 from email.utils import parsedate_to_datetime
+from itertools import islice
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 from urllib.parse import quote, urlparse
 
 from fastapi import HTTPException
 
-from ...artifacts.email import attachment_payloads, message_body_parts
+from ...artifacts.email import attachment_payloads, iter_mbox_chunks, message_body_parts
+from ...artifacts.email_charset import MAIL_POLICY, mail_part_text, repair_mail_header
 from ...core.docs import redact_document_text
 from ...core.forensic_accuracy import build_accuracy_gate
 from .constants import (
@@ -51,6 +53,26 @@ class EmailSource(NamedTuple):
     message: email.message.EmailMessage
     raw: bytes
     raw_offset: int
+    #: The message was cut at a read limit: its last part's bytes are incomplete.
+    cut: bool = False
+
+
+def is_cut_part(source: EmailSource, part: email.message.EmailMessage) -> bool:
+    """Whether ``part`` holds the end of a cut message (its bytes are then not the attachment's)."""
+    if not source.cut:
+        return False
+    *_, last = source.message.walk()
+    return any(item is last for item in part.walk())
+
+
+def email_header(message: email.message.EmailMessage, name: str) -> str:
+    try:
+        return str(message.get(name) or "")
+    except Exception:
+        # WHY: email.headerregistry raises AttributeError or IndexError on some malformed address headers;
+        # the raw header is still evidence.
+        raw = next((str(value) for key, value in message.raw_items() if key.lower() == name), "")
+        return repair_mail_header(name, raw)
 
 
 def first_email_attachment_count(source_path: Path) -> int:
@@ -500,30 +522,51 @@ def parse_mbox_messages(source_path: Path) -> list[email.message.EmailMessage]:
     return [source.message for source in sources]
 
 
+def mbox_message_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
+    """``(offset, bytes)`` of the messages of an mbox, split and numbered as the collector's rows are."""
+    for offset, chunk in iter_mbox_chunks(handle):
+        if chunk.startswith(b"From "):
+            line_end = chunk.find(b"\n")
+            envelope = line_end + 1 if line_end >= 0 else len(chunk)
+            offset, chunk = offset + envelope, chunk[envelope:]
+        if chunk.strip():
+            yield offset, chunk
+
+
+def parse_mbox_chunk(chunk: bytes, offset: int) -> EmailSource:
+    raw = chunk.lstrip(b"\r\n")
+    offset += len(chunk) - len(raw)
+    cut = len(raw) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES
+    raw = raw[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
+    return EmailSource(email.message_from_bytes(raw, policy=MAIL_POLICY), raw, offset, cut)
+
+
+def read_mbox_message(source_path: Path, message_index: int) -> EmailSource | None:
+    """Message ``message_index`` (1-based) of an mbox past the previewed ones, as its collector row numbers it."""
+    with source_path.open("rb") as handle:
+        found = next(islice(mbox_message_chunks(handle), message_index - 1, None), None)
+    return parse_mbox_chunk(found[1], found[0]) if found is not None else None
+
+
 def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailSource], dict[str, object]]:
     raw, diagnostics = read_bounded_email_bytes(source_path)
-    separators = list(re.finditer(rb"(?m)^From .*$", raw))
-    starts = [0] + [match.end() for match in separators]
-    ends = [match.start() for match in separators] + [len(raw)]
     messages: list[EmailSource] = []
     message_size_truncated_count = 0
-    for start, end in zip(starts, ends):
-        chunk = raw[start:end]
-        if not chunk.strip():
-            continue
-        parse_chunk = chunk.lstrip(b"\r\n")
-        chunk_offset = start + len(chunk) - len(parse_chunk)
-        if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
-            parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
-            message_size_truncated_count += 1
-        messages.append(EmailSource(email.message_from_bytes(parse_chunk, policy=policy.default), parse_chunk, chunk_offset))
+    limit_reached = False
+    for chunk_offset, chunk in mbox_message_chunks(io.BytesIO(raw)):
         if len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT:
+            limit_reached = True
             break
+        source = parse_mbox_chunk(chunk, chunk_offset)
+        message_size_truncated_count += source.cut
+        if diagnostics["source_truncated"] and chunk_offset + len(chunk) >= len(raw):
+            source = source._replace(cut=True)
+        messages.append(source)
     diagnostics.update(
         {
             "parse_mode": "bounded-mbox",
             "message_limit": EMAIL_PREVIEW_MESSAGE_LIMIT,
-            "message_limit_reached": len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT,
+            "message_limit_reached": limit_reached,
             "max_message_bytes": EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
             "message_size_truncated_count": message_size_truncated_count,
             "parsed_message_count": len(messages),
@@ -550,7 +593,8 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
                 "parsed_message_count": 1,
             }
         )
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=policy.default), parse_raw, 0)], diagnostics
+        cut = message_truncated or bool(diagnostics.get("source_truncated"))
+        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0, cut)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 
@@ -611,42 +655,38 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     for attachment_index, (part, payload, provenance) in enumerate(
         attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
     ):
+        cut = is_cut_part(source, part)
         attachments.append(
             {
                 "index": attachment_index,
                 "filename": part.get_filename() or "",
                 "content_type": part.get_content_type(),
-                "content_id": str(part.get("content-id") or ""),
+                "content_id": email_header(part, "content-id"),
                 "size": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
+                "sha256": hashlib.sha256(payload).hexdigest() if payload and not cut else "",
                 **provenance,
-                "exportable": len(payload) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
+                "truncated": cut,
+                "exportable": not cut and len(payload) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
                 "export_limit": EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
             }
         )
-    body_parts = []
-    for part in message_body_parts(message):
-        try:
-            body_parts.append(part.get_content())
-        except (LookupError, UnicodeDecodeError):
-            continue
-    raw_body = "\n".join(str(part) for part in body_parts)
-    raw_subject = str(message.get("subject") or "")
+    raw_body = "\n".join(mail_part_text(part) for part in message_body_parts(message))
+    raw_subject = email_header(message, "subject")
     body = redact_document_text(source_path, raw_body)
     subject = redact_document_text(source_path, raw_subject)
     return {
         "index": index,
         "subject": subject,
-        "from": str(message.get("from") or ""),
-        "to": str(message.get("to") or ""),
-        "cc": str(message.get("cc") or ""),
+        "from": email_header(message, "from"),
+        "to": email_header(message, "to"),
+        "cc": email_header(message, "cc"),
         # A Bcc header survives in the sender's own copy: who else got it is the question a
         # leak case asks first, and the header was parsed away before the viewer saw it.
-        "bcc": str(message.get("bcc") or ""),
-        "date": str(message.get("date") or ""),
-        "message_id": str(message.get("message-id") or ""),
-        "in_reply_to": str(message.get("in-reply-to") or ""),
-        "references": str(message.get("references") or ""),
+        "bcc": email_header(message, "bcc"),
+        "date": email_header(message, "date"),
+        "message_id": email_header(message, "message-id"),
+        "in_reply_to": email_header(message, "in-reply-to"),
+        "references": email_header(message, "references"),
         "attachments": attachments[:20],
         "attachment_count": len(attachments),
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
@@ -715,19 +755,31 @@ def build_email_attachment_package(
         sources, diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"Email attachment package failed: {exc}") from exc
-    if message_index > len(sources):
+    source: EmailSource | None = None
+    if message_index <= len(sources):
+        source = sources[message_index - 1]
+    elif suffix == ".mbox":
+        source = read_mbox_message(source_path, message_index)
+    if source is None:
         detail = (
             "message_index not found within bounded email parse"
             if diagnostics.get("source_truncated") or diagnostics.get("message_limit_reached")
             else "message_index not found"
         )
         raise HTTPException(status_code=404, detail=detail)
-    source = sources[message_index - 1]
     message = source.message
     attachments = attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset)
     if attachment_index > len(attachments):
         raise HTTPException(status_code=404, detail="attachment_index not found")
     part, payload, provenance = attachments[attachment_index - 1]
+    if is_cut_part(source, part):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"메일이 뷰어 해석 한도({EMAIL_PREVIEW_MESSAGE_MAX_BYTES:,}바이트)를 넘어 이 첨부가 중간에서 잘렸습니다. "
+                "잘린 바이트의 해시는 내보내지 않습니다. 메일 원본을 여세요."
+            ),
+        )
     hashes = compute_hashes_for_bytes(payload)
     content_b64 = ""
     content_status = "not-requested"
@@ -757,8 +809,8 @@ def build_email_attachment_package(
         messages=[
             {
                 "index": message_index,
-                "from": str(message.get("from") or ""),
-                "subject": str(message.get("subject") or ""),
+                "from": email_header(message, "from"),
+                "subject": email_header(message, "subject"),
                 "attachment_count": 1,
             }
         ],
@@ -772,8 +824,8 @@ def build_email_attachment_package(
         messages=[
             {
                 "index": message_index,
-                "from": str(message.get("from") or ""),
-                "subject": str(message.get("subject") or ""),
+                "from": email_header(message, "from"),
+                "subject": email_header(message, "subject"),
                 "attachment_count": 1,
             }
         ],
@@ -792,7 +844,7 @@ def build_email_attachment_package(
         "attachment_index": attachment_index,
         "filename": part.get_filename() or "",
         "content_type": part.get_content_type(),
-        "content_id": str(part.get("content-id") or ""),
+        "content_id": email_header(part, "content-id"),
         "size": len(payload),
         "hashes": hashes,
         **provenance,

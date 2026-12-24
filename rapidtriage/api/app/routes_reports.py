@@ -123,14 +123,11 @@ def build_reports_router(
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> dict[str, object]:
         manifest_path = default_submission_manifest_path(store, run_id)
-        manifest = build_run_submission_manifest(
-            store,
-            run_id,
-            include_all=include_all,
-            max_items=max_items,
-        )
-        write_json_file(manifest_path, manifest)
-        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+        # WHY: the case report's audit record hashes this evidence manifest, so no other request may replace it meanwhile.
+        with run_deliverable_lock(run_id):
+            manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+            write_json_file(manifest_path, manifest)
+            write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
         return manifest
 
 
@@ -139,12 +136,18 @@ def build_reports_router(
         run_id: str,
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
-    ) -> FileResponse:
+    ) -> Response:
         manifest_path = default_submission_manifest_path(store, run_id)
-        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-        write_json_file(manifest_path, manifest)
-        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
-        return FileResponse(manifest_path, filename=manifest_path.name)
+        with run_deliverable_lock(run_id):
+            manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+            write_json_file(manifest_path, manifest)
+            write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+            content = manifest_path.read_bytes()
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{manifest_path.name}"'},
+        )
 
 
     def _write_run_validation_package(run_id: str) -> tuple[Path, dict[str, object]]:
@@ -279,6 +282,7 @@ def build_reports_router(
                 title=title,
                 generated_by=recorded_actor(),
                 history_dir=bundle_dir.with_name(REVIEWER_BUNDLE_HISTORY_DIR),
+                run_summary=job.summary,
             )
         except BundleError as exc:
             raise HTTPException(status_code=409, detail=str(exc))

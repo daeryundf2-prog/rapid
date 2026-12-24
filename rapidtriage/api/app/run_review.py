@@ -16,7 +16,11 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import expand_profile, read_artifact_output_head
 from ...core.case_db.constants import ANALYSIS_ROW_TARGET
-from ...core.case_db.helpers import parse_json_object, stable_payload_sha256
+from ...core.case_db.helpers import (
+    TYPE_CONSTANTS_KEY,
+    parse_json_object,
+    stable_payload_sha256,
+)
 from ...core.case_db.review import load_review_target_match
 from ...core.case_db.review_conflict import (
     ACTIVE_MARK_SQL,
@@ -280,6 +284,7 @@ def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, obje
         compact = dict(data)
         digest = compact.pop("indexed_row_sha256", None)
         compact.pop("source_locator", None)
+        compact.pop(TYPE_CONSTANTS_KEY, None)
         try:
             expanded = expand_profile(compact, profiles, copy_templates=False)
             if stable_payload_sha256(expanded) == digest:

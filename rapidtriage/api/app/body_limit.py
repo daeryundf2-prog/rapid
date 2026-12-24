@@ -29,7 +29,7 @@ HASH_SET_UPLOAD_MAX_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
 def max_body_bytes() -> int:
     """``RAPIDTRIAGE_MAX_BODY_BYTES`` (a positive integer; unset or invalid -> ``DEFAULT_MAX_BODY_BYTES``)."""
     raw = os.environ.get(MAX_BODY_BYTES_ENV, "").strip()
-    return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_MAX_BODY_BYTES
+    return int(raw) if raw.isascii() and raw.isdigit() and int(raw) > 0 else DEFAULT_MAX_BODY_BYTES
 
 
 def too_large_detail(limit: int) -> str:
@@ -51,7 +51,7 @@ class RequestBodyLimit:
         upload = scope["method"] == "POST" and scope["path"] == HASH_SET_UPLOAD_PATH
         limit = self.upload_max_bytes if upload else self.max_bytes
         declared = Headers(scope=scope).get("content-length", "").strip()
-        if declared.isdigit() and int(declared) > limit:
+        if declared.isascii() and declared.isdigit() and int(declared) > limit:
             await JSONResponse(status_code=413, content={"detail": too_large_detail(limit)})(scope, receive, send)
             return
         received = 0

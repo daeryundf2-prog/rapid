@@ -453,8 +453,11 @@ def resolve_allowed_source_file(
     candidates = candidate_source_paths(raw_path, allowed_roots)
     scoped_candidates = [candidate for candidate in candidates if any(is_relative_to(candidate, root) for root in allowed_roots)]
     for candidate in scoped_candidates:
-        if candidate.is_file() or (allow_directory and candidate.is_dir()):
-            return candidate
+        try:
+            if candidate.is_file() or (allow_directory and candidate.is_dir()):
+                return candidate
+        except OSError:
+            continue  # WHY: a recorded evidence name longer than this host's file system allows is a missing file here.
     if analysis_id:
         from .analyses import resolve_analysis_row_source
 
@@ -471,7 +474,7 @@ def resolve_allowed_source_file(
                 "source_path_resolution": diagnostics,
             },
         )
-    candidate = candidates[0] if candidates else Path(raw_path).expanduser().resolve()
+    candidate = candidates[0] if candidates else raw_path
     raise HTTPException(
         status_code=403,
         detail={
@@ -620,8 +623,11 @@ def _resolve_confined_case_path(
     evidence root and (restricted mode) lies under :func:`allowed_case_db_roots`."""
     from .case_workspace import inside_evidence_roots
 
-    lexical = Path(os.path.abspath(Path(raw_path).expanduser()))
-    candidate = lexical.resolve()
+    try:
+        lexical = Path(os.path.abspath(Path(raw_path).expanduser()))
+        candidate = lexical.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=403, detail=f"{kind} path cannot be resolved: {exc}") from exc
     for name in dict.fromkeys((lexical.name, candidate.name)):
         problem = _case_path_name_problem(name, kind)
         if problem is not None:

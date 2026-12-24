@@ -28,7 +28,7 @@ from .helpers import get_named_output, get_output_path
 from .jsonl_records import iter_artifact_records
 
 REGISTRY_KIND = "windows-registry"
-EXECUTION_KIND = "windows-execution"
+EXECUTION_KINDS = ("windows-execution", "windows-prefetch")
 
 # WHY: one scan of a large run's registry/execution evidence took tens of seconds, and /tree asks
 # on every load (same cache shape as routes_user_activity.py's _ACTIVITY_CACHE).
@@ -39,7 +39,7 @@ _INSTALLED_PROGRAMS_CACHE_MAX = 4
 
 def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, int], ...]:
     signature: list[tuple[str, int, int]] = []
-    for kind in (REGISTRY_KIND, EXECUTION_KIND):
+    for kind in (REGISTRY_KIND, *EXECUTION_KINDS):
         try:
             stat = Path(get_output_path(store, run_id, f"artifacts_{kind}")).stat()
         except (HTTPException, OSError, TypeError):
@@ -78,17 +78,18 @@ def _scan_installed_program_rows(store: RunJobStore, run_id: str) -> list[Instal
         pass
 
     execution_rows: list[dict[str, object]] = []
-    try:
-        payload = get_named_output(store, run_id, f"artifacts_{EXECUTION_KIND}")
-        path = get_output_path(store, run_id, f"artifacts_{EXECUTION_KIND}")
+    for kind in EXECUTION_KINDS:
+        try:
+            payload = get_named_output(store, run_id, f"artifacts_{kind}")
+            path = get_output_path(store, run_id, f"artifacts_{kind}")
+        except HTTPException:
+            continue
         for _index, row in iter_artifact_records(payload, payload_path=path):
             artifact_type = str(row.get("artifact_type") or "")
             if artifact_type in TRACE_TYPES:
                 details = row.get("details")
                 if isinstance(details, dict):
                     execution_rows.append({**details, "artifact_type": artifact_type})
-    except HTTPException:
-        pass
 
     return build_installed_program_rows(registry_rows, execution_rows)
 

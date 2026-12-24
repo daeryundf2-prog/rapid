@@ -119,7 +119,8 @@ def ntfs_path_key(value: object) -> str:
 
 
 def _hash_key(key: str) -> int:
-    return int.from_bytes(hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest(), "little")
+    # WHY: an NTFS name may hold an unpaired UTF-16 surrogate; one such record must not fail the whole join.
+    return int.from_bytes(hashlib.blake2b(key.encode("utf-8", "surrogatepass"), digest_size=8).digest(), "little")
 
 
 def _time_to_us(value: object) -> int:

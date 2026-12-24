@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import sqlite3
 import struct
 import time
@@ -26,6 +27,7 @@ from .constants import (
     SQLITE_PREVIEW_COLUMN_LIMIT,
     SQLITE_PREVIEW_ROW_LIMIT,
     SQLITE_PREVIEW_TABLE_LIMIT,
+    SQLITE_TABLE_PAGE_COLUMN_LIMIT,
     SQLITE_TABLE_PAGE_MAX_ROWS,
     SQLITE_VIEWER_REPORT_GRADE_BLOCKERS,
     SQLITE_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -137,10 +139,14 @@ def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dic
             database_metadata = sqlite_database_metadata(connection, source_path)
             database_metadata["sqlite_snapshot"] = provenance
             tables = list_sqlite_tables(connection)
-            previews = [
-                preview_sqlite_table(connection, table, source_path=source_path, budget=budget)
-                for table in tables[:SQLITE_PREVIEW_TABLE_LIMIT]
-            ]
+            previews = []
+            for table in tables[:SQLITE_PREVIEW_TABLE_LIMIT]:
+                try:
+                    previews.append(preview_sqlite_table(connection, table, source_path=source_path, budget=budget))
+                except sqlite3.DatabaseError as exc:
+                    if _sqlite_interrupted(exc):
+                        raise
+                    previews.append(unreadable_sqlite_table(table, exc))
             table_page_profile = sqlite_table_page_profile(run_id=run_id, source_path=source_path, tables=previews)
             sqlite_manifest = build_sqlite_preview_manifest(
                 source_path=source_path,
@@ -669,11 +675,48 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
     return {**info, "header": header}
 
 
+SQLITE_MAX_INTEGER = 2**63 - 1
+
+
+def sqlite_column_rows(connection: sqlite3.Connection, table: str) -> list[sqlite3.Row]:
+    """The columns of ``table``, generated ones included; a virtual table's hidden columns (1) are left out."""
+    # WHY: PRAGMA table_info omits generated columns, which hold evidence values (SQLite pragma documentation).
+    rows = connection.execute(f"PRAGMA table_xinfo({quote_sqlite_identifier(table)})").fetchall()
+    return [row for row in rows if row["hidden"] != 1]
+
+
+def sqlite_rowid_name(columns: Sequence[str]) -> str:
+    """A name that reads the row id itself: a user column called ``rowid`` hides that spelling of it."""
+    taken = {column.lower() for column in columns}
+    return next((name for name in ("rowid", "_rowid_", "oid") if name not in taken), "NULL")
+
+
+def unreadable_sqlite_table(table: str, exc: sqlite3.DatabaseError) -> dict[str, object]:
+    """The preview entry of a table that cannot be read, so the database's other tables still open."""
+    return {
+        "name": table,
+        "columns": [],
+        "column_details": [],
+        "column_count": 0,
+        "row_count": None,
+        "row_count_status": "error",
+        "error": str(exc),
+        "rows": [],
+        "schema_sql": "",
+        "object_type": "table",
+        "indexes": [],
+        "primary_key_columns": [],
+        "truncated_columns": False,
+        "truncated_rows": False,
+        "truncated_indexes": False,
+    }
+
+
 def preview_sqlite_table(
     connection: sqlite3.Connection, table: str, *, source_path: Path | None = None, budget: SqliteViewerBudget
 ) -> dict[str, object]:
     quoted = quote_sqlite_identifier(table)
-    column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+    column_rows = sqlite_column_rows(connection, table)
     column_details = [
         {
             "cid": optional_int_for_api(row["cid"]),
@@ -724,7 +767,7 @@ def preview_sqlite_table(
         rowid_available = True
         try:
             row_cursor = connection.execute(
-                f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted} LIMIT ?",
+                f"SELECT {sqlite_rowid_name(columns)} AS __rapid_source_rowid, {select_clause} FROM {quoted} LIMIT ?",
                 (SQLITE_PREVIEW_ROW_LIMIT,),
             )
         except sqlite3.DatabaseError as exc:
@@ -1062,11 +1105,11 @@ def build_sqlite_table_page(
             if table not in tables:
                 raise HTTPException(status_code=404, detail="table not found in SQLite database")
             quoted_table = quote_sqlite_identifier(table)
-            column_rows = connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+            column_rows = sqlite_column_rows(connection, table)
             all_columns = [str(row["name"]) for row in column_rows]
             if not all_columns:
                 raise HTTPException(status_code=400, detail="table has no readable columns")
-            selected_columns = all_columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
+            selected_columns = all_columns[:SQLITE_TABLE_PAGE_COLUMN_LIMIT]
             where_sql = ""
             params: list[object] = []
             if where_column or where_contains:
@@ -1084,7 +1127,7 @@ def build_sqlite_table_page(
             select_clause = ", ".join(quote_sqlite_identifier(column) for column in selected_columns)
             count_row = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted_table}{where_sql}", params).fetchone()
             total = int(count_row["count"] or 0)
-            page_params = [*params, limit, offset]
+            page_params = [*params, limit, min(offset, SQLITE_MAX_INTEGER)]
             primary_key_columns = [
                 str(row["name"])
                 for row in sorted(column_rows, key=lambda item: int(item["pk"] or 0))
@@ -1103,7 +1146,8 @@ def build_sqlite_table_page(
             rowid_available = True
             try:
                 row_cursor = connection.execute(
-                    f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
+                    f"SELECT {sqlite_rowid_name(all_columns)} AS __rapid_source_rowid, {select_clause} "
+                    f"FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
                     page_params,
                 )
             except sqlite3.DatabaseError as exc:
@@ -1805,7 +1849,22 @@ def quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
+def sqlite_type_may_hold_text(declared_type: str) -> bool:
+    """Whether a column declared ``declared_type`` is searched for text.
+
+    WHY: SQLite takes a type's affinity from substrings (Datatypes In SQLite §3.1): Chrome declares its
+    URLs and titles LONGVARCHAR, Android apps VARCHAR(255), and a type such as STRING or DATETIME keeps text.
+    """
+    declared = declared_type.upper()
+    if any(token in declared for token in ("CHAR", "CLOB", "TEXT")):
+        return True
+    return not any(token in declared for token in ("INT", "BLOB", "REAL", "FLOA", "DOUB"))
+
+
 def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        # WHY: JSON has no infinity; it reached the viewer as null, which reads as a SQL NULL.
+        return "Infinity" if value > 0 else "-Infinity"
     if value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, bytes):
@@ -1855,33 +1914,68 @@ def search_sqlite_file(
             "sqlite_snapshot": provenance,
         }
 
+    #: Tables cut at the row scan limit in this request, with the row each one continues from.
+    cut_tables: list[tuple[str, int]] = []
+
+    def resume_at(index: int, row_number: int, reason: str) -> dict[str, object] | None:
+        """Resume state for ``queue[index]`` from ``row_number``, then every table not finished yet."""
+        deferred = [*queue[max(index + 1, listed_count) :], *cut_tables]
+        if index < len(queue):
+            table_name = queue[index][0]
+        elif deferred:
+            table_name, row_number = deferred.pop(0)
+        else:
+            return None
+        return {
+            "table": table_name,
+            "next_row_number": row_number,
+            "reason": reason,
+            "scanned_row_count": scanned_rows,
+            "match_count": len(matches),
+            # WHY: a table cut at the row scan limit is finished after the listed ones, so no evidence row is
+            # skipped or searched twice; ``deferred_only`` says the listed tables are done.
+            "deferred": [list(item) for item in deferred],
+            "deferred_only": index >= listed_count,
+        }
+
+    resume_row_hits = optional_int_for_api((resume_state or {}).get("row_hits_returned")) or 0
     with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, budget):
-        tables: list[str] = []
-        table_index = 0
+        #: ``(table, first row)`` to scan: the listed tables, then ``deferred`` remainders of an earlier request.
+        queue: list[tuple[str, int]] = []
+        listed_count = 0
+        position = 0
         table = ""
         table_start_row_number = 1
         table_started_at = time.monotonic()
         next_row_number = 1
         try:
             tables = list_sqlite_tables(connection)
-            for table_index, table in enumerate(tables):
-                if len(matches) >= limit:
-                    break
-                table_start_row_number = 1
-                if resume_table and not resume_consumed:
-                    if table != resume_table:
-                        continue
-                    table_start_row_number = resume_next_row_number
-                    resume_consumed = True
+            queue = [(name, 1) for name in tables]
+            if resume_table:
+                resume_consumed = resume_table in tables
+                first = tables.index(resume_table) if resume_consumed else len(tables)
+                queue = [(resume_table, resume_next_row_number)] if resume_consumed else []
+                if not (resume_state or {}).get("deferred_only"):
+                    queue += [(name, 1) for name in tables[first + 1 :]]
+                    listed_count = len(queue)
+                queue += [(name, row) for name, row in (resume_state or {}).get("deferred") or [] if name in tables]
+            else:
+                listed_count = len(queue)
+            for position, (table, table_start_row_number) in enumerate(queue):
                 next_row_number = table_start_row_number
                 table_started_at = time.monotonic()
                 quoted = quote_sqlite_identifier(table)
-                column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+                try:
+                    column_rows = sqlite_column_rows(connection, table)
+                except sqlite3.DatabaseError as exc:
+                    if _sqlite_interrupted(exc):
+                        raise
+                    truncated_tables.append(table)
+                    skipped_tables.append({"table": table, "reason": f"sqlite-error: {exc}", "next_row_number": next_row_number})
+                    continue
                 text_columns = [
-                    str(row["name"])
-                    for row in column_rows
-                    if str(row["type"] or "").upper() in {"", "TEXT", "VARCHAR", "CHAR", "CLOB"}
-                ][:SQLITE_PREVIEW_COLUMN_LIMIT]
+                    str(row["name"]) for row in column_rows if sqlite_type_may_hold_text(str(row["type"] or ""))
+                ]
                 if not text_columns:
                     continue
                 primary_key_columns = [
@@ -1892,12 +1986,13 @@ def search_sqlite_file(
                 scanned_tables += 1
                 scan_columns = [*text_columns, *[column for column in primary_key_columns if column not in text_columns]]
                 select_clause = ", ".join(quote_sqlite_identifier(column) for column in scan_columns)
+                rowid_name = sqlite_rowid_name([str(row["name"]) for row in column_rows])
                 table_offset = max(0, table_start_row_number - 1)
                 try:
                     with budget.statement_limit(SQLITE_SEARCH_TABLE_SECONDS) as table_budget:
                         rowid_available = True
                         try:
-                            query = f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted}"
+                            query = f"SELECT {rowid_name} AS __rapid_source_rowid, {select_clause} FROM {quoted}"
                             params_list: list[object] = []
                             if effective_row_scan_limit > 0:
                                 query += " LIMIT ?"
@@ -1930,18 +2025,12 @@ def search_sqlite_file(
                                 row_number = table_start_row_number + page_row_index
                                 if effective_row_scan_limit > 0 and page_row_index >= effective_row_scan_limit:
                                     truncated_tables.append(table)
-                                    next_resume_state = {
-                                        "table": table,
-                                        "next_row_number": row_number,
-                                        "reason": "sqlite-row-scan-limit",
-                                        "scanned_row_count": scanned_rows,
-                                        "match_count": len(matches),
-                                    }
+                                    cut_tables.append((table, row_number))
                                     break
                                 scanned_rows += 1
-                                next_row_number = row_number + 1
                                 row_values = {column: sqlite_preview_value(row[column]) for column in scan_columns}
                                 primary_key_values = sqlite_primary_key_values(row_values, primary_key_columns)
+                                row_matches: list[dict[str, object]] = []
                                 for column in text_columns:
                                     value = row[column]
                                     if value is None:
@@ -1950,75 +2039,81 @@ def search_sqlite_file(
                                     lowered = text.lower()
                                     for keyword in keywords:
                                         offset = lowered.find(keyword)
-                                        if offset >= 0:
-                                            query_hash = stable_payload_sha256(
-                                                {
-                                                    "table": table,
-                                                    "columns": text_columns,
-                                                    "mode": "source-search",
-                                                    "keyword": keyword,
-                                                    "row_scan_limit": effective_row_scan_limit or "unbounded",
-                                                    "row_start_number": table_start_row_number,
-                                                }
-                                            )
-                                            sqlite_locator = sqlite_row_source_viewer_locator(
-                                                source_path=source_path,
-                                                table=table,
-                                                row_number=row_number,
-                                                rowid=row["__rapid_source_rowid"] if rowid_available else "",
-                                                primary_key_values=primary_key_values,
-                                                column=column,
-                                                offset=max(row_number - 1, 0),
-                                                limit=row_scan_limit,
-                                                query_hash=query_hash,
-                                                source_context="source-search",
-                                            )
-                                            matches.append(
-                                                {
-                                                    "keyword": keyword,
-                                                    "line": f"{table}:{row_number}",
-                                                    "offset": offset,
-                                                    "snippet": snippet_around(text, offset, len(keyword), context=context),
-                                                    "table": table,
-                                                    "column": column,
-                                                    "row_number": row_number,
-                                                    "rowid": row["__rapid_source_rowid"] if rowid_available else "",
-                                                    "primary_key_values": primary_key_values,
-                                                    "source_viewer_locator": sqlite_locator,
-                                                    "sqlite_row_locator": sqlite_locator,
-                                                    "review_note_citation": sqlite_row_review_note_citation(sqlite_locator),
-                                                }
-                                            )
-                                            if len(matches) >= limit:
-                                                result_limit_reached = True
-                                                next_resume_state = {
-                                                    "table": table,
-                                                    "next_row_number": row_number + 1,
-                                                    "reason": "result-limit",
-                                                    "scanned_row_count": scanned_rows,
-                                                    "match_count": len(matches),
-                                                    "rowid": row["__rapid_source_rowid"] if rowid_available else "",
-                                                }
-                                                return matches, True, search_diagnostics()
-                                            break
+                                        if offset < 0:
+                                            continue
+                                        query_hash = stable_payload_sha256(
+                                            {
+                                                "table": table,
+                                                "columns": text_columns,
+                                                "mode": "source-search",
+                                                "keyword": keyword,
+                                                "row_scan_limit": effective_row_scan_limit or "unbounded",
+                                                "row_start_number": table_start_row_number,
+                                            }
+                                        )
+                                        sqlite_locator = sqlite_row_source_viewer_locator(
+                                            source_path=source_path,
+                                            table=table,
+                                            row_number=row_number,
+                                            rowid=row["__rapid_source_rowid"] if rowid_available else "",
+                                            primary_key_values=primary_key_values,
+                                            column=column,
+                                            offset=max(row_number - 1, 0),
+                                            limit=row_scan_limit,
+                                            query_hash=query_hash,
+                                            source_context="source-search",
+                                        )
+                                        row_matches.append(
+                                            {
+                                                "keyword": keyword,
+                                                "line": f"{table}:{row_number}",
+                                                "offset": offset,
+                                                "snippet": snippet_around(text, offset, len(keyword), context=context),
+                                                "table": table,
+                                                "column": column,
+                                                "row_number": row_number,
+                                                "rowid": row["__rapid_source_rowid"] if rowid_available else "",
+                                                "primary_key_values": primary_key_values,
+                                                "source_viewer_locator": sqlite_locator,
+                                                "sqlite_row_locator": sqlite_locator,
+                                                "review_note_citation": sqlite_row_review_note_citation(sqlite_locator),
+                                            }
+                                        )
+                                # WHY: one evidence row can hold more hits than the page has room for; the resume point
+                                # then names the row and how many of its hits were returned, so none is lost.
+                                returned_hits = resume_row_hits if position == 0 and page_row_index == 0 else 0
+                                row_matches = row_matches[returned_hits:]
+                                room = limit - len(matches)
+                                matches.extend(row_matches[:room])
+                                cut_row = len(row_matches) > room
+                                if not cut_row:
+                                    next_row_number = row_number + 1
+                                if cut_row or len(matches) >= limit:
+                                    result_limit_reached = True
+                                    next_resume_state = resume_at(position, next_row_number, "result-limit")
+                                    if next_resume_state is not None and cut_row:
+                                        next_resume_state["row_hits_returned"] = returned_hits + room
+                                    return matches, True, search_diagnostics()
                         finally:
                             # A mid-iteration cursor keeps the snapshot file locked on
                             # Windows and breaks tempdir cleanup; always finalize it.
                             row_cursor.close()
-                except sqlite3.OperationalError as exc:
-                    if not (_sqlite_interrupted(exc) and budget.request.reason is None and table_budget.reason is not None):
+                except sqlite3.DatabaseError as exc:
+                    if not _sqlite_interrupted(exc):
+                        # WHY: a virtual table whose module or tokenizer this SQLite lacks (Thunderbird's mozporter) or a
+                        # damaged page fails one table; it is skipped and disclosed, the others are still searched.
+                        truncated_tables.append(table)
+                        skipped_tables.append(
+                            {"table": table, "reason": f"sqlite-error: {exc}", "next_row_number": next_row_number}
+                        )
+                        continue
+                    if budget.request.reason is not None or table_budget.reason is None:
                         raise
                     truncated_tables.append(table)
                     if next_row_number > table_start_row_number:
                         # WHY: a table still returning evidence rows is not dropped; the SQLite search stops here and
                         # the resume state continues this table from its next row.
-                        next_resume_state = {
-                            "table": table,
-                            "next_row_number": next_row_number,
-                            "reason": "sqlite-table-time-budget",
-                            "scanned_row_count": scanned_rows,
-                            "match_count": len(matches),
-                        }
+                        next_resume_state = resume_at(position, next_row_number, "sqlite-table-time-budget")
                         break
                     # WHY: a runaway evidence SQLite VIEW that returned no row is skipped and disclosed so the remaining tables are still searched.
                     skipped_tables.append(
@@ -2029,31 +2124,22 @@ def search_sqlite_file(
                             "time_budget_seconds": SQLITE_SEARCH_TABLE_SECONDS,
                         }
                     )
+            if next_resume_state is None:
+                next_resume_state = resume_at(len(queue), 1, "sqlite-row-scan-limit")
         except sqlite3.OperationalError as exc:
             if not (table and _sqlite_interrupted(exc) and budget.request.reason is not None):
                 raise
             # WHY: an evidence SQLite VIEW can stall a search; keep the rows already matched and resume from this row.
             time_budget_exceeded = True
             truncated_tables.append(table)
-            resume_at: tuple[str, int] | None = (table, next_row_number)
             # WHY: a table that had most of the request budget and yielded no row would pin the resume point
             # forever; skip it (disclosed) so the evidence in later tables is still reached.
-            if next_row_number == table_start_row_number and (
+            stalled = next_row_number == table_start_row_number and (
                 time.monotonic() - table_started_at >= budget.request.seconds / 2
-            ):
-                skipped_tables.append({"table": table, "reason": "sqlite-time-budget", "next_row_number": next_row_number})
-                later_tables = tables[table_index + 1 :]
-                resume_at = (later_tables[0], 1) if later_tables else None
-            # WHY: the time-budget point is past any earlier row-scan-limit point, so no SQLite table is rescanned on resume.
-            next_resume_state = (
-                {
-                    "table": resume_at[0],
-                    "next_row_number": resume_at[1],
-                    "reason": "sqlite-time-budget",
-                    "scanned_row_count": scanned_rows,
-                    "match_count": len(matches),
-                }
-                if resume_at
-                else None
             )
+            if stalled:
+                skipped_tables.append({"table": table, "reason": "sqlite-time-budget", "next_row_number": next_row_number})
+                position += 1
+                next_row_number = queue[position][1] if position < len(queue) else 1
+            next_resume_state = resume_at(position, next_row_number, "sqlite-time-budget")
     return matches, bool(truncated_tables), search_diagnostics()

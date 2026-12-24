@@ -417,9 +417,17 @@ class CaseWorkspace:
                 else:
                     algorithm = ""
                     status, message = "computed", "EWF 내장 해시 알고리즘을 지원하지 않아 계산값만 기록했습니다"
+            elif source_is_e01 and not media_available:
+                algorithm = ""
+                status = "computed"
+                message = (
+                    f"EWF 매체를 복호화할 수 없어 매체 해시를 계산하지 못했습니다(컨테이너 파일 해시만 기록): "
+                    f"{media.get('reason') or '알 수 없는 오류'}"
+                )
             else:
                 algorithm = ""
-                status, message = "computed", "기대 해시가 없어 계산값만 기록했습니다 (파일·컨테이너 바이트 기준)"
+                basis = "EWF 매체(복호화) 바이트 기준" if source_is_e01 else "파일·컨테이너 바이트 기준"
+                status, message = "computed", f"기대 해시가 없어 계산값만 기록했습니다 ({basis})"
             # The compared algorithm is stored with the outcome: the seal names it (audit 2026-11-29 #9).
             self.intake.set_evidence_hash(
                 citation_id,

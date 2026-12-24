@@ -67,6 +67,7 @@ from .tree import build_run_tree, read_output_key
 # Collections counted as one bar each (artifact kinds get one bar per kind).
 HISTOGRAM_COLLECTIONS = ("files", "docs", "timeline", "indicators")
 RELATED_MEDIA_PATH_LIMIT = 20
+REVIEW_HISTORY_LIMIT = 200
 
 
 class CaseTagCreateRequest(BaseModel):
@@ -474,7 +475,9 @@ def build_review_tools_router(
                     return payload
                 target_type, target_id = hit
             payload["target_type"], payload["target_id"] = target_type, target_id
-            entries = review_mark_history_entries(connection, case_id, target_type, target_id)
+            entries = review_mark_history_entries(connection, case_id, target_type, target_id, limit=REVIEW_HISTORY_LIMIT + 1)
+            payload["truncated"] = len(entries) > REVIEW_HISTORY_LIMIT
+            entries = entries[:REVIEW_HISTORY_LIMIT]
             # WHY: the case-memory notes that cite the row at a verdict version: "이 표시의 근거 결정 MEM-n".
             refs = memory_refs_for_target(connection, case_id, target_type, target_id)
             for entry in entries:

@@ -25,6 +25,10 @@ SQLITE_PREVIEW_ROW_LIMIT = 10
 SQLITE_PREVIEW_COLUMN_LIMIT = 12
 
 
+# WHY: Chrome's downloads table has over 30 columns; a page that shows 12 of them hides evidence values.
+SQLITE_TABLE_PAGE_COLUMN_LIMIT = 200
+
+
 SQLITE_TABLE_PAGE_MAX_ROWS = 500
 
 
@@ -103,6 +107,9 @@ MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS = 2_000_000
 
 
 MEDIA_TRANSCRIPT_PREVIEW_CHARS = 8000
+
+
+MEDIA_TRANSCRIPT_READ_MAX_BYTES = 20 * 1024 * 1024
 
 
 MEDIA_TRANSCRIPT_SUFFIXES = (".srt", ".vtt", ".txt", ".transcript.txt", ".ocr.txt")

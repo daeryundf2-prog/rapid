@@ -133,6 +133,11 @@ def iter_evidence_files(
     )
 
 
+def unreadable_summary(stats: WalkStats) -> dict[str, object]:
+    """Folders and files the walk could not open: they were not examined, so the summary names them."""
+    return {"unreadable_path_count": len(stats.unreadable_paths), "unreadable_paths": stats.unreadable_paths[:200]}
+
+
 class _Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -222,7 +227,7 @@ def run_carve(ctx: AnalysisContext) -> None:
         for path in iter_evidence_files(ctx, root, walk_stats):
             if allowed and path.suffix.lower() not in allowed:
                 continue
-            out.write(json.dumps(str(path), ensure_ascii=False) + "\n")
+            out.write(json.dumps(str(path)) + "\n")
             source_count += 1
     try:
         _carve_sources(ctx, options, root, signatures, spool, source_count, walk_stats)
@@ -255,6 +260,7 @@ def _carve_sources(
     rejected_rows = 0
     scanned_files = 0
     scanned_bytes = 0
+    byte_capped = 0
     kind_counts: Counter[str] = Counter()
     status_counts: Counter[str] = Counter()
     skipped: list[dict[str, object]] = []
@@ -343,6 +349,7 @@ def _carve_sources(
             continue
         scanned_files += 1
         scanned_bytes += scanned
+        byte_capped += size > options.max_scan_bytes
         ctx.advance(message=f"{path.name} · 후보 {candidates}건")
     if cap_reached or candidates >= options.max_candidates:
         # Remaining sources are skipped by the cap: the job is done, not 2% done.
@@ -355,6 +362,7 @@ def _carve_sources(
             # Symlinks/junctions are never followed (evidence integrity); counted here.
             "skipped_link_count": walk_stats.skipped_links,
             "pruned_output_dir_count": walk_stats.pruned_dirs,
+            **unreadable_summary(walk_stats),
             "scanned_file_count": scanned_files,
             "scanned_byte_count": scanned_bytes,
             "candidate_count": candidates,
@@ -367,7 +375,13 @@ def _carve_sources(
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
             "extract_dir": str(carved_dir) if options.extract else None,
-            "limitation": "시그니처 카빙은 선별 보조 수단입니다. 후보는 헥스 뷰어에서 offset을 확인한 뒤 인용하세요.",
+            "byte_capped_source_count": byte_capped,
+            "limitation": "시그니처 카빙은 선별 보조 수단입니다. 후보는 헥스 뷰어에서 offset을 확인한 뒤 인용하세요."
+            + (
+                f" 파일당 스캔 상한({options.max_scan_bytes:,}바이트)보다 큰 파일 {byte_capped:,}개는 앞부분만 검사했습니다."
+                if byte_capped
+                else ""
+            ),
         }
     )
 
@@ -507,6 +521,7 @@ def run_url_carve(ctx: AnalysisContext) -> None:
     state = UrlCarveState(url_classes, options.max_candidates)
     tally = _UrlCarveTally(ctx)
     scanned_bytes = 0
+    byte_capped = 0
     skipped: list[dict[str, object]] = []
     for path, kind in sources:
         ctx.check_cancel()
@@ -527,6 +542,7 @@ def run_url_carve(ctx: AnalysisContext) -> None:
             ctx.advance()
             continue
         scanned_bytes += scanned
+        byte_capped += scanned < size
         for entry in sorted(entries, key=lambda item: int(item.get("offset") or 0)):
             tally.write(
                 entry,
@@ -556,6 +572,8 @@ def run_url_carve(ctx: AnalysisContext) -> None:
             "url_class_counts": dict(tally.class_counts),
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
+            "byte_capped_source_count": byte_capped,
+            **unreadable_summary(walk_stats),
             **image_summary,
             "limitation": (
                 "URL 카빙 후보는 페이지 파일·미할당 영역·메모리 덤프에 남은 URL 문자열입니다. 방문했다는 증거가 아니며 "
@@ -1873,7 +1891,7 @@ def _locator_path(scope: RunScope, locator: str) -> str:
         if not text.startswith(prefix):
             continue
         tail = text[len(prefix):]
-        if not tail.isdigit():
+        if not (tail.isascii() and tail.isdigit()):
             raise HTTPException(status_code=400, detail=f"로케이터 형식이 올바르지 않습니다: {locator}")
         index = int(tail)
         if kind is not None:
@@ -1909,7 +1927,12 @@ def prepare_ocr_batch(options: OcrBatchOptions, scope: RunScope) -> dict[str, ob
     return payload
 
 
-def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
+def _media_image_paths(scope: RunScope, limit: int, has_result: Callable[[Path], bool]) -> tuple[list[Path], bool]:
+    """``(images, more)``: every listed image that already has a result and at most ``limit`` others.
+
+    WHY: results copied from an earlier batch must not use up the limit, or the images after the first
+    ``limit`` could never be read; ``more`` says some are left.
+    """
     from ...core.search import IMAGE_EXTS
 
     loaded = _artifact_payload(scope, "media-image")
@@ -1919,6 +1942,7 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
     roots = scope.input_roots()
     seen: set[str] = set()
     paths: list[Path] = []
+    pending = 0
     for _index, row in iter_artifact_records(payload, payload_path=payload_path):
         raw = str(row.get("path") or "")
         if not raw or raw in seen:
@@ -1930,10 +1954,12 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
         resolved = path.resolve()
         if not any(resolved == root or is_relative_to(resolved, root) for root in roots):
             continue
+        if not has_result(resolved):
+            if pending >= limit:
+                return paths, True
+            pending += 1
         paths.append(resolved)
-        if len(paths) >= limit:
-            break
-    return paths
+    return paths, False
 
 
 def _default_ocr_engine():
@@ -2065,15 +2091,29 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
     import time
 
     options: OcrBatchOptions = ctx.options  # type: ignore[assignment]
-    if options.resolved_paths is not None:
-        paths = [Path(item) for item in options.resolved_paths]
-    else:
-        ctx.set_message("미디어 이미지 목록 작성 중")
-        paths = _media_image_paths(ctx.scope, options.max_items)
     languages = "+".join(options.languages)
-    ctx.set_total(len(paths), unit="이미지", message=f"이미지 {len(paths)}장")
     own_id = str(ctx.state.get("analysis_id"))
     earlier = [state for state in ANALYSIS_RUNNER.list_states(ctx.scope.output_dir) if state.get("analysis_id") != own_id]
+
+    def stored(path: Path) -> dict[str, object] | None:
+        """The earlier result this batch copies instead of reading ``path`` again."""
+        found = find_ocr_result(ctx.scope.output_dir, path, states=earlier, languages=languages)
+        if found is None and not options.retry_failures:
+            found = find_ocr_result(ctx.scope.output_dir, path, states=earlier, include_failed=True, languages=languages)
+        return found
+
+    if options.resolved_paths is not None:
+        paths = [Path(item) for item in options.resolved_paths]
+        capped = len(options.target.locators or ()) > options.max_items
+    else:
+        ctx.set_message("미디어 이미지 목록 작성 중")
+        paths, capped = _media_image_paths(ctx.scope, options.max_items, lambda path: stored(path) is not None)
+    cap_note = ""
+    if capped and options.resolved_paths is not None:
+        cap_note = f" 고른 {len(options.target.locators or ()):,}개 중 앞 {options.max_items:,}개만 처리했습니다. 최대 항목 수를 늘리세요."
+    elif capped:
+        cap_note = f" 한 번에 {options.max_items:,}장까지만 OCR하므로 남은 이미지가 있습니다. 다시 실행하면 이어서 처리합니다."
+    ctx.set_total(len(paths), unit="이미지", message=f"이미지 {len(paths)}장")
     engine = None
     counts: Counter[str] = Counter()
     reused = 0
@@ -2090,7 +2130,10 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
                 "languages": options.languages,
                 "engine_error": engine_error,
                 "engine_error_detail": engine_detail,
-                "limitation": "OCR 텍스트는 원본 이미지와 대조한 뒤 인용하세요.",
+                "max_items": options.max_items,
+                "max_items_reached": capped,
+                "limitation": "OCR 텍스트는 원본 이미지와 대조한 뒤 인용하세요."
+                + cap_note,
             }
         )
 
@@ -2102,9 +2145,7 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
 
     for path in paths:
         ctx.check_cancel()
-        previous = find_ocr_result(ctx.scope.output_dir, path, states=earlier)
-        if previous is None and not options.retry_failures:
-            previous = find_ocr_result(ctx.scope.output_dir, path, states=earlier, include_failed=True)
+        previous = stored(path)
         if previous is not None:
             details = korean_ocr_row_details({key: previous.get(key) for key in OCR_DETAIL_KEYS})
             details["reused_from"] = previous.get("analysis_id")
@@ -2220,17 +2261,24 @@ def _ocr_index(rows_path: Path, row_count: int) -> _OcrIndex:
     return index
 
 
+def _same_ocr_languages(stored: object, wanted: str | None) -> bool:
+    # WHY: tesseract reads only the scripts of its languages; an English pass over a Korean image is not its Korean text.
+    return not wanted or not stored or set(str(stored).split("+")) == set(wanted.split("+"))
+
+
 def find_ocr_result(
     output_dir: Path,
     source_path: Path | str,
     *,
     states: list[dict[str, object]] | None = None,
     include_failed: bool = False,
+    languages: str | None = None,
 ) -> dict[str, object] | None:
     """Newest stored ``ocr-batch`` result for ``source_path`` (``details`` + ``analysis_id``).
 
     Published rows survive a batch failure. Failed rows are skipped unless
-    ``include_failed`` (older text then wins over a newer failure).
+    ``include_failed`` (older text then wins over a newer failure); with
+    ``languages`` so are rows read with other OCR languages.
     ``states`` is the run's analysis list (newest first), taken once per batch
     by callers that loop. The image viewer checks it before reporting "no OCR
     sidecar". The returned ``source_path`` is the row's recorded path, not the
@@ -2247,7 +2295,7 @@ def find_ocr_result(
         except OSError:
             # WHY: An unreadable JSONL prefix cannot disqualify an older OCR result.
             continue
-        if found is None:
+        if found is None or not _same_ocr_languages(found.get("language"), languages):
             continue
         if found.get("status") == "failed" and not include_failed:
             continue
@@ -2298,6 +2346,7 @@ def run_memory_import(ctx: AnalysisContext) -> None:
             "volatility_output_dir": str(directory),
             "file_count": len(files),
             "skipped_link_count": walk_stats.skipped_links,
+            **unreadable_summary(walk_stats),
             "imported_file_count": len(seen_sources),
             "artifact_type_counts": dict(type_counts),
         }
@@ -2627,24 +2676,34 @@ class TriageFlagsOptions(_Options):
         return self
 
 
-def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None = None):
-    """Engine inputs of a run: per-kind artifacts outputs, the files output and completed analyses some rule reads."""
-    from ...core.triage_rules import load_catalog
-    from ...core.triage_rules.engine import TriageInputs, build_rules
-    from ...core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
-
+def _row_output_paths(scope: RunScope) -> tuple[dict[str, Path], Path | None]:
+    """``({artifact kind: output path}, files output path)`` of the run, for the rule and derived engines."""
     outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
     artifacts: dict[str, Path] = {}
     files_path: Path | None = None
     for name in sorted(outputs):
         try:
             path = scope.store.output_path(scope.run_id, str(name))
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
+        except FileNotFoundError as exc:
+            # WHY: an evidence output that is gone is handed on, so the engine reports it as an unread source
+            # instead of a result that looks complete.
+            path = Path(str(exc))
+        except (KeyError, RuntimeError, OSError):
             continue
         if str(name).startswith("artifacts_"):
             artifacts[str(name).removeprefix("artifacts_")] = path
         elif name == "files":
             files_path = path
+    return artifacts, files_path
+
+
+def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None = None):
+    """Engine inputs of a run: per-kind artifacts outputs, the files output and completed analyses some rule reads."""
+    from ...core.triage_rules import load_catalog
+    from ...core.triage_rules.engine import TriageInputs, build_rules
+    from ...core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
+
+    artifacts, files_path = _row_output_paths(scope)
     analyses: list[tuple[str, str, Path, int]] = []
     if include_analyses:
         rules = build_rules(load_catalog())
@@ -2734,18 +2793,7 @@ def derived_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | Non
     from ...core.derived.engine import SKIPPED_ANALYSIS_KINDS
     from ...core.triage_rules.engine import TriageInputs
 
-    outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
-    artifacts: dict[str, Path] = {}
-    files_path: Path | None = None
-    for name in sorted(outputs):
-        try:
-            path = scope.store.output_path(scope.run_id, str(name))
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
-            continue
-        if str(name).startswith("artifacts_"):
-            artifacts[str(name).removeprefix("artifacts_")] = path
-        elif name == "files":
-            files_path = path
+    artifacts, files_path = _row_output_paths(scope)
     analyses: list[tuple[str, str, Path, int]] = []
     if include_analyses:
         for state in ANALYSIS_RUNNER.list_states(scope.output_dir):

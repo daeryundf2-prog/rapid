@@ -4,6 +4,7 @@ import base64
 import binascii
 import datetime as dt
 import hashlib
+import io
 import json
 import mimetypes
 import re
@@ -11,6 +12,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 from fastapi import HTTPException
@@ -37,8 +39,10 @@ from ...core.case_report import (
 )
 from ...core.doc_text import decode_text_with, detect_and_decode_text
 from ...core.docs import (
+    BOUNDED_MAIL_CONTAINER_SCAN_LIMIT,
     SUPPORTED_DOC_EXTS,
     TEXT_EXTS,
+    extract_document_text,
     extract_redacted_text,
     extract_text,
     redact_document_text,
@@ -49,7 +53,11 @@ from ...core.jobs import (
     is_relative_to,
 )
 from ...core.large_case_controls import build_source_search_full_cursor_contract
-from ...core.review_submission import review_mark_bookmarks, with_review_marks
+from ...core.review_submission import (
+    ReviewMarksUnreadableError,
+    review_mark_bookmarks,
+    with_review_marks,
+)
 from ...core.source_paths import (
     candidate_source_paths,
     source_path_resolution_diagnostics,
@@ -122,6 +130,7 @@ from .previews import (
     build_json_preview_from_text,
     build_plist_preview,
     build_xml_preview,
+    read_preview_text,
     write_json_file,
 )
 from .search import (
@@ -647,12 +656,15 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
     case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
     database, case_id = canonical_run_case(job.summary, run_id)
     outputs = job.summary.get("outputs")
-    marks = review_mark_bookmarks(
-        database,
-        case_id,
-        outputs if isinstance(outputs, Mapping) else {},
-        output_dir=served_run_output_dir(job),
-    )
+    try:
+        marks = review_mark_bookmarks(
+            database,
+            case_id,
+            outputs if isinstance(outputs, Mapping) else {},
+            output_dir=served_run_output_dir(job),
+        )
+    except ReviewMarksUnreadableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return with_review_marks(case_payload, marks) if marks else case_payload
 
 
@@ -989,7 +1001,9 @@ def write_submission_audit(
 
 def write_run_validation_package_audit(store: RunJobStore, run_id: str, package_path: Path) -> None:
     job = get_job(store, run_id)
-    input_files = [("run-summary", Path(str(job.summary["outputs"]["summary"])))] if job.summary else []
+    outputs = job.summary.get("outputs") if job.summary else None
+    summary_path = outputs.get("summary") if isinstance(outputs, Mapping) else None
+    input_files = [("run-summary", Path(str(summary_path)))] if summary_path else []
     case_path = default_case_path(store, run_id)
     if case_path.is_file():
         input_files.append(("case-json", case_path))
@@ -1232,11 +1246,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             payload["message"] = f"Text extraction failed: {exc}"
             return payload
     elif stat.st_size <= 2_000_000 and not is_probably_binary(source_path):
-        try:
-            raw = source_path.read_text(encoding="utf-8", errors="ignore")
-        except UnicodeError as exc:
-            payload["message"] = f"Text decoding failed: {exc}"
-            return payload
+        raw = read_preview_text(source_path)
         text = redact_document_text(source_path, raw)
         redacted = text != raw
 
@@ -1621,6 +1631,15 @@ def build_source_search(
                     max_pdf_stream_decompressed_bytes=max_plain_text_bytes,
                 )
                 matches = search_text_content(text, normalized, limit=limit, context=context)
+                if kind in {"msg", "ost", "pst"} and stat.st_size > BOUNDED_MAIL_CONTAINER_SCAN_LIMIT:
+                    truncated = True
+                    message = f"Only the first {BOUNDED_MAIL_CONTAINER_SCAN_LIMIT:,} bytes of this mail container were searched."
+                elif not text and stat.st_size:
+                    # WHY: an encrypted or scanned document yields no text; zero hits in it is not a searched document.
+                    extracted = extract_document_text(source_path, kind, max_input_bytes=max_plain_text_bytes)
+                    if extracted.status != "ok":
+                        searchable = False
+                        message = f"No searchable text ({extracted.status}): {extracted.reason}"
         except HTTPException:
             raise
         except Exception as exc:
@@ -2006,7 +2025,10 @@ def source_search_report_draft_profile(
 def encode_source_search_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
     safe_state = {
         key: state[key]
-        for key in ("table", "next_row_number", "reason", "scanned_row_count", "match_count", "rowid")
+        for key in (
+            "table", "next_row_number", "reason", "scanned_row_count", "match_count", "rowid", "deferred", "deferred_only",
+            "row_hits_returned",
+        )
         if key in state
     }
     payload = {
@@ -2039,6 +2061,7 @@ def decode_source_search_resume_token(
     state = payload.get("state")
     if not isinstance(state, Mapping) or not state.get("table") or "next_row_number" not in state:
         raise HTTPException(status_code=400, detail="sqlite_resume_token is missing resume state")
+    deferred = state.get("deferred")
     return {
         "table": str(state.get("table") or ""),
         "next_row_number": max(1, optional_int_for_api(state.get("next_row_number")) or 1),
@@ -2046,13 +2069,20 @@ def decode_source_search_resume_token(
         "scanned_row_count": optional_int_for_api(state.get("scanned_row_count")) or 0,
         "match_count": optional_int_for_api(state.get("match_count")) or 0,
         "rowid": state.get("rowid", ""),
+        "deferred": [
+            (str(item[0]), max(1, optional_int_for_api(item[1]) or 1))
+            for item in (deferred if isinstance(deferred, list) else [])
+            if isinstance(item, list) and len(item) == 2
+        ],
+        "deferred_only": state.get("deferred_only") is True,
+        "row_hits_returned": max(0, optional_int_for_api(state.get("row_hits_returned")) or 0),
     }
 
 
 def encode_source_search_file_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
     safe_state = {
         key: state[key]
-        for key in ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset")
+        for key in ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset", "hits_returned_at_offset")
         if key in state
     }
     payload = {
@@ -2091,6 +2121,7 @@ def decode_source_search_file_resume_token(
         "scanned_bytes": optional_int_for_api(state.get("scanned_bytes")) or 0,
         "match_count": optional_int_for_api(state.get("match_count")) or 0,
         "last_match_offset": optional_int_for_api(state.get("last_match_offset")),
+        "hits_returned_at_offset": max(0, optional_int_for_api(state.get("hits_returned_at_offset")) or 0),
     }
 
 
@@ -2128,23 +2159,72 @@ def search_plain_text_file(
 ) -> tuple[list[dict[str, object]], bool]:
     matches: list[dict[str, object]] = []
     truncated = False
-    with source_path.open("r", encoding="utf-8", errors="ignore") as handle:
-        for line_number, line in enumerate(handle, start=1):
-            lowered = line.lower()
-            for keyword in keywords:
-                for match in re.finditer(re.escape(keyword), lowered):
-                    matches.append(
-                        {
-                            "keyword": keyword,
-                            "line": line_number,
-                            "offset": match.start(),
-                            "snippet": snippet_around(line.rstrip("\n"), match.start(), len(keyword), context=context),
-                        }
-                    )
-                    if len(matches) >= limit:
-                        truncated = True
-                        return matches, truncated
+    for line_number, line in enumerate(io.StringIO(read_preview_text(source_path)), start=1):
+        lowered = line.lower()
+        for keyword in keywords:
+            for match in re.finditer(re.escape(keyword), lowered):
+                matches.append(
+                    {
+                        "keyword": keyword,
+                        "line": line_number,
+                        "offset": match.start(),
+                        "snippet": snippet_around(line.rstrip("\n"), match.start(), len(keyword), context=context),
+                    }
+                )
+                if len(matches) >= limit:
+                    truncated = True
+                    return matches, truncated
     return matches, truncated
+
+
+class _ByteNeedle(NamedTuple):
+    keyword: str
+    encoding: str
+    raw: bytes
+
+
+# WHY: Windows binaries, registry exports and logs hold their text as UTF-16LE or the Korean ANSI code page (CP949).
+BYTE_SEARCH_ENCODINGS = ("utf-8", "utf-16-le", "cp949")
+# WHY: a two-byte needle (one Hangul syllable) occurs by chance about every 64 KiB of binary evidence.
+BYTE_SEARCH_MIN_ALTERNATE_BYTES = 4
+
+
+def _byte_needles(keywords: Sequence[str]) -> list[_ByteNeedle]:
+    needles: list[_ByteNeedle] = []
+    for keyword in keywords:
+        seen: set[bytes] = set()
+        for encoding in BYTE_SEARCH_ENCODINGS:
+            raw = keyword.encode(encoding, errors="ignore").lower()
+            if not raw or raw in seen or (encoding != "utf-8" and len(raw) < BYTE_SEARCH_MIN_ALTERNATE_BYTES):
+                continue
+            seen.add(raw)
+            needles.append(_ByteNeedle(keyword, encoding, raw))
+    return needles
+
+
+def _find_needle(data: bytes, lowered: bytes, needle: _ByteNeedle, start: int) -> int:
+    index = lowered.find(needle.raw, start)
+    # WHY: ``bytes.lower`` also folds the A-Z range inside two-byte Hangul codes, so such a hit is checked as text.
+    while index >= 0 and needle.encoding != "utf-8":
+        if data[index : index + len(needle.raw)].decode(needle.encoding, "replace").lower() == needle.keyword:
+            break
+        index = lowered.find(needle.raw, index + 1)
+    return index
+
+
+def _byte_match(data: bytes, index: int, needle: _ByteNeedle, *, context: int, base_offset: int = 0) -> dict[str, object]:
+    snippet = data[max(0, index - context) : index + len(needle.raw) + context]
+    offset = base_offset + index
+    return {
+        "keyword": needle.keyword,
+        "encoding": needle.encoding,
+        "line": f"byte:{offset}",
+        "offset": offset,
+        "offset_hex": f"0x{offset:08x}",
+        "byte_length": len(needle.raw),
+        "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
+        "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
+    }
 
 
 def search_binary_file(
@@ -2157,30 +2237,14 @@ def search_binary_file(
     data = source_path.read_bytes()
     lowered = data.lower()
     matches: list[dict[str, object]] = []
-    for keyword in keywords:
-        needle = keyword.encode("utf-8", errors="ignore").lower()
-        if not needle:
-            continue
+    for needle in _byte_needles(keywords):
         start = 0
         while len(matches) < limit:
-            index = lowered.find(needle, start)
+            index = _find_needle(data, lowered, needle, start)
             if index < 0:
                 break
-            snippet_start = max(0, index - context)
-            snippet_end = min(len(data), index + len(needle) + context)
-            snippet = data[snippet_start:snippet_end]
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": f"byte:{index}",
-                    "offset": index,
-                    "offset_hex": f"0x{index:08x}",
-                    "byte_length": len(needle),
-                    "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
-                    "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
-                }
-            )
-            start = index + max(len(needle), 1)
+            matches.append(_byte_match(data, index, needle, context=context))
+            start = index + len(needle.raw)
     matches.sort(key=lambda item: int(item["offset"]))
     return matches[:limit], len(matches) >= limit
 
@@ -2197,9 +2261,8 @@ def search_large_byte_window_file(
     stat = source_path.stat()
     file_size = stat.st_size
     start_offset = min(max(0, optional_int_for_api((resume_state or {}).get("next_offset")) or 0), file_size)
-    needles = [(keyword, keyword.encode("utf-8", errors="ignore").lower()) for keyword in keywords if keyword]
-    needles = [(keyword, needle) for keyword, needle in needles if needle]
-    overlap = min(max((len(needle) for _, needle in needles), default=1) + context, 1_048_576)
+    needles = _byte_needles(keywords)
+    overlap = min(max((len(needle.raw) for needle in needles), default=1) + context, 1_048_576)
     scan_bytes = max(1, int(max_scan_bytes))
     scan_end_offset = min(file_size, start_offset + scan_bytes)
     read_end_offset = min(file_size, scan_end_offset + overlap)
@@ -2207,51 +2270,42 @@ def search_large_byte_window_file(
     matches: list[dict[str, object]] = []
     result_limit_reached = False
     last_match_offset: int | None = None
+    returned_at_start = optional_int_for_api((resume_state or {}).get("hits_returned_at_offset")) or 0
+    upcoming: list[int] = []
     if read_length:
         with source_path.open("rb") as handle:
             handle.seek(start_offset)
             data = handle.read(read_length)
         lowered = data.lower()
-        local_start = 0
+        upcoming = [_find_needle(data, lowered, needle, 0) for needle in needles]
+        for i in [i for i, index in enumerate(upcoming) if index == 0][:returned_at_start]:
+            upcoming[i] = _find_needle(data, lowered, needles[i], len(needles[i].raw))
         while len(matches) < limit:
-            found: tuple[int, str, bytes] | None = None
-            for keyword, needle in needles:
-                index = lowered.find(needle, local_start)
-                if index >= 0 and (found is None or index < found[0]):
-                    found = (index, keyword, needle)
-            if found is None:
+            found = min(((index, i) for i, index in enumerate(upcoming) if index >= 0), default=None)
+            if found is None or start_offset + found[0] >= scan_end_offset:
                 break
-            index, keyword, needle = found
-            absolute_offset = start_offset + index
-            if absolute_offset >= scan_end_offset:
-                break
-            snippet_start = max(0, index - context)
-            snippet_end = min(len(data), index + len(needle) + context)
-            snippet = data[snippet_start:snippet_end]
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": f"byte:{absolute_offset}",
-                    "offset": absolute_offset,
-                    "offset_hex": f"0x{absolute_offset:08x}",
-                    "byte_length": len(needle),
-                    "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
-                    "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
-                }
-            )
-            last_match_offset = absolute_offset
-            local_start = index + max(len(needle), 1)
+            index, i = found
+            matches.append(_byte_match(data, index, needles[i], context=context, base_offset=start_offset))
+            last_match_offset = start_offset + index
+            # WHY: only the matched keyword moves on; another keyword's hit may overlap it ("비밀", "비밀번호").
+            upcoming[i] = _find_needle(data, lowered, needles[i], index + len(needles[i].raw))
         if len(matches) >= limit:
             result_limit_reached = True
     matches.sort(key=lambda item: int(item["offset"]))
     next_resume_state: dict[str, object] | None = None
     if result_limit_reached and last_match_offset is not None:
+        # WHY: two keywords ("비밀", "비밀번호") can hit one offset; a page that ends between them resumes at that
+        # offset past the hits already returned there.
+        at_offset = sum(1 for item in matches if item["offset"] == last_match_offset)
+        at_offset += returned_at_start if last_match_offset == start_offset else 0
+        more_at_offset = any(start_offset + index == last_match_offset for index in upcoming if index >= 0)
         next_resume_state = {
-            "next_offset": min(file_size, last_match_offset + 1),
+            "next_offset": last_match_offset if more_at_offset else min(file_size, last_match_offset + 1),
             "reason": "result-limit",
             "scanned_bytes": max(0, scan_end_offset - start_offset),
             "match_count": len(matches),
             "last_match_offset": last_match_offset,
+            "hits_returned_at_offset": at_offset if more_at_offset else 0,
         }
     elif scan_end_offset < file_size:
         next_resume_state = {
@@ -2331,11 +2385,14 @@ def build_run_artifact_export(
 
     type_sources: list[ArtifactTypeSource] = []
     total_rows = 0
+    missing_outputs: list[str] = []
     for output_name, raw_path in outputs.items():
         if not str(output_name).startswith("artifacts_"):
             continue
         path = Path(str(raw_path)).expanduser().resolve()
         if not path.is_file():
+            if raw_path:
+                missing_outputs.append(str(output_name))
             continue
         head = read_artifact_output_head(path)
         # WHY: legacy inline evidence can lack a row count and only later records may have
@@ -2366,6 +2423,9 @@ def build_run_artifact_export(
         evidence_name=evidence_name,
         evidence_integrity_state=evidence_integrity_state,
     )
+    if missing_outputs:
+        # WHY: the workbook is titled "all artifacts"; an evidence type whose recorded output is gone must be named.
+        cover["빠진 산출물"] = f"{len(missing_outputs)}개 파일 없음: {', '.join(sorted(missing_outputs))}"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)

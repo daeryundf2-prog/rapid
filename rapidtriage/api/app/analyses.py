@@ -61,7 +61,7 @@ from ...core.analysis_state import (
     read_analysis_state,
 )
 from ...core.jobs import RunJob, RunJobStore, is_relative_to
-from ...core.json_safe import json_default
+from ...core.json_safe import escape_lone_surrogates, json_default
 from ...core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -758,7 +758,13 @@ class AnalysisContext:
                 self._rows_handle = self.rows_path.open("ab")
 
     def write_row(self, row: Mapping[str, object]) -> None:
-        line = json.dumps(row, ensure_ascii=False, default=json_default).encode("utf-8") + b"\n"
+        try:
+            line = json.dumps(row, ensure_ascii=False, default=json_default).encode("utf-8") + b"\n"
+        except UnicodeEncodeError:
+            # WHY: an evidence name or JSON string can hold a lone UTF-16 surrogate, which UTF-8 cannot; it is
+            # written as its \udXXX text, as in the artifact outputs, instead of failing the analysis.
+            escaped, _count = escape_lone_surrogates(json.loads(json.dumps(row, default=json_default)))
+            line = json.dumps(escaped, ensure_ascii=False).encode("utf-8") + b"\n"
         with self.lock:
             self.open_rows()
             assert self._rows_handle is not None

@@ -14,6 +14,7 @@ from fastapi.responses import (
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.jobs import RunJobStore
+from ...core.json_safe import escape_lone_surrogates
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import archive_entry_response, resolve_allowed_source_target
@@ -192,7 +193,9 @@ def build_media_router(
         if "::" in path:
             entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
             if isinstance(entry, ArchiveEntry):
-                return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+                # WHY: a JSON string cut inside an emoji parses to a lone surrogate, which no UTF-8 answer can hold.
+                archived = build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+                return escape_lone_surrogates(archived)[0]
         source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
         if source_path.is_dir():
             return build_directory_preview(run_id, source_path)
@@ -205,7 +208,7 @@ def build_media_router(
                 # Reuse the OCR-batch result of this exact file instead of re-running OCR;
                 # it also outranks a text file that only shares the image's stem.
                 image["ocr_sidecar"] = stored
-        return payload
+        return escape_lone_surrogates(payload)[0]
 
 
     @router.get("/api/runs/{run_id}/source-text")
