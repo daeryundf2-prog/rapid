@@ -324,6 +324,27 @@ class ActivityRow:
     basis: str
     other_time: str = ""
     other_time_label: str = ""
+    time_zone: str = ""
+    other_time_zone: str = ""
+
+
+_ISO_OFFSET_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$", re.IGNORECASE)
+
+
+def _time_zone(details: Mapping[str, object], field: str) -> str:
+    """The zone label of a time field: the row's own, ``local-unknown`` for a wall clock without one, ``""`` for an instant."""
+    value = str(details.get(field) or "")
+    if not value:
+        return ""
+    declared = details.get(f"{field}_timezone") or (
+        details.get("timestamp_timezone") if value == str(details.get("timestamp") or "") else None
+    )
+    if declared:
+        return str(declared)
+    # WHY: evidence semantics: WebCache keeps this visit time as the PC's wall clock, whatever its text looks like.
+    if field == "last_visited_local_at" or not _ISO_OFFSET_RE.search(value):
+        return "local-unknown"
+    return ""
 
 
 def build_sid_name_map(account_rows: Iterable[Mapping[str, object]]) -> dict[str, str]:
@@ -371,10 +392,12 @@ def classify_row(
     if category == WEB_VISIT and target.lower().startswith("file:"):
         # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
         category = DOCUMENT_OPEN
-    other = next(((str(details[name]), label) for name, label in rule.other_times if details.get(name)), ("", ""))
+    time_field = next((name for name in rule.time_fields if details.get(name) not in (None, "")), "")
+    other_field, other_label = next(((name, label) for name, label in rule.other_times if details.get(name)), ("", ""))
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(
-        time=_first_present(details, rule.time_fields),
+        time=str(details[time_field]) if time_field else "",
+        time_zone=_time_zone(details, time_field) if time_field else "",
         user_raw=user_raw,
         user_display=user_raw,
         action=category,
@@ -383,8 +406,9 @@ def classify_row(
         app=app,
         direct=direct,
         basis=basis or artifact_type,
-        other_time=other[0],
-        other_time_label=other[1],
+        other_time=str(details[other_field]) if other_field else "",
+        other_time_label=other_label,
+        other_time_zone=_time_zone(details, other_field) if other_field else "",
     )
 
 
@@ -430,6 +454,8 @@ def aggregate_user_activity(
             "basis": row.basis,
             "other_time": row.other_time,
             "other_time_label": row.other_time_label,
+            "time_zone": row.time_zone,
+            "other_time_zone": row.other_time_zone,
         }
         for row in filtered
     ]

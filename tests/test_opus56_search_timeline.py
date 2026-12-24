@@ -141,15 +141,22 @@ class TriageRulesOnCollectorRowsTests(unittest.TestCase):
 
     def test_setupapi_local_time_is_cited_without_an_offset(self) -> None:
         from rapidtriage.core.triage_rules.base import FlagContext, RowView, parse_time
-        from rapidtriage.core.triage_rules.usb import NewDevice
+        from rapidtriage.core.triage_rules.usb import NewDevice, NonStorageHid
 
         record = next(record for record in self.setupapi() if record.artifact_type == "usb-setupapi-device")
-        view = RowView(kind="windows-system", collection="artifacts", source_kind="windows-system", index=0, row=record.to_dict())
+        row = record.to_dict()
+        view = RowView(kind="windows-system", collection="artifacts", source_kind="windows-system", index=0, row=row)
         ctx = FlagContext(incident_start=parse_time("2025-05-28T15:00:00Z"), incident_end=parse_time("2025-05-28T17:00:00Z"))
-        result = NewDevice().apply(view, ctx)
-        self.assertIsNotNone(result)
-        self.assertEqual(result.evidence["first_install_at"], "2025-05-29T01:00:00.123")
-        self.assertIn("시간대 미확정", result.note)
+        keyboard = NonStorageHid({"batch_min_others": 0})
+        typed = RowView(
+            kind="windows-system", collection="artifacts", source_kind="windows-system", index=0,
+            row={**row, "details": {**row["details"], "device_class": "Keyboard"}},
+        )
+        keyboard.apply(typed, ctx)
+        for result in (NewDevice().apply(view, ctx), *(found for _ref, found in keyboard.finalize(ctx))):
+            self.assertEqual(result.evidence["first_install_at"], "2025-05-29T01:00:00.123")
+            self.assertIn("시간대 미확정", result.note)
+        self.assertEqual(len(keyboard.candidates), 1)
 
 
 class SearchAndIndicatorTextTests(unittest.TestCase):

@@ -31,9 +31,9 @@ from ..sqlite_files import sqlite_file_uri
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v2"
+INDEX_VERSION = "search-index-v3"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v3"
+FLATTEN_VERSION = "flatten-v4"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS search_doc (
     ext TEXT NOT NULL DEFAULT '',
     size INTEGER,
     ts INTEGER,
+    ts_text TEXT NOT NULL DEFAULT '',
+    ts_zone TEXT NOT NULL DEFAULT '',
     ts_kind TEXT NOT NULL DEFAULT '',
     ts_family TEXT NOT NULL DEFAULT '',
     ts_labels TEXT NOT NULL DEFAULT '',

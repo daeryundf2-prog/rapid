@@ -27,10 +27,11 @@ from .row_values import (
     _int_or_none,
     _usable_text,
     capped_value,
+    doc_time,
     target_path,
     walk_values,
 )
-from .textutil import fold, normalize_hash, parse_ts_ms
+from .textutil import fold, normalize_hash
 
 ANALYSIS_DOMAINS = {
     "carve": "filesystem",
@@ -325,9 +326,10 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     parts.extend(value for _alg, value in doc.hashes)
     doc.body = parts
     for key, label in (("fs_created_at", "created"), ("fs_modified_at", "modified"), ("fs_accessed_at", "accessed"), ("fs_changed_at", "changed")):
-        millis = parse_ts_ms(row.get(key))
-        if millis is not None:
-            doc.times.append((millis, label, ()))
+        # WHY: core/models.py: an evidence file row without ``fs_timezone`` holds UTC times.
+        time = doc_time(row.get(key), label, zone=row.get("fs_timezone") or "UTC")
+        if time is not None:
+            doc.times.append(time)
     doc.fields = {
         key: row.get(key)
         for key in ("name", "extension", "size", "deletion_state", "known_good_status", "time_origin")
@@ -398,6 +400,6 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
     doc.path2 = target_path(details)
     walk_values(details, parts, set(parts), doc.text_cap, skip=frozenset({"text"}), cuts=doc.cuts)
     doc.body = parts
-    doc.times = _detail_times(details, None)
+    doc.times = _detail_times(details)
     doc.fields = _compact_fields(details)
     return doc

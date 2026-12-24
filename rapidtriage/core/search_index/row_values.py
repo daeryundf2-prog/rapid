@@ -8,7 +8,9 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
+from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
@@ -93,6 +95,15 @@ def ts_family(label: str) -> str:
 # documents of the index
 # ---------------------------------------------------------------------------
 
+class DocTime(NamedTuple):
+    """One time of a row: an instant, or (``millis`` None) a wall clock of undetermined zone kept as its ``text``."""
+
+    millis: int | None
+    kind: str
+    labels: tuple[str, ...] = ()
+    text: str = ""
+    zone: str = ""
+
 
 @dataclass
 class Doc:
@@ -114,7 +125,7 @@ class Doc:
     fields: dict[str, object] = field(default_factory=dict)
     search_fields: list[tuple[str, str, int | None]] = field(default_factory=list)
     hashes: list[tuple[str, str]] = field(default_factory=list)
-    times: list[tuple[int, str, tuple[str, ...]]] = field(default_factory=list)
+    times: list[DocTime] = field(default_factory=list)
     deleted: int = 0
     sig_mismatch: int = 0
     in_archive: int = 0
@@ -131,7 +142,7 @@ class BuildContext:
     output_dir: Path
     roots: list[str]
     domain_of: Callable[[str, str], str]
-    timeline: dict[tuple[str, int], list[tuple[int, str, tuple[str, ...]]]]
+    timeline: dict[tuple[str, int], list[DocTime]]
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
@@ -389,21 +400,34 @@ def _compact_fields(details: Mapping[str, object], *, preferred: Iterable[str] =
     return fields
 
 
-def _detail_times(details: Mapping[str, object], offset: dt.timedelta | None) -> list[tuple[int, str, tuple[str, ...]]]:
+def doc_time(value: object, kind: str, labels: tuple[str, ...] = (), *, zone: object = "UTC") -> DocTime | None:
+    """The index time of ``value``; ``zone`` labels text without an offset."""
+    millis = parse_ts_ms(value)
+    if millis is None:
+        return None
+    # WHY: a wall clock whose zone the evidence does not name has no UTC instant; indexed as one, it was shown hours off
+    # and matched UTC time ranges.
+    if (not zone or zone in LOCAL_TIMEZONE_LABELS) and event_timestamp_utc_ticks(value)[1] != "iso-offset":
+        return DocTime(None, kind, labels, str(value).strip()[:64], "local-unknown")
+    return DocTime(millis, kind, labels)
+
+
+def _detail_times(details: Mapping[str, object]) -> list[DocTime]:
     """Evidence times of a row without a timeline event (analysis rows): ``*_at``/``timestamp`` keys."""
-    times: list[tuple[int, str, tuple[str, ...]]] = []
-    seen: set[int] = set()
+    times: list[DocTime] = []
+    seen: set[tuple[int | None, str]] = set()
     for key, value in details.items():
         if not isinstance(value, str) or not (key == "timestamp" or key.endswith(("_at", "_time"))):
             continue
         if key.startswith("source_file_") or key in {"generated_at", "indexed_at", "extracted_at"}:
             continue
-        millis = parse_ts_ms(value, default_offset=offset)
-        if millis is None or millis in seen:
-            continue
-        seen.add(millis)
         label = str(details.get("timestamp_kind") or key) if key == "timestamp" else key.removesuffix("_at").removesuffix("_time")
-        times.append((millis, label.replace("_", "-"), ()))
+        zone = details.get(f"{key}_timezone") or (details.get("timestamp_timezone") if value == details.get("timestamp") else None)
+        time = doc_time(value, label.replace("_", "-"), zone=zone)
+        if time is None or (time.millis, time.text) in seen:
+            continue
+        seen.add((time.millis, time.text))
+        times.append(time)
         if len(times) >= 8:
             break
     return times

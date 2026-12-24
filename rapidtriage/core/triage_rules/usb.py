@@ -6,6 +6,7 @@ import bisect
 import datetime as dt
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from functools import partial
 
 from .base import (
     FlagContext,
@@ -57,6 +58,9 @@ def is_usbstor(row: RowView) -> bool:
     return "\\usbstor\\" in key or "usbstor" in row.text("device_class_id").lower() or row.text("device_class_id").lower().startswith("disk&")
 
 
+SETUPAPI_CLOCK_NOTE = "SetupAPI 로그의 현지 시각(시간대 미확정): 사건 시간대와의 비교는 UTC-12~+14 범위로 판정"
+
+
 @register("usb.new_device")
 class NewDevice(Rule):
     """USB device first installed/connected inside the incident window (needs ``incident_start``/``incident_end``)."""
@@ -75,7 +79,7 @@ class NewDevice(Rule):
             if not local_clock_in_incident(moment, ctx):
                 return None
             shown = row.text("first_install_at", "install_at", "timestamp")
-            note = "SetupAPI 로그의 현지 시각(시간대 미확정): 사건 시간대와의 비교는 UTC-12~+14 범위로 판정"
+            note = SETUPAPI_CLOCK_NOTE
         elif not ctx.in_incident(moment):
             return None
         return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=shown), note=note)
@@ -187,9 +191,18 @@ class NonStorageHid(Rule):
         enumerator = (row.text("enumerator") or row.text("device_instance_id").split("\\", 1)[0]).lower()
         if enumerator and enumerator in {str(item).lower() for item in self.param("exclude_enumerators", [])}:
             return None
-        if ctx.has_incident_window and not ctx.in_incident(moment):
+        shown: object = moment
+        note = None
+        in_window = ctx.in_incident
+        if row.type == "usb-setupapi-device":
+            shown = row.text("first_install_at", "install_at", "timestamp")
+            note = SETUPAPI_CLOCK_NOTE
+            in_window = partial(local_clock_in_incident, ctx=ctx)
+        if ctx.has_incident_window and not in_window(moment):
             return None
-        result = RuleResult(evidence(device=row.text("friendly_name", "description", "product"), first_install_at=moment, class_hint=text[:120]))
+        result = RuleResult(
+            evidence(device=row.text("friendly_name", "description", "product"), first_install_at=shown, class_hint=text[:120]), note=note
+        )
         self.candidates.append((row.ref, minute, result))
         return None
 
