@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
 from rapidtriage.core.case_db import CaseDatabase, open_case_database
-from rapidtriage.core.case_db.schema import register_case_db_functions
+from rapidtriage.core.case_db.schema import DOCUMENT_TRIGRAM_TABLE
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run_summary_file import RUN_SUMMARY_NAME
@@ -211,18 +211,25 @@ class OneRunInTwoImportsTests(MovedRunCase):
             connection.commit()
         self.assertEqual(self.found(database, case_id, review_status="relevant"), [("files", "relevant")])
 
-    def test_a_later_import_with_fewer_rows_hides_nothing(self) -> None:
-        database, case_id = self.resume_with_other_rows(self.output)
-        with closing(sqlite3.connect(database.path)) as connection:
-            register_case_db_functions(connection)
-            newest = connection.execute("SELECT MAX(id) FROM indexed_document").fetchone()[0]
-            connection.execute("UPDATE indexed_document SET body = '' WHERE id = ?", (newest,))
-            connection.commit()
+    def test_a_text_the_later_import_lost_is_still_found(self) -> None:
+        def lose_a_text(connection: sqlite3.Connection, _previous: int, current: int) -> bool:
+            connection.execute(
+                "UPDATE indexed_document SET body = '' WHERE id = (SELECT MAX(id) FROM indexed_document WHERE evidence_source_id = ?)",
+                (current,),
+            )
+            for table in ("indexed_document_fts", DOCUMENT_TRIGRAM_TABLE):
+                connection.execute(f"INSERT INTO {table}({table}) VALUES ('rebuild')")
+            return False
 
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", side_effect=lose_a_text):
+            record = run_triage_mode(self.source, mode="fraud", output_dir=self.output, resume=True)["case_db"]
+        self.assertEqual((record["status"], self.sources(self.output)), ("completed", 2), record)
+        database, case_id = open_case_database(self.output / "rapidtriage-case.db"), str(record["case_id"])
+
+        texts = database.search_case(case_id=case_id, keywords=[WORD], sources=["documents"])["matches"]
+        self.assertEqual(sorted(match["title"] for match in texts), ["memo0.txt", "memo1.txt", "memo2.txt"])
         found = [source for source, _status in self.found(database, case_id)]
-
-        self.assertGreaterEqual(found.count("documents"), 6)
-        self.assertEqual(found.count("files"), 3)
+        self.assertEqual((found.count("documents"), found.count("files")), (4, 3))
 
 
 class MovedSearchIndexTests(MovedRunCase):
