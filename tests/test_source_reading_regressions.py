@@ -62,11 +62,13 @@ class WindowsToolNameTests(unittest.TestCase):
     def test_resolved_windows_pffexport_is_normalised(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pst = touch(Path(tmp) / "alice.pst", PST_HEADER)
-            rows = collect_outlook_container(
-                pst,
-                tool_resolver=lambda name: WINDOWS_PFFEXPORT if name == "pffexport" else None,
-                command_runner=fake_pffexport_runner,
-                environ=TOOLS_ON,
+            rows = list(
+                collect_outlook_container(
+                    pst,
+                    tool_resolver=lambda name: WINDOWS_PFFEXPORT if name == "pffexport" else None,
+                    command_runner=fake_pffexport_runner,
+                    environ=TOOLS_ON,
+                )
             )
         inventory = next(row.details for row in rows if row.artifact_type == "email-container-inventory")
         self.assertEqual((inventory["status"], inventory["message_count"]), ("normalized", 4))
@@ -77,8 +79,10 @@ class WindowsToolNameTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             pst = touch(Path(tmp) / "alice.pst", PST_HEADER)
-            rows = collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=silent, environ=TOOLS_ON)
-        self.assertEqual([row.details["status"] for row in rows], ["failed"])
+            rows = list(collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=silent, environ=TOOLS_ON))
+        # WHY: the built-in reader now takes over after a failed tool; this header-only PST is blocked there and the
+        # reason keeps the tool's "nothing exported" failure as evidence that the tool run was not counted as read.
+        self.assertEqual([row.details["status"] for row in rows], ["blocked"])
         self.assertIn("내보낸 파일이 없음", rows[0].details["reason"])
 
 

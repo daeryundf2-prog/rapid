@@ -149,7 +149,9 @@ class ArtifactExportJobTests(unittest.TestCase):
         cover = self._cover({"type": "raw-image", "source_path": "/ev/a.001", "source_integrity": parts})
         self.assertEqual(cover["증거명"], "a.001")
         self.assertIn("기록 1/2개 파일", cover["무결성 상태"])
-        self.assertIn("a.002 계산하지 않음", cover["무결성 상태"])
+        # WHY: the hash status text is a full sentence (test_audit_report_claims pins it); the cover still records a.002
+        # as evidence not hashed and counts it out of the 1/2 above.
+        self.assertIn("a.002 파일이 커서 처리할 때 계산하지 않았습니다.", cover["무결성 상태"])
 
     def test_cover_of_a_folder_claims_no_hash(self) -> None:
         cover = self._cover({"type": "folder", "source_path": "/cases/out/stage/fs"})

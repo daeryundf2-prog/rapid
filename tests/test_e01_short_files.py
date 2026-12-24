@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import os
 import tempfile
 import unittest
@@ -17,7 +16,6 @@ from rapidtriage.core.e01.native_extraction import (
 )
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native.damaged_files import _clusters_in_use
-from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
 
 BODY = bytes(range(256)) * 16
@@ -73,23 +71,21 @@ class ShortFileTests(unittest.TestCase):
 class ReusedClusterTests(unittest.TestCase):
     def test_deleted_file_whose_clusters_hold_another_file_is_named(self) -> None:
         """In the CFReDS 2015 "Data Leakage Case" 60 of 912 deleted files had clusters in use again; a deleted cloud
-        database came back with the bytes of a Prefetch file. The $Bitmap of the test volume starts with every cluster in use."""
+        database came back with the bytes of a Prefetch file. The test volume leaves a deleted file's clusters free in
+        $Bitmap except the first ``reused_clusters`` of them."""
         volume = VolumeBuilder()
-        for name in ("reused.db", "partly.db", "free.db"):
-            volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)
-        data = bytearray(volume.build_volume())
-        streams = NtfsMetadataStreams(io.BytesIO(bytes(data)))
-        (bitmap, _length), *_rest = streams.open_stream(6).runs
-        for name, kept in (("partly.db", 1), ("free.db", 0)):
-            first = data.index(name.encode() * 100) // CLUSTER
-            for cluster in range(first + kept, first + -(-len(name) * 1000 // CLUSTER)):
-                data[bitmap * CLUSTER + cluster // 8] &= ~(1 << cluster % 8)
+        # WHY: VolumeBuilder marks the clusters of a deleted file free in $Bitmap itself (NTFS format), so reuse is set per
+        # entry instead of by clearing bits of a volume whose clusters were all in use.
+        for name, reused_clusters in (("reused.db", 3), ("partly.db", 1), ("free.db", 0)):
+            number = volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)
+            volume.entries[number].reused_clusters = reused_clusters
+        data = volume.build_volume()
         with (
             tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
         ):
             image = Path(temp) / "volume.raw"
-            image.write_bytes(bytes(data))
+            image.write_bytes(data)
             result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
             manifest = native_recovered_manifest(Path(temp) / "fs", result, [])
             copies = {path.name.partition("-")[2]: storage_reuse(path) for path in (Path(temp) / "fs" / "_deleted_mft").iterdir()}

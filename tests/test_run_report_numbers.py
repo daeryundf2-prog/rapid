@@ -203,7 +203,9 @@ class DisclosureTests(unittest.TestCase):
             catalog.write_bytes(b"damaged")
             notes: list[str] = []
             list(collect_vss_shadow_copies(Path(tmp), "windows-filesystem", notes))
-        step = _artifact_step("windows-filesystem", {"summary": {"collection_notes": notes}}, output=Path("w.json"))
+        # WHY: the run report prints the notes of a collector that kept artifact rows; those of one without rows are
+        # details of the technical case report (report_sections.absent_section).
+        step = _artifact_step("windows-filesystem", {"summary": {"artifact_count": 4, "collection_notes": notes}}, output=Path("w.json"))
         report = run_report(steps=[step])
 
         self.assertTrue([line for line in report.splitlines() if "[U+202E]" in line], report)

@@ -123,7 +123,7 @@ class GoogleDriveLogTests(unittest.TestCase):
 
         log = line("10:00:00", acl(", shared=True")) + line("10:05:00", acl(", shared=False")) + line("10:10:00", acl(""))
         events, _account, inventory = collect({"sync_log.log": log})
-        # WHY: the collector drops None details, so a line without `shared=` leaves no `shared` key on its row.
+        # WHY: the collector drops None details, so a source record without `shared=` leaves no `shared` key on its row.
         self.assertEqual([(event["operation"], event.get("shared")) for event in events], [("share", True), ("unshare", False), ("share", None)])
         turned_off = events[1]
         self.assertEqual((turned_off["operation_label"], turned_off["timestamp_kind"]), ("공유 해제", "cloud-unshare"))

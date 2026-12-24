@@ -28,6 +28,7 @@ from ...core.run.output_check import (
     check_run_output,
     with_deadline,
 )
+from ...core.run.output_claim import other_evidence_problem
 from ...core.run.plan import PlanTargetError, validate_skip_targets
 from ...core.run_summary_file import RUN_SUMMARY_NAME
 from .analyses import (
@@ -109,7 +110,8 @@ def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
         return blocked(requested or output_dir, f"출력 폴더를 확인할 수 없습니다 (원인: {exc}). 다른 폴더를 지정하세요.")
     used = used_output_problem(explicit, overwrite=request.overwrite)
     if used:
-        return blocked(explicit or output_dir, used)
+        # WHY: results of another evidence source refuse the folder even with overwrite; that reason names both evidence paths.
+        return blocked(explicit or output_dir, other_evidence_problem(root, Path(str(explicit))) or used)
     return check_run_output(
         root,
         Path(explicit) if explicit else output_dir,

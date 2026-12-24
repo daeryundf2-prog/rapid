@@ -76,9 +76,9 @@ class SectorSizeTests(unittest.TestCase):
             with self.subTest("raw", size=size):
                 self.commands.clear()
                 (self.root / "disk.dd").write_bytes(b"x")
+                # WHY: through ``run_tool`` the gap stage reads the fls listing format above, whose stream row makes it call icat.
                 extract_raw_image_to_directory(
-                    self.root / "disk.dd", self.root / f"raw{size}", runner=self.run_tool, stream_runner=self.stream_tool,
-                    tool_resolver=lambda name: name,
+                    self.root / "disk.dd", self.root / f"raw{size}", runner=self.run_tool, tool_resolver=lambda name: name
                 )
                 self.assertEqual(self.offsets(), {("tsk_recover", *arguments), ("fls", *arguments), ("icat", *arguments)})
             with self.subTest("e01", size=size):

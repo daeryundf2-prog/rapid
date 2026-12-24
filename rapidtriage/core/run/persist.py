@@ -291,13 +291,15 @@ def build_run_case_db(
         "case_id": run_case_id(output_dir),
         "document_text_source": "docs-stage-spool" if docs_text_spool and docs_text_spool.is_file() else "re-extract",
     }
-    summary = {
+    imported = {
         "root": root,
         "output_dir": str(output_dir),
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
-        **_folder_before_resume(output_dir),
     }
+    # WHY: the folder before the move finds the earlier import of this run, but the import receipt names the output
+    # files where this resumed run wrote them; the run summary it writes and the verdict lookup (run_case) name them there.
+    summary = {**imported, **_folder_before_resume(output_dir)}
     document_texts = None
     document_text_bytes = docs_text_spool.stat().st_size if docs_text_spool and docs_text_spool.is_file() else 0
     # The import allocates millions of short-lived rows; in a run process
@@ -338,7 +340,7 @@ def build_run_case_db(
                         record["document_text_source"] = "previous-index-with-extraction-fallback"
                     document_texts = _resume_document_texts(outputs, stored)
             result = importer.import_run_output(
-                summary,
+                imported,
                 case_id=case_id,
                 case_name=f"RapidTriage run {output_dir.name}",
                 document_texts=document_texts,

@@ -1387,15 +1387,16 @@ Units are in 512-byte sectors
             self.assertEqual(resumed.raw_image_path, source)
 
     def test_failure_names_the_filesystem_the_builtin_reader_could_not_read(self) -> None:
-        """A disc image holds UDF: the message says so instead of blaming an ewfmount without FUSE."""
+        """A ReFS volume: the message says the built-in reader cannot read it instead of blaming an ewfmount without FUSE."""
         from rapidtriage.core.e01_native import native_e01_available
         from tests.ewf_writer import write_e01
 
         if not native_e01_available():
             self.skipTest("pyewf or an NTFS engine is not usable in this environment")
+        # WHY: the built-in readers now read a UDF disc (e01_native/udf_volume.py), so the unreadable volume of this
+        # check is ReFS, whose boot sector names it at bytes 3-10 as NTFS does.
         media = bytearray(256 * 1024)
-        for sector, identifier in enumerate((b"BEA01", b"NSR02", b"TEA01"), start=16):
-            media[sector * 2048 + 1 : sector * 2048 + 6] = identifier
+        media[3:11] = b"ReFS\x00\x00\x00\x00"
 
         def run(command):
             if command[0] == "ewfmount" and len(command) == 3:
@@ -1409,6 +1410,7 @@ Units are in 512-byte sectors
                 extract_e01_to_directory(source, Path(tmp_dir) / "stage", runner=run, tool_resolver=lambda name: name)
         self.assertEqual(e01_failure_guidance(str(caught.exception))["category"], "unsupported-filesystem")
         self.assertIn("NTFS, FAT12/16/32, exFAT", str(caught.exception))
+        self.assertIn("'ReFS'", str(caught.exception))
 
     def test_extract_e01_direct_read_when_ewfmount_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

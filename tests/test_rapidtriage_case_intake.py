@@ -314,7 +314,9 @@ class CaseIntakeApiTests(unittest.TestCase):
             workspace.join_hash_jobs()
         self.assertEqual((running["hash_status"], running["hash_progress"]["percent"]), ("hashing", 50))
         [done] = self.client.get(url).json()["evidence"]
-        self.assertEqual(done["hash_status"], "computed")
+        # WHY: main no longer calls an undecodable E01 hashed (CHANGELOG "media-not-hashed"); this synthetic .E01 has no
+        # EWF media, so the finished job says so (as E-09 above) and drops its progress.
+        self.assertEqual(done["hash_status"], "media-not-hashed")
         self.assertNotIn("hash_progress", done)
 
     def test_evidence_hash_ewf_embedded_hash_mismatched(self) -> None:

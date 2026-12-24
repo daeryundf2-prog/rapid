@@ -168,14 +168,25 @@ class IncompleteCopyTests(ImageCase):
 
     def test_a_deleted_file_that_failed_does_not_mark_the_complete_file_of_its_path(self) -> None:
         listing = ZONE_LISTING.replace(b"r/r 65-128-4:\tUsers/report.docx\t", b"r/r * 65-128-4:\tUsers/setup.exe\t")
+        listed = stream_runner_factory(listing, self.commands)
 
         def tool(command):
             result = ImageCase.tool(self, command)
             result.stderr = result.stderr.replace("report.docx", "setup.exe").replace("Allocated", "Deleted")
             return result
 
+        def stream(command, dest: Path) -> subprocess.CompletedProcess:
+            result = listed(command, dest)
+            # WHY: the gap stage reads every version of a path written twice again with icat (deleted_versions.py);
+            # the existing record 64 holds the two bytes tsk_recover copied.
+            if command[0] == "icat" and command[-1] == "64":
+                Path(dest).write_bytes(b"MZ")
+            return result
+
         with mock.patch.object(self, "tool", tool):
-            result = self.extract(listing)
+            result = extract_raw_image_to_directory(
+                self.image, self.root / "stage", runner=self.tool, tool_resolver=self.resolve, stream_runner=stream
+            )
         rows = {row["name"]: row for row in run_files_scan(result.extract_dir, categories=["executables"])["candidates"]}
         self.assertNotIn("content_status", rows["setup.exe"]["recovery"])
 

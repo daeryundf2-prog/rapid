@@ -106,7 +106,7 @@ class DriveChange:
         if self.action in ("CREATE", "MODIFY"):
             return _TRANSFERS.get(self.direction, "")
         if self.action == "CHANGE_ACL" and self.fields.get("shared") is False:
-            # WHY: the log line's `shared=False` is the item after the ACL change, so this change turned sharing off.
+            # WHY: in the source record `shared=False` is the item after the ACL change, so this change turned sharing off.
             return "unshare"
         return _ITEM_OPERATIONS.get(self.action, "")
 

@@ -18,7 +18,11 @@ from pathlib import Path
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from ..run_summary_file import recorded_output_dir, recorded_outputs
 from .review_conflict import ACTIVE_MARK_SQL
-from .run_attribution import RUN_IMPORTED_ACTION, run_output_identity
+from .run_attribution import (
+    RUN_IMPORTED_ACTION,
+    RUN_OUTPUTS_MOVED_ACTION,
+    run_output_identity,
+)
 
 
 @dataclass(frozen=True)
@@ -38,19 +42,36 @@ class RunCase:
     others: tuple[OtherCase, ...] = ()
 
 
+def _params(row: tuple[object, ...] | None) -> Mapping[str, object]:
+    try:
+        params = json.loads(str(row[0])) if row is not None else {}
+    except ValueError:
+        params = {}
+    return params if isinstance(params, Mapping) else {}
+
+
 def _receipt(connection: sqlite3.Connection, case_id: str) -> Mapping[str, object]:
     """What the case's latest run import recorded about the run it read; nothing in a DB without the audit table."""
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_event'").fetchone() is None:
         return {}
     row = connection.execute(
-        "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
+        "SELECT params_json, id FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
         (case_id, RUN_IMPORTED_ACTION),
     ).fetchone()
-    try:
-        params = json.loads(row[0]) if row is not None else {}
-    except ValueError:
-        params = {}
-    return params if isinstance(params, Mapping) else {}
+    params = _params(row)
+    if row is None:
+        return params
+    # WHY: a resume in a moved folder that kept the earlier import records where the output files lie now in a
+    # later run.outputs-moved event (run/persist.py); the receipt then names those files.
+    moved = _params(
+        connection.execute(
+            "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? AND id > ? ORDER BY id DESC LIMIT 1",
+            (case_id, RUN_OUTPUTS_MOVED_ACTION, row[1]),
+        ).fetchone()
+    )
+    if moved.get("evidence_source_id") == params.get("evidence_source_id") and isinstance(moved.get("run_outputs"), Mapping):
+        return {**params, "run_outputs": moved["run_outputs"]}
+    return params
 
 
 def _review_count(connection: sqlite3.Connection, table: str, where: str, case_id: str) -> int:
@@ -143,7 +164,9 @@ def find_run_case(summary: Mapping[str, object], run_id: str) -> RunCase:
     finally:
         connection.close()
     chosen = owned[0] if owned else served
-    if chosen not in here or identity.moved:
+    # WHY: a case without verdicts or notes (one an earlier version made for the new folder name) gives way to a
+    # case of the same run that holds them, also once a resume has made the moved folder the run's own again.
+    if chosen not in here or identity.moved or not any(reviewed.get(chosen, (0, 0))):
         chosen = next((case_id for case_id in owned if any(reviewed[case_id])), chosen)
     return RunCase(
         database,
