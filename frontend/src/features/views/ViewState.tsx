@@ -6,6 +6,7 @@
 
 import type { ReactNode } from "react";
 import { WaitPanel } from "../../components/WaitPanel";
+import { errorText } from "../viewer/useAsync";
 
 export function LoadingCard({ label, onCancel }: { label: string; onCancel?: () => void }) {
   return (
@@ -47,5 +48,18 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** WHY: rows that did load beside a failed later page are not all the artifacts, and the view must say so. */
+export function PageErrorNote({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <p className="view-message view-message-error" role="alert">
+      일부 행을 불러오지 못해 지금까지 불러온 행만 보입니다. {errorText(error)}{" "}
+      <button type="button" className="view-link" onClick={onRetry}>
+        다시 불러오기
+      </button>
+    </p>
   );
 }

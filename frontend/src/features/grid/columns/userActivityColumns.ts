@@ -4,6 +4,7 @@ import { formatGridTime } from "../../../utils/time";
 
 export interface UserActivityRow {
   time: string;
+  time_zone?: string;
   user: string;
   user_sid: string | null;
   action: string;
@@ -29,7 +30,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     header: "시각",
     width: 180,
     zoneInHeader: true,
-    text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone) : ""),
+    text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone, row.time_zone) : ""),
   },
   {
     id: "user",

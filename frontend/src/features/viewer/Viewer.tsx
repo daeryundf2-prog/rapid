@@ -4,6 +4,7 @@ import {
   fetchSourceBlob,
   fetchSourceMetadata,
   fetchSourcePreview,
+  isArchiveEntryPath,
   type SourceMetadata,
   type SourcePreview,
 } from "../../api/viewer";
@@ -24,6 +25,7 @@ import {
   dispatchCommand,
   getCommand,
   registerCommand,
+  requestViewerFocus,
   setViewerTarget,
   useCommandContext,
   useCommandsVersion,
@@ -259,6 +261,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const historyRows = useRef(viewerSession().rows);
   const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
+    if (!ctx.runId) return;
+    history.current.enterRun(ctx.runId);
+    bumpHistory();
+  }, [ctx.runId]);
+  useEffect(() => {
     if (!target) return;
     history.current.visit(target);
     historyRows.current.set(targetKey(target), row);
@@ -302,7 +309,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         const sha = await ensureSha256();
         if (!sha) throw new Error("SHA-256을 계산하지 못했습니다.");
         await writeClipboard(sha);
-        announce(`SHA-256을 복사했습니다: ${sha.slice(0, 12)}…`);
+        announce(
+          `${isArchiveEntryPath(target?.sourcePath ?? "") ? "컨테이너(ZIP)의 " : ""}SHA-256을 복사했습니다: ${sha.slice(0, 12)}…`,
+        );
       } catch (error) {
         announce(`해시 복사 실패: ${errorText(error)}`);
       }
@@ -365,7 +374,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       }
     },
     mark: async (action: MarkAction) => {
-      if (!target) return;
+      if (!target) return false;
       try {
         const result = await applyMark(target, action, row);
         const markKey = targetKey(target);
@@ -381,8 +390,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         window.dispatchEvent(
           new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }),
         );
+        return true;
       } catch (error) {
         announce(`표시 실패: ${errorText(error)}`);
+        return false;
       }
     },
     back: () => goHistory("back"),
@@ -401,7 +412,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
         copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
         recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
-        mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
+        mark: (action) => controller.current?.mark(action) ?? Promise.resolve(false),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),
         canBack: () => controller.current?.canBack() ?? false,
@@ -564,6 +575,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           markCommands={markCommands}
           ctx={ctx}
           onRun={runCommand}
+          onMark={(action) => controller.current?.mark(action) ?? Promise.resolve(false)}
           rowsForSource={{
             reason: rowsForSourceReason,
             run: () => void dispatchCommand(ROWS_FOR_SOURCE_COMMAND, ctx),
@@ -658,6 +670,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
+            }}
+            onOpenHex={(offset) => {
+              openRecordLocation({ kind: "hex", offset, length: 1 });
+              // WHY: the clicked offset link leaves the screen with the record view; focus moves to the hex tab that shows those bytes.
+              requestViewerFocus();
             }}
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}

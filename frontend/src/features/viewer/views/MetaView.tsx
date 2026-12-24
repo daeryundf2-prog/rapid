@@ -2,7 +2,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import { DisabledReason } from "../../../a11y/primitives";
 import { getRunDashboard, type RunDashboard } from "../../../api/dashboard";
-import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
+import { isArchiveEntryPath, type SourceMetadata, type SourcePreview } from "../../../api/viewer";
 import { runDisplayName } from "../../../app/collections";
 import type { GridRow, ReviewStatus } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
@@ -10,7 +10,7 @@ import { Icon } from "../../../icons";
 import { serializeRoute } from "../../../router";
 import { useRoute, useRuns, useTimezone } from "../../../state/hooks";
 import { flatValue, isScalarish } from "../../../utils/flatValue";
-import { evidenceTime, evidenceTimeTooltip, parseInstant } from "../../../utils/time";
+import { evidenceTime, evidenceTimeTooltip, parseInstant, wallClockOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
 import {
   caseHref,
@@ -22,12 +22,13 @@ import {
 import { useFilterStore } from "../../filters/filterStore";
 import { useGridLocalStore } from "../../grid/adapter";
 import { defaultFieldHeaders } from "../../grid/columns/artifacts";
+import { rowTimeZone } from "../../grid/columns/common";
 import { FIELD_LABELS } from "../../grid/columns/fieldColumns";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
 import { usePromotedFields } from "../../grid/usePromotedFields";
-import { dispatchCommand, setViewerTarget, useCommandContext, useViewerRouteMode } from "../adapter";
+import { dispatchCommand, useCommandContext } from "../adapter";
 import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
@@ -42,14 +43,23 @@ import {
   numberLabel,
   severityLabel,
 } from "../fieldFormat";
-import { humanizeKey, layoutFields, type RecordLayout, recordLayout, type SheetEntry } from "../fieldSheets";
+import {
+  fieldTimeZone,
+  humanizeKey,
+  layoutFields,
+  type RecordLayout,
+  recordLayout,
+  type SheetEntry,
+} from "../fieldSheets";
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "../fullRecord";
 import { isDirectoryTarget } from "../modes";
 import { artifactRowRoute, TIMELINE_WINDOW_MS, timelineWindowRoute } from "../pivots";
 import { makeRecordField, type RecordField, recordByteRange } from "../record";
 import { hasRecordHead } from "../recordHeadModel";
 import { eventRecordXml, hasEventRecord, RECONSTRUCTED_LABEL } from "../recordXml";
+import { rowNote } from "../rowNote";
 import { isSid, useSidName } from "../sidNames";
+import { zipTimeLabel } from "./ArchiveView";
 import { MobileMessagePanel } from "./MobileMessagePanel";
 import { isRawToken, metaLabel, metaValueLabel, sectionLabels } from "./metaLabels";
 
@@ -420,12 +430,14 @@ export function TimeValue({
   kind,
   filetime,
   runId,
+  sourceZone,
 }: {
   value: unknown;
   label: string;
   kind?: string;
   filetime?: unknown;
   runId: string;
+  sourceZone?: string | null;
 }) {
   const { timezone } = useTimezone();
   const { route, navigate } = useRoute();
@@ -433,6 +445,22 @@ export function TimeValue({
   const reading = evidenceTime(input, timezone);
   if (!reading) return <ScalarReading raw={value} text={flatValue(value)} />;
   const kindLabel = kind ? timestampKindLabel(kind) : "";
+  const wallClock = wallClockOf(input, sourceZone);
+  if (wallClock) {
+    return (
+      <span className="meta-time">
+        <span className="meta-time-text" title={evidenceTimeTooltip(input, timezone, null, sourceZone)}>
+          <span className="meta-time-local">{wallClock}</span>{" "}
+          <span className="meta-time-zone">(현지 시각·시간대 미확정)</span>
+        </span>
+        {kindLabel ? (
+          <span className="meta-time-kind" title={`시각 종류: ${kind}`}>
+            {kindLabel}
+          </span>
+        ) : null}
+      </span>
+    );
+  }
   const windowRoute = timelineWindowRoute(runId, reading.iso, TIMELINE_WINDOW_MS, route.tz);
   const raw = typeof filetime === "string" || typeof filetime === "number" ? filetime : null;
   return (
@@ -584,6 +612,7 @@ function EntryValue({
         value={value}
         label={entry.label}
         kind={timeKindOf(entry, fields)}
+        sourceZone={fieldTimeZone(fields, entry.key, raw)}
         filetime={filetime}
         runId={runId}
       />
@@ -1004,6 +1033,7 @@ interface MetaViewProps {
   row: GridRow | null;
   sessionMarks: string[];
   onComputeHash: () => void;
+  onOpenHex: (offset: number) => void;
 }
 
 /** Cross-case result row: every case (run) the indicator occurs in, each a link to open it there. */
@@ -1063,33 +1093,37 @@ export function MetaView({
   row,
   sessionMarks,
   onComputeHash,
+  onOpenHex,
 }: MetaViewProps) {
   const { timezone } = useTimezone();
-  const { setMode } = useViewerRouteMode();
   const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
-  const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
+  const note = rowNote(target.runId, row, sessionNote);
   const formatTime = (value: number | string | undefined) => {
     const reading = evidenceTime(value ?? null, timezone);
     return reading ? reading.text : value === undefined || value === "" ? "—" : String(value);
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
-  const openHex = (offset: number) => {
-    setViewerTarget({ ...target, highlight: { offset, length: 1 } }, row);
-    setMode("hex");
-  };
   /** A time of the record/file: the evidence format + kind chip + "타임라인 ±5분". */
-  const time = (label: string, value: number | string | undefined | null, kind?: string) =>
+  const time = (
+    label: string,
+    value: number | string | undefined | null,
+    kind?: string,
+    zone?: string | null,
+  ) =>
     value === undefined || value === null || value === "" ? (
       "—"
     ) : (
-      <TimeValue value={value} label={label} kind={kind} runId={target.runId} />
+      <TimeValue value={value} label={label} kind={kind} runId={target.runId} sourceZone={zone} />
     );
   const hashes = metadata?.hashes || {};
   // 파일 섹션은 값이 있는 줄만 그린다: "—"로 채운 줄은 자리만 먹고 아무 사실도 말하지 않는다.
-  const fileSize = metadata?.size ?? preview?.size;
-  const fileMime = metadata?.mime_type ?? preview?.mime_type;
-  const fileModified = metadata?.modified_at ?? preview?.modified_at;
+  // WHY: source-metadata describes the ZIP itself for an `archive.zip::member` path; the member's own size, type and time come with its preview.
+  const member = isArchiveEntryPath(target.sourcePath ?? "");
+  const file = member ? null : metadata;
+  const fileSize = file?.size ?? preview?.size;
+  const fileMime = file?.mime_type ?? preview?.mime_type;
+  const fileModified = file?.modified_at ?? preview?.modified_at;
   const previewStatus = preview?.viewer_metadata?.preview_status;
   const provenance = provenanceEntries(row);
   const ntfs = ntfsProvenance(row, formatTime);
@@ -1162,7 +1196,7 @@ export function MetaView({
           {row?.timestamp ? (
             <>
               <dt>행 시각</dt>
-              <dd>{time("행 시각", row.timestamp)}</dd>
+              <dd>{time("행 시각", row.timestamp, undefined, rowTimeZone(row))}</dd>
             </>
           ) : null}
           {ntfs
@@ -1210,13 +1244,18 @@ export function MetaView({
           {fileModified ? (
             <>
               <dt>수정 시각</dt>
-              <dd>{time("수정 시각", fileModified, "modified")}</dd>
+              {/* WHY: a ZIP member's timestamp is a DOS wall clock with no zone (APPNOTE 4.4.6): shown as recorded. */}
+              <dd>
+                {member
+                  ? `${zipTimeLabel(String(fileModified))} (ZIP 기록 · 시간대 미상)`
+                  : time("수정 시각", fileModified, "modified")}
+              </dd>
             </>
           ) : null}
-          {metadata?.created_at ? (
+          {file?.created_at ? (
             <>
               <dt>생성 시각</dt>
-              <dd>{time("생성 시각", metadata.created_at, "created")}</dd>
+              <dd>{time("생성 시각", file.created_at, "created")}</dd>
             </>
           ) : null}
         </dl>
@@ -1315,7 +1354,7 @@ export function MetaView({
         </dl>
       </section>
       {/* U-F8 fixed tail: the same seven evidence facts on every row, "없음" with a reason. */}
-      <EvidenceTail target={target} row={row} onOpenHex={openHex} />
+      <EvidenceTail target={target} row={row} onOpenHex={onOpenHex} />
       <GovernanceSection layout={layout} row={row} runId={target.runId} />
     </div>
   );

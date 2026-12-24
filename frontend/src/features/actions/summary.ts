@@ -25,12 +25,15 @@ const COLLECTION_LABELS: Readonly<Record<string, string>> = {
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
+/** WHY: the action API counts artifact sources and event types for at most 10 values each. */
+const PROFILE_VALUES = 10;
+
 function counts(record: Record<string, number>, label: (key: string) => string, top: number): string {
-  return Object.entries(record)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, top)
-    .map(([key, count]) => `${label(key) || "(없음)"} ${n(count)}`)
-    .join(" · ");
+  const entries = Object.entries(record).sort((a, b) => b[1] - a[1]);
+  const shown = entries.slice(0, top).map(([key, count]) => `${label(key) || "(없음)"} ${n(count)}`);
+  if (entries.length > top)
+    shown.push(`외 ${entries.length - top}종${entries.length >= PROFILE_VALUES ? " 이상" : ""}`);
+  return shown.join(" · ");
 }
 
 /**

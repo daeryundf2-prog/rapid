@@ -162,7 +162,9 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     }}
                   >
                     <span>{item.name}</span>
-                    <small>{item.row_count ?? "?"}행</small>
+                    <small title={item.error}>
+                      {item.row_count_status === "error" ? "읽기 실패" : `${item.row_count ?? "?"}행`}
+                    </small>
                   </button>
                 </li>
               ))}
@@ -237,6 +239,12 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
                   구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
                 </p>
+                {page.data.column_count > page.data.columns.length ? (
+                  <p className="viewer-warning" role="note">
+                    열 {page.data.column_count.toLocaleString("ko-KR")}개 중 앞{" "}
+                    {page.data.columns.length.toLocaleString("ko-KR")}개만 표시합니다.
+                  </p>
+                ) : null}
                 <div className="viewer-table-wrap">
                   <table className="viewer-table">
                     <thead>

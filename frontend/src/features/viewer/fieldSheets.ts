@@ -7,9 +7,11 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { flatValue } from "../../utils/flatValue";
+import { parseInstant } from "../../utils/time";
 import { eventSummaryKo, fieldOf } from "../derived/derivedFields";
 import { artifactTypeLabel } from "../filters/typeLabels";
 import { typeValueLabel } from "../flags/catalog";
+import { detailTimeZone } from "../grid/columns/common";
 import { metaLabel } from "./views/metaLabels";
 
 export type FieldFormat =
@@ -1546,7 +1548,12 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
   {
     id: "usb",
     label: "USB 장치",
-    types: ["windows-usb-device", "registry-usb", "usb-setupapi-device-install-candidate"],
+    types: [
+      "windows-usb-device",
+      "registry-usb",
+      "usb-setupapi-device-install-candidate",
+      "usb-setupapi-device",
+    ],
     core: USB_CORE,
     recordId: ["serial_number", "usb_key_path", "key", "key_path"],
   },
@@ -2228,15 +2235,41 @@ function keysOf(def: FieldDef): readonly string[] {
   return typeof def.key === "string" ? [def.key] : def.key;
 }
 
-/** Same text (case-insensitive, whitespace-folded) — `detail` vs `event_message`, `eventId` vs `event_id`. */
+const foldText = (value: unknown): string => flatValue(value).replace(/\s+/g, " ").trim().toLowerCase();
+
+/** WHY: two keys with the same text (`eventId`, `event_id`) are one evidence value under two names. */
 function sameText(a: unknown, b: unknown): boolean {
-  const norm = (v: unknown) => flatValue(v).replace(/\s+/g, " ").trim().toLowerCase();
-  const x = norm(a);
-  const y = norm(b);
+  const x = foldText(a);
+  return x !== "" && x === foldText(b);
+}
+
+/** WHY: the grid summary restates or clips a record value; only then may the source record hide it as a duplicate. */
+function restates(summary: unknown, value: unknown): boolean {
+  const [x, y] = [foldText(summary), foldText(value)];
   if (!x || !y) return false;
-  // The grid summary is a clip of the message (leading "k=v |" segments dropped).
   const strip = (s: string) => s.replace(/…$/, "").replace(/^(?:\s*\w+=[^|]*\|)+\s*/, "");
   return x === y || strip(y).startsWith(strip(x)) || strip(x).startsWith(strip(y));
+}
+
+/**
+ * WHY: an alias is hidden and named "같은 값", so one record value that only begins like another (100 of 1000 bytes, "admin" and
+ * "administrator", a `.crdownload` path) must stay visible. Times match to the second; a `_preview` is covered by the text it cuts.
+ */
+function sameFact(def: FieldDef, shown: unknown, key: string, value: unknown): boolean {
+  if (sameText(shown, value)) return true;
+  if (key.endsWith("_preview")) return foldText(shown).startsWith(foldText(value));
+  if (def.format !== "time") return false;
+  const [a, b] = [parseInstant(flatValue(shown)), parseInstant(flatValue(value))];
+  return a !== null && b !== null && Math.floor(a.getTime() / 1000) === Math.floor(b.getTime() / 1000);
+}
+
+/** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */
+export function fieldTimeZone(fields: Record<string, unknown>, key: string, value: unknown): string | null {
+  const own = detailTimeZone(fields, key.split(".").at(-1) ?? key, value);
+  if (own) return own;
+  return value === fields.timestamp && typeof fields.tsZone === "string" && fields.tsZone
+    ? fields.tsZone
+    : null;
 }
 
 /** Grid summary keys that duplicate a record key: [grid key, record keys it restates]. */
@@ -2258,7 +2291,7 @@ export function recordLayout(row: GridRow | null): RecordLayout {
   // Grid summary fields restating a record key are aliases of it.
   for (const [gridKey, recordKeys] of GRID_ALIASES) {
     if (!present(fields[gridKey]) || Object.hasOwn(details, gridKey)) continue;
-    const twin = recordKeys.find((key) => present(fields[key]) && sameText(fields[gridKey], fields[key]));
+    const twin = recordKeys.find((key) => present(fields[key]) && restates(fields[gridKey], fields[key]));
     if (twin) suppressed.set(gridKey, twin);
   }
   // A flat sha256 equal to the container hash bundle's sha256 is the same fact.
@@ -2276,7 +2309,7 @@ export function recordLayout(row: GridRow | null): RecordLayout {
     const hit = keys.find((key) => !used.has(key) && !suppressed.has(key) && present(fields[key]));
     if (hit) {
       const aliases = keys.filter(
-        (key) => key !== hit && present(fields[key]) && sameText(fields[key], fields[hit]),
+        (key) => key !== hit && present(fields[key]) && sameFact(def, fields[hit], key, fields[key]),
       );
       for (const key of [hit, ...aliases]) used.add(key);
       for (const key of aliases) suppressed.set(key, hit);

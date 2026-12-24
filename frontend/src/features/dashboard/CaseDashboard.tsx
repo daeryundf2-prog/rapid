@@ -256,6 +256,14 @@ export function CaseDashboard({ runId }: { runId: string }) {
     (!completed || (known(marks) && known(summary))) &&
     known(snapshot) &&
     (!intake.caseId || known(intake.detail));
+  const failedChecks = [
+    snapshot.isError ? "케이스 연결" : "",
+    intake.detail.isError ? "증거 해시" : "",
+    intake.problems.isError ? "처리 문제" : "",
+    summary.isError ? "지표 후보" : "",
+    marks.isError ? "판정 목록" : "",
+  ].filter(Boolean);
+  const keywordErrors = [dashboard, review, saved].filter((query) => query.isError);
 
   return (
     <div className="dash" data-testid="intake-pane">
@@ -279,6 +287,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
       <TodoList
         items={todo}
         ready={todoReady}
+        failed={failedChecks}
         waiting={!runFinished}
         completed={completed}
         seal={seal}
@@ -292,6 +301,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
       <Briefing
         lines={evidenceBriefing(briefing.data?.lines ?? [])}
         ready={runFinished && briefing.data !== undefined}
+        error={briefing.isError ? briefing.error.message : null}
         onOpen={(route) => {
           emit(intakeCardOpened(runId, "briefing", "open"));
           navigate({
@@ -323,7 +333,12 @@ export function CaseDashboard({ runId }: { runId: string }) {
             go("process");
           }}
         />
-        <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
+        <ActivityByDate
+          runId={runId}
+          completed={completed}
+          events={counts?.timeline_events}
+          error={summary.isError ? summary.error.message : null}
+        />
       </div>
 
       <details className="dash-raw">
@@ -374,6 +389,8 @@ export function CaseDashboard({ runId }: { runId: string }) {
           >
             {snapshot.isPending || (intake.caseId && intake.detail.isPending) ? (
               <CardLoading />
+            ) : snapshot.isError ? (
+              <CardError error={snapshot.error} />
             ) : !intake.caseId ? (
               <CardEmpty title="증거 목록">
                 케이스에 연결하면 케이스의 증거와 증거별 처리 작업이 표시됩니다.
@@ -496,6 +513,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
               run={run}
               stages={stageRows(run.progress)}
               issues={issues.data?.rows}
+              issuesError={issues.error?.message}
               onOpenOutputs={() => {
                 if (completed) go("outputs");
               }}
@@ -551,15 +569,23 @@ export function CaseDashboard({ runId }: { runId: string }) {
             ) : dashboard.isPending ? (
               <CardLoading />
             ) : (
-              <KeywordCard
-                runId={runId}
-                rows={keywords}
-                enabled={completed && !layout.collapsed.includes("keywords")}
-                onOpen={(row) => {
-                  if (row.savedSearch) applySaved(row.savedSearch, runId);
-                  go("search", { q: row.query });
-                }}
-              />
+              <>
+                {keywordErrors.map((query, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of queries, no identity of their own
+                  <CardError key={index} error={query.error} />
+                ))}
+                {keywords.length || !keywordErrors.length ? (
+                  <KeywordCard
+                    runId={runId}
+                    rows={keywords}
+                    enabled={completed && !layout.collapsed.includes("keywords")}
+                    onOpen={(row) => {
+                      if (row.savedSearch) applySaved(row.savedSearch, runId);
+                      go("search", { q: row.query });
+                    }}
+                  />
+                ) : null}
+              </>
             )}
           </Card>
         ) : null}

@@ -265,6 +265,7 @@ export function BatchBar({
               placeholder="태그 이름"
               onChange={(event) => setTag(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   setPromptOpen(false);
@@ -298,6 +299,7 @@ export function BatchBar({
               placeholder={`선택한 ${selectedCount}건에 같은 메모를 저장`}
               onChange={(event) => setNote(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   setNoteOpen(false);

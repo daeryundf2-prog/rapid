@@ -139,6 +139,25 @@ export function errorMessageFromDetail(detail: unknown, status?: number): string
   return text || fallbackErrorMessage(status);
 }
 
+/** WHY: evidence values are 64-bit (FILETIME, file ids, byte offsets); an integer of 16 digits or more may not fit a JS number. */
+const LONG_INTEGER = /[[:,]\s*-?\d{16,}\s*[,\]}]/;
+
+/**
+ * WHY: SQLite rowids, Chrome microsecond times, FILETIME ticks and messenger ids are 64-bit JSON integers; a
+ * JS number holds 53 bits, so an evidence value past that was shown rounded. Such an integer keeps its source text.
+ */
+export function parseEvidenceJson(text: string): unknown {
+  if (!LONG_INTEGER.test(text)) return JSON.parse(text);
+  const keepLongIntegers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+    typeof value === "number" &&
+    !Number.isSafeInteger(value) &&
+    context?.source !== undefined &&
+    /^-?\d+$/.test(context.source)
+      ? context.source
+      : value;
+  return JSON.parse(text, keepLongIntegers);
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = authToken();
   const response = await fetch(path, {
@@ -155,7 +174,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   const contentType = response.headers.get("content-type") || "";
-  return (contentType.includes("application/json") ? response.json() : response.text()) as Promise<T>;
+  return (
+    contentType.includes("application/json") ? parseEvidenceJson(await response.text()) : response.text()
+  ) as Promise<T>;
 }
 
 /**

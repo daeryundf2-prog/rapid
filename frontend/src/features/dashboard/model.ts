@@ -24,7 +24,7 @@ export interface ProgressLike {
 
 export interface StageRow {
   stage: string;
-  state: "done" | "running";
+  state: "done" | "running" | "stopped";
   startedAt: string | null;
   completedAt: string | null;
   /** ms; null when a bound is missing. */
@@ -54,14 +54,21 @@ export function stageRows(progress: ProgressLike | null | undefined, now = Date.
     });
     previous = entry.completed_at ?? previous;
   }
-  if (progress.stage && progress.status !== "completed" && progress.status !== "failed") {
+  if (
+    progress.stage &&
+    progress.stage !== "completed" &&
+    progress.status !== "completed" &&
+    progress.status !== "failed"
+  ) {
+    // WHY: an interrupted run records no end timestamp for its last stage, so neither a duration nor "running" is known.
+    const stopped = progress.status === "interrupted" || progress.status === "cancelled";
     const start = ms(progress.stage_started_at ?? previous);
     rows.push({
       stage: progress.stage,
-      state: "running",
+      state: stopped ? "stopped" : "running",
       startedAt: progress.stage_started_at ?? previous,
       completedAt: null,
-      durationMs: start !== null ? Math.max(0, now - start) : null,
+      durationMs: !stopped && start !== null ? Math.max(0, now - start) : null,
     });
   }
   return rows;
@@ -70,10 +77,10 @@ export function stageRows(progress: ProgressLike | null | undefined, now = Date.
 export function formatDuration(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   if (value < 1000) return `${Math.round(value)}ms`;
-  const s = value / 1000;
-  if (s < 60) return `${s.toFixed(1)}초`;
+  if (value < 59_950) return `${(value / 1000).toFixed(1)}초`;
+  const s = Math.round(value / 1000);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}분 ${Math.round(s % 60)}초`;
+  if (m < 60) return `${m}분 ${s % 60}초`;
   return `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }
 
@@ -151,6 +158,7 @@ export interface KeywordRow {
   label: string;
   /** Search query (`q=`) the row opens. */
   query: string;
+  keywords: string[];
   source: "profile" | "saved";
   savedSearch?: SavedSearch;
 }
@@ -160,19 +168,22 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
   const rows: KeywordRow[] = [];
   const seen = new Set<string>();
   for (const keyword of profileKeywords) {
-    const query = keyword.trim();
-    if (!query || seen.has(query)) continue;
+    const label = keyword.trim();
+    const query = formatSearchQuery([label]);
+    if (!label || seen.has(query)) continue;
     seen.add(query);
-    rows.push({ id: `profile:${query}`, label: query, query, source: "profile" });
+    rows.push({ id: `profile:${label}`, label, query, keywords: [label], source: "profile" });
   }
   saved.forEach((search, index) => {
     // The same text the search field shows and the request parses: phrases stay one term (D30-5).
-    const query = formatSearchQuery((search.keywords ?? []).map(String)).trim();
+    const keywords = (search.keywords ?? []).map((keyword) => String(keyword).trim()).filter(Boolean);
+    const query = formatSearchQuery(keywords);
     if (!query) return;
     rows.push({
       id: `saved:${index}:${search.name}`,
       label: search.name || query,
       query,
+      keywords,
       source: "saved",
       savedSearch: search,
     });

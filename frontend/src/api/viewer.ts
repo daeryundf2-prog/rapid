@@ -41,6 +41,8 @@ export interface SqliteColumnDetail {
 export interface SqlitePreviewTable {
   name: string;
   row_count?: number | null;
+  row_count_status?: string;
+  error?: string;
   column_count?: number;
   columns?: string[];
   column_details?: SqliteColumnDetail[];
@@ -105,6 +107,7 @@ export interface ImagePreviewPayload {
   ocr_plan?: { status?: string };
   ocr_sidecar?: ImageSidecar;
   translation_sidecar?: ImageSidecar;
+  refused_sidecar_links?: string[];
   korean_ocr_translation_profile?: { has_ocr_sidecar?: boolean; has_translation_sidecar?: boolean };
   gallery_review?: { tag_suggestions?: string[] };
   error?: string;
@@ -117,6 +120,7 @@ export interface EmailAttachment {
   size?: number;
   sha256?: string;
   exportable?: boolean;
+  truncated?: boolean;
 }
 
 /** A cloud-storage link found in a message body (email.body_share_links). */
@@ -187,6 +191,7 @@ export interface MediaSidecar {
   path?: string;
   preview?: string;
   cues?: MediaCue[];
+  cue_total?: number;
 }
 
 export interface MediaPreviewPayload {
@@ -199,6 +204,7 @@ export interface MediaPreviewPayload {
   };
   source_hashes?: Record<string, string>;
   transcript_sidecars?: MediaSidecar[];
+  refused_sidecar_links?: string[];
 }
 
 export interface JsonPreviewPayload {

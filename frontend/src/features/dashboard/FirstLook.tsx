@@ -9,7 +9,7 @@ import { zoneShort } from "../../utils/time";
 import { useActivity } from "./useActivity";
 import "./FirstLook.css";
 
-const n = (value?: number) => (value == null ? "미확인" : `${value.toLocaleString("ko-KR")}건`);
+const n = (value?: number) => (value == null ? "—" : `${value.toLocaleString("ko-KR")}건`);
 
 // WHY: Machine matches alone cannot establish an examiner's verdict, so these links stay read-only and never create a review DB.
 export function FirstLook({ runId, compact = false }: { runId: string; compact?: boolean }) {

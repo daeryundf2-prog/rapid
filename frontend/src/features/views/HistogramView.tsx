@@ -449,7 +449,22 @@ function RowHistogram() {
   }
   if (cq.isLoading) return <LoadingCard label="건수를 계산하는 중…" />;
   if (bars.length === 0) {
-    return <EmptyState title="막대로 표시할 행이 없습니다." hint="필터를 조정하거나 다른 노드를 여세요." />;
+    if (cq.error) {
+      return (
+        <ErrorState message={`행을 더 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />
+      );
+    }
+    if (cq.isFetching || (cq.canLoadMore && !capped)) return <LoadingCard label="건수를 계산하는 중…" />;
+    return (
+      <EmptyState
+        title={
+          capped
+            ? `불러온 ${cq.loadedCount.toLocaleString("ko-KR")}행에는 막대로 표시할 행이 없습니다.`
+            : "막대로 표시할 행이 없습니다."
+        }
+        hint="필터를 조정하거나 다른 노드를 여세요."
+      />
+    );
   }
   const what = route.collection.id === "files" ? "확장자별" : "유형별";
   const basis =

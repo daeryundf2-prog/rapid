@@ -10,7 +10,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import { type PreviewGroup, previewRunPlan, type RunPlanPreview } from "../../api/runPlan";
 import type { RunForm } from "./runForm";
 
@@ -41,16 +41,23 @@ export function defaultSkipGroups(preview: RunPlanPreview, form: GateForm = { ex
 export const runPlanPreviewKey = (form: Pick<RunForm, "mode" | "extract" | "inputKind">) =>
   ["run-plan-preview", form.mode, form.extract, form.inputKind] as const;
 
+export interface AppliedPlan {
+  mode: string | null;
+  defaults: Map<string, boolean>;
+}
+
 export function RunPlanGroupsField({
   form,
   onChange,
   onMemoryResidueChange,
   idPrefix = "run",
+  appliedPlan,
 }: {
   form: RunForm;
   onChange: (skipGroups: string[]) => void;
   onMemoryResidueChange?: (enabled: boolean) => void;
   idPrefix?: string;
+  appliedPlan?: RefObject<AppliedPlan>;
 }) {
   const reasonId = useId();
   const preview = useQuery({
@@ -67,9 +74,8 @@ export function RunPlanGroupsField({
     staleTime: 60_000,
   });
   const data = preview.data;
-  const appliedMode = useRef<string | null>(null);
-  /** `default_on` per group of the last applied preview: a change re-applies that group's default. */
-  const appliedDefaults = useRef(new Map<string, boolean>());
+  const ownPlan = useRef<AppliedPlan>({ mode: null, defaults: new Map() });
+  const applied = appliedPlan ?? ownPlan;
   const skipRef = useRef(form.skipGroups);
   skipRef.current = form.skipGroups;
   const onChangeRef = useRef(onChange);
@@ -77,14 +83,22 @@ export function RunPlanGroupsField({
   const extract = form.extract;
 
   useEffect(() => {
-    if (!data) return;
+    const plan = applied.current;
+    if (!data) {
+      // WHY: without this mode's group list the examiner sees no checklist, so no earlier choice may silently skip artifact groups.
+      if (plan.mode !== null && (preview.isError || plan.mode !== form.mode)) {
+        plan.mode = null;
+        if (skipRef.current.length) onChangeRef.current([]);
+      }
+      return;
+    }
     const gate = { extract };
     const defaults = new Map(data.groups.map((group) => [group.id, group.default_on]));
-    const previous = appliedDefaults.current;
-    appliedDefaults.current = defaults;
-    if (appliedMode.current !== data.mode) {
+    const previous = plan.defaults;
+    plan.defaults = defaults;
+    if (plan.mode !== data.mode) {
       // A new mode (or the first preview): its defaults replace any earlier choice.
-      appliedMode.current = data.mode;
+      plan.mode = data.mode;
       onChangeRef.current(defaultSkipGroups(data, gate));
       return;
     }
@@ -103,7 +117,7 @@ export function RunPlanGroupsField({
     const current = skipRef.current;
     const same = next.length === current.length && next.every((value) => current.includes(value));
     if (!same) onChangeRef.current(next);
-  }, [data, extract]);
+  }, [data, extract, applied, preview.isError, form.mode]);
 
   const groups = data?.groups ?? [];
   const skipped = new Set(form.skipGroups);
@@ -124,7 +138,7 @@ export function RunPlanGroupsField({
     <fieldset className="case-field run-plan-groups" data-testid="run-plan-groups">
       <legend>처리 그룹</legend>
       {preview.isPending ? <p className="case-reason">처리 그룹을 불러오는 중…</p> : null}
-      {preview.isError ? (
+      {preview.isError && !data ? (
         <p className="case-reason" data-testid="run-plan-groups-error">
           처리 그룹 목록을 불러오지 못했습니다 — 모드 기본값으로 실행합니다.
         </p>

@@ -1,6 +1,17 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
 import type { CollectionDef } from "../types";
-import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import {
+  baseName,
+  col,
+  exactBytes,
+  fieldStr,
+  formatBytes,
+  joinList,
+  makeRef,
+  makeRow,
+  str,
+  strOrNull,
+} from "./common";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
 export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -150,6 +161,7 @@ export const docsCollection: CollectionDef = {
     col.field("size", "크기", 90, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
       align: "right",
       format: (r) => formatBytes(r.fields.size),
+      exportFormat: (r) => exactBytes(r.fields.size),
     }),
     col.path(420),
   ],

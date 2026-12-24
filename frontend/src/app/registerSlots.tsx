@@ -93,7 +93,7 @@ function GridSlot() {
   // 레지스트리 탐색기 (r4 §2.2): hive → key tree + value table, its own pane.
   if (route.runId && route.collection === "registry") return <RegistryExplorer />;
   if (route.runId && route.collection === "process") return <ProcessPage />;
-  if (route.runId && route.collection === "outputs") return <ReportPage />;
+  if (route.runId && route.collection === "outputs") return <ReportPage key={route.runId} />;
   if (route.runId && route.collection === "intake") return <IntakePane />;
   const grid = (
     <ViewSwitch>

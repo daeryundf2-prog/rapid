@@ -54,6 +54,11 @@ function validIsoInput(value: string): boolean {
   return validCalendarTime(year, month, day, h, m, s, offset);
 }
 
+/** WHY: a date-only evidence value (an all-day event, an install date) is not a timestamp: a clock and zone would be invented. */
+function isDateOnly(value: unknown): boolean {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+}
+
 /** Parse ISO text (naive text counts as UTC), epoch seconds or a Date; null when invalid. */
 export function parseInstant(value: string | number | Date | null | undefined): Date | null {
   if (value === null || value === undefined || value === "") return null;
@@ -131,15 +136,11 @@ function wallClock(date: Date, tz: string): Record<string, number> {
 /** Offset of `tz` at `date` in minutes east of UTC. */
 export function tzOffsetMinutes(tz: string, date: Date = new Date()): number {
   const w = wallClock(date, tz);
-  const asUtc = Date.UTC(
-    w.year ?? 1970,
-    (w.month ?? 1) - 1,
-    w.day ?? 1,
-    w.hour ?? 0,
-    w.minute ?? 0,
-    w.second ?? 0,
-  );
-  return Math.round((asUtc - Math.floor(date.getTime() / 1000) * 1000) / 60000);
+  const asUtc = new Date(0);
+  // WHY: Date.UTC reads a year below 100 as 19xx, so a zero timestamp such as 0001-01-01 got an offset of 1,900 years.
+  asUtc.setUTCFullYear(w.year ?? 1970, (w.month ?? 1) - 1, w.day ?? 1);
+  asUtc.setUTCHours(w.hour ?? 0, w.minute ?? 0, w.second ?? 0, 0);
+  return Math.round((asUtc.getTime() - Math.floor(date.getTime() / 1000) * 1000) / 60000);
 }
 
 /** "UTC+09:00" / "UTC+00:00" label for the status bar. */
@@ -236,9 +237,10 @@ export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
 /** Fraction-of-second digits as the source wrote them ("427", "1234567"); trailing zeros dropped. */
 export function fractionDigits(value: string | number | Date | null | undefined): string {
   if (value instanceof Date) return trimFraction(String(value.getUTCMilliseconds()).padStart(3, "0"));
+  // WHY: the seconds of an epoch timestamp come from the Date it converts to; its milliseconds must come from the same Date, or .9997 s reads ".100".
   if (typeof value === "number") {
-    const ms = Math.round((value % 1) * 1000);
-    return trimFraction(String(ms).padStart(3, "0"));
+    const date = new Date(value * 1000);
+    return Number.isNaN(date.getTime()) ? "" : fractionDigits(date);
   }
   if (typeof value !== "string") return "";
   const match = /\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value);
@@ -283,7 +285,7 @@ export function evidenceTime(
   value: string | number | Date | null | undefined,
   tz: TimezoneChoice,
 ): EvidenceTime | null {
-  const date = parseInstant(value);
+  const date = isDateOnly(value) ? null : parseInstant(value);
   if (!date) return null;
   const fraction = fractionDigits(value);
   const tail = fraction ? `.${fraction}` : "";
@@ -541,7 +543,7 @@ export function formatGridTime(
 ): string {
   const wallClock = wallClockOf(value, sourceZone);
   if (wallClock) return `${wallClock.slice(0, 19)} 현지(미확정)`;
-  const date = parseInstant(value);
+  const date = isDateOnly(value) ? null : parseInstant(value);
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
   return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
 }

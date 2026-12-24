@@ -11,7 +11,7 @@ import { CommandButton } from "../../commands/CommandButton";
 import { Icon } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { openAnalysis } from "./commands";
-import { kindLabel, progressText } from "./kinds";
+import { kindLabel, nodeOfKind, progressText } from "./kinds";
 import { useAnalyses, useAnalysisTransitions } from "./store";
 import "./analysis.css";
 
@@ -46,19 +46,24 @@ export function AnalysisProgressChip() {
       ) : null}
       {/* Opens the job this chip names (not analysis.openLast, which prefers the newest completed). */}
       {/* WHY: its spinner is the chip's running sign when the narrow bar folds the text away beside the run's 수집 facts (#121 review round 2 N1). */}
-      <button
-        type="button"
-        className="button ghost"
-        data-testid="analysis-chip-open"
-        title="분석 보기"
-        onClick={() => {
-          openAnalysis(runId, job.kind, job.analysis_id);
-          focusGridWhenReady();
-        }}
-      >
+      {nodeOfKind(job.kind) ? (
+        <button
+          type="button"
+          className="button ghost"
+          data-testid="analysis-chip-open"
+          title="분석 보기"
+          onClick={() => {
+            openAnalysis(runId, job.kind, job.analysis_id);
+            focusGridWhenReady();
+          }}
+        >
+          <Icon name="spinner" className="spin" />
+          <span>분석 보기</span>
+        </button>
+      ) : (
+        // WHY: search index, flags and export jobs write no artifact rows, so there is no results page to open.
         <Icon name="spinner" className="spin" />
-        <span>분석 보기</span>
-      </button>
+      )}
       <CommandButton
         command="analysis.cancel"
         label="분석 취소"

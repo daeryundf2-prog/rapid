@@ -76,6 +76,25 @@ describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
     expect(keep([{ col: "nope", op: ":", value: "x" }])).toHaveLength(3);
   });
 
+  it("time bounds are clocks of the display zone the header names; wall clocks meet them as written", () => {
+    const kst = [
+      row(0, 1, "2024-12-31T15:00:00Z", "C:/a"),
+      row(1, 1, "2025-01-01T14:59:59Z", "C:/a"),
+      row(2, 1, "2025-01-01T15:00:00Z", "C:/a"),
+    ];
+    const keep = (rowsIn: GridRow[], value: string) =>
+      applyColumnFilters(rowsIn, [{ col: "timestamp", op: ":", value }], resolve, "Asia/Seoul").map(
+        (r) => r.title,
+      );
+    expect(keep(kst, "2025-01-01..2025-01-01")).toEqual(["file-0", "file-1"]);
+    expect(keep(kst, "..2025-01-01 23:59")).toEqual(["file-0", "file-1"]);
+    expect(keep(kst, "2025-01-01T15:00:00Z..")).toEqual(["file-2"]);
+    const exif = row(3, 1, "2025-01-01T08:00:00", "C:/a");
+    exif.fields.details = { timestamp_timezone: "exif-local" };
+    expect(keep([exif], "2025-01-01..2025-01-01")).toEqual(["file-3"]);
+    expect(keep([exif], "2025-01-01 08:01..")).toEqual([]);
+  });
+
   it("a malformed bound never hides rows (the input marks it invalid instead)", () => {
     expect(matchesColumnFilter(sizeCol, rows[0] as GridRow, { col: "size", op: ">", value: "abc" })).toBe(
       true,

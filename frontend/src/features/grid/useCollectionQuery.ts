@@ -112,6 +112,7 @@ export interface CollectionQueryResult {
   sortState: ServerSortState | null;
   /** Page-level facts of page 0 (files: `ntfs_join`). */
   pageMeta: Record<string, unknown> | undefined;
+  artifactKindStarts: ReadonlyMap<string, number> | undefined;
   /** Column header filters applied to loaded rows only (status line "열 필터: n건 / 불러온 m행 기준"). */
   clientColumnFilters: boolean;
   /** Column header filters the API applied (경로 / 유형 / 확장자 columns). */
@@ -404,7 +405,7 @@ export function useCollectionQuery(
     if (!clientFiltering) return unfilteredRows;
     const rows = applyClientFilters(unfilteredRows, clientFilters, timezone);
     return clientFilters.columns.length
-      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn)
+      ? applyColumnFilters(rows, clientFilters.columns, resolveColumn, timezone)
       : rows;
   }, [clientFiltering, unfilteredRows, clientFilters, resolveColumn, timezone]);
 
@@ -599,6 +600,7 @@ export function useCollectionQuery(
     category,
     sortState: serverSortOf(query) ? (firstData?.sort ?? null) : null,
     pageMeta: firstData?.meta,
+    artifactKindStarts: firstData?.artifactKindStarts,
     clientColumnFilters: plan.clientColumns.length > 0,
     serverColumnFilters: plan.serverColumns.length > 0,
     serverMatched,

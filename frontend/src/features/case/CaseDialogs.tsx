@@ -270,8 +270,8 @@ export function CaseEditDialog({
   const queryClient = useQueryClient();
   const id = useId();
   const detail = useCaseDetail(caseId);
-  const [form, setForm] = useState<CaseInfoForm | null>(null);
-  const current = form ?? (detail.data ? infoFromCase(detail.data) : null);
+  const [edits, setEdits] = useState<Partial<CaseInfoForm>>({});
+  const current = detail.data ? { ...infoFromCase(detail.data), ...edits } : null;
   const errors = current ? validateCaseInfo({ ...current, caseRoot: "" }) : {};
   const reason = !current ? "사건 정보를 불러오는 중입니다" : firstError(errors);
   const unchanged =
@@ -288,8 +288,7 @@ export function CaseEditDialog({
     },
     onError: (error) => pushToast(`사건 정보 저장 실패: ${messageOf(error)}`, "error"),
   });
-  const set = (key: keyof CaseInfoForm, value: string) =>
-    setForm({ ...(current as CaseInfoForm), [key]: value });
+  const set = (key: keyof CaseInfoForm, value: string) => setEdits((prev) => ({ ...prev, [key]: value }));
   return (
     <Modal
       title="사건 정보 편집"

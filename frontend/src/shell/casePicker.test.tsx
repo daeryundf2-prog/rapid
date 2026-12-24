@@ -104,6 +104,23 @@ describe("case combobox (review #5)", () => {
     expect(names).toEqual(["beta", "alpha.E01"]);
   });
 
+  it("Enter that ends a Hangul composition does not open a case", () => {
+    render(<CasePickerCombobox />);
+    const search = open();
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(useAppStore.getState().route.runId).toBeNull();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(useAppStore.getState().route.runId).toBe("new22222");
+  });
+
+  it("a failed or pending case list is not shown as no cases", () => {
+    act(() => useAppStore.setState({ runs: [], runsStatus: "error" }));
+    render(<CasePickerCombobox />);
+    expect(screen.getByTestId("case-picker").textContent).toContain("케이스 목록을 불러오지 못했습니다");
+    act(() => useAppStore.setState({ runsStatus: "loading" }));
+    expect(screen.getByTestId("case-picker").textContent).not.toContain("케이스 없음");
+  });
+
   it("shows the current case on the trigger and marks it in the list", () => {
     act(() => useAppStore.getState().navigate({ runId: "old11111", collection: "intake" }));
     render(<CasePickerCombobox />);

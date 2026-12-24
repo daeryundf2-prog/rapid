@@ -44,6 +44,7 @@ import {
   nodeStateLabel,
   progressText,
   STATUS_LABEL,
+  UNKNOWN_STATE_LABEL,
 } from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
 import { useRunCaseLink } from "../case/caseLink";
@@ -64,12 +65,12 @@ import "./stages.css";
 export { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
 
 function elapsedOf(
-  run: { created_at?: string; updated_at?: string; finished_at?: string | null; status?: unknown },
+  run: { created_at?: string; updated_at?: string; completed_at?: string | null; status?: unknown },
   now: number,
 ): string {
   const start = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   if (!Number.isFinite(start)) return "—";
-  const finished = run.finished_at ?? run.updated_at;
+  const finished = run.completed_at ?? run.updated_at;
   const active = isRunActive(run);
   const end = active ? now : finished ? Date.parse(finished) : Number.NaN;
   if (!Number.isFinite(end) || (!active && end - start < 1000)) return "—";
@@ -165,7 +166,7 @@ export function ProcessPanel() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses } = useAnalyses(runId);
+  const { analyses, error } = useAnalyses(runId);
   const now = useNow(runs.some(isRunActive));
   const [showAll, setShowAll] = useState(false);
   const names = runNameParts(runs, timezone);
@@ -176,13 +177,14 @@ export function ProcessPanel() {
   return (
     <div className="stage-panel" data-testid="process-panel">
       <h2 id="process-analyses-title">추가 분석</h2>
+      {error ? <CardError error={error} /> : null}
       <ul aria-labelledby="process-analyses-title" className="process-cards">
         {runId
           ? ANALYSIS_NODES.map((node) => {
               const nodeJobs = analyses.filter((job) => (node.kinds as string[]).includes(job.kind));
               const last = latestForNode(analyses, node);
               const current = route.collection === "process" && route.kind === node.id;
-              const state = nodeStateLabel(last?.status ?? null);
+              const state = error && !last ? UNKNOWN_STATE_LABEL : nodeStateLabel(last?.status ?? null);
               const failed = last ? isAllFailed(last) : false;
               return (
                 <li
@@ -337,12 +339,19 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
   const steps = (summary.data?.steps ?? []) as Array<Record<string, unknown>>;
   const disclosures = disclosureItems(summary.data);
   const warnings = runWarnings(summary.data);
+  // WHY: a run that did not complete has no summary artifact (404 / 409); any other failure hides what it would disclose.
+  const summaryError =
+    summary.error && !(summary.error instanceof ApiError && [404, 409].includes(summary.error.status))
+      ? summary.error
+      : null;
   if (planned) {
     return disclosures.length || warnings.length ? (
       <details className="process-plan-disclosures" data-testid="process-disclosures">
         <summary data-testid="step-list.button.summary">{disclosureDigest(summary.data)}</summary>
         <DisclosuresCard items={disclosures} warnings={warnings} />
       </details>
+    ) : summaryError ? (
+      <CardError error={summaryError} />
     ) : null;
   }
   const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
@@ -362,6 +371,7 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
           </p>
         ) : null}
       </div>
+      {summaryError ? <CardError error={summaryError} /> : null}
       {disclosures.length || warnings.length ? (
         <details className="process-plan-disclosures" data-testid="process-disclosures">
           <summary data-testid="step-list.button.summary-2">{disclosureDigest(summary.data)}</summary>
@@ -369,9 +379,11 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
         </details>
       ) : null}
       {steps.length === 0 ? (
-        <p className="analysis-desc">
-          {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
-        </p>
+        summaryError ? null : (
+          <p className="analysis-desc">
+            {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          </p>
+        )
       ) : (
         <div className="process-plan-wrap">
           <table className="analysis-history process-plan-table" aria-label="처리 단계">
@@ -430,11 +442,13 @@ function AnalysisCard({
   runId,
   node,
   jobs,
+  unread,
   selected,
 }: {
   runId: string;
   node: AnalysisNodeDef;
   jobs: AnalysisState[];
+  unread: boolean;
   selected: boolean;
 }) {
   const { timezone } = useTimezone();
@@ -461,6 +475,7 @@ function AnalysisCard({
     if (selected) ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   const titleId = `analysis-card-${node.id}`;
+  const unknown = unread && !last;
   return (
     <section
       ref={ref}
@@ -474,7 +489,7 @@ function AnalysisCard({
       </h3>
       <p className="analysis-desc">{node.description}</p>
       <p className="analysis-last" data-testid="analysis-last">
-        {lastStateText(last, timezone)}
+        {unknown ? UNKNOWN_STATE_LABEL : lastStateText(last, timezone)}
       </p>
       {active ? (
         <p className="analysis-desc">
@@ -520,7 +535,7 @@ function AnalysisCard({
             <span>분석 취소</span>
           </button>
         ) : null}
-        {resultLinks.length === 0 ? <span className="analysis-desc">결과 없음</span> : null}
+        {resultLinks.length === 0 && !unknown ? <span className="analysis-desc">결과 없음</span> : null}
       </div>
       {resultLinks.length ? (
         <ul className="analysis-result-links" aria-label={`${node.label} 결과`}>
@@ -619,7 +634,7 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses, unavailable } = useAnalyses(runId);
+  const { analyses, unavailable, error: analysesError } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
@@ -651,7 +666,7 @@ export function ProcessPage() {
             <dt>진행</dt>
             <dd>{runProgressText(run) || "—"}</dd>
             <dt>오류</dt>
-            <dd>{run.progress?.error_count ?? 0}</dd>
+            <dd>{run.progress?.error_count ?? "—"}</dd>
           </dl>
         ) : null}
         {run ? (
@@ -723,6 +738,7 @@ export function ProcessPage() {
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
+        {analysesError ? <CardError error={analysesError} /> : null}
         <div className="analysis-cards">
           {ANALYSIS_NODES.map((node) => (
             <AnalysisCard
@@ -730,6 +746,7 @@ export function ProcessPage() {
               runId={runId}
               node={node}
               jobs={analyses.filter((job) => (node.kinds as string[]).includes(job.kind))}
+              unread={Boolean(analysesError)}
               selected={route.kind === node.id}
             />
           ))}

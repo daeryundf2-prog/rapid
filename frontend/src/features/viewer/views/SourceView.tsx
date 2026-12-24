@@ -77,6 +77,7 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
               setCurrent(0);
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
               else if (event.key === "Escape" && query) {
                 setQuery("");

@@ -1,21 +1,17 @@
-/**
- * `view.*` commands (S9, plan X12; r4 §2.3): Alt+Shift+1–6 switch the explorer view
- * of the routed collection by writing `view=` (columns = no param). A view
- * the node cannot show reports its Korean reason instead of running.
- */
+/** WHY: `view.*` commands write `view=`; the default view of an artifact kind (often thumbnails) has no param, so "columns" must be written too. */
 
 import { announce } from "../../a11y";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { registerCommands } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
-import type { ExplorerView } from "../../router";
+import { defaultExplorerView, type ExplorerView } from "../../router";
 import { useAppStore } from "../../state/store";
 import { VIEW_DEFS, viewDisabledReason } from "./availability";
 
 export function switchView(view: ExplorerView): void {
   const state = useAppStore.getState();
-  const next = view === "columns" ? undefined : view;
-  if ((state.route.view ?? undefined) === next) return;
+  const next = view === defaultExplorerView(state.route.collection, state.route.kind) ? undefined : view;
+  if (state.route.view === next) return;
   state.patchRoute({ view: next });
 }
 

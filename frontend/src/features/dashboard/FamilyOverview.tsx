@@ -79,6 +79,7 @@ export function FamilyOverview({
   runId,
   completed,
   events,
+  error,
   tree,
   review,
   reviewFailed,
@@ -87,6 +88,7 @@ export function FamilyOverview({
   runId: string;
   completed: boolean;
   events: number | undefined;
+  error?: string | null;
   tree: RunTree | undefined;
   /** WHY: Truncated review maps lack some verdicts, so their counts are lower bounds. */
   review: { marks: readonly ReviewMapMark[]; truncated: boolean } | undefined;
@@ -157,6 +159,8 @@ export function FamilyOverview({
   let body: ReactNode;
   if (!completed) body = <p className="dash-note">처리가 끝나면 계열별 활동을 보여 줍니다.</p>;
   else if (events === 0) body = <p className="dash-note">시각이 있는 이벤트가 없습니다.</p>;
+  else if (events === undefined && error)
+    body = <p className="error-banner">계열별 활동을 불러오지 못했습니다: {error}</p>;
   else if (events === undefined || histogram.isPending)
     body = <p className="dash-note">계열별 활동을 불러오는 중입니다…</p>;
   else if (histogram.isError)

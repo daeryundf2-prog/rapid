@@ -206,6 +206,7 @@ export function promotedColumn(key: string, options: PromotedColumnOptions = {})
       return typeof v === "number" ? v : flatValue(v);
     },
     format: (row) => clipValue(flatValue(detailOf(row, key))),
+    exportFormat: (row) => flatValue(detailOf(row, key)),
   };
 }
 

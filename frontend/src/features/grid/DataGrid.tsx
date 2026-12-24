@@ -36,6 +36,7 @@ import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone, zoneName } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
@@ -478,7 +479,9 @@ export function DataGrid(props: DataGridProps = {}) {
   const [menuRow, setMenuRow] = useState<number | null>(null);
   const menuId = useId();
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
-  const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
+  // WHY: an extract ZIP belongs to the run it was made in; a late answer or a case switch must not show it over another run's evidence.
+  const [extracted, setExtracted] = useState<{ runId: string | null; result: RunExtractResult } | null>(null);
+  const extractResult = extracted?.runId === runId ? extracted.result : null;
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
   const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
@@ -511,6 +514,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const pendingRange = useRef<{
     anchor: number;
     target: number;
+    base: readonly string[];
     applied: ReadonlySet<string>;
     owner: symbol;
     complete: boolean;
@@ -969,6 +973,13 @@ export function DataGrid(props: DataGridProps = {}) {
       idx = located.position;
     } else {
       idx = indexFromRef(target);
+      if (idx !== null && ref.id === "artifacts" && !ref.kind) {
+        // WHY: a list over several artifact kinds repeats "/artifacts/<n>" once per kind, so a record's position is its kind's first position plus n; a filtered list has no such base and the loaded rows are matched by kind and locator.
+        if (cq.isLoading) return;
+        const start = target.kind ? cq.artifactKindStarts?.get(target.kind) : undefined;
+        const loaded = cq.loadedRows.findIndex((row) => row.rowKey === rowKeyOf(target));
+        idx = start !== undefined ? start + idx : loaded < 0 ? null : loaded;
+      }
     }
     if (idx === null) {
       restoredRow.current = true;
@@ -976,7 +987,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     ensureRange(idx, idx);
     const row = cq.getRow(idx);
-    if (row && row.ref.locator !== target.locator) {
+    if (row && (row.ref.locator !== target.locator || row.ref.kind !== target.kind)) {
       // Path-filtered (unsorted) pages: the locator index is not the display position; leave focus alone.
       restoredRow.current = true;
       return;
@@ -989,6 +1000,11 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [
     route.rowRef,
     compactMode,
+    ref.id,
+    ref.kind,
+    cq.isLoading,
+    cq.artifactKindStarts,
+    cq.loadedRows,
     ensureRange,
     cq.getRow,
     virtualizer,
@@ -1031,6 +1047,42 @@ export function DataGrid(props: DataGridProps = {}) {
     [getDisplayRow],
   );
 
+  const extendRange = useCallback(
+    (anchor: number, end: number, base: string[] = []) => {
+      anchorRef.current = anchor;
+      const span = Math.abs(end - anchor) + 1;
+      // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
+      // hundreds of page requests. The selection follows as the pages arrive.
+      const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
+      const target = anchor + Math.sign(end - anchor) * (loadable - 1);
+      const keys = rangeKeys(anchor, target);
+      setSelectionKeys([...base, ...keys]);
+      const owner = Symbol("range selection");
+      pendingRange.current = {
+        anchor,
+        target,
+        base,
+        applied: useGridLocalStore.getState().selectedKeys,
+        owner,
+        complete: keys.length >= loadable,
+      };
+      ensureRange(Math.min(anchor, target), Math.max(anchor, target));
+      // Keep the range explanation audible before BatchBar reports the loaded selection.
+      if (loadable < span) {
+        announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
+      } else if (keys.length < loadable) {
+        announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
+      }
+    },
+    [ensureRange, rangeKeys, setSelectionKeys],
+  );
+
   const moveFocus = useCallback(
     (next: number, extend: boolean) => {
       if (displayCount === 0) return;
@@ -1038,36 +1090,7 @@ export function DataGrid(props: DataGridProps = {}) {
       userNavigated.current = true;
       wantDomFocus.current = true;
       if (extend) {
-        const anchor = anchorRef.current ?? focusIdxRef.current;
-        anchorRef.current = anchor;
-        const span = Math.abs(clamped - anchor) + 1;
-        // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
-        // hundreds of page requests. The selection follows as the pages arrive.
-        const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
-        const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
-        const keys = rangeKeys(anchor, target);
-        setSelectionKeys(keys);
-        const owner = Symbol("range selection");
-        pendingRange.current = {
-          anchor,
-          target,
-          applied: useGridLocalStore.getState().selectedKeys,
-          owner,
-          complete: keys.length >= loadable,
-        };
-        ensureRange(Math.min(anchor, target), Math.max(anchor, target));
-        // Keep the range explanation audible before BatchBar reports the loaded selection.
-        if (loadable < span) {
-          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        } else if (keys.length < loadable) {
-          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        }
+        extendRange(anchorRef.current ?? focusIdxRef.current, clamped);
       }
       setFocusIdx(clamped);
       const nextRow = getDisplayRow(clamped);
@@ -1075,16 +1098,7 @@ export function DataGrid(props: DataGridProps = {}) {
       if (!compactMode) ensureRange(clamped, clamped);
       virtualizer.scrollToIndex(clamped, { align: "auto" });
     },
-    [
-      displayCount,
-      compactMode,
-      ensureRange,
-      rangeKeys,
-      setSelectionKeys,
-      virtualizer,
-      getDisplayRow,
-      publishNow,
-    ],
+    [displayCount, compactMode, ensureRange, extendRange, virtualizer, getDisplayRow, publishNow],
   );
 
   // WHY: batch verdict commands can replace the selection outside the grid, even after the last page arrives.
@@ -1105,7 +1119,7 @@ export function DataGrid(props: DataGridProps = {}) {
     const span = Math.abs(pending.target - pending.anchor) + 1;
     const keys = rangeKeys(pending.anchor, pending.target);
     if (keys.length === 0) return;
-    selectRaw(keys);
+    selectRaw([...pending.base, ...keys]);
     pending.applied = useGridLocalStore.getState().selectedKeys;
     pending.complete = keys.length >= span;
   }, [rangeKeys, selectRaw, cq.error, cancelRange]);
@@ -1199,8 +1213,7 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx(index);
     publishNow(row);
     if (event.shiftKey && anchorRef.current !== null) {
-      const keys = rangeKeys(anchorRef.current, index);
-      setSelectionKeys(event.ctrlKey || event.metaKey ? [...new Set([...selectedKeys, ...keys])] : keys);
+      extendRange(anchorRef.current, index, event.ctrlKey || event.metaKey ? [...selectedKeys] : []);
     } else if (event.ctrlKey || event.metaKey) {
       toggleAt(index);
     } else {
@@ -1312,7 +1325,7 @@ export function DataGrid(props: DataGridProps = {}) {
     patchRows: cq.patchRows,
     toast: toast.show,
     refetch: cq.refetch,
-    showExtract: setExtractResult,
+    showExtract: (result) => setExtracted({ runId, result }),
     openTagPrompt: () => setTagPromptOpen(true),
     runIsActive: false,
     // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
@@ -1327,6 +1340,7 @@ export function DataGrid(props: DataGridProps = {}) {
         autoHidden,
       ),
     getSelectedCount: () => selectedKeys.size,
+    getSelectedKeys: () => [...selectedKeys],
     moveFocus: (request) => {
       const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
       // The loaded end of a compact list with more pages is not the end of the list.
@@ -1761,7 +1775,7 @@ export function DataGrid(props: DataGridProps = {}) {
 
       <ColumnNote
         notes={columnNotes}
-        scope={columnNoteScope(cq.loadedRows.length, cq.total)}
+        scope={columnNoteScope(cq.loadedRows.length, cq.result.exact ? cq.total : null)}
         hint={columnHint}
         onShow={(id) => {
           toggleColumn(id, true);
@@ -2046,7 +2060,7 @@ export function DataGrid(props: DataGridProps = {}) {
           >
             ZIP 내려받기
           </button>
-          <button type="button" className="grid-btn grid-btn-quiet" onClick={() => setExtractResult(null)}>
+          <button type="button" className="grid-btn grid-btn-quiet" onClick={() => setExtracted(null)}>
             닫기
           </button>
         </section>

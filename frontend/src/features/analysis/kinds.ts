@@ -110,8 +110,10 @@ export const KIND_LABEL: Record<AnalysisKind, string> = {
 
 /** Server kinds that are not workbench nodes but still show up in the job list / announcements. */
 const OTHER_KIND_LABEL: Record<string, string> = {
+  "search-index": "검색 색인",
   "triage-flags": "특이사항",
   derived: "통합 보기",
+  "artifact-export": "전체 아티팩트 내보내기",
 };
 
 export function kindLabel(kind: string): string {
@@ -157,6 +159,8 @@ export function nodeStateIcon(status: AnalysisStatus | null): IconName {
 export function nodeStateLabel(status: AnalysisStatus | null): string {
   return status === null ? "미실행" : STATUS_LABEL[status];
 }
+
+export const UNKNOWN_STATE_LABEL = "확인 안 됨";
 
 /** Newest job of a node (the list is newest first, §3.1). */
 export function latestForNode(
@@ -307,9 +311,10 @@ export function summaryNotes(job: AnalysisState): string[] {
 
 export function formatDuration(seconds: number | null | undefined): string {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "—";
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}초`;
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
+  if (seconds < 59.5) return `${seconds.toFixed(seconds < 9.95 ? 1 : 0)}초`;
+  const whole = Math.round(seconds);
+  const m = Math.floor(whole / 60);
+  const s = whole % 60;
   if (m < 60) return `${m}분 ${s}초`;
   return `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }

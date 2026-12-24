@@ -209,6 +209,11 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                         {attachment.content_type} · {formatBytes(attachment.size)}
                         {attachment.sha256 ? ` · sha256 ${attachment.sha256.slice(0, 16)}…` : ""}
                       </small>
+                      {attachment.truncated ? (
+                        <small className="viewer-error">
+                          메일이 읽기 한도에서 잘려 첨부가 일부뿐입니다(해시 없음).
+                        </small>
+                      ) : null}
                       <button
                         type="button"
                         className="viewer-button"

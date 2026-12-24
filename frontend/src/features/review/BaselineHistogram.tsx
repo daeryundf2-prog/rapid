@@ -264,6 +264,7 @@ export function BaselineHistogram({ runId, children }: { runId: string; children
               if (!saveReason) void save();
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 event.stopPropagation();
                 closeNaming();
@@ -302,6 +303,9 @@ export function BaselineHistogram({ runId, children }: { runId: string; children
         )}
       </fieldset>
       {error ? <ErrorText key={error}>기준선 저장 실패: {error}</ErrorText> : null}
+      {baselines.error ? (
+        <ErrorText>저장된 기준선을 불러오지 못했습니다. {(baselines.error as Error).message}</ErrorText>
+      ) : null}
       {active ? (
         compare.isPending ? (
           <p className="view-help">기준선과 비교하는 중…</p>

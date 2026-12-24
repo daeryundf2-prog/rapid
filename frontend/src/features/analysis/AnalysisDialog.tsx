@@ -140,7 +140,7 @@ function useSnapshotChoices(runId: string, enabled: boolean) {
       const page = await fetchAnalysisRowsPage(
         runId,
         discover?.analysis_id as string,
-        { offset: 0, limit: 200, sort: { key: "details.score", order: "desc" } },
+        { offset: 0, limit: 200 },
         signal,
       );
       const roots: Array<{ root: string; score: string }> = [];
@@ -163,6 +163,7 @@ function useSnapshotChoices(runId: string, enabled: boolean) {
     discover,
     choices: query.data ?? [],
     loading: listLoading || (enabled && Boolean(discover) && query.isPending),
+    error: query.error ?? (discover ? null : jobs.error),
   };
 }
 
@@ -335,6 +336,8 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
           <p className="analysis-help" data-testid="snapshot-loading">
             {SNAPSHOTS_LOADING}
           </p>
+        ) : snapshots.error ? (
+          <p className="case-error">스냅샷 목록을 불러오지 못했습니다: {messageOf(snapshots.error)}</p>
         ) : !snapshots.discover ? (
           <p className="analysis-help">완료된 볼륨 섀도우 탐색이 없습니다. 먼저 탐색을 실행하세요.</p>
         ) : null}

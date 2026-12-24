@@ -81,9 +81,12 @@ function BuildProgress({ runId, index }: { runId: string; index: SearchIndexStat
 }
 
 /** Sentence and build label for an index that cannot answer, or answers from old data. */
-function indexNotice(index: SearchIndexStatus): { text: string; action: string; primary: boolean } | null {
-  const why = index.reason ? ` (${index.reason})` : "";
-  switch (index.state) {
+function indexNotice(
+  state: SearchIndexStatus["state"],
+  reason: string | null | undefined,
+): { text: string; action: string; primary: boolean } | null {
+  const why = reason ? ` (${reason})` : "";
+  switch (state) {
     case "none":
       return {
         text: "검색 색인이 없어 원본을 스캔합니다. 느리고 결과가 일부만 나올 수 있습니다.",
@@ -116,10 +119,14 @@ function indexNotice(index: SearchIndexStatus): { text: string; action: string; 
 
 export function SearchStatus({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
-  const pending = useSearchActivity((s) => s.pending);
-  const cancelled = useSearchActivity((s) => s.cancelled);
-  const scanReason = useSearchActivity((s) => s.scanReason);
-  const arrived = useSearchActivity((s) => s.arrived);
+  const activity = useSearchActivity();
+  // WHY: the state describes one run's search; another run's scan reason or warnings say nothing about this run's artifacts.
+  const own = activity.runId === runId;
+  const pending = own ? activity.pending : null;
+  const cancelled = own && activity.cancelled;
+  const scanReason = own ? activity.scanReason : null;
+  const indexFailure = own ? activity.indexFailure : null;
+  const arrived = own ? activity.arrived : null;
   const index = useSearchIndex(runId).data;
   const build = useMutation({
     mutationFn: () => buildSearchIndex(runId),
@@ -130,7 +137,16 @@ export function SearchStatus({ runId }: { runId: string }) {
     void queryClient.cancelQueries(searchQueries(runId));
     announce("검색을 취소했습니다.");
   };
-  const notice = index && !scanReason ? indexNotice(index) : null;
+  // WHY: the index can refuse a search while its status still says ready (damaged search tables under a readable SQLite header); the rows then come from the scan and must say so.
+  const refused =
+    indexFailure && index?.state !== "building" && index?.state !== "none" && index?.state !== "corrupt";
+  const notice = scanReason
+    ? null
+    : refused
+      ? indexNotice(indexFailure, null)
+      : index
+        ? indexNotice(index.state, index.reason)
+        : null;
   const warnings = arrived?.backend === "index" ? arrived.warnings : [];
   const waitLabel =
     pending === "scan"

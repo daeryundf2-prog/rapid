@@ -89,7 +89,11 @@ export function useTreeData(runId: string | null) {
   }, [refetchTree, refetchSummary]);
   return {
     live,
-    analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
+    // WHY: a failed job list says nothing about the analysis artifacts; an empty list would read as "never ran" and hide their nodes.
+    analyses:
+      analyses.unavailable || analyses.loading || (analyses.error && !analyses.analyses.length)
+        ? undefined
+        : analyses.analyses,
     summary: summary.data,
     tree: tree.data,
     review: review.data,

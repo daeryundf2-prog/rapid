@@ -219,6 +219,8 @@ export type ReviewStore = "case-db" | "bookmarks";
 export interface ApplyResult {
   applied: number;
   extract?: RunExtractResult;
+  /** WHY: rows that name no source file cannot be extracted, so the evidence ZIP lacks them and the result must say so. */
+  withoutPath?: number;
   store?: ReviewStore;
   /**
    * WHY: Undo needs the version each verdict wrote to detect subsequent edits. Versions follow the request
@@ -343,7 +345,11 @@ export async function applyReviewAction(
     if (items.length === 0) throw new Error("원본 경로가 있는 행이 없습니다.");
     if (items.length > EXTRACT_LIMIT) throw new Error(`한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`);
     const extract = await extractRows(runId, { rows: items });
-    return { applied: extract.summary.extracted_count, extract };
+    return {
+      applied: extract.summary.extracted_count,
+      extract,
+      withoutPath: rows.filter((row) => !row.sourcePath).length,
+    };
   }
   const result = await applyBody(
     runId,

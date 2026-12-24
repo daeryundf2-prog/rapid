@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
 import { getReviewCounts } from "../../api/caseDb";
-import { getCase } from "../../api/cases";
+import { getCase, getProcessingSnapshot } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
@@ -25,7 +25,7 @@ import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, formatTimestamp } from "../../utils/time";
-import { useCaseLinks } from "../case/caseLink";
+import { linkFromSnapshot, snapshotQueryKey, useCaseLinks } from "../case/caseLink";
 import { EXPORT_ACTIONS, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
@@ -227,7 +227,9 @@ export function ReviewPanel() {
         <p className="stage-note" data-testid="review-flags-missing">
           {tree.isLoading
             ? "특이사항 요약을 불러오는 중…"
-            : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
+            : tree.isError && !tree.data
+              ? `특이사항 요약을 불러오지 못했습니다. ${errorText(tree.error)}`
+              : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
         </p>
       )}
       <h2 id="review-tags-title">태그·북마크</h2>
@@ -335,7 +337,14 @@ function eventTimeText(row: GridRow, tz: string): string {
 const PREVIEW_LIMIT = 200;
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
-  const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
+  const linkedCase = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
+  const snapshot = useQuery({
+    queryKey: snapshotQueryKey(runId),
+    queryFn: () => getProcessingSnapshot(runId),
+    enabled: linkedCase === null,
+    retry: false,
+  });
+  const caseId = linkedCase ?? linkFromSnapshot(snapshot.data)?.caseId ?? null;
   const caseQuery = useQuery({
     queryKey: ["case", caseId],
     queryFn: () => getCase(caseId as string),
@@ -368,7 +377,11 @@ function ReportEvidenceHashCheck({ runId }: { runId: string }) {
               ? caseQuery.isError
                 ? "케이스 증거 정보를 읽지 못했습니다."
                 : "확인 중…"
-              : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
+              : snapshot.isError
+                ? "케이스 연결 정보를 읽지 못했습니다."
+                : snapshot.data
+                  ? "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."
+                  : "확인 중…"}
           </span>
         )}
       </li>

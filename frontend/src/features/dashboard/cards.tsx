@@ -4,7 +4,7 @@
  */
 
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { downloadFile } from "../../api/client";
 import {
@@ -58,11 +58,14 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
     }
   }, [notes, dirty]);
 
-  const save = useMutation<CaseNotes, Error>({
-    mutationFn: () => saveCaseNotes(runId, { examiner, summary }),
-    onSuccess: (saved) => {
+  const latest = useRef({ examiner, summary });
+  latest.current = { examiner, summary };
+  const save = useMutation<CaseNotes, Error, { examiner: string; summary: string }>({
+    mutationFn: (sent) => saveCaseNotes(runId, sent),
+    onSuccess: (saved, sent) => {
       client.setQueryData(["case-notes", runId], saved);
-      setDirty(false);
+      if (latest.current.examiner === sent.examiner && latest.current.summary === sent.summary)
+        setDirty(false);
       announce("케이스 요약 노트를 저장했습니다");
     },
     onError: (error: unknown) =>
@@ -73,7 +76,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!save.isPending) save.mutate();
+    if (!save.isPending) save.mutate({ examiner, summary });
   };
 
   return (
@@ -143,15 +146,27 @@ const PROVIDER_STATUS: Record<string, string> = {
   reused: "재사용",
 };
 
+const ISSUE_ROWS = 100;
+
+function ListCutNote({ total }: { total: number }) {
+  return (
+    <p className="dash-note">
+      처음 {n(ISSUE_ROWS)}건만 표시했습니다 (전체 {n(total)}건).
+    </p>
+  );
+}
+
 export function ProcessingCard({
   run,
   stages,
   issues,
+  issuesError,
   onOpenOutputs,
 }: {
   run: RunDetail;
   stages: StageRow[];
   issues: ItemRow[] | undefined;
+  issuesError?: string;
   onOpenOutputs: () => void;
 }) {
   const { timezone } = useTimezone();
@@ -204,8 +219,10 @@ export function ProcessingCard({
               <tr key={`${stage.stage}-${index}`}>
                 <td title={stage.stage}>{stepNameLabel(stage.stage)}</td>
                 <td>
-                  <span className={`badge ${stage.state === "done" ? "ok" : "info"}`}>
-                    {stage.state === "done" ? "완료" : "진행 중"}
+                  <span
+                    className={`badge ${stage.state === "done" ? "ok" : stage.state === "running" ? "info" : "muted"}`}
+                  >
+                    {stage.state === "done" ? "완료" : stage.state === "running" ? "진행 중" : "중단됨"}
                   </span>
                 </td>
                 <td>{formatDuration(stage.durationMs)}</td>
@@ -246,17 +263,19 @@ export function ProcessingCard({
           </table>
         </details>
       ) : null}
+      {issuesError ? <p className="error-banner">검증 이슈를 불러오지 못했습니다: {issuesError}</p> : null}
       {issues?.length ? (
         <details className="dash-details">
           <summary data-testid="processing-card.button.summary-2">검증 이슈 {n(issues.length)}건</summary>
           <ul className="dash-issues">
-            {issues.slice(0, 100).map((issue, index) => (
+            {issues.slice(0, ISSUE_ROWS).map((issue, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
               <li key={index}>
                 <span className="mono">{String(issue.step ?? "")}</span> {String(issue.message ?? "")}
               </li>
             ))}
           </ul>
+          {issues.length > ISSUE_ROWS ? <ListCutNote total={issues.length} /> : null}
         </details>
       ) : null}
       <button
@@ -492,9 +511,18 @@ export function KeywordCard({
 }) {
   const results = useQueries({
     queries: rows.map((row) => ({
-      queryKey: ["keyword-hits", runId, row.query, KEYWORD_COUNT_LIMIT],
+      queryKey: [
+        "keyword-hits",
+        runId,
+        row.query,
+        KEYWORD_COUNT_LIMIT,
+        (row.savedSearch?.sources ?? []).join(","),
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getKeywordHitCount(runId, row.query, KEYWORD_COUNT_LIMIT, signal),
+        getKeywordHitCount(runId, row.keywords, KEYWORD_COUNT_LIMIT, {
+          sources: row.savedSearch?.sources,
+          signal,
+        }),
       enabled: false as boolean,
       retry: false,
       staleTime: 5 * 60_000,
@@ -706,7 +734,7 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
         <details className="dash-details">
           <summary>{warningsSummary(warnings)}</summary>
           <ul className="dash-issues">
-            {warnings.slice(0, 100).map((warning, index) => (
+            {warnings.slice(0, ISSUE_ROWS).map((warning, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
               <li key={index} data-level={warning.level || undefined}>
                 <span className="mono">{warning.step ? stepNameLabel(String(warning.step)) : ""}</span>{" "}
@@ -715,6 +743,7 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
               </li>
             ))}
           </ul>
+          {warnings.length > ISSUE_ROWS ? <ListCutNote total={warnings.length} /> : null}
         </details>
       ) : null}
     </div>

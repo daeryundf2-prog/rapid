@@ -79,6 +79,7 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
   }
   const sortedCases = [...(cases.data ?? [])].sort((a, b) => koCompare(a.case_number, b.case_number));
   const loose = (runs.data ?? []).filter((run) => !linked.has(run.run_id));
+  const looseTitle = cases.data ? "케이스 없는 처리 작업" : "처리 작업";
   const loading = runs.isPending || cases.isPending;
 
   return (
@@ -116,7 +117,15 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
                         ) : (
                           <ul aria-label={`증거 ${evidence.evidence_number} 처리 작업`}>
                             {evidence.runs.map((brief) => {
-                              const run = byId.get(brief.run_id);
+                              const run =
+                                byId.get(brief.run_id) ??
+                                (runs.data || brief.exists === false
+                                  ? undefined
+                                  : {
+                                      run_id: brief.run_id,
+                                      status: brief.status,
+                                      request: { root: brief.root ?? "" },
+                                    });
                               if (!run) {
                                 return (
                                   <li key={brief.run_id} className="case-reason">
@@ -147,9 +156,9 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
       {loose.length > 0 && (
         <section aria-labelledby="case-tree-loose">
           <h3 id="case-tree-loose" className="case-tree-heading">
-            케이스 없는 처리 작업
+            {looseTitle}
           </h3>
-          <ul className="case-check-list" aria-label="케이스 없는 처리 작업 목록">
+          <ul className="case-check-list" aria-label={`${looseTitle} 목록`}>
             {loose.map((run) => (
               <RunRow
                 key={run.run_id}

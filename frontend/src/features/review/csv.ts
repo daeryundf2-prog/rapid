@@ -101,33 +101,52 @@ function extraText(extra: NonNullable<ColumnSpec["exportExtras"]>[number], row: 
   }
 }
 
+const REPEATS_FIXED: Readonly<Record<string, true>> = { tags: true, note: true, "d:parser_version": true };
+
+function fixedValues(row: GridRow, context: Partial<ExportContext> | null): string[] {
+  const note = typeof row.fields.note === "string" ? row.fields.note : "";
+  return [row.tags.join("; "), note, ...trailingValues(row, context)];
+}
+
 /** The CSV document (BOM + header + one CRLF line per row). */
 export function buildSelectionCsv(
   rows: readonly GridRow[],
   columns: readonly ColumnSpec[],
   context: Partial<ExportContext> | null,
 ): string {
-  const reserved = new Set<string>([...LEADING_HEADERS, ...TRAILING_HEADERS]);
-  const middle = columns.filter((column) => !reserved.has(column.header));
+  // WHY: a family column can share a fixed column's name (위치 = GPS or wallet path, 태그 = torrent tags) and hold other evidence; only a column that repeats the fixed cells is dropped.
+  const reserved: readonly string[] = [...LEADING_HEADERS, ...TRAILING_HEADERS];
+  const fixed = rows.map((row) => fixedValues(row, context));
+  const middle = columns.filter((column) => {
+    const at = reserved.indexOf(column.header);
+    if (at < 0) return true;
+    if (REPEATS_FIXED[column.id]) return false;
+    return rows.some((row, index) => {
+      const text = columnText(column, row);
+      return text !== "" && text !== fixed[index]?.[at];
+    });
+  });
   const middleHeaders = middle.flatMap((column) => [
-    column.header,
+    reserved.includes(column.header) ? `${column.header} (화면 열)` : column.header,
     ...(column.exportExtras ?? []).map((extra) => extra.header),
   ]);
   const header = [...LEADING_HEADERS, ...middleHeaders, ...TRAILING_HEADERS];
   const lines = [header.map(csvCell).join(",")];
-  for (const row of rows) {
-    const note = typeof row.fields.note === "string" ? row.fields.note : "";
-    const cells = [
-      row.tags.join("; "),
-      note,
-      ...middle.flatMap((column) => [
-        columnText(column, row),
-        ...(column.exportExtras ?? []).map((extra) => extraText(extra, row)),
-      ]),
-      ...trailingValues(row, context),
-    ];
-    lines.push(cells.map(csvCell).join(","));
-  }
+  rows.forEach((row, index) => {
+    const cells = fixed[index] ?? [];
+    lines.push(
+      [
+        ...cells.slice(0, LEADING_HEADERS.length),
+        ...middle.flatMap((column) => [
+          columnText(column, row),
+          ...(column.exportExtras ?? []).map((extra) => extraText(extra, row)),
+        ]),
+        ...cells.slice(LEADING_HEADERS.length),
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  });
   return `${CSV_BOM}${lines.join("\r\n")}\r\n`;
 }
 

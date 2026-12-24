@@ -33,8 +33,6 @@ export function RunDialog({
     setForm((f) => ({ ...f, [key]: value }));
 
   const errors = validateRunForm(form);
-  const invalidReason = firstRunFormError(errors);
-  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
 
   const profiles = useQuery({
     queryKey: ["collect-profiles"],
@@ -58,6 +56,14 @@ export function RunDialog({
     mutationFn: () => runSampleCase({}),
     onSuccess: (payload) => afterStart(payload.run.run_id, "샘플 케이스를 불러왔습니다."),
   });
+  // WHY: every accepted POST processes the evidence again in its own output folder, so a second press must not send one.
+  const startReason =
+    start.isPending || sample.isPending
+      ? "처리 중입니다"
+      : runIsActive
+        ? "실행 중 처리 작업이 있습니다"
+        : undefined;
+  const submitReason = startReason ?? firstRunFormError(errors);
   const plan = useMutation({
     mutationFn: () =>
       planCollect({
@@ -158,10 +164,7 @@ export function RunDialog({
 
         {submitError && <ErrorText>{submitError}</ErrorText>}
         <div className="case-actions">
-          <ReasonButton
-            reason={runIsActive ? "실행 중 처리 작업이 있습니다" : undefined}
-            onClick={() => sample.mutate()}
-          >
+          <ReasonButton reason={startReason} onClick={() => sample.mutate()}>
             샘플 실행
           </ReasonButton>
           <button type="button" className="button" onClick={onClose}>

@@ -1915,7 +1915,11 @@ export const DOMAINS: readonly DomainDef[] = [
       {
         id: "dev-usb",
         label: "USB 설치 기록",
-        target: a("windows-system", ["usb-setupapi-device-install-candidate"]),
+        target: a("windows-system", ["usb-setupapi-device-install-candidate", "usb-setupapi-device"]),
+        typeLabels: {
+          "usb-setupapi-device-install-candidate": "SetupAPI 로그 요약",
+          "usb-setupapi-device": "설치된 USB 장치",
+        },
       },
       {
         id: "dev-usb-registry",

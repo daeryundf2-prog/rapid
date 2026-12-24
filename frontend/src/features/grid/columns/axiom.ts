@@ -70,6 +70,7 @@ function axiomColumns(columns: ColumnSpec[]): ColumnSpec[] {
       const first = title.format ? title.format(row) : row.title;
       return axiomActive ? `${first}\n${axiomSubtitle(row)}` : first;
     },
+    exportFormat: (row) => title.exportFormat?.(row) ?? title.format?.(row) ?? row.title,
   };
   const tagged = (c: ColumnSpec): ColumnSpec =>
     AXIOM_KEEP.has(c.id) ? { ...c, presets: [...new Set([...c.presets, "axiom" as const])] } : c;
@@ -90,6 +91,8 @@ export function withAxiom(def: CollectionDef): CollectionDef {
   return {
     ...def,
     columns: axiomColumns(def.columns),
-    columnsFor: columnsFor ? (ref, types) => axiomColumns(columnsFor(ref, types)) : undefined,
+    columnsFor: columnsFor
+      ? (ref, types, context) => axiomColumns(columnsFor(ref, types, context))
+      : undefined,
   };
 }

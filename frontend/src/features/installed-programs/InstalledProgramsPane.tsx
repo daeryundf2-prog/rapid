@@ -9,6 +9,7 @@ import { useRoute, useTimezone } from "../../state/hooks";
 import { observeScrollRect } from "../derived/virtualRect";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
+import { PagedRowsNote, usePagedRows } from "../user-activity/pagedRows";
 import { ErrorState } from "../views/ViewState";
 import {
   fetchInstalledProgramsRows,
@@ -40,14 +41,12 @@ export function InstalledProgramsPane() {
     retry: false,
   });
 
-  const rows = useQuery({
-    queryKey: ["installed-programs-rows", runId, includeSystem],
-    queryFn: ({ signal }) => fetchInstalledProgramsRows(runId, { includeSystem }, signal),
-    enabled: Boolean(runId),
-    retry: false,
-  });
-
-  const rowList = rows.data?.rows ?? [];
+  const paged = usePagedRows(
+    ["installed-programs-rows", runId, includeSystem],
+    Boolean(runId),
+    (offset, signal) => fetchInstalledProgramsRows(runId, { includeSystem, offset }, signal),
+  );
+  const { query: rows, rows: rowList } = paged;
   const virtualizer = useVirtualizer({
     count: rowList.length,
     getScrollElement: () => scrollRef.current,
@@ -92,7 +91,7 @@ export function InstalledProgramsPane() {
           role="table"
           className="derived-grid"
           aria-label="설치 프로그램 표"
-          aria-rowcount={rowList.length + 1}
+          aria-rowcount={paged.total + 1}
           aria-colcount={INSTALLED_PROGRAMS_COLUMNS.length}
           aria-busy={rows.isFetching}
           data-testid="installed-programs-grid"
@@ -144,6 +143,7 @@ export function InstalledProgramsPane() {
         {!rows.isPending && !rows.isError && rowList.length === 0 ? (
           <p className="derived-hint">이 처리 작업에는 설치 프로그램 증거 행이 없습니다.</p>
         ) : null}
+        <PagedRowsNote paged={paged} />
       </div>
     </section>
   );

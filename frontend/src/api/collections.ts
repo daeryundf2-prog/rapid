@@ -43,6 +43,7 @@ export interface RawPage {
   scanned?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
   kinds?: string[];
+  artifactKindStarts?: ReadonlyMap<string, number>;
   /** Server sort state of a sorted artifacts page (building pages have no rows yet). */
   sort?: ServerSortState;
   /** Page-level facts beyond paging (files: `ntfs_join`, plan analysis-workbench-p1 §3.3). */
@@ -981,7 +982,15 @@ export async function fetchArtifactsPage(
   }
   const counts = await artifactKindCounts(runId, signal);
   const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
-  return { rows, total, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
+  return {
+    rows,
+    total,
+    offset,
+    backend: "file",
+    truncated: false,
+    elapsedMs: Math.round(now() - started),
+    artifactKindStarts: kindStarts(counts),
+  };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
@@ -1009,6 +1018,17 @@ async function pageAcrossKinds(
     if (base >= offset + limit) break;
   }
   return { rows, total };
+}
+
+/** WHY: a kind's rows are numbered from its own first artifact, so a position in the merged list needs each kind's start. */
+function kindStarts(counts: readonly [string, number][]): ReadonlyMap<string, number> {
+  const starts = new Map<string, number>();
+  let base = 0;
+  for (const [kind, count] of counts) {
+    starts.set(kind, base);
+    base += count;
+  }
+  return starts;
 }
 
 /** Category window: page across the kinds `restrict` keeps (one `kind=` per kind, or repeated `kind=` with a path filter). */
@@ -1080,6 +1100,7 @@ async function fetchArtifactKindsPage(
     truncated: false,
     elapsedMs: Math.round(now() - started),
     kinds,
+    artifactKindStarts: kindStarts(counts),
   };
 }
 

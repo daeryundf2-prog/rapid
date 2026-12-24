@@ -37,6 +37,7 @@ export function Modal({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       event.stopPropagation();
       onClose();
       return;

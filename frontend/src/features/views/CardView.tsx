@@ -30,14 +30,14 @@ import { artifactTypeLabel } from "../filters/typeLabels";
 import { familyForType } from "../flags/catalog";
 import { GRADE_NAME, rowFlags } from "../flags/flags";
 import { useSelection, useViewerTarget } from "../grid/adapter";
-import { rowMark } from "../grid/columns/common";
+import { rowMark, rowTimeZone } from "../grid/columns/common";
 import { buildViewerTarget, citationText, copyText } from "../grid/gridCommands";
 import { applyReviewAction, optimisticPatch, storeNotice } from "../grid/reviewActions";
 import { registerRowSource } from "../review/rowSource";
 import { errorText } from "../viewer/useAsync";
 import { SelectionBar } from "./SelectionBar";
 import { useAutoLoad, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PageErrorNote } from "./ViewState";
 import "./cardMap.css";
 
 export const CARD_HEIGHT = 104;
@@ -93,7 +93,7 @@ export function cardModel(row: GridRow, tz: string): CardModel {
   const typeText = type ? (artifactTypeLabel(type) ?? type) : "";
   const family = familyForType(type)?.label ?? (row.ref.kind ? kindLabel(row.ref.kind) : "");
   const subtitle = [typeText, family && family !== typeText ? family : ""].filter(Boolean).join(" — ");
-  const time = row.timestamp ? formatGridTime(row.timestamp, tz) : "";
+  const time = row.timestamp ? formatGridTime(row.timestamp, tz, rowTimeZone(row)) : "";
   const [date = "", clock = ""] = time.split(" ");
   const chips: CardModel["chips"] = [];
   for (const flag of rowFlags(row).slice(0, MAX_CHIPS)) {
@@ -445,8 +445,22 @@ export function CardView() {
   }
   if (cq.isLoading) return <LoadingCard label="행을 불러오는 중…" />;
   if (rows.length === 0) {
+    if (cq.error) {
+      return (
+        <ErrorState message={`행을 더 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />
+      );
+    }
+    if (cq.isFetching || (cq.canLoadMore && !capped))
+      return <LoadingCard label="조건에 맞는 행을 찾는 중…" />;
     return (
-      <EmptyState title="조건에 맞는 행이 없습니다." hint="조건을 줄이거나 열 보기에서 전체 행을 확인하세요.">
+      <EmptyState
+        title={
+          capped
+            ? `불러온 ${cq.loadedCount.toLocaleString("ko-KR")}행에는 조건에 맞는 행이 없습니다.`
+            : "조건에 맞는 행이 없습니다."
+        }
+        hint="조건을 줄이거나 열 보기에서 전체 행을 확인하세요."
+      >
         {capped ? (
           <button type="button" className="view-link" onClick={() => cq.loadMore()}>
             더 불러오기
@@ -457,8 +471,8 @@ export function CardView() {
   }
 
   const total = cq.total ?? null;
-  // Unknown total (a capped server scan) while more pages exist: "n건 이상".
-  const atLeast = total === null && cq.canLoadMore;
+  // WHY: a capped scan, or conditions checked on the loaded rows only, leaves artifacts uncounted while more pages exist: "n건 이상".
+  const atLeast = (total === null || cq.capped) && cq.canLoadMore;
   return (
     <div className="view-pane card-view">
       <div className="view-toolbar">
@@ -476,6 +490,7 @@ export function CardView() {
           </button>
         ) : null}
       </div>
+      <PageErrorNote error={cq.error} onRetry={cq.refetch} />
       <SelectionBar runId={runId} rows={selectedRows} patchRows={cq.patchRows} onClear={() => select([])} />
       <div
         ref={scrollRef}

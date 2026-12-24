@@ -15,6 +15,7 @@ import {
 } from "../grid/columns/userActivityColumns";
 import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
+import { PagedRowsNote, usePagedRows } from "./pagedRows";
 import "../derived/derived.css";
 
 function errorText(error: unknown): string {
@@ -40,14 +41,12 @@ export function UserActivityPane() {
     retry: false,
   });
 
-  const rows = useQuery({
-    queryKey: ["user-activity-rows", runId, category ?? ""],
-    queryFn: ({ signal }) => fetchUserActivityRows(runId, { action: category }, signal),
-    enabled: Boolean(runId),
-    retry: false,
-  });
-
-  const rowList = rows.data?.rows ?? [];
+  const paged = usePagedRows(
+    ["user-activity-rows", runId, category ?? ""],
+    Boolean(runId),
+    (offset, signal) => fetchUserActivityRows(runId, { action: category, offset }, signal),
+  );
+  const { query: rows, rows: rowList } = paged;
   const virtualizer = useVirtualizer({
     count: rowList.length,
     getScrollElement: () => scrollRef.current,
@@ -104,7 +103,7 @@ export function UserActivityPane() {
           role="table"
           className="derived-grid"
           aria-label="사용자 행위 표"
-          aria-rowcount={rowList.length + 1}
+          aria-rowcount={paged.total + 1}
           aria-colcount={USER_ACTIVITY_COLUMNS.length}
           aria-busy={rows.isFetching}
           data-testid="user-activity-grid"
@@ -156,6 +155,7 @@ export function UserActivityPane() {
         {!rows.isPending && !rows.isError && rowList.length === 0 ? (
           <p className="derived-hint">이 범주에는 행이 없습니다.</p>
         ) : null}
+        <PagedRowsNote paged={paged} />
       </div>
     </section>
   );

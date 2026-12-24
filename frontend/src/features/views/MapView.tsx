@@ -17,6 +17,7 @@ import { formatGridTime } from "../../utils/time";
 import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useViewerTarget } from "../grid/adapter";
+import { rowTimeZone } from "../grid/columns/common";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
@@ -47,7 +48,7 @@ export function MapView() {
   const { publishFocusedRow, requestFocus } = useViewerTarget();
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const filtered = useFilterStore((s) => hasActiveFilters(s.filters)) || Boolean(q);
-  const located = useMemo(() => geoRows(rows), [rows]);
+  const located = useMemo(() => geoRows(rows, rowTimeZone), [rows]);
   const clusters = useMemo(() => clusterRows(located), [located]);
   const [picked, setPicked] = useState<string | null>(null);
   // Every loaded row is located (server filter); keep paging up to the cap.
@@ -55,7 +56,8 @@ export function MapView() {
   // A failed page stops the automatic paging (useAutoLoad): no endless "찾는 중".
   const scanning = !cq.error && (cq.isFetching || (cq.canLoadMore && !capped));
 
-  const time = (value: string | null) => (value ? formatGridTime(value, timezone) : "—");
+  const time = (value: string | null, zone: string | null) =>
+    value ? formatGridTime(value, timezone, zone) : "—";
 
   const openRow = (row: GridRow) => {
     if (!runId) return;
@@ -145,7 +147,7 @@ export function MapView() {
                   type="button"
                   className="map-cluster"
                   aria-pressed={picked === cluster.id}
-                  aria-label={`${formatCoordinates(cluster.lat, cluster.lon)} 부근 ${cluster.count}건, 처음 ${time(cluster.first)}, 마지막 ${time(cluster.last)} — 이 위치로 거르기`}
+                  aria-label={`${formatCoordinates(cluster.lat, cluster.lon)} 부근 ${cluster.count}건, 처음 ${time(cluster.first, cluster.firstZone)}, 마지막 ${time(cluster.last, cluster.lastZone)} — 이 위치로 거르기`}
                   onClick={() => filterCluster(cluster)}
                 >
                   <span className="map-cluster-coord mono">
@@ -153,8 +155,10 @@ export function MapView() {
                   </span>
                   <span className="map-cluster-count">{cluster.count.toLocaleString("ko-KR")}건</span>
                   <span className="map-cluster-time">
-                    {time(cluster.first)}
-                    {cluster.last && cluster.last !== cluster.first ? ` ~ ${time(cluster.last)}` : ""}
+                    {time(cluster.first, cluster.firstZone)}
+                    {cluster.last && cluster.last !== cluster.first
+                      ? ` ~ ${time(cluster.last, cluster.lastZone)}`
+                      : ""}
                   </span>
                 </button>
               </li>
@@ -187,7 +191,7 @@ export function MapView() {
                 <tr key={item.row.rowKey}>
                   <td className="mono num">{item.lat.toFixed(6)}</td>
                   <td className="mono num">{item.lon.toFixed(6)}</td>
-                  <td>{time(item.time)}</td>
+                  <td>{time(item.time, item.zone)}</td>
                   <td className="mono map-path" title={item.row.sourcePath ?? item.row.title}>
                     {item.row.sourcePath ?? item.row.title}
                   </td>

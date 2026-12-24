@@ -33,6 +33,7 @@ import {
   STATUS_LABEL,
   selectedForNode,
   summaryNotes,
+  UNKNOWN_STATE_LABEL,
 } from "./kinds";
 import { useAnalyses } from "./store";
 import "./analysis.css";
@@ -143,7 +144,7 @@ function SnapshotActions({ job }: { job: AnalysisState }) {
 }
 
 function Overview({ runId }: { runId: string }) {
-  const { analyses } = useAnalyses(runId);
+  const { analyses, error } = useAnalyses(runId);
   return (
     <section className="analysis-pane" aria-labelledby="analysis-overview-title">
       <div className="analysis-head">
@@ -151,6 +152,7 @@ function Overview({ runId }: { runId: string }) {
         <p className="analysis-desc">
           처리 단계에서 실행한 추가 분석의 결과입니다. 탐색 트리의 도메인 노드로도 열 수 있습니다.
         </p>
+        {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
       </div>
       <ul className="analysis-overview">
         {ANALYSIS_NODES.map((node) => {
@@ -165,7 +167,8 @@ function Overview({ runId }: { runId: string }) {
                 {node.label}
               </a>
               <span className="analysis-desc">
-                {nodeStateLabel(last?.status ?? null)} · {node.description}
+                {error && !last ? UNKNOWN_STATE_LABEL : nodeStateLabel(last?.status ?? null)} ·{" "}
+                {node.description}
               </span>
             </li>
           );
@@ -206,12 +209,14 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
           <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다"
-            : viewingOlder
-              ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
-              : lastStateText(last, timezone, {
-                  // The selected failed job's reason has its own line below the history.
-                  withError: last?.analysis_id !== selected?.analysis_id,
-                })}
+            : error && !last
+              ? UNKNOWN_STATE_LABEL
+              : viewingOlder
+                ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
+                : lastStateText(last, timezone, {
+                    // The selected failed job's reason has its own line below the history.
+                    withError: last?.analysis_id !== selected?.analysis_id,
+                  })}
         </p>
         {!unavailable && viewingOlder && last ? (
           <p className="analysis-desc" data-testid="analysis-latest">
@@ -244,7 +249,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <div className="analysis-grid">
           <DataGrid collection={collection} />
         </div>
-      ) : (
+      ) : error ? null : (
         <p className="pane-empty" data-testid="analysis-empty">
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다."

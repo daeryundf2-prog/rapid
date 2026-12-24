@@ -65,7 +65,8 @@ it("does not present an unqueried count as zero or a stale rule as a case findin
   });
   renderWithQuery(<FirstLook runId="r2" compact />);
   await waitFor(() => expect(screen.getByTestId("first-docs").textContent).toContain("0건"));
-  expect(screen.getByTestId("first-review").textContent).toContain("미확인");
+  expect(screen.getByTestId("first-review").textContent).toContain("—");
+  expect(screen.getByTestId("first-review").textContent).not.toContain("미확인");
   expect(screen.queryByTestId("first-flag")).toBeNull();
   fireEvent.click(screen.getByTestId("first-docs"));
   expect(useAppStore.getState().route).toMatchObject({

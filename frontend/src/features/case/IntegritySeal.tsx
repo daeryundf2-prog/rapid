@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { type CaseEvidence, rehashEvidence } from "../../api/cases";
 import { Popover } from "../../components/Popover";
+import { pushToast } from "../../components/toastStore";
 import { Icon, type IconName } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
@@ -50,20 +51,30 @@ export const SEAL_ICON: Readonly<Record<SealKind, IconName>> = {
 export function useRehash(caseId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (items: readonly CaseEvidence[]) =>
-      Promise.all(items.map((item) => rehashEvidence(caseId, item.citation_id))),
-    onSuccess: (_, items) => {
-      void client.invalidateQueries({ queryKey: caseQueryKey(caseId) });
+    mutationFn: async (items: readonly CaseEvidence[]) => {
+      const results = await Promise.allSettled(items.map((item) => rehashEvidence(caseId, item.citation_id)));
+      const refused = results.flatMap((result, index) =>
+        result.status === "rejected"
+          ? [
+              `증거 ${items[index]?.evidence_number}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+            ]
+          : [],
+      );
+      if (refused.length) throw new Error(refused.join(" · "));
+    },
+    onSuccess: (_, items) =>
       announce(
         items.length === 1
           ? `증거 ${items[0]?.evidence_number} 해시 계산을 시작했습니다`
           : `증거 ${items.length}건 해시 계산을 시작했습니다`,
-      );
+      ),
+    onError: (error: Error) => {
+      const message = `해시 계산 실패: ${error.message}`;
+      announce(message, { politeness: "assertive" });
+      pushToast(message, "error");
     },
-    onError: (error: unknown) =>
-      announce(`해시 계산 실패: ${error instanceof Error ? error.message : String(error)}`, {
-        politeness: "assertive",
-      }),
+    // WHY: the other evidence hashes may have started although one request was refused.
+    onSettled: () => void client.invalidateQueries({ queryKey: caseQueryKey(caseId) }),
   });
 }
 

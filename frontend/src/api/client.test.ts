@@ -299,3 +299,21 @@ describe("errorMessageFromDetail Korean fallback (review #17)", () => {
     });
   });
 });
+
+describe("64-bit integers in evidence JSON", () => {
+  it("keep their source digits instead of rounding to a JS number", async () => {
+    const body = '{"rows":[{"t":13300000000000001,"id":-1234567890123456789,"n":42,"r":1.5}],"s":"1,2"}';
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(body, { status: 200, headers: { "content-type": "application/json" } }),
+        ),
+    );
+    expect(await api("/api/runs/r1/source-sqlite-table")).toEqual({
+      rows: [{ t: "13300000000000001", id: "-1234567890123456789", n: 42, r: 1.5 }],
+      s: "1,2",
+    });
+  });
+});

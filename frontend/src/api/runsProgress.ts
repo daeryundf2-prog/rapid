@@ -80,11 +80,9 @@ export function useRunsPoll() {
   const { data, isError, error } = query;
   const unauthorized = isError && error instanceof ApiError && error.status === 401;
   useEffect(() => {
-    if (data) useAppStore.getState().setRuns(data);
-  }, [data]);
-  useEffect(() => {
     if (isError) useAppStore.getState().setRunsStatus("error");
-  }, [isError]);
+    else if (data) useAppStore.getState().setRuns(data);
+  }, [data, isError]);
   useEffect(() => {
     useAppStore.getState().setRunsUnauthorized(unauthorized);
   }, [unauthorized]);

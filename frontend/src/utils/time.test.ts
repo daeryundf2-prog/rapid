@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  exactEvidenceTime,
+  filetimeOf,
+  formatEvidenceTime,
   formatGridTime,
   formatMinute,
   formatShortMinute,
@@ -231,5 +234,19 @@ describe("wall-clock formatter reuse", () => {
       if (previous === undefined) delete process.env.TZ;
       else process.env.TZ = previous;
     }
+  });
+});
+
+describe("epoch fractions, first-century years and date-only values", () => {
+  it("an epoch time just under a second keeps its own milliseconds", () => {
+    expect(formatEvidenceTime(1700000000.9997, "utc")).toBe("2023-11-14 22:13:20.999 (UTC)");
+    expect(filetimeOf(1700000000.9997)).toBe("133444736009990000");
+  });
+  it("a year below 100 has an ordinary zone offset", () => {
+    expect(formatGridTime("0001-01-01T00:00:00Z", "Asia/Kolkata")).toBe("0001-01-01 05:53:28 UTC+05:53");
+  });
+  it("a date without a clock stays a date", () => {
+    expect(formatGridTime("2026-10-05", "Asia/Seoul")).toBe("2026-10-05");
+    expect(exactEvidenceTime("2026-10-05", "Asia/Seoul")).toBeNull();
   });
 });

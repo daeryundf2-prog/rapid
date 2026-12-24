@@ -18,7 +18,7 @@ describe("Briefing", () => {
       },
       { severity: "정상", text: "분석 완료 — 오류 없음", route: null },
     ];
-    render(<Briefing lines={lines} ready onOpen={onOpen} />);
+    render(<Briefing lines={lines} ready error={null} onOpen={onOpen} />);
     expect(screen.getByText("이벤트 로그 삭제(1102/104) 4건")).toBeTruthy();
     expect(screen.getByText("경고")).toBeTruthy();
     expect(screen.getByText("분석 완료 — 오류 없음")).toBeTruthy();
@@ -37,6 +37,7 @@ describe("Briefing", () => {
       <Briefing
         lines={[{ severity: "정상", text: "분석 완료 — 오류 없음", route: null }]}
         ready
+        error={null}
         onOpen={onOpen}
       />,
     );
@@ -46,12 +47,12 @@ describe("Briefing", () => {
   });
 
   it("shows the empty sentence when nothing was found", () => {
-    render(<Briefing lines={[]} ready onOpen={() => {}} />);
+    render(<Briefing lines={[]} ready error={null} onOpen={() => {}} />);
     expect(screen.getByText("눈에 띄는 항목이 없습니다")).toBeTruthy();
   });
 
   it("shows a waiting note instead of the empty sentence while the run is not finished", () => {
-    render(<Briefing lines={[]} ready={false} onOpen={() => {}} />);
+    render(<Briefing lines={[]} ready={false} error={null} onOpen={() => {}} />);
     expect(screen.queryByText("눈에 띄는 항목이 없습니다")).toBeNull();
     expect(screen.getByText("처리가 끝나면 브리핑이 표시됩니다.")).toBeTruthy();
   });

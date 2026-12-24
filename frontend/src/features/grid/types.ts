@@ -63,6 +63,8 @@ export interface ColumnSpec {
    * `render` cell hides it itself (`cellTime`).
    */
   zoneInHeader?: boolean;
+  /** WHY: a time filter reads its bounds in the source zone of the row's timestamp (`rowTimeZone`), else in the display zone. */
+  sourceZone?: (row: GridRow) => string | null;
   /** The cell renders a label over its value (two lines): the grid rows grow to STACKED_ROW_HEIGHT. */
   stacked?: boolean;
   /** Rich cell content (chips, icons); falls back to the display text when absent. */

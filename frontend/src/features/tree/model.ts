@@ -1254,6 +1254,8 @@ export function flagSelectKey(target: Pick<DomainRoute, "flags" | "flagGrade">):
   return targetKey({ collection: "artifacts", flags: target.flags, flagGrade: target.flagGrade });
 }
 
+const PROVISIONAL_NOTE = "검증 필요 지표 — 실제 이미지로 아직 검증되지 않았습니다";
+
 /**
  * 특이사항 section (U-F4): grade nodes ("A 등급", "B 등급 이상", "C 등급 이상" — the grid's
  * `flag_grade=` is "at least", so counts are cumulative) with their rules underneath (`flag=`).
@@ -1279,6 +1281,9 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
         }
       : root;
   }
+  // WHY: a rule set that left evidence sources unread cannot say "checked, none"; its zeros carry the partial notice instead.
+  const partial = flagsPartialNotice(tree);
+  const emptyState = partial ? { note: partial } : { checkedEmpty: true };
   let cumulative = 0;
   const children = GRADES.map<TreeModelNode>((grade) => {
     cumulative += section.byGrade[grade];
@@ -1296,8 +1301,8 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
           route: { collection: "artifacts" },
           target,
           selectKey: flagSelectKey(target),
-          ...(provisional ? { note: "검증 필요 지표 — 실제 이미지로 아직 검증되지 않았습니다" } : {}),
-          ...(entry.count === 0 ? { checkedEmpty: true } : {}),
+          ...(entry.count === 0 ? emptyState : {}),
+          ...(provisional ? { note: PROVISIONAL_NOTE } : {}),
         };
       });
     const target: DomainRoute = { collection: "artifacts", flagGrade: grade };
@@ -1310,7 +1315,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
       target,
       selectKey: flagSelectKey(target),
       ...(ruleNodes.length ? { children: ruleNodes } : {}),
-      ...(count === 0 ? { checkedEmpty: true } : {}),
+      ...(count === 0 ? emptyState : {}),
     };
   });
   return {
@@ -1318,8 +1323,8 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
     count: section.total,
     strongCount: true,
     children,
-    ...(flagsPartialNotice(tree) ? { note: flagsPartialNotice(tree) } : {}),
-    ...(section.total === 0 ? { checkedEmpty: true } : {}),
+    ...(partial ? { note: partial } : {}),
+    ...(section.total === 0 && !partial ? { checkedEmpty: true } : {}),
   };
 }
 

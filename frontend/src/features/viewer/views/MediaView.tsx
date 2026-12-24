@@ -77,6 +77,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
     setMediaReady(true);
   };
   const sidecars = media.transcript_sidecars || [];
+  const refused = media.refused_sidecar_links || [];
   const metadata = media.metadata || {};
 
   const seek = (seconds: number) => {
@@ -207,12 +208,22 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           </p>
         ) : null}
         {cueError ? <p className="viewer-error">구간 인용 실패: {cueError}</p> : null}
-        {sidecars.length === 0 ? (
+        {refused.length ? (
+          <p className="viewer-warning" role="note">
+            폴더 밖을 가리키는 링크라 읽지 않은 전사 파일: {refused.join(", ")}
+          </p>
+        ) : sidecars.length === 0 ? (
           <p className="viewer-note">이 미디어 옆에 전사(자막) 사이드카가 없습니다.</p>
         ) : null}
         {sidecars.map((sidecar, sidecarIndex) => (
           <div key={sidecar.path || sidecarIndex} className="media-sidecar">
             <p className="viewer-note">{sidecar.name || "전사"}</p>
+            {(sidecar.cue_total ?? 0) > (sidecar.cues?.length ?? 0) ? (
+              <p className="viewer-note">
+                구간 {sidecar.cue_total?.toLocaleString("ko-KR")}개 중 앞{" "}
+                {(sidecar.cues?.length ?? 0).toLocaleString("ko-KR")}개만 표시합니다.
+              </p>
+            ) : null}
             {(sidecar.cues || []).length ? (
               <ol className="media-cues">
                 {(sidecar.cues || []).map((cue, cueIndex) => {

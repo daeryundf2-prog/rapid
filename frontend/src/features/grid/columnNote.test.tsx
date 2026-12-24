@@ -97,7 +97,7 @@ describe("ColumnNote", () => {
 
   it("a paged collection says the decision rests on the loaded rows", () => {
     expect(columnNoteScope(300, 720)).toBe("불러온 300행 기준");
-    expect(columnNoteScope(9, null)).toBe("9행 전체 기준");
+    expect(columnNoteScope(9, null)).toBe("불러온 9행 기준");
   });
 
   it("renders nothing without notes or hint", () => {

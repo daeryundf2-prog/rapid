@@ -8,6 +8,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { parseInstant } from "../../utils/time";
 
 export interface ChatMessage {
   row: GridRow;
@@ -137,13 +138,15 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   ]);
   const title = firstText(sources, ["conversation_title", "conversation_name", "chat_name", "room_name"]);
   const fallback = participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화";
-  const conversationId = explicitId || title || fallback;
+  const service = serviceOf(details, row);
+  // WHY: a thread id is unique inside one source app only; one mobile artifact export holds SMS thread "1" and WhatsApp chat "1".
+  const conversationId = `${service}\u0000${explicitId || title || fallback}`;
   const label = title || explicitId || fallback;
   return {
     row,
     conversationId,
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
-    service: serviceOf(details, row),
+    service,
     sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
     recipient: firstText(sources, ["recipient", "to", "receiver"]),
     timestamp: text(details.timestamp) || text(raw.timestamp) || text(raw.date) || row.timestamp || null,
@@ -156,16 +159,22 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
 }
 
 function timeValue(value: string | null): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
+  return parseInstant(value)?.getTime() ?? null;
 }
 
-/**
- * Group message rows into conversations. Messages are in time order (rows
- * without a time keep their source order after the timed ones of the same
- * position); conversations are newest-first, then by label.
- */
+/** WHY: a message without a timestamp has no place in time order; it stays after the one it followed in the source record. */
+function inTimeOrder(messages: readonly ChatMessage[]): ChatMessage[] {
+  const groups: Array<{ at: number; items: ChatMessage[] }> = [];
+  for (const message of messages) {
+    const at = timeValue(message.timestamp);
+    const current = groups.at(-1);
+    if (at === null && current) current.items.push(message);
+    else groups.push({ at: at ?? Number.NEGATIVE_INFINITY, items: [message] });
+  }
+  return groups.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).flatMap((group) => group.items);
+}
+
+/** WHY: conversations of one mobile artifact export are listed newest first, one per source app and thread id. */
 export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const map = new Map<string, Conversation>();
   rows.forEach((row) => {
@@ -187,20 +196,15 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   });
   const conversations = [...map.values()];
   for (const conversation of conversations) {
-    const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
-    indexed.sort((a, b) => {
-      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
-      return a.i - b.i;
-    });
-    conversation.messages = indexed.map((x) => x.m);
+    conversation.messages = inTimeOrder(conversation.messages);
     // Participants in order of first appearance in the conversation.
     for (const message of conversation.messages) {
       for (const name of [message.sender, message.recipient]) {
         if (name && !conversation.participants.includes(name)) conversation.participants.push(name);
       }
     }
-    const timed = indexed.filter((x) => x.t !== null);
-    conversation.lastTimestamp = timed.length ? (timed[timed.length - 1]?.m.timestamp ?? null) : null;
+    conversation.lastTimestamp =
+      conversation.messages.filter((m) => timeValue(m.timestamp) !== null).at(-1)?.timestamp ?? null;
   }
   return conversations.sort((a, b) => {
     const ta = timeValue(a.lastTimestamp) ?? -1;

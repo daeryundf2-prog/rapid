@@ -4,6 +4,7 @@
  * wrapped and the UI simply shows nothing to recall.
  */
 
+import { hasRecordFields, RECORD_FIELD_KEYS, type RecordFieldFilters } from "../../contracts/collection";
 import { normalizeContent, normalizeHours, normalizeWeekdays, parseGeo } from "./conditionValues";
 import { EMPTY_FILTERS, type FilterState, filtersEqual } from "./filterModel";
 
@@ -88,6 +89,12 @@ export function normalizeFilters(raw: unknown): FilterState {
   const geo = text(src.geo);
   // WHY: Saved timeline sets must retain their artifact-family filter within the server schema's MAX_FAMILIES limit.
   const family = stringList(src.family).slice(0, 512);
+  const rawFields = isRecordValue(src.fields) ? src.fields : {};
+  const fields: RecordFieldFilters = {};
+  for (const key of RECORD_FIELD_KEYS) {
+    const values = stringList(rawFields[key]);
+    if (values.length) fields[key] = values;
+  }
   return {
     ...EMPTY_FILTERS,
     ...(text(src.from) ? { from: text(src.from) } : {}),
@@ -110,6 +117,7 @@ export function normalizeFilters(raw: unknown): FilterState {
     ...(content.length ? { content } : {}),
     ...(geo && parseGeo(geo) ? { geo } : {}),
     ...(family.length ? { family } : {}),
+    ...(hasRecordFields(fields) ? { fields } : {}),
   };
 }
 

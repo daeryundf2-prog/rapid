@@ -27,7 +27,7 @@ import { EvidenceFields } from "./EvidenceFields";
 import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
-import { RunPlanGroupsField } from "./RunPlanGroupsField";
+import { type AppliedPlan, RunPlanGroupsField } from "./RunPlanGroupsField";
 import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
 import {
@@ -126,6 +126,7 @@ export function CaseWizard({
   const [drafts, setDrafts] = useState<EvidenceDraft[]>(() => [newEvidenceDraft([])]);
   const [evidenceAttempted, setEvidenceAttempted] = useState(false);
   const [runForm, setRunForm] = useState<RunForm>(DEFAULT_RUN_FORM);
+  const appliedPlan = useRef<AppliedPlan>({ mode: null, defaults: new Map() });
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -264,7 +265,7 @@ export function CaseWizard({
     }
     setChecks(results);
     setChecking(false);
-    if (Object.values(results).every((result) => result.ok)) setStep(2);
+    if (Object.values(results).every((result) => result.ok)) setStep((s) => (s === 1 ? 2 : s));
   };
 
   const next = () => {
@@ -532,6 +533,7 @@ export function CaseWizard({
               onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
               onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
               idPrefix={`${baseId}-run`}
+              appliedPlan={appliedPlan}
             />
             {outputDirReason(runForm.outputDir, toRun.length) ? (
               <p className="case-error" data-testid="wizard-output-dir-problem">

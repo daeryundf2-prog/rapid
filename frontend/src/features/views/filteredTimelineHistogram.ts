@@ -44,7 +44,12 @@ export async function filteredTimelineHistogram(
       overlayReview(timelineCollection.mapRow(raw, offset + i, { ref, page }), review),
     );
     const accepted = new Set(
-      applyColumnFilters(applyClientFilters(rows, filters, timezone), filters.columns, resolveColumn),
+      applyColumnFilters(
+        applyClientFilters(rows, filters, timezone),
+        filters.columns,
+        resolveColumn,
+        timezone,
+      ),
     );
     page.histogramRows.forEach((fact, i) => {
       const row = rows[i];
