@@ -24,7 +24,13 @@ from rapidtriage.core.search_index.build import (
     stale_reasons,
     ts_family,
 )
-from rapidtriage.core.search_index.engine import Budget, QueryRequest, SearchOptions, run_count, run_query
+from rapidtriage.core.search_index.engine import (
+    Budget,
+    QueryRequest,
+    SearchOptions,
+    run_count,
+    run_query,
+)
 from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.schema import (
     BUILDING_SUFFIX,
