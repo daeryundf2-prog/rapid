@@ -19,7 +19,7 @@ from rapidtriage.artifacts.media.records import (
     build_media_av_record,
 )
 
-UNIX_S = 1_705_282_200  # 2024-01-15T01:30:00Z
+UNIX_S = 1_705_282_200
 MP4_S = UNIX_S + 2_082_844_800
 
 
@@ -47,7 +47,8 @@ class RecordingAndPictureValueTests(unittest.TestCase):
 
     def test_wav_duration_is_the_sound_that_is_there(self) -> None:
         path = self.root / "a.wav"
-        sound = b"\x01\x00" * 16_000  # one second at 16 kHz, 16 bit, mono
+        one_second_at_16_khz = 16_000
+        sound = b"\x01\x00" * one_second_at_16_khz
         for declared, data, seconds, basis in ((32_000, sound, 1.0, None), (0xFFFFFFFF, sound, 1.0, "data-present-in-file"), (64_000, sound, 1.0, "data-present-in-file"), (0, sound, 0.0, "data-size-unset"), (0, b"", 0.0, None), (16_000, sound, 0.5, None)):
             with self.subTest(declared=declared, size=len(data)):
                 fmt = struct.pack("<HHIIHH", 1, 1, 16_000, 32_000, 2, 16)

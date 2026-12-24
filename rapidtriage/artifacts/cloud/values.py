@@ -110,6 +110,8 @@ def first_csv_row(path: Path) -> Mapping[str, object] | None:
 
 def normalize_cloud_actor(value: object) -> str:
     """Return the most useful review label from Graph/Purview-style actor objects."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(filter(None, map(normalize_cloud_actor, value)))
     if isinstance(value, Mapping):
         user = value.get("user") if isinstance(value.get("user"), Mapping) else value
         email_value = first_value(

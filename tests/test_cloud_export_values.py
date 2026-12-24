@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import csv
 import json
+import sqlite3
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
+from rapidtriage.artifacts.cloud.files import normalize_cloud_file
 from rapidtriage.artifacts.cloud.provider import CloudExportProvider
+from rapidtriage.artifacts.cloud_sync.provider import CloudSyncClientsProvider
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
 UPN = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"
@@ -56,7 +59,6 @@ class CloudExportValueTests(unittest.TestCase):
         self.assertEqual([(kind, row["has_attachments"], row["attachment_count"]) for kind, row in rows], [("cloud-mail", True, ""), ("cloud-mail", False, "")])
 
     def test_a_broken_row_leaves_the_rows_around_it(self) -> None:
-        # A CSV that holds the names of the files in its attachment column, and a row whose cell is no number.
         path = self.root / "Export Summary 1.csv"
         path.write_text("a,b\n1,2\n", encoding="utf-8")
         with (self.root / "mail.csv").open("w", newline="", encoding="utf-8") as handle:
@@ -142,6 +144,21 @@ class CloudExportValueTests(unittest.TestCase):
         rows = [row for kind, row in self.rows() if kind == "cloud-mail"]
         self.assertEqual([(row["timestamp"], row.get("timestamp_timezone", "UTC"), row["timestamp_raw"], row["bcc"]) for row in rows], [(time, zone, date, "c@c.com") for date, time, zone in mails])
         self.assertEqual([len(list(iter_artifact_detail_events("cloud-mail", row))) for row in rows], [1, 1])
+
+    def test_the_owners_of_a_drive_file_are_names(self) -> None:
+        """Google Drive API, files resource: ``owners[]`` is a list of users with ``emailAddress`` and ``displayName``."""
+        owners = [{"displayName": "Kim", "email": "kim@c.com"}, {"displayName": "Lee"}]
+        self.assertEqual(normalize_cloud_file({"id": "1", "name": "a", "owners": owners}, source_path="takeout/drive/a.json")["owner"], "kim@c.com, Lee")
+
+    def test_a_sync_event_time_without_a_zone(self) -> None:
+        store = self.root / "Users/kim/AppData/Local/Dropbox/instance1"
+        store.mkdir(parents=True)
+        with sqlite3.connect(store / "sync_history.db") as connection:
+            connection.execute("CREATE TABLE sync_history (file_event_type, direction, local_path, timestamp)")
+            connection.executemany("INSERT INTO sync_history VALUES ('delete', 'local', 'C:\\a', ?)", [("2024-01-15 10:30:00",), (1705282200,)])
+        connection.close()
+        rows = [row.details for row in CloudSyncClientsProvider().collect(self.root) if row.artifact_type == "cloud-sync-event"]
+        self.assertEqual([(row["timestamp"], row.get("timestamp_timezone")) for row in rows], [("2024-01-15T10:30:00", "local-unknown"), ("2024-01-15T01:30:00+00:00", None)])
 
     def test_location_accuracy_zero_is_a_value(self) -> None:
         (self.root / "archive_browser.html").write_text("<html/>", encoding="utf-8")

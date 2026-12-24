@@ -35,7 +35,6 @@ def multipart(subtype: bytes, boundary: bytes, *parts: bytes) -> bytes:
 
 SIGNATURE = b"Content-Type: application/pkcs7-signature; name=smime.p7s\r\nContent-Disposition: attachment; filename=smime.p7s\r\n\r\nzz\r\n"
 PDF_ROW = ("c.pdf", 6, hashlib.sha256(PDF_BYTES).hexdigest())
-# message -> (files, inline images)
 SHAPES: dict[str, tuple[bytes, list[tuple[str, int, str]], int]] = {
     "alternative": (multipart(b"alternative", b"A", TEXT, multipart(b"mixed", b"M", HTML, PDF % b"attachment", HTML)), [PDF_ROW], 0),
     "file-only": (PDF % b"attachment", [PDF_ROW], 0),

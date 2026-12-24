@@ -41,8 +41,9 @@ MOZ_READ = 0x0001
 MOZ_REPLIED = 0x0002
 MOZ_MARKED = 0x0004
 MOZ_EXPUNGED = 0x0008
-CALENDAR_ALL_DAY = 8  # CAL_ITEM_FLAG.EVENT_ALLDAY
-CALENDAR_DELETED_RECORD = 4  # calIChangeLog.OFFLINE_FLAG_DELETED_RECORD
+# WHY: format of Thunderbird local.sqlite: CAL_ITEM_FLAG.EVENT_ALLDAY in flags, OFFLINE_FLAG_DELETED_RECORD in offline_journal.
+CALENDAR_ALL_DAY = 8
+CALENDAR_DELETED_RECORD = 4
 EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}")
 PREF_RE = re.compile(r'^\s*user_pref\(\s*"((?:[^"\\]|\\.)+)"\s*,\s*(.+?)\s*\)\s*;\s*$')
 PREF_PREFIXES = ("mail.identity.", "mail.server.", "mail.account.", "mail.smtpserver.", "mail.accountmanager.")

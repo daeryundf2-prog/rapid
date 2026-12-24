@@ -38,7 +38,7 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         columns = "id INTEGER PRIMARY KEY, convo_id INTEGER, author TEXT, timestamp INTEGER, body_xml TEXT"
         path = self.store(columns, [(number, 5, "lee.id", 1705282200, "네") for number in (1, 2)])
         self.assertEqual([(row["message_id"], row.get("duplicate_count")) for row in self.messages()], [("1", None), ("2", None)])
-        # The same database again (a backup copy) holds the same two records.
+        # WHY: evidence identity: a backup copy of the database holds the same two records.
         copy = self.skype / "kim.id.backup"
         copy.mkdir()
         shutil.copy(path, copy / "main.db")
@@ -70,7 +70,7 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         self.assertEqual(self.carved(({**timed, "client_msg_id": "x"}, "a", 1, 0), ({**timed, "client_msg_id": "y"}, "a", 1, 9)), [0, 0])
         self.assertEqual(self.carved(({**timed, "client_msg_id": "x"}, "a", 1, 0), (timed, "a", 1, 9)), [1])
         self.assertEqual(self.carved((timed, "a", 1, 0), ({**timed, "client_msg_id": "x"}, "a", 1, 5), ({**timed, "client_msg_id": "y"}, "a", 1, 9)), [1, 0])
-        # Neither id nor time: only the same place of the same record is the same message.
+        # WHY: evidence identity: with neither id nor time, only the same place of the same record is the same message.
         self.assertEqual(self.carved((message, "a", 1, 0), (message, "a", 1, 50), (message, "b", 2, 0), (message, "a", 1, 0)), [1, 0, 0])
 
 

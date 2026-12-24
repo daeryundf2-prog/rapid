@@ -70,7 +70,7 @@ def epoch_to_iso(value: object) -> str | None:
             except ValueError:
                 return None
             if moment.tzinfo is None:
-                moment = moment.replace(tzinfo=dt.timezone.utc)
+                return moment.isoformat()
             try:
                 return moment.astimezone(dt.timezone.utc).isoformat()
             except OverflowError:

@@ -16,7 +16,7 @@ from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,
 )
 from ...core.submission import compute_hashes
-from .._shared import changed_source_record, read_hashed_source
+from .._shared import changed_source_record, open_zone_labels, read_hashed_source
 from .._walk import iter_evidence_paths
 from .clients import (
     ClientInstance,
@@ -267,6 +267,7 @@ class CloudSyncCollector:
         for name, value in values.items():
             if value is not None and value != "" and value != []:
                 details[name] = value
+        details.update(open_zone_labels(details, [name for name in details if name == "timestamp" or name.endswith("_at")]))
         redact_row_urls(details)
         return ArtifactRecord(provider=PARSER, artifact_type=artifact_type, path=str(source), supported=True, details=details)
 
