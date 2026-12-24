@@ -85,6 +85,14 @@ def _write_state(path: Path, state: Mapping[str, object]) -> None:
         raise
 
 
+def new_stage_analysis_id(root: Path, prefix: str) -> str:
+    """``<prefix>-<UTC time>`` of no folder in ``root`` yet: two stages can start within one tick of the Windows clock."""
+    while True:
+        analysis_id = f"{prefix}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')}"
+        if not (root / analysis_id).exists():
+            return analysis_id
+
+
 def _remove_older_generations(root: Path, *, keep: str) -> None:
     """Delete earlier run-stage generations (best effort: one an API reader holds open stays until next time)."""
     try:
@@ -132,7 +140,7 @@ def run_triage_stage(
 ) -> dict[str, object]:
     """Run the engine over a run's outputs into a new ``analyses/run-triage-flags-<time>/``; returns the run-summary step row."""
     root = Path(output_dir) / ANALYSES_DIR_NAME
-    analysis_id = f"{RUN_STAGE_ANALYSIS_PREFIX}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')}"
+    analysis_id = new_stage_analysis_id(root, RUN_STAGE_ANALYSIS_PREFIX)
     directory = root / analysis_id
     state_path = directory / STATE_FILE_NAME
     started_at = _utc_now()
