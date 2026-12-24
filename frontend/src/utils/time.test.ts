@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   formatGridTime,
   formatMinute,
-  formatShortMinute,
   formatTimeRange,
   formatTimestamp,
   headerZone,
@@ -61,10 +60,9 @@ describe("range and typed-time readings in the display zone", () => {
     expect(zoneShort("Asia/Kolkata", new Date(at))).toMatch(/^(IST|UTC\+05:30)$/);
   });
 
-  it("formats a minute, with or without the zone, and a short axis label", () => {
+  it("formats a minute, with or without the zone", () => {
     expect(formatMinute(at, "Asia/Seoul")).toBe("2026-10-22 13:45 KST");
     expect(formatMinute(at, "utc", { zone: false })).toBe("2026-10-22 04:45");
-    expect(formatShortMinute(at, "Asia/Seoul")).toBe("10-22 13:45");
   });
 
   it("writes a range's shared date once and an open end as …", () => {

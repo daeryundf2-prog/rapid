@@ -316,16 +316,6 @@ export function evidenceTime(
   };
 }
 
-/** The one-line evidence reading; unparseable input is returned unchanged, empty → "—". */
-export function formatEvidenceTime(
-  value: string | number | Date | null | undefined,
-  tz: TimezoneChoice,
-): string {
-  const reading = evidenceTime(value, tz);
-  if (reading) return reading.text;
-  return value === null || value === undefined || value === "" ? "—" : String(value);
-}
-
 // ---------------------------------------------------------------------------
 // Lossless evidence times (D14 #8, #11): one reading shared by the grid cell, its tooltip and the
 // selection CSV. A wall clock whose zone the evidence does not establish ("local-unknown") is
@@ -614,11 +604,6 @@ export function formatMinute(ms: number, tz: TimezoneChoice, options: { zone?: b
   const date = new Date(ms);
   const text = formatTimestamp(date, tz, { precision: "minute" });
   return options.zone === false ? text : `${text} ${zoneShort(tz, date)}`;
-}
-
-/** "10-22 13:45": month-day and clock in the display zone (a strip axis next to a full range). */
-export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
-  return formatTimestamp(new Date(ms), tz, { precision: "minute" }).slice(5);
 }
 
 /**

@@ -4,7 +4,6 @@ import {
   evidenceTime,
   evidenceTimeTooltip,
   filetimeOf,
-  formatEvidenceTime,
   formatGridTime,
   fractionDigits,
   zoneLabel,
@@ -46,10 +45,10 @@ function artifact(
 describe("evidence timestamps (§2)", () => {
   const iso = "2025-05-29T14:25:26.427+00:00";
   it("local (zone) · UTC, sub-second kept", () => {
-    expect(formatEvidenceTime(iso, "Asia/Seoul")).toBe(
+    expect(evidenceTime(iso, "Asia/Seoul")?.text).toBe(
       "2025-05-29 23:25:26.427 (KST+09:00) · UTC 14:25:26.427",
     );
-    expect(formatEvidenceTime(iso, "utc")).toBe("2025-05-29 14:25:26.427 (UTC)");
+    expect(evidenceTime(iso, "utc")?.text).toBe("2025-05-29 14:25:26.427 (UTC)");
     // Date differs between local and UTC: the UTC side carries its date.
     expect(evidenceTime("2025-05-29T20:00:00Z", "Asia/Seoul")?.utc).toBe("UTC 2025-05-29 20:00:00");
   });
