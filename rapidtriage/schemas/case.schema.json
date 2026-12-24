@@ -293,6 +293,10 @@
               "record_state": {
                 "type": "string",
                 "description": "Row record state when the source states one (EVTX: live, slack-recovered, ...)"
+              },
+              "time_zone": {
+                "type": "string",
+                "description": "Zone the row states for a timestamp without an offset (UTC, or local-unknown when the source records none)"
               }
             }
           }

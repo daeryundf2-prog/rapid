@@ -29,6 +29,9 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     named = details.get(f"{key}_timezone")
     if isinstance(named, str) and named.strip():
         return named.strip()
+    if key.startswith("fs_"):
+        zone = details.get("fs_timezone")
+        return str(zone) if zone else None
     label = details.get("timestamp_timezone")
     label = label.strip() if isinstance(label, str) else ""
     own = details.get("timestamp")

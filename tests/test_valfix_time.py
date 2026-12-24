@@ -14,14 +14,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
+from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
 from rapidtriage.artifacts.windows.system.setupapi_usb import (
     collect_setupapi_usb_artifacts,
     setupapi_usb_device_rows,
 )
-from rapidtriage.core.case import source_row_time
+from rapidtriage.core.case import source_row_time, source_row_zone
 from rapidtriage.core.case_db.time_analysis import with_labelled_offset
 from rapidtriage.core.case_export import _file_record_node
 from rapidtriage.core.case_report import bookmark_record_time_line
+from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
 from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
@@ -366,6 +368,41 @@ class RecordedDayRuleTests(unittest.TestCase):
     def test_the_undetermined_count_is_reported(self) -> None:
         self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 20}}), ["시간대를 알 수 없어 사건 시간대 안인지 판정하지 못한 시각: 20건"])
         self.assertEqual(limit_messages({"incident_window": {"zone_undetermined_times": 0}}), [])
+
+
+class RowZoneStatementTests(unittest.TestCase):
+    def test_the_log_level_setupapi_row_states_its_zone(self) -> None:
+        body = ">>>  [Device Install - USB\\VID_0781&PID_5581\\1]\n>>>  Section start 2024/03/05 08:00:00.000\n<<<  Section end 2024/03/05 08:00:01.000\n"
+        for text, zone in ((body, "local-unknown"), ("dvi: USB\\VID_0781&PID_5581\\1\n", "UTC")):
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "setupapi.dev.log").write_text(text, encoding="utf-8")
+                row = next(iter(collect_setupapi_usb_artifacts(Path(folder))))
+                self.assertEqual((row.artifact_type, row.details["timestamp_timezone"]), ("usb-setupapi-device-install-candidate", zone))
+                item = {"artifact_type": row.artifact_type, "details": row.details}
+                self.assertEqual(row_reading(item, "artifacts")[1], zone == "local-unknown")
+
+    def test_a_bookmarked_utc_time_is_not_called_undetermined(self) -> None:
+        for zone, note in (("UTC", " (UTC)"), ("local-unknown", " (시간대 미확정: 원문에 오프셋이 없는 시각)")):
+            with self.subTest(zone=zone):
+                item = {"artifact_type": "av-detection-log", "details": {"timestamp": "2025-10-18 07:07:02", "timestamp_timezone": zone}}
+                self.assertEqual(source_row_zone(item), zone)
+                snapshot = {"timestamp": source_row_time(item), "time_zone": source_row_zone(item)}
+                self.assertEqual(bookmark_record_time_line({"snapshot": snapshot}), f"- 기록 시각: `2025-10-18 07:07:02`{note}")
+        self.assertIsNone(source_row_zone({"timestamp": "2024-01-15T01:30:00+00:00", "timezone": "UTC"}))
+        self.assertEqual(source_row_zone({"fs_modified_at": "2024-01-15T10:30:00", "fs_timezone": "local-unknown"}), "local-unknown")
+
+    def test_a_derived_sighting_needs_an_instant(self) -> None:
+        plan = SimpleNamespace(time_keys=(("sent_at",),))
+        wall = {"sent_at": "2024-01-15T10:30:00", "sent_at_timezone": "local-unknown"}
+        self.assertIsNone(_row_time(wall, plan, "email-message"))
+        self.assertIsNone(_row_time({"sent_at": "2024-01-15"}, plan, "email-message"))
+        self.assertEqual(_row_time({"sent_at": "2024-01-15T10:30:00+09:00"}, plan, "email-message"), dt.datetime(2024, 1, 15, 1, 30, tzinfo=dt.timezone.utc))
+
+    def test_an_audit_row_without_its_detail_columns_is_utc(self) -> None:
+        """Office 365 Management Activity API, common schema: CreationTime is the UTC date and time of the action."""
+        row = {"CreationTime": "2024-01-15T01:30:00", "Operation": "FileDeleted", "UserId": "kim@c.com"}
+        self.assertEqual(normalize_cloud_audit(row, source_path="/x/m365/audit/a.json")["timestamp"], "2024-01-15T01:30:00+00:00")
+        self.assertEqual(normalize_cloud_audit(row, source_path="/x/other/a.json")["timestamp_timezone"], "local-unknown")
 
 
 class DateOnlyTests(unittest.TestCase):
