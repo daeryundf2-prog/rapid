@@ -8,12 +8,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
@@ -32,7 +34,13 @@ from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS, is_date_only
 from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
-from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+from rapidtriage.core.search_index.engine import (
+    Budget,
+    QueryRequest,
+    run_query,
+    session,
+    sql_functions,
+)
 from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.row_values import _detail_times
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
@@ -170,6 +178,35 @@ class SearchIndexZoneTests(unittest.TestCase):
         self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-28T14:00:00"])
         self.assertFalse(any("시간대를 알 수 없는" in warning for warning in result["query"]["parsed"]["warnings"]))
         self.assertEqual(self.query("WALLSTICK NOT time:[2025-05-01 .. 2025-05-30]")["rows"], [])
+
+    def test_many_undecided_times_cost_a_search_neither_its_rows_nor_its_time(self) -> None:
+        calls = []
+
+        def counted(text: object, *windows: object) -> int | None:
+            calls.append(text)
+            return sql_functions.sx_wall(text, *windows)
+
+        many = Path(self.temp.name) / "many.db"
+        shutil.copyfile(self.index, many)
+        with closing(sqlite3.connect(many)) as connection, connection:
+            first = connection.execute("SELECT MAX(doc_id) + 1 FROM search_doc").fetchone()[0]
+            # WHY: files of a FAT volume keep a wall clock only; one copied folder gives many timestamps within minutes.
+            connection.executemany(
+                "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts_wall) VALUES (?, ?, 'files', '/x', ?)",
+                ((first + n, first + n, f"2025-05-28T12:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(20_000)),
+            )
+        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", -1, counted)):
+            for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 0), ("time:[2025-05-01 .. 2025-06-30]", 100)):
+                calls.clear()
+                result = run_query(many, self.meta, QueryRequest(q=condition, collapse=False), budget=Budget(15))
+                warnings = [text for text in result["query"]["parsed"]["warnings"] if "시간대를 알 수 없는" in text]
+                self.assertEqual((len(result["rows"]), result["truncated"]), (rows, False))
+                self.assertEqual([("10,000건 이상" in text) for text in warnings], [True] if rows == 0 else [])
+                self.assertLess(len(calls), 11_000)
+            with mock.patch.object(session, "UNDECIDED_COUNT_SECONDS", 0.0), mock.patch.object(session, "PROGRESS_OPCODES", 100):
+                result = run_query(many, self.meta, QueryRequest(q="time:[2025-05-28T21:00 .. 2025-05-28T21:30]"), budget=Budget(15))
+            self.assertFalse(result["truncated"])
+            self.assertTrue(any("세지 못함" in text for text in result["query"]["parsed"]["warnings"]))
 
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
         old = {**self.meta, "index_version": "search-index-v2"}
@@ -400,6 +437,11 @@ class RecordedDayRuleTests(unittest.TestCase):
         # WHY: no UTC offset moves a timestamp by more than 14 hours, so a distance of two days is decided.
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-13T10:00:00"), (1, []))
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-17T10:00:00"), (0, []))
+        # WHY: 13 hours before the UTC timestamp is earlier at every offset (at most +12 h back); 13 hours after it is not later.
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-14T21:00:00"), (1, []))
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-15T23:00:00")[0], 0)
+        self.assertEqual(len(flagged("2024-01-15T10:00:00Z", "2024-01-15T23:00:00")[1]), 1)
+        self.assertEqual(flagged("2024-01-15T10:00:00", "2024-01-14T21:00:00Z")[0], 0)
 
     def test_a_day_is_inside_a_window_only_as_a_whole(self) -> None:
         day = RowView(kind="k", collection="artifacts", source_kind="k", index=0, row={"details": {"timestamp": "2024-01-15", "timestamp_timezone": "local-unknown"}}).time("timestamp")

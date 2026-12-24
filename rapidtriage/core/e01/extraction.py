@@ -46,6 +46,7 @@ from .external_extraction import (
 )
 from .fat_times import complete_fat_times
 from .gap_stage import (
+    GAP_STAGE_NAME,
     gap_notes,
     gap_stage_done,
     recorded_recovery_stderr,
@@ -279,11 +280,13 @@ def _resume_completed_extraction(
                 command_history=list(checkpoint.get("command_history") or ()),
             )
         )
-    elif gap_stage_done(checkpoint):
-        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
-        warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
     else:
-        warnings.extend(gap_notes({"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))
+        complete_fat_times(context.stage, context.source_path, checkpoint, selected_start_sector)
+        gap_row = mapping_or_empty(mapping_or_empty(checkpoint, "stages"), GAP_STAGE_NAME)
+        if gap_stage_done(checkpoint):
+            warnings.extend(dict(checkpoint.get("recovered_root_manifest") or {}).get("extraction_notes_ko") or ())
+        else:
+            warnings.extend(gap_notes(gap_row or {"status": "skipped", "reason": "이전 버전으로 추출한 결과"}))
     return E01ExtractionResult(
         source_path=context.source_path,
         stage_dir=context.stage,

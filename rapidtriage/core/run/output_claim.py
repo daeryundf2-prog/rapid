@@ -7,6 +7,7 @@ run of the folder would show the files of the later one.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from pathlib import Path
 from ..audit import try_lock_file
 from ..json_stream import open_json, read_member
 from ..run_summary_file import RUN_SUMMARY_NAME
+from ..stream_digest import update_digests
 
 LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +27,9 @@ _FINGERPRINT_NAME = "rapidtriage-run-fingerprint.json"
 _EVIDENCE_RECORDS = ((RUN_SUMMARY_NAME, "source"), (_FINGERPRINT_NAME, "evidence_identity"))
 # WHY: folders Windows makes on every volume; finding them again does not tell one evidence stick from another.
 _SYSTEM_FOLDERS = ("system volume information/", "$recycle.bin/")
+# WHY: FAT keeps file times to 2 seconds, exFAT to 10 ms, NTFS to 100 ns.
+_COARSEST_FILE_TIME_NS = 2_000_000_000
+_HASHED_BEFORE_REFUSAL = 8
 
 
 class OutputFolderBusy(RuntimeError):
@@ -71,9 +76,9 @@ def volume_serial(folder: Path) -> str | None:
 def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
     """Whether other evidence now lies at the path the results in ``output_dir`` were made from (another stick at ``E:\\``).
 
-    Compared with what the earlier run recorded, without reading the evidence again: the volume serial number differs
-    and so does a recorded file. Without a serial number, a mounted volume that holds none of the recorded files is
-    another one; a folder with new files is the same evidence, changed."""
+    Compared with what the earlier run recorded: the volume serial number differs and so does a recorded file. Without a
+    serial number, a mounted volume that holds none of the recorded files is another one; a folder with new files is the
+    same evidence, changed."""
     record = output_dir / _FINGERPRINT_NAME
     if not record.is_file() or not source.is_dir():
         return False
@@ -92,16 +97,35 @@ def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
     known = serial is not None and recorded_serial is not None
     if serial == recorded_serial if known else not os.path.ismount(source):
         return False
+    other_times: list[tuple[int, Path, str]] = []
     for row in files:
+        path = source / str(row.get("relative_path_exact") or row["relative_path"])
         try:
-            found = os.stat(source / str(row.get("relative_path_exact") or row["relative_path"]))
+            found = os.stat(path)
         except (OSError, ValueError):
             found = None
         if not known and found is not None:
             return False
-        if known and (found is None or (found.st_size, found.st_mtime_ns) != (row["size_bytes"], row["mtime_ns"])):
+        if known and (found is None or found.st_size != row["size_bytes"]):
             return True
-    return not known
+        if known and abs(found.st_mtime_ns - int(row["mtime_ns"])) > _COARSEST_FILE_TIME_NS:
+            if not row.get("sha256"):
+                return True
+            other_times.append((found.st_size, path, str(row["sha256"])))
+    # WHY: a copy of the same evidence can carry other file times; its smallest files are hashed before it is refused.
+    if known:
+        return any(_sha256(path) != digest for _size, path, digest in sorted(other_times)[:_HASHED_BEFORE_REFUSAL])
+    return True
+
+
+def _sha256(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as stream:
+            update_digests(stream, digest)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def other_evidence_problem(source: Path, output_dir: Path) -> str | None:

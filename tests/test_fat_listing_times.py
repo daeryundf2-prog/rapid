@@ -11,6 +11,9 @@ from unittest import mock
 
 from rapidtriage.core import e01, e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+from rapidtriage.core.e01.external_extraction import EWFMOUNT_STRATEGY
+from rapidtriage.core.e01.gap_stage import GAP_STAGE_NAME
 from rapidtriage.core.extraction_failures import (
     classify_listing_entry,
     parse_fls_listing_bytes,
@@ -90,7 +93,8 @@ class FatListingTimeTests(unittest.TestCase):
 
     def extract(self, image: FatImage, name: str, *, tools: bool = True):
         source = self.root / name
-        source.write_bytes(image.disk)
+        if not source.is_file():
+            source.write_bytes(image.disk)
 
         def stream(command, dest: Path) -> subprocess.CompletedProcess:
             Path(dest).parent.mkdir(parents=True, exist_ok=True)
@@ -152,6 +156,28 @@ class FatListingTimeTests(unittest.TestCase):
                     self.assertEqual((row[0], row[1], row[4]), ("2024-05-01T12:34:56", "2024-05-01", "local-unknown"))
             with self.subTest(label, image="there"):
                 self.assertEqual(self.times(self.extract(image, name).extract_dir), expected)
+
+    def test_a_resume_after_a_failed_gap_stage_reads_the_zone_from_the_image(self) -> None:
+        """The raw stream of an ``ewfmount`` run is gone when it is resumed, so the gap stage cannot run again; the image is there."""
+        image = images()["exFAT +09:00"]
+        with (
+            mock.patch.object(e01_native.media, "is_ewf_file", return_value=True),
+            mock.patch.object(e01_native.media, "pyewf", object()),
+            mock.patch.object(e01_native.media, "open_ewf_segments", lambda paths: e01_native.RawMediaHandle(*paths)),
+        ):
+            first = self.extract(image, "card.E01")
+            expected = self.times(first.extract_dir)
+            checkpoint_path = first.stage_dir / E01_STAGE_CHECKPOINT_NAME
+            checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+            checkpoint["mount_strategy"] = EWFMOUNT_STRATEGY
+            checkpoint["stages"][GAP_STAGE_NAME] = {"status": "failed", "error": "OSError: disk full"}
+            checkpoint_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+            (first.stage_dir / FAT_TIMES_NAME).unlink()
+            resumed = self.extract(image, "card.E01")
+        self.assertTrue(resumed.resume_status["resumed_from_checkpoint"])
+        self.assertTrue((first.stage_dir / FAT_TIMES_NAME).is_file())
+        self.assertEqual(self.times(resumed.extract_dir), expected)
+        self.assertTrue(any("확인하지 못했습니다" in text and "disk full" in text for text in resumed.warnings), resumed.warnings)
 
     def test_an_image_that_cannot_be_read_again_is_said_and_its_zone_left_open(self) -> None:
         with mock.patch("rapidtriage.core.e01.fat_times.open_image_media", side_effect=OSError("cut")):

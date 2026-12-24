@@ -91,6 +91,20 @@ class SecondEvidenceTests(OutputFolderCase):
             with mounted, mock.patch(serial, return_value=now), self.assertRaisesRegex(RunModeError, "같은 경로"):
                 run(resume=True)
 
+    def test_a_copy_of_the_same_evidence_on_a_disk_with_other_file_times_is_accepted(self) -> None:
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        (path,) = self.first.iterdir()
+        written = path.stat().st_mtime_ns
+        with mock.patch(serial, return_value="BBBB0002"):
+            for shift in (1_500_000_000, 9 * 3_600_000_000_000):
+                os.utime(path, ns=(written + shift, written + shift))
+                self.assertEqual(check_run_output(self.first, self.output).level, "ok", shift)
+            path.write_bytes(path.read_bytes()[::-1])
+            os.utime(path, ns=(written + shift, written + shift))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
     def test_the_web_check_names_the_other_evidence(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
         with mock.patch.dict(os.environ, {"RAPIDTRIAGE_DISABLE_AUTH": "1"}):
