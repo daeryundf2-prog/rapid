@@ -11,7 +11,10 @@ from unittest import mock
 
 from rapidtriage.core import e01, e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
-from rapidtriage.core.extraction_failures import parse_fls_listing_bytes
+from rapidtriage.core.extraction_failures import (
+    classify_listing_entry,
+    parse_fls_listing_bytes,
+)
 from rapidtriage.core.extraction_failures.stage_files import (
     E01_STAGE_STATUS_NAME,
     FLS_LISTING_NAME,
@@ -169,6 +172,23 @@ class FatListingTimeTests(unittest.TestCase):
                 payload = run_files_scan(root, categories=["documents"], inventory_all_files=True)
                 (found,) = (*payload["candidates"], *payload["inventory"])
                 self.assertEqual((found["fs_modified_at"], found["fs_created_at"], found.get("fs_timezone")), expected)
+
+
+class VolumeStructureTests(unittest.TestCase):
+    def test_structures_of_a_volume_are_no_empty_files(self) -> None:
+        stored = "2024-05-01 12:34:56 (UTC)"
+        for meta, name, time, expected in (
+            ("r/r 259", "CARD (Volume Label Entry)", NONE, "metafile"),
+            ("r/r 3", "MY CARD     (Volume Label Entry)", stored, "metafile"),
+            ("r/r 5", "$BadBlockFile", NONE, "metafile"),
+            ("r/r 5", "$BadBlockFile", stored, "zero-byte"),
+            ("r/r 50", "Users/$BadBlockFile", NONE, "zero-byte"),
+            ("r/r 50-128-1", "$BadBlockFile", NONE, "zero-byte"),
+            ("r/r 50", "notes.txt", NONE, "zero-byte"),
+        ):
+            with self.subTest(meta=meta, name=name, time=time):
+                (entry,) = parse_fls_listing_bytes(timed_row(meta, name, 0, *[time] * 4))
+                self.assertEqual(classify_listing_entry(entry), expected)
 
 
 if __name__ == "__main__":
