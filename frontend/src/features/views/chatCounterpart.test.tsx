@@ -43,6 +43,41 @@ it("does not merge different people into one conversation named after the export
   expect(conversations[1]?.messages[0]).toMatchObject({ recipient: "+8210222", sender: "", outgoing: true });
 });
 
+const on = (device: string, message: ReturnType<typeof sms>) => ({
+  ...message,
+  sourcePath: `C:/${device}/sms.json`,
+  fields: {
+    ...message.fields,
+    details: { ...(message.fields.details as object), mobile_acquisition_root: device },
+  },
+});
+
+it("keeps the texts of two phones apart, also for the same person or thread number", () => {
+  const person = groupConversations([
+    on("phoneA", sms(1, "+821012345678", "outgoing", "a")),
+    on("phoneB", sms(2, "010-1234-5678", "outgoing", "b")),
+  ]);
+  expect(person.map((c) => c.label)).toEqual(["010-1234-5678 — phoneB", "+821012345678 — phoneA"]);
+  const thread = (device: string, index: number) => {
+    const row = on(device, sms(index, "", "", "x"));
+    return { ...row, fields: { details: { ...(row.fields.details as object), conversation_id: "1" } } };
+  };
+  expect(groupConversations([thread("phoneA", 1), thread("phoneB", 2)])).toHaveLength(2);
+});
+
+it("one person is one conversation however the number is written, shown as recorded", () => {
+  const conversations = groupConversations([
+    on("phoneA", sms(1, "+821012345678", "incoming", "a")),
+    on("phoneA", sms(2, "010-1234-5678", "incoming", "b")),
+    on("phoneA", sms(3, "01012345678", "incoming", "c")),
+    on("phoneA", sms(4, "user1012345678@example.com", "incoming", "d")),
+  ]);
+  expect(conversations.map((c) => c.messages.map((m) => m.sender))).toEqual([
+    ["user1012345678@example.com"],
+    ["+821012345678", "010-1234-5678", "01012345678"],
+  ]);
+});
+
 it("the viewer names the other party of such a message", () => {
   render(
     <MobileMessagePanel
