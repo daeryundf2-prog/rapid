@@ -72,7 +72,7 @@ export function PdfView({ preview, document: { inline, embeddable, pdf }, onOpen
   if (!inline) {
     return (
       <Unavailable onOpenOriginal={onOpenOriginal}>
-        {bytesLabel(preview.size)} PDF는 뷰어 안에 표시하지 않습니다. 한도는 256 MB입니다. 원본 열기로
+        {bytesLabel(preview.size)} PDF는 뷰어 안에 표시하지 않습니다. 한도는 256 MB입니다. 원본 받기로
         내려받아 확인하세요.
       </Unavailable>
     );
@@ -80,7 +80,7 @@ export function PdfView({ preview, document: { inline, embeddable, pdf }, onOpen
   if (!embeddable) {
     return (
       <Unavailable onOpenOriginal={onOpenOriginal}>
-        이 브라우저는 내장 PDF 보기가 꺼져 있어 PDF를 화면 안에 표시하지 않습니다. 원본 열기로 내려받아
+        이 브라우저는 내장 PDF 보기가 꺼져 있어 PDF를 화면 안에 표시하지 않습니다. 원본 받기로 내려받아
         확인하세요.
       </Unavailable>
     );

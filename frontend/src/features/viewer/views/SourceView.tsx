@@ -242,7 +242,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       {head && !head.complete ? (
         <p className="viewer-note" data-testid="source-prefix-note">
           {bytesLabel(preview.size)} 파일의 처음 2 MB만 읽어 표시합니다. 그 뒤의 내용은 '파일 전체에서 찾기'로
-          찾거나 원본 열기로 확인하세요.
+          찾거나 원본 받기로 확인하세요.
         </p>
       ) : null}
       {redacted ? <RedactionNote /> : null}
@@ -263,7 +263,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       )}
       {preview.truncated && (plist || jsonl) ? (
         <p className="viewer-note">
-          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.
+          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 받기로 확인하세요.
         </p>
       ) : null}
       {preview.truncated && !full && !plist && !jsonl ? (
@@ -277,7 +277,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
         </div>
       ) : null}
       {full && !full.complete ? (
-        <p className="viewer-note">처음 2 MB만 표시합니다. 전체 내용은 원본 열기로 확인하세요.</p>
+        <p className="viewer-note">처음 2 MB만 표시합니다. 전체 내용은 원본 받기로 확인하세요.</p>
       ) : null}
       {loadState.error ? (
         <p className="viewer-error">전체 텍스트를 불러오지 못했습니다: {loadState.error}</p>

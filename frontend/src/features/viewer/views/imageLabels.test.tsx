@@ -143,7 +143,6 @@ describe("⑤ the file-system time names its kind and zone", () => {
         metadataError={null}
         hashBusy={false}
         row={row}
-        sessionMarks={[]}
         onComputeHash={() => {}}
         onOpenHex={() => undefined}
       />,

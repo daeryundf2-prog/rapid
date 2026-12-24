@@ -27,7 +27,6 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
       metadataError: null,
       hashBusy: false,
       row: null,
-      sessionMarks: [],
       terms: [],
       onComputeHash: vi.fn(),
       onOpenHex: vi.fn(),

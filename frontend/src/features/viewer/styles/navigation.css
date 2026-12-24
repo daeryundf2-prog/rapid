@@ -70,7 +70,7 @@
   white-space: nowrap;
 }
 
-/* 레코드 요약 (F18): 대상 · 시각 always open; 증거 · 원본 · 위치 folded (the meta view repeats them)
+/* 레코드 요약 (F18): 대상 · 시각 always open; 증거 · 위치 folded (the meta view repeats them)
    with 원본 위치 열기 on the same line as the fold. */
 .record-head {
   display: flex;

@@ -116,12 +116,12 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
     >
       {!inline ? (
         <Unavailable onOpenOriginal={onOpenOriginal}>
-          {(preview.size / 1024 / 1024).toFixed(0)} MB 파일은 뷰어에서 재생하지 않습니다. 원본 열기로
+          {(preview.size / 1024 / 1024).toFixed(0)} MB 파일은 뷰어에서 재생하지 않습니다. 원본 받기로
           확인하세요.
         </Unavailable>
       ) : !playable ? (
         <Unavailable onOpenOriginal={onOpenOriginal}>
-          브라우저가 재생하지 못하는 형식입니다. 코덱이나 컨테이너를 지원하지 않습니다. 원본 열기로 내려받아
+          브라우저가 재생하지 못하는 형식입니다. 코덱이나 컨테이너를 지원하지 않습니다. 원본 받기로 내려받아
           재생기로 확인하세요.
         </Unavailable>
       ) : blob.status === "error" ? (

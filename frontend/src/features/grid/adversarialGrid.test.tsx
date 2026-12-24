@@ -120,7 +120,6 @@ describe("ntfs_join status other than joined (4)", () => {
         metadataError={null}
         hashBusy={false}
         row={row}
-        sessionMarks={[]}
         onComputeHash={() => {}}
         onOpenHex={() => undefined}
       />,

@@ -3,7 +3,7 @@
  *  - "관련 있음": the one review action kept as a primary toggle (the batch bar owns the rest);
  *  - a status chip (dot + text): the row's current review status;
  *  - one "⋯" menu (더보기) with two sections — 리뷰: 재검토 · 제외 · 보고서 포함 · 북마크 · 메모,
- *    and 원본: 원본 열기 · 해시 복사 · 경로 복사 · 인용 복사 · 같은 출처의 다른 행.
+ *    and 원본: 해시 복사 · 경로 복사 · 인용 복사 · 같은 출처의 다른 행.
  * Every entry is a view of a registered Command (same ids as before), so the palette, the key
  * map and this menu run the same code; key hints come from the registry.
  */
@@ -54,7 +54,7 @@ const MARK_PREFIX = "viewer.mark.";
 /**
  * Levels of the 더보기 menu (console complexity review: one flat list of 20 entries). MenuButton
  * has no nested menus, so the one menu swaps its items: the first level keeps what the judging
- * flow needs (보고서 포함 · 메모 · 원본 열기 · 인용 복사 · 같은 출처의 다른 행, each still one click away),
+ * flow needs (보고서 포함 · 메모 · 인용 복사 · 같은 출처의 다른 행, each still one click away),
  * and 복사… / 피벗… / 고급… open the rarer ones, each with a 뒤로 entry back to the first level.
  * Everything behind a level is also a registered command (palette, keys).
  */
@@ -240,8 +240,8 @@ export function ViewerToolbar({
     section,
     onSelect: () => run(command),
   });
-  // 원본 열기 and 인용 복사 stay on the first level (one click, like before): citing the row is
-  // part of recording evidence. The other copies move behind 복사….
+  // 원본 받기 is a header button. 인용 복사 stays on the menu's first level (one click, like before):
+  // citing the row is part of recording evidence. The other copies move behind 복사….
   const openCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.openOriginal);
   const citeCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.cite);
   const copyCommands = sourceCommands.filter((command) => command !== openCommand && command !== citeCommand);
@@ -298,8 +298,7 @@ export function ViewerToolbar({
         return [
           ...markItems,
           noteItem,
-          ...(openCommand ? [sourceItem(openCommand, "원본")] : []),
-          ...(citeCommand ? [sourceItem(citeCommand, openCommand ? undefined : "원본")] : []),
+          ...(citeCommand ? [sourceItem(citeCommand, "원본")] : []),
           rowsForSourceItem,
           stageItem("copy", "복사", "copy", { separator: true }),
           stageItem("pivot", "피벗", "filter"),
@@ -319,8 +318,13 @@ export function ViewerToolbar({
         ) : null}
         {openCommand && (
           <DisabledReason reason={openCommand.disabledReason?.(ctx)}>
-            <button type="button" className="viewer-button" onClick={() => run(openCommand)}>
-              원본 받기
+            <button
+              type="button"
+              className="viewer-button"
+              data-command={openCommand.id}
+              onClick={() => run(openCommand)}
+            >
+              {openCommand.label}
             </button>
           </DisabledReason>
         )}

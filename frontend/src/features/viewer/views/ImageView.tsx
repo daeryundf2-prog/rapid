@@ -89,13 +89,13 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             renditionNote={
               <p className="viewer-note">
                 브라우저가 이 형식을 직접 표시하지 못해 서버가 만든 {RENDITION_SIZE}px 이하 미리보기를 보여
-                줍니다. 원본 화질은 원본 열기로 확인하세요.
+                줍니다. 원본 화질은 원본 받기로 확인하세요.
               </p>
             }
           >
             <Unavailable onOpenOriginal={onOpenOriginal}>
               브라우저와 서버 모두 이 이미지를 표시하지 못했습니다. 헥스 탭에서 바이트를 확인하거나 원본
-              열기로 내려받으세요.
+              받기로 내려받으세요.
             </Unavailable>
           </EvidenceImage>
           <figcaption className="viewer-note">

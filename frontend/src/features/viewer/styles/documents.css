@@ -79,7 +79,7 @@
   background: var(--bg);
 }
 
-/* A view that cannot show the file here: the reason, then 원본 열기 beside it (under it when narrow). */
+/* A view that cannot show the file here: the reason, then 원본 받기 beside it (under it when narrow). */
 .viewer-unavailable {
   display: flex;
   flex-wrap: wrap;

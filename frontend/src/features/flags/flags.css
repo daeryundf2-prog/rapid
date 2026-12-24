@@ -194,6 +194,11 @@
   min-width: 0;
 }
 
+/* Open, a single flag's grade and name are the body's first line; with more, some scroll out of sight. */
+.flag-banner[open] .flag-banner-chips:has(> .flag-chip:only-child) {
+  display: none;
+}
+
 .flag-banner-body {
   display: flex;
   flex-direction: column;

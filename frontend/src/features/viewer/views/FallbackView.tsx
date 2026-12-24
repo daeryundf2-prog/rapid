@@ -17,7 +17,7 @@ export function FallbackView({ preview, onOpenOriginal, children }: FallbackView
   return (
     <div className="viewer-fallback">
       <Unavailable onOpenOriginal={onOpenOriginal}>
-        이 형식은 전용 뷰어가 없어 바이트(헥스)로 표시합니다. 내용은 원본 열기로 내려받아 해당 프로그램에서
+        이 형식은 전용 뷰어가 없어 바이트(헥스)로 표시합니다. 내용은 원본 받기로 내려받아 해당 프로그램에서
         확인하세요.
       </Unavailable>
       <dl className="viewer-dl">

@@ -135,9 +135,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   }, [fileKey, metaSize, metaShown]);
   const history = useViewerHistory(target, row);
 
-  // ---- session marks ------------------------------------------------------
-  const [marks, setMarks] = useState<Record<string, string[]>>({});
-
   const commands = useViewerCommands({
     ...viewerActions({
       target,
@@ -145,11 +142,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       highlight,
       partial: Boolean(partialRecord),
       ensureSha256,
-      onMarked: (markKey, label) =>
-        setMarks((current) => ({
-          ...current,
-          [markKey]: [...(current[markKey] || []).filter((m) => m !== label), label],
-        })),
     }),
     ...history,
   });
@@ -397,7 +389,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             metadataError={metaState.status === "error" ? metaState.error : hashError}
             hashBusy={hashBusy}
             row={row}
-            sessionMarks={key ? marks[key] || [] : []}
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));

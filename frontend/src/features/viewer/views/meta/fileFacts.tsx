@@ -6,7 +6,7 @@ import { HashValue } from "./CopyButton";
 import { TimeValue } from "./EntryValue";
 import { Fact } from "./Fact";
 
-const PREVIEW_STATUS: Record<string, string> = {
+export const PREVIEW_STATUS: Record<string, string> = {
   available: "미리보기 가능",
   "metadata-only": "메타데이터만",
   "not-available": "미리보기 없음",
@@ -15,11 +15,12 @@ const PREVIEW_STATUS: Record<string, string> = {
 };
 
 interface FileFactsProps {
+  target: ViewerTarget;
   preview: SourcePreview | null;
   metadata: SourceMetadata | null;
 }
 
-export function FileFacts({ target, preview, metadata }: FileFactsProps & { target: ViewerTarget }) {
+export function FileFacts({ target, preview, metadata }: FileFactsProps) {
   // 파일 섹션은 값이 있는 줄만 그린다: "—"로 채운 줄은 자리만 먹고 아무 사실도 말하지 않는다.
   // WHY: source-metadata describes the ZIP itself for an `archive.zip::member` path; the member's own size, type and time come with its preview.
   const member = isArchiveEntryPath(target.sourcePath ?? "");
@@ -77,16 +78,6 @@ export function HashFacts({ sha256, sha1, md5 }: { sha256: string; sha1?: string
       <Fact term="MD5" className="meta-hash-dd">
         {md5 ? <HashValue value={md5} label="MD5" /> : "—"}
       </Fact>
-    </dl>
-  );
-}
-
-export function ValidationFacts({ preview, metadata }: FileFactsProps) {
-  const status = preview?.viewer_metadata?.preview_status;
-  return (
-    <dl className="viewer-dl">
-      {status ? <Fact term="미리보기">{PREVIEW_STATUS[status] ?? status}</Fact> : null}
-      <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
     </dl>
   );
 }

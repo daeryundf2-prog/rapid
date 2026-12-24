@@ -91,7 +91,7 @@ describe("media evidence preview", () => {
     installFetch({ "source-file": () => jsonResponse({ detail: "fixture failure" }, 503) });
     const { onOpenOriginal } = showMedia();
     expect(await screen.findByText(/미디어를 불러오지 못했습니다/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
   });
 

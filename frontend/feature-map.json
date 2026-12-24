@@ -2867,16 +2867,16 @@
       "api": [],
       "context": "shell/treePanel.tsx#TreeDrawer"
     },
-    "Unavailable.button.원본 열기": {
-      "label": "원본 열기",
+    "Unavailable.button.원본 받기": {
+      "label": "원본 받기",
       "kind": "action",
       "selector": {
         "role": "button",
-        "name": "원본 열기"
+        "name": "원본 받기"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/source-file"],
+      "api": [],
       "context": "features/viewer/views/Unavailable.tsx#Unavailable"
     },
     "UserActivityPane.navigation.사용자 행위 범주": {
@@ -2950,18 +2950,6 @@
       "shortcut": null,
       "api": [],
       "context": "shell/viewerRail.tsx#ViewerRail"
-    },
-    "ViewerToolbar.button.원본 받기": {
-      "label": "원본 받기",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "원본 받기"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
-      "shortcut": null,
-      "api": [],
-      "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
     },
     "WholeFileFindPanel.button.첫 위치를 헥스로 열기": {
       "label": "첫 위치를 헥스로 열기",
@@ -5059,7 +5047,7 @@
     },
     "command.viewer.open-original": {
       "kind": "action",
-      "label": "원본 열기",
+      "label": "원본 받기",
       "selector": {
         "testId": "palette-viewer.open-original"
       },
@@ -10198,17 +10186,6 @@
       "api": [],
       "context": "features/dashboard/caseCards.tsx#SnapshotCard"
     },
-    "snapshot-loading": {
-      "label": "snapshot-loading",
-      "kind": "panel",
-      "selector": {
-        "testId": "snapshot-loading"
-      },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
-      "shortcut": null,
-      "api": [],
-      "context": "features/analysis/AnalysisField.tsx#Field"
-    },
     "source-missing": {
       "label": "source-missing",
       "kind": "panel",
@@ -11455,6 +11432,17 @@
       "kind": "action",
       "selector": {
         "testId": "viewer-toolbar.button.on-click"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
+    },
+    "viewer-toolbar.button.run": {
+      "label": "run",
+      "kind": "action",
+      "selector": {
+        "testId": "viewer-toolbar.button.run"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,

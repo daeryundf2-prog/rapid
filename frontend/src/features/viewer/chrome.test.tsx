@@ -56,20 +56,16 @@ function openLines(head: HTMLElement): string[] {
 }
 
 describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 접는다 (F18)", () => {
-  it("요약·시각·출처가 순서대로 보이고 증거·원본·위치는 접힘 안에 있다", () => {
+  it("요약·시각·출처가 순서대로 보이고 증거·위치는 접힘 안에 있다", () => {
     render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     const head = screen.getByTestId("record-head");
     expect(openLines(head)).toEqual(["요약", "마지막 방문 시각", "출처"]);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     expect(fold.open).toBe(false);
     expect(fold.querySelector("summary")?.textContent).toContain(RECORD_HEAD_MORE);
-    expect(fold.querySelector("summary")?.textContent).toMatch(/4개 숨김/);
+    expect(fold.querySelector("summary")?.textContent).toMatch(/3개 숨김/);
     // 접혀 있어도 값은 DOM 에 그대로 있다 (지운 것이 아니라 접은 것).
-    expect(Array.from(fold.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
-      "증거",
-      "원본",
-      "위치",
-    ]);
+    expect(Array.from(fold.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["증거", "위치"]);
   });
 
   it("요약 줄을 누르면 펼쳐지고, 펼침 상태는 다음 행에서도 유지된다", async () => {
@@ -91,7 +87,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
     render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     const summary = fold.querySelector("summary") as HTMLElement;
-    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (4개 숨김)`);
+    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (3개 숨김)`);
 
     fireEvent.click(summary);
     await act(async () => {
@@ -106,7 +102,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(fold.open).toBe(false);
-    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (4개 숨김)`);
+    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (3개 숨김)`);
   });
 
   it("인용 복사는 사라지고 원본 위치 열기 하나만 남는다", () => {

@@ -481,7 +481,7 @@ export interface SourceText {
 /**
  * At most `maxBytes` (server cap 2 MiB, SOURCE_TEXT_MAX_BYTES) of the original as text, decoded
  * and redacted by the server exactly as its text preview is. The console's text views read this;
- * only 원본 열기 hands out raw bytes.
+ * only 원본 받기 hands out raw bytes.
  */
 export function fetchSourceText(
   runId: string,
@@ -755,7 +755,7 @@ export async function fetchSourceImage(
     return type.startsWith("image/") ? blob : blob.slice(0, blob.size, "application/octet-stream");
   }
   if (blob.size > SVG_INLINE_MAX_BYTES) {
-    throw new Error("SVG가 8 MB를 넘어 화면에 표시하지 않습니다. 원본 열기로 내려받아 확인하세요.");
+    throw new Error("SVG가 8 MB를 넘어 화면에 표시하지 않습니다. 원본 받기로 내려받아 확인하세요.");
   }
   const svg = blob.slice(0, blob.size, "image/svg+xml");
   return new Promise<string>((resolve, reject) => {

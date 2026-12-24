@@ -41,13 +41,12 @@ export interface ViewerBodyProps {
   metadataError: string | null;
   hashBusy: boolean;
   row: ReturnType<typeof useViewerRowContext>;
-  sessionMarks: string[];
   terms: string[];
   onComputeHash: () => void;
   onOpenHex: (offset: number, length?: number) => void;
   onOpenPath: (path: string) => void;
   onCopy: (text: string, sentence: string) => void;
-  /** Download the original (the viewer's 원본 열기 command): the way out of a view that cannot show the file. */
+  /** Download the original (the viewer's 원본 받기 command): the way out of a view that cannot show the file. */
   onOpenOriginal: () => void;
   onRetry?: () => void;
 }
@@ -80,7 +79,6 @@ export function ViewerBody(props: ViewerBodyProps) {
         metadataError={props.metadataError}
         hashBusy={props.hashBusy}
         row={props.row}
-        sessionMarks={props.sessionMarks}
         onComputeHash={props.onComputeHash}
         onOpenHex={props.onOpenHex}
       />
