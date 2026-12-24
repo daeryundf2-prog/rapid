@@ -151,6 +151,14 @@ def extract_query_hint(url: str) -> str:
     return ""
 
 
+def _query_fields(text: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(text, errors="strict")
+    except UnicodeDecodeError:
+        # WHY: encoding: older Korean result pages have the words in EUC-KR, which is no valid UTF-8.
+        return parse_qs(text, encoding="cp949", errors="replace")
+
+
 def search_term(url: str) -> str:
     """What was searched for at a search engine, by the address of its result page; empty for any other address."""
     parts = safe_parse_url(url)
@@ -158,8 +166,8 @@ def search_term(url: str) -> str:
     key = next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
     if not key:
         return ""
-    # WHY: a result page that changes its search in place keeps the first one in the query and puts the last behind "#".
-    terms = (" ".join(parse_qs(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
+    # WHY: format: a page that changes its search in place keeps the first one in the query and puts the last behind "#".
+    terms = (" ".join(_query_fields(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
     return next(filter(None, terms), "")[:240]
 
 

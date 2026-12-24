@@ -107,7 +107,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         searches: dict[str, tuple[str | None, dict[str, object], str, object]] = {}
         for artifact_type, timestamp, timestamp_kind, fields, table, row_id in decoded.rows:
             url = str(fields.get("url") or "")
-            # The main container has the last visit in UTC; the daily and weekly ones repeat its addresses.
+            # WHY: format: the main container has the last visit in UTC; the daily and weekly ones repeat its addresses.
             if artifact_type == "browser-history" and (url not in searches or fields["row_kind"] == "webcache-history"):
                 searches[url] = timestamp, fields, table, row_id
             yield browser_row_record(
@@ -120,7 +120,6 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 source_table=table,
                 source_row_id=row_id,
             )
-        # Internet Explorer has no table of search terms as Chromium has: the address of the result page is the record.
         for url, (timestamp, fields, table, row_id) in searches.items():
             if term := search_term(url):
                 yield browser_row_record(
