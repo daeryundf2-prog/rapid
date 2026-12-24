@@ -346,7 +346,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         <RecordHead
           model={repeatsTitle ? { ...headModel, summary: "", target: null, time: null } : headModel}
           target={target}
-          row={row}
           onOpen={openRecordLocation}
         />
       ) : null}

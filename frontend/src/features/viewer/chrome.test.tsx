@@ -57,7 +57,7 @@ function openLines(head: HTMLElement): string[] {
 
 describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 접는다 (F18)", () => {
   it("요약·시각·출처가 순서대로 보이고 증거·원본·위치는 접힘 안에 있다", () => {
-    render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
+    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     const head = screen.getByTestId("record-head");
     expect(openLines(head)).toEqual(["요약", "마지막 방문 시각", "출처"]);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
@@ -73,7 +73,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
   });
 
   it("요약 줄을 누르면 펼쳐지고, 펼침 상태는 다음 행에서도 유지된다", async () => {
-    const view = render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
+    const view = render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     fireEvent.click(fold.querySelector("summary") as HTMLElement);
     expect(fold.open).toBe(true);
@@ -83,12 +83,12 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     view.unmount();
-    render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
+    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     expect((screen.getByTestId("record-head-more") as HTMLDetailsElement).open).toBe(true);
   });
 
   it("펼친 상태에서는 요약 줄에 '숨김' 문구를 표시하지 않는다 (review #31)", async () => {
-    render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
+    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     const summary = fold.querySelector("summary") as HTMLElement;
     expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (4개 숨김)`);
@@ -111,7 +111,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
 
   it("인용 복사는 사라지고 원본 위치 열기 하나만 남는다", () => {
     const opened: unknown[] = [];
-    render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={(o) => opened.push(o)} />);
+    render(<RecordHead model={MODEL} target={TARGET} onOpen={(o) => opened.push(o)} />);
     expect(screen.queryByRole("button", { name: "인용 복사" })).toBeNull();
     const buttons = screen.getAllByRole("button", { name: "원본 위치 열기" });
     expect(buttons).toHaveLength(1);
@@ -123,7 +123,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
     const row = recordRow({ record_offset: 4096 });
     render(
       <>
-        <RecordHead model={MODEL} target={TARGET} row={row} onOpen={() => {}} />
+        <RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />
         <EvidenceTail target={TARGET} row={row} onOpenHex={() => {}} />
       </>,
     );

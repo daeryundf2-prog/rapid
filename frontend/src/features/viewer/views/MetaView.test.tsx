@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
-import { evidenceInfo, timelineWindowHash } from "../evidenceInfo";
+import { evidenceInfo } from "../evidenceInfo";
 import { recordPivots } from "../pivots";
 import { MetaView } from "./MetaView";
 
@@ -233,13 +233,6 @@ describe("MetaView 증거 정보", () => {
       "원본 파일이 이 PC의 다음 위치에 없습니다",
     );
     expect(screen.getByTestId("source-missing").textContent).toContain("C:/e/History");
-  });
-
-  it("builds the ±1h timeline window", () => {
-    const hash = timelineWindowHash("r1", "2026-03-01T12:00:00Z") ?? "";
-    expect(hash).toContain("#/case/r1/explore/timeline?");
-    expect(decodeURIComponent(hash)).toContain("from=2026-03-01T11:00:00.000Z");
-    expect(decodeURIComponent(hash)).toContain("to=2026-03-01T13:00:00.000Z");
   });
 });
 

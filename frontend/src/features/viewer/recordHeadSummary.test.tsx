@@ -51,7 +51,7 @@ describe("detail panel head cleanup (console gap #3)", () => {
     };
 
     const model = recordHeadModel(row, row, target, "utc", true);
-    render(<RecordHead model={model} target={target} row={row} onOpen={() => {}} />);
+    render(<RecordHead model={model} target={target} onOpen={() => {}} />);
 
     const head = screen.getByTestId("record-head");
     const openDl = head.querySelector(":scope > .record-head-lines") as HTMLElement;
