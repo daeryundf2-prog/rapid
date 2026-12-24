@@ -57,8 +57,8 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     return summary_with_allowed_outputs(summary, allowed), allowed
 
 
-def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int]:
-    """``(marks by status, marks in the report, cleared marks)``; all zero when the DB cannot be read."""
+def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int] | None:
+    """``(marks by status, marks in the report, cleared marks)``; ``None`` when the DB cannot be read."""
     by_status: dict[str, int] = {}
     in_report = 0
     cleared = 0
@@ -81,32 +81,34 @@ def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int
         finally:
             connection.close()
     except sqlite3.Error:
-        return {}, 0, 0
+        return None
     return by_status, in_report, cleared
 
 
-def _bookmark_counts(case_json: Path) -> tuple[int, int]:
-    """``(bookmarks, bookmarks in the report)`` of the case JSON; zero when it is missing or unreadable."""
+def _bookmark_counts(case_json: Path) -> tuple[int, int] | None:
+    """``(bookmarks, bookmarks in the report)`` of the case JSON: zero when it is missing, ``None`` when unreadable."""
     if not case_json.is_file():
         return 0, 0
     try:
         payload = json.loads(case_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return 0, 0
-    items = payload.get("bookmarks") if isinstance(payload, dict) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    items = payload.get("bookmarks", []) if isinstance(payload, dict) else None
     if not isinstance(items, list):
-        return 0, 0
+        return None
     return len(items), sum(1 for item in items if isinstance(item, dict) and bookmark_in_report(item))
 
 
 def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
-    """Review tallies of the run's case DB and case JSON."""
+    """Review tallies of the run's case DB and case JSON; ``unreadable`` names a source whose zeros are not counts."""
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
     database_path, case_id = canonical_run_case(job.summary, run_id)
     db_exists = database_path.is_file()
-    by_status, db_include, cleared = _mark_counts(database_path, case_id) if db_exists else ({}, 0, 0)
-    bookmarks, bookmarks_in_report = _bookmark_counts(output_dir / "rapidtriage-case.json")
+    marks = _mark_counts(database_path, case_id) if db_exists else ({}, 0, 0)
+    marked = _bookmark_counts(output_dir / "rapidtriage-case.json")
+    by_status, db_include, cleared = marks or ({}, 0, 0)
+    bookmarks, bookmarks_in_report = marked or (0, 0)
     return {
         "command": "case-db.review-counts",
         "run_id": run_id,
@@ -118,6 +120,7 @@ def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
         "include_in_report": db_include,
         "case_json": {"bookmarks": bookmarks, "include_in_report": bookmarks_in_report},
         "report_candidates": db_include + bookmarks_in_report,
+        "unreadable": [name for name, counts in (("case_db", marks), ("case_json", marked)) if counts is None],
     }
 
 

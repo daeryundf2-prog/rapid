@@ -226,6 +226,7 @@ function FigureList({
   events,
   range: { histogram, activity, openRange, clock },
   review,
+  reviewError = null,
   onOpenNode,
   onOpenReview,
 }: {
@@ -234,6 +235,7 @@ function FigureList({
   events: number | undefined;
   range: ReturnType<typeof useActivity>;
   review: ReviewCounts | undefined;
+  reviewError?: string | null;
   onOpenNode: (node: TreeModelNode) => void;
   onOpenReview: (status?: ReviewStatus) => void;
 }) {
@@ -339,6 +341,13 @@ function FigureList({
           </ul>
         </li>
       ) : null}
+      {reviewError ? (
+        <li className="dash-figure is-marks" data-testid="overview-review-error">
+          <span className="dash-figure-value is-time">확인 못 함</span>
+          <span className="dash-figure-label">판정</span>
+          <span className="dash-figure-pop">{reviewError}</span>
+        </li>
+      ) : null}
     </ul>
   );
 }
@@ -349,6 +358,7 @@ export function OverviewFigures({
   events,
   empty,
   review,
+  reviewError = null,
   error,
   onOpenNode,
   onOpenReview,
@@ -360,6 +370,7 @@ export function OverviewFigures({
   /** Completed but nothing collected. */
   empty: boolean;
   review: ReviewCounts | undefined;
+  reviewError?: string | null;
   error: string | null;
   onOpenNode: (node: TreeModelNode) => void;
   onOpenReview: (status?: ReviewStatus) => void;
@@ -428,6 +439,7 @@ export function OverviewFigures({
         events={events}
         range={range}
         review={review}
+        reviewError={reviewError}
         onOpenNode={onOpenNode}
         onOpenReview={onOpenReview}
       />

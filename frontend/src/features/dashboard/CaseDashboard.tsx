@@ -121,6 +121,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         events={counts?.timeline_events}
         empty={completed && isEmptyRun(counts)}
         review={review.data}
+        reviewError={review.isError ? review.error.message : null}
         error={summary.isError ? String(summary.error?.message ?? "") : null}
         onOpenNode={(node) => {
           emit(intakeCardOpened(runId, "overview"));

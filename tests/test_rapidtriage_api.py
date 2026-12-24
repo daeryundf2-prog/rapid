@@ -4632,6 +4632,28 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(no_run.status_code, 400)
             self.assertEqual(client.get("/api/runs/missing/review-map").status_code, 404)
 
+    def test_review_counts_name_a_source_that_cannot_be_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case-root"
+            output_dir = Path(tmp_dir) / "run-out"
+            root.mkdir()
+            build_run_fixture(root)
+            client = api_test_client(RunJobStore(), case_db_roots=[tmp_dir])
+            run = client.post(
+                "/api/runs",
+                json={"root": str(root), "mode": "fraud", "output_dir": str(output_dir), "read_only": True, "wait": True},
+            )
+            url = f"/api/runs/{run.json()['run_id']}/review-counts"
+            healthy = client.get(url).json()
+            self.assertEqual((healthy["exists"], healthy["unreadable"]), (True, []))
+            Path(healthy["database"]).write_bytes(b"not a database" * 100)
+            self.assertEqual(client.get(url).json()["unreadable"], ["case_db"])
+            for damaged in ('{"bookmarks": [', "[]", '{"bookmarks": 3}'):
+                (output_dir / "rapidtriage-case.json").write_text(damaged, encoding="utf-8")
+                self.assertEqual(client.get(url).json()["unreadable"], ["case_db", "case_json"], damaged)
+            (output_dir / "rapidtriage-case.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(client.get(url).json()["unreadable"], ["case_db"])
+
     def test_review_counts_requires_auth_token(self) -> None:
         client = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))
         self.assertEqual(client.get("/api/runs/x/review-counts").status_code, 401)

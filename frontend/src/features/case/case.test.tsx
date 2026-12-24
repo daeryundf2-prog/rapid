@@ -222,6 +222,12 @@ describe("ReportDialog / export commands", () => {
     expect(screen.getAllByTestId("disabled-reason")).toHaveLength(1);
   });
 
+  it("says the count could not be read instead of 0건", async () => {
+    mockFetch({ "GET /api/runs/r1/review-counts": { ...review(0), unreadable: ["case_db"] } });
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    await screen.findByText(/확인 못 함: .*케이스 DB/);
+  });
+
   it("creates the case report then downloads the chosen format", async () => {
     const { calls } = mockFetch({
       "GET /api/runs/r1/review-counts": review(3),

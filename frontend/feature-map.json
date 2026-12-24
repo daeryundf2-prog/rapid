@@ -8218,6 +8218,17 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#FigureList"
     },
+    "overview-review-error": {
+      "label": "overview-review-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "overview-review-error"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#FigureList"
+    },
     "overview-waiting": {
       "label": "overview-waiting",
       "kind": "panel",

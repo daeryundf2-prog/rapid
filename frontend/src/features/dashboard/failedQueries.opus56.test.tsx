@@ -86,6 +86,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("읽지 못한 판정 DB는 판정 0건이 아니라 확인 못 함으로 보인다", async () => {
+  await renderDashboard({
+    "GET /api/runs/r1/review-counts": {
+      run_id: "r1",
+      database: "/o/case.db",
+      case_id: "run-r1",
+      exists: true,
+      by_status: {},
+      include_in_report: 0,
+      case_json: { bookmarks: 0, include_in_report: 0 },
+      report_candidates: 0,
+      unreadable: ["case_db"],
+    },
+  });
+  const figure = await screen.findByTestId("overview-review-error");
+  expect(figure.textContent).toContain("확인 못 함");
+  expect(figure.textContent).toContain("케이스 DB");
+});
+
 describe("먼저 할 일 never claims a check that failed", () => {
   it.each([
     ["처리 문제", "GET /api/runs/r1/problems"],

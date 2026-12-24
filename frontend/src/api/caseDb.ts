@@ -10,10 +10,20 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
+  /** Sources that could not be read: their zeros are not counts. */
+  unreadable?: ("case_db" | "case_json")[];
 }
 
-export function getReviewCounts(runId: string): Promise<ReviewCounts> {
-  return api<ReviewCounts>(`/api/runs/${encodeURIComponent(runId)}/review-counts`);
+const REVIEW_SOURCE_LABEL = { case_db: "케이스 DB(판정)", case_json: "북마크 파일" };
+
+/** Rejects when a source could not be read, so a page says 확인 못 함 instead of 0건. */
+export async function getReviewCounts(runId: string): Promise<ReviewCounts> {
+  const counts = await api<ReviewCounts>(`/api/runs/${encodeURIComponent(runId)}/review-counts`);
+  if (counts.unreadable?.length) {
+    const names = counts.unreadable.map((source) => REVIEW_SOURCE_LABEL[source]).join(", ");
+    throw new Error(`검토 건수를 확인하지 못했습니다: ${names}을(를) 읽을 수 없습니다`);
+  }
+  return counts;
 }
 
 export interface EnsureCaseDbResult {
