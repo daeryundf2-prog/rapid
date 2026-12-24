@@ -146,6 +146,10 @@ class EseDatabase:
         if len(buf) != self.page_size or len(buf) < 44:
             self.page_failures.append((num, "short-page"))
             return None
+        if buf.count(0) == len(buf):
+            # WHY: a page in use has at least its flags; zeros are a hole of the copy, and would read as a page without rows.
+            self.page_failures.append((num, "zero-filled-page"))
+            return None
         try:
             page = EsePage(num, buf, is_small_page=self.is_small_page)
         except (IndexError, struct.error):

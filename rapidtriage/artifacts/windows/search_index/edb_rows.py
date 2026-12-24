@@ -1,16 +1,16 @@
 """Rows of the property table of ``Windows.edb``: one per indexed file, visited page, message or note.
 
 Windows 7 keeps them in ``SystemIndex_0A``, Windows 8 and later in ``SystemIndex_PropertyStore``, whose column names
-carry a number before the property name (``4447-System_ItemPathDisplay``). A FILETIME column is eight raw bytes, in
-Windows 7 the most significant first. The reader does not replay the transaction log of a database that was not shut
+carry a number before the property name (``4447-System_ItemPathDisplay``). The reader does not replay the transaction log of a database that was not shut
 down cleanly, and items deleted from the index are not searched for.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Literal
 
 from ....core.models import ArtifactRecord
 from ..._shared import filetime_to_iso
@@ -18,23 +18,37 @@ from ..ese_native import RECORD_STRUCTURE_INVALID, EseDatabase
 from ..xpress_huffman import XpressHuffmanError, decompress
 from .exports import build_search_index_entry
 
-PROPERTY_TABLES = ("SystemIndex_PropertyStore", "SystemIndex_0A")
+# Byte order of the FILETIME and size columns, which are raw bytes, by the table: Windows 7 and Windows 8 or later.
+PROPERTY_TABLES: dict[str, Literal["little", "big"]] = {"SystemIndex_PropertyStore": "little", "SystemIndex_0A": "big"}
 MAX_EDB_BYTES = 512 * 1024 * 1024
 MAX_EDB_ROWS = 200_000
 MAX_VALUE_TEXT = 4000
 COLUMN_NUMBER = re.compile(r"^\d+[A-Z]?-")
-# WHY: the value decides its byte order: read the wrong way round, no time between these years stays between them.
 FILETIME_1980, FILETIME_2100 = 119_600_064_000_000_000, 157_469_184_000_000_000
 # Properties that say what was indexed, from where and when; some hundred others describe media and layout.
 KEPT_PROPERTIES = frozenset(
-    ["DocID", "WorkID", "System_ItemPathDisplay", "System_ItemUrl", "System_ItemNameDisplay", "System_FileName", "System_Title", "System_Subject", "System_Author", "System_Kind", "System_MIMEType", "System_Size", "System_FileOwner", "System_Search_Store", "System_Search_AutoSummary", "System_Search_GatherTime", "System_DateCreated", "System_DateModified", "System_DateAccessed", "System_Link_TargetUrl", "Microsoft_IE_TargetUrl", "System_Message_FromName", "System_Message_FromAddress", "System_Message_ToName", "System_Message_ToAddress", "System_Message_DateSent", "System_Message_DateReceived", "System_Message_AttachmentNames", "System_ActivityHistory_StartTime", "System_ActivityHistory_EndTime", "System_ActivityHistory_AppId"]
+    (
+        "DocID", "WorkID", "System_ItemPathDisplay", "System_ItemUrl", "System_ItemNameDisplay", "System_FileName",
+        "System_Title", "System_Subject", "System_Author", "System_Kind", "System_MIMEType", "System_Size", "System_FileOwner",
+        "System_Search_Store", "System_Search_AutoSummary", "System_Search_GatherTime", "System_DateCreated",
+        "System_DateModified", "System_DateAccessed", "System_Link_TargetUrl", "Microsoft_IE_TargetUrl",
+        "System_Message_FromName", "System_Message_FromAddress", "System_Message_ToName", "System_Message_ToAddress",
+        "System_Message_DateSent", "System_Message_DateReceived", "System_Message_AttachmentNames",
+        "System_ActivityHistory_StartTime", "System_ActivityHistory_EndTime", "System_ActivityHistory_AppId",
+    )
 )
 
 
-def edb_time(raw: bytes) -> str:
-    """The UTC time of an eight byte FILETIME column in either byte order; empty when neither gives a plausible year."""
-    readings = (int.from_bytes(raw, "big"), int.from_bytes(raw, "little")) if len(raw) == 8 else ()
-    return next((filetime_to_iso(value) for value in readings if FILETIME_1980 <= value < FILETIME_2100), "")
+def edb_time(raw: bytes, order: Literal["little", "big"]) -> tuple[str, bool]:
+    """The UTC time of an eight byte FILETIME column, and whether its raw bytes must stay visible.
+
+    WHY: about one time in 500 is also a plausible time when its bytes are read the other way round, and one that is
+    plausible only that way contradicts the order of the table: the reader has to see the bytes in both cases."""
+    if len(raw) != 8 or not any(raw):
+        return "", False
+    value, reverse = int.from_bytes(raw, order), int.from_bytes(raw[::-1], order)
+    plausible, doubtful = (FILETIME_1980 <= item < FILETIME_2100 for item in (value, reverse))
+    return filetime_to_iso(value) if plausible else "", doubtful or not plausible
 
 
 def summary_text(raw: bytes) -> str:
@@ -66,49 +80,78 @@ def summary_text(raw: bytes) -> str:
     return units.decode("utf-16-le", "replace")
 
 
-def property_value(name: str, value: object) -> object:
+def property_value(name: str, value: object, order: Literal["little", "big"], raw_times: dict[str, str]) -> object:
     if isinstance(value, (list, tuple)):
-        return [property_value(name, item) for item in value]
+        return [property_value(name, item, order, raw_times) for item in value]
     if isinstance(value, (bytes, bytearray)):
+        raw = bytes(value)
         if name.endswith("_Size"):
-            # WHY: the same two byte orders: a size read the wrong way round is at least 2**32 times too large.
-            return min(int.from_bytes(value, "big"), int.from_bytes(value, "little"))
+            return int.from_bytes(raw, order)
         if name == "System_Search_AutoSummary":
-            return summary_text(bytes(value))[:MAX_VALUE_TEXT]
-        return edb_time(bytes(value)) if "Date" in name or name.endswith("Time") else bytes(value).hex()[:MAX_VALUE_TEXT]
+            return summary_text(raw)[:MAX_VALUE_TEXT]
+        if "Date" in name or name.endswith("Time"):
+            text, keep_raw = edb_time(raw, order)
+            if keep_raw:
+                raw_times[name] = raw.hex()
+            return text
+        return raw.hex()[:MAX_VALUE_TEXT]
     return value.rstrip("\x00")[:MAX_VALUE_TEXT] if isinstance(value, str) else value
 
 
-def collect_edb_rows(path: Path, source_hashes: Mapping[str, str]) -> tuple[list[ArtifactRecord], str]:
-    """The decoded rows of ``path``, and in Korean why they are none or not all (empty when complete)."""
+def _database_gaps(database: EseDatabase) -> Iterator[str]:
+    """What is known to be missing from a walked database, in Korean."""
+    if pages := len({number for number, _reason in database.page_failures}):
+        yield f"페이지 {pages:,}개를 읽지 못함(잘렸거나 손상된 파일)"
+    if database.limitations:
+        yield "정상 종료되지 않은 데이터베이스(dirty)라 트랜잭션 로그에만 있는 최근 행이 빠졌을 수 있음"
+
+
+def iter_edb_rows(path: Path, source_hashes: Mapping[str, str], gaps: list[str]) -> Iterator[ArtifactRecord]:
+    """The decoded rows of ``path``. ``gaps`` gets in Korean why they are none or may not be all."""
     try:
         if path.stat().st_size > MAX_EDB_BYTES:
-            return [], f"파일이 {MAX_EDB_BYTES // 1024**2:,} MB를 넘음"
+            gaps.append(f"파일이 {MAX_EDB_BYTES // 1024**2:,} MB를 넘음")
+            return
         database = EseDatabase(path.read_bytes())
     except Exception as exc:  # a damaged database must not stop the collector
-        return [], f"데이터베이스를 열지 못함({type(exc).__name__})"
+        gaps.append(f"데이터베이스를 열지 못함({type(exc).__name__})")
+        return
     table = next((item for name in PROPERTY_TABLES for item in database.tables if item.name == name), None)
     if table is None:
-        return [], "색인 표(SystemIndex_PropertyStore, SystemIndex_0A)를 찾지 못함"
-    records: list[ArtifactRecord] = []
-    damaged = 0
+        gaps.extend(("색인 표(SystemIndex_PropertyStore, SystemIndex_0A)를 찾지 못함", *_database_gaps(database)))
+        return
+    order = PROPERTY_TABLES[table.name]
+    count = damaged = unread_values = 0
     try:
         for node, row, markers in database.iter_table_rows(table):
             if any(marker.startswith(RECORD_STRUCTURE_INVALID) for marker in markers):
                 damaged += 1
                 continue
-            if len(records) >= MAX_EDB_ROWS:
-                return records, f"앞의 {MAX_EDB_ROWS:,}행만 읽음"
+            if count >= MAX_EDB_ROWS:
+                gaps.append(f"앞의 {MAX_EDB_ROWS:,}행만 읽음")
+                break
             named = {COLUMN_NUMBER.sub("", str(name)): value for name, value in row.items() if value is not None}
-            values = {name: property_value(name, value) for name, value in named.items() if name in KEPT_PROPERTIES}
-            record = build_search_index_entry(path, values, len(records), source_hashes, "")
+            raw_times: dict[str, str] = {}
+            values = {name: property_value(name, value, order, raw_times) for name, value in named.items() if name in KEPT_PROPERTIES}
+            unread = sorted(KEPT_PROPERTIES.intersection(COLUMN_NUMBER.sub("", str(name)) for name in row.unreadable_values))
+            unread_values += len(unread)
+            record = build_search_index_entry(path, values, count, source_hashes, "")
             record.details.update(
                 parser="windows-search-edb-rows",
                 coverage_status="native-row-decoded",
                 source_table=table.name,
                 source_offset=node.record_file_offset,
+                **({"raw_times": raw_times} if raw_times else {}),
+                **({"unreadable_properties": unread} if unread else {}),
             )
-            records.append(record)
+            count += 1
+            yield record
     except Exception as exc:
-        return records, f"표를 끝까지 읽지 못함({type(exc).__name__})"
-    return records, f"손상된 {damaged:,}행을 읽지 못함" if damaged else ""
+        gaps.append(f"표를 끝까지 읽지 못함({type(exc).__name__})")
+    if damaged:
+        gaps.append(f"손상된 {damaged:,}행을 읽지 못함")
+    if table.catalog_incomplete:
+        gaps.append("열 목록이 온전하지 않아 일부 값을 읽지 못함")
+    if unread_values:
+        gaps.append(f"값 {unread_values:,}개를 읽지 못함(행의 unreadable_properties)")
+    gaps.extend(_database_gaps(database))

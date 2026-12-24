@@ -21,7 +21,7 @@ from .constants import (
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
 from .edb_candidates import build_edb_candidate_records
-from .edb_rows import collect_edb_rows
+from .edb_rows import iter_edb_rows
 from .exports import build_search_index_entry
 from .inventory import build_edb_inventory_record, build_windows_db_inventory_record
 
@@ -34,24 +34,45 @@ class WindowsSearchIndexProvider:
 
     def __init__(self) -> None:
         self.collection_notes: list[str] = []
+        self._row_gaps: list[str] = []
 
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = []
-        records: list[ArtifactRecord] = []
+        self.collection_notes, self._row_gaps = [], []
+        # WHY: an index of a used PC has hundreds of thousands of entries: they are passed on one by one and only counted here.
+        others: list[ArtifactRecord] = []
+        extensions: Counter[str] = Counter()
+        entry_sources: set[str] = set()
+        entry_count = 0
+        for record in self._records(root):
+            if record.artifact_type == "windows-search-index-entry":
+                entry_count += 1
+                entry_sources.add(str(record.details.get("source_path") or record.path))
+                if extension := str(record.details.get("extension") or ""):
+                    extensions[extension] += 1
+            else:
+                others.append(record)
+            yield record
+        summary = build_search_index_summary(
+            root, others, entry_count=entry_count, extension_counts=extensions, entry_sources=entry_sources, row_gaps=self._row_gaps
+        )
+        if summary is not None:
+            yield summary
+
+    def _records(self, root: Path) -> Iterable[ArtifactRecord]:
         seen: set[Path] = set()
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
-            records.extend(self._edb_records(edb_path))
+            yield from self._edb_records(edb_path)
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
         if db_path.is_file():
             inventory = build_windows_db_inventory_record(db_path, root=root)
-            records.append(inventory)
-            records.extend(build_activity_style_row_records(inventory))
+            yield inventory
+            yield from build_activity_style_row_records(inventory)
             seen.add(db_path.resolve())
 
         for path in sorted(iter_search_index_candidates(root), key=lambda item: str(item).lower()):
@@ -62,13 +83,13 @@ class WindowsSearchIndexProvider:
                 continue
             lowered = str(path.relative_to(root)).lower()
             if path.name.lower() == "windows.edb":
-                records.extend(self._edb_records(path))
+                yield from self._edb_records(path)
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
                 inventory = build_windows_db_inventory_record(path, root=root)
-                records.append(inventory)
-                records.extend(build_activity_style_row_records(inventory))
+                yield inventory
+                yield from build_activity_style_row_records(inventory)
                 seen.add(resolved)
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
@@ -77,32 +98,31 @@ class WindowsSearchIndexProvider:
                 self.name, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
             )
             if isinstance(snapshot, ArtifactRecord):
-                records.append(snapshot)
+                yield snapshot
                 continue
             with snapshot:
                 rows = ExportRows(snapshot.open(), path.suffix)
                 for index, row in enumerate(rows):
-                    records.append(build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding))
+                    yield build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding)
                 error = rows.error_record(self.name, path)
                 if error is not None:
-                    records.append(error)
+                    yield error
 
-        yield from records
-        summary = build_search_index_summary(root, records)
-        if summary is not None:
-            yield summary
-
-    def _edb_records(self, path: Path) -> list[ArtifactRecord]:
+    def _edb_records(self, path: Path) -> Iterable[ArtifactRecord]:
         """The inventory of one ``Windows.edb`` with its decoded rows, or with string candidates when it has none."""
         inventory = build_edb_inventory_record(path)
-        rows, gap = collect_edb_rows(path, inventory.details["source_hashes"])
-        if rows:
-            inventory.details["decoded_row_count"] = len(rows)
-        if gap:
-            self.collection_notes.append(
-                f"{path.name}: 색인 행 {len(rows):,}개를 읽음 — {gap}. 색인에만 남은 파일 경로·방문 주소·메일이 결과에서 빠졌을 수 있습니다"
-            )
-        return [inventory, *(rows or build_edb_candidate_records(path, inventory.details))]
+        yield inventory
+        gaps: list[str] = []
+        count = 0
+        for record in iter_edb_rows(path, inventory.details["source_hashes"], gaps):
+            count += 1
+            yield record
+        if gaps:
+            note = f"{path.name}: 색인 행 {count:,}개를 읽음 — {'; '.join(gaps)}. 색인에만 남은 파일 경로·방문 주소·메일이 결과에서 빠졌을 수 있습니다"
+            self._row_gaps.append(note)
+            self.collection_notes.append(note)
+        if not count:
+            yield from build_edb_candidate_records(path, inventory.details)
 
 
 def iter_search_index_candidates(root: Path) -> Iterable[Path]:
@@ -137,24 +157,27 @@ def iter_search_index_candidates(root: Path) -> Iterable[Path]:
             yield path
 
 
-def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) -> ArtifactRecord | None:
-    entries = [record for record in records if record.artifact_type == "windows-search-index-entry"]
+def build_search_index_summary(
+    root: Path,
+    records: Sequence[ArtifactRecord],
+    *,
+    entry_count: int,
+    extension_counts: Counter[str],
+    entry_sources: set[str],
+    row_gaps: Sequence[str],
+) -> ArtifactRecord | None:
+    """``records`` are the rows other than index entries, which are only counted."""
     edb_files = [record for record in records if record.artifact_type == "windows-search-edb-file"]
     edb_pivots = [record for record in records if record.artifact_type == "windows-search-edb-pivot"]
     edb_page_candidates = [record for record in records if record.artifact_type == "windows-search-edb-page-candidate"]
     edb_table_candidates = [record for record in records if record.artifact_type == "windows-search-edb-table-candidate"]
     edb_row_candidates = [record for record in records if record.artifact_type == "windows-search-edb-row-candidate"]
-    evidence_groups = (entries, edb_files, edb_pivots, edb_page_candidates, edb_table_candidates, edb_row_candidates)
-    if not any(evidence_groups):
+    evidence_groups = (edb_files, edb_pivots, edb_page_candidates, edb_table_candidates, edb_row_candidates)
+    if not entry_count and not any(evidence_groups):
         return None
-    extension_counts: Counter[str] = Counter()
-    source_files = {
+    source_files = entry_sources | {
         str(record.details.get("source_path") or record.path) for group in evidence_groups for record in group
     }
-    for record in entries:
-        extension = str(record.details.get("extension") or "")
-        if extension:
-            extension_counts[extension] += 1
     table_family_counts: Counter[str] = Counter()
     for record in edb_table_candidates:
         table_family = str(record.details.get("table_family") or "")
@@ -187,7 +210,8 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": str(root.resolve()),
-            "entry_count": len(entries),
+            "entry_count": entry_count,
+            **({"edb_row_gaps": list(row_gaps)} if row_gaps else {}),
             "inventory_count": len(edb_files),
             "edb_pivot_count": len(edb_pivots),
             "edb_page_candidate_count": len(edb_page_candidates),

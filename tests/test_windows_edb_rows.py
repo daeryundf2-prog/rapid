@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider
@@ -17,6 +19,11 @@ def masked(data: bytes) -> bytes:
     """The masking of a Windows 7 summary (libesedb ``windows_search.c``), which is its own inverse."""
     mask = (0x05000113 ^ len(data)).to_bytes(4, "little")
     return bytes(byte ^ mask[index & 3] ^ (index & 0xFF) for index, byte in enumerate(data))
+
+
+def clean(data: bytes) -> bytes:
+    """The database after a clean shutdown (``dbstate`` 3); the fixture writes a dirty one."""
+    return data[:52] + (3).to_bytes(4, "little") + data[56:]
 
 
 def columns(prefix: str = "") -> list[tuple[int, str, int, int, int]]:
@@ -53,7 +60,7 @@ class WindowsEdbRowTests(unittest.TestCase):
             "Microsoft_IE_TargetUrl": "http://a.example/", "System_Search_Store": "iehistory",
             "System_DateModified": SENT.to_bytes(8, "big"), "System_Search_AutoSummary": masked(b"\x01caf\xe9"),
         }
-        rows, notes = self.collect(ese_database([("SystemIndex_0A", columns(), [message, page])]))
+        rows, notes = self.collect(clean(ese_database([("SystemIndex_0A", columns(), [message, page])])))
         self.assertEqual(notes, [])
         first, second = rows
         self.assertEqual((first["entry_id"], first["title"], first["store"]), ("393", "RE: plan", "mapi15"))
@@ -75,6 +82,48 @@ class WindowsEdbRowTests(unittest.TestCase):
         rows, notes = self.collect(ese_database([("SystemIndex_Gthr", columns(), [])]))
         self.assertEqual(rows, [])
         self.assertIn("SystemIndex_PropertyStore", notes[0])
+
+    def test_the_table_decides_the_byte_order_of_a_time(self) -> None:
+        """2022-12-18 08:21:44 read the wrong way round is 1982-04-06. With both readings plausible the bytes stay visible."""
+        stamp = next(
+            value for value in range(133_158_253_040_000_000, 133_158_253_040_000_000 + 10_000_000)
+            if 119_600_064_000_000_000 <= int.from_bytes(value.to_bytes(8, "little"), "big") < 157_469_184_000_000_000
+        )
+        for table, prefix, order in (("SystemIndex_PropertyStore", "4447-", "little"), ("SystemIndex_0A", "", "big")):
+            with self.subTest(table=table):
+                raw = stamp.to_bytes(8, order)  # type: ignore[arg-type]
+                [row], _notes = self.collect(ese_database([(table, columns(prefix), [{"DocID": 1, f"{prefix}System_DateModified": raw}])]))
+                self.assertTrue(row["modified_at"].startswith("2022-12-18T08:21:44"), row["modified_at"])
+                self.assertEqual(row["raw_times"], {"System_DateModified": raw.hex()})
+        [row], _notes = self.collect(ese_database([("SystemIndex_0A", columns(), [{"DocID": 1, "System_DateModified": SENT.to_bytes(8, "little")}])]))
+        self.assertEqual((row["modified_at"], row["raw_times"]), ("", {"System_DateModified": SENT.to_bytes(8, "little").hex()}))
+
+    def test_rows_lost_with_a_page_or_a_transaction_log_are_told(self) -> None:
+        """The CFReDS 2015 index lost up to all of its 464 rows, cut or with zeroed pages, without a word, and is itself
+        from a database that was not shut down cleanly."""
+        dirty = ese_database([("SystemIndex_0A", columns(), [{"DocID": 1}])])
+        whole, page = clean(dirty), 8192
+        for data, count, words in (
+            (whole, 1, None), (dirty, 1, "dirty"), (whole[:-page], 0, "페이지 1개"), (whole[:-page] + bytes(page), 0, "페이지 1개"),
+        ):
+            with self.subTest(words=words, size=len(data)):
+                rows, notes = self.collect(data)
+                self.assertEqual(len(rows), count)
+                self.assertEqual(bool(notes), words is not None)
+                self.assertIn(words or "", " ".join(notes))
+
+    def test_rows_are_passed_on_and_not_kept(self) -> None:
+        """An index of a used PC has hundreds of thousands of rows."""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "Windows.edb").write_bytes(ese_database([("SystemIndex_0A", columns(), [{"DocID": n} for n in range(20)])]))
+            kept, summary = [], None
+            for record in WindowsSearchIndexProvider().collect(Path(folder)):
+                kept.append(weakref.ref(record))
+                summary = record.details
+            del record
+            gc.collect()
+            self.assertEqual(sum(item() is not None for item in kept), 0)
+        self.assertEqual(summary["entry_count"], 20)
 
 
 if __name__ == "__main__":
