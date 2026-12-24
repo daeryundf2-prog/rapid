@@ -1,7 +1,9 @@
 //! LZNT1 decompression of NTFS compression units; a damaged chunk is told, never guessed.
 
 const COMPRESSED_MASK: u16 = 1 << 15;
-const SIGNATURE_MASK: u16 = 3 << 12;
+/// Three bits ([MS-XCA] 2.5.1.2); every chunk has the value 3 there.
+const SIGNATURE_MASK: u16 = 7 << 12;
+const SIGNATURE: u16 = 3 << 12;
 const SIZE_MASK: u16 = (1 << 12) - 1;
 
 fn displacement(offset: usize) -> u32 {
@@ -28,7 +30,7 @@ pub fn decompress(src: &[u8]) -> Result<Vec<u8>, String> {
         }
         let header = u16::from_le_bytes([src[pos], src[pos + 1]]);
         pos += 2;
-        if header & SIGNATURE_MASK != SIGNATURE_MASK {
+        if header & SIGNATURE_MASK != SIGNATURE {
             break;
         }
         let hsize = (header & SIZE_MASK) as usize;
@@ -103,7 +105,7 @@ pub fn decode_unit(stored: &[u8], need: usize) -> Decoded {
         let Some(chunk) = stored.get(pos..end) else {
             break;
         };
-        if header & SIGNATURE_MASK != SIGNATURE_MASK {
+        if header & SIGNATURE_MASK != SIGNATURE {
             break;
         }
         let start = out.len();
@@ -170,6 +172,9 @@ mod tests {
         assert_eq!(data[4096..8192], [0; 4096]);
         assert_eq!(data[8192..12288], [3; 4096]);
         assert_eq!(data[12288..], [0; 4096]);
+        // Overwritten data: the two low bits of the signature alone do not make it a chunk.
+        let (data, gaps) = decode_unit(&[&[0x67, 0x7E][..], &[5; 4096]].concat(), 4096);
+        assert_eq!((data, gaps), (vec![0; 4096], vec![(0, 4096)]));
         // Bytes the file does not have are no gap.
         assert_eq!(decode_unit(&raw(1), 10), (vec![1; 10], vec![]));
     }

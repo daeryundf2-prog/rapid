@@ -91,6 +91,10 @@ class CompressedStream:
         self._unit = cluster_size * unit_clusters
         if self._unit > MAX_UNIT_BYTES:
             raise NativeImageError(f"압축 단위 크기({self._unit}바이트)가 비정상입니다(손상된 NTFS 메타데이터)")
+        # WHY: dissect reads the length as a signed number; damaged evidence can state one below zero, and a read of
+        # that size takes the rest of the volume.
+        if any(count <= 0 for _lcn, count in self._runs):
+            raise NativeImageError("압축 파일의 데이터 런 길이가 0 이하입니다(손상된 데이터 런 목록)")
         self._starts: list[int] = []
         self._clusters = 0
         for _lcn, count in self._runs:
@@ -138,6 +142,8 @@ class CompressedStream:
             used = min(self._starts[index] + count, last) - position
             if lcn is None:
                 compressed = True
+            elif lcn < 0:
+                raise NativeImageError("압축 파일의 데이터 런이 볼륨 밖을 가리킵니다(손상된 데이터 런 목록)")
             else:
                 size = used * self._cluster
                 self._volume.seek((lcn + position - self._starts[index]) * self._cluster)
