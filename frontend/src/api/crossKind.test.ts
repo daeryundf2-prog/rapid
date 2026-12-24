@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFetch, jsonResponse } from "../features/grid/testSupport";
 import { fetchArtifactsPage, resetArtifactCountsCache } from "./collections";
+import { fetchCrossKindPage } from "./collections/crossKind";
 
 // Mock of the cross-kind typed listing (artifact_filter.filter_across_kinds): kinds in request
 // order, rows matching `artifact_type`; `after=<kind>:<record_index>:<matched>` resumes behind
@@ -169,6 +170,44 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     expect(deep.offset).toBe(6);
     expect(deep.total).toBe(9);
     expect(new URLSearchParams(calls[0]).has("after")).toBe(false);
+  });
+
+  it("rows the result files no longer give leave the count open on every page", async () => {
+    const answers = [
+      {
+        order: [["browser", 0]],
+        matched: null,
+        unreadable_rows: 3,
+        next_after: "browser:0:1+3",
+        has_more: true,
+      },
+      { order: [["browser", 1]], matched: null, unreadable_rows: 3, next_after: null, truncated: true },
+    ];
+    installFetch({
+      "/artifacts": (url) => {
+        const answer = answers[url.searchParams.has("after") ? 1 : 0] as (typeof answers)[number];
+        const rows = answer.order.map(([, index]) => ({ path: `C:/b/${index}`, record_index: index }));
+        return jsonResponse({ artifacts: { browser: { artifacts: rows } }, cross_kind: answer });
+      },
+    });
+    for (const offset of [0, 1]) {
+      const found = await page(offset, 1, ["web-server-log"]);
+      expect(found.rows).toHaveLength(1);
+      expect(found).toMatchObject({ total: null, truncated: true, hasMore: offset === 0 });
+      expect(found.meta).toMatchObject({ matched: null, unreadableRows: 3 });
+    }
+  });
+
+  it("one kind names its unreadable rows too", async () => {
+    const pagination = { filtered: true, matched: null, truncated: true, unreadable_rows: 2 };
+    installFetch({
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: { browser: { artifacts: [{ record_index: 0 }], matched: null, pagination } },
+        }),
+    });
+    const found = await fetchCrossKindPage("r1", ["browser"], 0, 5, undefined, undefined, ["x"], 0);
+    expect(found).toMatchObject({ total: null, truncated: true, meta: { unreadableRows: 2 } });
   });
 
   it("a category view sends its kinds (repeated kind=) and pages the same way", async () => {

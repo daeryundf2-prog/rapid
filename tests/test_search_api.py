@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
 import uuid
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -119,6 +121,16 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)
         self.assertEqual(anonymous.post(self.url("/search/query"), json={"q": "x"}).status_code, 401)
         self.assertEqual(anonymous.get("/api/hash-sets").status_code, 401)
+
+    def test_an_outdated_index_is_named_for_every_query(self) -> None:
+        self.build_index()
+        with closing(sqlite3.connect(self.run_dir / INDEX_FILE_NAME)) as connection:
+            connection.execute("UPDATE search_meta SET value = '\"old\"' WHERE key = 'index_version'")
+            connection.commit()
+        for query in ("review:relevant", "급여대장"):
+            response = self.client.post(self.url("/search/query"), json={"q": query})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"], "검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요")
 
     def test_no_index_and_build_lifecycle(self) -> None:
         status = self.client.get(self.url("/search/index")).json()

@@ -113,6 +113,28 @@ describe("같은 대상 count (F19)", () => {
   });
 });
 
+describe("같은 원본 파일 count of an artifact kind", () => {
+  it.each([
+    ["unread rows", { matched: null, truncated: true, unreadable_rows: 3 }, { count: 1, capped: true }],
+    ["a whole kind", { matched: 1, truncated: false }, { count: 1, capped: false }],
+  ])("%s", async (_name, pagination, expected) => {
+    const answer = { artifacts: { browser: { artifacts: [{ record_index: 0 }], pagination } } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify(answer), { headers: { "content-type": "application/json" } }),
+      ),
+    );
+    const pivot = {
+      id: "same-source",
+      route: { runId: "r1", collection: "artifacts", kind: "browser", path: "C:/History" },
+    };
+    expect(await countPivot(pivot as never, timelineRow, "r1", new AbortController().signal)).toEqual(
+      expected,
+    );
+  });
+});
+
 describe("같은 원본 파일 count on the timeline (review P3-5)", () => {
   it("counts by the list's rule: the event path or its fallbacks, case-insensitive substring", async () => {
     const history = "C:/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History";
