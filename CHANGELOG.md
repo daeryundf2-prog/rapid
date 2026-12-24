@@ -548,6 +548,9 @@
 
 ### Changed
 
+- `body_sha256` of HTML mail in EML, EMLX and mbox files and in cloud mail exports differs from earlier releases: the
+  text it is taken from has character references (`&nbsp;`) decoded and no comments, scripts or style sheets. Compare a
+  hash cited in an earlier report with a run of that release. PST, OST and MSG rows are not affected.
 - 파일이 많은 증거를 더 빠르고 적은 메모리로 처리합니다. 수집기 여러 개가 같은 폴더를 동시에 훑던 것을
   한 번으로 줄였고, 파일 앞부분은 여덟 개씩 미리 읽습니다. 파일 목록과 타임라인 이벤트는 메모리 대신
   출력 폴더의 임시 파일에 두고, 단계가 끝나면 지웁니다. 16 MB가 넘는 문서 본문은 최대 네 개의 연결이
@@ -1022,6 +1025,18 @@
 
 ### Fixed
 
+- A OneDrive folder in the evidence ended the whole run, because it carries a reparse point that is no link. Its files
+  are read and counted now.
+- One unreadable `$R` file emptied the whole Windows file system kind. Its row stays with the state 읽지 못함, and the
+  number of such files is named. Two recovered Recycle Bin entries of one name claim no body; the candidates are listed.
+- The program of a jump list was emptied when its shortcut names the folder with `%windir%` or `%ProgramFiles%`.
+- An American zone name (`CST`, `EST`, `PST`) in a mobile or cloud export cell is not read as US time, because other
+  countries use the same names: the wall clock stays, with `zone-name-unresolved`. A numeric offset still decides, and the
+  Date header of a mail follows RFC 5322.
+- Three people in one participant cell with commas and semicolons became two; a list that does not settle what its comma
+  means carries `participants_status`.
+- A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
+- A Google Drive permission change without a sharing state in the log is a permission change, not a share.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
   documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
