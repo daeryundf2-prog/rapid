@@ -232,7 +232,8 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 - `registry-network-share`는 MountPoints2 하위 키 전부(`##서버#공유`=네트워크 공유, `{GUID}`=볼륨, 드라이브 문자; `share_kind`로 구분)와 `Map Network Drive MRU`, `Network\<드라이브>`를 낸다. MountPoints2의 시각은 하위 키 마지막 기록(마지막 마운트 근사), MRU는 0번 항목에만 키 시각을 붙인다.
 - Office MRU는 `Software\Microsoft\Office\<버전>\<앱>\File MRU|Place MRU`와 `User MRU\<계정>\…`의 `Item N` 값만 읽는다(`[T…]` FILETIME = 마지막 열기). `Item Metadata`·Reading Locations·Backstage 캐시는 읽지 않는다.
 - Known DLLs의 기본 목록은 Windows 10/11 x64·ARM64 기본 설치 기준 참고 목록이다: 목록 밖 항목(`known-dll-not-in-baseline`)은 검토 단서이지 변조 판정이 아니다. 기본 브라우저 시각은 UserChoice 키 마지막 기록(설정 시각 근사)이고 `Hash` 검증은 하지 않는다.
-- 읽지 않는 옛 기록과 회전된 기록: Windows XP 휴지통의 `INFO2`, XP의 `setupapi.log`, 회전된 `setupapi.dev.<날짜>.log`. 그래서 USB "처음 설치" 시각은 지금의 `setupapi.dev.log`에 남은 것 가운데 가장 이른 것이다.
+- Windows XP 이전의 기록: 휴지통 `INFO2`·`INFO`, Internet Explorer 4~9의 `index.dat`, Outlook Express 계정은 읽는다. Outlook Express 저장소(`.dbx`)와 주소록(`.wab`)의 내용, 보호된 저장소(Protected Storage)의 암호와 자동 완성, Internet Explorer 3 캐시, Windows 95~Me 레지스트리는 읽지 않는다. 파일로 있는 것은 수집 메모에 이름을 적는다(보호된 저장소는 레지스트리 키라 적지 않는다). `index.dat`의 주별 기록은 방문 시각이 PC 현지 시각뿐이라 시간대 없이 표시한다.
+- 읽지 않는 옛 기록과 회전된 기록: XP의 `setupapi.log`, 회전된 `setupapi.dev.<날짜>.log`. 그래서 USB "처음 설치" 시각은 지금의 `setupapi.dev.log`에 남은 것 가운데 가장 이른 것이다.
 - PrintService는 307(인쇄 완료)의 칸 뜻만 확인했다. 다른 번호는 `Param1`… 원래 칸 이름과 값으로 보인다. 307의 문서 이름은 윈도우 정책에 따라 `Print Document` 같은 일반 이름일 수 있다.
 - PCA: 레지스트리(`Compatibility Assistant\Store|Persisted`)는 값 이름(경로)과 값 해시만 남긴다(바이너리 구조 미해석, 시각은 키 단위). `PcaAppLaunchDic.txt`·`PcaGeneralDb0/1.txt`(Windows 11 22H2+)는 UTC 시각으로 읽고 64 MiB·200,000줄 상한, 해석 못 한 줄은 `malformed_line_count`로만 센다. `PcaGeneralDb` 기록 종류 4의 뜻은 공개 자료에서 확인하지 못했다. FeatureUsage 횟수는 누적 값이며 개별 시각이 없다.
 - `registry-install-state`는 App Paths와 MSI `Installer\UserData\<SID>\Products\…\InstallProperties`만 낸다. `Uninstall` 키는 기존 `windows-installed-program` 행으로 남아 중복 행을 만들지 않는다.

@@ -136,6 +136,26 @@ def channel_hints_ssid(raw: object) -> dict[str, str]:
     return {"ssid": "", "ssid_encoding": "", "ssid_hex": ""}
 
 
+def network_card_rows(source: KeySource) -> Iterable[DepthRow]:
+    """``NetworkCards``: the cards Windows has set up, with the interface GUID that the TCP/IP settings of the SYSTEM hive use."""
+    cards = source.key(r"Microsoft\Windows NT\CurrentVersion\NetworkCards")
+    for card in source.subkeys(cards) if cards is not None else []:
+        description = text(card.values.get("Description")).strip()
+        guid = text(card.values.get("ServiceName")).strip()
+        yield last_written_row(
+            "registry-network-card",
+            "네트워크 카드(NetworkCards)",
+            card,
+            {
+                "card_description": description,
+                "interface_guid": guid,
+                "card_number": card.name,
+                "evidence_note": "시각은 카드 키의 마지막 기록입니다. 카드를 설치하거나 다시 꽂을 때 바뀝니다.",
+            },
+            preview=f"{description} {guid}".strip(),
+        )
+
+
 def wlan_profile_rows(source: KeySource) -> Iterable[DepthRow]:
     interfaces = source.key(r"Microsoft\WlanSvc\Interfaces")
     for interface in source.subkeys(interfaces) if interfaces is not None else []:

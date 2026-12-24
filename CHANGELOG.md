@@ -4,6 +4,8 @@
 
 ### Added
 
+- Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the
+  installation time of Windows XP to 8.1 in the timeline.
 - Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
   of the computer only and is shown without a time zone.
 - Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
