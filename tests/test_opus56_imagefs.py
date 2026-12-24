@@ -1,12 +1,14 @@
-"""Evidence image regressions of the opus-5.6 review: the partition that is read."""
+"""Evidence image regressions of the opus-5.6 review: the partition that is read and the streams that are left out."""
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from rapidtriage.core.e01 import partitions as e01_partitions
+from rapidtriage.core.extraction_failures import recovery
 
 
 class TempCase(unittest.TestCase):
@@ -42,6 +44,22 @@ class PartitionTests(TempCase):
             "005:  001       0000034816   0900000000   0899965185   Macintosh HD\n"
         )
         self.assertEqual(e01_partitions.mmls_first_filesystem(text), 34816)
+
+
+class CoverageDisclosureTests(TempCase):
+    def test_oversized_alternate_streams_are_disclosed(self) -> None:
+        listing = b"r/r 40-128-3:\ta.txt:big\t" + b"\t".join([b"2020-01-01 00:00:00 (UTC)"] * 4) + b"\t9999999\t0\t0\n"
+
+        def stream(command, target):
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(listing if command[0] == "fls" else b"")
+            return subprocess.CompletedProcess(command, 0, b"", "")
+
+        (self.root / "fs").mkdir()
+        summary = recovery.run_extraction_gap_recovery(
+            stage=self.root, extract_dir=self.root / "fs", image="image", offset_sector=0, stream_runner=stream
+        )
+        self.assertTrue(any(item.startswith("1 alternate data streams larger") for item in summary["warnings"]))
 
 
 if __name__ == "__main__":

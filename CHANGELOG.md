@@ -854,6 +854,7 @@
 - E01 and raw images read with Sleuth Kit: without a named partition the EFI partition is no longer taken when a larger one
   has a name that does not tell its type, and a large partition with a Korean or unreadable name wins over a small
   "Basic data partition". A result an earlier version took from the EFI partition is refused instead of continued.
+- Alternate data streams over the size limit are named in the extraction warnings, also by the built-in reader.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
