@@ -22,6 +22,7 @@ from .base import (
     evidence,
     host_matches,
     hour_of,
+    is_wall_clock,
     org_domain,
     register,
     select,
@@ -38,7 +39,6 @@ OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true",
 
 
 MESSAGE_TIME_KEYS = ("timestamp", "msg_time", "sent_at", "message_time", "date")
-_ZONE = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})$")
 
 
 def message_time(row: RowView) -> dt.datetime | None:
@@ -94,7 +94,7 @@ class TimeRegression(Rule):
         for items in self.rows.values():
             items.sort(key=lambda item: item[0])
             for (prev_id, prev_time, _), (number, moment, ref) in zip(items, items[1:]):
-                if moment < prev_time - tolerance:
+                if is_wall_clock(moment) == is_wall_clock(prev_time) and moment < prev_time - tolerance:
                     yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
 
 
@@ -109,7 +109,7 @@ class ServerClientSkew(Rule):
         client = message_time(row)
         if server is None or client is None:
             return None
-        if bool(_ZONE.search(row.text("server_timestamp"))) != bool(_ZONE.search(row.text(*MESSAGE_TIME_KEYS))):
+        if is_wall_clock(server) != is_wall_clock(client):
             return None  # WHY: one timestamp has a zone and the other does not: their difference is not known.
         skew = abs((server - client).total_seconds())
         if skew <= float(self.param("max_skew_minutes", 5)) * 60:

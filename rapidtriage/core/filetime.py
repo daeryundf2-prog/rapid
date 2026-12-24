@@ -37,6 +37,8 @@ __all__ = [
     "MIN_PLAUSIBLE",
     "UNDECLARED_WALL_CLOCK_TIMEZONE",
     "UNIX_EPOCH",
+    "WALL_CLOCK_MAX_EAST",
+    "WALL_CLOCK_MAX_WEST",
     "WEBKIT_EPOCH_OFFSET_US",
     "datetime_to_filetime",
     "event_timestamp_utc_ticks",
@@ -73,6 +75,9 @@ MIN_PLAUSIBLE = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 LOCAL_TIMEZONE_LABELS = frozenset({"local-unknown", "exif-local", "local", "device-local"})
 # WHY: an offset-free timestamp whose source declares no zone is a wall clock, not UTC (a LOCAL_TIMEZONE_LABELS member).
 UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
+# WHY: civil UTC offsets span -12:00..+14:00, the UTC instants an offset-free timestamp can stand for.
+WALL_CLOCK_MAX_WEST = dt.timedelta(hours=12)
+WALL_CLOCK_MAX_EAST = dt.timedelta(hours=14)
 
 
 def filetime_to_datetime(value: int | None) -> dt.datetime | None:

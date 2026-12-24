@@ -253,9 +253,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                     ctx.file_names.add(name)
                 modified = row.get("fs_modified_at") or row.get("modified_at")
                 if path and modified and name.rsplit(".", 1)[-1] in DOCUMENT_MTIME_EXTENSIONS:
-                    mtimes[path.casefold()] = modified
+                    mtimes[path.casefold()] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
                 elif name.endswith(".lnk") and row.get("fs_modified_at"):
-                    shortcut_times[shortcut_key(path)] = row["fs_modified_at"]
+                    shortcut_times[shortcut_key(path)] = parse_time(row["fs_modified_at"], str(row.get("fs_timezone") or "UTC"))
             if capped:
                 break
         else:
@@ -714,7 +714,9 @@ def _write_outputs(
         "rule_errors": dict(errors),
         # WHY: a rule without evidence input has no result; no hit of it is not a negative finding.
         "not_evaluated": [dict(entry) for entry in not_evaluated],
-        "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None},
+        "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None,
+                            # WHY: times without a recorded zone that may or may not lie in the window; no flag rests on them.
+                            "zone_undetermined_times": ctx.incident_undetermined},
         "params_override": dict(params or {}),
         "file_listing_known": ctx.file_paths_known,
         "files_context": dict(files_block) if files_block is not None else None,

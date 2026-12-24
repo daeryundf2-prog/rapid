@@ -5,6 +5,7 @@ Expected values are worked out by hand from the format documents named in each t
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import tempfile
@@ -22,6 +23,8 @@ from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.timeline import TIMELINE_FIELD_MAP
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
+from rapidtriage.core.triage_rules import messenger, mobile  # noqa: F401
+from rapidtriage.core.triage_rules.base import RULE_CLASSES, FlagContext, RowView
 from rapidtriage.core.user_activity import classify_row
 from tests.search_index_fixture import build_fixture_run, write_kind
 
@@ -127,6 +130,44 @@ class SearchIndexZoneTests(unittest.TestCase):
         old = {**self.meta, "index_version": "search-index-v2"}
         with self.assertRaisesRegex(QueryError, "다시 만드세요"):
             run_query(self.index, old, QueryRequest(q="WALLSTICK"), budget=Budget(15))
+
+
+class TriageRuleZoneTests(unittest.TestCase):
+    """A message export without offsets shows the clock of the phone: 16:00 is an afternoon in every zone."""
+
+    @staticmethod
+    def flagged(rule_id: str, start: str, ctx: FlagContext, suffix: str = "") -> list[dict[str, object]]:
+        first = dt.datetime.fromisoformat(start)
+        rule = RULE_CLASSES[rule_id]()
+        for index in range(20):
+            stamp = (first + dt.timedelta(minutes=index)).isoformat() + suffix
+            zone = {} if suffix else {"timestamp_timezone": "local-unknown"}
+            details = {"source_path": "sms.csv", "direction": "outgoing", "timestamp": stamp, **zone}
+            row = {"artifact_type": "mobile-message", "path": "sms.csv", "details": details}
+            rule.apply(RowView(kind="mobile-export", collection="artifacts", source_kind="mobile-export", index=index, row=row), ctx)
+        return [result.evidence for _ref, result in rule.finalize(ctx)]
+
+    def test_night_is_read_from_the_clock_the_record_shows(self) -> None:
+        self.assertEqual(self.flagged("messenger.late_night_burst", "2024-05-06T16:00:00", FlagContext()), [])
+        night = self.flagged("messenger.late_night_burst", "2024-05-06T01:00:00", FlagContext())
+        self.assertEqual((len(night), night[0]["burst_start"]), (20, "2024-05-06T01:00:00"))
+        # WHY: the same digits as a UTC timestamp are 10:00 and 01:00 KST, the +9 h the rule applies to an instant.
+        self.assertEqual(self.flagged("messenger.late_night_burst", "2024-05-06T01:00:00", FlagContext(), "Z"), [])
+        self.assertEqual(len(self.flagged("messenger.late_night_burst", "2024-05-06T16:00:00", FlagContext(), "Z")), 20)
+
+    def test_the_incident_window_counts_what_it_cannot_decide(self) -> None:
+        def window(start: str, end: str) -> FlagContext:
+            return FlagContext(incident_start=dt.datetime.fromisoformat(start), incident_end=dt.datetime.fromisoformat(end))
+
+        # WHY: 16:00 is inside 06:30Z-08:00Z for the offset +09:00 only, so the evidence does not say.
+        narrow = window("2024-05-06T15:30:00+09:00", "2024-05-06T17:00:00+09:00")
+        self.assertEqual(self.flagged("mobile.call_burst_event", "2024-05-06T16:00:00", narrow), [])
+        self.assertEqual(narrow.incident_undetermined, 20)
+        # WHY: every UTC offset from -12:00 to +14:00 keeps the timestamp inside this window.
+        wide = window("2024-05-05T00:00:00+00:00", "2024-05-08T00:00:00+00:00")
+        self.assertEqual((len(self.flagged("mobile.call_burst_event", "2024-05-06T16:00:00", wide)), wide.incident_undetermined), (20, 0))
+        far = window("2024-06-01T00:00:00+00:00", "2024-06-02T00:00:00+00:00")
+        self.assertEqual((self.flagged("mobile.call_burst_event", "2024-05-06T16:00:00", far), far.incident_undetermined), ([], 0))
 
 
 class DateOnlyTests(unittest.TestCase):

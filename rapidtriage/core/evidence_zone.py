@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .filetime import LOCAL_TIMEZONE_LABELS, UNDECLARED_WALL_CLOCK_TIMEZONE
-from .timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
 
 __all__ = ["field_time_zone"]
 
@@ -24,6 +23,9 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     undetermined label of the row. A ``timestamp`` without a label takes the zone of the
     declared field it repeats.
     """
+    # WHY: the artifact parsers import the triage rules, and the timeline package imports the parsers.
+    from .timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+
     named = details.get(f"{key}_timezone")
     if isinstance(named, str) and named.strip():
         return named.strip()

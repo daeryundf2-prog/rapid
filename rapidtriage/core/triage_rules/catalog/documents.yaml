@@ -151,7 +151,7 @@ rules:
   rationale_ko: '문서 내부 수정 시각과 파일 시스템 수정 시각 차가 하루 초과: 복사·재저장.'
   false_positive_ko: 이메일 첨부 저장.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_gap_hours: 24
