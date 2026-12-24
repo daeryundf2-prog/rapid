@@ -1,0 +1,108 @@
+"""A server with per-user tokens records who took which file, and that wrong tokens were tried."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app, download_log
+from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+
+KIM = "synthetic-kim-token-0123456789"
+LEE = "synthetic-lee-token-0123456789"
+
+
+class DownloadLogTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        evidence, run_dir = self.base / "evidence", self.base / "run"
+        evidence.mkdir()
+        run_dir.mkdir()
+        self.source = evidence / "장부.txt"
+        self.source.write_text("synthetic", encoding="utf-8")
+        summary = run_dir / "rapidtriage-run-summary.json"
+        summary.write_text(json.dumps({
+            "mode": "fraud", "root": str(evidence), "output_dir": str(run_dir), "outputs": {"summary": str(summary)},
+        }), encoding="utf-8")
+        self.store = RunJobStore(state_path=self.base / "state" / "runs.json")
+        self.run_id = self.store.import_completed_run(run_dir).run_id
+        self.tokens = self.base / "tokens.txt"
+        self.tokens.write_text(f"kim={KIM}\nlee={LEE}\n", encoding="utf-8")
+        self.tokens.chmod(0o600)
+        self.log = self.base / "state" / "evidence-downloads.jsonl"
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("RAPIDTRIAGE_CASE_ACCESS_FILE", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_TOKENS_FILE"):
+            os.environ.pop(name, None)
+
+    def client(self, token: str, **auth: object) -> TestClient:
+        app = create_app(self.store, cases_db_path=self.base / "ws" / "cases.db", **auth)
+        return TestClient(app, headers={"X-RapidTriage-Token": token})
+
+    def records(self) -> list[dict[str, object]]:
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_each_file_taken_names_person_run_and_file(self) -> None:
+        client = self.client(KIM, tokens_file=self.tokens)
+        url = f"/api/runs/{self.run_id}"
+        for _ in range(3):
+            self.assertEqual(client.get(f"{url}/source-file", params={"path": str(self.source)}).status_code, 200)
+        self.assertEqual(client.get(f"{url}/outputs/summary/file").status_code, 200)
+        self.assertEqual(client.get(f"{url}/source-file", params={"path": "/no/such/file"}).status_code, 403)
+        self.assertEqual(client.get(f"{url}/summary").status_code, 200)
+        lee = client.get(f"{url}/source-file", params={"path": str(self.source)}, headers={"X-RapidTriage-Token": LEE})
+        self.assertEqual(lee.status_code, 200)
+        records = self.records()
+        self.assertEqual(
+            [(row["actor"], row["run_id"], row["route"].rsplit("/", 1)[-1], row["file"]) for row in records],
+            [
+                ("kim", self.run_id, "source-file", str(self.source)),
+                ("kim", self.run_id, "file", "summary"),
+                ("lee", self.run_id, "source-file", str(self.source)),
+            ],
+        )
+        self.assertTrue(all(row["at"] for row in records))
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+
+    def test_a_log_that_cannot_be_written_is_reported_and_the_file_still_arrives(self) -> None:
+        client = self.client(KIM, tokens_file=self.tokens)
+        with (
+            mock.patch.object(download_log, "append_jsonl", side_effect=OSError("disk full")),
+            mock.patch.object(download_log, "log_failure") as failure,
+        ):
+            answer = client.get(f"/api/runs/{self.run_id}/source-file", params={"path": str(self.source)})
+        self.assertEqual((answer.status_code, answer.content), (200, b"synthetic"))
+        failure.assert_called_once()
+
+    def test_a_shared_token_names_nobody_and_leaves_no_record(self) -> None:
+        client = self.client("shared-synthetic-token-0123456789", auth_token="shared-synthetic-token-0123456789")
+        answer = client.get(f"/api/runs/{self.run_id}/source-file", params={"path": str(self.source)})
+        self.assertEqual(answer.status_code, 200)
+        self.assertFalse(self.log.exists())
+
+    def test_wrong_tokens_are_logged_once_a_minute_without_the_token(self) -> None:
+        client = self.client("wrong-synthetic-token", tokens_file=self.tokens)
+        with self.assertLogs(download_log.LOGGER, "WARNING") as logged:
+            for _ in range(20):
+                self.assertEqual(client.get("/api/runs").status_code, 401)
+            with mock.patch.object(download_log.time, "monotonic", return_value=download_log.time.monotonic() + 61):
+                self.assertEqual(client.get("/api/runs").status_code, 401)
+        messages = [record.getMessage() for record in logged.records]
+        self.assertEqual([message.split()[1] for message in messages], ["1", "20"])
+        self.assertNotIn("wrong-synthetic-token", " ".join(messages))
+
+
+if __name__ == "__main__":
+    unittest.main()

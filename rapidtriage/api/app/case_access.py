@@ -45,6 +45,10 @@ _RUN_EXPORT = frozenset(_RUN + suffix for suffix in (
     "/case-report/file", "/case-report/file/{format_name}", "/reviewer-bundle/file",
     "/artifact-export/status", "/artifact-export/file", "/artifact-export/manifest", "/export-permission",
 ))
+# WHY: these GET routes hand out evidence or files made from it; download_log records each one per person.
+RUN_DOWNLOADS = (_RUN_EXPORT - {_RUN + "/artifact-export/status"}) | {
+    _RUN + "/submission-manifest/file", _RUN + "/validation-package/file",
+}
 _RUN_EXPORT_POST = frozenset(_RUN + suffix for suffix in ("/extract", "/case-report", "/reviewer-bundle", "/artifact-export"))
 
 
