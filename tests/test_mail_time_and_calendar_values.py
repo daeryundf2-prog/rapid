@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.email.provider import EmailArtifactsProvider
 from rapidtriage.artifacts.email_clients.provider import EmailClientsProvider
@@ -106,6 +107,20 @@ class MailAndCalendarValueTests(unittest.TestCase):
         (row,) = (row.details for row in EmailClientsProvider().collect(self.root) if row.artifact_type == "email-message")
         self.assertEqual({key: row.get(f"{key}_timezone") for key in ("date", "submit_time", "sent_at", "delivery_time")}, {"date": OPEN, "submit_time": OPEN, "sent_at": OPEN, "delivery_time": None})
         self.assertEqual([event["timestamp"] for event in iter_artifact_detail_events("email-message", row)], ["2024-01-15T10:30:00"])
+
+    def test_a_client_database_past_the_row_cap_says_so(self) -> None:
+        profile = self.root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/x.default"
+        profile.mkdir(parents=True)
+        with sqlite3.connect(profile / "global-messages-db.sqlite") as connection:
+            connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, headerMessageID, date)")
+            connection.executemany("INSERT INTO messages VALUES (?, ?, ?)", [(number, f"{number}@a", micros(1995, 1, 1)) for number in range(1, 4)])
+        connection.close()
+        for cap, listed, capped in ((2, 2, ["sqlite-row-cap:messages"]), (3, 3, [])):
+            with self.subTest(cap), patch("rapidtriage.artifacts.email_clients.provider.MAX_SQLITE_ROWS", cap):
+                rows = list(EmailClientsProvider().collect(self.root))
+                messages = [row.details for row in rows if row.artifact_type == "email-message"]
+                self.assertEqual((len(messages), {row["date"] for row in messages}), (listed, {"1995-01-01T00:00:00Z"}))
+                self.assertEqual([row.details["caps_hit"] for row in rows if row.artifact_type == "email-client-profile"], [capped])
 
 
 if __name__ == "__main__":

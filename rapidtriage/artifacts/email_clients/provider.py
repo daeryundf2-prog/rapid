@@ -5,6 +5,7 @@ from __future__ import annotations
 import email
 import hashlib
 import re
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +39,7 @@ from .constants import (
     MAX_MESSAGES_PER_ROOT,
     MAX_PREFS_BYTES,
     MAX_PROFILE_MBOX_BYTES,
+    MAX_SQLITE_ROWS,
     MOZ_EXPUNGED,
     MOZ_MARKED,
     MOZ_READ,
@@ -324,6 +326,14 @@ class EmailClientsProvider:
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
                             "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
 
+    @staticmethod
+    def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
+        """Rows of a client table up to the cap; a table that holds more says so in the row of the profile."""
+        rows = _rows(connection, table, MAX_SQLITE_ROWS + 1)
+        if len(rows) > MAX_SQLITE_ROWS:
+            run.cap(f"sqlite-row-cap:{table}")
+        return rows[:MAX_SQLITE_ROWS]
+
     def _gloda(self, run: _ClientRun, path: Path) -> None:
         if not _sqlite_ok(path):
             run.sources.append({"path": str(path), "format": "thunderbird-gloda", "status": "not-sqlite-or-too-large"})
@@ -333,13 +343,13 @@ class EmailClientsProvider:
             tables = _tables(connection)
             folders: dict[str, str] = {}
             if "folderlocations" in tables:
-                for row in _rows(connection, tables["folderlocations"]):
+                for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
             texts: dict[str, dict[str, object]] = {}
             if "messagestext_content" in tables:
                 texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(_rows(connection, tables["messages"])):
+                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:
@@ -377,8 +387,8 @@ class EmailClientsProvider:
                     emitted += 1
             people = 0
             if "identities" in tables and "contacts" in tables:
-                names = {str(row.get("id")): str(row.get("name") or "") for row in _rows(connection, tables["contacts"])}
-                for row in _rows(connection, tables["identities"]):
+                names = {str(row.get("id")): str(row.get("name") or "") for row in self._table_rows(run, connection, tables["contacts"])}
+                for row in self._table_rows(run, connection, tables["identities"]):
                     if str(row.get("kind") or "") != "email" or not row.get("value"):
                         continue
                     card = {"display_name": names.get(str(row.get("contactid")), ""), "emails": [str(row.get("value"))]}
@@ -397,7 +407,7 @@ class EmailClientsProvider:
         with open_sqlite_snapshot(path) as connection:
             tables = _tables(connection)
             if "properties" in tables:
-                for row in _rows(connection, tables["properties"]):
+                for row in self._table_rows(run, connection, tables["properties"]):
                     card = cards.setdefault(str(row.get("card")), {})
                     name = str(row.get("name") or "")
                     if name and len(card) < 64:
@@ -432,13 +442,13 @@ class EmailClientsProvider:
             tables = _tables(connection)
             properties: dict[tuple[object, str, object], dict[str, str]] = {}
             if "cal_properties" in tables:
-                for row in _rows(connection, tables["cal_properties"]):
+                for row in self._table_rows(run, connection, tables["cal_properties"]):
                     key = event_key(row, "item_id")
                     if key[1]:
                         properties.setdefault(key, {})[str(row.get("key") or "").upper()] = str(row.get("value") or "")
             attendees: dict[tuple[object, str, object], list[str]] = {}
             if "cal_attendees" in tables:
-                for row in _rows(connection, tables["cal_attendees"]):
+                for row in self._table_rows(run, connection, tables["cal_attendees"]):
                     key = event_key(row, "item_id")
                     if not key[1]:
                         continue
@@ -447,7 +457,7 @@ class EmailClientsProvider:
                     attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
-                for row in _rows(connection, tables["cal_events"]):
+                for row in self._table_rows(run, connection, tables["cal_events"]):
                     key = event_key(row, "id")
                     extra = properties.get(key, {})
                     zones = {name: str(row[name] or "") if name in row else None for name in ("event_start_tz", "event_end_tz")}
