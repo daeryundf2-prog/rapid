@@ -90,7 +90,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const live = useRef<StripState>({ range, extent, tz });
   live.current = { range, extent, tz };
 
-  useTimelineCommands(live);
+  useTimelineCommands(live, Boolean(range && extent));
 
   if (histogram.isPending || displayed.isPending)
     return (
