@@ -16,6 +16,7 @@ from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
     build_archived_source_preview as build_archived_source_read_preview,
 )
+from ....core.textnorm import normalize_nfc
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
@@ -113,7 +114,7 @@ def build_source_search(
     sqlite_resume_token: str | None = None,
     file_resume_token: str | None = None,
 ) -> dict[str, object]:
-    normalized = [item.strip().lower() for item in keywords if item.strip()]
+    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
 
@@ -247,7 +248,7 @@ def build_archived_source_search(
 ) -> dict[str, object]:
     if sqlite_resume_token or file_resume_token:
         raise HTTPException(status_code=400, detail="resume tokens are not supported for ZIP entry source-search")
-    normalized = [item.strip().lower() for item in keywords if item.strip()]
+    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
     try:

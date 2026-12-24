@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.case_db.run_locator import parse_ordinal
+from ...core.textnorm import normalize_search_text
 from .routes_runs import row_conditions_or_422
 from .row_conditions import row_reading
 
@@ -77,7 +78,7 @@ def event_index(target: RowTarget) -> int | None:
 
 
 def _norm_path(value: object) -> str:
-    return str(value or "").replace("/", "\\").rstrip("\\").casefold()
+    return normalize_search_text(str(value or "")).replace("/", "\\").rstrip("\\")
 
 
 def _name_of(value: object) -> str:
@@ -117,13 +118,13 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
         content=[],
     )
     in_time = conditions.predicate("timeline") if conditions is not None else None
-    needle = (selection.contains or "").strip().casefold()
+    needle = normalize_search_text((selection.contains or "").strip())
     types = {item.strip() for item in selection.event_types}
 
     def keep(event: Mapping[str, object]) -> bool:
         if types and str(event.get("event_type") or "") not in types:
             return False
-        if needle and not any(needle in str(event.get(key) or "").casefold() for key in ("summary", "path", "event_type")):
+        if needle and not any(needle in normalize_search_text(str(event.get(key) or "")) for key in ("summary", "path", "event_type")):
             return False
         return in_time is None or in_time(event)
 
