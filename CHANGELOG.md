@@ -858,6 +858,9 @@
 - A database of a few kilobytes can no longer fill memory and disk: columns that SQLite computes from an
   expression are left empty and named in a `collection-error` row, and one value is limited to four times the
   size of its file. Stored values are read as before.
+- A second ISO, DMG or WIM image processed into the same output folder showed files of the first one as its
+  own. The folder holds only the files of the current image now. Tool messages with file names in another
+  encoding no longer end the extraction, and a stopped tool keeps what it had printed.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

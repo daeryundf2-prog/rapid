@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,7 +93,20 @@ def missing_archive_image_tools(
 
 
 def default_runner(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return run_bounded_command(command)
+    return run_bounded_command(command, encoding="utf-8")
+
+
+def _replace_tree(fresh: Path, current: Path) -> None:
+    """Put ``fresh`` in the place of ``current``, whose folders may be read-only as the image stored them."""
+    retired = Path(tempfile.mkdtemp(prefix="replaced-", dir=current.parent))
+    current.rename(retired / current.name)
+    fresh.rename(current)
+    for folder, names, _files in os.walk(retired):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+    shutil.rmtree(retired, ignore_errors=True)
 
 
 def extract_archive_image_to_directory(
@@ -122,20 +137,24 @@ def extract_archive_image_to_directory(
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
     fresh = next(extract_dir.iterdir(), None) is None
+    # WHY: evidence provenance: files an earlier image left in this folder would be reported as files of this one.
+    target_dir = extract_dir if fresh else Path(tempfile.mkdtemp(prefix="filesystem-", dir=stage))
 
     if tool == "bsdtar":
-        command = (tool, "-xf", str(source_path), "-C", str(extract_dir))
+        command = (tool, "-xf", str(source_path), "-C", str(target_dir))
     else:
-        command = (tool, "x", "-y", f"-o{extract_dir}", str(source_path))
+        command = (tool, "x", "-y", f"-o{target_dir}", str(source_path))
 
     result = runner(command)
     command_history = [command_record("archive-image-extract", command, result)]
-    extracted = any(path.is_file() for path in extract_dir.rglob("*"))
+    extracted = any(path.is_file() for path in target_dir.rglob("*"))
     warnings = ["Archive image extraction is tool-orchestrated; validate mounted/exported results before report conclusions."]
     status = "complete"
     if result.returncode != 0:
         detail = (result.stderr or "").strip() or (result.stdout or "").strip()
         if not (fresh and extracted):
+            if not fresh:
+                shutil.rmtree(target_dir, ignore_errors=True)
             raise ArchiveImageExtractionError(f"{tool} failed for archive image: {detail}")
         # WHY: 7-Zip and bsdtar go on after a damaged entry of the evidence image and only then end with an error code.
         status = "partial"
@@ -146,6 +165,9 @@ def extract_archive_image_to_directory(
             f"{tool} reported success but wrote no file: the image is empty or damaged, or {tool} does not read its file system "
             "(bsdtar reads no UDF)."
         )
+    if not fresh:
+        _replace_tree(target_dir, extract_dir)
+        warnings.append("Files an earlier extraction had left in this output folder were removed; only this image's files are here.")
 
     return ArchiveImageExtractionResult(
         source_path=source_path,
