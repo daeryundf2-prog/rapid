@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ...core.models import ArtifactRecord
 from .constants import (
@@ -93,7 +93,8 @@ def external_tool_rows(
         tool = str(selected.get("tool") or "")  # type: ignore[union-attr]
         status = str(payload.get("status") or "")
         export_dir = work / "out" / "export"
-        family = Path(tool).name.lower()
+        # WHY: readpst and pffexport write different export formats; a resolved Windows path (C:\Tools\READPST.exe) is still readpst.
+        family = PureWindowsPath(tool).stem.lower()
         base = base_details(
             source_path=path.resolve(),
             source_sha256=source_sha256,
@@ -109,6 +110,9 @@ def external_tool_rows(
         counts_out: dict[str, object] = {**counts, "limit_exceeded": limit}
         if status == "blocked":
             reason = f"헤더 불일치: {payload.get('source', {}).get('header_profile', {}).get('reason', '')}"  # type: ignore[union-attr]
+        elif status == "complete" and not payload.get("exports"):
+            status = "failed"
+            reason = f"도구 실행 실패: {tool} 종료 코드 {execution.get('returncode')}이지만 내보낸 파일이 없음"  # type: ignore[union-attr]
         elif status != "complete" and not records:
             stderr = str(execution.get("stderr_tail", ""))[-300:]  # type: ignore[union-attr]
             error = str(execution.get("error", ""))[:200]  # type: ignore[union-attr]
