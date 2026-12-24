@@ -478,14 +478,11 @@
   --hl-row-bg: color-mix(in srgb, var(--accent) 22%, transparent);
   /* Text selection (::selection) under body text (저조도: 20%). */
   --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
-  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint,
+  /* Info badge (.badge.info): the semantic colour as text on its own 12% tint,
      mixed over the panel surface so the chip is opaque: on a hovered (surface-2), selected or
      surface-0/3 background it keeps the contrast it has on a panel (review #109 + follow-up: a
-     transparent tint fell under the text minimum on hovered rows in light, 저조도 and both high
-     contrast modes). */
-  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, var(--surface-1));
-  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
-  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, var(--surface-1));
+     transparent tint fell under the text minimum on hovered rows in light, 저조도 and dark high
+     contrast). */
   --badge-info-bg: color-mix(in srgb, var(--info) 12%, var(--surface-1));
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);

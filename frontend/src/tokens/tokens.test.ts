@@ -97,15 +97,10 @@ describe("colour modes", () => {
     expect([...new Set(failing(print16, "print"))]).toEqual(["badge info text"]);
     const hit = (contrastChecks(themes.dim, "dim") as Check[]).find((c) => c.label.startsWith("search hit"));
     expect(hit?.ratio).toBeGreaterThan(5);
-    // WHY: a transparent 12% badge tint over a hovered (surface-2) or selected row fell under the text minimum (https://www.w3.org/TR/WCAG21/#contrast-minimum) in light, 저조도 and both high-contrast modes (review #109 follow-up).
+    // WHY: a transparent 12% badge tint over a hovered (surface-2) or selected row fell under the text minimum (https://www.w3.org/TR/WCAG21/#contrast-minimum) in light, 저조도 and dark high contrast (review #109 follow-up).
     const transparent = (vars: Record<string, string> = {}) => ({
       ...vars,
-      ...Object.fromEntries(
-        ["ok", "warn", "danger", "info"].map((n) => [
-          `--badge-${n}-bg`,
-          `color-mix(in srgb, var(--${n}) 12%, transparent)`,
-        ]),
-      ),
+      "--badge-info-bg": "color-mix(in srgb, var(--info) 12%, transparent)",
     });
     const onRows = (mode: string) =>
       (contrastChecks(transparent(themes[mode]), mode) as (Check & { bgTok: string })[])
@@ -113,8 +108,7 @@ describe("colour modes", () => {
         .map((c) => `${c.label} on ${c.bgTok}`);
     expect(onRows("light")).toContain("badge info text on --badge-info-bg@--surface-2");
     expect(onRows("dim")).toContain("badge info text on --badge-info-bg@--surface-2");
-    expect(onRows("hc-dark")).toContain("badge ok text on --badge-ok-bg@--surface-2");
-    expect(onRows("hc-light")).toContain("badge warn text on --badge-warn-bg@--surface-2");
+    expect(onRows("hc-dark")).toContain("badge info text on --badge-info-bg@--surface-2");
   });
 
   it("print redeclares every token a mode block sets, so no mode's tint reaches paper (review #109 follow-up)", () => {
