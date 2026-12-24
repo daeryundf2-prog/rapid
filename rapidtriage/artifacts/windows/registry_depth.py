@@ -49,6 +49,7 @@ isolated (one corrupt key never stops the others) and every type is capped at
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -57,11 +58,15 @@ from datetime import datetime
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._shared import hashed_source_or_refusal, unreadable_source_record
+from .._shared import (
+    hashed_source_or_refusal,
+    unparsed_source_record,
+    unreadable_source_record,
+)
 from .taskband import decode_taskband_value
 
 DEPTH_PARSER = "windows-registry-depth"
-DEPTH_PARSER_VERSION = "registry-depth-v1"
+DEPTH_PARSER_VERSION = "registry-depth-v2"
 MAX_DEPTH_ROWS_PER_TYPE = 50_000
 MAX_EXPORT_BYTES = 256 * 1024 * 1024
 # One ``.reg`` value (after joining ``\`` continuation lines); a larger value is dropped and disclosed.
@@ -330,7 +335,10 @@ class ExportKeySource(KeySource):
         return found
 
     def control_set(self) -> str:
-        for candidate in ("CurrentControlSet", "ControlSet001", "ControlSet002"):
+        select = self.key("Select")
+        current = select.values.get("Current") if select is not None else None
+        selected = (f"ControlSet{current:03d}",) if isinstance(current, int) else ()
+        for candidate in ("CurrentControlSet", *selected, "ControlSet001", "ControlSet002"):
             if candidate.casefold() in self.children.get("", {}):
                 return candidate
         return "CurrentControlSet"
@@ -381,6 +389,11 @@ class DepthStats:
     errors: list[dict[str, str]] = field(default_factory=list)
     key_budget_exhausted: list[str] = field(default_factory=list)
     oversized_values: list[str] = field(default_factory=list)
+
+    @property
+    def limited(self) -> bool:
+        """Some row of the source is missing: a cap, a key budget, a dropped value or a failed decoder."""
+        return bool(self.capped or self.errors or self.key_budget_exhausted or self.oversized_values)
 
     def summary(self) -> dict[str, object]:
         return {
@@ -1547,24 +1560,20 @@ def decode_export_value(raw: str) -> object:
             return [item for item in even.decode("utf-16-le", errors="replace").split("\x00") if item]
         if value_type.casefold() == "b":
             return int.from_bytes(data[:8], "little")
-        if value_type == "4":
-            return int.from_bytes(data[:4], "little")
+        if value_type in {"4", "5"}:
+            return int.from_bytes(data[:4], "little" if value_type == "4" else "big")
         return data
     return value
 
 
-def iter_export_keys(
-    lines: Sequence[str], stats: DepthStats | None = None
-) -> Iterable[tuple[str, dict[str, object], int]]:
-    """``(key, decoded values, line number)`` of a ``.reg`` text; ``\\`` continuation lines are joined.
+def iter_export_lines(lines: Sequence[str], stats: DepthStats | None = None) -> Iterable[tuple[int, str]]:
+    """``(line number, stripped text)`` of a ``.reg`` text with ``\\`` continuation lines joined.
 
     Continuation parts are collected in a list and joined once (no quadratic re-concatenation);
     a value whose text exceeds :data:`MAX_EXPORT_VALUE_CHARS` is dropped and disclosed in
     ``stats.oversized_values``.
     """
-    current = ""
-    current_line = 0
-    values: dict[str, object] = {}
+    key = ""
     parts: list[str] = []
     parts_chars = 0
     oversized = False
@@ -1572,6 +1581,13 @@ def iter_export_keys(
         stripped = line.strip()
         if parts and not stripped and number <= len(lines):
             continue  # blank line inside a continued value (CR CR LF line ends)
+        if parts and stripped.startswith(("[", '"', "@=")):
+            # WHY: hex continuation lines hold only byte values, so a key or a new value here means the value was cut off.
+            if not oversized:
+                yield number - 1, "".join(parts)
+            elif stats is not None:
+                stats.oversized_values.append(f"{key}:{number}"[:300])
+            parts, parts_chars, oversized = [], 0, False
         if parts:
             continued = stripped.endswith("\\")
             piece = stripped[:-1] if continued else stripped
@@ -1586,12 +1602,35 @@ def iter_export_keys(
             if oversized:
                 oversized = False
                 if stats is not None:
-                    stats.oversized_values.append(f"{current}:{number}"[:300])
+                    stats.oversized_values.append(f"{key}:{number}"[:300])
                 continue
         elif stripped.endswith("\\") and "=" in stripped and not stripped.startswith("["):
             parts, parts_chars = [stripped[:-1]], len(stripped) - 1
             oversized = parts_chars > MAX_EXPORT_VALUE_CHARS
             continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            key = stripped[1:-1]
+        yield number, stripped
+
+
+def split_export_value(line: str) -> tuple[str, str] | None:
+    """``(unescaped value name, literal)`` of one joined ``name=literal`` line (``""`` = default value)."""
+    if line.startswith("@="):
+        return "", line[2:]
+    match = re.match(r'^"((?:[^"\\]|\\.)*)"=(.*)$', line)
+    if not match:
+        return None
+    return match.group(1).replace('\\"', '"').replace("\\\\", "\\"), match.group(2)
+
+
+def iter_export_keys(
+    lines: Sequence[str], stats: DepthStats | None = None
+) -> Iterable[tuple[str, dict[str, object], int]]:
+    """``(key, decoded values, line number)`` of a ``.reg`` text (see :func:`iter_export_lines`)."""
+    current = ""
+    current_line = 0
+    values: dict[str, object] = {}
+    for number, stripped in iter_export_lines(lines, stats):
         if stripped.startswith("[") and stripped.endswith("]"):
             if current:
                 yield current, values, current_line
@@ -1599,20 +1638,10 @@ def iter_export_keys(
             if current.startswith("-"):
                 current = ""  # deletion entry: no values to decode
             continue
-        if not current or "=" not in stripped:
+        entry = split_export_value(stripped) if current else None
+        if entry is None or entry[1].strip() == "-":
             continue
-        if stripped.startswith("@="):
-            name, literal = "", stripped[2:]
-        elif stripped.startswith('"'):
-            match = re.match(r'^"((?:[^"\\]|\\.)*)"=(.*)$', stripped)
-            if not match:
-                continue
-            name, literal = match.group(1).replace('\\"', '"').replace("\\\\", "\\"), match.group(2)
-        else:
-            continue
-        if literal.strip() == "-":
-            continue
-        values[name] = decode_export_value(literal)
+        values[entry[0]] = decode_export_value(entry[1])
     if current:
         yield current, values, current_line
 
@@ -1673,12 +1702,18 @@ def read_export_lines(path: Path) -> list[str]:
 
 
 def read_export_snapshot(path: Path, provider: str) -> tuple[list[str], dict[str, str]] | ArtifactRecord:
-    """Decoded lines and the sha256 of one read of a ``.reg`` export (empty when too large), or the
-    refusal row ``provider`` emits instead when the file is unreadable or changes during collection.
+    """Decoded lines and the sha256 of one read of a ``.reg`` export, or the refusal row ``provider``
+    emits instead when the file is unreadable, changes during collection or exceeds the size cap.
     """
+    too_large = functools.partial(
+        unparsed_source_record,
+        provider,
+        path,
+        error=f"registry export exceeds the {MAX_EXPORT_BYTES:,}-byte limit; no key of it was read",
+    )
     try:
         if path.stat().st_size > MAX_EXPORT_BYTES:
-            return [], {}
+            return too_large()
     except OSError as exc:
         return unreadable_source_record(provider, path, exc)
     source = hashed_source_or_refusal(provider, path, algorithms=("sha256",), retain=MAX_EXPORT_BYTES + 1)
@@ -1686,7 +1721,7 @@ def read_export_snapshot(path: Path, provider: str) -> tuple[list[str], dict[str
         return source
     data = source.read()
     if len(data) > MAX_EXPORT_BYTES:
-        return [], {}
+        return too_large()
     return decode_export_bytes(data).splitlines(), source.hashes
 
 

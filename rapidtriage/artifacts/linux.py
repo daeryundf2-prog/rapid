@@ -8,8 +8,9 @@ import shlex
 from collections.abc import Generator, Iterable
 from pathlib import Path
 
+from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
-from ._shared import hashed_source_or_refusal
+from ._shared import hashed_source_or_refusal, scan_limit_record
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 
@@ -47,7 +48,7 @@ CRON_PATHS = (
 AUTH_PATTERNS = (
     ("ssh-accepted", re.compile(r"Accepted \S+ for (?P<user>\S+) from (?P<src_ip>\S+) port (?P<src_port>\d+)")),
     ("ssh-failed", re.compile(r"Failed \S+ for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>\S+) port (?P<src_port>\d+)")),
-    ("sudo-command", re.compile(r"sudo: +(?P<user>\S+) .*COMMAND=(?P<command>.+)$")),
+    ("sudo-command", re.compile(r"sudo(?:\[\d+\])?: +(?P<user>\S+) .*COMMAND=(?P<command>.+)$")),
     ("user-added", re.compile(r"(?:useradd|adduser).*(?:new user|name=)(?P<user>[A-Za-z0-9_.-]+)?")),
     ("cron-command", re.compile(r"CRON\[(?P<pid>\d+)\].*CMD \((?P<command>.+)\)")),
 )
@@ -64,6 +65,16 @@ SUSPICIOUS_COMMAND_TOKENS = (
     "perl -e",
     "socat",
 )
+# WHY: evidence command lines are matched on whole words: "nc " is not the end of "rsync " or "sync ".
+SUSPICIOUS_COMMAND_RE = re.compile(
+    "|".join(
+        ("" if token.startswith("/") else r"(?<![\w-])") + re.escape(token.strip()) + ("" if token.endswith("/") else r"(?![\w-])")
+        for token in SUSPICIOUS_COMMAND_TOKENS
+    )
+)
+BASH_HISTORY_TIME_RE = re.compile(r"#(\d{9,11})")
+# WHY: zsh writes bytes 0x00 and 0x83-0xA2 to its history as 0x83 followed by the byte XOR 32, which garbles Korean UTF-8.
+ZSH_META_RE = re.compile(rb"\x83(.)", re.DOTALL)
 
 
 class LinuxSystemArtifactsProvider:
@@ -118,7 +129,7 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
         if len(parts) < 7:
             continue
         user, _, uid, gid, gecos, home, shell = parts[:7]
-        if user.lower() in SKIP_USERS:
+        if user.lower() in SKIP_USERS and uid != "0":
             continue
         yield linux_user_record(
             user,
@@ -197,9 +208,16 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         path = user_root / name
         if not path.is_file():
             continue
-        source_hashes, lines = yield from hashed_text_lines(path)
+        source_hashes, lines = yield from hashed_text_lines(path, metafied=name == ".zsh_history")
+        entry_time = ""
         for index, raw_line in enumerate(lines):
+            # WHY: with HISTTIMEFORMAT set, bash writes each entry's Unix timestamp on its own "#<seconds>" line before it.
+            stamp = BASH_HISTORY_TIME_RE.fullmatch(raw_line) if name == ".bash_history" else None
+            if stamp:
+                entry_time = isoformat_from_unix(stamp[1])
+                continue
             command, timestamp = parse_shell_history_line(raw_line)
+            timestamp, entry_time = timestamp or entry_time, ""
             if not command:
                 continue
             flags = command_risk_flags(command)
@@ -289,7 +307,11 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def parse_authorized_key(line: str) -> dict[str, object]:
-    parts = shlex.split(line, comments=False, posix=True)
+    try:
+        parts = shlex.split(line, comments=False, posix=True)
+    except ValueError:
+        # WHY: the authorized_keys format takes the key comment verbatim, so "kim's laptop" is valid and not an open quote.
+        parts = line.split()
     key_index = next((index for index, part in enumerate(parts) if part.startswith(("ssh-", "ecdsa-", "sk-"))), -1)
     if key_index < 0:
         return {"key_type": "", "key_comment": "", "options": "", "raw_preview": line[:240]}
@@ -378,6 +400,14 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
+def audit_string(value: str) -> str:
+    """An audit record's text field: quoted as is, or decoded from hexadecimal."""
+    # WHY: the audit log format writes a value holding a space, quote or non-ASCII byte unquoted, as uppercase hex bytes.
+    if len(value) % 2 == 0 and re.fullmatch(r"[0-9A-F]{2,}", value):
+        return bytes.fromhex(value).decode("utf-8", errors="replace").replace("\x00", " ").strip()
+    return strip_quotes(value)
+
+
 def parse_auditd_line(line: str) -> dict[str, object]:
     if "type=" not in line or "msg=audit(" not in line:
         return {}
@@ -397,11 +427,11 @@ def parse_auditd_line(line: str) -> dict[str, object]:
         "uid": strip_quotes(fields.get("uid", "")),
         "auid": strip_quotes(fields.get("auid", "")),
         "ses": strip_quotes(fields.get("ses", "")),
-        "comm": strip_quotes(fields.get("comm", "")),
-        "exe": strip_quotes(fields.get("exe", "")),
-        "cwd": strip_quotes(fields.get("cwd", "")),
-        "name": strip_quotes(fields.get("name", "")),
-        "key": strip_quotes(fields.get("key", "")),
+        "comm": audit_string(fields.get("comm", "")),
+        "exe": audit_string(fields.get("exe", "")),
+        "cwd": audit_string(fields.get("cwd", "")),
+        "name": audit_string(fields.get("name", "")),
+        "key": audit_string(fields.get("key", "")),
         "success": strip_quotes(fields.get("success", "")),
         "raw_preview": line[:1000],
     }
@@ -411,7 +441,7 @@ def parse_auditd_line(line: str) -> dict[str, object]:
 def auditd_risk_flags(parsed: dict[str, object]) -> list[str]:
     blob = " ".join(str(parsed.get(key) or "").lower() for key in ("comm", "exe", "cwd", "name", "key", "raw_preview"))
     flags: list[str] = []
-    if any(token.strip() in blob for token in SUSPICIOUS_COMMAND_TOKENS):
+    if SUSPICIOUS_COMMAND_RE.search(blob):
         flags.append("suspicious-command-token")
     if "/etc/sudoers" in blob or "/etc/shadow" in blob or "/root/.ssh" in blob:
         flags.append("sensitive-file-access")
@@ -524,7 +554,10 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     docker_root = root.joinpath(*DOCKER_CONTAINER_ROOT)
     if not docker_root.is_dir():
         return
+    guard = RootLinkGuard(root)
     for config_path in sorted(docker_root.glob("*/config.v2.json"), key=lambda item: str(item).lower()):
+        if not guard.allows(config_path):
+            continue
         source = hashed_source_or_refusal(LinuxSystemArtifactsProvider.name, config_path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source
@@ -554,7 +587,9 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object]:
     try:
         payload = json.loads(data.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(payload, dict):
         return {}
     config = payload.get("Config") if isinstance(payload.get("Config"), dict) else {}
     return {
@@ -584,7 +619,8 @@ def parse_auth_log_line(line: str) -> dict[str, object]:
         data = {key: value for key, value in match.groupdict().items() if value}
         return {
             "event_type": event_type,
-            "timestamp_hint": line[:15].strip(),
+            # WHY: rsyslog's RFC 3339 stamp is one long token; the traditional "Mon DD HH:MM:SS" stamp is 15 characters.
+            "timestamp_hint": line.split(maxsplit=1)[0] if line[:4].isdigit() else line[:15].strip(),
             "process_hint": process_hint(line),
             "message": line,
             **data,
@@ -684,23 +720,27 @@ def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
     if not stripped or stripped.startswith("#") or "=" in stripped.split(maxsplit=1)[0]:
         return {}
     parts = stripped.split()
-    if len(parts) < 6:
+    # WHY: the crontab(5) format accepts one @reboot/@daily-style word in place of the five time fields.
+    time_fields = 1 if parts[0].startswith("@") else 5
+    command_parts = parts[time_fields:]
+    if not command_parts:
         return {}
-    schedule = " ".join(parts[:5])
-    command_parts = parts[5:]
     user = ""
-    if has_user_field and len(parts) >= 7:
+    if has_user_field and len(command_parts) >= 2:
         user = command_parts[0]
         command_parts = command_parts[1:]
-    return {"schedule": schedule, "user": user, "command": " ".join(command_parts)}
+    return {"schedule": " ".join(parts[:time_fields]), "user": user, "command": " ".join(command_parts)}
 
 
 def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
+    guard = RootLinkGuard(root)
     for relative_parts in SYSTEMD_DIRS:
         directory = root.joinpath(*relative_parts)
         if not directory.is_dir():
             continue
         for unit_path in sorted(directory.glob("*.service"), key=lambda item: str(item).lower()):
+            if not guard.allows(unit_path):
+                continue
             source_hashes, lines = yield from hashed_text_lines(unit_path)
             details = parse_systemd_unit(lines)
             if not details:
@@ -779,7 +819,7 @@ def command_risk_flags(command: str) -> list[str]:
     """
     lowered = command.lower()
     flags: list[str] = []
-    if any(token in lowered for token in SUSPICIOUS_COMMAND_TOKENS):
+    if SUSPICIOUS_COMMAND_RE.search(lowered):
         flags.append("suspicious-command-token")
     if any(directory in command for directory in USER_WRITABLE_EXEC_DIRS):
         flags.append("user-writable-exec-path")
@@ -798,11 +838,13 @@ def command_risk_score(flags: list[str]) -> int:
 
 
 def hashed_text_lines(
-    path: Path, *, max_lines: int = MAX_LOG_LINES
+    path: Path, *, max_lines: int = MAX_LOG_LINES, metafied: bool = False
 ) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[str]]]:
     """Lines of the first ``MAX_TEXT_BYTES`` and the sha256 of the whole file, from one read.
 
-    Yields a refusal row instead when the file cannot be read or an indexed collection sees it change.
+    Yields a refusal row instead when the file cannot be read or an indexed collection sees it change,
+    and a ``scan-limit-reached`` row when lines past the byte or line limit are left out. ``metafied``
+    undoes zsh's history encoding.
     """
     source = hashed_source_or_refusal(
         LinuxSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=MAX_TEXT_BYTES
@@ -810,7 +852,24 @@ def hashed_text_lines(
     if isinstance(source, ArtifactRecord):
         yield source
         return {}, []
-    return source.hashes, source.read().decode("utf-8", errors="replace").splitlines()[:max_lines]
+    data = source.read()
+    if metafied:
+        data = ZSH_META_RE.sub(lambda match: bytes([match[1][0] ^ 32]), data)
+    # WHY: splitlines() also breaks at U+0085 and U+2028, which shifts every later line's source row number.
+    lines = [line.removesuffix("\r") for line in data.decode("utf-8", errors="replace").split("\n")]
+    if not lines[-1]:
+        lines.pop()
+    if source.size > MAX_TEXT_BYTES or len(lines) > max_lines:
+        yield scan_limit_record(
+            LinuxSystemArtifactsProvider.name,
+            path,
+            source_hashes=source.hashes,
+            source_size=source.size,
+            scanned_byte_limit=MAX_TEXT_BYTES,
+            scanned_line_count=min(len(lines), max_lines),
+            line_limit=max_lines,
+        )
+    return source.hashes, lines[:max_lines]
 
 
 def isoformat_from_unix(value: str) -> str:

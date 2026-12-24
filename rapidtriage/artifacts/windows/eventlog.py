@@ -3,40 +3,49 @@ from __future__ import annotations
 import csv
 import dataclasses
 import datetime as dt
+import errno
 import functools
 import hashlib
 import html
+import io
 import itertools
 import json
 import mmap
+import os
 import re
 import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TextIO
 
+from ...core import collection_index
 from ...core.artifact_profiles import cap_list_field
 from ...core.eventlog_channels import SCM_PROVIDERS
-from ...core.filetime import event_timestamp_utc_ticks
+from ...core.filetime import event_timestamp_utc_ticks, unix_to_iso
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
 from ...core.models import ArtifactRecord
 from ...core.native_engines import warn_fallback_notice
 from ...core.safe_xml import (
+    XML_FILE_MAX_BYTES,
     UnsafeXmlError,
     reject_unsafe_xml_constructs,
     safe_xml_fromstring,
-    safe_xml_parse,
 )
 from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    HashedSnapshot,
+    SnapshotScratchError,
     counter_items,
     decode_utf16le_string,
     file_hashes,
+    hashed_snapshot,
+    hashed_source_or_refusal,
     read_prefix,
     read_u16,
     read_u32,
@@ -56,7 +65,7 @@ from .evtx_engine import (
 from .legacy_evt import EvtFormatError, iter_evt_records
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v21"
+PARSER_VERSION = "eventlog-normalized-v22"
 BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -64,7 +73,11 @@ EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
 # WHY: MPLog-*.log is evidence of Defender scan/detection/exclusion activity, UTF-16LE on a real host.
 MPLOG_FILENAME_RE = re.compile(r"^mplog-.*\.log$", re.IGNORECASE)
 MPLOG_LINE_RE = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)\s+(?P<body>.+)$")
-MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+")
+# WHY: an MPLog path is unquoted text that may hold spaces; it runs to the last file extension before a
+# delimiter, else to the first space, so the evidence path is not cut at "C:\Program".
+MPLOG_PATH_RE = re.compile(
+    r"[A-Za-z]:\\(?:[^\t\r\n\"<>|*?,;:]{0,512}?\.[A-Za-z0-9]{1,8}(?=[\s,;:()\[\]\"'<>|]|$)(?![^,;\"<>|:]{0,512}\\)|[^\s,;\"<>|]+)"
+)
 MPLOG_PARSER_VERSION = "defender-mplog-v1"
 MESSAGE_CATALOG_AUTO_SUFFIXES = {".man"}
 MESSAGE_CATALOG_AUTO_NAME_HINTS = (
@@ -137,6 +150,8 @@ def mapping_has_event_identity(row: object) -> bool:
     """
     if not isinstance(row, Mapping):
         return False
+    if nested_event_export(row) is not None:
+        return True
     return any(normalize_key(str(key)) in EVENT_IDENTITY_KEYS for key in row)
 
 
@@ -311,6 +326,7 @@ EVTX_NATIVE_PARSER = "windows-eventlog-evtx-native"
 EVTX_FILE_SIGNATURE = b"ElfFile\x00"
 EVTX_CHUNK_SIGNATURE = b"ElfChnk\x00"
 EVTX_FILE_HEADER_SIZE = 4096
+EVTX_FILE_FLAG_DIRTY = 0x1
 EVTX_CHUNK_SIZE = 65536
 EVTX_CHUNK_HEADER_SIZE = 512
 EVTX_RECORD_MAGIC = b"**\x00\x00"
@@ -1238,14 +1254,14 @@ EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
     "4698": ("scheduled-task-created", "A scheduled task was created. Task={TaskName}; content={TaskContent|CommandLine}."),
     "4720": ("user-created", "A user account was created. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4726": ("user-deleted", "A user account was deleted. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
-    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|TargetUserName}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
+    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|MemberSid}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
     "4738": ("user-changed", "A user account was changed. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4103": ("powershell-module", "PowerShell module logging recorded command activity. Command={CommandLine|Payload|ScriptBlockText}."),
     "4104": ("powershell-script-block", "PowerShell script block was recorded. Script={ScriptBlockText|CommandLine|Payload}."),
     "7045": ("service-installed", "A service was installed. Service={ServiceName}; image={ServiceFileName|ImagePath}; account={AccountName|User}."),
-    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName}; source={SourceNetworkAddress|IpAddress|SourceIp}."),
+    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName|Param1}; source={SourceNetworkAddress|IpAddress|SourceIp|Param3}."),
     "1102": ("audit-log-cleared", "The Security audit log was cleared. Subject={SubjectUserName|User}."),
-    "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
+    "104": ("system-log-cleared", "An event log was cleared. Channel={UserData.Channel|Channel}; user={SubjectUserName|User}."),
 }
 
 PROVIDER_MESSAGE_FAMILIES = {
@@ -1307,8 +1323,8 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
         "8003": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
     },
     "printservice": {
-        "307": "PrintService recorded document activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; pages={Pages|Param4}.",
-        "805": "PrintService recorded queue or render activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; status={Status|ErrorCode}.",
+        "307": "PrintService recorded document activity. Document={DocumentName|Param2}; printer={PrinterName|Param5}; user={UserName|Param3}; pages={Pages|Param8}.",
+        "805": "PrintService recorded queue or render activity. Document={DocumentName}; printer={PrinterName}; user={UserName}; status={Status|ErrorCode}.",
     },
     "bitsclient": {
         "59": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
@@ -1910,6 +1926,15 @@ class NativeEvtxRecordCandidate(NamedTuple):
     available_size: int
 
 
+def open_detection_spool(root: Path) -> TextIO:
+    """Spool of the derived detection rows, never created inside the evidence ``root``."""
+    scratch = collection_index.snapshot_scratch_directory(root, root)
+    if scratch is None:
+        # WHY: live triage of a volume that holds TEMP leaves no directory outside the evidence; keep the rows in memory.
+        return io.StringIO()
+    return tempfile.TemporaryFile("w+", encoding="utf-8", dir=scratch)
+
+
 class WindowsEventLogProvider:
     name = "windows-eventlog"
     collector_kind = "eventlog"
@@ -2005,7 +2030,7 @@ class WindowsEventLogProvider:
             # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
             warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
+        with open_detection_spool(root) as detection_spool:
 
             def emit(record: ArtifactRecord) -> ArtifactRecord:
                 if record.artifact_type in {"eventlog-event", "eventlog-detection"}:
@@ -2060,6 +2085,7 @@ class WindowsEventLogProvider:
                     yield emit(build_eventlog_export_file_record(path, stats=export_stats))
                 elif suffix == ".evtx":
                     native_stats: dict[str, int] = {}
+                    native_hashes: dict[str, str] = {}
                     for record in collect_native_evtx_events(
                         path,
                         message_catalog=message_catalog,
@@ -2067,6 +2093,7 @@ class WindowsEventLogProvider:
                         record_detail=self.record_detail,
                         stats=native_stats,
                         native_decoder=engine.native_module,
+                        read_hashes=native_hashes,
                     ):
                         yield emit(record)
                     yield emit(
@@ -2078,9 +2105,14 @@ class WindowsEventLogProvider:
                             structure_rows=self.structure_rows,
                             native_stats=native_stats,
                             engine_fields=engine.file_row_fields(native_stats),
+                            source_hashes=native_hashes or None,
                         )
                     )
-                elif suffix == ".evt" and read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe":
+                elif suffix == ".evt" and (
+                    read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe"
+                    or path.stem.lower() in LEGACY_EVT_CHANNELS
+                    or strong_eventlog_location(path, root)
+                ):
                     for record in collect_legacy_evt(path):
                         yield emit(record)
                 elif suffix in ETL_SUFFIXES:
@@ -2156,10 +2188,8 @@ def decode_mplog_text(data: bytes) -> str:
         len(data) >= 4 and data[1:2] == b"\x00" and data[3:4] == b"\x00"
     )
     if looks_utf16le:
-        try:
-            return data.decode("utf-16-le")
-        except UnicodeDecodeError:
-            pass
+        # WHY: a log copied while Defender writes it can end in half a code unit; the encoding of the rest stands.
+        return data.decode("utf-16-le", errors="replace")
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -2203,6 +2233,7 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
             {
                 **common,
                 "time": match.group("time"),
+                **({"timestamp": match.group("time"), "timestamp_kind": "event"} if match.group("time").endswith("Z") else {}),
                 "event_kind": mplog_event_kind(body),
                 "path": mplog_path_from_body(body),
                 "raw_preview": line[:240],
@@ -2211,19 +2242,23 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
         )
 
 
+LEGACY_EVT_CHANNELS = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}
+
+
 def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     common = {
         "parser": "windows-eventlog-evt-native",
         "parser_version": "evt-v2",
         "source_format": "evt",
         "source_path": resolved_path_text(path),
-        "source_hashes": file_hashes(path),
+        "source_hashes": {},
     }
-    channel = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}.get(path.stem.lower(), "")
+    channel = LEGACY_EVT_CHANNELS.get(path.stem.lower(), "")
     count = 0
     status = "complete-active-record-walk"
     try:
         with open_evtx_binary_view(path) as blob:
+            common["source_hashes"] = {"sha256": sha256_of_view(blob)}
             for fields in iter_evt_records(blob):
                 yield event_record(path, "eventlog-event", {
                     **common,
@@ -2237,6 +2272,23 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
                 count += 1
     except EvtFormatError as exc:
         status = str(exc)
+    except OSError as exc:
+        status = "unreadable"
+        common["error"] = os.strerror(exc.errno or errno.EIO)
+    if status != "complete-active-record-walk":
+        # WHY: the walk stopped before the end of the log; the records after that offset are missing from the rows.
+        common.update(
+            {
+                "parser_error": True,
+                "reason": status,
+                "error": common.get("error") or f"{path.name}: {status}; {count} event row(s) read",
+                "collection_status": "unreadable-partial",
+            }
+        )
+    try:
+        size: int | None = path.stat().st_size
+    except OSError:
+        size = None
     yield ArtifactRecord(
         provider=WindowsEventLogProvider.name,
         artifact_type="eventlog-file",
@@ -2244,7 +2296,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
         supported=False,
         details={
             **common,
-            "size": path.stat().st_size,
+            "size": size,
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "native_parse_status": status,
@@ -2268,7 +2320,37 @@ def strong_eventlog_location(path: Path, root: Path) -> bool:
     return any(hint in lowered for hint in EVENT_EXPORT_STRONG_HINTS)
 
 
-def exported_event_xml_shape(path: Path) -> tuple[str, str]:
+def reads_export(collector: Callable[..., Iterable[ArtifactRecord]]) -> Callable[..., Iterable[ArtifactRecord]]:
+    """Open an exported event file once for ``collector(path, source, ...)``: its rows and the digest in
+    ``stats["source_hashes"]`` belong to the same bytes. A file that cannot be read is recorded in ``stats``."""
+
+    @functools.wraps(collector)
+    def collect(
+        path: Path,
+        *,
+        message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
+        stats: dict[str, object] | None = None,
+    ) -> Iterable[ArtifactRecord]:
+        stats = stats if stats is not None else {}
+        with ExitStack() as snapshots:
+            try:
+                try:
+                    source = snapshots.enter_context(
+                        hashed_snapshot(path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT)
+                    )
+                except SnapshotScratchError:
+                    # WHY: no scratch directory lies outside the evidence, so the export is held in memory.
+                    source = snapshots.enter_context(hashed_snapshot(path, algorithms=("sha256",), memory_limit=None))
+            except OSError as exc:
+                record_export_read_error(stats, exc)
+                return
+            stats["source_hashes"] = source.hashes
+            yield from collector(path, source, message_catalog=message_catalog, stats=stats)
+
+    return collect
+
+
+def exported_event_xml_shape(path: Path, source: HashedSnapshot | None = None) -> tuple[str, str]:
     """Classify an ``.xml`` candidate from its first element alone.
 
     Returns ``(shape, detail)``: ``"event-log"`` when the first element is
@@ -2283,7 +2365,7 @@ def exported_event_xml_shape(path: Path) -> tuple[str, str]:
     parser = ET.XMLPullParser(("start",))
     read = 0
     try:
-        with path.open("rb") as handle:
+        with source.open() if source is not None else path.open("rb") as handle:
             while read < EVENT_EXPORT_XML_SNIFF_BYTES:
                 block = handle.read(min(65536, EVENT_EXPORT_XML_SNIFF_BYTES - read))
                 if not block:
@@ -2304,11 +2386,13 @@ def exported_event_xml_shape(path: Path) -> tuple[str, str]:
     return "unreadable", f"no XML element in the first {read} byte(s)"
 
 
+@reads_export
 def collect_xml_events(
     path: Path,
+    source: HashedSnapshot,
     *,
-    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
-    stats: dict[str, object] | None = None,
+    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None,
+    stats: dict[str, object],
 ) -> Iterable[ArtifactRecord]:
     """Event rows of an exported XML file; ``stats`` receives the read outcome.
 
@@ -2317,21 +2401,21 @@ def collect_xml_events(
     resource with "event" in its name is never parsed as evidence and its
     reason stays distinguishable from a damaged export (``ParseError``).
     """
-    stats = stats if stats is not None else {}
-    shape, detail = exported_event_xml_shape(path)
+    shape, detail = exported_event_xml_shape(path, source)
     stats["xml_shape"] = shape
     if shape != "event-log":
         stats["error_type"] = "not-event-log-xml" if shape == "not-event-log" else "unreadable-xml"
         stats["error"] = detail
         return
     try:
-        tree = safe_xml_parse(path)
+        if source.size > XML_FILE_MAX_BYTES:
+            raise UnsafeXmlError(f"XML file exceeds the {XML_FILE_MAX_BYTES:,}-byte limit")
+        root = safe_xml_fromstring(source.read())
     except (ET.ParseError, UnsafeXmlError, OSError) as exc:
         record_export_read_error(stats, exc)
         return
-    root = tree.getroot()
     events = [root] if strip_namespace(root.tag) == "Event" else root.findall(".//{*}Event")
-    source_hashes = file_hashes(path)
+    source_hashes = source.hashes
     for index, event in enumerate(events):
         system = child_by_name(event, "System")
         event_data = child_by_name(event, "EventData")
@@ -2387,11 +2471,13 @@ def collect_xml_events(
         yield event_record(path, "eventlog-event", details)
 
 
+@reads_export
 def collect_json_like_events(
     path: Path,
+    source: HashedSnapshot,
     *,
-    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
-    stats: dict[str, object] | None = None,
+    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None,
+    stats: dict[str, object],
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported JSON/JSONL/NDJSON file.
 
@@ -2399,9 +2485,8 @@ def collect_json_like_events(
     ``source_line_number`` (1-based physical line). Unparsable lines are
     counted with their line numbers in ``stats``.
     """
-    stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
-    rows = iter_json_rows(path, stats)
+    source_hashes = source.hashes
+    rows = iter_json_rows(path.suffix.lower(), stats, source)
     # 경로 힌트만으로는 node_modules/@aws-sdk/eventstream-handler-node/package.json 같은
     # 파일이 이벤트 내보내기로 잡힌다(EVENT_EXPORT_HINTS 의 "event" 가 경로 전체에서
     # 걸린다). 실제 사건 수집에서 eventlog-event 195건이 전부 npm package.json 이었다.
@@ -2438,24 +2523,29 @@ def collect_json_like_events(
         yield event_record(path, artifact_type, details)
 
 
+@reads_export
 def collect_csv_events(
     path: Path,
+    source: HashedSnapshot,
     *,
-    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
-    stats: dict[str, object] | None = None,
+    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None,
+    stats: dict[str, object],
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported CSV file; a read/decode error is recorded in ``stats``."""
-    stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
+    source_hashes = source.hashes
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
+        with open_export_text(source, newline="") as handle:
+            reader = csv.DictReader(handle, restkey="Message")
+            if reader.fieldnames:
+                reader.fieldnames = [EVENT_VIEWER_KO_HEADERS.get(name.strip(), name) for name in reader.fieldnames]
             # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
             if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
                 stats["skipped_without_event_identity"] = True
                 stats["skipped_reason"] = "no-event-identity-in-header"
                 return
             for index, row in enumerate(reader):
+                if isinstance(row.get("Message"), list):
+                    row["Message"] = ",".join(row["Message"])
                 details = details_from_mapping(
                     row,
                     parser=guess_parser_name(row, path),
@@ -2473,6 +2563,23 @@ def collect_csv_events(
 
 
 EVENTLOG_EXPORT_FAILED_LOCATIONS_MAX = 200
+
+
+EVENT_VIEWER_KO_HEADERS = {
+    "수준": "Level",
+    "날짜 및 시간": "Date and Time",
+    "원본": "Source",
+    "이벤트 ID": "Event ID",
+    "작업 범주": "Task Category",
+}
+
+
+def open_export_text(source: HashedSnapshot, *, newline: str) -> TextIO:
+    """Text stream of an export: UTF-16 with a BOM (PowerShell ``>``/``Out-File``), else UTF-8."""
+    stream = source.open()
+    head = stream.read(2)
+    stream.seek(0)
+    return io.TextIOWrapper(stream, encoding="utf-16" if head in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", newline=newline)
 
 
 def record_export_read_error(stats: dict[str, object], exc: BaseException) -> None:
@@ -2516,7 +2623,7 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "reportability": "inventory-only",
         "source_path": resolved,
         "source_format": path.suffix.lower().lstrip("."),
-        "source_hashes": file_hashes(path),
+        "source_hashes": stats.get("source_hashes") or {},
         "size": size,
         "channel_hint": channel_hint_from_path(path),
         "export_read_status": status,
@@ -2528,6 +2635,9 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "export_missing_row_count": None if error_type else failed,
         "export_missing_row_count_status": "unknown-read-error" if error_type else "exact",
     }
+    if stats.get("skipped_without_event_identity"):
+        details["export_read_status"] = "not-an-event-log"
+        details["export_skipped_reason"] = stats.get("skipped_reason")
     xml_shape = str(stats.get("xml_shape") or "")
     # An .xml that is not an event log at all stays apart from an event log
     # export that is damaged (ParseError): both are reported, for different
@@ -2566,6 +2676,7 @@ def collect_native_evtx_events(
     record_detail: str = EVENTLOG_RECORD_DETAIL_FULL,
     stats: dict[str, int] | None = None,
     native_decoder: object = None,
+    read_hashes: dict[str, str] | None = None,
 ) -> Iterable[ArtifactRecord]:
     """Yield native EVTX rows, walking the file chunk by chunk (no record cap).
 
@@ -2596,19 +2707,25 @@ def collect_native_evtx_events(
     try:
         with open_evtx_binary_view(path) as blob:
             if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
+                counters["invalid_file_signature"] = 1
                 return
-            source_hashes = file_hashes(path)
+            # WHY: digest of the mapping the records are decoded from, not of a second open of the evidence path.
+            source_hashes = {"sha256": sha256_of_view(blob)}
+            if read_hashes is not None:
+                read_hashes.update(source_hashes)
             file_header = native_evtx_file_header(blob)
             declared_chunks = read_u16(blob, 42)
+            active_chunks = native_evtx_active_chunk_count(blob, declared_chunks)
             # Header-declared active range vs bytes actually present: a file cut
             # short (copy/acquisition loss) must not report a complete walk.
             declared_end = EVTX_FILE_HEADER_SIZE + declared_chunks * EVTX_CHUNK_SIZE
             counters["declared_chunk_count"] = declared_chunks
+            counters["undeclared_active_chunk_count"] = active_chunks - declared_chunks
             counters["declared_end_offset"] = declared_end
             counters["data_end_offset"] = len(blob)
             counters["missing_declared_byte_count"] = max(0, declared_end - len(blob))
             walked_active_chunks: set[int] = set()
-            live_ids = native_evtx_live_record_ids(blob, declared_chunks)
+            live_ids = native_evtx_live_record_ids(blob, active_chunks)
             first_live_id = min(live_ids) if live_ids else 0
             last_live_id = max(live_ids) if live_ids else 0
             recovered_ids: set[int] = set()
@@ -2646,7 +2763,7 @@ def collect_native_evtx_events(
                     continue
                 chunk_index, chunk_offset = first, second
                 chunk = bytes(blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
-                active = chunk_index < declared_chunks
+                active = chunk_index < active_chunks
                 bump("chunk_count")
                 bump("active_chunk_count" if active else "inactive_chunk_count")
                 if active:
@@ -2737,8 +2854,8 @@ def collect_native_evtx_events(
             missing_chunks = [index for index in range(declared_chunks) if index not in walked_active_chunks]
             counters["missing_declared_chunk_count"] = len(missing_chunks)
             counters["first_missing_declared_chunk_index"] = missing_chunks[0] if missing_chunks else -1
-    except OSError:
-        return
+    except OSError as exc:
+        counters["read_error_errno"] = exc.errno or errno.EIO
 
 
 EVTX_RECORD_ID_STALE_BELOW_FIRST = "stale-below-first"
@@ -3111,6 +3228,8 @@ def build_native_evtx_event_record(
         "Computer": native_indicators.get("computer", ""),
     }
     data.update(dict(binxml_promoted.get("flat_fields") or {}))
+    # WHY: UserData of an EVTX record may reuse a System name (event 104: Channel is the cleared log, not its own).
+    data.update({key: value for key, value in dict(binxml_promoted.get("user_data_fields") or {}).items() if key[9:] in system_fields})
     provider_name = str(native_indicators.get("provider_name") or "")
     channel = str(native_indicators.get("channel") or "")
     computer = str(native_indicators.get("computer") or "")
@@ -3259,6 +3378,13 @@ def iter_evtx_record_candidates(
         )
         emitted += 1
         offset += declared_size
+
+
+def sha256_of_view(blob: bytes | mmap.mmap, block: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    for offset in range(0, len(blob), block):
+        digest.update(blob[offset : offset + block])
+    return digest.hexdigest()
 
 
 @contextmanager
@@ -7388,6 +7514,39 @@ def iter_native_evtx_regions(blob: bytes | mmap.mmap) -> Iterable[tuple[str, int
         return
 
 
+def native_evtx_active_chunk_count(blob: bytes | mmap.mmap, declared_chunks: int) -> int:
+    """Chunks holding live records: the header's count, extended when the header is flagged dirty.
+
+    The Event Log service rewrites the file header lazily, so a log copied while Windows runs can
+    declare fewer chunks than it holds. A following chunk is live when its header checksum matches
+    and its record ids continue the previous chunk's; anything else stays residue.
+    """
+    active = declared_chunks
+    if not read_u32(blob, 120) & EVTX_FILE_FLAG_DIRTY:
+        return active
+    previous_last = 0
+    if active:
+        previous = native_evtx_chunk_header(blob_chunk(blob, active - 1), 0)
+        previous_last = int(previous["last_event_record_identifier"])
+        if not previous_last:
+            return active
+    while True:
+        header = native_evtx_chunk_header(blob_chunk(blob, active), 0)
+        if (
+            not header["signature_valid"]
+            or header["header_checksum"] != header["computed_header_crc32"]
+            or (previous_last and header["first_event_record_identifier"] != previous_last + 1)
+        ):
+            return active
+        previous_last = int(header["last_event_record_identifier"])
+        active += 1
+
+
+def blob_chunk(blob: bytes | mmap.mmap, index: int) -> bytes:
+    offset = EVTX_FILE_HEADER_SIZE + index * EVTX_CHUNK_SIZE
+    return bytes(blob[offset : offset + EVTX_CHUNK_SIZE])
+
+
 def native_evtx_live_record_ids(blob: bytes | mmap.mmap, declared_chunks: int) -> set[int]:
     """Pass 1: record ids of live records (active chunks, header walk only)."""
     live: set[int] = set()
@@ -7794,38 +7953,47 @@ def native_evtx_confidence(details: Mapping[str, object]) -> float:
     return min(0.82, round(score, 2))
 
 
-def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int | None, Mapping[str, object]]]:
-    """``(physical line or None, row)`` for each event object of a JSON/JSONL/NDJSON export.
+def iter_json_rows(
+    suffix: str, stats: dict[str, object], source: HashedSnapshot
+) -> Iterable[tuple[int | None, Mapping[str, object]]]:
+    """``(1-based physical line or None, row)`` of a JSON/JSONL/NDJSON export.
 
-    JSONL/NDJSON lines are numbered from 1 on ``\\n`` boundaries; a line that
-    is not a JSON object is recorded in ``stats`` with its line number, a
-    whole-file read/decode error as the file's read error.
+    JSONL/NDJSON is read line by line. A ``.json`` file holding several documents (EvtxECmd
+    ``--json`` writes one object per line, Hayabusa concatenates pretty-printed ones) is read
+    as a sequence. An unparsable or non-object row is recorded in ``stats`` with its line
+    number, a whole-file read/decode error as the file's read error.
     """
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        with open_export_text(source, newline="\n") as handle:
+            if suffix in {".jsonl", ".ndjson"}:
+                for line_number, line in enumerate(handle, 1):
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except (json.JSONDecodeError, RecursionError) as exc:
+                        record_export_row_failure(stats, {"line": line_number, "error": json_error_text(exc)})
+                        continue
+                    if isinstance(row, Mapping):
+                        yield line_number, row
+                    else:
+                        record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
+                return
+            text = handle.read()
     except (OSError, UnicodeError) as exc:
         record_export_read_error(stats, exc)
         return
-    suffix = path.suffix.lower()
-    if suffix in {".jsonl", ".ndjson"}:
-        for line_number, line in enumerate(text.split("\n"), 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                record_export_row_failure(stats, {"line": line_number, "error": f"JSONDecodeError: {exc.msg}"})
-                continue
-            if isinstance(row, Mapping):
-                yield line_number, row
-            else:
-                record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
-        return
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except RecursionError as exc:
         record_export_read_error(stats, exc)
+        return
+    except json.JSONDecodeError as exc:
+        if exc.msg != "Extra data":
+            record_export_read_error(stats, exc)
+            return
+        yield from iter_concatenated_json(text, stats)
         return
     if isinstance(payload, list):
         rows = payload
@@ -7840,6 +8008,92 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
             record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
 
 
+def json_error_text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc.msg if isinstance(exc, json.JSONDecodeError) else 'nested too deeply'}"
+
+
+def iter_concatenated_json(text: str, stats: dict[str, object]) -> Iterable[tuple[int, Mapping[str, object]]]:
+    """Objects written one after another; a damaged one is skipped up to the next line starting with ``{``."""
+    decoder = json.JSONDecoder()
+    position = counted = 0
+    line = 1
+    while (match := _NON_SPACE_RE.search(text, position)) is not None:
+        line += text.count("\n", counted, match.start())
+        counted = position = match.start()
+        try:
+            row, position = decoder.raw_decode(text, position)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            record_export_row_failure(stats, {"line": line, "error": json_error_text(exc)})
+            position = text.find("\n{", position)
+            if position < 0:
+                return
+            continue
+        if isinstance(row, Mapping):
+            yield line, row
+        else:
+            record_export_row_failure(stats, {"line": line, "error": "not a JSON object"})
+
+
+_NON_SPACE_RE = re.compile(r"\S")
+
+
+def export_node(value: object, name: str = "") -> object:
+    """Text or attribute of one element in the JSON forms event tools write: a plain value, ``{"#text"}``/
+    ``{"Value"}``, and attributes inline, ``@``-prefixed or under ``#attributes``."""
+    if not isinstance(value, Mapping):
+        return "" if name else value
+    if not name:
+        return next((value[key] for key in ("#text", "Value") if key in value), "")
+    attributes = value.get("#attributes")
+    for holder in (attributes, value):
+        if isinstance(holder, Mapping):
+            for key in (name, f"@{name}"):
+                if key in holder:
+                    return holder[key]
+    return ""
+
+
+def export_payload_fields(section: object) -> dict[str, object]:
+    """Name -> value of a JSON ``EventData``/``UserData`` object (``Data`` lists keep their element names)."""
+    fields: dict[str, object] = {}
+    if not isinstance(section, Mapping):
+        return fields
+    for key, value in section.items():
+        if str(key).startswith(("#", "@")):
+            continue
+        if key == "Data" and isinstance(value, (list, Mapping)):
+            for index, item in enumerate(value if isinstance(value, list) else [value]):
+                fields[str(export_node(item, "Name") or f"Data{index}")] = export_node(item)
+        elif isinstance(value, Mapping) and not {"#text", "Value"} & set(value):
+            fields.update(export_payload_fields(value))
+        else:
+            fields[str(key)] = export_node(value)
+    return fields
+
+
+def nested_event_export(row: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]] | None:
+    """``(System fields, EventData/UserData fields)`` of an ``evtx_dump``/Velociraptor row, which keeps the
+    event's XML nesting; ``None`` for a flat row."""
+    event = row.get("Event") if isinstance(row.get("Event"), Mapping) else row
+    system = event.get("System")  # type: ignore[union-attr]
+    if not isinstance(system, Mapping) or "EventID" not in system:
+        return None
+    created = export_node(system.get("TimeCreated"), "SystemTime") or export_node(system.get("TimeCreated"))
+    if isinstance(created, (int, float)):
+        created = unix_to_iso(created)
+    fields: dict[str, object] = {
+        **{name: export_node(system.get(name, "")) for name in ("EventID", "EventRecordID", "Channel", "Computer", "Level", "Task", "Opcode", "Keywords")},
+        "ProviderName": export_node(system.get("Provider"), "Name"),
+        "ProviderGuid": export_node(system.get("Provider"), "Guid"),
+        "TimeCreated": created,
+        "UserSid": export_node(system.get("Security"), "UserID"),
+        "ProcessID": export_node(system.get("Execution"), "ProcessID"),
+    }
+    data = {**export_payload_fields(event.get("EventData")), **export_payload_fields(event.get("UserData"))}  # type: ignore[union-attr]
+    message = event.get("Message") or row.get("Message")  # type: ignore[union-attr]
+    return fields, {**data, "Message": message} if message else data
+
+
 def details_from_mapping(
     row: Mapping[str, object],
     *,
@@ -7850,7 +8104,18 @@ def details_from_mapping(
     source_hashes: Mapping[str, str],
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
 ) -> dict[str, object]:
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    nested = nested_event_export(row)
+    data = nested[1] if nested is not None else dict(row)
+    payload = row.get("Payload")
+    if nested is None and isinstance(payload, str) and payload.startswith("{"):
+        try:
+            parsed = json.loads(payload)
+        except (ValueError, RecursionError):
+            parsed = None
+        if isinstance(parsed, Mapping):
+            fields = {**export_payload_fields(parsed.get("EventData")), **export_payload_fields(parsed.get("UserData"))}
+            data = {**fields, **data}
+    lowered = {normalize_key(key): value for key, value in (nested[0] if nested is not None else row).items()}
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
     details = normalize_event_details(
         parser=parser,
@@ -7865,8 +8130,8 @@ def details_from_mapping(
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
         level=str(first_value(lowered, "level", "severity") or ""),
         computer=str(first_value(lowered, "computer", "computername", "hostname") or ""),
-        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or ""),
-        data=dict(row),
+        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "dateandtime", "date") or ""),
+        data=data,
         raw_preview=json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
         user_sid=str(first_value(lowered, "usersid", "user_sid", "subjectusersid", "targetusersid") or ""),
         user_name=str(first_value(lowered, "user", "username", "user_name", "subjectusername", "targetusername") or ""),
@@ -8125,9 +8390,11 @@ def render_message_template(
     def replace(match: re.Match[str]) -> str:
         expression = match.group(1)
         keys = [key.strip() for key in expression.split("|") if key.strip()]
-        for key in keys:
-            value = first_data_text(data, key)
-            if value:
+        found = {key: value for key in keys if (value := first_data_text(data, key))}
+        # WHY: Windows writes "-" for an event field without a value (MemberName of a local account): evidence
+        # of the member is then in the next field (MemberSid).
+        for key, value in found.items():
+            if value.strip() != "-" or len(found) == 1:
                 rendered_value, mapping = render_manifest_mapped_value(key, value, value_maps)
                 used_field = {"expression": expression, "field": key}
                 if mapping:
@@ -8488,9 +8755,12 @@ def normalize_event_details(
     device_instance_id = pick_data_text("DeviceInstanceId", "DeviceInstanceID", "DeviceId", "DeviceID")
     ssid = pick_data_text("SSID", "Ssid", "ProfileName", "ConnectionName")
     interface_guid = pick_data_text("InterfaceGuid", "InterfaceGUID", "InterfaceGuidString")
-    document_name = pick_data_text("DocumentName", "Param1")
-    printer_name = pick_data_text("PrinterName", "Param2")
-    job_id = pick_data_text("JobId", "JobID", "TransferId", "TransferID", "DisplayName")
+    # WHY: the artifact PrintService 307 (DocumentPrinted) is Param1 job ID, Param2 document, Param3 owner, Param4 client,
+    # Param5 printer; other providers' Param1/Param2 (SCM 7036 service and state, RDP 1149 user) are no print job.
+    printed = normalized_event_id == "307" and is_print_service_event(provider_name, provider_guid, channel)
+    document_name = pick_data_text("DocumentName", *(("Param2",) if printed else ()))
+    printer_name = pick_data_text("PrinterName", *(("Param5",) if printed else ()))
+    job_id = pick_data_text("JobId", "JobID", "TransferId", "TransferID", *(("Param1",) if printed else ()), "DisplayName")
     url = pick_data_text("URL", "Url", "RemoteName", "OwnerUrl")
     remote_name = pick_data_text("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url")
     local_file = pick_data_text("LocalFile", "LocalName", "FileName", "Path")
@@ -8500,6 +8770,9 @@ def normalize_event_details(
     if not user_name:
         user_name = identity["user_name"]
         user_name_source = identity["user_name_source"]
+        if not user_name and printed:
+            user_name = pick_data_text("Param3")
+            user_name_source = "Param3" if user_name else ""
     if not process_name:
         process_name = new_process_name
     if not command_line:
@@ -8707,12 +8980,12 @@ def normalize_event_details(
 
 # Identity fields come from decoded/imported event fields only, chosen by
 # (provider, EventID) semantics. "-" and empty values are no identity.
-_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776"})
+_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776", "4800", "4801"})
 _IDENTITY_SUBJECT_EVENT_IDS = frozenset(
     {
         "4616", "4648", "4656", "4663", "4672", "4688", "4697", "4698", "4699", "4700", "4701", "4702",
         "4719", "4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4741", "4756",
-        "4800", "4801", "5140", "5145", "6416", "1102", "104",
+        "5140", "5145", "6416", "1102", "104",
     }
 )
 _IDENTITY_PLACEHOLDERS = frozenset({"", "-", "n/a", "null"})
@@ -8854,6 +9127,7 @@ def build_eventlog_file_record(
     structure_rows: bool = True,
     native_stats: Mapping[str, int] | None = None,
     engine_fields: Mapping[str, object] | None = None,
+    source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     stat_result = path.stat()
     # Decoder engine provenance (``EvtxEngineSelection.file_row_fields``).
@@ -8888,6 +9162,13 @@ def build_eventlog_file_record(
                     ),
                 }
             )
+            undeclared = int(stats.get("undeclared_active_chunk_count", 0))
+            if undeclared:
+                extra["native_undeclared_active_chunk_count"] = undeclared
+                extra["native_dirty_header_note_ko"] = (
+                    f"파일 헤더가 갱신 전(dirty) 상태라 선언된 청크 {int(stats['declared_chunk_count'])}개 뒤에 레코드 ID가 "
+                    f"이어지는 청크 {undeclared}개를 정상(live) 청크로 읽었습니다."
+                )
             if declared_range_short:
                 extra["native_truncation_note_ko"] = (
                     f"파일 헤더는 활성 청크 {int(stats['declared_chunk_count'])}개(끝 오프셋 "
@@ -8919,6 +9200,19 @@ def build_eventlog_file_record(
                 ),
             }
         )
+    read_errno = int(stats.get("read_error_errno", 0))
+    if read_errno or stats.get("invalid_file_signature"):
+        # WHY: a locked, denied or damaged evidence log yields no rows; it must not look like an empty log.
+        extra.update(
+            {
+                "parser_error": True,
+                "reason": "unreadable" if read_errno else "invalid-evtx-signature",
+                **({"errno": read_errno} if read_errno else {}),
+                "error": os.strerror(read_errno) if read_errno else "EVTX file signature (ElfFile) missing; no record was read",
+                "collection_status": "unreadable-partial",
+                "native_parse_status": "unreadable" if read_errno else "invalid-file-signature",
+            }
+        )
     if not structure_rows:
         # Chunk/record-candidate rows were counted but not emitted
         # (``--eventlog-structure-rows`` restores them).
@@ -8935,7 +9229,7 @@ def build_eventlog_file_record(
             "reportability": "inventory-only",
             "source_path": str(path.resolve()),
             "source_format": "evtx",
-            "source_hashes": file_hashes(path),
+            "source_hashes": dict(source_hashes) if source_hashes is not None else file_hashes(path),
             "size": stat_result.st_size,
             "channel_hint": channel_hint_from_path(path),
             "native_record_count": native_record_count,
@@ -8969,8 +9263,13 @@ def build_eventlog_file_record(
 
 
 def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
+    source = hashed_source_or_refusal(
+        WindowsEventLogProvider.name, path, algorithms=("sha256",), retain=ETL_SCAN_LIMIT
+    )
+    if isinstance(source, ArtifactRecord):
+        return source
     stat_result = path.stat()
-    blob = read_prefix(path, ETL_SCAN_LIMIT)
+    blob = source.read()
     strings = unique_texts([*extract_ascii_strings(blob), *extract_utf16le_strings(blob)])
     provider_hints = [hint for hint in ETL_PROVIDER_HINTS if any(hint.lower() in value.lower() for value in strings)]
     url_candidates = regex_text_candidates(strings, ETL_URL_RE)[:50]
@@ -8979,7 +9278,7 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
     trace_families = etl_trace_families(provider_hints, strings)
     validation_checks = {
         "source_file_readable": bool(blob),
-        "bounded_scan_completed": len(blob) <= ETL_SCAN_LIMIT,
+        "bounded_scan_completed": len(blob) >= source.size,
         "provider_hints_present": bool(provider_hints),
         "trace_decoder_available": False,
         "trusted_etl_parser_diff_available": False,
@@ -8994,13 +9293,15 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "etl",
-            "source_hashes": file_hashes(path),
-            "size": stat_result.st_size,
+            "source_hashes": source.hashes,
+            "size": source.size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp_source": "etl_file_modified_at",
             "channel_hint": channel_hint_from_path(path),
             "scan_bytes": len(blob),
+            "scan_truncated": len(blob) < source.size,
+            "unscanned_bytes": max(0, source.size - len(blob)),
             "provider_hints": provider_hints[:50],
             "trace_families": trace_families,
             "url_candidates": url_candidates,
@@ -9355,6 +9656,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     (state, source file, offset) and never change status, end time or duration.
     """
     groups: dict[str, tuple[str, list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    # WHY: one record in two copies of a log (the live file and an exported one) is one artifact, not two logons.
+    copies: dict[tuple[object, ...], set[str]] = {}
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
             continue
@@ -9371,7 +9674,13 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             str(details.get("source_path") or record.path),
             str(source_hashes.get("sha256") or "") if isinstance(source_hashes, Mapping) else "",
         )
-        (events if is_active_event_record(details) else candidates).append(entry)
+        active = is_active_event_record(details)
+        if active and (identity := logon_event_identity(entry[0])) is not None:
+            if identity in copies:
+                copies[identity].add(entry[1])
+                continue
+            copies[identity] = {entry[1]}
+        (events if active else candidates).append(entry)
 
     session_records: list[ArtifactRecord] = []
     for key, (key_basis, events, candidates) in groups.items():
@@ -9389,9 +9698,24 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
                     segment,
                     len(session_records),
                     recovery_candidates=candidates_by_segment[occurrence],
+                    copy_sources=sorted(
+                        {
+                            path
+                            for entry in segment
+                            for path in copies.get(logon_event_identity(entry[0]) or (), ())
+                            if path != entry[1]
+                        }
+                    ),
                 )
             )
     return session_records
+
+
+def logon_event_identity(event: Mapping[str, object]) -> tuple[object, ...] | None:
+    """(computer, channel, record id, event id, UTC ticks) of one stored event; ``None`` without id or time."""
+    if not event.get("record_id") or event.get("timestamp_utc_ticks") is None:
+        return None
+    return tuple(event.get(key) for key in ("computer", "channel", "record_id", "event_id", "timestamp_utc_ticks"))
 
 
 def logon_session_entry_order(entry: _LogonSessionEntry) -> tuple[bool, int, int]:
@@ -9441,6 +9765,7 @@ def build_logon_session_record(
     index: int,
     *,
     recovery_candidates: Sequence[_LogonSessionEntry] = (),
+    copy_sources: Sequence[str] = (),
 ) -> ArtifactRecord:
     events = [entry[0] for entry in segment]
     candidates = [{**entry[0], "source_sha256": entry[2]} for entry in recovery_candidates]
@@ -9495,6 +9820,7 @@ def build_logon_session_record(
             "source_format": "eventlog-session-correlation",
             "source_index": index,
             "source_files": source_files,
+            **({"duplicate_source_files": list(copy_sources)} if copy_sources else {}),
             "source_hashes_by_file": source_hashes,
             "session_key": key,
             "session_key_basis": key_basis,
@@ -9822,7 +10148,8 @@ class EventlogSummaryAccumulator:
         self.first_event: tuple[int, str] | None = None
         self.last_event: tuple[int, str] | None = None
         self.recovery_candidates: list[dict[str, object]] = []
-        self.record_ids_by_channel: dict[str, set[int]] = defaultdict(set)
+        # WHY: EventRecordID restarts per log and host, so ids of two computers are no evidence of a gap.
+        self.record_ids_by_channel: dict[tuple[str, str], set[int]] = defaultdict(set)
         self.high_risk: dict[str, list[dict[str, object]]] = {"event": [], "detection": []}
         self.truncated_files: dict[str, int] = {}
         self.truncated_fields: Counter[str] = Counter()
@@ -9887,7 +10214,7 @@ class EventlogSummaryAccumulator:
                 for item in record.details.get("text_truncated_field_counts") or []:
                     if isinstance(item, Mapping):
                         self.truncated_fields[str(item.get("value") or "")] += int(item.get("count") or 0)
-                if record.details.get("parser_error") is True:
+                if record.details.get("parser_error") is True and record.details.get("source_format") != "evtx":
                     self.export_read_errors.append(
                         {
                             key: record.details.get(key)
@@ -10012,7 +10339,7 @@ class EventlogSummaryAccumulator:
         # file, including rollover. Sorting these with EVTX IDs invents gaps.
         if (details.get("source_format") != "evt" and record_id is not None
                 and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok"):
-            self.record_ids_by_channel[channel].add(record_id)
+            self.record_ids_by_channel[(channel, str(details.get("computer") or ""))].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
                 "event",
@@ -10055,7 +10382,7 @@ class EventlogSummaryAccumulator:
         if timestamp and timestamp_status == "ok" and is_active_event_record(details):
             self._timestamp(details, timestamp)
         if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok":
-            self.record_ids_by_channel[channel].add(record_id)
+            self.record_ids_by_channel[(channel, str(details.get("computer") or ""))].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
                 "detection",
@@ -10114,6 +10441,7 @@ class EventlogSummaryAccumulator:
         parsed = self.counts["event"] + self.counts["detection"] + self.counts["candidate"]
         if not parsed and not self.counts["inventory"]:
             return None
+        sequence_gaps, sequence_gap_count = record_sequence_gaps(self.record_ids_by_channel)
         details = {
             "parser": "windows-eventlog-summary",
             "parser_version": PARSER_VERSION,
@@ -10195,7 +10523,8 @@ class EventlogSummaryAccumulator:
             "recovery_candidate_events": list(self.recovery_candidates),
             "recovery_candidate_events_truncated": self.counts["recovery_candidate_event"] > len(self.recovery_candidates),
             "high_risk_events": _top_risk_events([*self.high_risk["event"], *self.high_risk["detection"]]),
-            "record_sequence_gaps": record_sequence_gaps(self.record_ids_by_channel),
+            "record_sequence_gaps": sequence_gaps,
+            "record_sequence_gap_count": sequence_gap_count,
             "summary_notes": [
                 "Review record_sequence_gaps as triage hints only; filtered exports may naturally contain non-contiguous EventRecordID values.",
                 "Binary EVTX rows include partial native record scans when recoverable; native_binxml_status_counts shows whether BinXML field decoding is complete.",
@@ -10491,6 +10820,13 @@ def resolved_event_provider(provider_name: str, provider_guid: str = "") -> str:
     return EVENT_PROVIDER_BY_GUID.get(guid, "").casefold()
 
 
+def is_print_service_event(provider_name: str, provider_guid: str, channel: str) -> bool:
+    source = resolved_event_provider(provider_name, provider_guid)
+    if not source and not recorded_provider_identity(provider_guid):
+        source = channel.partition("/")[0].strip().casefold()
+    return PROVIDER_MESSAGE_FAMILIES.get(source) == "printservice"
+
+
 def event_category_for(
     event_id: str,
     channel: str,
@@ -10632,24 +10968,29 @@ def int_text(value: object) -> int | None:
         return None
 
 
-def record_sequence_gaps(record_ids_by_channel: Mapping[str, Sequence[int]], limit: int = 50) -> list[dict[str, object]]:
+def record_sequence_gaps(
+    record_ids_by_channel: Mapping[tuple[str, str], Iterable[int]], limit: int = 50
+) -> tuple[list[dict[str, object]], int]:
+    """``(first ``limit`` gaps, total gap count)`` of the record ids of each (channel, computer)."""
     gaps: list[dict[str, object]] = []
-    for channel, record_ids in sorted(record_ids_by_channel.items()):
+    total = 0
+    for (channel, computer), record_ids in sorted(record_ids_by_channel.items()):
         unique_ids = sorted(set(record_ids))
-        for previous, current in zip(unique_ids, unique_ids[1:]):
+        for previous, current in itertools.pairwise(unique_ids):
             if current - previous <= 1:
                 continue
-            gaps.append(
-                {
-                    "channel": channel,
-                    "after_record_id": previous,
-                    "before_record_id": current,
-                    "missing_count": current - previous - 1,
-                }
-            )
-            if len(gaps) >= limit:
-                return gaps
-    return gaps
+            total += 1
+            if len(gaps) < limit:
+                gaps.append(
+                    {
+                        "channel": channel,
+                        "computer": computer,
+                        "after_record_id": previous,
+                        "before_record_id": current,
+                        "missing_count": current - previous - 1,
+                    }
+                )
+    return gaps, total
 
 
 def strip_namespace(tag: str) -> str:

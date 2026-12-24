@@ -37,6 +37,7 @@ except ImportError:
 
 from ..core import mediascan_engine
 from ..core.collection_index import native_file_handle, read_current_head
+from ..core.doc_text import detect_and_decode_text
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.hash_cache import (
     HASH_ALGORITHMS,
@@ -54,7 +55,10 @@ from ..core.image_io import (
 )
 from ..core.models import ArtifactRecord
 from ..core.native_engines import warn_auto_fallback
+from ..core.source_paths import is_folder_sidecar, refused_sidecar_links
 from ..core.submission import compute_hashes
+
+SIDECAR_TEXT_MAX_BYTES = 16 * 1024 * 1024
 
 
 def pillow_image():
@@ -590,6 +594,7 @@ def build_media_av_record(
         "preview_sidecar_count": len(preview_sidecars),
         "codec_metadata_sidecars": codec_metadata_sidecars,
         "codec_metadata_sidecar_count": len(codec_metadata_sidecars),
+        **refused_sidecar_details(resolved),
         "codec_metadata_summary": codec_metadata_summary(codec_metadata_sidecars),
         "waveform_preview": waveform_preview,
         "preview_workflow": {
@@ -736,7 +741,7 @@ def find_media_preview_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[str] = set()
     for candidate in media_preview_candidates(path):
-        if str(candidate) in seen or not candidate.is_file():
+        if str(candidate) in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(str(candidate))
         image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
@@ -836,7 +841,7 @@ def find_codec_metadata_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
     for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
+        if candidate in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(candidate)
         payload, parse_status, error = read_codec_metadata_payload(candidate)
@@ -3055,11 +3060,11 @@ def find_transcript_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
     for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
+        if candidate in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(candidate)
         try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
+            text = read_sidecar_text(candidate)
         except OSError:
             text = ""
         sidecars.append(
@@ -3109,6 +3114,12 @@ def parse_transcript_cues(text: str) -> list[dict[str, str]]:
     return cues
 
 
+def refused_sidecar_details(path: Path) -> dict[str, object]:
+    """``{refused_sidecar_links: [names]}`` when a sidecar of ``path`` is a link out of its folder (not read), else ``{}``."""
+    names = refused_sidecar_links(media_sidecar_candidates(path), path)
+    return {"refused_sidecar_links": names} if names else {}
+
+
 def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
     sidecar = load_ocr_sidecar(path)
     translation_sidecar = load_translation_sidecar(path)
@@ -3151,6 +3162,7 @@ def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
         payload["ocr_sidecar"] = sidecar
     if translation_sidecar:
         payload["translation_sidecar"] = translation_sidecar
+    payload.update(refused_sidecar_details(path))
     return payload
 
 
@@ -3878,6 +3890,13 @@ def ocr_sidecar_candidates(path: Path) -> Iterator[Path]:
     yield path.with_suffix(".txt")
 
 
+def read_sidecar_text(path: Path) -> str:
+    """A text sidecar decoded by its BOM, UTF-8 or CP949, line ends as ``\\n`` (first 16 MiB)."""
+    with path.open("rb") as handle:
+        text, _codec = detect_and_decode_text(handle.read(SIDECAR_TEXT_MAX_BYTES), final=False)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
     """OCR text kept next to ``path``.
 
@@ -3888,13 +3907,13 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
     stem_candidates = [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
     # The folder is listed only when a stem sidecar exists (most images have none).
-    if any(candidate.is_file() for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
+    if any(is_folder_sidecar(candidate, path) for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
         candidates += stem_candidates
     for candidate, match in candidates:
-        if candidate == path or not candidate.is_file():
+        if candidate == path or not is_folder_sidecar(candidate, path):
             continue
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue
@@ -3925,10 +3944,10 @@ def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
 
 def load_translation_sidecar(path: Path) -> dict[str, object]:
     for candidate in translation_sidecar_candidates(path):
-        if not candidate.is_file():
+        if not is_folder_sidecar(candidate, path):
             continue
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue

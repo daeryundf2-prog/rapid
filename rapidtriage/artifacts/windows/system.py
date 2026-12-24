@@ -7,17 +7,25 @@ import re
 import shlex
 import sqlite3
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote_plus
 
 from ...core.audit import compute_sha256
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ...core.safe_xml import XML_FILE_MAX_BYTES, UnsafeXmlError, safe_xml_fromstring
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from ...core.wmi import WMI_COMMAND
-from .._shared import hashed_source_or_refusal, read_prefix
+from ...core.wmi import wmi_command_candidates
+from .._shared import (
+    HashedSnapshot,
+    hashed_snapshot,
+    hashed_source_or_refusal,
+    read_prefix,
+    scan_limit_record,
+    unparsed_source_record,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -30,12 +38,12 @@ from .execution import (
     iter_utf16le_string_occurrences,
     occurrence_window_lookup,
 )
-from .system_extras import collect_system_extras
+from .system_extras import collect_system_extras, evidence_path, isolated
 from .thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
-from .thumbcache import parse_thumbcache_file
+from .thumbcache import THUMBCACHE_SCAN_LIMIT, parse_thumbcache_file
 
-PARSER_VERSION = "windows-system-v8"
+PARSER_VERSION = "windows-system-v9"
 TASKS_ROOT = ("Windows", "System32", "Tasks")
 TASK_SUSPICIOUS_TERMS = (
     "powershell",
@@ -113,17 +121,24 @@ WMI_REPOSITORY_SUFFIXES = {".MAP", ".BTR", ".DATA"}
 WMI_SCAN_LIMIT = 8 * 1024 * 1024
 SPOOLER_SCAN_LIMIT = 2 * 1024 * 1024
 REMOTE_CONTROL_SCAN_LIMIT = 2 * 1024 * 1024
+SQLITE_SIGNATURE = b"SQLite format 3\x00"
 BITS_QMGR_SCAN_LIMIT = 2 * 1024 * 1024
 BITS_QMGR_SQLITE_TABLE_LIMIT = 20
 BITS_QMGR_SQLITE_ROW_LIMIT = 100
 # Listed SetupAPI devices/entries per row; totals are always counted in full.
 SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
+WEB_LOG_SAMPLE_CHARS = 20_000
 RECALL_SCAN_LIMIT = 2 * 1024 * 1024
+RECALL_FILE_LIMIT = 2000
+UWP_PACKAGE_LIMIT = 500
+SQLITE_TIMELINE_SAMPLE_LIMIT = 10
+ACTIVITY_ROW_LIMIT = 5000
 WIFI_PROFILE_ROOT_MARKER = "programdata/microsoft/wlansvc/profiles/interfaces"
 # Quotes and apostrophes delimit device strings in SetupAPI bodies
 # (``Parameter = "USB\VID_...\SERIAL"``); they are never part of the ID.
 USB_DEVICE_RE = re.compile(r"""(?i)(USBSTOR\\[^\s\]"']+|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^\s\]"']*)""")
 USB_VID_PID_RE = re.compile(r"(?i)VID_([0-9A-F]{4})&PID_([0-9A-F]{4})")
+SETUPAPI_LOG_NAME_RE = re.compile(r"(?i)^setupapi\.dev(?:\.\d{8}_\d{6})?\.log$")
 SETUPAPI_TIMESTAMP_RE = re.compile(r"(?P<date>\d{4}[/-]\d{2}[/-]\d{2})\s+(?P<time>\d{2}:\d{2}:\d{2}(?:\.\d+)?)")
 REMOTE_CONTROL_TIMESTAMP_RE = re.compile(
     r"(?P<timestamp>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)"
@@ -219,7 +234,6 @@ HOSTS_FILE_PATHS = (
     ("Windows", "System32", "drivers", "etc", "hosts"),
     ("Windows", "System32", "drivers", "etc", "hosts.ics"),
 )
-HOSTS_MAX_LINES = 5000
 HOSTS_MAX_BYTES = 4 * 1024 * 1024
 HOSTS_MAX_ENTRIES = 1000
 HOSTS_MAX_NAMES_PER_LINE = 20
@@ -319,29 +333,32 @@ class WindowsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from collect_task_scheduler(root)
-        yield from collect_defender_policy_artifacts(root)
-        yield from collect_defender_support(root)
-        yield from collect_firewall_logs(root)
-        yield from collect_wer_reports(root)
-        yield from collect_wmi_repository(root)
-        yield from collect_print_spooler_artifacts(root)
-        yield from collect_bits_qmgr_artifacts(root)
-        yield from collect_setupapi_usb_artifacts(root)
-        yield from collect_wifi_profile_artifacts(root)
-        # Third-party remote-control rows are owned by the windows-remote-access
-        # provider (remote_access.py); emitting them here too duplicated every row.
-        yield from collect_windows_recall_artifacts(root)
-        yield from collect_zone_identifier_ads(root)
-        yield from collect_explorer_cache_artifacts(root)
-        yield from collect_activity_notification_uwp_artifacts(root)
-        yield from collect_webshell_and_server_log_artifacts(root)
-        yield from collect_bitlocker_recovery_key_files(root, self.name)
-        # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
-        yield from collect_system_extras(root, self.name)
-        # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
-        # 어느 수집기도 읽지 않았다.
-        yield from collect_hosts_file(root)
+        for records in (
+            collect_task_scheduler(root),
+            collect_defender_policy_artifacts(root),
+            collect_defender_support(root),
+            collect_firewall_logs(root),
+            collect_wer_reports(root),
+            collect_wmi_repository(root),
+            collect_print_spooler_artifacts(root),
+            collect_bits_qmgr_artifacts(root),
+            collect_setupapi_usb_artifacts(root),
+            collect_wifi_profile_artifacts(root),
+            # Third-party remote-control rows are owned by the windows-remote-access
+            # provider (remote_access.py); emitting them here too duplicated every row.
+            collect_windows_recall_artifacts(root),
+            collect_zone_identifier_ads(root),
+            collect_explorer_cache_artifacts(root),
+            collect_activity_notification_uwp_artifacts(root),
+            collect_webshell_and_server_log_artifacts(root),
+            collect_bitlocker_recovery_key_files(root, self.name),
+            # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
+            collect_system_extras(root, self.name),
+            # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
+            # 어느 수집기도 읽지 않았다.
+            collect_hosts_file(root),
+        ):
+            yield from isolated(records, self.name, root)
 
 
 def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
@@ -355,7 +372,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
     행에 적는다 — 판정은 하지 않는다.
     """
     for parts in HOSTS_FILE_PATHS:
-        path = root.joinpath(*parts)
+        path = evidence_path(root, *parts)
         if not path.is_file():
             continue
         try:
@@ -378,7 +395,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         entries: list[dict[str, object]] = []
         comment_lines = 0
         unparsed_lines = 0
-        for index, line in enumerate(lines[:HOSTS_MAX_LINES]):
+        for index, line in enumerate(lines):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -488,51 +505,56 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         lower = str(path).lower()
         if "spool" not in lower and "printer" not in lower:
             continue
-        stat_result = path.stat()
-        blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
-        strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
-        path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:20]
-        spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
-        companion_profile = print_spooler_companion_profile(path)
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="print-spooler-job",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "print-spooler-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "spooler_file_kind": path.suffix.lower().lstrip("."),
-                "job_name_hint": path.stem,
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "spooler_file_modified_at",
-                "scan_bytes": len(blob),
-                "extracted_string_count": len(strings),
-                "string_samples": strings[:40],
-                "path_candidates": path_candidates,
-                "print_spooler_job_profile": spooler_profile,
-                "print_spooler_companion_profile": companion_profile,
-                "document_name_candidates": spooler_profile["document_name_candidates"],
-                "printer_name_candidates": spooler_profile["printer_name_candidates"],
-                "user_name_candidates": spooler_profile["user_name_candidates"],
-                "coverage_status": "spooler-metadata-pivot-inventory"
-                if spooler_profile["document_name_candidates"] or spooler_profile["printer_name_candidates"]
-                else "spooler-file-string-inventory",
-                "reportability": "triage",
-                "parser_confidence": spooler_profile["parser_confidence"],
-                "risk_flags": print_spooler_risk_flags(spooler_profile, companion_profile),
-                "validation_required": True,
-                "validation_guidance": "SPL/SHD file is inventoried with bounded metadata pivots and timestamps. Validate printed document identity, owner, and printer using spool structures, print EVTX, and source document metadata before report-grade claims.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "spl-shd-full-binary-structure-decoder-required",
-                    "printer-driver-spool-fixture-required",
-                    "print-eventlog-correlation-required",
-                ],
-            },
-        )
+        yield from source_records(_print_spooler_records, path, limit=SPOOLER_SCAN_LIMIT)
+
+
+def _print_spooler_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    stat_result = path.stat()
+    blob = source.read()
+    strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
+    path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:20]
+    spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
+    companion_profile = print_spooler_companion_profile(path, source.hashes["sha256"])
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="print-spooler-job",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "print-spooler-file"),
+            "source_hashes": source.hashes,
+            "spooler_file_kind": path.suffix.lower().lstrip("."),
+            "job_name_hint": path.stem,
+            "size": source.size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "spooler_file_modified_at",
+            "scan_bytes": len(blob),
+            "scan_truncated": len(blob) < source.size,
+            "extracted_string_count": len(strings),
+            "string_samples": strings[:40],
+            "path_candidates": path_candidates,
+            "print_spooler_job_profile": spooler_profile,
+            "print_spooler_companion_profile": companion_profile,
+            "document_name_candidates": spooler_profile["document_name_candidates"],
+            "printer_name_candidates": spooler_profile["printer_name_candidates"],
+            "user_name_candidates": spooler_profile["user_name_candidates"],
+            "coverage_status": "spooler-metadata-pivot-inventory"
+            if spooler_profile["document_name_candidates"] or spooler_profile["printer_name_candidates"]
+            else "spooler-file-string-inventory",
+            "reportability": "triage",
+            "parser_confidence": spooler_profile["parser_confidence"],
+            "risk_flags": print_spooler_risk_flags(spooler_profile, companion_profile),
+            "validation_required": True,
+            "validation_guidance": "SPL/SHD file is inventoried with bounded metadata pivots and timestamps. Validate printed document identity, owner, and printer using spool structures, print EVTX, and source document metadata before report-grade claims.",
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "spl-shd-full-binary-structure-decoder-required",
+                "printer-driver-spool-fixture-required",
+                "print-eventlog-correlation-required",
+            ],
+        },
+    )
 
 
 def print_spooler_job_profile(path: Path, strings: Sequence[str], path_candidates: Sequence[str]) -> dict[str, object]:
@@ -571,7 +593,7 @@ def _find_sibling_file_case_insensitive(base: Path, suffix: str) -> Path | None:
     return None
 
 
-def print_spooler_companion_profile(path: Path) -> dict[str, object]:
+def print_spooler_companion_profile(path: Path, source_sha256: str) -> dict[str, object]:
     base = path.with_suffix("")
     sibling_exts = (".shd", ".spl")
     siblings = []
@@ -588,7 +610,7 @@ def print_spooler_companion_profile(path: Path) -> dict[str, object]:
                 "kind": suffix.lstrip("."),
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "sha256": compute_sha256(sibling),
+                "sha256": source_sha256 if sibling == path else compute_sha256(sibling),
             }
         )
     if present_exts == {".shd", ".spl"}:
@@ -765,16 +787,38 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
 def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     emitted = 0
     for path in sorted_evidence_files(root):
-        if emitted >= 2000:
-            continue
         role = windows_recall_path_role(path)
         if not role:
             continue
         emitted += 1
-        if role == "database":
-            yield build_windows_recall_database_record(root, path)
-        elif role == "snapshot":
-            yield build_windows_recall_snapshot_record(root, path)
+        if emitted <= RECALL_FILE_LIMIT:
+            if role == "database":
+                yield from source_records(_recall_database_records, path, root, limit=0)
+            else:
+                yield from source_records(_recall_snapshot_records, path, root, limit=RECALL_SCAN_LIMIT)
+    if emitted > RECALL_FILE_LIMIT:
+        yield scan_limit_record(
+            WindowsSystemArtifactsProvider.name, root, limit_name="recall-files", limit=RECALL_FILE_LIMIT, total_count=emitted
+        )
+
+
+def source_records(
+    build: Callable[..., Iterable[ArtifactRecord]], path: Path, *args: object, limit: int | None = None
+) -> Iterable[ArtifactRecord]:
+    """``build(path, source, *args)`` over one read of ``path``: ``source`` holds the digest of the whole file
+    and its first ``limit`` bytes (all when ``None``). A file that cannot be read leaves its refusal row."""
+    source = hashed_source_or_refusal(WindowsSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=limit)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    with source:
+        yield from isolated(build(path, source, *args), WindowsSystemArtifactsProvider.name, path)
+
+
+def xml_root(source: HashedSnapshot) -> ET.Element:
+    if source.size > XML_FILE_MAX_BYTES:
+        raise UnsafeXmlError(f"XML file exceeds the {XML_FILE_MAX_BYTES:,}-byte limit")
+    return safe_xml_fromstring(source.read())
 
 
 def windows_recall_path_role(path: Path) -> str:
@@ -796,15 +840,15 @@ def windows_recall_path_role(path: Path) -> str:
     return ""
 
 
-def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactRecord:
+def _recall_database_records(path: Path, source: HashedSnapshot, root: Path) -> Iterable[ArtifactRecord]:
     stat_result = path.stat()
     schema_inventory = sqlite_schema_inventory(path, max_tables=60, max_columns=100)
     semantic_candidates = recall_table_semantic_candidates(schema_inventory)
     details = {
         **source_details(path, "windows-recall-database-candidate"),
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": database_hashes(path, schema_inventory, source.hashes),
         "profile_attribution": windows_user_profile_attribution(path, root=root),
-        "size": stat_result.st_size,
+        "size": source.size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp_source": "recall_database_modified_at",
@@ -847,7 +891,7 @@ def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactReco
             "trusted-parser-or-manual-sqlite-diff-required",
         ],
     }
-    return ArtifactRecord(
+    yield ArtifactRecord(
         provider=WindowsSystemArtifactsProvider.name,
         artifact_type="windows-recall-database",
         path=str(path.resolve()),
@@ -856,19 +900,20 @@ def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactReco
     )
 
 
-def build_windows_recall_snapshot_record(root: Path, path: Path) -> ArtifactRecord:
+def _recall_snapshot_records(path: Path, source: HashedSnapshot, root: Path) -> Iterable[ArtifactRecord]:
     stat_result = path.stat()
-    blob = read_prefix(path, RECALL_SCAN_LIMIT)
+    blob = source.read()
     strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
     details = {
         **source_details(path, "windows-recall-snapshot-candidate"),
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": source.hashes,
         "profile_attribution": windows_user_profile_attribution(path, root=root),
-        "size": stat_result.st_size,
+        "size": source.size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp_source": "recall_snapshot_modified_at",
         "scan_bytes": len(blob),
+        "scan_truncated": len(blob) < source.size,
         "image_signature": recall_snapshot_signature(blob, path),
         "recall_evidence_profile": {
             "profile_version": "windows-recall-evidence-profile-v1",
@@ -899,7 +944,7 @@ def build_windows_recall_snapshot_record(root: Path, path: Path) -> ArtifactReco
             "privacy-scope-approval-required",
         ],
     }
-    return ArtifactRecord(
+    yield ArtifactRecord(
         provider=WindowsSystemArtifactsProvider.name,
         artifact_type="windows-recall-snapshot-file",
         path=str(path.resolve()),
@@ -1014,98 +1059,103 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
         ):
             continue
-        stat_result = path.stat()
-        blob = read_prefix(path, BITS_QMGR_SCAN_LIMIT)
-        strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
-        urls = regex_candidates(strings, URL_RE)[:30]
-        paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
-        sqlite_profile = bits_qmgr_sqlite_profile(path)
+        yield from source_records(_bits_qmgr_records, path, limit=BITS_QMGR_SCAN_LIMIT)
+
+
+def _bits_qmgr_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    stat_result = path.stat()
+    blob = source.read()
+    strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
+    urls = regex_candidates(strings, URL_RE)[:30]
+    paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
+    sqlite_profile = bits_qmgr_sqlite_profile(path) if blob.startswith(SQLITE_SIGNATURE) else empty_bits_sqlite_profile()
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="bits-qmgr-transfer-candidate",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "bits-qmgr-file"),
+            "source_hashes": source.hashes,
+            "size": source.size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "qmgr_file_modified_at",
+            "scan_bytes": len(blob),
+            "scan_truncated": len(blob) < source.size,
+            "url_candidates": urls,
+            "path_candidates": paths,
+            "extracted_string_count": len(strings),
+            "string_samples": strings[:50],
+            "bits_qmgr_sqlite_profile": sqlite_profile,
+            "coverage_status": "bits-qmgr-sqlite-row-inventory"
+            if sqlite_profile.get("opened_readonly")
+            else "bits-qmgr-bounded-string-inventory",
+            "reportability": "triage",
+            "parser_confidence": "high"
+            if sqlite_profile.get("row_candidate_count")
+            else ("medium" if urls or paths else "low"),
+            "risk_flags": bits_qmgr_risk_flags(urls, paths, sqlite_profile),
+            "validation_required": True,
+            "validation_guidance": (
+                "BITS qmgr file is scanned for transfer pivots. Validate job IDs, owners, retry state, and "
+                "complete URL/path fields with a BITS structure decoder before report-grade exfil/download claims."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "bits-qmgr-structure-decoder-not-implemented",
+                "job-owner-and-state-validation-required",
+                "trusted-bits-parser-diff-required",
+            ],
+        },
+    )
+    row_candidates = sqlite_profile.get("row_candidates")
+    for candidate in row_candidates if isinstance(row_candidates, list) else []:
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="bits-qmgr-transfer-candidate",
+            artifact_type="bits-qmgr-sqlite-job-candidate",
             path=str(path.resolve()),
             supported=True,
             details={
-                **source_details(path, "bits-qmgr-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **source_details(path, "bits-qmgr-sqlite-row"),
+                "source_hashes": {"sha256": str(sqlite_profile["database_sha256"])},
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "qmgr_file_modified_at",
-                "scan_bytes": len(blob),
-                "url_candidates": urls,
-                "path_candidates": paths,
-                "extracted_string_count": len(strings),
-                "string_samples": strings[:50],
-                "bits_qmgr_sqlite_profile": sqlite_profile,
-                "coverage_status": "bits-qmgr-sqlite-row-inventory"
-                if sqlite_profile.get("opened_readonly")
-                else "bits-qmgr-bounded-string-inventory",
+                "bits_qmgr_sqlite_row": candidate,
+                "table": candidate.get("table"),
+                "rowid": candidate.get("rowid"),
+                "url_candidates": candidate.get("url_candidates", []),
+                "path_candidates": candidate.get("path_candidates", []),
+                "owner_candidates": candidate.get("owner_candidates", []),
+                "state_candidates": candidate.get("state_candidates", []),
+                "job_id_candidates": candidate.get("job_id_candidates", []),
+                "row_hash": candidate.get("row_hash"),
+                "coverage_status": "bits-qmgr-sqlite-row-candidate",
                 "reportability": "triage",
-                "parser_confidence": "high"
-                if sqlite_profile.get("row_candidate_count")
-                else ("medium" if urls or paths else "low"),
-                "risk_flags": bits_qmgr_risk_flags(urls, paths, sqlite_profile),
+                "parser_confidence": "medium",
+                "risk_flags": bits_qmgr_risk_flags(
+                    candidate.get("url_candidates", []),
+                    candidate.get("path_candidates", []),
+                    sqlite_profile,
+                )
+                + ["bits-sqlite-row-candidate"],
                 "validation_required": True,
                 "validation_guidance": (
-                    "BITS qmgr file is scanned for transfer pivots. Validate job IDs, owners, retry state, and "
-                    "complete URL/path fields with a BITS structure decoder before report-grade exfil/download claims."
+                    "SQLite-style BITS row is a schema-guided transfer candidate. Validate schema version, job state, "
+                    "owner SID/account, retry history, and transfer timestamps with a trusted BITS parser before reporting."
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": [
-                    "bits-qmgr-structure-decoder-not-implemented",
+                    "bits-qmgr-sqlite-schema-version-validation-required",
                     "job-owner-and-state-validation-required",
                     "trusted-bits-parser-diff-required",
                 ],
             },
         )
-        row_candidates = sqlite_profile.get("row_candidates")
-        for candidate in row_candidates if isinstance(row_candidates, list) else []:
-            yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
-                artifact_type="bits-qmgr-sqlite-job-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    **source_details(path, "bits-qmgr-sqlite-row"),
-                    "source_hashes": {"sha256": compute_sha256(path)},
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp_source": "qmgr_file_modified_at",
-                    "bits_qmgr_sqlite_row": candidate,
-                    "table": candidate.get("table"),
-                    "rowid": candidate.get("rowid"),
-                    "url_candidates": candidate.get("url_candidates", []),
-                    "path_candidates": candidate.get("path_candidates", []),
-                    "owner_candidates": candidate.get("owner_candidates", []),
-                    "state_candidates": candidate.get("state_candidates", []),
-                    "job_id_candidates": candidate.get("job_id_candidates", []),
-                    "row_hash": candidate.get("row_hash"),
-                    "coverage_status": "bits-qmgr-sqlite-row-candidate",
-                    "reportability": "triage",
-                    "parser_confidence": "medium",
-                    "risk_flags": bits_qmgr_risk_flags(
-                        candidate.get("url_candidates", []),
-                        candidate.get("path_candidates", []),
-                        sqlite_profile,
-                    )
-                    + ["bits-sqlite-row-candidate"],
-                    "validation_required": True,
-                    "validation_guidance": (
-                        "SQLite-style BITS row is a schema-guided transfer candidate. Validate schema version, job state, "
-                        "owner SID/account, retry history, and transfer timestamps with a trusted BITS parser before reporting."
-                    ),
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "bits-qmgr-sqlite-schema-version-validation-required",
-                        "job-owner-and-state-validation-required",
-                        "trusted-bits-parser-diff-required",
-                    ],
-                },
-            )
 
 
-def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
-    profile: dict[str, object] = {
+def empty_bits_sqlite_profile() -> dict[str, object]:
+    return {
         "profile_version": "bits-qmgr-sqlite-profile-v1",
         "opened_readonly": False,
         "open_status": "not-sqlite-header",
@@ -1116,10 +1166,13 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
         "table_limit": BITS_QMGR_SQLITE_TABLE_LIMIT,
         "values_are_candidates": True,
     }
-    if read_prefix(path, 16) != b"SQLite format 3\x00":
-        return profile
+
+
+def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
+    provenance: dict[str, object] = {}
+    profile = empty_bits_sqlite_profile()
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -1196,6 +1249,7 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
                 {
                     "opened_readonly": True,
                     "open_status": "opened",
+                    "database_sha256": provenance["database_hashes"]["sha256"],  # type: ignore[index]
                     "table_count": len(table_names),
                     "tables": table_profiles,
                     "row_candidate_count": len(candidates),
@@ -1287,75 +1341,75 @@ def bits_qmgr_risk_flags(
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.name.lower() != "setupapi.dev.log":
+        if not SETUPAPI_LOG_NAME_RE.match(path.name):
             continue
-        stat_result = path.stat()
-        scanned = [0]
-        entries = parse_setupapi_usb_entries(path, scanned)
-        scanned_bytes = scanned[0]
-        if not entries:
-            continue
-        device_ids = sorted({str(entry["device_id"]) for entry in entries if entry.get("device_id")})
-        usb_review_profile = setupapi_usb_review_profile(entries)
-        validation_checks = {
-            "setupapi_log_readable": True,
-            "usb_device_ids_present": bool(device_ids),
-            "install_context_lines_present": bool(entries),
-            "device_profile_built": bool(usb_review_profile.get("device_count")),
-            "registry_usbstor_mounteddevices_correlated": False,
-        }
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="usb-setupapi-device-install-candidate",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "setupapi-dev-log"),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": entries[0].get("timestamp_hint") or isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "setupapi_context_timestamp" if entries[0].get("timestamp_hint") else "setupapi_log_modified_at",
-                "coverage_status": "setupapi-usb-full-log-scan",
-                # The window is the whole log, read line by line; a short
-                # read (I/O error) is the only way bytes stay unscanned.
-                "scan_window_bytes": scanned_bytes,
-                "scan_truncated": scanned_bytes < stat_result.st_size,
-                "unscanned_bytes": max(0, stat_result.st_size - scanned_bytes),
-                "reportability": "triage",
-                "device_id_candidates": device_ids[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
-                "device_id_count": len(device_ids),
-                "usb_device_review_profile": usb_review_profile,
-                "install_entries": entries[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
-                "install_entry_count": len(entries),
-                "risk_flags": setupapi_usb_risk_flags(usb_review_profile),
-                "parser_confidence": "high"
-                if usb_review_profile.get("serial_number_count")
-                else ("medium" if device_ids else "low"),
-                "validation_required": True,
-                "validation_checks": validation_checks,
-                "validation_guidance": (
-                    "SetupAPI USB rows identify install-context device IDs. Correlate with USBSTOR, Enum USB, "
-                    "MountedDevices, and MFT/USN for first/last connection and drive-letter conclusions."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "usbstor-enum-mounteddevices-correlation-required",
-                    "first-last-connect-timestamp-validation-required",
-                    "trusted-usb-forensics-diff-required",
-                ],
-            },
-        )
-        # One row per device, beside the log-level summary above. The registry row
-        # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
-        # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
-        # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
-        # product · first/last install context), so the grid, the USB family and 통합 보기's
-        # device table tie all three sources together by serial.
-        yield from setupapi_usb_device_rows(path, usb_review_profile)
+        yield from source_records(_setupapi_usb_records, path)
 
 
-def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> list[dict[str, object]]:
+def _setupapi_usb_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    stat_result = path.stat()
+    entries = parse_setupapi_usb_entries(path, source=source)
+    if not entries:
+        return
+    device_ids = sorted({str(entry["device_id"]) for entry in entries if entry.get("device_id")})
+    usb_review_profile = setupapi_usb_review_profile(entries)
+    validation_checks = {
+        "setupapi_log_readable": True,
+        "usb_device_ids_present": bool(device_ids),
+        "install_context_lines_present": bool(entries),
+        "device_profile_built": bool(usb_review_profile.get("device_count")),
+        "registry_usbstor_mounteddevices_correlated": False,
+    }
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="usb-setupapi-device-install-candidate",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "setupapi-dev-log"),
+            "source_hashes": source.hashes,
+            "size": source.size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": entries[0].get("timestamp_hint") or isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "setupapi_context_timestamp" if entries[0].get("timestamp_hint") else "setupapi_log_modified_at",
+            "coverage_status": "setupapi-usb-full-log-scan",
+            "scan_window_bytes": source.size,
+            "scan_truncated": False,
+            "unscanned_bytes": 0,
+            "reportability": "triage",
+            "device_id_candidates": device_ids[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
+            "device_id_count": len(device_ids),
+            "usb_device_review_profile": usb_review_profile,
+            "install_entries": entries[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
+            "install_entry_count": len(entries),
+            "risk_flags": setupapi_usb_risk_flags(usb_review_profile),
+            "parser_confidence": "high"
+            if usb_review_profile.get("serial_number_count")
+            else ("medium" if device_ids else "low"),
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "validation_guidance": (
+                "SetupAPI USB rows identify install-context device IDs. Correlate with USBSTOR, Enum USB, "
+                "MountedDevices, and MFT/USN for first/last connection and drive-letter conclusions."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "usbstor-enum-mounteddevices-correlation-required",
+                "first-last-connect-timestamp-validation-required",
+                "trusted-usb-forensics-diff-required",
+            ],
+        },
+    )
+    # One row per device, beside the log-level summary above. The registry row
+    # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
+    # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
+    # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
+    # product · first/last install context), so the grid, the USB family and 통합 보기's
+    # device table tie all three sources together by serial.
+    yield from setupapi_usb_device_rows(path, usb_review_profile, source.hashes)
+
+
+def parse_setupapi_usb_entries(path: Path, *, source: HashedSnapshot | None = None) -> list[dict[str, object]]:
     """Return USB device mentions with the start time of their own SetupAPI section.
 
     A section runs from its ``>>>  [header]`` through ``<<<  Section end``. The
@@ -1364,11 +1418,8 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
     section without a start line leaves its entries undated.
 
     The whole log is read line by line: a device installed after any fixed
-    prefix of a long-lived log is still found. ``scanned[0]``, when given,
-    receives the number of bytes read.
+    prefix of a long-lived log is still found.
     """
-    if scanned is None:
-        scanned = [0]
     entries: list[dict[str, object]] = []
     section: dict[str, object] | None = None
     pending_start = ""
@@ -1385,7 +1436,7 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
             entry["timestamp_source"] = "setupapi-section-start" if section["start"] else "setupapi-section-start-missing"
         section = None
 
-    for line_number, line in enumerate(iter_setupapi_lines(path, scanned), start=1):
+    for line_number, line in enumerate(iter_setupapi_lines(source.open() if source is not None else path.open("rb")), start=1):
         stripped = line.strip()
         timestamp_match = SETUPAPI_TIMESTAMP_RE.search(line)
         timestamp = (
@@ -1430,17 +1481,13 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
     return entries
 
 
-def iter_setupapi_lines(path: Path, scanned: list[int]) -> Iterable[str]:
-    """Decoded lines of a SetupAPI log; ``scanned[0]`` accumulates bytes read."""
-    try:
-        with path.open("rb") as handle:
-            for index, raw in enumerate(handle):
-                scanned[0] += len(raw)
-                if index == 0:
-                    raw = raw.removeprefix(b"\xef\xbb\xbf")
-                yield from raw.decode("utf-8", errors="ignore").splitlines()
-    except OSError:
-        return
+def iter_setupapi_lines(stream: BinaryIO) -> Iterable[str]:
+    """Decoded lines of a SetupAPI log."""
+    with stream:
+        for index, raw in enumerate(stream):
+            if index == 0:
+                raw = raw.removeprefix(b"\xef\xbb\xbf")
+            yield from raw.decode("utf-8", errors="ignore").splitlines()
 
 
 def parse_usb_device_id(device_id: str) -> dict[str, object]:
@@ -1538,7 +1585,9 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
     }
 
 
-def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+def setupapi_usb_device_rows(
+    path: Path, profile: Mapping[str, object], source_hashes: Mapping[str, str]
+) -> Iterable[ArtifactRecord]:
     """One ``usb-setupapi-device`` row per device SetupAPI installed, in the USB family's own keys.
 
     The summary row keeps the log-level numbers and the whole profile; these rows are what the
@@ -1560,6 +1609,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
             supported=True,
             details={
                 **source_details(path, "setupapi-dev-log"),
+                "source_hashes": dict(source_hashes),
                 "reportability": "triage",
                 "coverage_status": "parsed",
                 # The USB family reads these keys, so this row sits beside the registry's.
@@ -1581,7 +1631,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
                     line for line in (device.get("line_numbers") or []) if isinstance(line, int)
                 ][:20],
                 "device_id_spellings": device.get("device_id_spellings") or [],
-                "evidence_source": "setupapi.dev.log",
+                "evidence_source": path.name.lower(),
                 "risk_flags": ["setupapi-usb-device-install"]
                 + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])
                 + ([] if serial else ["usb-serial-not-in-device-id"]),
@@ -1612,60 +1662,65 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
             continue
-        profile = parse_wifi_profile(path)
-        if not profile:
-            continue
-        stat_result = path.stat()
-        review_profile = wifi_profile_review_profile(path, profile)
-        validation_checks = {
-            "profile_xml_parsed": True,
-            "ssid_or_profile_name_present": bool(profile.get("ssid") or profile.get("profile_name")),
-            "security_fields_present": bool(profile.get("authentication") or profile.get("encryption")),
-            "credential_material_redacted": bool(review_profile.get("credential_material_redacted")),
-            "connection_time_from_eventlog_correlated": False,
-        }
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="wifi-profile",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "wlan-profile-xml"),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "wlan_profile_modified_at",
-                "coverage_status": "wlan-profile-xml-normalized",
-                "reportability": "triage",
-                **profile,
-                "wifi_profile_review_profile": review_profile,
-                "risk_flags": wifi_profile_risk_flags(profile, review_profile),
-                "parser_confidence": "high"
-                if review_profile.get("security_level")
-                else ("medium" if validation_checks["ssid_or_profile_name_present"] else "low"),
-                "validation_required": True,
-                "validation_checks": validation_checks,
-                "validation_guidance": (
-                    "WLAN profile XML shows configured networks and security settings. Correlate with WLAN-AutoConfig "
-                    "EVTX/ETL and registry/network list artifacts before claiming connection time or physical presence."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "wlan-eventlog-connection-correlation-required",
-                    "networklist-registry-correlation-required",
-                    "trusted-wifi-profile-diff-required",
-                ],
-            },
-        )
+        yield from source_records(_wifi_profile_records, path)
 
 
-def parse_wifi_profile(path: Path) -> dict[str, object]:
+def _wifi_profile_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
     try:
-        tree = safe_xml_parse(path)
-    except (ET.ParseError, UnsafeXmlError, OSError):
-        return {}
-    root = tree.getroot()
+        profile = parse_wifi_profile(xml_root(source))
+    except (ET.ParseError, UnsafeXmlError) as exc:
+        yield unparsed_source_record(
+            WindowsSystemArtifactsProvider.name, path, error=str(exc), source_hashes=source.hashes
+        )
+        return
+    if not profile:
+        return
+    stat_result = path.stat()
+    review_profile = wifi_profile_review_profile(path, profile)
+    validation_checks = {
+        "profile_xml_parsed": True,
+        "ssid_or_profile_name_present": bool(profile.get("ssid") or profile.get("profile_name")),
+        "security_fields_present": bool(profile.get("authentication") or profile.get("encryption")),
+        "credential_material_redacted": bool(review_profile.get("credential_material_redacted")),
+        "connection_time_from_eventlog_correlated": False,
+    }
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="wifi-profile",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "wlan-profile-xml"),
+            "source_hashes": source.hashes,
+            "size": source.size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "wlan_profile_modified_at",
+            "coverage_status": "wlan-profile-xml-normalized",
+            "reportability": "triage",
+            **profile,
+            "wifi_profile_review_profile": review_profile,
+            "risk_flags": wifi_profile_risk_flags(profile, review_profile),
+            "parser_confidence": "high"
+            if review_profile.get("security_level")
+            else ("medium" if validation_checks["ssid_or_profile_name_present"] else "low"),
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "validation_guidance": (
+                "WLAN profile XML shows configured networks and security settings. Correlate with WLAN-AutoConfig "
+                "EVTX/ETL and registry/network list artifacts before claiming connection time or physical presence."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "wlan-eventlog-connection-correlation-required",
+                "networklist-registry-correlation-required",
+                "trusted-wifi-profile-diff-required",
+            ],
+        },
+    )
+
+
+def parse_wifi_profile(root: ET.Element) -> dict[str, object]:
     if local_name(root.tag).lower() != "wlanprofile" and not any(local_name(element.tag).lower() == "ssidconfig" for element in root.iter()):
         return {}
     profile_name = first_text(root, "name")
@@ -1727,7 +1782,7 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
         "credential_material_present": key_present,
         "credential_material_redacted": key_present,
         "credential_material_length": int(profile.get("key_material_length") or 0),
-        "enterprise_authentication_candidate": bool(profile.get("use_one_x")) or "802.1x" in auth or "eap" in auth,
+        "enterprise_authentication_candidate": str(profile.get("use_one_x") or "").strip().lower() in {"true", "1"} or "802.1x" in auth or "eap" in auth,
         "hidden_network": bool(profile.get("hidden_network")),
         "auto_connect": str(profile.get("connection_mode") or "").lower() == "auto",
         "mac_randomization_enabled": str((profile.get("mac_randomization") or {}).get("enabled") if isinstance(profile.get("mac_randomization"), Mapping) else "").lower() == "true",
@@ -1758,70 +1813,73 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        name = path.name.lower()
-        if not (name.startswith("thumbcache_") or name.startswith("iconcache_")):
+        if not path.name.lower().startswith(("thumbcache_", "iconcache_")):
             continue
         if path.suffix.lower() not in {".db", ".dat"}:
             continue
-        artifact_type = "thumbnail-cache-file" if name.startswith("thumbcache_") else "icon-cache-file"
-        stat_result = path.stat()
-        source_sha256 = compute_sha256(path)
-        signature_profile = explorer_cache_signature_profile(path)
-        cache_profile = parse_thumbcache_file(path)
-        entry_summary = explorer_cache_entry_summary(cache_profile)
-        decoded_entries = int(entry_summary["decoded_image_count"])
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type=artifact_type,
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "windows-explorer-cache"),
-                "source_hashes": {"sha256": source_sha256},
-                "cache_signature_profile": signature_profile,
-                "thumbcache_entry_profile": entry_summary,
-                "cache_family": "thumbnail" if artifact_type == "thumbnail-cache-file" else "icon",
-                "cache_name": path.name,
-                "cache_size_class": entry_summary["size_class"],
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "coverage_status": (
-                    "cache-entries-decoded" if decoded_entries else
-                    "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
-                ),
-                "reportability": "triage",
-                "parser_confidence": "medium",
-                "validation_required": True,
-                "validation_guidance": (
-                    "Explorer thumbnail/icon cache file is inventoried for review; decoded cache entries are "
-                    "emitted as thumbcache-entry rows. The cache stores no source file path, so entry hashes "
-                    "must be matched against thumbcache_idx.db or the Windows.edb System.ThumbnailCacheId "
-                    "property, and a trusted thumbnail-cache diff is still required before report-grade "
-                    "image-viewing conclusions."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": (
-                    ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
-                    + [
-                        "thumbnail-cache-source-path-correlation-required",
-                        "thumbnail-cache-known-answer-corpus-required",
-                    ]
-                ),
-            },
-        )
-        yield from build_explorer_cache_candidate_records(
-            path,
-            parent_artifact_type=artifact_type,
-            signature_profile=signature_profile,
-            source_sha256=source_sha256,
-        )
-        yield from build_thumbcache_entry_records(
-            path,
-            parent_artifact_type=artifact_type,
-            cache_profile=cache_profile,
-            source_sha256=source_sha256,
-        )
+        yield from source_records(_explorer_cache_records, path, limit=THUMBCACHE_SCAN_LIMIT)
+
+
+def _explorer_cache_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    artifact_type = "thumbnail-cache-file" if path.name.lower().startswith("thumbcache_") else "icon-cache-file"
+    stat_result = path.stat()
+    source_sha256 = source.hashes["sha256"]
+    signature_profile = explorer_cache_signature_profile(source.read())
+    cache_profile = parse_thumbcache_file(path, source=source)
+    entry_summary = explorer_cache_entry_summary(cache_profile)
+    decoded_entries = int(entry_summary["decoded_image_count"])
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type=artifact_type,
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "windows-explorer-cache"),
+            "source_hashes": {"sha256": source_sha256},
+            "cache_signature_profile": signature_profile,
+            "thumbcache_entry_profile": entry_summary,
+            "cache_family": "thumbnail" if artifact_type == "thumbnail-cache-file" else "icon",
+            "cache_name": path.name,
+            "cache_size_class": entry_summary["size_class"],
+            "size": source.size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "coverage_status": (
+                "cache-entries-decoded" if decoded_entries else
+                "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
+            ),
+            "reportability": "triage",
+            "parser_confidence": "medium",
+            "validation_required": True,
+            "validation_guidance": (
+                "Explorer thumbnail/icon cache file is inventoried for review; decoded cache entries are "
+                "emitted as thumbcache-entry rows. The cache stores no source file path, so entry hashes "
+                "must be matched against thumbcache_idx.db or the Windows.edb System.ThumbnailCacheId "
+                "property, and a trusted thumbnail-cache diff is still required before report-grade "
+                "image-viewing conclusions."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": (
+                ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
+                + [
+                    "thumbnail-cache-source-path-correlation-required",
+                    "thumbnail-cache-known-answer-corpus-required",
+                ]
+            ),
+        },
+    )
+    yield from build_explorer_cache_candidate_records(
+        path,
+        parent_artifact_type=artifact_type,
+        signature_profile=signature_profile,
+        source_sha256=source_sha256,
+    )
+    yield from build_thumbcache_entry_records(
+        path,
+        parent_artifact_type=artifact_type,
+        cache_profile=cache_profile,
+        source_sha256=source_sha256,
+    )
 
 
 def build_explorer_cache_candidate_records(
@@ -1988,6 +2046,8 @@ def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[st
         "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
         "size_class": str(cache_profile.get("size_class") or ""),
         "first_entry_offset": cache_profile.get("first_entry_offset"),
+        "entry_scan_offset": cache_profile.get("entry_scan_offset"),
+        "entry_scan_offset_inferred": bool(cache_profile.get("entry_scan_offset_inferred")),
         "first_available_entry_offset": cache_profile.get("first_available_entry_offset"),
         "reported_entry_count": cache_profile.get("reported_entry_count"),
         "entry_count": len(entry_list),
@@ -2049,6 +2109,7 @@ def build_thumbcache_entry_records(
             "format_version_label": str(cache_profile.get("format_version_label") or ""),
             "entry_index": explorer_cache_candidate_int(entry.get("entry_index")),
             "entry_offset": explorer_cache_candidate_int(entry.get("entry_offset")),
+            "entry_scan_offset_inferred": bool(cache_profile.get("entry_scan_offset_inferred")),
             "entry_size": explorer_cache_candidate_int(entry.get("entry_size")),
             "entry_hash": entry_hash,
             "thumbnail_cache_id": thumbnail_cache_id,
@@ -2162,62 +2223,95 @@ def explorer_cache_candidate_hash(source_sha256: str, candidate_kind: str, candi
 
 
 def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    emitted_packages = 0
+    package_count = 0
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        name = path.name.lower()
-        if path.is_file() and name == "activitiescache.db":
-            record = build_activity_style_record(path, "activities-cache-db", "connected-devices-activities", root=root)
-            yield record
-            yield from build_activity_style_row_records(record)
-        elif path.is_file() and name in {"wpndatabase.db", "notifications.db"}:
-            record = build_activity_style_record(path, "notification-database", "windows-notifications", root=root)
-            yield record
-            yield from build_activity_style_row_records(record)
+        database = ACTIVITY_DATABASES.get(path.name.lower())
+        if database is not None and path.is_file():
+            yield from source_records(_activity_database_records, path, root, *database, limit=0)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
-            if emitted_packages >= 500:
-                continue
-            emitted_packages += 1
-            stat_result = path.stat()
-            child_names = safe_child_names(path)
-            profile_attribution = windows_user_profile_attribution(path, root=root)
-            yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
-                artifact_type="uwp-package",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "windows-system-artifacts",
-                    "parser_version": PARSER_VERSION,
-                    "source_path": str(path.resolve()),
-                    "source_format": "uwp-package-directory",
-                    "package_name": path.name,
-                    "package_identity": uwp_package_identity(path.name),
-                    "profile_attribution": profile_attribution,
-                    "child_names": child_names,
-                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                    "coverage_status": "package-directory-inventory",
-                    "reportability": "triage",
-                    "parser_confidence": "medium",
-                    "validation_required": True,
-                    "validation_guidance": (
-                        "UWP package directory is inventoried for app-activity pivots. App-specific schema parsing, "
-                        "ActivitiesCache correlation, and notification DB row decoding are required before report-grade claims."
-                    ),
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "uwp-app-specific-schema-parsers-required",
-                        "activities-notifications-correlation-required",
-                    ],
-                },
-            )
+            package_count += 1
+            if package_count <= UWP_PACKAGE_LIMIT:
+                yield from isolated(_uwp_package_records(path, root), WindowsSystemArtifactsProvider.name, path)
+    if package_count > UWP_PACKAGE_LIMIT:
+        yield scan_limit_record(
+            WindowsSystemArtifactsProvider.name, root, limit_name="uwp-packages", limit=UWP_PACKAGE_LIMIT, total_count=package_count
+        )
 
 
-def build_activity_style_record(path: Path, artifact_type: str, source_format: str, *, root: Path | None = None) -> ArtifactRecord:
+ACTIVITY_DATABASES = {
+    "activitiescache.db": ("activities-cache-db", "connected-devices-activities"),
+    "wpndatabase.db": ("notification-database", "windows-notifications"),
+    "notifications.db": ("notification-database", "windows-notifications"),
+}
+
+
+def _activity_database_records(
+    path: Path, source: HashedSnapshot, root: Path, artifact_type: str, source_format: str
+) -> Iterable[ArtifactRecord]:
+    record = build_activity_style_record(path, source, artifact_type, source_format, root=root)
+    rows = list(build_activity_style_row_records(record))
+    tables = record.details["sqlite_schema_inventory"]["tables"]
+    candidates = sum(len(table["normalized_timeline_samples"]) for table in tables)
+    partly_read = any(
+        len(table["normalized_timeline_samples"]) == ACTIVITY_ROW_LIMIT < int(table["row_count"] or 0) for table in tables
+    )
+    for table in tables:
+        table["normalized_timeline_samples"] = table["normalized_timeline_samples"][:SQLITE_TIMELINE_SAMPLE_LIMIT]
+    record.details.update(
+        {
+            "timeline_row_count": len(rows),
+            "timeline_row_limit": ACTIVITY_ROW_LIMIT,
+            "timeline_rows_truncated": candidates > len(rows) or partly_read,
+        }
+    )
+    yield record
+    yield from rows
+
+
+def _uwp_package_records(path: Path, root: Path) -> Iterable[ArtifactRecord]:
     stat_result = path.stat()
-    schema_inventory = sqlite_schema_inventory(path)
+    child_names = safe_child_names(path)
     profile_attribution = windows_user_profile_attribution(path, root=root)
-    package_index = uwp_package_index(root) if root else []
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="uwp-package",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-system-artifacts",
+            "parser_version": PARSER_VERSION,
+            "source_path": str(path.resolve()),
+            "source_format": "uwp-package-directory",
+            "package_name": path.name,
+            "package_identity": uwp_package_identity(path.name),
+            "profile_attribution": profile_attribution,
+            "child_names": child_names,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "coverage_status": "package-directory-inventory",
+            "reportability": "triage",
+            "parser_confidence": "medium",
+            "validation_required": True,
+            "validation_guidance": (
+                "UWP package directory is inventoried for app-activity pivots. App-specific schema parsing, "
+                "ActivitiesCache correlation, and notification DB row decoding are required before report-grade claims."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "uwp-app-specific-schema-parsers-required",
+                "activities-notifications-correlation-required",
+            ],
+        },
+    )
+
+
+def build_activity_style_record(
+    path: Path, source: HashedSnapshot, artifact_type: str, source_format: str, *, root: Path
+) -> ArtifactRecord:
+    stat_result = path.stat()
+    schema_inventory = sqlite_schema_inventory(path, timeline_limit=ACTIVITY_ROW_LIMIT)
+    profile_attribution = windows_user_profile_attribution(path, root=root)
+    package_index = uwp_package_index(root)
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)
     apply_uwp_package_correlation_to_schema_inventory(schema_inventory, package_index)
     return ArtifactRecord(
@@ -2227,7 +2321,7 @@ def build_activity_style_record(path: Path, artifact_type: str, source_format: s
         supported=True,
         details={
             **source_details(path, source_format),
-            "source_hashes": {"sha256": compute_sha256(path)},
+            "source_hashes": database_hashes(path, schema_inventory, source.hashes),
             "profile_attribution": profile_attribution,
             "uwp_package_index_count": len(package_index),
             "sqlite_schema_inventory": schema_inventory,
@@ -2274,7 +2368,7 @@ def build_activity_style_row_records(parent: ArtifactRecord) -> Iterable[Artifac
         if not isinstance(samples, list):
             continue
         for sample in samples:
-            if emitted >= 100:
+            if emitted >= ACTIVITY_ROW_LIMIT:
                 return
             if not isinstance(sample, Mapping):
                 continue
@@ -2467,14 +2561,15 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         except OSError:
             continue
         scanned += 1
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            continue
         if lowered_name in {"software", "software.dat"}:
-            sid_candidates.extend(profile_sid_candidates_from_native_blob(candidate, profile_token))
+            sid_candidates.extend(profile_sid_candidates_from_native_blob(data, candidate, profile_token))
         else:
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            sid_candidates.extend(profile_sid_candidates_from_text(text, candidate, profile_token))
+            digest = hashlib.sha256(data).hexdigest()
+            sid_candidates.extend(profile_sid_candidates_from_text(decode_text_auto(data), candidate, profile_token, digest))
     deduped: dict[str, dict[str, object]] = {}
     for item in sid_candidates:
         sid = str(item.get("sid") or "")
@@ -2483,7 +2578,7 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
     return list(deduped.values())[:10]
 
 
-def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str) -> list[dict[str, object]]:
+def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str, source_sha256: str) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
     current_sid = ""
     for line_number, line in enumerate(text.splitlines(), start=1):
@@ -2500,7 +2595,7 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
                 "sid": current_sid,
                 "source_path": str(source_path.resolve()),
                 "line_number": line_number,
-                "source_sha256": compute_sha256(source_path),
+                "source_sha256": source_sha256,
                 "basis": "profilelist-profileimagepath-reg-export",
                 "validation_required": True,
             }
@@ -2508,11 +2603,8 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
     return candidates
 
 
-def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: str) -> list[dict[str, object]]:
-    try:
-        blob = source_path.read_bytes()
-    except OSError:
-        return []
+def profile_sid_candidates_from_native_blob(blob: bytes, source_path: Path, profile_token: str) -> list[dict[str, object]]:
+    source_sha256 = hashlib.sha256(blob).hexdigest()
     candidates: list[dict[str, object]] = []
     profile_fragment = profile_token.replace("\\\\", "\\")
     for encoding, text in (
@@ -2520,7 +2612,7 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
         ("latin1", blob.decode("latin1", errors="ignore")),
     ):
         normalized_text = text.replace("\x00", "\n")
-        for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token):
+        for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token, source_sha256):
             candidate["basis"] = "profilelist-profileimagepath-native-string-scan"
             candidate["encoding"] = encoding
             annotate_native_profile_candidate_offsets(
@@ -2541,7 +2633,7 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
                 "sid": match.group("sid"),
                 "source_path": str(source_path.resolve()),
                 "line_number": None,
-                "source_sha256": compute_sha256(source_path),
+                "source_sha256": source_sha256,
                 "basis": "profilelist-profileimagepath-native-string-scan",
                 "encoding": encoding,
                 "validation_required": True,
@@ -2698,8 +2790,8 @@ def correlate_app_preview_to_uwp_package(
     }
 
 
-def explorer_cache_signature_profile(path: Path) -> dict[str, object]:
-    blob = read_prefix(path, 2 * 1024 * 1024)
+def explorer_cache_signature_profile(data: bytes) -> dict[str, object]:
+    blob = data[: 2 * 1024 * 1024]
     embedded_media_candidates = extract_embedded_media_candidates(blob)
     cache_entry_candidates = explorer_cache_entry_candidates(blob, embedded_media_candidates)
     signatures = {
@@ -2837,7 +2929,20 @@ def find_signature_offsets(blob: bytes, signature: bytes, *, limit: int = 25) ->
     return offsets
 
 
-def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
+def database_hashes(path: Path, inventory: Mapping[str, object], source_hashes: Mapping[str, str]) -> dict[str, str]:
+    """Digest of the database file the rows of ``inventory`` were read from (its working copy); ``source_hashes``
+    when no row was read."""
+    snapshot = inventory.get("source_snapshot")
+    files = snapshot.get("files") if isinstance(snapshot, Mapping) else None
+    for item in files if isinstance(files, list) else []:
+        if item.get("name") == path.name:
+            return {"sha256": str(item["sha256"])}
+    return dict(source_hashes)
+
+
+def sqlite_schema_inventory(
+    path: Path, *, max_tables: int = 40, max_columns: int = 80, timeline_limit: int = SQLITE_TIMELINE_SAMPLE_LIMIT
+) -> dict[str, object]:
     inventory: dict[str, object] = {
         "profile_version": "windows-system-sqlite-schema-inventory-v1",
         "opened_readonly": False,
@@ -2846,7 +2951,7 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
         "tables": [],
         "values_redacted": True,
     }
-    if read_prefix(path, 16) != b"SQLite format 3\x00":
+    if read_prefix(path, 16) != SQLITE_SIGNATURE:
         inventory["open_status"] = "not-sqlite-header"
         return inventory
     provenance: dict[str, object] = {}
@@ -2873,9 +2978,7 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
                         "semantic_profile": sqlite_table_semantic_profile(table_name, columns),
                         "redacted_row_samples": sqlite_redacted_row_samples(connection, table_name, columns),
                         "normalized_timeline_samples": sqlite_normalized_timeline_samples(
-                            connection,
-                            table_name,
-                            columns,
+                            connection, table_name, columns, limit=timeline_limit
                         ),
                     }
                 )
@@ -3029,7 +3132,7 @@ def sqlite_normalized_timeline_samples(
     table_name: str,
     columns: list[str],
     *,
-    limit: int = 10,
+    limit: int,
 ) -> list[dict[str, object]]:
     if not safe_sqlite_identifier(table_name) or not columns:
         return []
@@ -3602,13 +3705,16 @@ def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRe
         lowered = str(path).lower()
         suffix = path.suffix.lower()
         if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}:
-            yield build_webshell_candidate(path, root=root)
+            yield from source_records(_webshell_records, path, root, limit=WEB_LOG_SAMPLE_CHARS * 4)
+        elif path.name.lower().startswith("pfirewall.log"):
+            # WHY: this artifact is W3C-shaped too, but in local time and without requests: collect_firewall_logs owns it.
+            continue
         elif suffix in {".log", ".txt"} and any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
-            yield build_web_server_log_record(path, root)
+            yield from source_records(_web_server_log_records, path, root, limit=WEB_LOG_SAMPLE_CHARS * 4)
 
 
-def build_webshell_candidate(path: Path, *, root: Path | None = None) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
+def _webshell_records(path: Path, source: HashedSnapshot, root: Path) -> Iterable[ArtifactRecord]:
+    text = text_preview(source.read(), limit=WEB_LOG_SAMPLE_CHARS)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
     suspicious_terms = [
@@ -3631,12 +3737,12 @@ def build_webshell_candidate(path: Path, *, root: Path | None = None) -> Artifac
     ]
     suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
-    rule_sidecars = find_webshell_rule_sidecars(path)
-    iis_site_correlation = correlate_webshell_to_iis_config(root, path) if root else {"status": "not-evaluated", "matches": []}
-    web_log_correlation = correlate_webshell_to_web_logs(root, path) if root else {"status": "not-evaluated", "matches": []}
+    rule_sidecars = find_webshell_rule_sidecars(path, source.hashes["sha256"])
+    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
+    web_log_correlation = correlate_webshell_to_web_logs(root, path)
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
-    source_hash = compute_sha256(path)
+    source_hash = source.hashes["sha256"]
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -3650,7 +3756,7 @@ def build_webshell_candidate(path: Path, *, root: Path | None = None) -> Artifac
         timeline_correlation=timeline_correlation,
         risk_score=risk_score,
     )
-    return ArtifactRecord(
+    yield ArtifactRecord(
         provider=WindowsSystemArtifactsProvider.name,
         artifact_type="webshell-source-candidate",
         path=str(path.resolve()),
@@ -3851,7 +3957,7 @@ def stable_windows_system_json_sha256(value: Mapping[str, object] | Sequence[obj
     return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
 
 
-def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
+def find_webshell_rule_sidecars(path: Path, source_sha256: str) -> list[dict[str, object]]:
     candidates = [
         path.with_suffix(path.suffix + ".yara.json"),
         path.with_suffix(path.suffix + ".rulematch.json"),
@@ -3865,11 +3971,11 @@ def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
-        payload, status, error = load_webshell_rule_sidecar(candidate)
+        payload, status, error, digest = load_webshell_rule_sidecar(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
-            "sidecar_hashes": {"sha256": compute_sha256(candidate)},
-            "source_sha256": compute_sha256(path),
+            "sidecar_hashes": {"sha256": digest},
+            "source_sha256": source_sha256,
             "parse_status": status,
             "validation_status": "external-rule-sidecar-untrusted",
             "tool_hint": webshell_rule_tool_hint(candidate),
@@ -3883,14 +3989,20 @@ def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
     return sidecars
 
 
-def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) -> tuple[object | None, str, str]:
+def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) -> tuple[object | None, str, str, str]:
+    """``(payload, status, error, sha256)`` of one rule-match sidecar, all from one read."""
     try:
-        if path.stat().st_size > max_bytes:
-            return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return None, "parse-failed", str(exc)[:120]
-    return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
+        with hashed_snapshot(path, algorithms=("sha256",), retain=max_bytes) as source:
+            data, size, digest = source.read(), source.size, source.hashes["sha256"]
+    except OSError as exc:
+        return None, "parse-failed", str(exc)[:120], ""
+    if size > max_bytes:
+        return None, "too-large", f"sidecar exceeds {max_bytes} bytes", digest
+    try:
+        payload = json.loads(data.decode("utf-8", errors="replace"))
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return None, "parse-failed", str(exc)[:120], digest
+    return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", "", digest
 
 
 def webshell_rule_tool_hint(path: Path) -> str:
@@ -3994,7 +4106,11 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
         if log_path.suffix.lower() not in {".log", ".txt"} or not any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
             continue
         scanned_logs += 1
-        text = preview_text(log_path, limit=20_000)
+        try:
+            with hashed_snapshot(log_path, algorithms=("sha256",), retain=WEB_LOG_SAMPLE_CHARS * 4) as source:
+                text, log_sha256 = text_preview(source.read(), limit=WEB_LOG_SAMPLE_CHARS), source.hashes["sha256"]
+        except OSError:
+            continue
         parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
         rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
         for row in rows:
@@ -4020,7 +4136,7 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
             matches.append(
                 {
                     "log_path": str(log_path.resolve()),
-                    "log_sha256": compute_sha256(log_path),
+                    "log_sha256": log_sha256,
                     "log_format": parsed_log.get("format", "unknown"),
                     "method": row.get("cs-method") or row.get("method") or "",
                     "status": row.get("sc-status") or row.get("status") or "",
@@ -4115,18 +4231,19 @@ def iis_application_host_profiles(root: Path, *, max_configs: int = 20) -> list[
 def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str, object]:
     profile: dict[str, object] = {
         "config_path": str(config_path.resolve()),
-        "config_sha256": compute_sha256(config_path),
+        "config_sha256": "",
         "parse_status": "not-parsed",
         "sites": [],
         "application_pools": {},
     }
     try:
-        tree = safe_xml_parse(config_path)
+        with hashed_snapshot(config_path, algorithms=("sha256",), retain=XML_FILE_MAX_BYTES) as source:
+            profile["config_sha256"] = source.hashes["sha256"]
+            root_element = xml_root(source)
     except (OSError, ET.ParseError, UnsafeXmlError) as exc:
         profile["parse_status"] = "parse-failed"
         profile["error"] = str(exc)[:160]
         return profile
-    root_element = tree.getroot()
     application_pools: dict[str, dict[str, object]] = {}
     for pool in root_element.findall(".//applicationPools/add"):
         name = str(pool.attrib.get("name", ""))
@@ -4355,9 +4472,10 @@ def webshell_risk_score(
     return min(100, score)
 
 
-def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
-    lines = [line for line in text.splitlines() if line.strip()]
+def _web_server_log_records(path: Path, source: HashedSnapshot, root: Path) -> Iterable[ArtifactRecord]:
+    text = text_preview(source.read(), limit=WEB_LOG_SAMPLE_CHARS)
+    truncated = len(text) >= WEB_LOG_SAMPLE_CHARS
+    lines = [line for line in text.splitlines()[: -1 if truncated else None] if line.strip()]
     parsed_log = parse_web_server_log_lines(lines)
     request_file_correlation = correlate_web_requests_to_files(root, parsed_log)
     suspicious_lines = [
@@ -4366,15 +4484,17 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
         if any(token in line.lower() for token in ("cmd=", "powershell", "../", "eval", "base64", "upload"))
     ][:25]
     stat_result = path.stat()
-    return ArtifactRecord(
+    yield ArtifactRecord(
         provider=WindowsSystemArtifactsProvider.name,
         artifact_type="web-server-log",
         path=str(path.resolve()),
         supported=True,
         details={
             **source_details(path, "web-server-log"),
-            "source_hashes": {"sha256": compute_sha256(path)},
+            "source_hashes": source.hashes,
             "line_count_sampled": len(lines),
+            "scan_truncated": truncated,
+            "size": source.size,
             "parsed_log": parsed_log,
             "parsed_row_count": parsed_log.get("parsed_row_count", 0),
             "request_file_correlation": request_file_correlation,
@@ -4401,131 +4521,145 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
 
 
 def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
-    tasks_root = root.joinpath(*TASKS_ROOT)
+    tasks_root = evidence_path(root, *TASKS_ROOT)
     if not tasks_root.is_dir():
         return
     for path in sorted_evidence_files(tasks_root):
-        try:
-            xml_root = safe_xml_parse(path).getroot()
-        except (ET.ParseError, UnsafeXmlError, OSError):
-            continue
-        stat_result = path.stat()
-        action_details = task_action_details(xml_root)
-        # The summary fields come from one Exec node (command, arguments and
-        # working directory together), never from the first such element in
-        # the whole document, which would splice two actions into a command
-        # line the task does not contain.
-        primary_action = next((action for action in action_details if action["command"]), {})
-        command = str(primary_action.get("command") or "")
-        arguments = str(primary_action.get("arguments") or "")
-        working_directory = str(primary_action.get("working_directory") or "")
-        uri = first_text(xml_root, "URI") or "\\" + str(path.relative_to(tasks_root)).replace("/", "\\")
-        triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
-        trigger_details = task_trigger_details(xml_root)
-        principal_details = task_principal_details(xml_root)
-        temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
-        risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
-        validation_checks = task_scheduler_validation_checks(
-            command=command,
-            arguments=arguments,
-            working_directory=working_directory,
-            uri=uri,
-            risk_flags=risk_flags,
-            trigger_details=trigger_details,
-            action_details=action_details,
-            principal_details=principal_details,
-            temporal_profile=temporal_profile,
-        )
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="task-scheduler-task",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("task-scheduler", {
-                **source_details(path, "task-xml"),
-                "task_uri": uri,
-                "command": command,
-                "arguments": arguments,
-                "working_directory": working_directory,
-                "action_preview": " ".join(item for item in (command, arguments) if item).strip(),
-                "command_line": " ".join(item for item in (command, arguments) if item).strip(),
-                "executable_name": windows_executable_name(command),
-                "normalized_action": normalized_task_action(command, arguments, working_directory),
-                "actions": action_details,
-                "action_count": len(action_details),
-                "author": first_text(xml_root, "Author"),
-                "user_id": first_text(xml_root, "UserId"),
-                "run_level": first_text(xml_root, "RunLevel"),
-                "logon_type": first_text(xml_root, "LogonType"),
-                "principals": principal_details,
-                "principal_count": len(principal_details),
-                "hidden": parse_bool_text(first_text(xml_root, "Hidden")),
-                "trigger_types": triggers,
-                "trigger_details": trigger_details,
-                "trigger_count": len(trigger_details),
-                "start_boundaries": all_text(xml_root, "StartBoundary"),
-                "task_temporal_profile": temporal_profile,
-                "coverage_status": "task-xml-normalized",
-                "evidence_strength": "persistence-configuration",
-                "reportability": "triage",
-                "parser_confidence": "high" if command and uri else "medium",
-                "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
-                    "task-scheduler",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "risk_flags": risk_flags,
-                        "actions": action_details,
-                        "trigger_details": trigger_details,
-                        "task_temporal_profile": temporal_profile,
-                        "normalized_action": normalized_task_action(command, arguments, working_directory),
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "task-scheduler",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "task-scheduler-task",
-                        "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "task-scheduler",
-                    [
-                        f"task_uri={uri}",
-                        f"command={command}",
-                        f"trigger_count={len(trigger_details)}",
-                        f"principal_count={len(principal_details)}",
-                    ],
-                    validation_checks,
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "task-cache-registry-correlation-not-implemented",
-                    "task-security-descriptor-validation-not-implemented",
-                    "task-history-event-correlation-not-implemented",
+        yield from source_records(_task_records, path, tasks_root)
+
+
+def _task_records(path: Path, source: HashedSnapshot, tasks_root: Path) -> Iterable[ArtifactRecord]:
+    try:
+        task = xml_root(source)
+    except (ET.ParseError, UnsafeXmlError) as exc:
+        if decode_text_auto(source.read()[:512]).lstrip().startswith("<"):
+            yield unparsed_source_record(
+                WindowsSystemArtifactsProvider.name,
+                path,
+                error=str(exc),
+                source_hashes=source.hashes,
+                source_format="task-xml",
+                raw_preview=text_preview(source.read()),
+            )
+        return
+    stat_result = path.stat()
+    action_details = task_action_details(task)
+    # The summary fields come from one Exec node (command, arguments and
+    # working directory together), never from the first such element in
+    # the whole document, which would splice two actions into a command
+    # line the task does not contain.
+    primary_action = next((action for action in action_details if action["command"]), {})
+    command = str(primary_action.get("command") or "")
+    arguments = str(primary_action.get("arguments") or "")
+    working_directory = str(primary_action.get("working_directory") or "")
+    uri = first_text(task, "URI") or "\\" + str(path.relative_to(tasks_root)).replace("/", "\\")
+    triggers = [local_name(child.tag) for child in find_children(task, "Triggers")]
+    trigger_details = task_trigger_details(task)
+    principal_details = task_principal_details(task)
+    temporal_profile = task_temporal_profile(task, stat_result.st_mtime, trigger_details)
+    risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
+    validation_checks = task_scheduler_validation_checks(
+        command=command,
+        arguments=arguments,
+        working_directory=working_directory,
+        uri=uri,
+        risk_flags=risk_flags,
+        trigger_details=trigger_details,
+        action_details=action_details,
+        principal_details=principal_details,
+        temporal_profile=temporal_profile,
+    )
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="task-scheduler-task",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("task-scheduler", {
+            **source_details(path, "task-xml"),
+            "task_uri": uri,
+            "command": command,
+            "arguments": arguments,
+            "working_directory": working_directory,
+            "action_preview": " ".join(item for item in (command, arguments) if item).strip(),
+            "command_line": " ".join(item for item in (command, arguments) if item).strip(),
+            "executable_name": windows_executable_name(command),
+            "normalized_action": normalized_task_action(command, arguments, working_directory),
+            "actions": action_details,
+            "action_count": len(action_details),
+            "author": first_text(task, "Author"),
+            "user_id": next((item["user_id"] for item in principal_details if item["user_id"]), ""),
+            "run_level": first_text(task, "RunLevel"),
+            "logon_type": first_text(task, "LogonType"),
+            "principals": principal_details,
+            "principal_count": len(principal_details),
+            "hidden": parse_bool_text(first_text(task, "Hidden")),
+            "enabled": parse_bool_text(task_settings_text(task, "Enabled") or "true"),
+            "trigger_types": triggers,
+            "trigger_details": trigger_details,
+            "trigger_count": len(trigger_details),
+            "start_boundaries": all_text(task, "StartBoundary"),
+            "task_temporal_profile": temporal_profile,
+            "coverage_status": "task-xml-normalized",
+            "evidence_strength": "persistence-configuration",
+            "reportability": "triage",
+            "parser_confidence": "high" if command and uri else "medium",
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "core_accuracy_gates": system_core_accuracy_gates(
+                "task-scheduler",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "validation_checks": validation_checks,
+                    "risk_flags": risk_flags,
+                    "actions": action_details,
+                    "trigger_details": trigger_details,
+                    "task_temporal_profile": temporal_profile,
+                    "normalized_action": normalized_task_action(command, arguments, working_directory),
+                },
+            ),
+            "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
+            "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
+            "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
+            "commercial_uplift_evidence": system_commercial_uplift_evidence(
+                "task-scheduler",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "artifact_type": "task-scheduler-task",
+                    "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
+                    "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
+                },
+            ),
+            "forensic_review": system_forensic_review(
+                "task-scheduler",
+                [
+                    f"task_uri={uri}",
+                    f"command={command}",
+                    f"trigger_count={len(trigger_details)}",
+                    f"principal_count={len(principal_details)}",
                 ],
-                "validation_guidance": (
-                    "Task XML is normalized for triage. Correlate with TaskCache registry keys, task security descriptors, "
-                    "and task operational events before report-grade conclusions about creation, tampering, or execution."
-                ),
-                "risk_flags": risk_flags,
-                "risk_score": min(100, len(risk_flags) * 12),
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "task_file_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
-        )
+                validation_checks,
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "task-cache-registry-correlation-not-implemented",
+                "task-security-descriptor-validation-not-implemented",
+                "task-history-event-correlation-not-implemented",
+            ],
+            "validation_guidance": (
+                "Task XML is normalized for triage. Correlate with TaskCache registry keys, task security descriptors, "
+                "and task operational events before report-grade conclusions about creation, tampering, or execution."
+            ),
+            "risk_flags": risk_flags,
+            "risk_score": min(100, len(risk_flags) * 12),
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "task_file_modified_at",
+            "source_hashes": source.hashes,
+            "raw_preview": text_preview(source.read()),
+        }, source.read()),
+    )
 
 
 def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -4535,87 +4669,93 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         lower_path = str(path).lower().replace("/", "\\")
         if not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
             continue
-        text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
-        profile = defender_policy_profile(text)
-        if not profile["policy_entries"]:
-            continue
-        stat_result = path.stat()
-        validation_checks = {
-            "policy_source_readable": True,
-            "policy_entries_present": True,
-            "exclusion_or_disabled_control_present": bool(
-                profile["exclusion_entries"] or profile["disabled_protection_entries"]
+        yield from source_records(_defender_policy_records, path, limit=DEFENDER_POLICY_SCAN_LIMIT)
+
+
+def _defender_policy_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    text = decode_text_auto(source.read())
+    profile = defender_policy_profile(text)
+    if not profile["policy_entries"]:
+        return
+    stat_result = path.stat()
+    validation_checks = {
+        "policy_source_readable": True,
+        "policy_entries_present": True,
+        "exclusion_or_disabled_control_present": bool(
+            profile["exclusion_entries"] or profile["disabled_protection_entries"]
+        ),
+        "defender_eventlog_correlated": False,
+        "mpcmdrun_history_correlated": False,
+        "registry_hive_transaction_replayed": False,
+    }
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="defender-policy-artifact",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("defender", {
+            **source_details(path, "defender-policy-export"),
+            "coverage_status": "defender-policy-tamper-pivot",
+            "reportability": "triage",
+            "parser_confidence": profile["parser_confidence"],
+            "validation_required": True,
+            "validation_guidance": (
+                "Defender policy/exclusion values are normalized from registry or MpPreference-style exports. "
+                "Correlate with Defender EVTX 5007, MPLog, registry transaction logs, process creation, and "
+                "authorized admin change records before report-grade tampering conclusions."
             ),
-            "defender_eventlog_correlated": False,
-            "mpcmdrun_history_correlated": False,
-            "registry_hive_transaction_replayed": False,
-        }
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="defender-policy-artifact",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("defender", {
-                **source_details(path, "defender-policy-export"),
-                "coverage_status": "defender-policy-tamper-pivot",
-                "reportability": "triage",
-                "parser_confidence": profile["parser_confidence"],
-                "validation_required": True,
-                "validation_guidance": (
-                    "Defender policy/exclusion values are normalized from registry or MpPreference-style exports. "
-                    "Correlate with Defender EVTX 5007, MPLog, registry transaction logs, process creation, and "
-                    "authorized admin change records before report-grade tampering conclusions."
-                ),
-                "defender_policy_profile": profile,
-                "policy_entries": profile["policy_entries"],
-                "exclusion_entries": profile["exclusion_entries"],
-                "disabled_protection_entries": profile["disabled_protection_entries"],
-                "tamper_entries": profile["tamper_entries"],
-                "risk_flags": defender_policy_risk_flags(profile),
-                "risk_score": min(100, 25 + len(defender_policy_risk_flags(profile)) * 15),
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
-                    "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "interesting_entries": [
-                            entry["name"] for entry in profile["policy_entries"][:25]
-                        ],
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "forensic_review": system_forensic_review(
-                    "defender",
-                    [
-                        f"policy_entry_count={profile['policy_entry_count']}",
-                        f"exclusion_count={len(profile['exclusion_entries'])}",
-                        f"disabled_control_count={len(profile['disabled_protection_entries'])}",
+            "defender_policy_profile": profile,
+            "scan_truncated": source.size > DEFENDER_POLICY_SCAN_LIMIT,
+            "unscanned_bytes": max(0, source.size - DEFENDER_POLICY_SCAN_LIMIT),
+            "policy_entries": profile["policy_entries"],
+            "exclusion_entries": profile["exclusion_entries"],
+            "disabled_protection_entries": profile["disabled_protection_entries"],
+            "tamper_entries": profile["tamper_entries"],
+            "risk_flags": defender_policy_risk_flags(profile),
+            "risk_score": min(100, 25 + len(defender_policy_risk_flags(profile)) * 15),
+            "validation_checks": validation_checks,
+            "core_accuracy_gates": system_core_accuracy_gates(
+                "defender",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "validation_checks": validation_checks,
+                    "interesting_entries": [
+                        entry["name"] for entry in profile["policy_entries"][:25]
                     ],
-                    validation_checks,
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "defender-event-policy-and-quarantine-correlation-required",
-                    "registry-transaction-replay-required",
-                    "administrator-change-attribution-required",
+                },
+            ),
+            "system_validation_matrix": system_validation_matrix("defender", validation_checks),
+            "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
+            "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
+            "forensic_review": system_forensic_review(
+                "defender",
+                [
+                    f"policy_entry_count={profile['policy_entry_count']}",
+                    f"exclusion_count={profile['exclusion_entry_count']}",
+                    f"disabled_control_count={profile['disabled_protection_entry_count']}",
                 ],
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "defender_policy_source_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": text[:600],
-            }),
-        )
+                validation_checks,
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "defender-event-policy-and-quarantine-correlation-required",
+                "registry-transaction-replay-required",
+                "administrator-change-attribution-required",
+            ],
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "defender_policy_source_modified_at",
+            "source_hashes": source.hashes,
+            "raw_preview": text[:600],
+        }, source.read()),
+    )
 
 
 def defender_policy_profile(text: str) -> dict[str, object]:
     entries: list[dict[str, object]] = []
     current_key = ""
-    for line in text.splitlines()[:2000]:
+    for line in text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
@@ -4627,18 +4767,19 @@ def defender_policy_profile(text: str) -> dict[str, object]:
             entry = defender_policy_entry_from_preference_line(stripped)
         if entry is not None:
             entries.append(entry)
-        if len(entries) >= 200:
-            break
     exclusions = [entry for entry in entries if entry["category"] == "exclusion"]
     disabled_controls = [entry for entry in entries if entry["category"] == "protection-disabled"]
     tamper_entries = [entry for entry in entries if entry["category"] == "tamper-protection"]
     return {
         "profile_version": "defender-policy-profile-v1",
         "policy_entry_count": len(entries),
-        "policy_entries": entries,
+        "policy_entries": entries[:200],
         "exclusion_entries": exclusions[:80],
+        "exclusion_entry_count": len(exclusions),
         "disabled_protection_entries": disabled_controls[:80],
+        "disabled_protection_entry_count": len(disabled_controls),
         "tamper_entries": tamper_entries[:40],
+        "entries_truncated": len(entries) > 200 or max(len(exclusions), len(disabled_controls)) > 80 or len(tamper_entries) > 40,
         "values_are_candidates": True,
         "parser_confidence": "high" if disabled_controls or exclusions else ("medium" if entries else "none"),
         "validation_required": True,
@@ -4655,7 +4796,7 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
     if not match:
         return None
     key_lower = current_key.lower()
-    name = match.group("name").strip()
+    name = match.group("name").strip().replace("\\\\", "\\")
     name_lower = name.lower()
     if "windows defender" not in key_lower and name_lower not in DEFENDER_PROTECTION_DISABLE_NAMES:
         return None
@@ -4733,254 +4874,278 @@ DEFENDER_INTERESTING_EXCERPT_LIMIT = 25
 
 
 def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
-    support_root = root.joinpath(*DEFENDER_SUPPORT_ROOT)
+    support_root = evidence_path(root, *DEFENDER_SUPPORT_ROOT)
     if not support_root.is_dir():
         return
     for path in sorted(support_root.glob("MPLog*.log"), key=lambda item: item.name.lower()):
         if not path.is_file():
             continue
-        # Every line is counted: the summary counts cover the whole log. Only the
-        # quoted excerpt list is bounded, and that bound is stated in the row.
-        lines = read_lines(path, limit=None)
-        all_interesting = [
-            line
-            for line in lines
-            if any(token in line.lower() for token in ("threat", "malware", "quarantine", "exclusion", "remediation"))
-        ]
-        interesting = all_interesting[:DEFENDER_INTERESTING_EXCERPT_LIMIT]
-        stat_result = path.stat()
-        validation_checks = {
-            "log_readable": True,
-            "interesting_entries_present": bool(interesting),
-            "threat_or_quarantine_terms_present": any(
-                any(token in line.lower() for token in ("threat", "malware", "quarantine"))
-                for line in all_interesting
+        yield from source_records(_defender_support_records, path)
+
+
+def _defender_support_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    # Every line is counted: the summary counts cover the whole log. Only the
+    # quoted excerpt list is bounded, and that bound is stated in the row.
+    lines = decode_text_auto(source.read()).splitlines()
+    all_interesting = [
+        line
+        for line in lines
+        if any(token in line.lower() for token in ("threat", "malware", "quarantine", "exclusion", "remediation"))
+    ]
+    interesting = all_interesting[:DEFENDER_INTERESTING_EXCERPT_LIMIT]
+    stat_result = path.stat()
+    validation_checks = {
+        "log_readable": True,
+        "interesting_entries_present": bool(interesting),
+        "threat_or_quarantine_terms_present": any(
+            any(token in line.lower() for token in ("threat", "malware", "quarantine"))
+            for line in all_interesting
+        ),
+        "defender_eventlog_correlated": False,
+        "mpcmdrun_history_correlated": False,
+        "signature_version_validated": False,
+    }
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="defender-support-log",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("defender", {
+            **source_details(path, "text-log"),
+            "entry_count": len(lines),
+            "interesting_entry_count": len(all_interesting),
+            "interesting_entries": interesting,
+            "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
+            "interesting_entries_truncated": len(all_interesting) > len(interesting),
+            "coverage_status": "defender-mplog-triage",
+            "reportability": "triage",
+            "parser_confidence": "medium",
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "core_accuracy_gates": system_core_accuracy_gates(
+                "defender",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "validation_checks": validation_checks,
+                    "interesting_entries": interesting,
+                },
             ),
-            "defender_eventlog_correlated": False,
-            "mpcmdrun_history_correlated": False,
-            "signature_version_validated": False,
-        }
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="defender-support-log",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("defender", {
-                **source_details(path, "text-log"),
-                "entry_count": len(lines),
-                "interesting_entry_count": len(all_interesting),
-                "interesting_entries": interesting,
-                "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
-                "interesting_entries_truncated": len(all_interesting) > len(interesting),
-                "coverage_status": "defender-mplog-triage",
-                "reportability": "triage",
-                "parser_confidence": "medium",
-                "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
-                    "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "interesting_entries": interesting,
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "defender-support-log",
-                        "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "defender",
-                    [f"entry_count={len(lines)}", f"interesting_entry_count={len(all_interesting)}"],
-                    validation_checks,
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "defender_support_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": "\n".join(lines[:5]),
-            }),
-        )
+            "system_validation_matrix": system_validation_matrix("defender", validation_checks),
+            "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
+            "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
+            "commercial_uplift_evidence": system_commercial_uplift_evidence(
+                "defender",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "artifact_type": "defender-support-log",
+                    "system_validation_matrix": system_validation_matrix("defender", validation_checks),
+                    "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
+                },
+            ),
+            "forensic_review": system_forensic_review(
+                "defender",
+                [f"entry_count={len(lines)}", f"interesting_entry_count={len(all_interesting)}"],
+                validation_checks,
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "defender_support_log_modified_at",
+            "source_hashes": source.hashes,
+            "raw_preview": "\n".join(lines[:5]),
+        }, source.read()),
+    )
 
 
 def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
     for parts in FIREWALL_LOG_PATHS:
-        path = root.joinpath(*parts)
+        path = evidence_path(root, *parts)
         if not path.is_file():
             continue
-        rows = parse_firewall_log(path)
-        stat_result = path.stat()
-        validation_checks = {
-            "w3c_fields_present": bool(rows),
-            "blocked_entries_present": any(row.get("action", "").upper() == "DROP" for row in rows),
-            "allowed_entries_present": any(row.get("action", "").upper() == "ALLOW" for row in rows),
-            "firewall_rule_store_correlated": False,
-            "firewall_policy_export_validated": False,
-        }
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="firewall-log",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("firewall", {
-                **source_details(path, "w3c-log"),
-                "entry_count": len(rows),
-                "blocked_count": sum(1 for row in rows if row.get("action", "").upper() == "DROP"),
-                "sample_entries": rows[:20],
-                "coverage_status": "firewall-w3c-log-normalized",
-                "reportability": "triage",
-                "parser_confidence": "medium" if rows else "low",
-                "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
-                    "firewall",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "sample_entries": rows[:20],
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "firewall",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "firewall-log",
-                        "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "firewall",
-                    [
-                        f"entry_count={len(rows)}",
-                        f"blocked_count={sum(1 for row in rows if row.get('action', '').upper() == 'DROP')}",
-                    ],
-                    validation_checks,
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "firewall_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
-        )
+        yield from source_records(_firewall_log_records, path)
+
+
+def _firewall_log_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    lines = decode_text_auto(source.read()).splitlines()
+    rows = parse_firewall_log(lines)
+    time_format = next((line.partition(":")[2].strip().lower() for line in lines[:50] if line.lower().startswith("#time format:")), "")
+    times = [f"{row['date']} {row['time']}" for row in rows if row.get("date") and row.get("time")]
+    first_time, last_time = (times[0], times[-1]) if times else ("", "")
+    stat_result = path.stat()
+    validation_checks = {
+        "w3c_fields_present": bool(rows),
+        "blocked_entries_present": any(row.get("action", "").upper() == "DROP" for row in rows),
+        "allowed_entries_present": any(row.get("action", "").upper() == "ALLOW" for row in rows),
+        "firewall_rule_store_correlated": False,
+        "firewall_policy_export_validated": False,
+    }
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="firewall-log",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("firewall", {
+            **source_details(path, "w3c-log"),
+            "entry_count": len(rows),
+            "blocked_count": sum(1 for row in rows if row.get("action", "").upper() == "DROP"),
+            "sample_entries": rows[:20],
+            "sample_entries_truncated": len(rows) > 20,
+            "first_entry_time": first_time,
+            "last_entry_time": last_time,
+            "entry_time_zone": time_format or "local-unknown",
+            "coverage_status": "firewall-w3c-log-normalized",
+            "reportability": "triage",
+            "parser_confidence": "medium" if rows else "low",
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "core_accuracy_gates": system_core_accuracy_gates(
+                "firewall",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "validation_checks": validation_checks,
+                    "sample_entries": rows[:20],
+                },
+            ),
+            "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
+            "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
+            "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
+            "commercial_uplift_evidence": system_commercial_uplift_evidence(
+                "firewall",
+                {
+                    "source_path": str(path.resolve()),
+                    "source_hashes": source.hashes,
+                    "artifact_type": "firewall-log",
+                    "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
+                    "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
+                },
+            ),
+            "forensic_review": system_forensic_review(
+                "firewall",
+                [
+                    f"entry_count={len(rows)}",
+                    f"blocked_count={sum(1 for row in rows if row.get('action', '').upper() == 'DROP')}",
+                ],
+                validation_checks,
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "firewall_log_modified_at",
+            "source_hashes": source.hashes,
+            "raw_preview": text_preview(source.read()),
+        }, source.read()),
+    )
 
 
 def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     candidates: list[Path] = []
-    programdata = root.joinpath(*WER_ROOTS[0])
+    programdata = evidence_path(root, *WER_ROOTS[0])
     if programdata.is_dir():
         candidates.extend(path for path in iter_evidence_paths(programdata, "Report.wer") if path.is_file())
-    users = root / "Users"
+    users = evidence_path(root, "Users")
     if users.is_dir():
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
-        fields = parse_key_value_file(path, limit=None)
-        stat_result = path.stat()
-        normalized = normalized_wer_report(path, fields)
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="wer-report",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("wer", {
-                **source_details(path, "wer"),
-                "event_type": fields.get("EventType", ""),
-                "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
-                "module": fields.get("FaultModuleName", ""),
-                "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
-                **normalized,
-                "fields": fields,
-                # Host mtime of the acquired copy: provenance only, never an event.
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
-        )
+        yield from source_records(_wer_report_records, path)
+
+
+def _wer_report_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    fields = parse_key_values(decode_text_auto(source.read()).splitlines())
+    stat_result = path.stat()
+    normalized = normalized_wer_report(path, fields, source.hashes)
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="wer-report",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("wer", {
+            **source_details(path, "wer"),
+            "event_type": fields.get("EventType", ""),
+            "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
+            "module": fields.get("FaultModuleName", ""),
+            "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
+            **normalized,
+            "fields": fields,
+            # Host mtime of the acquired copy: provenance only, never an event.
+            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            "source_hashes": source.hashes,
+            "raw_preview": text_preview(source.read()),
+        }, source.read()),
+    )
 
 
 def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
-    repository = root.joinpath(*WMI_REPOSITORY_ROOT)
+    repository = evidence_path(root, *WMI_REPOSITORY_ROOT)
     if not repository.is_dir():
         return
     for path in sorted_evidence_files(repository):
         if path.name.upper() not in WMI_REPOSITORY_NAMES and path.suffix.upper() not in WMI_REPOSITORY_SUFFIXES:
             continue
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-        blob = read_prefix(path, WMI_SCAN_LIMIT)
-        occurrences = wmi_repository_string_occurrences(blob)
-        scan_truncated = len(blob) < stat_result.st_size
-        # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
-        # INDEX.BTR 은 해시된 키, MAPPING*.MAP 은 페이지 번호만 담는다.
-        candidates = (
-            wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
-        )
-        pivots = wmi_repository_pivots(path, blob, occurrences, candidates)
-        shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
+        yield from source_records(_wmi_repository_records, path, repository, limit=WMI_SCAN_LIMIT)
+
+
+def _wmi_repository_records(path: Path, source: HashedSnapshot, repository: Path) -> Iterable[ArtifactRecord]:
+    stat_result = path.stat()
+    source_hashes = source.hashes
+    modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+    blob = source.read()
+    occurrences = wmi_repository_string_occurrences(blob)
+    scan_truncated = len(blob) < source.size
+    # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
+    # INDEX.BTR 은 해시된 키, MAPPING*.MAP 은 페이지 번호만 담는다.
+    candidates = (
+        wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
+    )
+    pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
+    shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="wmi-repository-file",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("wmi", {
+            **source_details(path, "wmi-repository"),
+            "entry_name": path.name,
+            "relative_repository_path": str(path.relative_to(repository)),
+            "size": source.size,
+            "modified_at": modified_at,
+            "timestamp": modified_at,
+            "timestamp_source": "wmi_repository_modified_at",
+            "source_hashes": source_hashes,
+            **pivots,
+            "scan_truncated": scan_truncated,
+            "unscanned_bytes": max(0, source.size - len(blob)),
+            "persistence_candidate_total": len(candidates),
+            "persistence_candidate_shown": len(shown),
+            "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
+            "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
+            "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
+            "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
+        }, blob),
+    )
+    for index, candidate in enumerate(shown):
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="wmi-repository-file",
+            artifact_type="wmi-persistence-candidate",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("wmi", {
-                **source_details(path, "wmi-repository"),
-                "entry_name": path.name,
-                "relative_repository_path": str(path.relative_to(repository)),
-                "size": stat_result.st_size,
-                "modified_at": modified_at,
-                "timestamp": modified_at,
-                "timestamp_source": "wmi_repository_modified_at",
-                "source_hashes": source_hashes,
-                **pivots,
-                "scan_truncated": scan_truncated,
-                "unscanned_bytes": max(0, stat_result.st_size - len(blob)),
-                "persistence_candidate_total": len(candidates),
-                "persistence_candidate_shown": len(shown),
-                "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
-                "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
-            }),
+            details=wmi_persistence_candidate_details(
+                path,
+                repository,
+                candidate,
+                index=index,
+                source_hashes=source_hashes,
+                modified_at=modified_at,
+                scan_bytes=len(blob),
+                scan_truncated=scan_truncated,
+                total=len(candidates),
+            ),
         )
-        for index, candidate in enumerate(shown):
-            yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
-                artifact_type="wmi-persistence-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details=wmi_persistence_candidate_details(
-                    path,
-                    repository,
-                    candidate,
-                    index=index,
-                    source_hashes=source_hashes,
-                    modified_at=modified_at,
-                    scan_bytes=len(blob),
-                    scan_truncated=scan_truncated,
-                    total=len(candidates),
-                ),
-            )
 
 
 def wmi_persistence_candidate_details(
@@ -5058,34 +5223,39 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*Zone.Identifier"), key=lambda item: str(item).lower()):
         if not path.is_file():
             continue
-        match = ZONE_IDENTIFIER_PATTERN.match(path.name)
-        target_name = match.group("target") if match else path.name
-        fields = parse_key_value_file(path)
-        stat_result = path.stat()
-        zone_id = fields.get("ZoneId", "")
-        yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
-            artifact_type="zone-identifier",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "ini-ads-export"),
-                "target_name": target_name,
-                # 대상 파일의 전체 경로: ":Zone.Identifier" 를 떼면 원본 파일이다. 계열이
-                # host_file_path 를 기본 열로 두는데 백엔드가 내지 않아 공백이었다.
-                "host_file_path": zone_host_file_path(path),
-                "stream_name": path.name.split(":", 1)[1] if ":" in path.name else "Zone.Identifier",
-                "zone_id": zone_id,
-                # 숫자만으로는 읽히지 않는다. 3 이 인터넷이라는 걸 외우게 하지 않는다.
-                "zone_name": ZONE_ID_NAMES_KO.get(zone_id, ""),
-                "referrer_url": fields.get("ReferrerUrl", ""),
-                "host_url": fields.get("HostUrl", ""),
-                "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
-                "fields": fields,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "raw_preview": preview_text(path),
-            },
-        )
+        yield from source_records(_zone_identifier_records, path)
+
+
+def _zone_identifier_records(path: Path, source: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    match = ZONE_IDENTIFIER_PATTERN.match(path.name)
+    target_name = match.group("target") if match else path.name
+    fields = parse_key_values(decode_text_auto(source.read()).splitlines()[:300])
+    stat_result = path.stat()
+    zone_id = fields.get("ZoneId", "")
+    yield ArtifactRecord(
+        provider=WindowsSystemArtifactsProvider.name,
+        artifact_type="zone-identifier",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "ini-ads-export"),
+            "source_hashes": source.hashes,
+            "target_name": target_name,
+            # 대상 파일의 전체 경로: ":Zone.Identifier" 를 떼면 원본 파일이다. 계열이
+            # host_file_path 를 기본 열로 두는데 백엔드가 내지 않아 공백이었다.
+            "host_file_path": zone_host_file_path(path),
+            "stream_name": path.name.split(":", 1)[1] if ":" in path.name else "Zone.Identifier",
+            "zone_id": zone_id,
+            # 숫자만으로는 읽히지 않는다. 3 이 인터넷이라는 걸 외우게 하지 않는다.
+            "zone_name": ZONE_ID_NAMES_KO.get(zone_id, ""),
+            "referrer_url": fields.get("ReferrerUrl", ""),
+            "host_url": fields.get("HostUrl", ""),
+            "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
+            "fields": fields,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "raw_preview": text_preview(source.read()),
+        },
+    )
 
 
 def source_details(path: Path, source_format: str) -> dict[str, object]:
@@ -5179,9 +5349,20 @@ def task_action_details(root: ET.Element) -> list[dict[str, object]]:
                 "command_line": " ".join(item for item in (command, arguments) if item).strip(),
                 "executable_name": windows_executable_name(command),
                 "path_category": windows_path_category(command, " ".join((arguments, working_directory))),
+                **(
+                    {"class_id": first_text(action, "ClassId"), "com_data": first_text(action, "Data")}
+                    if action_type == "ComHandler"
+                    else {}
+                ),
             }
         )
     return actions
+
+
+def task_settings_text(root: ET.Element, name: str) -> str:
+    settings = first_element(root, "Settings")
+    child = next((item for item in settings if local_name(item.tag) == name), None) if settings is not None else None
+    return (child.text or "").strip() if child is not None else ""
 
 
 def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
@@ -5534,9 +5715,10 @@ def system_commercial_uplift_evidence(artifact_family: str, details: Mapping[str
     }
 
 
-def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object]) -> dict[str, object]:
+def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object], data: bytes) -> dict[str, object]:
+    """``details`` with their citation and manifest blocks; ``data`` is the source content the row was parsed from."""
     enriched = dict(details)
-    citation_profile = system_source_citation_profile(artifact_family, enriched)
+    citation_profile = system_source_citation_profile(artifact_family, enriched, data)
     enriched["system_source_citation_profile"] = citation_profile
     enriched["system_source_citation_profile_hash"] = citation_profile["profile_sha256"]
     enriched["commercial_uplift_evidence"] = system_commercial_uplift_evidence(artifact_family, enriched)
@@ -5905,13 +6087,12 @@ def system_reportability_decision(
     }
 
 
-def system_source_citation_profile(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
+def system_source_citation_profile(artifact_family: str, details: Mapping[str, object], data: bytes) -> dict[str, object]:
     hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    source_path = Path(str(details.get("source_path") or "")) if details.get("source_path") else None
     semantics = system_manifest_semantics(artifact_family, details)
     field_citations = system_field_citations(artifact_family, semantics, details)
-    line_references = source_line_references(source_path, field_citations)
-    binary_refs = source_binary_offset_references(source_path, field_citations, artifact_family)
+    line_references = source_line_references(data, field_citations)
+    binary_refs = source_binary_offset_references(data, field_citations, artifact_family)
     report_grade = (
         details.get("system_report_grade_assessment")
         if isinstance(details.get("system_report_grade_assessment"), Mapping)
@@ -6069,16 +6250,10 @@ def system_field_structure(artifact_family: str, field: str) -> str:
 
 
 def source_line_references(
-    source_path: Path | None,
+    data: bytes,
     field_citations: Sequence[Mapping[str, object]],
 ) -> list[dict[str, object]]:
-    if source_path is None or not source_path.is_file():
-        return []
-    try:
-        text = read_bounded_text(source_path, limit=512 * 1024)
-    except OSError:
-        return []
-    lines = text.splitlines()
+    lines = decode_text_auto(data[: 512 * 1024]).splitlines()
     refs: list[dict[str, object]] = []
     seen: set[tuple[str, int]] = set()
     for citation in field_citations:
@@ -6120,13 +6295,13 @@ def first_line_containing(lines: Sequence[str], value: str) -> tuple[int, str]:
 
 
 def source_binary_offset_references(
-    source_path: Path | None,
+    blob: bytes,
     field_citations: Sequence[Mapping[str, object]],
     artifact_family: str,
 ) -> list[dict[str, object]]:
-    if artifact_family != "wmi" or source_path is None or not source_path.is_file():
+    if artifact_family != "wmi":
         return []
-    blob = read_prefix(source_path, WMI_SCAN_LIMIT)
+    lowered = blob.lower()
     refs: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
     for citation in field_citations:
@@ -6137,7 +6312,7 @@ def source_binary_offset_references(
             needle = value.encode(encoding, errors="ignore")
             if not needle:
                 continue
-            offset = blob.lower().find(needle.lower())
+            offset = lowered.find(needle.lower())
             if offset < 0:
                 continue
             key = (str(citation.get("field") or ""), offset, encoding)
@@ -6553,7 +6728,7 @@ def wer_signature_fields(fields: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
-def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, object]:
+def normalized_wer_report(path: Path, fields: dict[str, str], source_hashes: Mapping[str, str]) -> dict[str, object]:
     signature = wer_signature_fields(fields)
     app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
@@ -6610,7 +6785,7 @@ def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, objec
             "wer",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "validation_checks": validation_checks,
                 "report_id": report_id,
                 "problem_signature": wer_problem_signature(fields),
@@ -6623,7 +6798,7 @@ def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, objec
             "wer",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "artifact_type": "wer-report",
                 "system_validation_matrix": system_validation_matrix("wer", validation_checks),
                 "system_report_grade_assessment": system_report_grade_assessment("wer", validation_checks),
@@ -6742,29 +6917,7 @@ def decode_text_auto(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def read_lines(path: Path, *, limit: int | None) -> list[str]:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return []
-    return decode_text_auto(data).splitlines()[:limit]
-
-
-def read_bounded_text(path: Path, *, limit: int) -> str:
-    try:
-        data = path.read_bytes()[:limit]
-    except OSError:
-        return ""
-    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
-    return data.decode(encoding, errors="replace")
-
-
-def preview_text(path: Path, *, limit: int = 600) -> str:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return ""
-    # Decode a bounded prefix (UTF-16 needs twice the bytes per character).
+def text_preview(data: bytes, *, limit: int = 600) -> str:
     return decode_text_auto(data[: max(limit * 4, 4096)])[:limit]
 
 
@@ -6775,10 +6928,10 @@ def safe_child_names(path: Path, *, limit: int = 25) -> list[str]:
         return []
 
 
-def parse_firewall_log(path: Path) -> list[dict[str, str]]:
+def parse_firewall_log(lines: Iterable[str]) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     fields: list[str] = []
-    for line in read_lines(path, limit=500):
+    for line in lines:
         if line.startswith("#Fields:"):
             fields = line.removeprefix("#Fields:").strip().split()
             continue
@@ -6789,7 +6942,7 @@ def parse_firewall_log(path: Path) -> list[dict[str, str]]:
     return rows
 
 
-def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, str]:
+def parse_key_values(lines: Iterable[str]) -> dict[str, str]:
     """``key=value`` 줄을 읽는다. 널 바이트는 떼어낸다.
 
     ``str.strip()`` 은 공백만 떼고 ``\\x00`` 은 남긴다. Zone.Identifier 같은 ADS 는 널로
@@ -6797,7 +6950,7 @@ def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, st
     나왔다 — 화면에도 그대로 찍히고 ``"2"`` 와 비교해도 걸리지 않는다.
     """
     fields: dict[str, str] = {}
-    for line in read_lines(path, limit=limit):
+    for line in lines:
         stripped = line.strip().strip("\x00").strip()
         if not stripped or stripped.startswith("[") or "=" not in stripped:
             continue
@@ -6853,6 +7006,12 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
         script = []
         commands = []
+        fields = {value.casefold() for value in window}
+        properties = [
+            name for name in WMI_PERSISTENCE_PROPERTY_MARKERS
+            if name.casefold() in fields
+            or (name not in ("ExecutablePath", "CommandLineTemplate") and any(name in value for value in window))
+        ]
         if matched[0][0] == "ActiveScriptEventConsumer":
             has_script_filename = any(value.casefold() == "scriptfilename" for value in window)
             script = [
@@ -6861,9 +7020,8 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
             ][:10]
         elif matched[0][0] == "CommandLineEventConsumer":
-            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
+            commands = wmi_command_candidates(window, properties)[:10]
         urls = regex_candidates(window, URL_RE)[:10]
-        properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
         # 식별자 문자열. 클래스/속성 이름, 경로, URL, 질의문은 뺀다.
         names = [
@@ -6915,6 +7073,8 @@ def wmi_repository_pivots(
     blob: bytes,
     occurrences: Sequence[Mapping[str, object]],
     candidates: Sequence[Mapping[str, object]] = (),
+    *,
+    source_hashes: Mapping[str, str],
 ) -> dict[str, object]:
     strings = unique_strings([str(item.get("text") or "") for item in occurrences])
     interesting = [
@@ -6953,7 +7113,7 @@ def wmi_repository_pivots(
             "wmi",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "validation_checks": validation_checks,
                 "interesting_strings": interesting,
                 "path_candidates": path_candidates,
@@ -6967,7 +7127,7 @@ def wmi_repository_pivots(
             "wmi",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "artifact_type": "wmi-repository-file",
                 "scan_bytes": len(blob),
                 "system_validation_matrix": system_validation_matrix("wmi", validation_checks),

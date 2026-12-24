@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -13,7 +14,13 @@ from typing import BinaryIO
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import SNAPSHOT_MEMORY_LIMIT, file_hashes, hashed_source_or_refusal
+from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    changed_source_record,
+    file_hashes,
+    hashed_source_or_refusal,
+    unreadable_source_record,
+)
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
 from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
@@ -56,7 +63,7 @@ WINDOWS_SEARCH_CAPABILITIES = {
     "content_candidate_string_scan": True,
     "native_ese_catalog_decode": True,
     "native_table_schema_decode": True,
-    "native_row_level_decode": True,
+    "native_row_level_decode": False,
     "native_deleted_state_decode": False,
     "native_timestamp_decode": False,
     "native_space_tree_decode": False,
@@ -166,12 +173,7 @@ class WindowsSearchIndexProvider:
         seen: set[Path] = set()
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
-            inventory = build_edb_inventory_record(edb_path)
-            records.append(inventory)
-            records.extend(build_edb_pivot_records(edb_path, inventory.details))
-            records.extend(build_edb_page_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_table_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_row_candidate_records(edb_path, inventory.details))
+            records.extend(edb_records(edb_path))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
@@ -189,12 +191,7 @@ class WindowsSearchIndexProvider:
                 continue
             lowered = str(path.relative_to(root)).lower()
             if path.name.lower() == "windows.edb":
-                inventory = build_edb_inventory_record(path)
-                records.append(inventory)
-                records.extend(build_edb_pivot_records(path, inventory.details))
-                records.extend(build_edb_page_candidate_records(path, inventory.details))
-                records.extend(build_edb_table_candidate_records(path, inventory.details))
-                records.extend(build_edb_row_candidate_records(path, inventory.details))
+                records.extend(edb_records(path))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
@@ -212,12 +209,16 @@ class WindowsSearchIndexProvider:
                 records.append(snapshot)
                 continue
             with snapshot:
-                if path.suffix.lower() == ".csv":
-                    rows = iter_csv_rows(snapshot.open())
-                else:
-                    rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
-                for index, row in enumerate(rows):
-                    records.append(build_search_index_entry(path, row, index, snapshot.hashes))
+                try:
+                    if path.suffix.lower() == ".csv":
+                        rows = iter_csv_rows(snapshot.open())
+                    else:
+                        rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
+                    for index, row in enumerate(rows):
+                        records.append(build_search_index_entry(path, row, index, snapshot.hashes))
+                except (OSError, UnicodeError, csv.Error, json.JSONDecodeError, RecursionError) as exc:
+                    error = exc if isinstance(exc, OSError) else OSError(errno.EILSEQ, f"export undecodable: {type(exc).__name__}")
+                    records.append(unreadable_source_record(self.name, path, error))
 
         yield from records
         summary = build_search_index_summary(root, records)
@@ -303,7 +304,32 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     return profile
 
 
-def build_edb_inventory_record(path: Path) -> ArtifactRecord:
+def edb_records(path: Path) -> list[ArtifactRecord]:
+    """Every row of one ``Windows.edb``, hashed once; no rows when the file changed between its reads.
+
+    The database is often many gigabytes, so it is not copied: its identity is compared instead.
+    """
+    provider = WindowsSearchIndexProvider.name
+    try:
+        before = path.stat()
+        source_hashes = file_hashes(path)
+        inventory = build_edb_inventory_record(path, source_hashes)
+        after = path.stat()
+    except OSError as exc:
+        return [unreadable_source_record(provider, path, exc)]
+    if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+        return [changed_source_record(provider, path)]
+    return [
+        inventory,
+        *build_edb_pivot_records(path, inventory.details, source_hashes),
+        *build_edb_page_candidate_records(path, inventory.details, source_hashes),
+        *build_edb_table_candidate_records(path, inventory.details, source_hashes),
+        *build_edb_row_candidate_records(path, inventory.details, source_hashes),
+    ]
+
+
+def build_edb_inventory_record(path: Path, source_hashes: Mapping[str, str]) -> ArtifactRecord:
+    source_hashes = dict(source_hashes)
     stat_result = path.stat()
     ese_header = probe_ese_database(path)
     native_catalog = probe_edb_native_catalog(path)
@@ -324,7 +350,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         "ese_page_map_built": bool(page_map.get("page_map_available")),
         "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
         "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
-        "row_level_decoding_available": bool(native_catalog.get("catalog_decoded")),
+        "row_level_decoding_available": False,
         "timestamps_decoded_from_native_rows": False,
         "deleted_state_decoded_from_native_rows": False,
         "requires_windows_search_parser": True,
@@ -348,9 +374,9 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "inventory-only",
             "source_path": str(path.resolve()),
             "source_format": "ese-edb",
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "ese_header": ese_header,
             "ese_native_catalog": native_catalog,
             "parser_confidence": 0.65 if ese_header.get("signature_valid") else 0.35,
@@ -391,7 +417,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "page_map_method": page_map.get("method_id", "ese-page-map-string-correlation-v1"),
                 "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
                 "bounded_string_scan_only": True,
-                "ese_catalog_decoded": False,
+                "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
                 "row_level_decoding_available": False,
                 "row_candidate_decode_status": "correlated-native-string-candidates-only",
                 "path_url_content_candidates_only": True,
@@ -400,7 +426,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             },
             "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
                 source_path=str(path.resolve()),
-                source_hashes=file_hashes(path),
+                source_hashes=source_hashes,
                 artifact_type="windows-search-edb-file",
                 artifact_scope="database",
                 source_format="ese-edb",
@@ -431,7 +457,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "windows-search-edb-file",
                 {
                     "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": source_hashes,
                     "ese_page_map": page_map,
                     "table_families": table_families,
                     "row_candidates": row_candidates,
@@ -463,7 +489,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
                 {
                     "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": source_hashes,
                     "artifact_type": "windows-search-edb-file",
                     "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
                     "search_index_report_grade_assessment": report_grade,
@@ -538,8 +564,9 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
     )
 
 
-def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+def build_edb_pivot_records(
+    path: Path, inventory_details: Mapping[str, object], source_hashes: Mapping[str, str]
+) -> list[ArtifactRecord]:
     candidates: list[tuple[str, str]] = []
     for value in inventory_details.get("path_candidates") or []:
         candidates.append(("path", str(value)))
@@ -691,13 +718,14 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
     return records
 
 
-def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
+def build_edb_page_candidate_records(
+    path: Path, inventory_details: Mapping[str, object], source_hashes: Mapping[str, str]
+) -> list[ArtifactRecord]:
     page_map = dict(inventory_details.get("ese_page_map") or {})
     page_samples = [sample for sample in page_map.get("page_samples") or [] if isinstance(sample, Mapping)]
     if not page_samples:
         return []
 
-    source_hashes = file_hashes(path)
     records: list[ArtifactRecord] = []
     for index, sample in enumerate(page_samples):
         path_candidates = [str(value) for value in sample.get("path_candidates") or [] if str(value)]
@@ -870,10 +898,11 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
     return records
 
 
-def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
+def build_edb_table_candidate_records(
+    path: Path, inventory_details: Mapping[str, object], source_hashes: Mapping[str, str]
+) -> list[ArtifactRecord]:
     strings = [str(value) for value in inventory_details.get("extracted_strings") or []]
     lowered_blob = "\n".join(strings).lower()
-    source_hashes = file_hashes(path)
     records: list[ArtifactRecord] = []
     ese_header = dict(inventory_details.get("ese_header") or {})
     native_metadata = dict(inventory_details.get("native_candidate_metadata") or {})
@@ -997,8 +1026,9 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
     return records
 
 
-def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+def build_edb_row_candidate_records(
+    path: Path, inventory_details: Mapping[str, object], source_hashes: Mapping[str, str]
+) -> list[ArtifactRecord]:
     row_candidates = build_search_row_candidates(inventory_details)
     table_families = list(dict.fromkeys(str(value) for value in detect_search_table_families(inventory_details)))
     has_deleted_markers = "deleted-state" in table_families
@@ -1711,13 +1741,13 @@ def build_search_row_candidates(pivots: Mapping[str, object], *, limit: int = 50
         return rows[:limit]
     if paths:
         for index, item_path in enumerate(paths[:limit]):
-            content = contents[index] if index < len(contents) else (contents[0] if contents else "")
+            content = contents[index] if index < len(contents) else ""
             url = urls[index] if index < len(urls) else ""
             add_search_row_candidate(rows, seen, item_path, url, content, "path-content-url-position-correlation")
             if len(rows) >= limit:
                 return rows
     for index, url in enumerate(urls[:limit]):
-        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
+        content = contents[index] if index < len(contents) else ""
         add_search_row_candidate(rows, seen, "", url, content, "url-content-position-correlation")
         if len(rows) >= limit:
             return rows
@@ -1742,9 +1772,9 @@ def build_page_local_search_row_candidates(pivots: Mapping[str, object], *, limi
         page_offset = int(sample.get("page_offset") or 0)
         max_items = max(len(path_candidates), len(url_candidates), len(content_candidates), 1)
         for index in range(max_items):
-            item_path = path_candidates[index] if index < len(path_candidates) else (path_candidates[0] if path_candidates else "")
-            url = url_candidates[index] if index < len(url_candidates) else (url_candidates[0] if url_candidates else "")
-            content = content_candidates[index] if index < len(content_candidates) else (content_candidates[0] if content_candidates else "")
+            item_path = path_candidates[index] if index < len(path_candidates) else ""
+            url = url_candidates[index] if index < len(url_candidates) else ""
+            content = content_candidates[index] if index < len(content_candidates) else ""
             key = (item_path, url, content, page_offset)
             if key in seen or not any((item_path, url, content)):
                 continue
@@ -2368,18 +2398,12 @@ def detect_search_table_families(pivots: Mapping[str, object]) -> list[str]:
 
 
 def iter_csv_rows(stream: BinaryIO) -> Iterable[Mapping[str, object]]:
-    try:
-        with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
-    except (OSError, UnicodeError, csv.Error):
-        return
+    with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as handle:
+        yield from csv.DictReader(handle, restkey="extra_columns")
 
 
 def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, object]]:
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeError:
-        return
+    text = data.decode("utf-8-sig")
     if json_lines:
         for line in text.splitlines():
             line = line.strip()
@@ -2392,12 +2416,9 @@ def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, ob
             if isinstance(row, Mapping):
                 yield row
         return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
-    for row in rows:
+    payload = json.loads(text)
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
             yield row
 

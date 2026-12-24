@@ -65,6 +65,7 @@ from ..core.kakaotalk import (
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths
+from .kakaotalk_windows import file_version, is_unchanged
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -85,6 +86,7 @@ MESSAGE_TEXT_LIMIT = 4000
 PREVIEW_LIMIT = 300
 PICTURE_ROW_LIMIT = 20_000
 PICTURE_HASH_LIMIT = 64 * 1024 * 1024
+MESSAGE_ATTACHMENT_LIMIT = 50
 INVENTORY_DB_LIST_LIMIT = 50
 DELETED_TYPE_FLAG = 0x4000
 
@@ -121,6 +123,7 @@ REASON_TEXTS = {
     "byte-budget": "전체 복호 바이트 예산 소진",
     "time-budget": "복호 시간 예산 소진",
     "row-budget": "메시지 행 상한 도달",
+    "changed-during-collection": "수집 중 DB 파일이 바뀜(해시와 내용이 맞지 않아 행을 내지 않음)",
 }
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
@@ -172,6 +175,7 @@ class DatabaseResult:
     truncated: bool = False
     reason_code: str = ""
     temp_cleanup_failed: bool = False
+    source_sha256: str = ""
 
 
 @dataclass
@@ -327,11 +331,8 @@ def first_block_matches(first_block: bytes, key: bytes, iv: bytes) -> bool:
 
 
 def find_matching_key(path: Path, candidates: Sequence[Mapping[str, object]]) -> Mapping[str, object] | None:
-    try:
-        with path.open("rb") as handle:
-            first_block = handle.read(16)
-    except OSError:
-        return None
+    with path.open("rb") as handle:
+        first_block = handle.read(16)
     for candidate in candidates:
         key, iv = candidate.get("key"), candidate.get("iv")
         if isinstance(key, bytes) and isinstance(iv, bytes) and first_block_matches(first_block, key, iv):
@@ -352,6 +353,7 @@ def decrypt_pages_to_file(
     destination: Path,
     *,
     budget: DecryptBudget | None = None,
+    source_hasher: hashlib._Hash | None = None,
 ) -> str:
     """Decrypt every 4 KiB page into ``destination`` in-process; returns the plaintext SHA-256."""
     digest = hashlib.sha256()
@@ -361,6 +363,8 @@ def decrypt_pages_to_file(
             if budget is not None and budget.expired():
                 raise DecryptBudgetExceeded
             chunk = source.read(DECRYPT_CHUNK)
+            if source_hasher is not None:
+                source_hasher.update(chunk)
             usable = len(chunk) - len(chunk) % 16
             if not usable:
                 break
@@ -399,7 +403,10 @@ def decrypt_chat_database(
         return DatabaseResult(path, "no-key-material")
     if remaining_rows <= 0:
         return failed(path, "row-budget", status="budget")
-    matched = find_matching_key(path, material.candidates)
+    try:
+        matched = find_matching_key(path, material.candidates)
+    except OSError:
+        return failed(path, "read-error")
     if matched is None:
         return DatabaseResult(path, "key-mismatch", tried=len(material.candidates))
     key, iv = matched["key"], matched["iv"]
@@ -425,9 +432,11 @@ def decrypt_chat_database(
     temp_path = Path(temp_name)
     result = failed(path, "unexpected-error", matched=matched)
     try:
-        plain_sha256 = decrypt_pages_to_file(path, key, iv, temp_path, budget=budget)  # type: ignore[arg-type]
+        source_hasher = hashlib.sha256()
+        plain_sha256 = decrypt_pages_to_file(path, key, iv, temp_path, budget=budget, source_hasher=source_hasher)  # type: ignore[arg-type]
         messages, truncated = read_chat_messages(temp_path, remaining_rows=remaining_rows)
         result = DatabaseResult(path, "decrypted", messages=messages, matched=matched, decrypted_sha256=plain_sha256, truncated=truncated)
+        result.source_sha256 = source_hasher.hexdigest()
     except DecryptBudgetExceeded:
         result = failed(path, "time-budget", status="budget", matched=matched)
     except OSError:
@@ -535,7 +544,7 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
                     "basenames": kakao_attachment_basenames(item)[:10],
                 }
             )
-    return out[:50]
+    return out
 
 
 def deleted_state(message: Mapping[str, object], message_type: int) -> str:
@@ -550,13 +559,25 @@ def deleted_state(message: Mapping[str, object], message_type: int) -> str:
 # --- shared pictures -----------------------------------------------------------------
 
 
-def classify_picture(path: Path) -> str:
+def evidence_parts(folder: Path, root: Path | None) -> tuple[str, ...]:
+    """Folder names that belong to the evidence: from the selected folder down."""
+    # WHY: a case folder named "KakaoTalk" above the evidence would turn every AppData icon into a KakaoTalk picture;
+    # inside an installation (…\Kakao\KakaoTalk\users\<id>) the folders above do belong to it.
+    if root is None or "/kakao/kakaotalk/" in f"/{root.as_posix()}/".lower():
+        return folder.parts
+    try:
+        return (root.name, *folder.relative_to(root).parts)
+    except ValueError:
+        return folder.parts
+
+
+def classify_picture(path: Path, root: Path | None = None) -> str:
     """``saved-file`` (KakaoTalk_<time>.ext), ``received-folder`` or ``app-cache``; "" = not a KakaoTalk picture."""
     if path.suffix.lower() not in PICTURE_SUFFIXES:
         return ""
     if SAVED_NAME_RE.match(path.name):
         return "saved-file"
-    parents = [part.lower() for part in path.parent.parts]
+    parents = [part.lower() for part in evidence_parts(path.parent, root)]
     if any(part in RECEIVED_FOLDER_NAMES for part in parents):
         return "received-folder"
     if "appdata" in parents and any("kakaotalk" in part or part == "kakao" for part in parents):
@@ -564,16 +585,22 @@ def classify_picture(path: Path) -> str:
     return ""
 
 
-def find_picture_paths(root: Path) -> Iterable[tuple[Path, str]]:
+def find_picture_paths(root: Path, notes: list[str] | None = None) -> Iterable[tuple[Path, str]]:
     """KakaoTalk pictures under ``root``: the first ``PICTURE_ROW_LIMIT`` by path (bounded heap, no full-tree sort)."""
-    matches = (
-        (str(path).lower(), path, kind)
-        for path in iter_evidence_paths(root, "*")
-        for kind in (classify_picture(path),)
-        if kind and path.is_file()
-    )
-    for _key, path, kind in heapq.nsmallest(PICTURE_ROW_LIMIT, matches, key=lambda item: item[0]):
+    total = 0
+
+    def matches() -> Iterable[tuple[str, Path, str]]:
+        nonlocal total
+        for path in iter_evidence_paths(root, "*"):
+            kind = classify_picture(path, root)
+            if kind and path.is_file():
+                total += 1
+                yield str(path).lower(), path, kind
+
+    for _key, path, kind in heapq.nsmallest(PICTURE_ROW_LIMIT, matches(), key=lambda item: item[0]):
         yield path, kind
+    if notes is not None and total > PICTURE_ROW_LIMIT:
+        notes.append(f"카카오톡 사진·영상 {total}개 중 경로 순 앞 {PICTURE_ROW_LIMIT}개만 행으로 만듦(상한 도달)")
 
 
 def sniff_mime(path: Path) -> str:
@@ -589,6 +616,8 @@ def sniff_mime(path: Path) -> str:
         return "image/webp"
     if header[4:8] == b"ftyp":
         brand = header[8:12]
+        if brand == b"qt  ":
+            return "video/quicktime"
         return "image/heic" if brand in (b"heic", b"heix", b"mif1") else "video/mp4"
     if path.suffix.lower() == ".cng":
         return "application/octet-stream"
@@ -722,7 +751,8 @@ def message_details(
         "message_text_truncated": len(text) > MESSAGE_TEXT_LIMIT,
         "message_text_sha256": sha256_text(text) if text else "",
         "attachment_name": ", ".join(str(item.get("name") or "") for item in attachments if item.get("name"))[:500],
-        "attachments": attachments,
+        "attachments": attachments[:MESSAGE_ATTACHMENT_LIMIT],
+        "attachment_count": len(attachments),
         "deleted_state": deleted_state(message, message_type),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),
@@ -781,6 +811,20 @@ def overall_status(results: Sequence[DatabaseResult]) -> str:
     return "no-chat-database"
 
 
+def has_unapplied_wal(path: Path) -> bool:
+    try:
+        return path.with_name(path.name + "-wal").stat().st_size > 0
+    except OSError:
+        return False
+
+
+def wal_note(results: Sequence[DatabaseResult]) -> str:
+    # WHY: SQLite keeps the newest rows in the -wal file until a checkpoint. It is encrypted too and only the main
+    # file is decrypted, so the latest messages may be missing from an otherwise complete result.
+    count = sum(1 for result in results if result.status == "decrypted" and has_unapplied_wal(result.path))
+    return f" (WAL 파일이 있는 대화 DB {count}개: WAL은 복호하지 않아 최근 메시지가 빠졌을 수 있음)" if count else ""
+
+
 def inventory_record(
     profile: Path,
     results: Sequence[DatabaseResult],
@@ -801,7 +845,7 @@ def inventory_record(
             "profile_path": str(profile),
             "decryption_status": status,
             "status_label": STATUS_LABELS.get(status, status),
-            "reason": inventory_reason(status, material=material, db_count=len(results), results=results),
+            "reason": inventory_reason(status, material=material, db_count=len(results), results=results) + wal_note(results),
             "chat_database_count": len(results),
             "decrypted_database_count": sum(1 for result in results if result.status == "decrypted"),
             "message_row_count": sum(len(result.messages) for result in results),
@@ -814,6 +858,7 @@ def inventory_record(
                     "status_label": STATUS_LABELS.get(result.status, result.status),
                     "message_row_count": len(result.messages),
                     "reason_code": result.reason_code,
+                    "wal_not_applied": has_unapplied_wal(result.path),
                     "plaintext_temp_cleanup_failed": result.temp_cleanup_failed,
                 }
                 for result in results[:INVENTORY_DB_LIST_LIMIT]
@@ -879,10 +924,11 @@ def collect_kakaotalk_message_rows(
     registry_paths: Sequence[Path],
     memory_paths: Sequence[Path],
     has_traces: bool,
+    notes: list[str] | None = None,
 ) -> list[ArtifactRecord]:
     """Message, app-inventory and shared-picture rows for one evidence root."""
     chat_dbs = [path for path in app_databases if CHATLOG_PATTERN.match(path.name)]
-    pictures = [build_picture_entry(path, kind) for path, kind in find_picture_paths(root)]
+    pictures = [build_picture_entry(path, kind) for path, kind in find_picture_paths(root, notes)]
     if not chat_dbs and not has_traces and not pictures:
         return []
     material = gather_key_material(registry_paths, memory_paths) if (chat_dbs or has_traces) else KeyMaterial()
@@ -892,10 +938,20 @@ def collect_kakaotalk_message_rows(
     budget = DecryptBudget.start()
     for db_path in chat_dbs:
         try:
-            db_hashes[db_path] = str(compute_hashes(db_path).get("sha256", ""))
+            version = file_version(db_path)
         except OSError:
             db_hashes[db_path] = ""
+            results.append(failed(db_path, "read-error"))
+            continue
+        try:
+            digest = str(compute_hashes(db_path).get("sha256", ""))
+        except OSError:
+            digest = ""
         result = decrypt_chat_database(db_path, material, remaining_rows=remaining, budget=budget)
+        # WHY: the digest of the encrypted bytes that were decrypted is the one the message rows cite.
+        db_hashes[db_path] = digest or result.source_sha256
+        if (digest and result.source_sha256 not in ("", digest)) or not is_unchanged(db_path, version):
+            result = failed(db_path, "changed-during-collection")
         remaining -= len(result.messages)
         results.append(result)
     message_rows: list[dict[str, object]] = []

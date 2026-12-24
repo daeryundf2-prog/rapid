@@ -16,6 +16,7 @@ longer than :data:`MAX_PCA_MESSAGE_CHARS` is shortened only with
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import re
 from collections.abc import Iterable
@@ -24,7 +25,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.hash_cache import read_hashed_bytes
 from ...core.models import ArtifactRecord
-from .._shared import changed_source_record
+from .._shared import changed_source_record, unreadable_source_record
 from .._walk import sorted_evidence_files
 
 PCA_PARSER = "windows-pca-text"
@@ -67,7 +68,10 @@ def parse_pca_file(path: Path) -> tuple[list[dict[str, object]], int, bool]:
 
 
 def _parse_pca_bytes(filename: str, data: bytes) -> tuple[list[dict[str, object]], int, bool]:
-    lines = decode_pca_text(data).splitlines()
+    text = decode_pca_text(data).replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
     truncated = len(lines) > MAX_PCA_LINES
     entries: list[dict[str, object]] = []
     malformed = 0
@@ -122,13 +126,18 @@ def collect_pca_text_files(root: Path, provider: str) -> Iterable[ArtifactRecord
             continue
         try:
             if path.stat().st_size > MAX_PCA_FILE_BYTES:
+                yield unreadable_source_record(provider, path, OSError(errno.EFBIG, "PCA file over the size cap"))
                 continue
             data, sha256 = read_hashed_bytes(path, max_bytes=MAX_PCA_FILE_BYTES)
             entries, malformed, truncated = _parse_pca_bytes(path.name, data)
         except collection_index.ChangedDuringCollectionError:
             yield changed_source_record(provider, path)
             continue
-        except (OSError, ValueError, UnicodeError):
+        except OSError as exc:
+            yield unreadable_source_record(provider, path, exc)
+            continue
+        if malformed and not entries:
+            yield unreadable_source_record(provider, path, OSError(errno.EILSEQ, "no PCA line could be decoded"))
             continue
         resolved = str(path.resolve())
         for entry in entries:

@@ -179,6 +179,11 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     }
 
 
+def is_srum_data_table(name: str) -> bool:
+    """Every table but the ESE catalog's own ``MSys*`` ones."""
+    return not name.startswith("MSys")
+
+
 def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> Iterable[dict[str, object]]:
     try:
         stat_result = path.stat()
@@ -188,10 +193,9 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
     except OSError:
         return
     db = EseDatabase(blob)
-    for table in db.tables:
-        # MSys* entries are ESE catalog metadata and *LT tables hold raw
-        # long-value payloads keyed by parent id; neither is a SRUM data row.
-        if table.name.startswith("MSys") or table.name.endswith("LT"):
+    # WHY: long-term (``...LT``) SRUM tables hold the same record format at a coarser interval, so they come last.
+    for table in sorted(db.tables, key=lambda item: item.name.endswith("LT")):
+        if not is_srum_data_table(table.name):
             continue
         for node, row, markers in db.iter_table_rows(table):
             yield {

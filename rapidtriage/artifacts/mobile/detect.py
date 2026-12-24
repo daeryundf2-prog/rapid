@@ -18,7 +18,9 @@ from .constants import (
     MEDIA_KEYS,
     MESSAGE_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
+    RECIPIENT_KEYS,
     SCREEN_TIME_KEYS,
+    SENDER_KEYS,
     VENDOR_HINTS,
 )
 from .helpers import (
@@ -54,6 +56,10 @@ def _hint_has(words: set[str], tokens: Iterable[str]) -> bool:
     return any(token in words or f"{token}s" in words for token in tokens)
 
 
+# WHY: A participant list alone is not evidence of a message (an address book has one too).
+MESSAGE_ACTOR_KEYS = frozenset({*SENDER_KEYS, *RECIPIENT_KEYS, "direction"})
+
+
 def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     """Classify a normalized row.
 
@@ -64,7 +70,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     words = _hint_words(path)
     keys = set(row)
     if keys.intersection(MESSAGE_KEYS) and (
-        keys.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        keys.intersection(MESSAGE_ACTOR_KEYS)
         or keys.intersection(CHAT_KEYS)
         or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
         or detect_chat_service(row, path)
@@ -112,7 +118,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     return ""
 
 
-def mobile_decimal_location(value: object) -> float | None:
+def mobile_decimal_location(value: object, *, limit: float = 180.0, scaled: bool = False) -> float | None:
+    """Decimal degrees; ``scaled`` marks an E7 column (degrees x 10,000,000)."""
     text = optional_text(value).strip()
     if not text:
         return None
@@ -120,9 +127,9 @@ def mobile_decimal_location(value: object) -> float | None:
         number = float(text)
     except ValueError:
         return None
-    if abs(number) > 180 and number.is_integer():
+    if scaled or (abs(number) > 180 and number.is_integer()):
         number = number / 10_000_000
-    if -180 <= number <= 180:
+    if -limit <= number <= limit:
         return number
     return None
 

@@ -183,7 +183,9 @@ def build_scan_record(
     result = payload.get("result")
     result_payload = result if isinstance(result, Mapping) else {}
     signals = result_payload.get("signals")
-    signal_rows = [dict(row) for row in signals if isinstance(row, Mapping)][:SYNTHETIC_MEDIA_SIGNAL_LIMIT] if isinstance(signals, list) else []
+    signal_rows = [dict(row) for row in signals if isinstance(row, Mapping)] if isinstance(signals, list) else []
+    signal_total = len(signal_rows)
+    signal_rows = signal_rows[:SYNTHETIC_MEDIA_SIGNAL_LIMIT]
     limitations = result_payload.get("limitations")
     model_analysis = result_payload.get("model_analysis")
     model_payload = model_analysis if isinstance(model_analysis, Mapping) else {}
@@ -207,7 +209,8 @@ def build_scan_record(
         "band_label": str(result_payload.get("band_label") or ""),
         "verdict": str(result_payload.get("verdict") or ""),
         "signals": signal_rows,
-        "signal_count": len(signal_rows),
+        "signal_count": signal_total,
+        "signals_truncated": signal_total > len(signal_rows),
         "limitations": [str(item) for item in limitations] if isinstance(limitations, list) else [],
         "source_guess": dict(result_payload.get("source_guess") or {}) if isinstance(result_payload.get("source_guess"), Mapping) else {},
         "next_checks": [str(item) for item in result_payload.get("next_checks") or []] if isinstance(result_payload.get("next_checks"), list) else [],

@@ -10,13 +10,27 @@ import re
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from email import policy
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import BinaryIO
 
+from ..core.doc_text import detect_and_decode_text
+from ..core.filetime import unix_to_iso
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
+from ._shared import (
+    ZIP_READ_ERRORS,
+    changed_source_record,
+    file_signature,
+    hashed_snapshot,
+    read_hashed_source,
+    scan_limit_record,
+    unparsed_source_record,
+    unreadable_source_record,
+)
 from ._walk import iter_evidence_paths
+from .email_charset import MAIL_POLICY, mail_part_text
 from .review import build_forensic_review
 from .windows.browser import collect_ai_service_export_artifacts
 
@@ -32,6 +46,7 @@ CLOUD_ARCHIVE_JSON_ROW_LIMIT = 100
 CLOUD_ARCHIVE_CSV_ROW_LIMIT = 100
 CLOUD_CSV_ROW_LIMIT = 1000
 CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT = 50
+CLOUD_CSV_FIELD_LIMIT = CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES
 CloudGap = tuple[list[str], str]
 CLOUD_NATIVE_CAPABILITIES = {
     "google_takeout_location_activity_import": True,
@@ -447,7 +462,7 @@ def _read_zip_head(archive: zipfile.ZipFile, name: str, size: int = CLOUD_SIGNAT
     try:
         with archive.open(name) as handle:
             return handle.read(size)
-    except (KeyError, OSError, RuntimeError, zipfile.BadZipFile):
+    except ZIP_READ_ERRORS:
         return b""
 
 
@@ -542,14 +557,19 @@ def collect_cloud_archive(
         with zipfile.ZipFile(path) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
             archive_scope = cloud_archive_signature(path, archive, names)
-    except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except ZIP_READ_ERRORS:
         archive_scope = None
     if archive_scope is None and scope is not None:
         archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
     if archive_scope is None:
         return
-    source_hashes = compute_hashes(path)
-    yield with_cloud_scope(
+    signature = file_signature(path)
+    try:
+        source_hashes = compute_hashes(path)
+    except OSError as exc:
+        yield unreadable_source_record(CloudExportProvider.name, path, exc)
+        return
+    records = [
         build_record(
             path,
             artifact_type="cloud-export-archive",
@@ -557,10 +577,14 @@ def collect_cloud_archive(
             source_hashes=source_hashes,
             details=normalize_cloud_archive(path, source_hashes=source_hashes, scope=archive_scope),
         ),
-        archive_scope,
-        walk_root,
-    )
-    for record in collect_cloud_archive_embedded_rows(path, source_hashes=source_hashes, scope=archive_scope):
+        *collect_cloud_archive_embedded_rows(path, source_hashes=source_hashes, scope=archive_scope),
+    ]
+    # WHY: an export ZIP can be tens of gigabytes, too large to copy, so the digest and the rows come from separate
+    # reads; a file replaced between them would pair rows with another file's digest.
+    if signature is None or signature != file_signature(path):
+        yield changed_source_record(CloudExportProvider.name, path)
+        return
+    for record in records:
         yield with_cloud_scope(record, archive_scope, walk_root)
 
 
@@ -576,23 +600,34 @@ def collect_cloud_archive_embedded_rows(
         with zipfile.ZipFile(path) as archive:
             entries = [info for info in sorted(archive.infolist(), key=lambda item: item.filename.lower()) if not info.is_dir()]
             parsed_entries = 0
+            oversized: list[str] = []
             for archive_index, info in enumerate(entries):
-                if parsed_entries >= CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT:
-                    return
                 product = infer_cloud_archive_product(info.filename)
                 suffix = Path(info.filename).suffix.lower()
                 if suffix not in {".mbox", ".json", ".csv"}:
                     continue
+                if parsed_entries >= CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT:
+                    yield cloud_row_limit_record(
+                        path, CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT, source_hashes=source_hashes, entry=info.filename,
+                        limit_kind="archive-entries",
+                    )
+                    break
                 if info.file_size > CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES:
+                    oversized.append(info.filename)
                     continue
                 try:
                     data = archive.read(info)
-                except (RuntimeError, OSError, zipfile.BadZipFile):
+                except ZIP_READ_ERRORS as exc:
+                    yield unparsed_source_record(
+                        CloudExportProvider.name, path, error=f"{type(exc).__name__}: {exc}",
+                        source_hashes=source_hashes, archive_entry_name=info.filename,
+                    )
                     continue
                 entry_hint = scope.hint_for(info.filename)
                 if product == "gmail" and suffix == ".mbox" and scope.family == "google":
                     parsed_entries += 1
-                    for message_index, row in enumerate(extract_mbox_message_rows(data)):
+                    messages, more_messages = extract_mbox_message_rows(data)
+                    for message_index, row in enumerate(messages):
                         row = {
                             **row,
                             **cloud_archive_row_context(
@@ -612,15 +647,19 @@ def collect_cloud_archive_embedded_rows(
                             source_hashes=source_hashes,
                             details=details,
                         )
+                    if more_messages:
+                        yield cloud_row_limit_record(
+                            path, CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT, source_hashes=source_hashes, entry=info.filename
+                        )
                     continue
                 if suffix == ".csv":
-                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT)
+                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT + 1)
                     if not rows:
                         continue
                     parsed_entries += 1
                     yield from collect_cloud_tabular_rows(
                         path,
-                        rows,
+                        rows[:CLOUD_ARCHIVE_CSV_ROW_LIMIT],
                         source_hashes=source_hashes,
                         source_path=entry_hint,
                         scope=scope,
@@ -633,9 +672,17 @@ def collect_cloud_archive_embedded_rows(
                             row_index_key="archive_csv_row_index",
                         ),
                     )
+                    if len(rows) > CLOUD_ARCHIVE_CSV_ROW_LIMIT:
+                        yield cloud_row_limit_record(
+                            path, CLOUD_ARCHIVE_CSV_ROW_LIMIT, source_hashes=source_hashes, entry=info.filename
+                        )
                     continue
                 payload = load_json_bytes(data)
                 if payload is None:
+                    yield unparsed_source_record(
+                        CloudExportProvider.name, path, error="invalid JSON", source_hashes=source_hashes,
+                        archive_entry_name=info.filename,
+                    )
                     continue
                 parsed_entries += 1
                 yield from collect_cloud_json_payload(
@@ -653,8 +700,24 @@ def collect_cloud_archive_embedded_rows(
                         row_index_key="archive_json_row_index",
                     ),
                 )
-    except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
+            if oversized:
+                yield scan_limit_record(
+                    CloudExportProvider.name, path, source_hashes=source_hashes, limit_kind="archive-entry-bytes",
+                    entry_byte_limit=CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES, skipped_entry_count=len(oversized),
+                    skipped_entries=oversized[:50],
+                )
+    except ZIP_READ_ERRORS:
         return
+
+
+def cloud_row_limit_record(
+    path: Path, limit: int, *, source_hashes: Mapping[str, str], entry: str = "", limit_kind: str = "rows"
+) -> ArtifactRecord:
+    """Row saying that ``path`` (or its archive ``entry``) holds more records than were read."""
+    fields = {"archive_entry_name": entry} if entry else {}
+    return scan_limit_record(
+        CloudExportProvider.name, path, source_hashes=source_hashes, row_limit=limit, limit_kind=limit_kind, **fields
+    )
 
 
 def cloud_archive_row_context(
@@ -782,8 +845,16 @@ def collect_cloud_json_payload(
     scope: CloudExportScope | None = None,
 ) -> Iterable[ArtifactRecord]:
     detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
+    limit = CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None
+
+    def limit_notice(total: int) -> Iterable[ArtifactRecord]:
+        if limit is not None and total > limit:
+            entry = str((archive_context or {}).get("archive_entry_name") or "")
+            yield cloud_row_limit_record(path, limit, source_hashes=source_hashes, entry=entry)
+
     if detected == "google-location":
-        rows = extract_google_location_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
+        found = extract_google_location_rows(payload)
+        rows = found[:limit]
         for index, row in enumerate(rows):
             details = normalize_google_location(row)
             if archive_context:
@@ -795,9 +866,11 @@ def collect_cloud_json_payload(
                 source_hashes=source_hashes,
                 details=details,
             )
+        yield from limit_notice(len(found))
         return
     if detected == "google-activity":
-        rows = extract_list_or_single_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
+        found = extract_list_or_single_rows(payload)
+        rows = found[:limit]
         for index, row in enumerate(rows):
             details = normalize_activity(row)
             if archive_context:
@@ -809,6 +882,7 @@ def collect_cloud_json_payload(
                 source_hashes=source_hashes,
                 details=details,
             )
+        yield from limit_notice(len(found))
         return
     if detected == "cloud-account":
         details = normalize_account(payload if isinstance(payload, Mapping) else {}, source_path=source_path)
@@ -833,7 +907,8 @@ def collect_cloud_json_payload(
     if detected not in normalizers:
         return
     artifact_type, normalizer = normalizers[detected]
-    rows = extract_list_or_single_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
+    found = extract_list_or_single_rows(payload)
+    rows = found[:limit]
     for index, row in enumerate(rows):
         details = normalizer(row, source_path=source_path)
         details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
@@ -846,7 +921,7 @@ def collect_cloud_json_payload(
             source_hashes=source_hashes,
             details=details,
         )
-    return
+    yield from limit_notice(len(found))
 
 
 def self_describing_cloud_scope(path: Path, artifact_type: str, row: Mapping[str, object], hint: str) -> CloudExportScope:
@@ -873,8 +948,19 @@ def collect_cloud_json(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    payload = load_json(path)
+    try:
+        data, source_hashes = read_hashed_source(path)
+    except OSError as exc:
+        if scope is not None:
+            yield unreadable_source_record(CloudExportProvider.name, path, exc)
+        return
+    payload = load_json_bytes(data)
+    del data
     if payload is None:
+        if scope is not None:
+            yield unparsed_source_record(
+                CloudExportProvider.name, path, error="invalid JSON", source_hashes=source_hashes
+            )
         return
     if scope is None:
         # Outside an export root only self-describing audit-log schemas count.
@@ -887,7 +973,6 @@ def collect_cloud_json(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
     for record in collect_cloud_json_payload(
         path, payload, source_hashes=source_hashes, source_path=source_path, scope=scope
     ):
@@ -900,7 +985,7 @@ def collect_cloud_csv(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT)
+    rows = load_csv_rows(path, limit=1)
     if not rows:
         return
     if scope is None:
@@ -912,10 +997,15 @@ def collect_cloud_csv(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
+    try:
+        with hashed_snapshot(path) as snapshot, snapshot.open() as stream:
+            rows, source_hashes = read_csv_stream(stream, limit=CLOUD_CSV_ROW_LIMIT + 1), snapshot.hashes
+    except OSError as exc:
+        yield unreadable_source_record(CloudExportProvider.name, path, exc)
+        return
     for record in collect_cloud_tabular_rows(
         path,
-        rows,
+        rows[:CLOUD_CSV_ROW_LIMIT],
         source_hashes=source_hashes,
         source_path=source_path,
         source_index_base=0,
@@ -923,6 +1013,8 @@ def collect_cloud_csv(
         scope=scope,
     ):
         yield with_cloud_scope(record, scope, walk_root)
+    if len(rows) > CLOUD_CSV_ROW_LIMIT:
+        yield cloud_row_limit_record(path, CLOUD_CSV_ROW_LIMIT, source_hashes=source_hashes)
 
 
 def normalize_cloud_archive(
@@ -974,7 +1066,7 @@ def normalize_cloud_archive(
                         "csv_candidate": suffix == ".csv",
                     }
                 )
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+    except ZIP_READ_ERRORS as exc:
         archive_error = str(exc)
 
     service = scope.service
@@ -1323,46 +1415,48 @@ def build_record(
 
 def load_json(path: Path) -> object | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return load_json_bytes(path.read_bytes())
+    except OSError:
         return None
 
 
 def load_json_bytes(data: bytes) -> object | None:
     try:
-        return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        # WHY: PowerShell writes audit exports as UTF-16 or UTF-8 with a byte order mark; json.loads reads both from bytes.
+        return json.loads(data)
+    except (ValueError, RecursionError):
         return None
 
 
 def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
-    rows: list[Mapping[str, object]] = []
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for index, row in enumerate(reader):
-                if index >= limit:
-                    break
-                rows.append({str(key): value for key, value in row.items() if key is not None})
-    except (OSError, UnicodeDecodeError, csv.Error):
+        with path.open("rb") as stream:
+            return read_csv_stream(stream, limit=limit)
+    except OSError:
         return []
-    return rows
+
+
+def read_csv_stream(stream: BinaryIO, *, limit: int) -> list[Mapping[str, object]]:
+    _text, codec = detect_and_decode_text(stream.read(64 * 1024), final=False)
+    stream.seek(0)
+    return read_csv_rows(io.TextIOWrapper(stream, encoding=codec, errors="replace", newline=""), limit=limit)
 
 
 def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]]:
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
+    return read_csv_rows(io.StringIO(detect_and_decode_text(data)[0], newline=""), limit=limit)
+
+
+def read_csv_rows(stream: Iterable[str], *, limit: int) -> list[Mapping[str, object]]:
+    # WHY: one AuditData cell of an M365 audit export can pass the csv module's default field limit of 131,072 bytes.
+    csv.field_size_limit(max(csv.field_size_limit(), CLOUD_CSV_FIELD_LIMIT))
     rows: list[Mapping[str, object]] = []
     try:
-        reader = csv.DictReader(io.StringIO(text))
-        for index, row in enumerate(reader):
+        for index, row in enumerate(csv.DictReader(stream)):
             if index >= limit:
                 break
             rows.append({str(key): value for key, value in row.items() if key is not None})
     except csv.Error:
-        return []
+        return rows
     return rows
 
 
@@ -1539,7 +1633,8 @@ def extract_list_or_single_rows(payload: object) -> list[Mapping[str, object]]:
     return []
 
 
-def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
+def extract_mbox_message_rows(data: bytes) -> tuple[list[Mapping[str, object]], bool]:
+    """Rows of the first ``CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT`` messages, and whether the mailbox holds more."""
     rows: list[Mapping[str, object]] = []
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     for chunk in chunks[:CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT]:
@@ -1547,7 +1642,7 @@ def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
+        message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         rows.append(
             {
                 "subject": optional_text(message.get("subject", "")),
@@ -1562,7 +1657,7 @@ def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
                 "attachmentCount": count_email_attachments(message),
             }
         )
-    return rows
+    return rows, len(chunks) > CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
@@ -1573,25 +1668,9 @@ def extract_email_text_body(message: email.message.Message) -> str:
                 continue
             if part.get_content_type() != "text/plain":
                 continue
-            try:
-                return optional_text(part.get_content())
-            except (LookupError, UnicodeDecodeError, AttributeError):
-                payload = part.get_payload(decode=True)
-                return decode_email_payload(payload)
+            return mail_part_text(part)
         return ""
-    try:
-        return optional_text(message.get_content())
-    except (LookupError, UnicodeDecodeError, AttributeError):
-        payload = message.get_payload(decode=True)
-        return decode_email_payload(payload)
-
-
-def decode_email_payload(payload: object) -> str:
-    if isinstance(payload, bytes):
-        return payload.decode("utf-8", errors="replace")
-    if isinstance(payload, str):
-        return payload
-    return ""
+    return mail_part_text(message) if message.get_content_maintype() == "text" else ""
 
 
 def count_email_attachments(message: email.message.Message) -> int:
@@ -2280,7 +2359,10 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
     return {
         "service": service,
         "event_type": "message",
-        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date"))),
+        "timestamp": normalize_timestamp(
+            # WHY: Slack export rows carry their timestamp only as "ts" (epoch seconds with a six-digit fraction).
+            first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))
+        ),
         "team_id": optional_text(first_value(row, ("teamId", "teamid", "team_id"))),
         "channel_id": optional_text(first_value(row, ("channelId", "channelid", "channel_id", "channel", "roomId", "room_id"))),
         "chat_id": optional_text(first_value(row, ("chatId", "chatid", "conversationId"))),
@@ -5545,19 +5627,25 @@ def normalize_timestamp(value: object) -> str:
     text = optional_text(value)
     if not text:
         return ""
-    if text.isdigit():
-        try:
-            timestamp = int(text)
-            if timestamp > 10_000_000_000:
-                timestamp = timestamp // 1000
-            return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
-        except (OverflowError, OSError, ValueError):
-            # WHY: an out-of-range epoch timestamp keeps its evidence row, verbatim, and the rest of the export.
-            return text
+    number = re.fullmatch(r"(\d{1,18})(?:\.(\d+))?", text)
+    if number:
+        whole = int(number[1])
+        if number[2] and whole <= 10_000_000_000:
+            moment = unix_to_iso(whole * 1_000_000 + int(number[2][:6].ljust(6, "0")), unit="us")
+        else:
+            moment = unix_to_iso(whole, unit="ms" if whole > 10_000_000_000 else "s")
+        # WHY: an out-of-range epoch timestamp keeps its evidence row, verbatim, and the rest of the export.
+        return moment or text
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
     except ValueError:
+        pass
+    try:
+        # WHY: mbox "Date" headers are RFC 5322 text, which no timeline or grid sort reads as a time.
+        mail_date = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
         return text
+    return mail_date.isoformat() if mail_date.tzinfo is not None else text
 
 
 def normalize_products(value: object) -> list[str]:

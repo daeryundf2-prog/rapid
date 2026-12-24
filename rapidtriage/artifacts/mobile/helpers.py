@@ -3,9 +3,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import shlex
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
@@ -311,11 +313,9 @@ def split_participants(value: object) -> list[str]:
             return [optional_text(item) for item in parsed if optional_text(item)]
         if isinstance(parsed, Mapping):
             return [optional_text(item) for item in parsed.values() if optional_text(item)]
-    return [
-        item.strip()
-        for item in text.replace(";", ",").replace("|", ",").split(",")
-        if item.strip()
-    ]
+    # WHY: the format "Kim, Minsu; Lee, Young" has commas inside names; a comma separates only when nothing else does.
+    separator = r"[;|]" if re.search(r"[;|]", text) else ","
+    return [item.strip() for item in re.split(separator, text) if item.strip()]
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
@@ -339,15 +339,18 @@ def normalize_timestamp(value: object) -> str:
     text = optional_text(value)
     if not text:
         return ""
-    if text.isdigit():
+    if is_compact_calendar(text):
+        return compact_calendar_iso(text) or text
+    if re.fullmatch(r"\d+|\d{9,}\.\d+", text):
         try:
-            timestamp = int(text)
-            if timestamp > 10_000_000_000_000:
-                elapsed = dt.timedelta(microseconds=timestamp)
-            elif timestamp > 10_000_000_000:
-                elapsed = dt.timedelta(milliseconds=timestamp)
+            number = Decimal(text)
+            if number > 10_000_000_000_000:
+                scale = 1
+            elif number > 10_000_000_000:
+                scale = 1_000
             else:
-                elapsed = dt.timedelta(seconds=timestamp)
+                scale = 1_000_000
+            elapsed = dt.timedelta(microseconds=int(number * scale))
             return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
         except (OverflowError, ValueError):
             # WHY: a raw timestamp on another epoch (chat.db nanoseconds since 2001) must keep its
@@ -356,32 +359,74 @@ def normalize_timestamp(value: object) -> str:
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
     except ValueError:
-        return text
+        return year_first_date_iso(text) or text
+
+
+# WHY: Korean apps and vendor tools write "2025. 2. 1. 오후 3:20:11" or "2025/02/01 15:20:11(UTC+9)". Dates that start
+# with the day or month stay unparsed: 01/02/2025 is two different days in two locales.
+_YEAR_FIRST_DATE_RE = re.compile(
+    r"(?P<y>\d{4})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-./월]\s*(?P<d>\d{1,2})\s*[.일]?(?:\s*[월화수목금토일]요일)?\s*,?\s*"
+    r"(?P<before>오전|오후|AM|PM)?\s*(?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:\.(?P<f>\d{1,6}))?)?\s*(?P<after>AM|PM)?\s*"
+    r"(?:\(?(?P<utc>UTC|GMT)(?P<offset>[+-]\d{1,2}(?::?\d{2})?)?\)?)?",
+    re.IGNORECASE,
+)
+
+
+def year_first_date_iso(text: str) -> str:
+    match = _YEAR_FIRST_DATE_RE.fullmatch(text.strip())
+    if match is None:
+        return ""
+    hour = int(match["H"])
+    half = (match["before"] or match["after"] or "").upper()
+    if half in {"오후", "PM"} and hour < 12:
+        hour += 12
+    elif half in {"오전", "AM"} and hour == 12:
+        hour = 0
+    zone = None
+    if match["utc"]:
+        digits = (match["offset"] or "+0").replace(":", "")
+        hours, minutes = (digits[1:-2], digits[-2:]) if len(digits) > 3 else (digits[1:], "0")
+        offset = dt.timedelta(hours=int(hours), minutes=int(minutes))
+        zone = dt.timezone(-offset if digits[0] == "-" else offset)
+    try:
+        return dt.datetime(
+            int(match["y"]), int(match["m"]), int(match["d"]), hour, int(match["M"]), int(match["S"] or 0),
+            int((match["f"] or "0").ljust(6, "0")), tzinfo=zone,
+        ).isoformat()
+    except ValueError:
+        return ""
 
 
 def csv_message_timestamp(value: object) -> dict[str, str]:
-    """Read compact wall-clock dates used in message CSV exports, without guessing a zone.
-
-    A 14-digit value in the 19xx/20xx calendar shape is ambiguous with an old
-    microsecond epoch; this CSV adapter treats the shape as a calendar field.
-    Non-calendar-shaped numeric inputs retain the existing epoch interpretation.
-    """
+    """Message timestamp fields; a compact wall-clock date keeps its raw text and never gets a guessed zone."""
     text = optional_text(value)
-    if len(text) != 14 or not text.isascii() or not text.isdigit() or not text.startswith(("19", "20")):
+    if not is_compact_calendar(text):
         return {"timestamp": normalize_timestamp(value)}
-    try:
-        parsed = dt.datetime.strptime(text, "%Y%m%d%H%M%S")
-        if parsed.strftime("%Y%m%d%H%M%S") != text:
-            raise ValueError("noncanonical compact timestamp")
-    except ValueError:
+    timestamp = compact_calendar_iso(text)
+    if not timestamp:
         # Never reinterpret a malformed calendar candidate as a plausible Unix epoch.
         return {"timestamp": "", "timestamp_raw": text, "timestamp_status": "invalid-compact-calendar"}
     return {
-        "timestamp": parsed.isoformat(),
+        "timestamp": timestamp,
         "timestamp_raw": text,
         "timestamp_status": "compact-calendar-zone-unrecorded",
         "timestamp_timezone": "local-unknown",
     }
+
+
+def is_compact_calendar(text: str) -> bool:
+    """``YYYYMMDDhhmmss`` or ``YYYYMMDD`` in the 19xx/20xx range."""
+    # WHY: Read as an epoch, every such timestamp falls in August 1970 (microseconds or seconds), before any phone.
+    return len(text) in (8, 14) and text.isascii() and text.isdigit() and text.startswith(("19", "20"))
+
+
+def compact_calendar_iso(text: str) -> str:
+    layout = "%Y%m%d%H%M%S" if len(text) == 14 else "%Y%m%d"
+    try:
+        parsed = dt.datetime.strptime(text, layout)
+    except ValueError:
+        return ""
+    return parsed.isoformat() if parsed.strftime(layout) == text else ""
 
 
 def source_format_for(path: Path) -> str:
@@ -435,10 +480,21 @@ def browser_risk_flags(url: str, title: str) -> list[str]:
     return flags
 
 
+_LINE_APP_RE = re.compile(r"(?<![0-9a-z])line(?![0-9a-z])")
+
+
+def names_message_store(lowered_path: str) -> bool:
+    """True when a lowercase domain/path names a messenger or a message store."""
+    # WHY: "line" is also part of airline and offline; only the whole word is evidence of the messenger.
+    return any(token in lowered_path for token in ("sms", "message", "chat", "whatsapp", "telegram", "kakao")) or bool(
+        _LINE_APP_RE.search(lowered_path)
+    )
+
+
 def ios_backup_file_risk_flags(domain: str, relative_path: str) -> list[str]:
     lowered = f"{domain}/{relative_path}".lower()
     flags = ["ios-backup-file"]
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if names_message_store(lowered):
         flags.append("message-store-candidate")
     if any(token in lowered for token in ("camera", "dcim", "photo", "media", ".jpg", ".mov", ".mp4")):
         flags.append("media-candidate")
@@ -808,6 +864,12 @@ def stable_mobile_sha256(value: Mapping[str, object] | Sequence[object] | str) -
     return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
 
 
+def probe_sqlite(connection: sqlite3.Connection) -> None:
+    # WHY: SQLite reads the file header only on the first query, and the inventory helpers below turn a query
+    # error into an empty list: without this an encrypted or damaged database looks like one with no tables.
+    connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+
+
 def looks_like_ios_backup_path(path: Path) -> bool:
     lowered = str(path).lower()
     if any(token in lowered for token in ("ios", "iphone", "ipad", "mobilebackup", "backup")):
@@ -828,22 +890,22 @@ def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
 
 
 def sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
-    if not safe_sqlite_identifier(table_name):
-        return []
     try:
-        return [str(row[1]) for row in connection.execute(f'PRAGMA table_info("{table_name}")')]
+        return [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})")]
     except sqlite3.Error:
         return []
 
 
 def sqlite_row_count(connection: sqlite3.Connection, table_name: str) -> int | None:
-    if not safe_sqlite_identifier(table_name):
-        return None
     try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
+        row = connection.execute(f"SELECT COUNT(*) FROM {quote_sqlite_identifier(table_name)}").fetchone()
     except sqlite3.Error:
         return None
     return int(row[0]) if row else None
+
+
+def quote_sqlite_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
 
 
 def safe_sqlite_identifier(value: str) -> bool:

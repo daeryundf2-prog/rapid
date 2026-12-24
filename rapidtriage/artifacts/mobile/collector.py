@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import io
 import os
-import plistlib
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -62,6 +61,7 @@ from .helpers import (
     normalize_keys,
     normalize_timestamp,
     optional_text,
+    probe_sqlite,
     source_format_for,
     source_record_id,
     source_validation_checks,
@@ -83,6 +83,7 @@ from .ios import (
     ios_backup_root_file_profile,
     is_ios_backup_metadata_file,
     is_ios_keychain_candidate,
+    read_ios_plist,
     sanitize_ios_plist,
 )
 from .loaders import (
@@ -239,11 +240,21 @@ class MobileExportProvider:
         elif is_chat_app_database_candidate(hint):
             yield collect_chat_app_database_inventory(path, hint=hint)
         elif path.suffix.lower() in MOBILE_EXPORT_SUFFIXES:
-            yield from collect_mobile_export(
+            rows_found = False
+            for record in collect_mobile_export(
                 path,
                 hint=hint,
                 source_tool=acquisition_root.source_tool if acquisition_root.source_tool in VENDOR_HINTS else "",
-            )
+            ):
+                if (
+                    record.artifact_type == "collection-error"
+                    and not rows_found
+                    and acquisition_root.kind in {"android-data-tree", "ios-backup"}
+                ):
+                    # WHY: App data and backups hold private .json/.csv files that were never in an export format.
+                    continue
+                rows_found = True
+                yield record
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
@@ -268,6 +279,7 @@ class _HashingReader(io.RawIOBase):
 
     def __init__(self, stream: BinaryIO) -> None:
         self.stream = stream
+        self.head = b""
         self.hashers = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256())
 
     def readable(self) -> bool:
@@ -276,6 +288,8 @@ class _HashingReader(io.RawIOBase):
     def readinto(self, buffer) -> int:
         count = self.stream.readinto(buffer)
         chunk = memoryview(buffer)[:count]
+        if len(self.head) < 2:
+            self.head += bytes(chunk[: 2 - len(self.head)])
         for hasher in self.hashers:
             hasher.update(chunk)
         return count
@@ -303,12 +317,34 @@ class _ExportSnapshot:
         self.path = path
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
-        with _open_export(path, self.target) as (stream, self.version):
-            reader = _HashingReader(stream)
-            newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
-                self.rows = load_rows(path, stream=text)
-            self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
+        attempts = [("utf-8-sig", "strict")]
+        while attempts:
+            encoding, errors = attempts.pop(0)
+            self.issues: list[str] = []
+            with _open_export(path, self.target) as (stream, self.version):
+                reader = _HashingReader(stream)
+                newline = "" if path.suffix.lower() == ".csv" else None
+                with io.TextIOWrapper(io.BufferedReader(reader), encoding=encoding, errors=errors, newline=newline) as text:
+                    try:
+                        self.rows = load_rows(path, stream=text, issues=self.issues)
+                    except UnicodeDecodeError:
+                        # WHY: Excel on Korean Windows uses the cp949 encoding for "CSV" and UTF-16 for "Unicode text".
+                        attempts = attempts or (
+                            [("utf-16", "replace")]
+                            if reader.head in (b"\xff\xfe", b"\xfe\xff")
+                            else [("cp949", "strict"), ("utf-8-sig", "replace")]
+                        )
+                        continue
+                    # WHY: A parse error stops the reader early; the digest must cover the whole file.
+                    while text.buffer.read(1024 * 1024):
+                        pass
+                self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
+            break
+        self.decoding_notes: list[str] = []
+        if encoding == "cp949":
+            self.decoding_notes.append("Export is not valid UTF-8; decoded as cp949 (Korean ANSI). Confirm names and message text.")
+        elif encoding == "utf-8-sig" and errors == "replace":
+            self.decoding_notes.append("Export encoding is unknown; undecodable bytes were replaced with U+FFFD.")
         self.checked_version = self.version
         self.matches = True
 
@@ -366,8 +402,10 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
+    unread_rows = 0
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
+            unread_rows = len(rows) - index
             break
         normalized = normalize_keys(row)
         artifact_type = detect_artifact_type(normalized, hint_path)
@@ -405,7 +443,9 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             emitted=emitted,
             detected_types=detected_types,
             vendor_manifest_profile=vendor_manifest_profile,
+            unread_rows=unread_rows,
         )
+        source_profile["warnings"].extend(snapshot.decoding_notes)
         mapper_manifest = build_mobile_vendor_schema_mapper_manifest(
             path=path,
             source_format=source_format,
@@ -470,6 +510,21 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             source_format=source_format,
             source_tool=source_tool,
             details=build_mobile_correlation_summary(normalized_details),
+        )
+    if snapshot.issues:
+        yield ArtifactRecord(
+            provider=MobileExportProvider.name,
+            artifact_type="collection-error",
+            path=str(snapshot.path.absolute()),
+            supported=True,
+            details={
+                "source_path": str(snapshot.path.absolute()),
+                "source_hashes": dict(source_hashes),
+                "parser_error": True,
+                "reason": "; ".join(snapshot.issues),
+                "rows_read": len(rows),
+                "collection_status": "unreadable-partial",
+            },
         )
 
 
@@ -859,6 +914,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     service = detect_chat_service({}, hint if hint is not None else Path(path.name)) or "Mobile chat app"
     source_hashes = compute_hashes(path)
     table_summaries: list[dict[str, object]] = []
+    table_count = 0
     validation: dict[str, object] = {
         "chat_database_candidate": True,
         "opened_readonly": False,
@@ -871,9 +927,12 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+            probe_sqlite(connection)
             validation["opened_readonly"] = True
             profile_tables = chat_profile_message_tables(service)
-            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
+            table_names = sqlite_table_names(connection)
+            table_count = len(table_names)
+            for table_name in table_names[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)
                 is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
                 if is_message_candidate:
@@ -913,6 +972,8 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             "service_family": service_family(service),
             "database_name": path.name,
             "sqlite_snapshot_provenance": snapshot_provenance,
+            "table_count": table_count,
+            "tables_truncated": table_count > len(table_summaries),
             "table_summaries": table_summaries,
             **kakaotalk_database_review_payload(service, table_summaries),
             **whatsapp_database_review_payload(service, table_summaries),
@@ -958,12 +1019,14 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+            probe_sqlite(connection)
             validation["opened_readonly"] = True
             columns = sqlite_columns(connection, "Files")
             validation["files_table_present"] = bool(columns)
             if columns:
                 selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name in columns]
                 if selected:
+                    validation["total_row_count"] = sqlite_row_count(connection, "Files")
                     query = f"SELECT {', '.join(selected)} FROM Files LIMIT ?"
                     for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES,))):
                         row_dict = {key: row[key] for key in selected}
@@ -1038,13 +1101,10 @@ def collect_ios_plist_metadata(path: Path) -> ArtifactRecord:
     source_hashes = compute_hashes(path)
     metadata: dict[str, object] = {}
     validation = {"plist_present": True, "plist_parseable": False, "secret_values_redacted": True}
-    try:
-        payload = plistlib.loads(path.read_bytes())
-        if isinstance(payload, Mapping):
-            validation["plist_parseable"] = True
-            metadata = sanitize_ios_plist(payload)
-    except (OSError, plistlib.InvalidFileException, ValueError):
-        metadata = {}
+    payload = read_ios_plist(path)
+    if isinstance(payload, Mapping):
+        validation["plist_parseable"] = True
+        metadata = sanitize_ios_plist(payload)
     return build_record(
         path,
         artifact_type="ios-backup-metadata",
@@ -1082,8 +1142,11 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+            probe_sqlite(connection)
             validation["opened_readonly"] = True
-            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
+            table_names = sqlite_table_names(connection)
+            validation.update({"table_count": len(table_names), "tables_truncated": len(table_names) > MAX_SQLITE_TABLES})
+            for table_name in table_names[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)[:50]
                 keychain_table_profile = build_ios_keychain_table_profile(table_name, columns)
                 table_summaries.append(

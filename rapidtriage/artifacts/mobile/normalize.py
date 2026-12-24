@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
 from .constants import (
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
+    MESSAGE_KEYS,
     REACTION_KEYS,
+    RECIPIENT_KEYS,
+    SENDER_KEYS,
     TIMESTAMP_KEYS,
 )
 from .detect import (
@@ -26,6 +30,7 @@ from .helpers import (
     first_present_health_metric,
     first_value,
     ios_backup_file_risk_flags,
+    is_whatsapp_jid,
     media_risk_flags,
     mobile_export_blockers,
     mobile_health_review_profile,
@@ -83,20 +88,50 @@ def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Pa
     return {"event_type": "mobile-row", "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)), "raw": dict(row)}
 
 
+MESSAGE_PEOPLE_KEYS = frozenset({*SENDER_KEYS, *RECIPIENT_KEYS, "participants", "members", "contacts", "users"})
+# WHY: export formats with a "Deleted" column fill it on every row; these values say the message is still there.
+NOT_DELETED_VALUES = frozenset({"0", "false", "no", "n", "none", "null", "not deleted", "live", "active", "intact", "아니오", "아니요", "정상"})
+_DIRECTION_RE = re.compile(
+    r"in|out|\b(?:incoming|outgoing|inbound|outbound|inbox|outbox|sent|send|received?)\b.*|.*(?:수신|발신|보낸|보냄|받은|받음).*",
+    re.IGNORECASE,
+)
+
+
+def message_direction(row: Mapping[str, object]) -> str:
+    """The exported direction; ``type`` and ``status`` columns count only when their value names one."""
+    explicit = optional_text(first_value(row, ("direction", "messagedirection")))
+    if explicit:
+        return explicit
+    for key in ("type", "messagetype", "status"):
+        value = optional_text(row.get(key)).strip()
+        if _DIRECTION_RE.fullmatch(value):
+            return value
+    from_me = optional_text(first_value(row, ("fromme", "isfromme", "isoutgoing", "outgoing"))).strip().lower()
+    return {"1": "outgoing", "true": "outgoing", "yes": "outgoing", "0": "incoming", "false": "incoming", "no": "incoming"}.get(from_me, "")
+
+
+def service_evidence(row: Mapping[str, object]) -> dict[str, object]:
+    """The fields of a message row that can name its app."""
+    # WHY: A body or a sender name ("Telegram" sending a login code by SMS) is no evidence of the service the
+    # message travelled through. A WhatsApp JID is the exception: only WhatsApp writes that address.
+    return {
+        key: value
+        for key, value in row.items()
+        if key not in MESSAGE_KEYS
+        and (key not in MESSAGE_PEOPLE_KEYS or is_whatsapp_jid(optional_text(value)))
+    }
+
+
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
     text = optional_text(first_value(row, ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")))
     # Participant lists establish membership, not who sent or received this record.
-    sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
-    recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
+    sender = optional_text(first_value(row, SENDER_KEYS))
+    recipient = optional_text(first_value(row, RECIPIENT_KEYS))
     participants = unique_non_empty(
         [sender, recipient, *split_participants(first_value(row, ("participants", "members", "contacts", "users")))]
     )
     source_timestamp = first_value(row, TIMESTAMP_KEYS)
-    timestamp = (
-        csv_message_timestamp(source_timestamp)
-        if path.suffix.lower() == ".csv"
-        else {"timestamp": normalize_timestamp(source_timestamp)}
-    )
+    timestamp = csv_message_timestamp(source_timestamp)
     raw_timestamp = optional_text(source_timestamp)
     if raw_timestamp:
         timestamp.setdefault("timestamp_raw", raw_timestamp)
@@ -115,12 +150,14 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         # WHY: The source record identifies the service even when the message mentions another app.
         service = detect_chat_service({"service": declared_service}, Path("")) or declared_service
     else:
-        service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
+        service = detect_chat_service(service_evidence(row), path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
     deleted_state = optional_text(first_value(row, ("deleted", "deletedstate", "isdeleted", "deletionstatus")))
+    if deleted_state.strip().lower() in NOT_DELETED_VALUES:
+        deleted_state = ""
     kakaotalk_profile = kakaotalk_message_review_profile(
         service=service,
         row=row,
@@ -177,7 +214,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
         "message_id_sha256": sha256_text(message_id) if message_id else "",
-        "direction": optional_text(first_value(row, ("direction", "type", "messagetype", "status"))),
+        "direction": message_direction(row),
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
@@ -376,9 +413,16 @@ def normalize_browser(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def mobile_coordinate(row: Mapping[str, object], keys: tuple[str, ...], scaled_key: str, *, limit: float) -> float | None:
+    value = first_value(row, keys)
+    if value != "":
+        return mobile_decimal_location(value, limit=limit)
+    return mobile_decimal_location(first_value(row, (scaled_key,)), limit=limit, scaled=True)
+
+
 def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
-    latitude = mobile_decimal_location(first_value(row, ("latitude", "lat", "latitudee7")))
-    longitude = mobile_decimal_location(first_value(row, ("longitude", "lon", "lng", "longitudee7")))
+    latitude = mobile_coordinate(row, ("latitude", "lat"), "latitudee7", limit=90.0)
+    longitude = mobile_coordinate(row, ("longitude", "lon", "lng"), "longitudee7", limit=180.0)
     label = optional_text(first_value(row, ("placename", "address", "location", "name", "label")))
     source_device = optional_text(first_value(row, ("sourcedevice", "device", "devicename", "account", "source")))
     return {

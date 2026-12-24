@@ -11,9 +11,13 @@ import errno
 import hashlib
 import io
 import shutil
+import struct
 import tempfile
+import urllib.parse
+import zipfile
+import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -255,6 +259,100 @@ def unreadable_source_record(provider: str, path: Path, exc: OSError) -> Artifac
     return ArtifactRecord(
         provider=provider, artifact_type="collection-error", path=name, supported=True, details=details
     )
+
+
+def scan_limit_record(
+    provider: str, path: Path, *, source_hashes: Mapping[str, str] | None = None, **fields: object
+) -> ArtifactRecord:
+    """Row saying that ``path`` holds more records than the collector read; ``fields`` name the limit.
+
+    The rows read before the limit stand, so unlike :func:`unreadable_source_record` this does not mark the
+    collection as partially unreadable.
+    """
+    name = str(path.absolute())
+    return ArtifactRecord(
+        provider=provider,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name,
+            "source_hashes": dict(source_hashes or {}),
+            "reason": "scan-limit-reached",
+            "collection_status": "scan-limit-partial",
+            **fields,
+        },
+    )
+
+
+def unparsed_source_record(
+    provider: str, path: Path, *, error: str, source_hashes: Mapping[str, str] | None = None, **fields: object
+) -> ArtifactRecord:
+    """Row for a readable file whose content could not be parsed, so its missing rows are not read as "none"."""
+    name = str(path.absolute())
+    return ArtifactRecord(
+        provider=provider,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name,
+            "source_hashes": dict(source_hashes or {}),
+            "parser_error": True,
+            "reason": "unparsed",
+            "error": error[:500],
+            "collection_status": "unparsed-source",
+            **fields,
+        },
+    )
+
+
+def file_signature(path: Path) -> tuple[int, ...] | None:
+    """Identity, size and times of a file; two equal signatures around a read mean the same file version."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+# WHY: Python's zipfile reports a damaged or encrypted entry of an evidence ZIP through all of these.
+ZIP_READ_ERRORS = (OSError, RuntimeError, ValueError, EOFError, KeyError, zlib.error, struct.error,
+                   zipfile.BadZipFile, zipfile.LargeZipFile)
+
+
+def evidence_relative_path(path: Path, root: Path) -> Path:
+    """``path`` from the evidence root's own folder name on.
+
+    A folder above the root belongs to the examiner's machine; its name says nothing about the evidence.
+    """
+    try:
+        return Path(root.name) / path.relative_to(root)
+    except ValueError:
+        return path
+
+
+def query_pairs(query: str) -> list[tuple[str, str]]:
+    """``key=value`` pairs of a URL query, each decoded once; blank values are left out."""
+    pairs: list[tuple[str, str]] = []
+    for part in query.split("&"):
+        key, _separator, value = part.partition("=")
+        # WHY: older Korean sites percent-encode search terms as CP949 bytes, which UTF-8 turns into U+FFFD.
+        decoded = [
+            decode_bytes_utf8_or_cp949(urllib.parse.unquote_to_bytes(text.replace("+", " "))) for text in (key, value)
+        ]
+        if decoded[1]:
+            pairs.append((decoded[0], decoded[1]))
+    return pairs
+
+
+def decode_bytes_utf8_or_cp949(raw: bytes) -> str:
+    for encoding in ("utf-8", "cp949"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 def read_prefix(path: Path, limit: int) -> bytes:

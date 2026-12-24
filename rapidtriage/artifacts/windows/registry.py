@@ -9,32 +9,43 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import chain
 from pathlib import Path
+from typing import BinaryIO
 
+from ...core.collection_scope import record_decoder_execution
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
 from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    HashedSnapshot,
     counter_items,
     decode_utf16le_string,
     file_hashes,
+    hashed_snapshot,
+    hashed_source_or_refusal,
     read_u16,
     read_u32,
     read_u64,
     sha256_text,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
+from .common import hive_from_snapshot
 from .registry_depth import (
     SECRET_PLACEHOLDER,
     SECRET_VALUE_NAMES,
     DepthStats,
     RegistryValueMap,
+    decode_export_value,
     export_depth_records,
     hive_depth_records,
     hive_secret_strings,
     is_secret_value,
     iter_export_keys,
+    iter_export_lines,
+    mru_order,
     read_export_lines,
     read_export_snapshot,
+    split_export_value,
 )
 from .registry_engine import (
     load_registry_extension,
@@ -42,9 +53,14 @@ from .registry_engine import (
     registry_engine_status,
 )
 
-PARSER_VERSION = "registry-native-walk-v14"
+PARSER_VERSION = "registry-native-walk-v15"
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
-REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"[^"]+")=(?P<value>.*)$')
+# WHY: names a cell stores as UTF-16 text in Latin, Cyrillic, Kana, CJK or Hangul; a stale cell whose
+# offset holds other bytes decodes to private-use or unassigned code points instead.
+PLAUSIBLE_CELL_NAME_PATTERN = re.compile(
+    "[A-Za-z0-9_.$%{}() \\-\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3131-\u318e\u4e00-\u9fff\uac00-\ud7a3]"
+)
+RUN_KEY_EXPORT_PATTERN = re.compile(r"(?:^|\\)run(?:once(?:ex)?|services(?:once)?)?(?:\\|$)")
 TIMEZONE_EXPORT_KEY_PATTERN = re.compile(
     r"\\(?P<control_set>ControlSet\d{3}|CurrentControlSet)\\Control\\TimeZoneInformation$", re.IGNORECASE
 )
@@ -56,6 +72,7 @@ MAX_HIVE_STRINGS = 250
 MAX_HIVE_CELL_SCAN_BYTES = 16 * 1024 * 1024
 MAX_HIVE_CELL_RECORDS = 500
 MAX_HIVE_CELL_SIZE = 1024 * 1024
+MAX_EXPORT_ROW_VALUE_CHARS = 16 * 1024
 HIVE_BIN_BASE_OFFSET = 4096
 HIVE_BIN_HEADER_SIZE = 32
 PERSISTENCE_TERMS = ("run\\", "\\runonce", "\\policies\\explorer\\run", "\\services\\")
@@ -304,6 +321,7 @@ class WindowsRegistryProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         summary_records: list[ArtifactRecord] = []
         key_tree_counts: Counter[str] = Counter()
+        export_limits: list[dict[str, object]] = []
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
@@ -312,15 +330,18 @@ class WindowsRegistryProvider:
                 yield snapshot
                 continue
             lines, source_hashes = snapshot
+            export_stats = DepthStats()
             for record in collect_reg_export(path, lines=lines, source_hashes=source_hashes):
                 summary_records.append(record)
                 yield record
             for record in chain(
-                export_depth_records(path, source_hashes, lines=lines),
+                export_depth_records(path, source_hashes, export_stats, lines=lines),
                 export_timezone_records(path, source_hashes, lines=lines),
             ):
                 summary_records.append(record)
                 yield record
+            if export_stats.limited:
+                export_limits.append({"source_path": str(path.resolve()), **export_stats.summary()})
         context = RegistryCollectionContext(root)
         for path in candidate_native_registry_hive_paths(root):
             for record in collect_registry_hive(path, context=context):
@@ -329,7 +350,7 @@ class WindowsRegistryProvider:
                 else:
                     summary_records.append(record)
                 yield record
-        summary = build_registry_summary(root, summary_records, key_tree_counts=key_tree_counts)
+        summary = build_registry_summary(root, summary_records, key_tree_counts=key_tree_counts, export_limits=export_limits)
         if summary is not None:
             yield summary
 
@@ -364,8 +385,7 @@ def collect_reg_export(
 
     current_key = ""
     values: dict[str, str] = {}
-    for line in [*lines, ""]:
-        stripped = line.strip()
+    for _number, stripped in iter_export_lines(lines):
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
@@ -376,11 +396,9 @@ def collect_reg_export(
             current_key = key_match.group("key")
             values = {}
             continue
-        value_match = REGISTRY_VALUE_PATTERN.match(stripped)
-        if current_key and value_match:
-            raw_name = value_match.group("name")
-            name = "(default)" if raw_name == "@" else raw_name.strip('"')
-            values[name] = value_match.group("value")
+        entry = split_export_value(stripped) if current_key else None
+        if entry is not None:
+            values[entry[0] or "(default)"] = entry[1]
     if current_key:
         yield build_registry_record(path, current_key, values, source_hashes)
         activity = build_registry_user_activity_from_reg(path, current_key, values, source_hashes)
@@ -394,22 +412,35 @@ def collect_registry_hive(
     context: RegistryCollectionContext | None = None,
     include_key_tree: bool = True,
 ) -> Iterable[ArtifactRecord]:
-    """Full native walk of one hive: key tree rows, typed plugin rows, free-cell candidates, inventory."""
-    try:
-        stat_result = path.stat()
-    except OSError:
+    """Full native walk of one hive: key tree rows, typed plugin rows, free-cell candidates, inventory.
+
+    Rows and digest come from one read of the file; a hive that cannot be read (a running Windows
+    locks its own) or changes meanwhile leaves its refusal row instead of looking like "no registry"."""
+    snapshot = hashed_source_or_refusal(
+        WindowsRegistryProvider.name, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
+    )
+    if isinstance(snapshot, ArtifactRecord):
+        yield snapshot
         return
-    source_hashes = file_hashes(path)
-    hive = NativeRegistryHive.open(path)
+    with snapshot:
+        yield from _registry_hive_records(path, snapshot, context=context, include_key_tree=include_key_tree)
+
+
+def _registry_hive_records(
+    path: Path,
+    snapshot: HashedSnapshot,
+    *,
+    context: RegistryCollectionContext | None,
+    include_key_tree: bool,
+) -> Iterable[ArtifactRecord]:
+    source_hashes, source_size = snapshot.hashes, snapshot.size
+    hive = hive_from_snapshot(snapshot)
     if hive is None:
-        try:
-            with path.open("rb") as handle:
-                header = handle.read(4096)
-        except OSError:
-            return
+        with snapshot.open() as handle:
+            header = handle.read(4096)
         metadata = parse_registry_hive_header(header)
         metadata["transaction_log_evidence"] = registry_transaction_log_evidence(path, hive_metadata=metadata)
-        yield build_registry_hive_record(path, stat_result.st_size, metadata, source_hashes)
+        yield build_registry_hive_record(path, source_size, metadata, source_hashes)
         return
     try:
         metadata: dict[str, object] = dict(hive.header)
@@ -428,6 +459,8 @@ def collect_registry_hive(
                 values = hive.values(key)
                 key_count += 1
                 value_count += len(values)
+                if len(values) != int(key.value_count or 0):
+                    hive.errors["value-count-mismatch"] += 1
                 yield build_native_key_tree_record(
                     row_context,
                     components,
@@ -446,7 +479,7 @@ def collect_registry_hive(
         free_candidates, allocator_stats = iter_registry_free_cell_candidates(hive)
         completeness = registry_hive_completeness(
             hive,
-            file_size=stat_result.st_size,
+            file_size=source_size,
             allocator_stats=allocator_stats,
             walk_errors=walk_errors,
             key_tree_walked=include_key_tree,
@@ -454,7 +487,7 @@ def collect_registry_hive(
         coverage_status, parser_confidence, key_tree_status = registry_hive_coverage(completeness, include_key_tree)
         keys_examined = key_tree_status in {"walked", "partial"}
         recovery_candidates = [*free_candidates, *native_parent_key_candidates(hive, free_candidates)]
-        scan_end = min(stat_result.st_size, MAX_HIVE_STRING_SCAN_BYTES)
+        scan_end = min(source_size, MAX_HIVE_STRING_SCAN_BYTES)
         strings = hive.utf16le_strings(scan_end)
         # R5 L2: PuTTY/WinSCP password values never reach the string pivot — neither the current
         # values nor the data of deleted/free vk cells named Password/ProxyPassword/… (old passwords).
@@ -463,7 +496,7 @@ def collect_registry_hive(
             strings = [item for item in strings if not any(secret in item for secret in secrets)]
         if strings:
             strings_record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
-            strings_record.details["scan_truncated"] = stat_result.st_size > MAX_HIVE_STRING_SCAN_BYTES
+            strings_record.details["scan_truncated"] = source_size > MAX_HIVE_STRING_SCAN_BYTES
             strings_record.details["string_limit_reached"] = len(strings) >= MAX_HIVE_STRINGS
             strings_record.details["string_limit"] = MAX_HIVE_STRINGS
             strings_record.details["cap_disclosure"] = (
@@ -501,7 +534,7 @@ def collect_registry_hive(
             "read_cap_bytes": None,
             "cell_cap": None,
         }
-        record = build_registry_hive_record(path, stat_result.st_size, metadata, source_hashes)
+        record = build_registry_hive_record(path, source_size, metadata, source_hashes)
         record.details.update(
             {
                 "coverage_status": coverage_status,
@@ -2557,7 +2590,7 @@ def build_registry_record(
     artifact_type = "registry-key"
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
-    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+    if RUN_KEY_EXPORT_PATTERN.search(lowered_key):
         artifact_type = "registry-run-key"
     persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
@@ -2589,7 +2622,8 @@ def build_registry_record(
             "hive_hint": key.split("\\", 1)[0],
             "value_count": len(values),
             "value_names": sorted(values),
-            "values": dict(sorted(values.items())),
+            "values": {name: value[:MAX_EXPORT_ROW_VALUE_CHARS] for name, value in sorted(values.items())},
+            **truncated_value_fields(values),
             "persistence_values": persistence_values,
             "usb_device": usb_device,
             "risk_flags": risk_flags,
@@ -2597,6 +2631,12 @@ def build_registry_record(
             "raw_preview": f"[{key}]",
         },
     )
+
+
+def truncated_value_fields(values: Mapping[str, str]) -> dict[str, object]:
+    """``truncated_value_chars``: full literal length of every value a row holds only in part."""
+    truncated = {name: len(value) for name, value in sorted(values.items()) if len(value) > MAX_EXPORT_ROW_VALUE_CHARS}
+    return {"truncated_value_chars": truncated} if truncated else {}
 
 
 def build_registry_user_activity_from_reg(
@@ -2637,6 +2677,7 @@ def build_registry_user_activity_from_reg(
             "value_count": len(values),
             "value_names": sorted(values),
             "decoded_values": decoded_values,
+            **truncated_value_fields(values),
             "normalized_activity_rows": normalized_rows,
             "normalized_activity_row_count": len(normalized_rows),
             "registry_user_activity_profile": registry_user_activity_profile(
@@ -2674,6 +2715,7 @@ def build_registry_summary(
     records: Sequence[ArtifactRecord],
     *,
     key_tree_counts: Mapping[str, int] | None = None,
+    export_limits: Sequence[Mapping[str, object]] = (),
 ) -> ArtifactRecord | None:
     if not records and not key_tree_counts:
         return None
@@ -2867,6 +2909,7 @@ def build_registry_summary(
         "source_path": str(root.resolve()),
         "source_format": "summary",
         "record_count": len(records),
+        **({"export_decode_limits": [dict(item) for item in export_limits]} if export_limits else {}),
         "key_count": native_facts["native_key_count"]
         + sum(1 for record in records if record.artifact_type in {"registry-key", "registry-run-key", "registry-usb"}),
         "exported_key_count": sum(
@@ -2967,7 +3010,7 @@ def build_registry_summary(
 def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for name, raw_value in sorted(values.items()):
-        command = clean_reg_value(raw_value)
+        command = clean_reg_value(raw_value)[:MAX_EXPORT_ROW_VALUE_CHARS]
         entries.append(
             {
                 "value_name": name,
@@ -3007,14 +3050,15 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
 def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
+    positions = export_mru_positions(values)
     for name, raw_value in sorted(values.items()):
-        cleaned = clean_reg_value(raw_value)
-        payload_bytes = reg_export_hex_to_bytes(cleaned)
+        cleaned = clean_reg_value(raw_value)[:MAX_EXPORT_ROW_VALUE_CHARS]
+        payload_bytes = reg_export_hex_to_bytes(raw_value)
         payload_strings = extract_utf16le_strings(payload_bytes)[:8] if payload_bytes else []
         item: dict[str, object] = {
             "raw": cleaned,
             "value_name": name,
-            "mru_position": mru_position_from_value_name(name),
+            "mru_position": positions.get(name),
         }
         if payload_bytes:
             item["binary_payload"] = {
@@ -3329,12 +3373,15 @@ def reg_export_hex_to_bytes(value: str) -> bytes:
         return b""
 
 
-def mru_position_from_value_name(value_name: str) -> int | None:
-    try:
-        return int(value_name)
-    except ValueError:
-        match = re.search(r"(\d+)$", value_name)
-        return int(match.group(1)) if match else None
+def export_mru_positions(values: Mapping[str, str]) -> dict[str, int]:
+    """Value name -> position (0 = newest), as the hive rows report it: ``MRUListEx``/``MRUList`` order,
+    or the number itself for ``url1`` (TypedURLs/TypedPaths, rewritten newest first)."""
+    decoded = RegistryValueMap(
+        (name, decode_export_value(value)) for name, value in values.items() if name.casefold() in {"mrulistex", "mrulist"}
+    )
+    if decoded:
+        return mru_order(decoded)
+    return {name: int(match.group(1)) - 1 for name in values if (match := re.fullmatch(r"(?i)url(\d+)", name))}
 
 
 def user_activity_target_coverage(
@@ -3389,7 +3436,7 @@ def registry_risk_flags(key: str, values: Mapping[str, str]) -> list[str]:
     lowered_key = key.lower()
     if any(term in lowered_key for term in PERSISTENCE_TERMS) or lowered_key.endswith("\\run"):
         flags.append("persistence-key")
-    for term in suspicious_value_flags(" ".join(values.values())):
+    for term in suspicious_value_flags(" ".join(clean_reg_value(value) for value in values.values())):
         flags.append(term)
     return sorted(set(flags))
 
@@ -3569,6 +3616,16 @@ def parse_registry_nk_cell(
     }
 
 
+def is_plausible_default_value_cell(value_type: int, data_size: int, data_offset: int) -> bool:
+    """An unnamed vk cell (a key's default value) whose type and data reference fit the format."""
+    size = data_size & 0x7FFFFFFF
+    if value_type > 11 or size == 0:
+        return False
+    if data_size & 0x80000000:
+        return size <= 4
+    return data_offset not in (0, 0xFFFFFFFF) and data_offset % 8 == 0
+
+
 def parse_registry_vk_cell(
     blob: bytes,
     cell_offset: int,
@@ -3583,7 +3640,10 @@ def parse_registry_vk_cell(
     flags = read_u16(blob, signature_offset + 16)
     name_start = signature_offset + 20
     name_end = min(name_start + name_length, cell_offset + cell_size)
-    name, encoding = decode_registry_cell_name(blob[name_start:name_end], compressed=bool(flags & 0x0001))
+    if name_length == 0 and is_plausible_default_value_cell(value_type, data_size, data_offset):
+        name, encoding = "(default)", ""
+    else:
+        name, encoding = decode_registry_cell_name(blob[name_start:name_end], compressed=bool(flags & 0x0001))
     if not is_plausible_registry_cell_name(name):
         return None
     value_data_inline = bool(data_size & 0x80000000)
@@ -3707,13 +3767,13 @@ def registry_transaction_log_evidence(
                 continue
             seen_present.add(identity)
             resolved = candidate.resolve()
-            header = parse_registry_transaction_log_header(candidate)
+            header, log_hashes = read_registry_transaction_log(candidate)
             present.append(
                 {
                     "path": str(resolved),
                     "name": candidate.name,
                     "size": stat.st_size,
-                    "hashes": file_hashes(candidate),
+                    "hashes": log_hashes,
                     "header": header,
                     "signature_status": header["signature_status"],
                     "replay_readiness": registry_transaction_log_replay_readiness(header, stat.st_size),
@@ -3796,10 +3856,11 @@ def registry_transaction_log_candidates(path: Path) -> list[Path]:
     return [*actual, *(item for item in expected if item.name.casefold() not in present_names)]
 
 
-def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
+def read_registry_transaction_log(path: Path) -> tuple[dict[str, object], dict[str, str]]:
+    """``(header summary, digest)`` of a LOG/LOG1/LOG2 file, both from one read."""
     try:
-        with path.open("rb") as handle:
-            header = handle.read(512)
+        with hashed_snapshot(path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT) as snapshot, snapshot.open() as stream:
+            return parse_registry_transaction_log_header(stream), snapshot.hashes
     except OSError as exc:
         return {
             "profile_version": "registry-transaction-log-header-v1",
@@ -3812,25 +3873,23 @@ def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
             "sequence_number": 0,
             "hive_sequence_hint": 0,
             "flags": 0,
-        }
+        }, {}
+
+
+def parse_registry_transaction_log_header(stream: BinaryIO) -> dict[str, object]:
+    header = stream.read(512)
     signature = header[:4]
     signature_text = signature.decode("ascii", errors="replace")
     entries: dict[str, object] = {"log_entry_count": 0, "log_entry_sequences": []}
     log_format = "unknown"
     file_type = read_u32(header, 28) if signature == b"regf" else 0
-    marker = b""
     if signature == b"regf":
         # Modern logs (Windows 8.1+) start with a base-block copy (file type 6) followed by
         # HvLE log entries at offset 512; legacy logs carry a DIRT dirty vector there.
-        try:
-            with path.open("rb") as handle:
-                handle.seek(512)
-                marker = handle.read(4)
-        except OSError:
-            marker = b""
+        marker = stream.read(4)
         if marker == b"HvLE":
             log_format = "new-hvle"
-            entries = parse_registry_transaction_log_entries(path)
+            entries = parse_registry_transaction_log_entries(stream)
         elif marker == b"DIRT":
             log_format = "legacy-dirt"
         else:
@@ -4505,7 +4564,7 @@ def decode_registry_cell_name(raw_name: bytes, *, compressed: bool) -> tuple[str
 def is_plausible_registry_cell_name(name: str) -> bool:
     if not name or len(name) > 260:
         return False
-    return bool(re.search(r"[A-Za-z0-9_.$%{}() -]", name)) and not any(ord(char) < 32 for char in name)
+    return bool(PLAUSIBLE_CELL_NAME_PATTERN.search(name)) and not any(ord(char) < 32 for char in name)
 
 
 def registry_cell_allocation_status(cell_size_raw: int) -> str:
@@ -4545,12 +4604,14 @@ def registry_cell_risk_flags(candidate: Mapping[str, object]) -> list[str]:
 def clean_reg_value(value: object) -> str:
     text = str(value or "").strip()
     if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
-        return text[1:-1]
+        return str(decode_export_value(text))
+    if re.match(r"(?i)hex\([127]\):", text):
+        return registry_text(decode_export_value(text))
     return text
 
 
 def executable_hint(command: str) -> str:
-    match = re.search(r"(?i)([a-z]:\\\\[^\"']+?\.exe|[\w.-]+\.exe)", command)
+    match = re.search(r"(?i)([a-z]:\\[^\"']+?\.exe|[\w.-]+\.exe)", command)
     return match.group(1) if match else ""
 
 
@@ -4558,7 +4619,9 @@ def hive_hint_from_path(path: Path) -> str:
     name = path.name.upper()
     if name in {"NTUSER.DAT", "USRCLASS.DAT"}:
         return "HKEY_CURRENT_USER"
-    if name in {"SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}:
+    if name == "DEFAULT":
+        return "HKEY_USERS\\.DEFAULT"
+    if name in {"SYSTEM", "SOFTWARE", "SAM", "SECURITY", "COMPONENTS"}:
         return f"HKEY_LOCAL_MACHINE\\{name}"
     return name
 
@@ -4773,6 +4836,7 @@ class NativeRegistryHive:
             else cls(data, path=path, handle=handle)
         )
         hive.engine_status = status
+        record_decoder_execution("registry", status["active"])
         return hive
 
     @classmethod
@@ -5072,7 +5136,11 @@ class NativeRegistryHive:
                 remaining -= take
                 if remaining <= 0:
                     break
+            if remaining > 0:
+                self.errors["value-data-truncated"] += 1
             return b"".join(parts)
+        if size > length:
+            self.errors["value-data-truncated"] += 1
         return bytes(self._data[start : start + min(size, length)])  # type: ignore[index]
 
     def value_data(self, value: NativeRegistryValue) -> object:
@@ -5315,25 +5383,20 @@ def candidate_native_registry_hive_paths(root: Path) -> Iterable[Path]:
 # ---------------------------------------------------------------------------
 
 
-def parse_registry_transaction_log_entries(path: Path) -> dict[str, object]:
+def parse_registry_transaction_log_entries(stream: BinaryIO) -> dict[str, object]:
     """Read the HvLE entry headers (sequence numbers) of a new-format log."""
     sequences: list[int] = []
-    try:
-        with path.open("rb") as handle:
-            handle.seek(512)
-            offset = 512
-            while True:
-                head = handle.read(40)
-                if len(head) < 40 or head[:4] != b"HvLE":
-                    break
-                size = int.from_bytes(head[4:8], "little")
-                if size < 40 or size % 512:
-                    break
-                sequences.append(int.from_bytes(head[12:16], "little"))
-                offset += size
-                handle.seek(offset)
-    except OSError:
-        return {"log_entry_count": 0, "log_entry_sequences": []}
+    offset = 512
+    while True:
+        stream.seek(offset)
+        head = stream.read(40)
+        if len(head) < 40 or head[:4] != b"HvLE":
+            break
+        size = int.from_bytes(head[4:8], "little")
+        if size < 40 or size % 512:
+            break
+        sequences.append(int.from_bytes(head[12:16], "little"))
+        offset += size
     return {
         "log_entry_count": len(sequences),
         "log_entry_sequence_min": min(sequences) if sequences else 0,
@@ -5352,6 +5415,21 @@ def registry_transaction_disclosure(evidence: Mapping[str, object]) -> dict[str,
             "재생(replay)하지 않았습니다. 최근 키·값 변경이 결과에 반영되지 않았을 수 있습니다."
         )
         return {"status": "newer-sequence-not-replayed", "message_ko": message}
+    primary = int(evidence.get("hive_sequence_primary") or 0)
+    secondary = int(evidence.get("hive_sequence_secondary") or 0)
+    if primary and secondary and primary != secondary:
+        # WHY: unequal base-block sequences are evidence of an unfinished write; its pages exist only in the logs
+        # (a legacy DIRT log carries no entry sequence to compare, and a log not collected cannot be compared).
+        dirty = f"하이브 헤더 시퀀스가 서로 달라({primary}≠{secondary}) 마지막 기록이 끝나지 않은 상태입니다. "
+        if status == "present-not-replayed":
+            return {
+                "status": "dirty-hive-log-not-replayed",
+                "message_ko": dirty + "트랜잭션 로그가 있으나 재생하지 않았으므로 최근 키·값 변경이 결과에 없을 수 있습니다.",
+            }
+        return {
+            "status": "dirty-hive-log-missing",
+            "message_ko": dirty + "인접 트랜잭션 로그가 없어 최근 키·값 변경을 확인할 수 없습니다.",
+        }
     if status == "present-not-replayed":
         return {
             "status": status,
@@ -5378,9 +5456,11 @@ SERVICE_TYPE_LABELS = {
     0x120: "대화형 공유 프로세스 서비스",
 }
 USB_DEVICE_PROPERTY_GUID = "{83da6326-97a6-4088-9453-a1923f573b29}"
+# WHY: devpkey.h numbers the byte offsets of this property set 100 InstallDate, 101 FirstInstallDate,
+# 102 LastArrivalDate, 103 LastRemovalDate; InstallDate moves forward when the driver is installed again.
 USB_DEVICE_PROPERTY_FIELDS = {
-    0x64: "first_install_at",
-    0x65: "install_at",
+    0x64: "install_at",
+    0x65: "first_install_at",
     0x66: "last_arrival_at",
     0x67: "last_removal_at",
 }
@@ -5402,6 +5482,8 @@ RUN_KEY_SUFFIXES = (
     r"Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnceEx",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
 )
 WINLOGON_PERSISTENCE_VALUES = ("Shell", "Userinit", "Taskman", "AppSetup", "GinaDLL", "VmApplet")
 WINDOWS_PERSISTENCE_VALUES = ("Load", "Run", "AppInit_DLLs")
@@ -5527,6 +5609,8 @@ def registry_native_semantic_records(context: NativeHiveRowContext) -> Iterable[
         yield from software_hive_records(context)
     elif upper == "NTUSER.DAT":
         yield from ntuser_hive_records(context)
+    elif upper == "DEFAULT":
+        yield from persistence_records(context, prefix="Software\\")
 
 
 def resolve_current_control_set(hive: NativeRegistryHive) -> tuple[str, dict[str, object]]:
@@ -5590,10 +5674,28 @@ def system_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecor
             },
             raw_preview=f"컴퓨터 이름: {computer_name}",
         )
+    yield from terminal_server_records(context, ccs)
     yield from timezone_records(context, ccs)
     yield from service_records(context, ccs)
     yield from network_interface_records(context, ccs)
     yield from usb_and_mounted_device_records(context, ccs)
+
+
+def terminal_server_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:
+    """``fDenyTSConnections``: 0 lets Remote Desktop clients connect, 1 (the Windows default) refuses them."""
+    relative = f"{ccs}\\Control\\Terminal Server"
+    key = context.hive.open_key(relative)
+    denied = context.hive.values_dict(key).get("fDenyTSConnections") if key is not None else None
+    if not isinstance(denied, int):
+        return
+    yield context.row(
+        "registry-key",
+        label="원격 데스크톱 연결 설정",
+        relative_key=relative,
+        key=key,
+        fields={"value_name": "fDenyTSConnections", "value_data": str(denied), "value_names": ["fDenyTSConnections"]},
+        raw_preview=f"fDenyTSConnections = {denied} (원격 데스크톱 연결 {'차단' if denied else '허용'})",
+    )
 
 
 def timezone_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:
@@ -6036,6 +6138,10 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
             serial_core = re.sub(r"&\d+$", "", serial)
             values = hive.values_dict(instance)
             times = usb_device_property_times(hive, instance)
+            first_install_source = "FirstInstallDate(0065)" if times.get("first_install_at") else ""
+            if not first_install_source and times.get("install_at"):
+                times["first_install_at"] = times["install_at"]
+                first_install_source = "InstallDate(0064)"
             needle = f"#{serial.lower()}#"
             drive_letters = sorted(
                 str(item.get("drive_letter"))
@@ -6088,6 +6194,7 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
                     "usb_key_path": usb.get("usb_key_path", ""),
                     "usb_key_last_written_at": usb.get("usb_key_last_written_at", ""),
                     "first_install_at": times.get("first_install_at", ""),
+                    "first_install_source": first_install_source,
                     "install_at": times.get("install_at", ""),
                     "last_arrival_at": times.get("last_arrival_at", ""),
                     "last_removal_at": times.get("last_removal_at", ""),
@@ -6185,16 +6292,20 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
     hive = context.hive
     for suffix in RUN_KEY_SUFFIXES:
         relative = f"{prefix}{suffix}"
-        key = hive.open_key(relative)
-        if key is None:
+        base = hive.open_key(relative)
+        if base is None:
             continue
-        for value in hive.values(key):
+        holders = [(relative, base)]
+        if suffix.endswith("RunOnceEx"):
+            holders.extend((f"{relative}\\{section.name}", section) for section in hive.subkeys(base))
+        entries = [(holder_relative, holder, value) for holder_relative, holder in holders for value in hive.values(holder)]
+        for holder_relative, key, value in entries:
             command = registry_text(hive.value_data(value))
             name = str(value.name) or "(default)"
             yield context.row(
                 "registry-persistence-entry",
                 label="자동 실행(Run/RunOnce)",
-                relative_key=relative,
+                relative_key=holder_relative,
                 key=key,
                 fields={
                     "persistence_category": suffix.rsplit("\\", 1)[-1],
@@ -6726,7 +6837,11 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
                     "transaction_log_status": details.get("transaction_log_disclosure_status", ""),
                 }
             )
-            if details.get("transaction_log_disclosure_status") == "newer-sequence-not-replayed":
+            if details.get("transaction_log_disclosure_status") in {
+                "newer-sequence-not-replayed",
+                "dirty-hive-log-not-replayed",
+                "dirty-hive-log-missing",
+            }:
                 disclosures.append(
                     {
                         "hive_mount": details.get("hive_mount", ""),

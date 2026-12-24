@@ -15,9 +15,15 @@ from ...core.appid import appid_candidates
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import file_hashes
+from .._shared import (
+    hashed_source_or_refusal,
+    read_hashed_source,
+    unreadable_source_record,
+)
+from .._walk import iter_evidence_paths
 from .common import (
     build_forensic_review,
+    caseless_glob,
     isoformat_from_timestamp,
     iter_windows_user_homes,
 )
@@ -32,6 +38,8 @@ PARSER_VERSION = "windows-recent-files-v9"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
+# A shortcut or Jump List larger than this is hashed whole but parsed from its first bytes only.
+MAX_RECENT_SOURCE_BYTES = 256 * 1024 * 1024
 # DestList entries are parsed from the whole stream (the container is already
 # in memory); 64 MiB covers far more entries than Windows keeps. A DestList
 # beyond this cap is reported as a partial parse with its unparsed entries.
@@ -117,9 +125,23 @@ LNK_FLAG_NAMES = {
     0x00000020: "HasArguments",
     0x00000040: "HasIconLocation",
     0x00000080: "IsUnicode",
+    0x00000100: "ForceNoLinkInfo",
     0x00000200: "HasExpString",
+    0x00000400: "RunInSeparateProcess",
+    0x00001000: "HasDarwinID",
+    0x00002000: "RunAsUser",
+    0x00004000: "HasExpIcon",
+    0x00008000: "NoPidlAlias",
+    0x00020000: "RunWithShimLayer",
+    0x00040000: "ForceNoLinkTrack",
+    0x00080000: "EnableTargetMetadata",
     0x00100000: "DisableLinkPathTracking",
+    0x00200000: "DisableKnownFolderTracking",
+    0x00400000: "DisableKnownFolderAlias",
+    0x00800000: "AllowLinkToLink",
+    0x01000000: "UnaliasOnSave",
     0x02000000: "PreferEnvironmentPath",
+    0x04000000: "KeepLocalIDListForUNCTarget",
 }
 LNK_FILE_ATTRIBUTE_NAMES = {
     0x00000001: "READONLY",
@@ -130,9 +152,11 @@ LNK_FILE_ATTRIBUTE_NAMES = {
     0x00000040: "DEVICE",
     0x00000080: "NORMAL",
     0x00000100: "TEMPORARY",
+    0x00000200: "SPARSE_FILE",
     0x00000400: "REPARSE_POINT",
     0x00000800: "COMPRESSED",
     0x00001000: "OFFLINE",
+    0x00002000: "NOT_CONTENT_INDEXED",
     0x00004000: "ENCRYPTED",
 }
 LNK_EXTRA_DATA_SIGNATURES = {
@@ -171,7 +195,7 @@ APPID_EXECUTABLE_SUFFIXES = (".exe", ".com", ".scr", ".cpl")
 APPID_PREFETCH_ROOT = ("Windows", "Prefetch")
 APPID_INDEX_PREFETCH_LIMIT = 2000
 #: ``\DEVICE\HARDDISKVOLUME1\WINDOWS\…`` 형태의 볼륨 경로.
-PREFETCH_DEVICE_PATH_RE = re.compile(r"(?i)^\\DEVICE\\HARDDISKVOLUME\d+\\(?P<tail>.+)$")
+PREFETCH_DEVICE_PATH_RE = re.compile(r"(?i)^\\(?:DEVICE\\HARDDISKVOLUME\d+|VOLUME\{[0-9a-f-]+\})\\(?P<tail>.+)$")
 #: Amcache 하이브. 문자열에서 경로만 꺼낸다(구조 파싱 없음).
 APPID_AMCACHE_PATHS = (
     ("Windows", "appcompat", "Programs", "Amcache.hve"),
@@ -260,31 +284,47 @@ def iter_appid_shortcut_targets(root: Path) -> Iterable[str]:
 def iter_appid_prefetch_paths(root: Path) -> Iterable[str]:
     """프리패치가 기록한 참조 경로. 실행된 적 있는 파일의 전체 경로다.
 
-    ``\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\...`` 형태라 볼륨 접두사를 드라이브 문자로
+    볼륨 접두사(``\\DEVICE\\HARDDISKVOLUME1\\…``, ``\\VOLUME{…}\\…``)를 드라이브 문자로
     바꿔야 AppID 계산에 쓸 수 있다. 어느 문자인지는 알 수 없으므로 ``C:`` 로 본다 —
     맞지 않으면 그 후보는 어떤 AppID 와도 일치하지 않아 조용히 버려질 뿐, 틀린 이름을
-    만들지 않는다.
+    만들지 않는다. Windows 10 이상의 프리패치(MAM)는 압축을 풀어 읽는다.
     """
+    from .prefetch import (
+        MAX_PREFETCH_FILE_BYTES,
+        MamRunBudget,
+        decode_scca_structure,
+        decompress_mam_prefetch,
+    )
+
     prefetch_root = root.joinpath(*APPID_PREFETCH_ROOT)
     if not prefetch_root.is_dir():
         return
+    budget = MamRunBudget()
     scanned = 0
-    for path in sorted(prefetch_root.glob("*.pf"), key=lambda item: item.name.lower()):
+    for path in sorted(prefetch_root.glob(caseless_glob("*.pf")), key=lambda item: item.name.lower()):
         if scanned >= APPID_INDEX_PREFETCH_LIMIT:
             break
         scanned += 1
         try:
+            if path.stat().st_size > MAX_PREFETCH_FILE_BYTES:
+                continue
             blob = path.read_bytes()
         except OSError:
             continue
-        for value in extract_utf16_strings(blob, min_chars=8, limit=MAX_PREFETCH_STRINGS):
-            drive_path = prefetch_device_path_to_drive(value)
+        blob = decompress_mam_prefetch(blob, budget=budget)[0] or blob
+        values: Iterable[object]
+        if blob[4:8] == b"SCCA":
+            values = decode_scca_structure(blob, read_u32(blob, 0))["referenced_paths"]  # type: ignore[assignment]
+        else:
+            values = extract_utf16_strings(blob, min_chars=8, limit=MAX_PREFETCH_STRINGS)
+        for value in values:
+            drive_path = prefetch_device_path_to_drive(str(value))
             if drive_path:
                 yield drive_path
 
 
 def prefetch_device_path_to_drive(value: str) -> str:
-    """``\\DEVICE\\HARDDISKVOLUME<n>\\…`` → ``C:\\…``. 그 형태가 아니면 빈 문자열."""
+    """``\\DEVICE\\HARDDISKVOLUME<n>\\…`` · ``\\VOLUME{…}\\…`` → ``C:\\…``. 그 형태가 아니면 빈 문자열."""
     match = PREFETCH_DEVICE_PATH_RE.match(value.strip())
     return f"C:\\{match.group('tail')}" if match else ""
 
@@ -313,15 +353,17 @@ def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
     """AppID 역매칭에 쓸 바로가기: 시작 메뉴·바탕화면 등 설치된 앱을 가리키는 것들."""
     start_menu = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
     if start_menu.is_dir():
-        yield from sorted(
-            (path for path in start_menu.rglob("*.lnk") if path.is_file()),
-            key=lambda item: str(item).lower(),
-        )
+        yield from iter_shortcuts(start_menu)
     for user_root in iter_windows_user_homes(root):
         recent_root = user_root.joinpath(*RECENT_ROOT)
-        for candidate in iter_profile_shortcuts(user_root, recent_root):
-            if candidate.is_file():
-                yield candidate
+        yield from iter_profile_shortcuts(user_root, recent_root)
+
+
+def iter_shortcuts(folder: Path) -> list[Path]:
+    """``.lnk`` files below ``folder``, without links that lead out of it or run-output folders."""
+    found = (path for path in iter_evidence_paths(folder, caseless_glob("*.lnk")) if path.is_file())
+    return sorted(found, key=lambda item: str(item).lower())
+
 
 
 class WindowsRecentFilesProvider:
@@ -343,15 +385,18 @@ class WindowsRecentFilesProvider:
         self._appid_index = build_appid_index(root)
         for user_root in iter_windows_user_homes(root):
             recent_root = user_root.joinpath(*RECENT_ROOT)
-            if recent_root.is_dir():
-                for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
-                    scan_root = recent_root.joinpath(*extra_parts)
-                    if not scan_root.is_dir():
-                        continue
-                    for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
-                        if not candidate.is_file():
-                            continue
-                        yield from self._records_for(candidate, artifact_type, user_root, "recent")
+            try:
+                present = recent_root.is_dir()
+                listed = [
+                    (artifact_type, candidate)
+                    for artifact_type, pattern, extra_parts in (RECENT_PATTERNS if present else ())
+                    for candidate in recent_folder_files(recent_root.joinpath(*extra_parts), pattern)
+                ]
+            except OSError as exc:
+                yield unreadable_source_record(self.name, recent_root, exc)
+                listed = []
+            for artifact_type, candidate in listed:
+                yield from self._records_for(candidate, artifact_type, user_root, "recent")
             # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
             # Launch, WinX ...) are the same Shell Link format, scoped with a
             # ``location`` label so they are not mistaken for recent-file use.
@@ -359,20 +404,26 @@ class WindowsRecentFilesProvider:
                 yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
         program_data_start = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
         if program_data_start.is_dir():
-            for candidate in sorted(program_data_start.rglob("*.lnk"), key=lambda item: str(item).lower()):
-                if candidate.is_file():
-                    yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
+            for candidate in iter_shortcuts(program_data_start):
+                yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
 
     def _records_for(
         self, candidate: Path, artifact_type: str, user_root: Path | None, location: str
     ) -> Iterable[ArtifactRecord]:
+        source = hashed_source_or_refusal(
+            self.name, candidate, algorithms=("sha256",), retain=MAX_RECENT_SOURCE_BYTES
+        )
+        if isinstance(source, ArtifactRecord):
+            yield source
+            return
+        data = source.read()
         stat_result = candidate.stat()
-        metadata = recent_file_metadata(candidate, artifact_type, self._appid_index)
+        metadata = recent_file_metadata(candidate, artifact_type, self._appid_index, content=(data, source.hashes))
         entries = metadata.pop("_jumplist_entries", None)
         effective_type = artifact_type
         if artifact_type in {"recent-shortcut", "shell-shortcut"} and metadata.get("lnk_parse_status") == "unsupported-header":
             effective_type = f"{artifact_type}-invalid-content"
-            metadata.update(lnk_invalid_content_details(candidate))
+            metadata.update(lnk_invalid_content_details(data[:4096]))
         user_name = user_root.name if user_root is not None else ""
         details: dict[str, object] = {
             "parser": "windows-recent-files",
@@ -383,6 +434,7 @@ class WindowsRecentFilesProvider:
             "entry_name": candidate.name,
             "entry_hint": candidate.stem,
             "size": stat_result.st_size,
+            **({"parsed_bytes": len(data), "parse_truncated": True} if len(data) < source.size else {}),
             # Host mtime of the acquired copy: provenance only, never an event.
             "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
             **metadata,
@@ -432,11 +484,19 @@ def iter_profile_shortcuts(user_root: Path, recent_root: Path) -> Iterable[Path]
     ``Recent-Archive`` is not mistaken for ``Recent``.
     """
     recent_parts = tuple(part.lower() for part in recent_root.parts)
-    for candidate in sorted(user_root.rglob("*.lnk"), key=lambda item: str(item).lower()):
-        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) == recent_parts:
-            continue
-        if candidate.is_file():
+    for candidate in iter_shortcuts(user_root):
+        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) != recent_parts:
             yield candidate
+
+
+def recent_folder_files(folder: Path, pattern: str) -> list[Path]:
+    """Files of one Recent folder by name; an unreadable folder raises instead of listing nothing."""
+    if not folder.is_dir():
+        return []
+    with os.scandir(folder):
+        pass
+    found = (path for path in iter_evidence_paths(folder, caseless_glob(pattern)) if path.parent == folder and path.is_file())
+    return sorted(found, key=lambda item: item.name.lower())
 
 
 SHORTCUT_LOCATION_MARKERS = (
@@ -472,12 +532,7 @@ def lnk_row_timestamp(details: Mapping[str, object]) -> dict[str, object]:
     return {"timestamp": "", "timestamp_source": "missing_lnk_target_times", "timestamp_kind": ""}
 
 
-def lnk_invalid_content_details(path: Path) -> dict[str, object]:
-    try:
-        with path.open("rb") as handle:
-            prefix = handle.read(4096)
-    except OSError:
-        prefix = b""
+def lnk_invalid_content_details(prefix: bytes) -> dict[str, object]:
     content = sniff_content_kind(prefix)
     kind = str(content["kind"])
     label = CONTENT_KIND_LABELS_KO.get(kind, kind)
@@ -501,20 +556,26 @@ def lnk_invalid_content_details(path: Path) -> dict[str, object]:
 
 
 def recent_file_metadata(
-    path: Path, artifact_type: str, appid_index: Mapping[str, str] | None = None
+    path: Path,
+    artifact_type: str,
+    appid_index: Mapping[str, str] | None = None,
+    *,
+    content: tuple[bytes, Mapping[str, str]] | None = None,
 ) -> dict[str, object]:
-    base = {"source_hashes": file_hashes(path)}
+    """Parsed fields of one shortcut or Jump List; ``content`` is its ``(bytes, hashes)`` from one read."""
+    if content is None:
+        content = read_hashed_source(path, algorithms=("sha256",), retain=MAX_RECENT_SOURCE_BYTES)
     if artifact_type in {"recent-shortcut", "shell-shortcut"}:
-        return {**base, **parse_lnk_metadata(path, artifact_type)}
-    return {**base, **jump_list_metadata(path, artifact_type, appid_index)}
+        return parse_lnk_metadata(path, artifact_type, content=content)
+    return jump_list_metadata(path, artifact_type, appid_index, content=content)
 
 
-def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> dict[str, object]:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return {"lnk_parse_status": "read-error"}
-    source_hashes = file_hashes(path)
+def parse_lnk_metadata(
+    path: Path, artifact_type: str = "recent-shortcut", *, content: tuple[bytes, Mapping[str, str]] | None = None
+) -> dict[str, object]:
+    if content is None:
+        content = read_hashed_source(path, algorithms=("sha256",), retain=MAX_RECENT_SOURCE_BYTES)
+    data, source_hashes = content[0], dict(content[1])
     source_path = str(path.resolve())
     metadata = parse_lnk_metadata_from_bytes(data)
     metadata.update(
@@ -574,7 +635,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         if isinstance(block.get("property_store_data"), dict)
     ]
     id_list_path = lnk_id_list_path(data, link_flags)
-    target_path = first_non_empty(link_info.get("full_path"), string_data.get("relative_path"), id_list_path)
+    target_path = first_non_empty(link_info.get("full_path"), id_list_path, string_data.get("relative_path"))
     environment_target = next(
         (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
@@ -590,10 +651,10 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         target_path_source = "extra-data:environment-variable"
     elif link_info.get("full_path"):
         target_path_source = f"link-info:{link_info.get('full_path_source', '')}"
-    elif string_data.get("relative_path"):
-        target_path_source = "string-data:relative-path"
     elif id_list_path:
         target_path_source = "link-target-id-list"
+    elif string_data.get("relative_path"):
+        target_path_source = "string-data:relative-path"
     elif embedded_paths:
         target_path = embedded_paths[0]
         target_path_source = "embedded-path-string-scan"
@@ -1315,12 +1376,13 @@ def join_lnk_base_suffix(base: str, suffix: str) -> str:
 
 
 def jump_list_metadata(
-    path: Path, artifact_type: str, appid_index: Mapping[str, str] | None = None
+    path: Path,
+    artifact_type: str,
+    appid_index: Mapping[str, str] | None = None,
+    *,
+    content: tuple[bytes, Mapping[str, str]],
 ) -> dict[str, object]:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return {"jump_list_parse_status": "read-error"}
+    data, source_hashes = content[0], dict(content[1])
     ole_streams = parse_ole_compound_streams(data) if data.startswith(CFB_SIGNATURE) else []
     destinations = extract_jumplist_destinations(data, ole_streams)
     destlist_metadata = parse_destlist_metadata(ole_streams)
@@ -1363,7 +1425,7 @@ def jump_list_metadata(
     core_accuracy_gates = jumplist_core_accuracy_gates(
         {
             "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "application_id_hash": path.stem.split(".", 1)[0],
             "ole_streams": stream_summaries,
             "destinations": destinations,
@@ -1379,7 +1441,7 @@ def jump_list_metadata(
         "evidence_strength": "jumplist-destination-candidate" if destinations else "jumplist-container-presence",
         "commercial_grade_ready": False,
         "source_path": str(path.resolve()),
-        "source_hashes": file_hashes(path),
+        "source_hashes": source_hashes,
         "artifact_type": artifact_type,
         "container_hint": "ole-compound-file" if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") else "custom-binary",
         "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
@@ -1406,7 +1468,7 @@ def jump_list_metadata(
         "commercial_uplift_evidence": jumplist_commercial_uplift_evidence(
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": file_hashes(path),
+                "source_hashes": source_hashes,
                 "artifact_type": artifact_type,
                 "application_id_hash": path.stem.split(".", 1)[0],
                 "recent_validation_matrix": recent_validation_matrix(validation_checks),
@@ -2293,15 +2355,17 @@ def parse_destlist_entries_strict(
     entries: list[dict[str, object]] = []
     offset = DESTLIST_HEADER_SIZE
     while offset + fixed_size <= len(data):
+        if not any(data[offset : offset + fixed_size]):
+            break
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
         entry_end = path_end + trailer
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
-            return None
+            break
         raw_path = data[offset + fixed_size : path_end]
         path = raw_path.decode("utf-16le", errors="replace")
         if "\x00" in path:
-            return None
+            break
         entry_number = read_u32(data, offset + 0x58)
         stream_name = f"{entry_number:x}"
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
@@ -2368,7 +2432,8 @@ def parse_destlist_entries_strict(
             entry["access_count_float_v1"] = round(struct.unpack_from("<f", data, offset + 0x60)[0], 3)
         entries.append(entry)
         offset = entry_end
-    return entries
+    # WHY: entries before a cut one keep their evidence; the caller reports the declared rest as unparsed.
+    return entries or None
 
 
 def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[str, object]:
@@ -3515,7 +3580,7 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
     if not fat:
         return []
     directory_data = read_cfb_chain(data, fat, directory_start, sector_size, MAX_OLE_STREAM_BYTES)
-    entries = parse_cfb_directory_entries(directory_data)
+    entries = parse_cfb_directory_entries(directory_data, sector_size=sector_size)
     if not entries:
         return []
     root = next((entry for entry in entries if entry["type"] == 5), entries[0])
@@ -3529,15 +3594,15 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
         if entry["type"] != 2:
             continue
         size = int(entry["size"])
-        if size < mini_cutoff_size and mini_stream and mini_fat:
+        in_mini_stream = size < mini_cutoff_size and bool(mini_stream and mini_fat)
+        if in_mini_stream:
             stream_data = read_cfb_mini_chain(mini_stream, mini_fat, int(entry["start_sector"]), mini_sector_size, size)
-            if not stream_data and int(entry["start_sector"]) < len(fat):
-                stream_data = read_cfb_chain(data, fat, int(entry["start_sector"]), sector_size, min(size, MAX_OLE_STREAM_BYTES))[:size]
         else:
             stream_cap = MAX_DESTLIST_STREAM_BYTES if str(entry["name"]).lower() == "destlist" else MAX_OLE_STREAM_BYTES
             stream_data = read_cfb_chain(data, fat, int(entry["start_sector"]), sector_size, min(size, stream_cap))[:size]
-        if len(stream_data) == size:
-            digest_hex, hashed_bytes = sha256_bytes(stream_data), size
+        if len(stream_data) == size or in_mini_stream:
+            # WHY: a mini stream's start sector indexes the mini FAT, so only these bytes may enter its digest.
+            digest_hex, hashed_bytes = sha256_bytes(stream_data), len(stream_data)
         else:
             # Parsing keeps at most MAX_OLE_STREAM_BYTES; the stream hash covers
             # every byte of the sector chain, not the parsed prefix.
@@ -3626,17 +3691,25 @@ def read_cfb_mini_chain(
     chunks: list[bytes] = []
     seen: set[int] = set()
     sector_id = start_sector
-    while sector_id not in (CFB_FREESECT, CFB_ENDOFCHAIN) and sector_id < len(mini_fat) and sector_id not in seen:
+    remaining = size
+    while (
+        remaining > 0
+        and sector_id not in (CFB_FREESECT, CFB_ENDOFCHAIN)
+        and sector_id < len(mini_fat)
+        and sector_id not in seen
+    ):
         seen.add(sector_id)
         start = sector_id * mini_sector_size
-        chunks.append(mini_stream[start : start + mini_sector_size])
-        sector_id = mini_fat[sector_id]
-        if sum(len(chunk) for chunk in chunks) >= size:
+        chunk = mini_stream[start : start + mini_sector_size]
+        if not chunk:
             break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+        sector_id = mini_fat[sector_id]
     return b"".join(chunks)[:size]
 
 
-def parse_cfb_directory_entries(directory_data: bytes) -> list[dict[str, object]]:
+def parse_cfb_directory_entries(directory_data: bytes, *, sector_size: int = 4096) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for offset in range(0, len(directory_data), 128):
         entry = directory_data[offset : offset + 128]
@@ -3661,7 +3734,8 @@ def parse_cfb_directory_entries(directory_data: bytes) -> list[dict[str, object]
                 "right_id": read_u32(entry, 72),
                 "child_id": read_u32(entry, 76),
                 "start_sector": read_u32(entry, 116),
-                "size": read_u64(entry, 120),
+                # WHY: the MS-CFB specification (2.6.1) lets 512-byte-sector files leave the size's high 32 bits unset.
+                "size": read_u32(entry, 120) if sector_size == 512 else read_u64(entry, 120),
             }
         )
     return entries
@@ -3671,21 +3745,24 @@ def walk_cfb_directory(
     entries: Sequence[dict[str, object]],
     entry_id: int,
     parent_path: tuple[str, ...],
-    seen: set[int] | None = None,
 ) -> Iterable[tuple[int, tuple[str, ...]]]:
-    if seen is None:
-        seen = set()
-    if entry_id in (CFB_FREESECT, CFB_ENDOFCHAIN) or entry_id >= len(entries) or entry_id in seen:
-        return
-    seen.add(entry_id)
-    entry = entries[entry_id]
-    yield from walk_cfb_directory(entries, int(entry["left_id"]), parent_path, seen)
-    name = str(entry["name"])
-    current_path = (*parent_path, name)
-    yield entry_id, current_path
-    if entry["type"] == 1:
-        yield from walk_cfb_directory(entries, int(entry["child_id"]), current_path, seen)
-    yield from walk_cfb_directory(entries, int(entry["right_id"]), parent_path, seen)
+    """In-order walk with an explicit stack: a file can chain more siblings than Python can recurse."""
+    seen: set[int] = set()
+    stack = [(entry_id, parent_path, False)]
+    while stack:
+        current, parent, left_done = stack.pop()
+        if left_done:
+            yield current, (*parent, str(entries[current]["name"]))
+            continue
+        if current in (CFB_FREESECT, CFB_ENDOFCHAIN) or current >= len(entries) or current in seen:
+            continue
+        seen.add(current)
+        entry = entries[current]
+        stack.append((int(entry["right_id"]), parent, False))
+        if entry["type"] == 1:
+            stack.append((int(entry["child_id"]), (*parent, str(entry["name"])), False))
+        stack.append((current, parent, True))
+        stack.append((int(entry["left_id"]), parent, False))
 
 
 def cfb_sector(data: bytes, sector_size: int, sector_id: int) -> bytes:

@@ -24,6 +24,7 @@ from ._shared import (
     sha256_text,
 )
 from ._walk import iter_evidence_paths
+from .email_charset import MAIL_POLICY, mail_part_text
 from .email_clients import (
     THUNDERBIRD,
     WINDOWS_LIVE_MAIL,
@@ -39,6 +40,10 @@ PARSER_VERSION = "email-artifacts-v2"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".pst", ".ost"}
 MAX_MBOX_MESSAGES = 200
+_MBOX_DATED_SEPARATOR_RE = re.compile(
+    rb"From .*\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? +(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} +\d{1,2}:\d{2}"
+)
+_MESSAGE_HEADER_LINE_RE = re.compile(rb"[!-9;-~]+[ \t]*:|>From ")
 # Maildir 판정: 부모 폴더 이름(cur/new)만 보면 소스 트리의 new/ 디렉터리가 걸린다.
 # 앞부분만 읽어 RFC 5322 머리글을 확인한다.
 MAILDIR_HEADER_PROBE_BYTES = 8 * 1024
@@ -306,7 +311,7 @@ def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(path, source.hashes, 0, message, source_format="eml", raw=data)
 
 
@@ -316,7 +321,7 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data, container = split_emlx(source.read())
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(
         path,
         source.hashes,
@@ -335,18 +340,32 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(path, source.hashes, 0, message, source_format="maildir", raw=data)
 
 
+def is_mbox_separator(line: bytes, following: bytes, previous_blank: bool) -> bool:
+    """Whether ``line`` starts a message rather than being body text such as "From now on we meet at five"."""
+    # WHY: RFC 4155 separators carry the delivery date; writers that leave it out still put a blank line before
+    # the separator and a header line after it.
+    if not line.startswith(b"From ") or not line.endswith(b"\n"):
+        return False
+    return bool(
+        _MBOX_DATED_SEPARATOR_RE.match(line) or (previous_blank and _MESSAGE_HEADER_LINE_RE.match(following))
+    )
+
+
 def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
-    """The first ``MAX_MBOX_MESSAGES`` pieces of ``re.split(rb"\\n(?=From [^\\n]+\\n)", data)`` with their
-    byte offsets, read line by line so a large mailbox is never held whole."""
+    """The first ``MAX_MBOX_MESSAGES`` messages, each from its ``From `` line on, with their byte offsets,
+    read line by line so a large mailbox is never held whole."""
     lines: list[bytes] = []
     start = offset = count = 0
-    for line in handle:
-        if lines and len(line) > 6 and line.startswith(b"From ") and line.endswith(b"\n"):
-            # WHY: the split consumes the "\n" byte before "From ", so it is not part of either chunk.
+    previous_blank = True
+    line = handle.readline()
+    while line:
+        following = handle.readline()
+        if lines and is_mbox_separator(line, following, previous_blank):
+            # WHY: the line-end byte before "From " belongs to the separator, not to the message before it.
             yield start, b"".join(lines)[:-1]
             count += 1
             if count >= MAX_MBOX_MESSAGES:
@@ -354,6 +373,8 @@ def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
             lines, start = [], offset
         lines.append(line)
         offset += len(line)
+        previous_blank = not line.strip(b"\r\n")
+        line = following
     yield start, b"".join(lines)
 
 
@@ -371,11 +392,12 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
                 chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
             if not chunk.strip():
                 continue
-            message = email.message_from_bytes(chunk, policy=policy.default)
+            message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
             yield build_message_record(
                 path, source.hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
             )
             emitted += 1
+        limit_reached = handle.tell() < source.size
     yield build_mailbox_record(
         path,
         source.hashes,
@@ -384,6 +406,7 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
         validation_checks={
             "parsed_message_count": emitted,
             "message_limit": MAX_MBOX_MESSAGES,
+            "message_limit_reached": limit_reached,
             "container_decoder": "python-email-bounded-mbox",
             "commercial_parser_validated": False,
         },
@@ -841,12 +864,8 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     parts: list[str] = []
     for part in message_body_parts(message):
-        try:
-            text = part.get_content()
-        except (LookupError, UnicodeDecodeError, AttributeError):
-            continue
-        if isinstance(text, str):
-            parts.append(strip_html(text) if part.get_content_type() == "text/html" else text)
+        text = mail_part_text(part)
+        parts.append(strip_html(text) if part.get_content_type() == "text/html" else text)
     body = "\n".join(item.strip() for item in parts if item.strip())
     preview = " ".join(body.split())[:4000]
     return preview, sha256_text(body) if body else "", len(body) > len(preview)
@@ -867,9 +886,11 @@ def attachment_payloads(
 
     The one attachment enumeration for collector rows and attachment export: ``Content-Disposition:
     attachment`` parts and enclosed messages of ``message``'s own MIME tree (an enclosed message counts once;
-    its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
-    into the source file); with them an enclosed message is sized and hashed as stored in the source.
-    ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
+    its own attachments belong to it), then files sent without that disposition (``inline`` or none; Apple
+    Mail does this), last so that indexes stored by earlier runs still name the same part. ``raw`` are the
+    bytes ``message`` was parsed from (``raw_offset`` bytes into the source file); with them an enclosed
+    message is sized and hashed as stored in the source. ``provenance["hash_basis"]`` names the hashed byte
+    range (see ``ATTACHMENT_HASH_BASIS``).
     """
     return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw))
 
@@ -885,17 +906,24 @@ def _attachment_payloads(
     message: EmailMessage, raw: bytes | None, raw_offset: int, stored: Mapping[int, tuple[int, int]]
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
-    for part in own_message_parts(message):
-        if part is message or not (part.get_content_disposition() == "attachment" or is_enclosed_message(part)):
-            continue
-        if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
-            break
+    parts = [part for part in own_message_parts(message) if part is not message]
+    declared = [part for part in parts if part.get_content_disposition() == "attachment" or is_enclosed_message(part)]
+    declared_ids = {id(part) for part in declared}
+    undeclared = [part for part in parts if id(part) not in declared_ids and is_undeclared_attachment(part)]
+    for part in [*declared, *undeclared][:MAX_MESSAGE_ATTACHMENTS]:
         if is_enclosed_message(part):
             payload, basis, offset = enclosed_message_bytes(part, part.get_payload(0), raw, raw_offset, stored)
             entries.append((part, payload, {"hash_basis": basis, "source_byte_offset": offset}))
         else:
             entries.append((part, part.get_payload(decode=True) or b"", {"hash_basis": "decoded-transfer-payload"}))
     return entries
+
+
+def is_undeclared_attachment(part: EmailMessage) -> bool:
+    """A file part whose sender set no ``Content-Disposition: attachment``."""
+    if part.is_multipart():
+        return False
+    return bool(part.get_filename()) or part.get_content_maintype() in {"application", "audio", "image", "video"}
 
 
 def attachment_summaries(
@@ -986,7 +1014,7 @@ def enclosed_message_bytes(
     if raw is not None and span is not None:
         candidate = raw[span[0] : span[1]]
         try:
-            same = email.message_from_bytes(candidate, policy=policy.default).as_bytes() == enclosed.as_bytes()
+            same = email.message_from_bytes(candidate, policy=MAIL_POLICY).as_bytes() == enclosed.as_bytes()
         except (LookupError, UnicodeError, ValueError, TypeError):
             same = False
         if same:
@@ -1881,7 +1909,8 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
         parsed = plistlib.loads(trailer)
-    except (ValueError, ExpatError, OverflowError, TypeError):
+    # WHY: plistlib raises AttributeError on a malformed <date>.
+    except (ValueError, ExpatError, OverflowError, TypeError, AttributeError):
         return {"trailer_format": "unparsed"}
     return {"trailer_format": "apple-property-list", "trailer_metadata": json_safe_plist(parsed)}
 
@@ -2015,7 +2044,9 @@ def mapi_container_review_profile(
 
 
 def strip_html(value: str) -> str:
-    return re.sub(r"<[^>]+>", " ", value)
+    # WHY: without a later ">" every "<" rescans to the end of the body, so the tag search stops at the last ">".
+    end = value.rfind(">") + 1
+    return re.sub(r"<[^>]+>", " ", value[:end]) + value[end:]
 
 
 def header_value(message: EmailMessage, name: str) -> str:

@@ -31,7 +31,7 @@ import struct
 from collections.abc import Iterator
 from pathlib import Path
 
-from .._shared import read_prefix
+from .._shared import HashedSnapshot, read_prefix
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
     decode_image_bytes,
@@ -135,13 +135,17 @@ def parse_thumbcache_file(
     *,
     scan_limit: int = THUMBCACHE_SCAN_LIMIT,
     entry_limit: int = THUMBCACHE_ENTRY_LIMIT,
+    source: HashedSnapshot | None = None,
 ) -> dict[str, object]:
-    """Header fields plus decoded cache entries for one thumbnail/icon cache file."""
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
-    blob = read_prefix(path, scan_limit)
+    """Header fields plus decoded cache entries for one thumbnail/icon cache file (``source``: its hashed read)."""
+    if source is not None:
+        file_size, blob = source.size, source.read()[:scan_limit]
+    else:
+        try:
+            file_size = path.stat().st_size
+        except OSError:
+            file_size = 0
+        blob = read_prefix(path, scan_limit)
     header = parse_thumbcache_header(blob)
     header["file_size"] = file_size
     header["scan_bytes"] = len(blob)
@@ -217,7 +221,10 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
     else:
         first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+    # WHY: the Windows 7 format may leave the first offset 0; keep the raw value and scan from the header end.
+    inferred_start = version == 21 and first_entry == 0
+    scan_start = FILE_HEADER_SIZE if inferred_start else first_entry
+    if scan_start is not None and not FILE_HEADER_SIZE <= scan_start <= first_available:
         status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
@@ -229,7 +236,8 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "first_entry_offset": first_entry,
         "first_available_entry_offset": first_available,
         "reported_entry_count": entry_count,
-        "entry_scan_offset": first_entry,
+        "entry_scan_offset": scan_start,
+        "entry_scan_offset_inferred": inferred_start,
     }
 
 

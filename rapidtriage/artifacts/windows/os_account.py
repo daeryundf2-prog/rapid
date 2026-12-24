@@ -13,21 +13,25 @@ from pathlib import Path
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    HashedSnapshot,
     file_hashes,
     hashed_source_or_refusal,
-    parse_hex_bytes,
+    unparsed_source_record,
+    unreadable_source_record,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
-from .common import build_forensic_review
+from .common import build_forensic_review, hive_from_snapshot, iter_windows_user_homes
 from .registry import (
     MAX_HIVE_CELL_SCAN_BYTES,
     filetime_to_iso_ticks,
+    find_child_case_insensitive,
     iter_registry_cell_candidates,
     parse_registry_hive_header,
 )
+from .registry_depth import decode_export_bytes
 
-PARSER_VERSION = "windows-os-account-v11"
-USER_PROFILE_ROOT = "Users"
+PARSER_VERSION = "windows-os-account-v12"
 REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(
     r"\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\(.*)\Z",
@@ -40,12 +44,30 @@ SAM_V_STRING_LAYOUT = (
     ("full_name", 0x18),
     ("comment", 0x24),
     ("user_comment", 0x30),
-    ("home_directory", 0x3C),
-    ("home_drive", 0x48),
-    ("logon_script", 0x54),
-    ("profile_path", 0x60),
-    ("workstations", 0x6C),
+    ("home_directory", 0x48),
+    ("home_drive", 0x54),
+    ("logon_script", 0x60),
+    ("profile_path", 0x6C),
+    ("workstations", 0x78),
 )
+SAM_ACB_UAC_LABELS = {
+    0x0001: "ACCOUNTDISABLE",
+    0x0002: "HOMEDIR_REQUIRED",
+    0x0004: "PASSWD_NOTREQD",
+    0x0008: "TEMP_DUPLICATE_ACCOUNT",
+    0x0010: "NORMAL_ACCOUNT",
+    0x0020: "MNS_LOGON_ACCOUNT",
+    0x0040: "INTERDOMAIN_TRUST_ACCOUNT",
+    0x0080: "WORKSTATION_TRUST_ACCOUNT",
+    0x0100: "SERVER_TRUST_ACCOUNT",
+    0x0200: "DONT_EXPIRE_PASSWORD",
+    0x0400: "LOCKOUT",
+    0x0800: "ENCRYPTED_TEXT_PWD_ALLOWED",
+    0x1000: "SMARTCARD_REQUIRED",
+    0x2000: "TRUSTED_FOR_DELEGATION",
+    0x4000: "NOT_DELEGATED",
+    0x8000: "USE_DES_KEY_ONLY",
+}
 SAM_BUILTIN_KEY_NAMES = {"SAM", "Domains", "Account", "Users", "Names", "Builtin", "Aliases", "Groups"}
 HKLM = r"(?:HKEY_LOCAL_MACHINE|HKLM)"
 SAM_DOMAINS = HKLM + r"\\SAM\\SAM\\Domains"
@@ -73,7 +95,7 @@ SAM_BUILTIN_GROUP_RIDS = {
     "00000222": "Guests",
     "00000223": "Power Users",
     "00000227": "Backup Operators",
-    "0000022F": "Remote Desktop Users",
+    "0000022B": "Remote Desktop Users",
     "0000023D": "Event Log Readers",
 }
 SAM_BUILTIN_GROUP_SIDS = {
@@ -85,6 +107,7 @@ SAM_BUILTIN_GROUP_SIDS = {
     "Remote Desktop Users": "S-1-5-32-555",
     "Event Log Readers": "S-1-5-32-573",
 }
+PRIVILEGED_BUILTIN_SIDS = {"S-1-5-32-544", "S-1-5-32-548", "S-1-5-32-551"}
 BUILTIN_SID_NAMES = {sid: name for name, sid in SAM_BUILTIN_GROUP_SIDS.items()}
 ACCOUNT_HINT_KEYS = (
     "Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
@@ -170,38 +193,42 @@ class WindowsOsAccountProvider:
 
 
 def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
-    users_root = root / USER_PROFILE_ROOT
-    if not users_root.is_dir():
-        return
     ignored = {"all users", "default", "default user", "public", "desktop.ini"}
-    for path in sorted(users_root.iterdir(), key=lambda item: item.name.lower()):
-        if not path.is_dir() or path.name.lower() in ignored:
+    for path in iter_windows_user_homes(root):
+        if path == root or path.name.lower() in ignored:
             continue
-        stat_result = path.stat()
-        ntuser = path / "NTUSER.DAT"
-        usrclass = path / "AppData" / "Local" / "Microsoft" / "Windows" / "UsrClass.dat"
-        details = {
-            "parser": "windows-user-profile-inventory",
-            "parser_version": PARSER_VERSION,
-            "coverage_status": "parsed",
-            "reportability": "triage",
-            "source_path": str(path.resolve()),
-            "user_name": path.name,
-            "profile_path": str(path.resolve()),
-            "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "ntuser_dat_present": ntuser.is_file(),
-            "usrclass_dat_present": usrclass.is_file(),
-            "ntuser_dat_hashes": file_hashes(ntuser) if ntuser.is_file() else {},
-            "usrclass_dat_hashes": file_hashes(usrclass) if usrclass.is_file() else {},
-            "account_type_hint": account_type_hint(path.name),
-        }
-        yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
-            artifact_type="windows-user-profile",
-            path=str(path.resolve()),
-            supported=True,
-            details=details,
-        )
+        try:
+            yield user_profile_record(path)
+        except OSError as exc:
+            yield unreadable_source_record(WindowsOsAccountProvider.name, path, exc)
+
+
+def user_profile_record(path: Path) -> ArtifactRecord:
+    stat_result = path.stat()
+    ntuser = {child.name.casefold(): child for child in path.iterdir()}.get("ntuser.dat")
+    usrclass = find_child_case_insensitive(path, "AppData", "Local", "Microsoft", "Windows", "UsrClass.dat")
+    details = {
+        "parser": "windows-user-profile-inventory",
+        "parser_version": PARSER_VERSION,
+        "coverage_status": "parsed",
+        "reportability": "triage",
+        "source_path": str(path.resolve()),
+        "user_name": path.name,
+        "profile_path": str(path.resolve()),
+        "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+        "ntuser_dat_present": ntuser is not None and ntuser.is_file(),
+        "usrclass_dat_present": usrclass is not None and usrclass.is_file(),
+        "ntuser_dat_hashes": file_hashes(ntuser) if ntuser is not None else {},
+        "usrclass_dat_hashes": file_hashes(usrclass) if usrclass is not None else {},
+        "account_type_hint": account_type_hint(path.name),
+    }
+    return ArtifactRecord(
+        provider=WindowsOsAccountProvider.name,
+        artifact_type="windows-user-profile",
+        path=str(path.resolve()),
+        supported=True,
+        details=details,
+    )
 
 
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
@@ -262,47 +289,56 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
     for path in candidate_sam_hive_paths(root):
-        native_records, structure_found = collect_native_sam_records(path)
-        if structure_found:
-            # The decoded F/V/C rows replace the name-pattern cell candidates (which
-            # duplicated every key name and picked up unrelated cells as "accounts").
-            yield from native_records
+        snapshot = hashed_source_or_refusal(
+            WindowsOsAccountProvider.name, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
+        )
+        if isinstance(snapshot, ArtifactRecord):
+            yield snapshot
             continue
-        try:
-            stat_result = path.stat()
-            with path.open("rb") as handle:
-                header = handle.read(4096)
-                handle.seek(0)
-                scan_blob = handle.read(min(stat_result.st_size, MAX_HIVE_CELL_SCAN_BYTES))
-        except OSError:
-            continue
-        metadata = parse_registry_hive_header(header)
-        if not metadata.get("regf_valid"):
-            continue
-        key_candidates = [item for item in iter_registry_cell_candidates(scan_blob) if item.get("cell_kind") == "key-node"]
-        cell_candidates = [item for item in key_candidates if is_sam_account_key_name(str(item.get("name") or ""))]
-        rid_candidates = [item for item in cell_candidates if is_rid_key_name(str(item.get("name") or ""))]
-        group_candidates = [item for item in key_candidates if is_sam_group_key_name(str(item.get("name") or ""))]
-        group_rid_candidates = [item for item in group_candidates if is_builtin_group_rid_key_name(str(item.get("name") or ""))]
-        source_hashes = file_hashes(path)
-        for candidate in cell_candidates:
-            details = sam_account_candidate_details(path, candidate, rid_candidates, metadata, source_hashes)
-            yield ArtifactRecord(
-                provider=WindowsOsAccountProvider.name,
-                artifact_type="windows-sam-account-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details=details,
-            )
-        for candidate in group_candidates:
-            details = sam_group_candidate_details(path, candidate, group_rid_candidates, metadata, source_hashes)
-            yield ArtifactRecord(
-                provider=WindowsOsAccountProvider.name,
-                artifact_type="windows-sam-group-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details=details,
-            )
+        with snapshot:
+            yield from _sam_hive_records(path, snapshot)
+
+
+def _sam_hive_records(path: Path, snapshot: HashedSnapshot) -> Iterable[ArtifactRecord]:
+    native_records, structure_found = collect_native_sam_records(path, snapshot)
+    if structure_found:
+        # The decoded F/V/C rows replace the name-pattern cell candidates (which
+        # duplicated every key name and picked up unrelated cells as "accounts").
+        yield from native_records
+        return
+    with snapshot.open() as handle:
+        scan_blob = handle.read(MAX_HIVE_CELL_SCAN_BYTES)
+    metadata = parse_registry_hive_header(scan_blob[:4096])
+    if not metadata.get("regf_valid"):
+        yield unparsed_source_record(
+            WindowsOsAccountProvider.name, path, error="SAM file is not a registry hive (regf signature missing)",
+            source_hashes=snapshot.hashes,
+        )
+        return
+    key_candidates = [item for item in iter_registry_cell_candidates(scan_blob) if item.get("cell_kind") == "key-node"]
+    cell_candidates = [item for item in key_candidates if is_sam_account_key_name(str(item.get("name") or ""))]
+    rid_candidates = [item for item in cell_candidates if is_rid_key_name(str(item.get("name") or ""))]
+    group_candidates = [item for item in key_candidates if is_sam_group_key_name(str(item.get("name") or ""))]
+    group_rid_candidates = [item for item in group_candidates if is_builtin_group_rid_key_name(str(item.get("name") or ""))]
+    source_hashes = snapshot.hashes
+    for candidate in cell_candidates:
+        details = sam_account_candidate_details(path, candidate, rid_candidates, metadata, source_hashes)
+        yield ArtifactRecord(
+            provider=WindowsOsAccountProvider.name,
+            artifact_type="windows-sam-account-candidate",
+            path=str(path.resolve()),
+            supported=True,
+            details=details,
+        )
+    for candidate in group_candidates:
+        details = sam_group_candidate_details(path, candidate, group_rid_candidates, metadata, source_hashes)
+        yield ArtifactRecord(
+            provider=WindowsOsAccountProvider.name,
+            artifact_type="windows-sam-group-candidate",
+            path=str(path.resolve()),
+            supported=True,
+            details=details,
+        )
 
 
 def candidate_sam_hive_paths(root: Path) -> Iterable[Path]:
@@ -3050,10 +3086,12 @@ def decode_sam_f_value(raw: bytes) -> dict[str, object]:
         if 0 < primary_group < 0x10000000:
             result["primary_group_rid_candidate"] = primary_group
     if len(raw) >= 0x3C:
-        uac = int.from_bytes(raw[0x38:0x3C], "little", signed=False)
-        if uac:
-            result["user_account_control_candidate"] = uac
-            result["user_account_control_flags"] = user_account_control_flags(uac)
+        # WHY: byte offset 0x38 of SAM F holds ACB bits, not userAccountControl: 0x0001 is disabled
+        # and 0x0010 a normal account, while in userAccountControl 0x0010 means locked out.
+        acb = int.from_bytes(raw[0x38:0x3A], "little", signed=False)
+        if acb:
+            result["user_account_control_candidate"] = acb
+            result["user_account_control_flags"] = [label for bit, label in SAM_ACB_UAC_LABELS.items() if acb & bit]
     if len(raw) >= 0x44:
         result["country_code_candidate"] = int.from_bytes(raw[0x3C:0x3E], "little", signed=False)
         result["bad_password_count_candidate"] = int.from_bytes(raw[0x40:0x42], "little", signed=False)
@@ -3223,12 +3261,7 @@ def extract_utf16le_strings(raw: bytes, *, min_chars: int, limit: int) -> list[s
 
 
 def decode_reg_export(raw: bytes) -> str:
-    for encoding in ("utf-16", "utf-8-sig", "utf-8", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeError:
-            continue
-    return raw.decode("latin-1", errors="ignore")
+    return decode_export_bytes(raw)
 
 
 def parse_reg_value(line: str, key: str = "") -> tuple[str, str]:
@@ -3258,17 +3291,21 @@ def parse_timestamp_value(value: str) -> str:
         return ""
     if re.match(r"^\d{4}-\d\d-\d\d[T ]", text):
         return text.replace("Z", "+00:00")
-    wmi_match = re.match(r"^(\d{14})\.", text)
+    wmi_match = re.match(r"^(\d{14})\.\d{6}([+-]\d{3})?", text)
     if wmi_match:
         try:
             parsed = dt.datetime.strptime(wmi_match.group(1), "%Y%m%d%H%M%S")
         except ValueError:
             return ""
-        return parsed.replace(tzinfo=dt.timezone.utc).isoformat()
-    if text.lower().startswith("hex(b):"):
-        raw = parse_hex_bytes(text[7:])
-        if len(raw) >= 8:
-            return filetime_to_iso(int.from_bytes(raw[:8], "little", signed=False))
+        if wmi_match.group(2) is None:
+            return parsed.isoformat()
+        # WHY: CIM_DATETIME is local wall-clock time followed by its UTC offset in minutes (+540 = KST).
+        zone = dt.timezone(dt.timedelta(minutes=int(wmi_match.group(2))))
+        return parsed.replace(tzinfo=zone).astimezone(dt.timezone.utc).isoformat()
+    # WHY: ShutdownTime is an 8-byte REG_BINARY FILETIME (hex:), CupdTime a REG_NONE one (hex(0):).
+    binary = re.fullmatch(r"(?i)hex(?:\([0-9a-f]+\))?:((?:[0-9a-f]{2},){7}[0-9a-f]{2})", text)
+    if binary:
+        return filetime_to_iso(int.from_bytes(bytes.fromhex(binary.group(1).replace(",", "")), "little"))
     number = parse_int(text)
     if number is None:
         return ""
@@ -3522,19 +3559,18 @@ def sam_domain_sid(hive: object) -> str:
     return decode_sid(raw[marker : marker + 24]) if marker >= 0 else ""
 
 
-def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
+def collect_native_sam_records(path: Path, snapshot: HashedSnapshot) -> tuple[list[ArtifactRecord], bool]:
     """Decode SAM accounts and groups natively; returns (records, structure_found)."""
-    from .registry import NativeRegistryHive
     from .registry_engine import with_registry_engine_fields
 
-    hive = NativeRegistryHive.open(path)
+    hive = hive_from_snapshot(snapshot)
     if hive is None:
         return [], False
     try:
         users_key = hive.open_key(r"SAM\Domains\Account\Users")
         if users_key is None:
             return [], False
-        source_hashes = file_hashes(path)
+        source_hashes = snapshot.hashes
         source_path = str(path.resolve())
         domain_sid = sam_domain_sid(hive)
         names_by_rid: dict[int, tuple[str, str]] = {}
@@ -3558,12 +3594,12 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                     "rid": rid,
                     "rid_hex": name.upper(),
                     "sid": f"{domain_sid}-{rid}" if domain_sid else "",
-                    "user_name": str(v_fields.get("user_name") or names_entry[0]),
                     "names_key_name": names_entry[0],
                     "names_key_last_written_at": names_entry[1],
                     "rid_key_last_written_at": rid_key.last_written_at,
                     "well_known_account_ko": SAM_WELL_KNOWN_RIDS.get(rid, ""),
                     **v_fields,
+                    "user_name": str(v_fields.get("user_name") or names_entry[0]),
                     **f_fields,
                     "key_path": f"HKLM\\SAM\\SAM\\Domains\\Account\\Users\\{name}",
                     "key_cell_offset": 4096 + int(rid_key.offset or 0),
@@ -3611,6 +3647,8 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                     }
                 )
         memberships: dict[str, list[str]] = {}
+        # WHY: the RID is the forensic identity; localized Windows stores a translated group name (Administratoren).
+        admin_sids = {sid for group in groups if group["group_sid"] == "S-1-5-32-544" for sid in group["member_sids"]}
         for group in groups:
             for sid in group.get("member_sids") or []:
                 memberships.setdefault(str(sid), []).append(str(group.get("group_name") or ""))
@@ -3630,7 +3668,7 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                 "hive_name": path.name,
                 **account,
                 "group_memberships": member_of,
-                "admin_member": "Administrators" in member_of,
+                "admin_member": bool(account.get("sid")) and account["sid"] in admin_sids,
                 "timestamp": last_logon,
                 "timestamp_label": "last_logon" if last_logon else "",
                 "timeline_events": [
@@ -3681,7 +3719,8 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                         "source_hashes": source_hashes,
                         "hive_name": path.name,
                         **group,
-                        "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
+                        "privileged_group": is_privileged_group_name(str(group.get("group_name") or ""))
+                        or group["group_sid"] in PRIVILEGED_BUILTIN_SIDS,
                         "timestamp": "",
                         "raw_preview": f"{group.get('group_name')} 구성원 {group.get('member_count', 0)}명",
                     },

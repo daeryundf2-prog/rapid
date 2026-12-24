@@ -4,6 +4,7 @@ import datetime as dt
 import plistlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from .constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -26,6 +27,7 @@ from .helpers import (
     first_truthy,
     ios_backup_file_risk_flags,
     looks_like_ios_backup_path,
+    names_message_store,
     normalize_timestamp,
     optional_text,
     sha256_text,
@@ -51,7 +53,8 @@ def build_ios_backup_scope_profile(
         "profile_version": "ios-backup-scope-v1",
         "manifest_row_count": len(rows),
         "row_limit": validation.get("row_limit", MAX_IOS_BACKUP_FILES),
-        "truncated_by_row_limit": len(rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+        "manifest_total_row_count": validation.get("total_row_count", len(rows)),
+        "truncated_by_row_limit": int(validation.get("total_row_count") or 0) > len(rows),
         "domain_count": len(domain_counts),
         "top_domains": [
             {"domain": domain, "file_count": count}
@@ -75,11 +78,14 @@ def build_ios_backup_root_profile(
     keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
     info_metadata = load_ios_plist_metadata(backup_root / "Info.plist")
     status_metadata = load_ios_plist_metadata(backup_root / "Status.plist")
+    # WHY: the iOS backup format has IsEncrypted in Manifest.plist, next to the encrypted Manifest.db.
+    manifest_metadata = load_ios_plist_metadata(backup_root / "Manifest.plist")
     encrypted_hint = first_truthy(
-        info_metadata.get("encrypted"),
-        info_metadata.get("isencrypted"),
-        status_metadata.get("encrypted"),
-        status_metadata.get("isencrypted"),
+        *(
+            metadata.get(key)
+            for metadata in (info_metadata, status_metadata, manifest_metadata)
+            for key in ("encrypted", "is_encrypted")
+        )
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -180,7 +186,7 @@ def build_ios_backup_deep_parser_manifest(
             "files_table_present": bool(validation.get("files_table_present")),
             "manifest_row_count": len(manifest_rows),
             "row_limit": MAX_IOS_BACKUP_FILES,
-            "truncated_by_row_limit": len(manifest_rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+            "truncated_by_row_limit": bool(scope_profile.get("truncated_by_row_limit")),
         },
         "root_integrity": {
             "required_files_present": bool(root_profile.get("required_files_present")),
@@ -489,11 +495,18 @@ def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
 def load_ios_plist_metadata(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
-    try:
-        payload = plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
-        return {}
+    payload = read_ios_plist(path)
     return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
+
+
+def read_ios_plist(path: Path) -> object | None:
+    """The parsed plist, or None when it cannot be read or is damaged."""
+    try:
+        return plistlib.loads(path.read_bytes())
+    except (OSError, ValueError, AttributeError, TypeError, IndexError, ExpatError):
+        # WHY: plistlib lets expat errors and a malformed <date> (AttributeError) through; one damaged plist
+        # must not cost the rows of the other evidence files.
+        return None
 
 
 def build_ios_backup_file_profile(
@@ -504,7 +517,7 @@ def build_ios_backup_file_profile(
 ) -> dict[str, object]:
     lowered = f"{domain}/{relative_path}".lower()
     category = "other"
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if names_message_store(lowered):
         category = "message-or-chat-store"
     elif any(token in lowered for token in ("photo", "camera", "dcim", ".jpg", ".mov", ".mp4")):
         category = "media"
@@ -987,7 +1000,10 @@ def sanitize_ios_plist(payload: Mapping[str, object]) -> dict[str, object]:
     for source_key, output_key in allowed.items():
         if source_key in payload:
             value = payload[source_key]
-            if isinstance(value, (dt.datetime, dt.date)):
+            if isinstance(value, dt.datetime) and value.tzinfo is None:
+                # WHY: A plist date is UTC by definition; plistlib returns it without a zone.
+                sanitized[output_key] = value.replace(tzinfo=dt.timezone.utc).isoformat()
+            elif isinstance(value, (dt.datetime, dt.date)):
                 sanitized[output_key] = value.isoformat()
             elif isinstance(value, bool):
                 sanitized[output_key] = value

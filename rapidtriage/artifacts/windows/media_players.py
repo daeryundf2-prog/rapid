@@ -41,13 +41,14 @@ from urllib.parse import unquote, urlsplit
 
 from ...core.models import ArtifactRecord
 from ..url_redaction import redact_url_fields
-from .common import iter_windows_user_homes
+from .common import caseless_glob, iter_windows_user_homes
 
 PARSER = "media-player"
 PARSER_VERSION = "media-player-v1"
 MAX_INI_BYTES = 4 * 1024 * 1024
 MAX_PLAYLIST_BYTES = 8 * 1024 * 1024
 MAX_PLAYLIST_FILES = 200
+MAX_INI_FILES = 20
 MAX_ROWS_PER_PLAYER = 20_000
 MAX_REGISTRY_KEYS_PER_ROOT = 5_000
 MAX_REGISTRY_DEPTH = 4
@@ -285,6 +286,19 @@ class WindowsMediaPlayersProvider:
 
     # -- per player ------------------------------------------------------------------------
 
+    def _capped_files(self, run: _PlayerRun, folder: Path, pattern: str, limit: int) -> list[Path]:
+        files = _sorted_files(folder, pattern)
+        if len(files) > limit:
+            run.cap(f"file-count-cap:{pattern}")
+        return files[:limit]
+
+    def _read_text(self, run: _PlayerRun, path: Path, limit: int) -> str:
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+        if len(data) > limit:
+            run.cap(f"file-size-cap:{path.name}")
+        return decode_text(data[:limit])
+
     def _collect_player(self, run: _PlayerRun, user_home: Path, hive: _UserHive) -> None:
         roaming = user_home / "AppData" / "Roaming"
         if run.spec.player_id == "vlc":
@@ -297,9 +311,9 @@ class WindowsMediaPlayersProvider:
                 self._guarded(run, vlcrc, "vlcrc", lambda: self._vlcrc(run, vlcrc))
         elif run.spec.player_id == "potplayer":
             for directory in _sorted_dirs(roaming, "PotPlayer*"):
-                for ini in _sorted_files(directory, "*.ini", 20):
+                for ini in self._capped_files(run, directory, "*.ini", MAX_INI_FILES):
                     self._guarded(run, ini, "potplayer-ini", lambda p=ini: self._generic_ini(run, p, "potplayer-ini"))
-                for playlist in _sorted_files(directory / "Playlist", "*.dpl", MAX_PLAYLIST_FILES):
+                for playlist in self._capped_files(run, directory / "Playlist", "*.dpl", MAX_PLAYLIST_FILES):
                     self._guarded(run, playlist, "potplayer-dpl", lambda p=playlist: self._dpl(run, p))
         for root_key in run.spec.registry_roots:
             if hive.path is None:
@@ -389,7 +403,7 @@ class WindowsMediaPlayersProvider:
     # -- VLC -------------------------------------------------------------------------------
 
     def _vlc_ini(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
+        text = self._read_text(run, path, MAX_INI_BYTES)
         entries = parse_ini(text)
         modified = iso_mtime(path)
         recents = [entry for entry in entries if entry[0].lower() == "recentsmru"]
@@ -425,7 +439,7 @@ class WindowsMediaPlayersProvider:
         run.sources.append({"path": str(path), "format": "vlc-qt-interface-ini", "status": "read", "entries": len(items)})
 
     def _vlcrc(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
+        text = self._read_text(run, path, MAX_INI_BYTES)
         for _section, key, value, _number in parse_ini(text):
             if key in ("snapshot-path", "input-record-path") and value:
                 run.config_paths[key] = value[:512]
@@ -434,7 +448,7 @@ class WindowsMediaPlayersProvider:
     # -- PotPlayer ini / playlists ---------------------------------------------------------
 
     def _generic_ini(self, run: _PlayerRun, path: Path, source_format: str) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
+        text = self._read_text(run, path, MAX_INI_BYTES)
         modified = iso_mtime(path)
         taken = 0
         for section, key, value, number in parse_ini(text):
@@ -459,7 +473,7 @@ class WindowsMediaPlayersProvider:
         run.sources.append({"path": str(path), "format": source_format, "status": "read", "entries": taken})
 
     def _dpl(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_PLAYLIST_BYTES)
+        text = self._read_text(run, path, MAX_PLAYLIST_BYTES)
         modified = iso_mtime(path)
         current = ""
         taken = 0
@@ -663,14 +677,6 @@ def _registry_texts(value: object) -> Iterator[str]:
                 yield text
 
 
-def _read_text(path: Path, limit: int) -> str:
-    with path.open("rb") as handle:
-        data = handle.read(limit + 1)
-    if len(data) > limit:
-        data = data[:limit]
-    return decode_text(data)
-
-
 def _sorted_dirs(root: Path, pattern: str) -> list[Path]:
     try:
         return sorted((item for item in root.glob(pattern) if item.is_dir()), key=lambda item: item.name.lower())
@@ -678,10 +684,10 @@ def _sorted_dirs(root: Path, pattern: str) -> list[Path]:
         return []
 
 
-def _sorted_files(root: Path, pattern: str, limit: int) -> list[Path]:
+def _sorted_files(root: Path, pattern: str) -> list[Path]:
     try:
         if not root.is_dir():
             return []
-        return sorted((item for item in root.glob(pattern) if item.is_file()), key=lambda item: item.name.lower())[:limit]
+        return sorted((item for item in root.glob(caseless_glob(pattern)) if item.is_file()), key=lambda item: item.name.lower())
     except OSError:
         return []

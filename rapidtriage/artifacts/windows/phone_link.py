@@ -311,6 +311,8 @@ class WindowsPhoneLinkProvider:
         with open_sqlite_snapshot(path) as connection:
             connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
             names = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
+            if len(names) > MAX_TABLES:
+                run.cap(f"table-count-cap:{path.name}")
             names = names[:MAX_TABLES]
             tables = {name.lower(): name for name in names if re.fullmatch(r"[A-Za-z0-9_]+", name)}
             table_rows: dict[str, list[dict[str, object]]] = {}
@@ -421,7 +423,12 @@ class WindowsPhoneLinkProvider:
             _tk, thread = _pick(row, THREAD_ALIASES)
             _fk, sender = _pick(row, FROM_ALIASES)
             _rk, recipients = _pick(row, TO_ALIASES)
-            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(sender)
+            thread_name = threads.get(str(thread), "") if thread is not None else ""
+            others = [_text(recipients), thread_name, _text(sender)]
+            if direction == "incoming":
+                # WHY: in the Android SMS format an incoming row's recipient is the phone's own number, not the other party.
+                others.reverse()
+            counterpart = next(filter(None, others), "")
             _sk, status = _pick(row, STATUS_ALIASES)
             _rd, read = _pick(row, READ_ALIASES)
             details = {

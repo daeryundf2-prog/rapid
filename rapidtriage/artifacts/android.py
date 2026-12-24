@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import lzma
 import re
 import sqlite3
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterable, Mapping
+import zlib
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..core import collection_index
@@ -28,7 +30,20 @@ PARSER_VERSION = "android-apk-v4"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 ANDROID_NAMESPACE = "{http://schemas.android.com/apk/res/android}"
 APK_STRING_SCAN_LIMIT = 1024 * 1024
+SU_COMMAND_RE = re.compile(r"(?<![0-9a-z_])su(?![0-9a-z_])")
+APK_MANIFEST_READ_LIMIT = 16 * 1024 * 1024
+# WHY: Packed APKs set the ZIP encryption flag or an unknown compression method on ordinary entries to stop
+# analysis tools; zipfile reports those as RuntimeError / NotImplementedError and damaged data as zlib.error.
+APK_ENTRY_ERRORS = (KeyError, OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error, lzma.LZMAError)
 MAX_APP_DATA_FILES = 25_000
+# WHY: Android's storage format keeps each further user, work profile and Secure Folder in /data/user/<id> (``#``).
+ANDROID_DATA_MARKERS = (
+    (("android", "data"), "external-app-data"),
+    (("android", "media"), "external-app-media"),
+    (("data", "data"), "private-app-data"),
+    (("data", "user", "#"), "private-app-data"),
+    (("data", "user_de", "#"), "private-app-data"),
+)
 MAX_ANDROID_SQLITE_TABLES = 80
 MAX_ANDROID_SQLITE_COLUMNS = 80
 APK_SUSPICIOUS_STRING_TERMS = (
@@ -149,14 +164,18 @@ class AndroidApkProvider:
     description = "Android APK inventory, hashes, manifest metadata, permissions, and triage risk flags"
     target_platform = "android"
 
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = []
         for path in sorted(iter_evidence_paths(root, "*.apk"), key=lambda item: str(item).lower()):
             if path.is_file():
                 yield build_apk_record(path)
-        yield from collect_android_app_data_exports(root)
+        yield from collect_android_app_data_exports(root, self.collection_notes)
 
 
 def build_apk_record(path: Path) -> ArtifactRecord:
@@ -167,7 +186,7 @@ def build_apk_record(path: Path) -> ArtifactRecord:
                 try:
                     with snapshot.open() as stream, zipfile.ZipFile(stream) as archive:
                         parsed: dict[str, object] | None = parse_apk_zip(archive)
-                except (OSError, zipfile.BadZipFile):
+                except APK_ENTRY_ERRORS:
                     parsed = None
         except SnapshotScratchError:
             # WHY: with no private copy for a large APK, the evidence bytes are still hashed (not parsed) so one file never ends the provider.
@@ -269,6 +288,7 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         certificate_entries=certificate_entries,
         manifest_format=str(manifest.get("manifest_format", "")),
         string_pivots=string_pivots,
+        accessibility_service=bool(manifest.get("declares_accessibility_service")),
     )
     validation_checks = apk_validation_checks(names, manifest, permissions, dex_entries, certificate_entries)
     apk_profile = build_apk_analysis_profile(
@@ -311,9 +331,12 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
 
 def parse_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
     try:
-        raw = archive.read("AndroidManifest.xml")
+        with archive.open("AndroidManifest.xml") as handle:
+            raw = handle.read(APK_MANIFEST_READ_LIMIT)
     except KeyError:
         return {"manifest_format": "missing", "package": "", "permissions": []}
+    except APK_ENTRY_ERRORS as exc:
+        return {"manifest_format": "unreadable-entry", "package": "", "permissions": [], "manifest_error": str(exc)[:240]}
     text = decode_text_manifest(raw)
     if not text:
         return {
@@ -342,7 +365,7 @@ def parse_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
     }
     for element in root.iter():
         tag = local_name(element.tag)
-        if tag == "uses-permission":
+        if tag in {"uses-permission", "uses-permission-sdk-23"}:
             name = element.attrib.get(f"{ANDROID_NAMESPACE}name") or element.attrib.get("name")
             if name:
                 permissions.append(name)
@@ -369,6 +392,10 @@ def parse_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
         "uses_features": sorted(uses_features)[:50],
         "components": {key: value[:50] for key, value in components.items()},
         "component_counts": {key: len(value) for key, value in components.items()},
+        # WHY: in the manifest format the app's service demands this permission; the app itself never requests it.
+        "declares_accessibility_service": any(
+            item["permission"].endswith("BIND_ACCESSIBILITY_SERVICE") for item in components["service"]
+        ),
         "raw_manifest_preview": text[:400],
     }
 
@@ -423,6 +450,7 @@ def build_risk_flags(
     certificate_entries: list[str],
     manifest_format: str,
     string_pivots: list[dict[str, str]],
+    accessibility_service: bool = False,
 ) -> list[str]:
     flags: list[str] = []
     dangerous = dangerous_permissions(permissions)
@@ -430,7 +458,7 @@ def build_risk_flags(
         flags.append("dangerous-permissions")
     if any(permission.endswith("REQUEST_INSTALL_PACKAGES") for permission in permissions):
         flags.append("can-install-packages")
-    if any(permission.endswith("BIND_ACCESSIBILITY_SERVICE") for permission in permissions):
+    if accessibility_service or any(permission.endswith("BIND_ACCESSIBILITY_SERVICE") for permission in permissions):
         flags.append("accessibility-service-capability")
     if any(permission.endswith("RECEIVE_BOOT_COMPLETED") for permission in permissions):
         flags.append("boot-persistence-capability")
@@ -454,18 +482,27 @@ def build_risk_flags(
     return flags
 
 
-def collect_android_app_data_exports(root: Path) -> Iterable[ArtifactRecord]:
+def collect_android_app_data_exports(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     emitted = 0
     for path in sorted_evidence_files(root):
-        if emitted >= MAX_APP_DATA_FILES:
-            break
         if path.suffix.lower() == ".apk":
             continue
         package = package_from_android_data_path(path)
         if not package:
             continue
+        if emitted >= MAX_APP_DATA_FILES:
+            if notes is not None:
+                notes.append(f"안드로이드 앱 데이터 파일 상한 {MAX_APP_DATA_FILES}개 도달 — {path}부터 목록에서 빠짐")
+            break
         emitted += 1
-        yield build_android_app_data_record(path, package)
+        try:
+            record = build_android_app_data_record(path, package)
+        except collection_index.ChangedDuringCollectionError:
+            record = changed_source_record(AndroidApkProvider.name, path)
+        except OSError as exc:
+            # WHY: one unreadable app file becomes a refusal row so the other evidence files are still collected.
+            record = unreadable_source_record(AndroidApkProvider.name, path, exc)
+        yield record
 
 
 def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
@@ -563,18 +600,33 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
     )
 
 
+def android_marker_ends(path: Path, marker: tuple[str, ...]) -> Iterator[int]:
+    """Index of the path part after each occurrence of ``marker``."""
+    lowered = [part.lower() for part in path.parts]
+    for index in range(len(lowered) - len(marker)):
+        if all(part.isdigit() if token == "#" else part == token for token, part in zip(marker, lowered[index:])):
+            yield index + len(marker)
+
+
 def package_from_android_data_path(path: Path) -> str:
-    parts = path.parts
-    lowered = [part.lower() for part in parts]
-    for marker in (("android", "data"), ("android", "media"), ("data", "data")):
-        for index in range(len(parts) - len(marker)):
-            if tuple(lowered[index : index + len(marker)]) == marker:
-                candidate_index = index + len(marker)
-                if candidate_index < len(parts):
-                    candidate = parts[candidate_index]
-                    if looks_like_android_package(candidate):
-                        return candidate
+    for marker, _label in ANDROID_DATA_MARKERS:
+        for position in android_marker_ends(path, marker):
+            candidate = path.parts[position]
+            if looks_like_android_package(candidate):
+                return candidate
     return ""
+
+
+def app_data_path_text(path: Path) -> str:
+    """Lowercase path from the package folder down; the whole path when it has no Android layout."""
+    # WHY: folders above the evidence (/tmp/case, "카카오톡 message 사건") must not decide what kind of file this is.
+    if path.parts[:1] == ("apps",):
+        return "/".join(path.parts[1:]).lower()
+    for marker, _label in ANDROID_DATA_MARKERS:
+        for position in android_marker_ends(path, marker):
+            if looks_like_android_package(path.parts[position]):
+                return "/".join(path.parts[position:]).lower()
+    return str(path).lower()
 
 
 def looks_like_android_package(value: str) -> bool:
@@ -582,9 +634,12 @@ def looks_like_android_package(value: str) -> bool:
 
 
 def build_android_app_data_profile(path: Path, package: str, category: str) -> dict[str, object]:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     candidate_family = "other"
-    if any(token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram", "line")):
+    # WHY: "line" is also part of airline and offline; only the whole word is evidence of the messenger.
+    if any(token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram")) or re.search(
+        r"(?<![0-9a-z])line(?![0-9a-z])", lowered
+    ):
         candidate_family = "communication"
     elif any(token in lowered for token in ("browser", "history", "cookie", "webview", "cache")):
         candidate_family = "browser"
@@ -592,7 +647,8 @@ def build_android_app_data_profile(path: Path, package: str, category: str) -> d
         candidate_family = "media"
     sqlite_header = False
     try:
-        sqlite_header = path.read_bytes()[:16] == b"SQLite format 3\x00"
+        with path.open("rb") as handle:
+            sqlite_header = handle.read(16) == b"SQLite format 3\x00"
     except OSError:
         sqlite_header = False
     sqlite_inventory = build_android_sqlite_schema_inventory(path) if sqlite_header else {
@@ -1380,20 +1436,11 @@ def stable_android_json_sha256(value: dict[str, object] | list[object] | str) ->
 
 
 def build_android_source_layout_profile(path: Path, package: str) -> dict[str, object]:
-    parts = list(path.parts)
-    lowered = [part.lower() for part in parts]
-    layout = "unknown-export-layout"
-    for marker, label in (
-        (("android", "data"), "external-app-data"),
-        (("android", "media"), "external-app-media"),
-        (("data", "data"), "private-app-data"),
-    ):
-        for index in range(len(parts) - len(marker)):
-            if tuple(lowered[index : index + len(marker)]) == marker:
-                layout = label
-                break
-        if layout != "unknown-export-layout":
-            break
+    lowered = [part.lower() for part in path.parts]
+    layout = next(
+        (label for marker, label in ANDROID_DATA_MARKERS if any(True for _ in android_marker_ends(path, marker))),
+        "unknown-export-layout",
+    )
     if "backup" in lowered or "apps" in lowered:
         layout = f"{layout}+backup-export-hint" if layout != "unknown-export-layout" else "backup-export-hint"
     return {
@@ -1409,6 +1456,7 @@ def build_android_source_layout_profile(path: Path, package: str) -> dict[str, o
 def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
     tables: list[dict[str, object]] = []
     opened = False
+    table_count = 0
     error = ""
     provenance: dict[str, object] = {}
     try:
@@ -1416,8 +1464,10 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
         # (and WAL) into a private directory so no -wal/-shm sidecar can be
         # created next to the evidence file.
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            table_names = android_sqlite_table_names(connection)
             opened = True
-            for table_name in android_sqlite_table_names(connection)[:MAX_ANDROID_SQLITE_TABLES]:
+            table_count = len(table_names)
+            for table_name in table_names[:MAX_ANDROID_SQLITE_TABLES]:
                 columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
                 tables.append(
                     {
@@ -1433,7 +1483,9 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
     return {
         "profile_version": "android-sqlite-schema-inventory-v1",
         "opened_readonly": opened,
-        "table_count": len(tables),
+        "table_count": table_count,
+        "listed_table_count": len(tables),
+        "tables_truncated": table_count > len(tables),
         "total_row_count": total_rows,
         "tables": tables[:MAX_ANDROID_SQLITE_TABLES],
         "values_redacted": True,
@@ -1447,7 +1499,7 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
 def build_android_artifact_family_matrix(path: Path, sqlite_inventory: dict[str, object]) -> dict[str, object]:
     haystack = " ".join(
         [
-            str(path).lower(),
+            app_data_path_text(path),
             *[
                 f"{table.get('table', '')} {' '.join(str(column) for column in table.get('columns', []))}".lower()
                 for table in sqlite_inventory.get("tables", [])
@@ -1648,7 +1700,7 @@ def normalized_android_diff_value(value: object) -> str:
 
 
 def android_app_data_category(path: Path) -> str:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     if lowered.endswith((".db", ".sqlite", ".sqlite3")):
         return "database"
     if any(token in lowered for token in ("shared_prefs", ".xml", ".json", ".plist")):
@@ -1661,7 +1713,7 @@ def android_app_data_category(path: Path) -> str:
 
 
 def android_app_data_risk_flags(path: Path, category: str) -> list[str]:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     flags = ["android-app-data-export", f"android-app-data-{category}"]
     if any(token in lowered for token in ("shared_prefs", "account", "cookie", "token", "credential", "key")):
         flags.append("sensitive-store-candidate")
@@ -1679,17 +1731,17 @@ def android_app_data_risk_flags(path: Path, category: str) -> list[str]:
 def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str]) -> list[dict[str, object]]:
     hashes: list[dict[str, object]] = []
     for entry in entries[:75]:
+        digest = hashlib.sha256()
+        size = 0
         try:
-            blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+            with archive.open(entry) as handle:
+                # WHY: a small APK can declare a multi-gigabyte entry; it is hashed without being held in memory.
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        except APK_ENTRY_ERRORS:
             continue
-        hashes.append(
-            {
-                "entry": entry,
-                "size": len(blob),
-                "sha256": hashlib.sha256(blob).hexdigest(),
-            }
-        )
+        hashes.append({"entry": entry, "size": size, "sha256": digest.hexdigest()})
     return hashes
 
 
@@ -1704,7 +1756,7 @@ def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str]) -> d
     for entry in signing_entries[:25]:
         try:
             blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+        except APK_ENTRY_ERRORS:
             continue
         upper = entry.upper()
         if upper.endswith((".RSA", ".DSA", ".EC")):
@@ -2376,12 +2428,15 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str]) -> list
     seen: set[tuple[str, str, str]] = set()
     for entry in entries[:50]:
         try:
-            blob = archive.read(entry)[:APK_STRING_SCAN_LIMIT]
-        except (KeyError, OSError, zipfile.BadZipFile):
+            with archive.open(entry) as handle:
+                blob = handle.read(APK_STRING_SCAN_LIMIT)
+        except APK_ENTRY_ERRORS:
             continue
         lowered_text = blob.decode("latin-1", errors="ignore").lower()
         for term in APK_SUSPICIOUS_STRING_TERMS:
-            if term.lower() in lowered_text:
+            # WHY: "su" is also part of result and issue, which the string table of every DEX format file contains.
+            found = SU_COMMAND_RE.search(lowered_text) if term == "su" else term.lower() in lowered_text
+            if found:
                 add_pivot(pivots, seen, entry, "suspicious-string", term)
         for match in URL_RE.finditer(blob):
             add_pivot(pivots, seen, entry, "url", match.group(0).decode("latin-1", errors="ignore"))

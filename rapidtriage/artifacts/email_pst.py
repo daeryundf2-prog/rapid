@@ -33,6 +33,7 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ..core.triage_rules.email import folder_is_deleted
+from .email_charset import MailPolicy, mail_part_text
 
 
 class _RawHeader(str):
@@ -41,7 +42,7 @@ class _RawHeader(str):
     cached: tuple[policy.EmailPolicy, str, object] | None = None
 
 
-class _MemoHeaderPolicy(policy.EmailPolicy):
+class _MemoHeaderPolicy(MailPolicy):
     """Reuse parsed headers during repeated MIME lookups on the same message."""
 
     def header_source_parse(self, sourcelines):  # type: ignore[no-untyped-def]
@@ -855,7 +856,7 @@ def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
-        body = body_part.get_content() if body_part is not None else ""
+        body = mail_part_text(body_part) if body_part is not None else ""
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)

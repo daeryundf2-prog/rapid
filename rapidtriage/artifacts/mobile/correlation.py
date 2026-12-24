@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from .detect import (
     first_mobile_alias,
 )
 from .helpers import (
+    is_whatsapp_jid,
     normalized_mobile_diff_value,
     optional_text,
     sha256_text,
@@ -31,6 +34,30 @@ from .vendor import (
     build_mobile_schema_version_manifest,
     build_schema_version_registry,
 )
+
+MAX_MESSAGE_MEDIA_LINKS = 100
+MAX_UNIFIED_ACTORS = 200
+
+
+_EMAIL_RE = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>.]+")
+_PHONE_RE = re.compile(r"\+?[\d\s().#*-]+")
+
+
+def is_phone_number(value: str) -> bool:
+    # WHY: export formats put display names in the same participant field as numbers.
+    return bool(_PHONE_RE.fullmatch(value)) and sum(character.isdigit() for character in value) >= 3
+
+
+def instant_key(timestamp: str) -> str:
+    """Sort key of an ISO timestamp: the UTC instant, or the wall-clock text when it has no offset."""
+    # WHY: One export can mix epoch values (UTC) with local times carrying an offset; their texts do not sort by time.
+    try:
+        parsed = dt.datetime.fromisoformat(timestamp)
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        return timestamp
+    return parsed.isoformat(timespec="microseconds")
 
 
 def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[str, object]:
@@ -55,8 +82,12 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
             if optional_text(row.get("schema_version"))
         }
     )
-    message_media_links = build_message_media_links(message_rows, media_rows)
-    unified_actor_view = build_unified_contact_call_sms_view(message_rows, contact_rows, call_rows)
+    message_media_links = build_message_media_links(message_rows, media_rows, limit=MAX_MESSAGE_MEDIA_LINKS + 1)
+    links_truncated = len(message_media_links) > MAX_MESSAGE_MEDIA_LINKS
+    message_media_links = message_media_links[:MAX_MESSAGE_MEDIA_LINKS]
+    unified_actor_view = build_unified_contact_call_sms_view(message_rows, contact_rows, call_rows, limit=None)
+    unified_actor_total = len(unified_actor_view)
+    unified_actor_view = unified_actor_view[:MAX_UNIFIED_ACTORS]
     schema_version_registry = build_schema_version_registry([*message_rows, *app_rows])
     timeline_profile = build_mobile_timeline_correlation_profile(
         message_rows=message_rows,
@@ -64,6 +95,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         contact_rows=contact_rows,
         call_rows=call_rows,
         message_media_links=message_media_links,
+        links_truncated=links_truncated,
     )
     correlation_citation_manifest = build_mobile_correlation_citation_manifest(
         message_rows=message_rows,
@@ -146,6 +178,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         ],
         "message_media_links": message_media_links,
         "media_message_link_count": len(message_media_links),
+        "media_message_links_truncated": links_truncated,
         "mobile_timeline_correlation_profile": timeline_profile,
         "mobile_correlation_citation_manifest": correlation_citation_manifest,
         "mobile_correlation_citation_manifest_hash": correlation_citation_manifest["manifest_sha256"],
@@ -155,6 +188,8 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         ],
         "unified_contact_call_sms_view": unified_actor_view,
         "unified_contact_call_sms_view_count": len(unified_actor_view),
+        "unified_contact_call_sms_view_total": unified_actor_total,
+        "unified_contact_call_sms_view_truncated": unified_actor_total > len(unified_actor_view),
         "mobile_actor_review_profile": actor_review_profile,
         "mobile_actor_citation_manifest": actor_citation_manifest,
         "mobile_actor_citation_manifest_hash": actor_citation_manifest["manifest_sha256"],
@@ -210,7 +245,7 @@ def build_message_media_links(
     message_rows: list[Mapping[str, object]],
     media_rows: list[Mapping[str, object]],
     *,
-    limit: int = 100,
+    limit: int = MAX_MESSAGE_MEDIA_LINKS,
 ) -> list[dict[str, object]]:
     links: list[dict[str, object]] = []
     for message in message_rows:
@@ -278,6 +313,7 @@ def build_mobile_timeline_correlation_profile(
     contact_rows: list[Mapping[str, object]],
     call_rows: list[Mapping[str, object]],
     message_media_links: list[Mapping[str, object]],
+    links_truncated: bool = False,
     limit: int = MAX_MOBILE_CORRELATION_TIMELINE_ROWS,
 ) -> dict[str, object]:
     media_link_by_message = {
@@ -303,7 +339,7 @@ def build_mobile_timeline_correlation_profile(
                 "source_record_id": optional_text(row.get("source_record_id") or row.get("message_id")),
                 "message_id": optional_text(row.get("message_id")),
                 "media_reference": optional_text(row.get("media_reference") or row.get("attachment_name")),
-                "media_link_status": mobile_media_link_status(row, media_link_by_message),
+                "media_link_status": mobile_media_link_status(row, media_link_by_message, links_truncated=links_truncated),
                 "validation_status": "candidate",
             }
         )
@@ -326,7 +362,9 @@ def build_mobile_timeline_correlation_profile(
             optional_text(call.get("call_type") or "call"),
         )
 
-    events.sort(key=lambda event: (not bool(event.get("timestamp")), str(event.get("timestamp")), str(event.get("event_type"))))
+    events.sort(
+        key=lambda event: (not bool(event.get("timestamp")), instant_key(str(event.get("timestamp"))), str(event.get("event_type")))
+    )
     unresolved_link_count = sum(
         1 for link in message_media_links if link.get("validation_status") == "unresolved-candidate"
     )
@@ -715,12 +753,14 @@ def build_mobile_timeline_report_grade_validation_plan(
 def mobile_media_link_status(
     message: Mapping[str, object],
     media_link_by_message: Mapping[str, Mapping[str, object]],
+    *,
+    links_truncated: bool = False,
 ) -> str:
     message_id = optional_text(message.get("message_id"))
     if message_id and message_id in media_link_by_message:
         return optional_text(media_link_by_message[message_id].get("validation_status")) or "candidate"
     if optional_text(message.get("media_reference") or message.get("attachment_name")):
-        return "unresolved-candidate"
+        return "not-evaluated-link-cap" if links_truncated else "unresolved-candidate"
     return "not-applicable"
 
 
@@ -729,7 +769,7 @@ def build_unified_contact_call_sms_view(
     contact_rows: list[Mapping[str, object]],
     call_rows: list[Mapping[str, object]],
     *,
-    limit: int = 200,
+    limit: int | None = MAX_UNIFIED_ACTORS,
 ) -> list[dict[str, object]]:
     actors: dict[str, dict[str, object]] = {}
 
@@ -756,8 +796,8 @@ def build_unified_contact_call_sms_view(
             return
         first = optional_text(actor.get("first_seen_at"))
         last = optional_text(actor.get("last_seen_at"))
-        actor["first_seen_at"] = min(first, timestamp) if first else timestamp
-        actor["last_seen_at"] = max(last, timestamp) if last else timestamp
+        actor["first_seen_at"] = min(first, timestamp, key=instant_key) if first else timestamp
+        actor["last_seen_at"] = max(last, timestamp, key=instant_key) if last else timestamp
 
     for contact in contact_rows:
         identifiers = unique_non_empty(
@@ -784,10 +824,10 @@ def build_unified_contact_call_sms_view(
                 continue
             actor = actor_for(participant)
             actor["message_count"] = int(actor["message_count"]) + 1
-            if "@" in participant:
-                actor["emails"].add(participant)
-            else:
+            if is_phone_number(participant):
                 actor["phones"].add(participant)
+            elif _EMAIL_RE.fullmatch(participant) and not is_whatsapp_jid(participant):
+                actor["emails"].add(participant)
             if message.get("service"):
                 actor["services"].add(optional_text(message.get("service")))
             update_seen(actor, optional_text(message.get("timestamp")))
@@ -798,7 +838,8 @@ def build_unified_contact_call_sms_view(
             continue
         actor = actor_for(identifier)
         actor["call_count"] = int(actor["call_count"]) + 1
-        actor["phones"].add(identifier)
+        if call.get("phone_number") or is_phone_number(identifier):
+            actor["phones"].add(identifier)
         if call.get("contact_name"):
             actor["contact_names"].add(optional_text(call.get("contact_name")))
         update_seen(actor, optional_text(call.get("timestamp")))

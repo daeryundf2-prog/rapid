@@ -8,16 +8,25 @@ import json
 import mmap
 import re
 import struct
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
-from urllib.parse import parse_qsl, unquote_plus, urlparse
+from urllib.parse import urlparse
 
 from ..core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
-from ._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
+from ._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    changed_source_record,
+    file_signature,
+    hashed_source_or_refusal,
+    query_pairs,
+    unparsed_source_record,
+    unreadable_source_record,
+)
 from ._walk import iter_evidence_paths
+from .url_redaction import redact_url
 
 PARSER_VERSION = "memory-volatility-v4"
 MEMORY_OUTPUT_SUFFIXES = {".json", ".jsonl", ".ndjson"}
@@ -30,8 +39,11 @@ MEMORY_DUMP_SCAN_LIMIT = 256 * 1024 * 1024
 MEMORY_DUMP_HASH_DEFER_BYTES = 512 * 1024 * 1024
 MEMORY_DUMP_RANGE_COUNT = 4
 MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
-MEMORY_DUMP_OVERLAP = 512
+# WHY: half of the overlap must exceed the longest match plus its context in bytes, a UTF-16LE e-mail address of 690 bytes.
+MEMORY_DUMP_OVERLAP = 2048
+# WHY: per indicator type, so a dump full of URLs cannot hide a recovery key at a later byte offset.
 MEMORY_DUMP_PIVOT_LIMIT = 80
+MEMORY_DUMP_TERM_LIMIT = 10
 MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
 MEMORY_URL_CONTEXT_CHARS = 180
 PLUGIN_HINTS = (
@@ -139,7 +151,10 @@ ENVIRONMENT_ANSI_RE = re.compile(rb"(?<![A-Za-z_])(" + b"|".join(name.encode("as
 ENVIRONMENT_TEXT_RE = re.compile(r"(?<![A-Za-z_])(" + "|".join(ENVIRONMENT_VARIABLE_NAMES) + r")=([^\x00\r\n]{1,96})\x00")
 LOCAL_NETWORKS = tuple(
     ipaddress.ip_network(value)
-    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128")
+    for value in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+        "::1/128", "fc00::/7", "fe80::/10",
+    )
 )
 
 
@@ -176,10 +191,12 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
         yield source
         return
     with source, source.open() as handle:
-        rows = load_rows(path, handle)
+        rows, problem = load_rows(path, handle)
     file_hashes = source.hashes
-    if not rows:
-        return
+    if problem:
+        yield unparsed_source_record(
+            MemoryVolatilityProvider.name, path, error=problem, source_hashes=file_hashes, source_plugin=plugin
+        )
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
@@ -204,17 +221,26 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     try:
         file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
+    except OSError as exc:
+        return unreadable_source_record(MemoryVolatilityProvider.name, path, exc)
+    signature = file_signature(path)
     source_hashes = safe_memory_source_hashes(path, file_size=file_size)
     scan_ranges = build_scan_ranges(file_size)
-    pivots = scan_memory_dump(path, scan_ranges)
+    pivots, scan_error = scan_memory_dump(path, scan_ranges)
+    if scan_error is not None and not pivots:
+        return unreadable_source_record(MemoryVolatilityProvider.name, path, scan_error)
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
     flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=scan_ranges)
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
+    # WHY: a dump can be larger than any scratch space, so its digest and its indicators come from separate reads.
+    if signature != file_signature(path):
+        return changed_source_record(MemoryVolatilityProvider.name, path)
+    truncated_types = sorted(
+        {str(pivot["type"]) for pivot in pivots if pivots_full(pivots, str(pivot["type"]), str(pivot.get("value") or ""))}
+    )
     return ArtifactRecord(
         provider=MemoryVolatilityProvider.name,
         artifact_type=memory_artifact_type(memory_file_kind),
@@ -231,10 +257,13 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
             "source_hashes": source_hashes,
             "scan_limit_bytes": MEMORY_DUMP_SCAN_LIMIT,
             "scan_ranges": [{"start": start, "end": end} for start, end in scan_ranges],
-            "scan_truncated": scanned_bytes(scan_ranges) < file_size,
+            "scan_truncated": scanned_bytes(scan_ranges) < file_size or scan_error is not None,
+            **({"scan_error": str(scan_error)[:300]} if scan_error is not None else {}),
             "indicator_pivots": pivots,
             "pivot_limit": MEMORY_DUMP_PIVOT_LIMIT,
-            "pivots_truncated": len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT,
+            "pivot_limit_scope": "per-type",
+            "pivots_truncated": bool(truncated_types),
+            "pivots_truncated_types": truncated_types,
             "indicator_filtering": {
                 "printf_template_urls": "dropped",
                 "asn1_oid_and_version_like_dotted_quads": "dropped (OID arcs, major.minor.build.rev versions)",
@@ -308,38 +337,53 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
-    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8."""
+def load_rows(path: Path, handle: BinaryIO) -> tuple[list[Mapping[str, object]], str]:
+    """Rows of a Volatility JSON or JSON Lines export, and what kept some of them from being read (or ``""``)."""
+    # WHY: Windows PowerShell's ">" writes the export as UTF-16 with a byte order mark.
+    head = handle.read(2)
+    handle.seek(0)
+    encoding = "utf-16" if head in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    text = io.TextIOWrapper(handle, encoding=encoding, newline="")
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        rows = []
+        rows: list[Mapping[str, object]] = []
+        damaged = 0
         try:
-            # WHY: UTF-8 never encodes byte 0x0A inside a multi-byte sequence, so decoding each
-            # "\n"-terminated byte line accepts exactly the files a whole-file decode accepts.
-            lines = (text for raw in handle for text in raw.decode("utf-8").splitlines())
-            for line in lines:
+            for line in text:
                 if not line.strip():
                     continue
                 try:
                     value = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
+                    damaged += 1
                     continue
                 if isinstance(value, Mapping):
                     rows.append(value)
-        except UnicodeDecodeError:
-            return []
-        return rows
+        except UnicodeError as exc:
+            return flatten_tree_rows(rows), f"text decoding stopped: {exc}"
+        return flatten_tree_rows(rows), f"{damaged} lines are not valid JSON" if damaged else ""
     try:
-        payload = json.load(io.TextIOWrapper(handle, encoding="utf-8", newline=""))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return []
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
+        payload = json.load(text)
+    except (ValueError, RecursionError) as exc:
+        return [], f"{type(exc).__name__}: {exc}"
     if isinstance(payload, Mapping):
-        for key in ("rows", "data", "results", "items"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                return [item for item in value if isinstance(item, Mapping)]
-    return []
+        payload = next(
+            (payload[key] for key in ("rows", "data", "results", "items") if isinstance(payload.get(key), list)), []
+        )
+    return flatten_tree_rows([item for item in payload if isinstance(item, Mapping)] if isinstance(payload, list) else []), ""
+
+
+def flatten_tree_rows(rows: list[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    """Volatility 3 nests a tree plugin's rows (pstree) under ``__children``; every node is a row."""
+    flat: list[Mapping[str, object]] = []
+    pending = rows[::-1]
+    while pending:
+        row = pending.pop()
+        children = row.get("__children")
+        if isinstance(children, list) and children:
+            pending.extend(child for child in reversed(children) if isinstance(child, Mapping))
+            row = {key: value for key, value in row.items() if key != "__children"}
+        flat.append(row)
+    return flat
 
 
 def artifact_type_for_plugin(plugin: str) -> str:
@@ -427,7 +471,12 @@ def build_risk_flags(
 
 
 def is_local_address(value: str) -> bool:
-    host = value.split(":", 1)[0].strip("[]")
+    host = value.strip()
+    if host.startswith("["):
+        host = host[1:].partition("]")[0]
+    elif host.count(":") == 1:
+        host = host.partition(":")[0]
+    host = host.partition("%")[0]
     if host in {"localhost", "*"}:
         return True
     try:
@@ -498,9 +547,18 @@ def scanned_bytes(scan_ranges: list[tuple[int, int]]) -> int:
     return sum(max(0, end - start) for start, end in scan_ranges)
 
 
-def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> list[dict[str, object]]:
+def pivots_full(pivots: Sequence[Mapping[str, object]], pivot_type: str, value: str = "") -> bool:
+    """Whether no more pivots of this type (for ``suspicious-string``: of this term) are kept."""
+    if pivot_type == "suspicious-string":
+        return sum(1 for pivot in pivots if pivot["type"] == pivot_type and pivot["value"] == value) >= MEMORY_DUMP_TERM_LIMIT
+    return sum(1 for pivot in pivots if pivot["type"] == pivot_type) >= MEMORY_DUMP_PIVOT_LIMIT
+
+
+def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> tuple[list[dict[str, object]], OSError | None]:
+    """Indicators of the scan ranges, and the read error that ended the scan early (or ``None``)."""
     pivots: list[dict[str, object]] = []
-    seen: set[tuple[str, str, int]] = set()
+    environment: set[tuple[str, str, int]] = set()
+    margin = MEMORY_DUMP_OVERLAP // 2
     try:
         with path.open("rb") as handle:
             for start, end in scan_ranges:
@@ -508,20 +566,32 @@ def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> list[dic
                 remaining = end - start
                 previous_tail = b""
                 current_offset = start
-                while remaining > 0 and len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                while remaining > 0:
                     chunk = handle.read(min(MEMORY_DUMP_CHUNK_SIZE, remaining))
                     if not chunk:
                         break
+                    remaining -= len(chunk)
                     data = previous_tail + chunk
                     data_offset = current_offset - len(previous_tail)
+                    # WHY: a match cut by the first or last byte of a chunk reads as another address or a shorter URL;
+                    # each offset belongs to the one chunk that holds bytes on both sides of it.
+                    owned_start = data_offset + (margin if previous_tail else 0)
+                    owned_end = data_offset + len(data) - (margin if remaining else 0)
+                    known = len(pivots)
+                    seen = set(environment)
                     collect_memory_pivots(data, data_offset, pivots, seen)
                     collect_memory_process_candidates(data, data_offset, pivots, seen)
+                    pivots[known:] = [pivot for pivot in pivots[known:] if owned_start <= int(pivot["offset"]) < owned_end]
+                    environment.update(
+                        ("environment-variable", str(pivot["value"]).lower(), -1)
+                        for pivot in pivots[known:]
+                        if pivot["type"] == "environment-variable"
+                    )
                     previous_tail = data[-MEMORY_DUMP_OVERLAP:]
                     current_offset += len(chunk)
-                    remaining -= len(chunk)
-    except OSError:
-        return pivots
-    return pivots
+    except OSError as exc:
+        return pivots, exc
+    return pivots, None
 
 
 def collect_memory_process_candidates(
@@ -533,8 +603,8 @@ def collect_memory_process_candidates(
     text = data.decode("latin-1", errors="ignore")
     emitted = 0
     for match in PROCESS_NAME_TEXT_RE.finditer(text):
-        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
-            return
+        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or pivots_full(pivots, "process-candidate"):
+            break
         process_name = match.group(0)
         if is_environment_block_value(text, match.start()):
             continue
@@ -575,7 +645,7 @@ def collect_utf16_process_candidates(
     text, base = utf16_aligned_text(data, data_offset)
     emitted = 0
     for match in PROCESS_NAME_TEXT_RE.finditer(text):
-        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
+        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or pivots_full(pivots, "process-candidate"):
             return
         process_name = match.group(0)
         if is_environment_block_value(text, match.start()):
@@ -639,8 +709,11 @@ def collect_memory_pivots(
             sensitive=True,
         )
     latin_text = data.decode("latin-1")
+    lowered = data.lower()
     for term in MEMORY_SUSPICIOUS_TERMS:
-        index = first_non_environment_index(term, latin_text)
+        if pivots_full(pivots, "suspicious-string", term):
+            continue
+        index = first_non_environment_index(term.encode("ascii"), lowered, latin_text)
         if index >= 0:
             add_memory_pivot(
                 pivots,
@@ -653,6 +726,8 @@ def collect_memory_pivots(
             )
     collect_environment_pivots(data, data_offset, pivots, seen)
     for match in URL_RE.finditer(data):
+        if pivots_full(pivots, "url"):
+            break
         value = trim_indicator(match.group(0)).decode("latin-1", errors="ignore")
         if is_printf_template(value):
             continue
@@ -669,6 +744,8 @@ def collect_memory_pivots(
             classification=classify_memory_url(value, context),
         )
     for match in IP_RE.finditer(data):
+        if pivots_full(pivots, "ip"):
+            break
         value = match.group(0).decode("ascii", errors="ignore")
         before = data[max(0, match.start() - 1) : match.start()].decode("latin-1")
         after = data[match.end() : match.end() + 2].decode("latin-1")
@@ -686,6 +763,8 @@ def collect_memory_pivots(
                 sensitive=False,
             )
     for match in EMAIL_RE.finditer(data):
+        if pivots_full(pivots, "email"):
+            break
         value = match.group(0).decode("ascii", errors="ignore")
         context = byte_context_preview(data, match.start(), match.end())
         add_memory_pivot(
@@ -718,8 +797,11 @@ def collect_utf16_memory_pivots(
             evidence_strength="strong",
             sensitive=True,
         )
+    lowered = data[base - data_offset :].lower()
     for term in MEMORY_SUSPICIOUS_TERMS:
-        index = first_non_environment_index(term, text)
+        if pivots_full(pivots, "suspicious-string", term):
+            continue
+        index = first_non_environment_index(term.encode("utf-16-le"), lowered, text, width=2)
         if index >= 0:
             add_memory_pivot(
                 pivots,
@@ -733,6 +815,8 @@ def collect_utf16_memory_pivots(
     for match in ENVIRONMENT_TEXT_RE.finditer(text):
         add_environment_pivot(pivots, seen, match.group(1), match.group(2), base + match.start() * 2, "utf-16le")
     for match in URL_TEXT_RE.finditer(text):
+        if pivots_full(pivots, "url"):
+            break
         if is_printf_template(match.group(0)):
             continue
         context = text_context_preview(text, match.start(), match.end())
@@ -748,6 +832,8 @@ def collect_utf16_memory_pivots(
             classification=classify_memory_url(match.group(0).rstrip(".,);]"), context),
         )
     for match in IP_TEXT_RE.finditer(text):
+        if pivots_full(pivots, "ip"):
+            break
         value = match.group(0)
         strength = ipv4_indicator_strength(
             value,
@@ -767,6 +853,8 @@ def collect_utf16_memory_pivots(
                 sensitive=False,
             )
     for match in EMAIL_TEXT_RE.finditer(text):
+        if pivots_full(pivots, "email"):
+            break
         context = text_context_preview(text, match.start(), match.end())
         add_memory_pivot(
             pivots,
@@ -792,7 +880,7 @@ def add_memory_pivot(
     context_preview: str = "",
     classification: Mapping[str, object] | None = None,
 ) -> None:
-    if len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
+    if pivots_full(pivots, pivot_type, value):
         return
     normalized_value = value.strip("\x00\r\n\t ")
     if not normalized_value:
@@ -815,7 +903,10 @@ def add_memory_pivot(
         pivot["value_redacted"] = redact_secret(normalized_value)
         pivot["value_sha256"] = compute_text_sha256(normalized_value)
     else:
-        pivot["value"] = decode_process_candidate_value(pivot_type, normalized_value)
+        redacted_url = redact_url(normalized_value) if pivot_type == "url" else normalized_value
+        if redacted_url != normalized_value:
+            pivot.update({"value_sha256": compute_text_sha256(normalized_value), "url_tokens_redacted": True})
+        pivot["value"] = decode_process_candidate_value(pivot_type, redacted_url)
     if context_preview:
         pivot["context_preview"] = context_preview
     if classification:
@@ -866,6 +957,7 @@ def decode_process_candidate_value(pivot_type: str, value: str) -> object:
 def printable_preview(value: str) -> str:
     cleaned = "".join(character if character.isprintable() else " " for character in value)
     redacted = BITLOCKER_RECOVERY_KEY_TEXT_RE.sub(lambda match: redact_secret(match.group(0)), cleaned)
+    redacted = EMAIL_TEXT_RE.sub(lambda match: redact_secret(match.group(0)), redact_url(redacted))
     return " ".join(redacted.split())[:320]
 
 
@@ -901,15 +993,17 @@ def is_environment_block_value(text: str, index: int) -> bool:
     return bool(ENVIRONMENT_ASSIGNMENT_RE.search(window))
 
 
-def first_non_environment_index(term: str, text: str) -> int:
-    """First case-insensitive ``term`` index in ``text`` outside an environment-block entry.
+def first_non_environment_index(term: bytes, lowered: bytes, text: str, *, width: int = 1) -> int:
+    """First index of ``term`` in ``text`` outside an environment-block entry.
 
-    The search runs on ``text`` itself (not ``text.lower()``, whose length can differ for some
-    characters), so the returned index is valid for ``text`` and its byte offset.
+    ``lowered`` holds the bytes ``text`` was decoded from, ``width`` bytes per character, with ASCII letters
+    lowercased, so an index found in it is valid for ``text``.
     """
-    for match in re.finditer(re.escape(term), text, re.IGNORECASE):
-        if not is_environment_block_value(text, match.start()):
-            return match.start()
+    position = lowered.find(term)
+    while position >= 0:
+        if position % width == 0 and not is_environment_block_value(text, position // width):
+            return position // width
+        position = lowered.find(term, position + 1)
     return -1
 
 
@@ -1051,7 +1145,7 @@ def valid_ipv4(value: str) -> bool:
 def byte_context_preview(data: bytes, start: int, end: int) -> str:
     context_start = max(0, start - MEMORY_URL_CONTEXT_CHARS)
     context_end = min(len(data), end + MEMORY_URL_CONTEXT_CHARS)
-    return printable_preview(data[context_start:context_end].decode("latin-1", errors="ignore"))
+    return printable_preview(decode_ansi_memory_text(data[context_start:context_end]))
 
 
 def text_context_preview(text: str, start: int, end: int) -> str:
@@ -1114,11 +1208,11 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
 
 def extract_url_query_terms(query: str) -> list[dict[str, str]]:
     terms: list[dict[str, str]] = []
-    for key, value in parse_qsl(query, keep_blank_values=False):
+    for key, value in query_pairs(query):
         normalized_key = key.lower()
         if normalized_key not in SEARCH_QUERY_PARAM_NAMES:
             continue
-        decoded = unquote_plus(value).strip()
+        decoded = value.strip()
         if not decoded:
             continue
         terms.append(
@@ -1371,19 +1465,31 @@ def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         "stream_count": stream_count,
         "streams": directory,
     }
+    damaged: list[str] = []
+
+    def read_stream(stream_type: int, reader: Callable[[], object]) -> object:
+        """One damaged stream leaves the other streams of the dump readable."""
+        try:
+            return reader()
+        except struct.error:
+            damaged.append(MINIDUMP_STREAM_NAMES[stream_type])
+            return None
+
     if 7 in streams:
-        result["system_info"] = parse_minidump_system_info(data, streams[7][1])
+        result["system_info"] = read_stream(7, lambda: parse_minidump_system_info(data, streams[7][1])) or {}
     if 15 in streams:
-        result["misc_info"] = parse_minidump_misc_info(data, *streams[15])
+        result["misc_info"] = read_stream(15, lambda: parse_minidump_misc_info(data, *streams[15])) or {}
     if 6 in streams:
-        result["exception"] = parse_minidump_exception(data, streams[6][1])
+        result["exception"] = read_stream(6, lambda: parse_minidump_exception(data, streams[6][1])) or {}
     if 4 in streams:
-        modules = parse_minidump_modules(data, streams[4][1])
+        modules = read_stream(4, lambda: parse_minidump_modules(data, streams[4][1])) or []
         result["modules"] = modules
         result["module_count"] = len(modules)
         result["module_timestamp_note"] = (
             "모듈 TimeDateStamp는 PE 링크 시각이며, Windows 10 이후 재현 가능 빌드에서는 해시 값이라 실제 시각이 아닐 수 있습니다."
         )
+    if damaged:
+        result["damaged_streams"] = damaged
     return result
 
 

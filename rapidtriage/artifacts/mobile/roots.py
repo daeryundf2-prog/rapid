@@ -133,7 +133,7 @@ def _android_data_root(relative_parts: Sequence[str], walk_root: Path) -> Path |
         if lowered[index + 1] == "data" and _PACKAGE_RE.match(relative_parts[index + 2]):
             return walk_root.joinpath(*relative_parts[:index]) if index else walk_root
         if (
-            lowered[index + 1] == "user"
+            lowered[index + 1] in {"user", "user_de"}
             and index + 3 < len(lowered)
             and lowered[index + 2].isdigit()
             and _PACKAGE_RE.match(relative_parts[index + 3])

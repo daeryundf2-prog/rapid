@@ -51,12 +51,12 @@ from ...core.ntfs_volume import (  # noqa: F401 - re-exported (moved to core in 
     parse_volume_record,
     read_volume_information,
 )
-from .._shared import read_prefix
+from .._shared import read_prefix, unparsed_source_record, unreadable_source_record
 from .._walk import iter_evidence_paths
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 
 PARSER = "windows-system-extras"
-PARSER_VERSION = "system-extras-v1"
+PARSER_VERSION = "system-extras-v2"
 MAX_ROWS_PER_TYPE = 20_000
 MAX_KEY_FILE_BYTES = 1024 * 1024
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
@@ -574,13 +574,43 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
         collect_walk_dispatched,
         collect_ahnlab_v3,
     )
+    denied: set[tuple[str, object]] = set()
     for collector in collectors:
-        try:
-            for record in collector(root, provider):
-                if counter.allow(record.artifact_type):
-                    yield record
-        except Exception:  # pragma: no cover - one collector failing never stops the others
-            continue
+        for record in isolated(collector(root, provider), provider, root):
+            if record.artifact_type == "collection-error":
+                refusal = (record.path, record.details.get("reason"))
+                if refusal in denied:
+                    continue
+                denied.add(refusal)
+            if counter.allow(record.artifact_type):
+                yield record
+
+
+def isolated(records: Iterable[ArtifactRecord], provider: str, scope: Path) -> Iterator[ArtifactRecord]:
+    """``records``; a failure ends only this iterable and leaves a ``collection-error`` row naming ``scope``.
+
+    WHY: a live run without administrator rights cannot open other users' folders; one denied
+    profile must neither hide the profiles after it nor look like "no such artifact".
+    """
+    try:
+        yield from records
+    except OSError as exc:
+        yield unreadable_source_record(provider, Path(exc.filename) if exc.filename else scope, exc)
+    except Exception as exc:
+        yield make_record(
+            provider,
+            "collection-error",
+            scope,
+            {
+                "parser": PARSER,
+                "parser_version": PARSER_VERSION,
+                "source_path": str(scope.absolute()),
+                "parser_error": True,
+                "reason": "collector-failed",
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+                "collection_status": "unreadable-partial",
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -588,18 +618,41 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
 # ---------------------------------------------------------------------------
 
 
-def startup_folders(root: Path) -> Iterator[tuple[Path, str, str]]:
+def evidence_path(base: Path, *parts: str) -> Path:
+    """``base`` joined with ``parts`` as Windows would find it: names compare without case, also on an
+    analysis host whose file system does not (``WINDOWS/system32`` extracted on Linux)."""
+    current = base
+    for index, part in enumerate(parts):
+        exact = current / part
+        if not exact.exists():
+            wanted = part.casefold()
+            match = next((child for child in current.iterdir() if child.name.casefold() == wanted), None) if current.is_dir() else None
+            if match is None:
+                return current.joinpath(*parts[index:])
+            exact = match
+        current = exact
+    return current
+
+
+def startup_folders(root: Path) -> Iterator[tuple[Path, tuple[str, ...], str, str]]:
     for home in iter_windows_user_homes(root):
-        yield home.joinpath(*USER_STARTUP), "user", home.name
-    yield root.joinpath(*MACHINE_STARTUP), "machine", ""
+        yield home, USER_STARTUP, "user", home.name
+    yield root, MACHINE_STARTUP, "machine", ""
 
 
 def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
+    for base, parts, scope, user in startup_folders(root):
+        yield from isolated(_startup_folder_records(base, parts, provider, scope=scope, user=user), provider, base)
+
+
+def _startup_folder_records(
+    base: Path, parts: tuple[str, ...], provider: str, *, scope: str, user: str
+) -> Iterable[ArtifactRecord]:
     from .recent_files import parse_lnk_metadata_from_bytes
 
-    for folder, scope, user in startup_folders(root):
-        if not folder.is_dir():
-            continue
+    folder = evidence_path(base, *parts)
+
+    if folder.is_dir():
         for path in sorted(folder.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
             if not path.is_file() or path.name.lower() in STARTUP_SKIP_NAMES:
                 continue
@@ -679,17 +732,22 @@ def collect_startup_folder_items(root: Path, provider: str) -> Iterable[Artifact
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
         ssh_dir = home / ".ssh"
-        if ssh_dir.is_dir():
-            yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
-        for ini in (home.joinpath(*APPDATA_ROAMING, "WinSCP.ini"),):
-            if ini.is_file():
-                yield from parse_winscp_ini(ini, provider, user=home.name)
+        yield from isolated(_ssh_directory(ssh_dir, provider, user=home.name, scope="user"), provider, ssh_dir)
+        yield from isolated(_home_winscp_ini(home, provider), provider, home)
     program_ssh = root / "ProgramData" / "ssh"
-    if program_ssh.is_dir():
-        yield from _ssh_directory(program_ssh, provider, user="", scope="machine")
+    yield from isolated(_ssh_directory(program_ssh, provider, user="", scope="machine"), provider, program_ssh)
+
+
+def _home_winscp_ini(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    path = evidence_path(home, *APPDATA_ROAMING, "WinSCP.ini")
+    if path.is_file():
+        yield from parse_winscp_ini(path, provider, user=home.name)
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:
+    directory = evidence_path(directory.parent, directory.name)
+    if not directory.is_dir():
+        return
     for path in sorted(directory.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
         if not path.is_file():
             continue
@@ -1084,9 +1142,12 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
 
 def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
-        if not office.is_dir():
-            continue
+        yield from isolated(_home_backstage(home, provider), provider, home)
+
+
+def _home_backstage(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    office = evidence_path(home, *APPDATA_LOCAL, "Microsoft", "Office")
+    if office.is_dir():
         for version in sorted(office.iterdir(), key=lambda item: item.name):
             cache = version / "BackstageInAppNavCache"
             if not cache.is_dir():
@@ -1139,6 +1200,7 @@ def parse_backstage_json(path: Path, provider: str, *, user: str, office_version
     size = file_size(path) or 0
     details_base = base_details(path, source_format="office-backstage-json")
     if size > MAX_JSON_BYTES:
+        yield unparsed_source_record(provider, path, error=f"JSON file exceeds the {MAX_JSON_BYTES:,}-byte limit")
         return
     try:
         document = json.loads(read_text(path, MAX_JSON_BYTES))
@@ -1239,34 +1301,43 @@ def collect_credential_store_presence(root: Path, provider: str) -> Iterable[Art
     homes.append((root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS))
     for home, owner, roots in homes:
         for parts, family, family_label in roots:
-            base = home.joinpath(*parts)
-            if not base.is_dir():
-                continue
-            for path, kind, sid, container in _credential_entries(base, family):
-                size = file_size(path)
-                details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
-                guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
-                details.update(
-                    {
-                        "user": owner,
-                        "store_family": family,
-                        "store_family_label": family_label,
-                        "store_kind": kind,
-                        "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
-                        "file_name": path.name,
-                        "file_guid": guid,
-                        "vault_guid": container,
-                        "user_sid": sid,
-                        "file_size": size,
-                        "source_file_mtime": file_mtime(path),
-                        "contents_stored": False,
-                        "dpapi_decrypted": False,
-                        "label": "Windows 저장된 자격 증명(존재만)",
-                        "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
-                        "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
-                    }
-                )
-                yield make_record(provider, "credential-store-presence", path, details)
+            yield from isolated(
+                _credential_store_records(home, parts, provider, owner=owner, family=family, family_label=family_label),
+                provider,
+                home.joinpath(*parts),
+            )
+
+
+def _credential_store_records(
+    home: Path, parts: tuple[str, ...], provider: str, *, owner: str, family: str, family_label: str
+) -> Iterable[ArtifactRecord]:
+    base = evidence_path(home, *parts)
+    if base.is_dir():
+        for path, kind, sid, container in _credential_entries(base, family):
+            size = file_size(path)
+            details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
+            guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
+            details.update(
+                {
+                    "user": owner,
+                    "store_family": family,
+                    "store_family_label": family_label,
+                    "store_kind": kind,
+                    "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
+                    "file_name": path.name,
+                    "file_guid": guid,
+                    "vault_guid": container,
+                    "user_sid": sid,
+                    "file_size": size,
+                    "source_file_mtime": file_mtime(path),
+                    "contents_stored": False,
+                    "dpapi_decrypted": False,
+                    "label": "Windows 저장된 자격 증명(존재만)",
+                    "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
+                    "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
+                }
+            )
+            yield make_record(provider, "credential-store-presence", path, details)
 
 
 def _is_guid(name: str) -> bool:
@@ -1316,9 +1387,12 @@ def _jpeg_size(data: bytes) -> tuple[int | None, int | None]:
 
 def collect_wallpaper_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        themes = home.joinpath(*THEMES)
-        if not themes.is_dir():
-            continue
+        yield from isolated(_home_wallpapers(home, provider), provider, home)
+
+
+def _home_wallpapers(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    themes = evidence_path(home, *THEMES)
+    if themes.is_dir():
         candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]
         cached = themes / "CachedFiles"
         if cached.is_dir():
@@ -1716,42 +1790,48 @@ def electrum_public_addresses(document: Mapping[str, object]) -> list[str]:
 
 def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        roaming_bitcoin = home.joinpath(*APPDATA_ROAMING, "Bitcoin", "wallet.dat")
-        if roaming_bitcoin.is_file():
-            handled.add(str(roaming_bitcoin.resolve()).casefold())
-            record = wallet_dat_record(roaming_bitcoin, provider, root, product=("bitcoin-core", "Bitcoin Core"))
-            if record is not None:
-                yield record
-        for product, label, parts, entry in DESKTOP_WALLETS:
-            target = home.joinpath(*parts)
-            if entry == "file":
-                if target.is_file():
-                    details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
-                    details.update({"file_count": 1, "total_size": file_size(target), "source_file_mtime": file_mtime(target), "raw_preview": f"{label} {target.name}"})
-                    yield make_record(provider, "crypto-wallet-presence", target, details)
-                continue
-            if not target.is_dir():
-                continue
-            if entry == "electrum-dir":
-                for path in sorted(target.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
-                    if path.is_file():
-                        yield electrum_wallet_record(path, provider, root, (product, label))
-            elif product == "bitcoin-core":
-                for path in sorted(target.rglob("wallet.dat"), key=lambda item: str(item).lower())[:MAX_DIR_FILES]:
-                    handled.add(str(path.resolve()).casefold())
-                    record = wallet_dat_record(path, provider, root, product=(product, f"{label}({path.parent.name})"))
-                    if record is not None:
-                        yield record
-            else:
+        yield from isolated(_home_wallets(home, root, provider, handled), provider, home)
+
+
+def _home_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
+    roaming_bitcoin = evidence_path(home, *APPDATA_ROAMING, "Bitcoin", "wallet.dat")
+    if roaming_bitcoin.is_file():
+        handled.add(str(roaming_bitcoin.resolve()).casefold())
+        record = wallet_dat_record(roaming_bitcoin, provider, root, product=("bitcoin-core", "Bitcoin Core"))
+        if record is not None:
+            yield record
+    for product, label, parts, entry in DESKTOP_WALLETS:
+        target = evidence_path(home, *parts)
+        if entry == "file":
+            if target.is_file():
                 details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
-                summary = _dir_summary(target)
-                if entry == "keystore-dir":
-                    details["public_addresses"] = sorted(
-                        {"0x" + match.group("address").lower() for name in summary["file_names"] if (match := ETH_KEYSTORE_ADDRESS.search(str(name)))}  # type: ignore[union-attr]
-                    )[:MAX_PUBLIC_ADDRESSES]
-                    details["public_address_count"] = len(details["public_addresses"])  # type: ignore[arg-type]
-                details.update({**summary, "raw_preview": f"{label} {target.name} 파일 {summary['file_count']}개"})
+                details.update({"file_count": 1, "total_size": file_size(target), "source_file_mtime": file_mtime(target), "raw_preview": f"{label} {target.name}"})
                 yield make_record(provider, "crypto-wallet-presence", target, details)
+            continue
+        if not target.is_dir():
+            continue
+        if entry == "electrum-dir":
+            for path in sorted(target.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+                if path.is_file():
+                    yield electrum_wallet_record(path, provider, root, (product, label))
+        elif product == "bitcoin-core":
+            for path in sorted(target.rglob("wallet.dat"), key=lambda item: str(item).lower())[:MAX_DIR_FILES]:
+                handled.add(str(path.resolve()).casefold())
+                record = wallet_dat_record(path, provider, root, product=(product, f"{label}({path.parent.name})"))
+                if record is not None:
+                    yield record
+        else:
+            details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
+            summary = _dir_summary(target)
+            if entry == "keystore-dir":
+                names = [item.name for item in target.iterdir()]
+                addresses = sorted(
+                    {"0x" + match.group("address").lower() for name in names if (match := ETH_KEYSTORE_ADDRESS.search(name))}
+                )
+                details["public_addresses"] = addresses[:MAX_PUBLIC_ADDRESSES]
+                details["public_address_count"] = len(addresses)
+            details.update({**summary, "raw_preview": f"{label} {target.name} 파일 {summary['file_count']}개"})
+            yield make_record(provider, "crypto-wallet-presence", target, details)
 
 
 def wallet_extension_record(
@@ -1783,11 +1863,24 @@ def wallet_extension_record(
 # --- McAfee logs -------------------------------------------------------------------
 
 
-def av_time_text(match: re.Match[str]) -> str:
+def av_day_first(matches: Iterable[re.Match[str] | None]) -> bool | None:
+    """Slash-date order of one log: ``True`` DD/MM, ``False`` MM/DD, ``None`` when no date decides it."""
+    for match in matches:
+        if match is None or "/" not in match.group("date"):
+            continue
+        first, second, _year = (int(part) for part in match.group("date").split("/"))
+        if first > 12 >= second:
+            return True
+        if second > 12 >= first:
+            return False
+    return None
+
+
+def av_time_text(match: re.Match[str], *, day_first: bool = False) -> str:
     date = match.group("date")
     if "/" in date:
         month, day, year = (int(part) for part in date.split("/"))
-        if month > 12 and day <= 12:  # DD/MM/YYYY
+        if day_first:
             month, day = day, month
     else:
         year, month, day = (int(part) for part in date.split("-"))
@@ -1810,6 +1903,8 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
     hashes = sha256_of(path)
     log_name = path.name
     text_value = decode_text(read_prefix(path, MAX_LOG_BYTES))
+    # WHY: one log has one locale, so a single 13/04 is evidence of the order of every 12/04 beside it.
+    day_first = av_day_first(AV_TIME.match(raw) for _number, raw in iter_lines(text_value, MAX_LOG_LINES))
     for number, raw in iter_lines(text_value, MAX_LOG_LINES):
         line = raw.strip()
         lowered = line.lower()
@@ -1818,7 +1913,8 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
         match = AV_TIME.match(line)
         if not match:
             continue
-        stamp = av_time_text(match)
+        stamp = av_time_text(match, day_first=bool(day_first))
+        ambiguous = day_first is None and "/" in match.group("date")
         rest = line[match.end() :].strip()
         fields = [field.strip() for field in rest.split("\t")] if "\t" in rest else []
         action, action_label = next(((code, label) for term, code, label in AV_ACTIONS if term in lowered), ("", ""))
@@ -1854,6 +1950,7 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
                 "timestamp": stamp,
                 "timestamp_kind": "event" if stamp else "",
                 "timestamp_timezone": "local-unknown" if stamp else "",
+                **({"date_order_status": "ambiguous-assumed-month-first"} if ambiguous else {}),
                 "label": f"백신 탐지 로그({product_label})",
                 "risk_flags": ["av-detection"],
                 "evidence_note": "로그 시각은 현지 시각(시간대 표시 없음)입니다. 위협명·경로는 줄 텍스트에서 찾은 값이므로 원문(message)과 함께 확인하십시오.",

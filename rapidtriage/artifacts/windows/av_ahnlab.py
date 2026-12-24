@@ -36,6 +36,7 @@ import datetime as dt
 import json
 import os
 import re
+import sqlite3
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -487,6 +488,8 @@ def _candidate_records(
             "sniffed_format_label": FORMAT_LABELS[sniffed],
             "parse_outcome": outcome,
             "detection_row_count": sum(1 for record in detection if record.details.get("parse_status") != "error"),
+            "detection_rows_truncated": 0 < limit <= len(detection),
+            "scan_truncated": sniffed == "text" and size > MAX_LOG_BYTES,
             "evidence_note": "이름·확장자로 고른 로그 후보입니다. 텍스트·SQLite만 탐지 행을 찾고, ESE·이진은 목록에만 둡니다.",
         }
     )
@@ -747,7 +750,12 @@ def sqlite_detection_records(
             threat_column = _pick(columns, ("threat", "malware", "virus", "detect"), prefer="name")
             action_column = _pick(columns, SQL_ACTION_WORDS)
             secret_columns = {column for column in columns if is_secret_column(column)}
-            cursor = connection.execute(f"SELECT rowid, * FROM {_quote(table)} LIMIT ?", (limit - len(records),))
+            remaining = (limit - len(records),)
+            try:
+                cursor = connection.execute(f"SELECT rowid, * FROM {_quote(table)} LIMIT ?", remaining)
+            except sqlite3.OperationalError:
+                # WHY: the SQLite format allows WITHOUT ROWID tables; their evidence rows are cited by table only.
+                cursor = connection.execute(f"SELECT NULL, * FROM {_quote(table)} LIMIT ?", remaining)
             for row in cursor:
                 cells = dict(zip(columns, row[1:]))
                 stamp, timezone = sql_time_value(cells.get(time_column)) if time_column else ("", "")

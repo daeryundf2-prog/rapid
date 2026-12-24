@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ...core.collection_scope import record_decoder_execution
 from ...core.native_engines import (
     AUTO,
     requested_engine,
@@ -156,7 +157,14 @@ class EvtxEngineSelection:
 
     def file_row_fields(self, native_stats: Mapping[str, int]) -> dict[str, object]:
         """eventlog-file provenance; empty when the Python engine runs as requested (rows unchanged).
-        A fallback's notice is logged, not recorded here (rows do not depend on the installed builds)."""
+        A fallback's notice is logged, not recorded here (rows do not depend on the installed builds).
+        The engines that decoded the file go to the run's decoder observations."""
+        if self.native_module is not None:
+            record_decoder_execution("evtx", EVTX_ENGINE_RUST)
+        if self.native_module is None or native_stats.get(_FALLBACK_CHUNK_STAT):
+            first_index = native_stats.get(_FALLBACK_FIRST_STAT + "reason_index")
+            reason = "" if first_index is None else NATIVE_FALLBACK_REASONS[int(first_index)]
+            record_decoder_execution("evtx", EVTX_ENGINE_PYTHON, reason)
         if self.native_module is None and not self.notice_ko:
             return {}
         fields: dict[str, object] = {

@@ -24,11 +24,15 @@ scripts/srum-reference-diff.py.
 from __future__ import annotations
 
 import bisect
+import codecs
 import datetime
 import struct
 import uuid
 from collections.abc import Iterable
 from typing import Any
+
+from .xpress_lz77 import XpressLz77Error
+from .xpress_lz77 import decompress as xpress_lz77_decompress
 
 ESE_MAGIC = 0x89ABCDEF
 ESE_CATALOG_PAGE = 4  # pgnoFDPMSO
@@ -39,11 +43,13 @@ ESE_MAX_PAGES = 1_000_000
 ESE_MAX_LONG_VALUE_BYTES = 64 * 1024 * 1024
 ESE_MAX_LONG_VALUE_CHUNKS = 65_536
 ESE_MAX_BTREE_DEPTH = 16
+ESE_DBSTATE_CLEAN_SHUTDOWN = 3  # JET_dbstate: 1 just created, 2 dirty shutdown, 3 clean shutdown
 # Structural corruption inside one record (offsets past its bounds, odd
 # multi-value offset arrays, tagged region before the record start). Contained per record:
 # the record is reported with RECORD_STRUCTURE_INVALID and its location.
 RECORD_DECODE_ERRORS = (IndexError, struct.error, ValueError)
 RECORD_STRUCTURE_INVALID = "record-structure-invalid"
+COMPRESSED_VALUE_UNREADABLE = "compressed-value-not-decompressed"
 # Row marker: a catalog record of the row's table could not be decoded.
 TABLE_CATALOG_INCOMPLETE = "table-catalog-incomplete"
 
@@ -495,9 +501,8 @@ class EseRecordData:
         elif field.flags & TAGFLD_COMPRESSED:
             decompressed = decompress_ese_value(value)
             if decompressed is None:
-                markers.append("compressed-value-not-decompressed")
-            else:
-                value = decompressed
+                markers.append(COMPRESSED_VALUE_UNREADABLE)
+            value = decompressed
         return field, value, markers
 
     def _parse_multivalue(
@@ -534,9 +539,8 @@ class EseRecordData:
         if field.flags & TAGFLD_COMPRESSED and elements and elements[0] is not None:
             decompressed = decompress_ese_value(elements[0])
             if decompressed is None:
-                markers.append("compressed-value-not-decompressed")
-            else:
-                elements[0] = decompressed
+                markers.append(COMPRESSED_VALUE_UNREADABLE)
+            elements[0] = decompressed
         return elements, markers
 
     def value(self, column: EseColumn) -> tuple[Any, list[str]]:
@@ -588,13 +592,11 @@ def _sevenbit_decompress(buf: bytes, *, wide: bool) -> bytes:
 def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes | None:
     """Decompress an ESE compressed field; None when the scheme is unsupported.
 
-    Mirrors dissect.esedb.compression.decompress: 7-bit ASCII/UNICODE are
-    decoded natively; XPRESS uses dissect.util when importable (dev-only
-    dependency); XPRESS9/XPRESS10 are unsupported upstream too.
+    7-bit ASCII/UNICODE and XPRESS (plain LZ77, [MS-XCA]) are decoded natively, so a value reads the
+    same on every installation; XPRESS9/XPRESS10 are unsupported.
 
-    ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result for
-    every scheme, also when dissect.util supplies XPRESS: an XPRESS output above
-    the cap is rejected (None), the 7-bit schemes are truncated to it.
+    ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result for every scheme: an XPRESS
+    value declaring more is rejected (None), the 7-bit schemes are truncated to it.
     """
     if not buf:
         return None
@@ -605,20 +607,26 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
     if identifier == 2:
         return _sevenbit_decompress(buf[1:], wide=True)[:limit]
     if identifier == 3:
-        try:
-            from dissect.util.compression import lzxpress
-        except ImportError:
+        size = read_u16(buf, 1)
+        if size > limit:
             return None
         try:
-            out = lzxpress.decompress(buf[3:])
-        except Exception:
+            return xpress_lz77_decompress(buf[3:], size)
+        except XpressLz77Error:
             return None
-        if len(out) > limit:
-            return None
-        return bytes(out)
     if identifier in (5, 6):
         return None
     return buf
+
+
+def column_encoding(codepage: int) -> str:
+    """Python codec of a catalog code page (949 on Korean systems); cp1252 when unset or unknown."""
+    if codepage in CODEPAGE_MAP:
+        return CODEPAGE_MAP[codepage]
+    try:
+        return codecs.lookup(f"cp{codepage}").name
+    except LookupError:
+        return "cp1252"
 
 
 def parse_column_value(column: EseColumn, raw: bytes) -> Any:
@@ -648,7 +656,7 @@ def parse_column_value(column: EseColumn, raw: bytes) -> Any:
     if coltyp in (9, 11, 13):
         return bytes(raw)
     if coltyp in (10, 12):
-        encoding = CODEPAGE_MAP.get(column.codepage, "cp1252")
+        encoding = column_encoding(column.codepage)
         buf = bytes(raw)
         if encoding == "utf-16-le" and len(buf) % 2:
             buf += b"\x00"
@@ -811,7 +819,7 @@ class EseDatabase:
         self.format_major = read_u32(self.blob, 232)
         self.format_minor = read_u32(self.blob, 644) if len(self.blob) >= 648 else 0
         dbstate = read_u32(self.blob, 52)
-        if dbstate != 2:
+        if dbstate != ESE_DBSTATE_CLEAN_SHUTDOWN:
             self.limitations.append(
                 f"database dirty-state={dbstate}: transaction-log replay not performed, tail rows may be missing"
             )
@@ -1170,7 +1178,9 @@ class EseDatabase:
                 chunk = decompressed
             out.append(chunk[:span])
             position = next_offset
-        return b"".join(out)[:size]
+        value = b"".join(out)
+        # WHY: a chain that ends before the size its header declares is unread evidence, not a shorter value.
+        return value[:size] if len(value) >= size else None
 
     def _record_failure(
         self, node: EseNode, table_name: str, exc: Exception, *, scope: str = "table"
@@ -1228,6 +1238,8 @@ class EseDatabase:
                                 "size": column.size,
                                 "fixed_data_end": record.fixed_data_end,
                             }
+                        if COMPRESSED_VALUE_UNREADABLE in column_markers:
+                            row.unreadable_values[column.name] = {"status": COMPRESSED_VALUE_UNREADABLE}
                     if value is not None and not (
                         isinstance(value, list) and value and all(item is None for item in value)
                     ):

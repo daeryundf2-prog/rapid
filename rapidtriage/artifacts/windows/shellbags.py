@@ -9,13 +9,14 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from .._walk import iter_evidence_paths
+from .common import caseless_glob, hive_from_snapshot
 from .registry import (
     HIVE_BIN_BASE_OFFSET,
     RegistryValueMap,
     candidate_registry_hive_paths,
     collect_reg_export,
-    file_hashes,
     hive_hint_from_path,
     registry_transaction_log_evidence,
 )
@@ -57,7 +58,7 @@ class WindowsShellbagsProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         from .registry import RegistryCollectionContext
 
-        for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
+        for path in sorted(iter_evidence_paths(root, caseless_glob("*.reg")), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
             for record in collect_reg_export(path):
@@ -569,7 +570,7 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
     if 0x30 <= item_type <= 0x3F or item_type == 0xB1:
         return decode_shell_file_entry(item, result)
     if 0x40 <= item_type <= 0x4F or item_type == 0xC3:
-        flags = item[3] if len(item) > 3 else 0
+        flags = item[4] if len(item) > 4 else 0
         name = shell_item_ansi(item[5:]) if len(item) > 5 else ""
         result.update(item_kind="network", name=name or "<네트워크>", network_flags=flags, decode_method="network-ansi")
         if name.startswith("\\\\"):
@@ -780,19 +781,30 @@ def parse_mru_list_ex(raw: object) -> list[int]:
 
 def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Iterable[ArtifactRecord]:
     """Walk every Shell/ShellNoRoam BagMRU tree of a user hive and decode each slot."""
+    source = hashed_source_or_refusal(
+        "windows-shellbags", path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
+    )
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    with source:
+        hive = hive_from_snapshot(source)
+        if hive is not None:
+            yield from shellbag_hive_records(path, hive, source.hashes, context=context)
+
+
+def shellbag_hive_records(
+    path: Path, hive: object, source_hashes: Mapping[str, str], *, context: object = None
+) -> Iterable[ArtifactRecord]:
+    """Rows of the opened ``hive`` (closed here); ``source_hashes`` is the digest of the bytes it was opened from."""
     from .registry import (
-        NativeRegistryHive,
         RegistryCollectionContext,
         registry_hive_mount,
         registry_transaction_disclosure,
     )
     from .registry_engine import registry_engine_row_fields, with_registry_engine_fields
 
-    hive = NativeRegistryHive.open(path)
-    if hive is None:
-        return
     try:
-        source_hashes = file_hashes(path)
         transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=hive.header)
         disclosure = registry_transaction_disclosure(transaction_log_evidence)
         mount = registry_hive_mount(

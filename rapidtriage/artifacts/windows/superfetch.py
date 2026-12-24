@@ -32,9 +32,8 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
-from .._shared import read_prefix
+from .._shared import hashed_source_or_refusal
 from .common import build_forensic_review, isoformat_from_timestamp
 
 PARSER = "windows-superfetch-candidate-scan"
@@ -126,9 +125,15 @@ def collect_superfetch_databases(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
+    source = hashed_source_or_refusal(
+        "windows-prefetch", path, algorithms=("sha256",), retain=MAX_SUPERFETCH_SCAN_BYTES
+    )
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
     stat_result = path.stat()
-    profile = superfetch_profile(path, stat_result.st_size)
-    source_hashes = {"sha256": compute_sha256(path)}
+    profile = superfetch_profile(source.read(), source.size)
+    source_hashes = dict(source.hashes)
     base = {
         "parser": PARSER,
         "parser_version": PARSER_VERSION,
@@ -218,8 +223,8 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def superfetch_profile(path: Path, size: int) -> dict[str, object]:
-    """Container detection, bounded decompression and the candidate scan of one file."""
+def superfetch_profile(raw: bytes, size: int) -> dict[str, object]:
+    """Container detection, bounded decompression and the candidate scan of a file's first bytes ``raw``."""
     if size > MAX_SUPERFETCH_FILE_BYTES:
         return {
             "container_format": "not-scanned",
@@ -237,18 +242,21 @@ def superfetch_profile(path: Path, size: int) -> dict[str, object]:
             "executable_name_candidate_count": 0,
             "parser_confidence": "none",
         }
-    raw = read_prefix(path, MAX_SUPERFETCH_SCAN_BYTES)
     signature = raw[:4]
     container, decoded, status, detail = decode_superfetch_container(raw, size)
-    scan_truncated = bool(detail.get("output_truncated")) or (
-        container == "uncompressed" and size > MAX_SUPERFETCH_SCAN_BYTES
+    declared = int(detail.get("declared_uncompressed_size") or 0)
+    # WHY: a file read only in part, or a MEM0 block walk that stopped early, leaves evidence bytes unscanned.
+    scan_truncated = (
+        size > len(raw)
+        or bool(detail.get("output_truncated"))
+        or (status == "mem0-decompressed" and len(decoded) < declared)
     )
     paths, volumes = utf16le_candidates(decoded)
     names = ascii_executable_candidates(decoded)
     return {
         "container_format": container,
         "container_signature_hex": signature.hex(),
-        "declared_uncompressed_size": int(detail.get("declared_uncompressed_size") or 0),
+        "declared_uncompressed_size": declared,
         "decompression_status": status,
         "decompression_detail": detail,
         "scanned_bytes": len(decoded),

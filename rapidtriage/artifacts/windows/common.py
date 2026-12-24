@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot as _open_sqlite_snapshot
+from .._shared import HashedSnapshot
 from ..review import (
     build_forensic_review,  # noqa: F401 - re-exported for Windows artifact modules.
 )
@@ -26,6 +28,21 @@ def iter_windows_user_homes(root: Path) -> Iterator[Path]:
 
     if (root / "AppData").is_dir() or (root / "Application Data").is_dir():
         yield root
+
+
+def caseless_glob(pattern: str) -> str:
+    """Windows names are case-insensitive, but globbing on macOS/Linux is not (``REPORT.LNK``, ``$RECYCLE.BIN``)."""
+    return "".join(f"[{char.lower()}{char.upper()}]" if char.isalpha() else char for char in pattern)
+
+
+def hive_from_snapshot(snapshot: HashedSnapshot) -> object:
+    """The registry hive in ``snapshot`` (``None`` when it is not a regf file): the bytes that were hashed,
+    never a second read of the evidence. Close it before the snapshot."""
+    from .registry import NativeRegistryHive
+
+    with snapshot.open() as stream:
+        in_memory = isinstance(stream, io.BytesIO)
+    return NativeRegistryHive.from_bytes(snapshot.read()) if in_memory else NativeRegistryHive.open(snapshot.local_path())
 
 
 @contextmanager

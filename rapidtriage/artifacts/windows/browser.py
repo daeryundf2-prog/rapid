@@ -6,19 +6,31 @@ import json
 import re
 import sqlite3
 import zipfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
+from urllib.parse import unquote, urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
+from ...core.filetime import filetime_to_iso
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._shared import hashed_source_or_refusal
+from .._shared import (
+    ZIP_READ_ERRORS,
+    changed_source_record,
+    evidence_relative_path,
+    file_signature,
+    hashed_source_or_refusal,
+    query_pairs,
+    read_hashed_source,
+    scan_limit_record,
+    unparsed_source_record,
+    unreadable_source_record,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
@@ -173,6 +185,7 @@ MAX_BROWSER_STORAGE_CONTEXT_FILES = 16
 MAX_BROWSER_STORAGE_CONTEXT_BYTES = 256 * 1024
 MAX_BROWSER_TIMELINE_ROWS = 1000
 MAX_BROWSER_DEEP_FILE_HASH_BYTES = 64 * 1024 * 1024
+BOOKMARK_FOLDER_CHARS = 4096
 WEBCACHE_NAMES = {"webcachev01.dat"}
 WEBCACHE_TABLE_MARKERS = {
     "history": ("container_1", "history", "visited", "visit", "typedurl"),
@@ -742,18 +755,27 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.name.lower() not in WEBCACHE_NAMES:
             continue
-        stat_result = path.stat()
-        ese_probe = probe_ese_database(path)
-        string_pivots = build_ese_string_pivots(path, max_strings=180)
-        page_map = build_ese_page_map(
-            path,
-            table_markers=WEBCACHE_TABLE_MARKERS,
-            max_pages=512,
-            max_strings_per_page=24,
-        )
+        signature = file_signature(path)
+        try:
+            stat_result = path.stat()
+            source_hashes = safe_browser_file_hashes(path)
+            ese_probe = probe_ese_database(path)
+            string_pivots = build_ese_string_pivots(path, max_strings=180)
+            page_map = build_ese_page_map(
+                path,
+                table_markers=WEBCACHE_TABLE_MARKERS,
+                max_pages=512,
+                max_strings_per_page=24,
+            )
+            decoded = decode_webcache(path)
+        except OSError as exc:
+            yield unreadable_source_record(WindowsBrowserArtifactsProvider.name, path, exc)
+            continue
+        if signature != file_signature(path):
+            yield changed_source_record(WindowsBrowserArtifactsProvider.name, path)
+            continue
         review_profile = webcachev01_review_profile(string_pivots, page_map)
         profile = windows_browser_user_profile(path, root=root)
-        decoded = decode_webcache(path)
         decode_summary = decoded.summary()
         yield ArtifactRecord(
             provider=WindowsBrowserArtifactsProvider.name,
@@ -765,7 +787,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
                 "source_format": "ese-webcachev01",
-                "source_hashes": safe_browser_file_hashes(path),
+                "source_hashes": source_hashes,
                 "source_profile": profile,
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
@@ -914,13 +936,17 @@ def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
 
 def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if not is_cloud_sync_db_candidate(path):
+        if not is_cloud_sync_db_candidate(evidence_relative_path(path, root)):
             continue
-        stat_result = path.stat()
+        try:
+            stat_result = path.stat()
+        except OSError as exc:
+            yield unreadable_source_record(WindowsBrowserArtifactsProvider.name, path, exc)
+            continue
         schema_inventory = sqlite_sync_schema_inventory(path)
         profile = windows_browser_user_profile(path, root=root)
-        source_hashes = safe_browser_file_hashes(path)
-        sync_provider = infer_cloud_sync_provider(path)
+        source_hashes = schema_inventory.pop("database_hashes", None) or safe_browser_file_hashes(path)
+        sync_provider = infer_cloud_sync_provider(evidence_relative_path(path, root))
         yield ArtifactRecord(
             provider=WindowsBrowserArtifactsProvider.name,
             artifact_type="desktop-cloud-sync-db",
@@ -945,7 +971,7 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
                 "coverage_status": "desktop-cloud-sync-db-schema-inventory",
                 "reportability": "triage",
                 "parser_confidence": "medium" if schema_inventory.get("opened_readonly") else "low",
-                "risk_flags": cloud_sync_risk_flags(path, schema_inventory),
+                "risk_flags": cloud_sync_risk_flags(sync_provider, schema_inventory),
                 "validation_required": True,
                 "validation_guidance": (
                     "Desktop cloud sync DB is inventoried for upload/download/delete pivots. Validate provider version, "
@@ -975,35 +1001,28 @@ def collect_ai_service_export_artifacts(
     parser_version: str | None = None,
 ) -> Iterable[ArtifactRecord]:
     scanned = 0
+    provider = provider or WindowsBrowserArtifactsProvider.name
+    parser_version = parser_version or PARSER_VERSION
     for path in sorted_evidence_files(root):
-        if scanned >= MAX_AI_EXPORT_FILES:
-            break
         if path.suffix.lower() not in AI_EXPORT_SUFFIXES:
             continue
-        if not is_ai_export_candidate_path(path):
+        if not is_ai_export_candidate_name(evidence_relative_path(path, root)):
             continue
+        if scanned >= MAX_AI_EXPORT_FILES:
+            yield scan_limit_record(
+                provider, path, limit_kind="ai-export-files", file_limit=MAX_AI_EXPORT_FILES,
+                note="AI service export candidates from this file on were not read",
+            )
+            break
         scanned += 1
         if path.suffix.lower() == ".zip":
             yield from collect_ai_service_export_archive_artifacts(
-                path,
-                root=root,
-                provider=provider or WindowsBrowserArtifactsProvider.name,
-                parser_version=parser_version or PARSER_VERSION,
+                path, root=root, provider=provider, parser_version=parser_version
             )
             continue
-        record = build_ai_service_export_artifact(
-            path,
-            root=root,
-            provider=provider or WindowsBrowserArtifactsProvider.name,
-            parser_version=parser_version or PARSER_VERSION,
-        )
+        record = build_ai_service_export_artifact(path, root=root, provider=provider, parser_version=parser_version)
         if record:
             yield record
-
-
-def is_ai_export_candidate_path(path: Path) -> bool:
-    lowered = str(path).lower()
-    return any(term in lowered for term in AI_EXPORT_PATH_TERMS)
 
 
 def collect_ai_service_export_archive_artifacts(
@@ -1015,24 +1034,47 @@ def collect_ai_service_export_archive_artifacts(
 ) -> Iterable[ArtifactRecord]:
     try:
         archive_stat = archive_path.stat()
-    except OSError:
+    except OSError as exc:
+        yield unreadable_source_record(provider, archive_path, exc)
         return
-    if archive_stat.st_size <= 0 or archive_stat.st_size > MAX_AI_EXPORT_FILE_BYTES:
+    if archive_stat.st_size <= 0:
         return
+    if archive_stat.st_size > MAX_AI_EXPORT_FILE_BYTES:
+        yield scan_limit_record(
+            provider, archive_path, limit_kind="ai-export-bytes", source_size=archive_stat.st_size,
+            file_byte_limit=MAX_AI_EXPORT_FILE_BYTES,
+        )
+        return
+    source = hashed_source_or_refusal(provider, archive_path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    relative_archive = evidence_relative_path(archive_path, root)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            entries = [
+        with source.open() as stream, zipfile.ZipFile(stream) as archive:
+            candidates = [
                 info
                 for info in sorted(archive.infolist(), key=lambda item: item.filename.lower())
                 if not info.is_dir()
                 and Path(info.filename).suffix.lower() in AI_EXPORT_ENTRY_SUFFIXES
-                and info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES
-                and is_ai_export_candidate_name(f"{archive_path}::{info.filename}")
-            ][:MAX_AI_EXPORT_ARCHIVE_ENTRIES]
-            for archive_index, info in enumerate(entries):
+                and is_ai_export_candidate_name(f"{relative_archive}::{info.filename}")
+            ]
+            entries = [info for info in candidates if info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES]
+            oversized = [info.filename for info in candidates if info.file_size > MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES]
+            if oversized or len(entries) > MAX_AI_EXPORT_ARCHIVE_ENTRIES:
+                yield scan_limit_record(
+                    provider, archive_path, source_hashes=source.hashes, limit_kind="ai-export-archive-entries",
+                    entry_limit=MAX_AI_EXPORT_ARCHIVE_ENTRIES, entry_byte_limit=MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES,
+                    candidate_entry_count=len(candidates), oversized_entries=oversized[:50],
+                )
+            for archive_index, info in enumerate(entries[:MAX_AI_EXPORT_ARCHIVE_ENTRIES]):
                 try:
                     data = archive.read(info)
-                except (RuntimeError, OSError, zipfile.BadZipFile):
+                except ZIP_READ_ERRORS as exc:
+                    yield unparsed_source_record(
+                        provider, archive_path, error=f"{type(exc).__name__}: {exc}", source_hashes=source.hashes,
+                        archive_entry_name=info.filename,
+                    )
                     continue
                 record = build_ai_service_export_artifact_from_bytes(
                     archive_path,
@@ -1050,11 +1092,14 @@ def collect_ai_service_export_archive_artifacts(
                         "archive_entry_size": int(info.file_size),
                         "archive_entry_modified_at": zip_info_modified_at(info),
                     },
+                    source_hashes=source.hashes,
                 )
                 if record:
                     yield record
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
-        return
+    except ZIP_READ_ERRORS as exc:
+        yield unparsed_source_record(
+            provider, archive_path, error=f"{type(exc).__name__}: {exc}", source_hashes=source.hashes
+        )
 
 
 def is_ai_export_candidate_name(value: object) -> bool:
@@ -1071,16 +1116,21 @@ def build_ai_service_export_artifact(
 ) -> ArtifactRecord | None:
     try:
         stat_result = path.stat()
-    except OSError:
+    except OSError as exc:
+        return unreadable_source_record(provider, path, exc)
+    if stat_result.st_size <= 0:
         return None
-    if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
-        return None
+    if stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
+        return scan_limit_record(
+            provider, path, limit_kind="ai-export-bytes", source_size=stat_result.st_size,
+            file_byte_limit=MAX_AI_EXPORT_FILE_BYTES,
+        )
     source = hashed_source_or_refusal(provider, path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
     if isinstance(source, ArtifactRecord):
         return source
     data, source_hashes = source.read(), source.hashes
     if len(data) > MAX_AI_EXPORT_FILE_BYTES:
-        return None
+        return changed_source_record(provider, path)
     return build_ai_service_export_artifact_from_bytes(
         path,
         data,
@@ -1115,7 +1165,11 @@ def build_ai_service_export_artifact_from_bytes(
         return None
     archive_entry_name = str((archive_context or {}).get("archive_entry_name") or "")
     service_hint = infer_ai_service_from_path(Path(archive_entry_name)) if archive_entry_name else ""
-    service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
+    service_hint = (
+        service_hint
+        or infer_ai_service_from_path(evidence_relative_path(path, root))
+        or detect_ai_service(text[:16000], "")
+    )
     rows: list[dict[str, object]] = []
     source_hash = hashlib.sha256(data).hexdigest()
     for payload in payloads:
@@ -1137,10 +1191,11 @@ def build_ai_service_export_artifact_from_bytes(
         rows.extend(payload_rows)
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
+    limit_reached = len(rows) >= MAX_AI_CONVERSATION_ROWS
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
     if not rows:
         return None
-    return build_ai_service_export_record(
+    record = build_ai_service_export_record(
         provider=provider,
         source=path,
         root=root,
@@ -1152,6 +1207,9 @@ def build_ai_service_export_artifact_from_bytes(
         archive_context=archive_context,
         source_hashes=source_hashes,
     )
+    record.details["conversation_row_limit"] = MAX_AI_CONVERSATION_ROWS
+    record.details["conversation_row_limit_reached"] = limit_reached
+    return record
 
 
 def with_ai_export_archive_context(
@@ -1201,18 +1259,18 @@ def dt_from_zip_tuple(value: tuple[int, int, int, int, int, int]) -> Any:
 def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
     if suffix == ".jsonl":
         payloads: list[Any] = []
-        for line in text.splitlines()[:MAX_AI_CONVERSATION_ROWS]:
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue
             try:
                 payloads.append(json.loads(line))
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
         return payloads
     try:
         return [json.loads(text)]
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return []
 
 
@@ -1601,7 +1659,11 @@ def build_ai_service_export_record(
     source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
-    service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(source) or "AI service")
+    service = str(
+        conversation_rows[0].get("ai_service")
+        or infer_ai_service_from_path(evidence_relative_path(source, root))
+        or "AI service"
+    )
     transcript = build_ai_transcript_summary(conversation_rows)
     source_summary = summarize_ai_conversation_sources(conversation_rows)
     candidate_manifest = build_ai_transcript_candidate_manifest(
@@ -1909,28 +1971,37 @@ def collect_desktop_cloud_sync_row_candidates(
     if not schema_inventory.get("opened_readonly") or not isinstance(tables, list):
         return
     emitted = 0
+    relevant = [
+        table
+        for table in tables
+        if isinstance(table, Mapping)
+        and table.get("name")
+        and desktop_cloud_sync_row_relevant([str(hint) for hint in table.get("semantic_hints") or []])
+        and desktop_cloud_sync_selected_columns([str(column) for column in table.get("columns") or []])
+    ]
+    limit_reached = len(relevant) > DESKTOP_CLOUD_SYNC_TABLE_LIMIT
     try:
         with open_sqlite_snapshot(path) as connection:
-            for table_profile in tables[:DESKTOP_CLOUD_SYNC_TABLE_LIMIT]:
-                if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT or not isinstance(table_profile, Mapping):
-                    break
-                table_name = str(table_profile.get("name") or "")
-                columns = [str(column) for column in table_profile.get("columns") or []]
+            for table_profile in relevant[:DESKTOP_CLOUD_SYNC_TABLE_LIMIT]:
+                table_name = str(table_profile["name"])
                 semantic_hints = [str(hint) for hint in table_profile.get("semantic_hints") or []]
-                if not table_name or not columns or not desktop_cloud_sync_row_relevant(semantic_hints):
-                    continue
-                selected_columns = desktop_cloud_sync_selected_columns(columns)
-                if not selected_columns:
-                    continue
+                selected_columns = desktop_cloud_sync_selected_columns([str(column) for column in table_profile["columns"]])
                 sql = (
                     "SELECT rowid, "
                     + ", ".join(quote_sync_identifier(column) for column in selected_columns)
                     + f" FROM {quote_sync_identifier(table_name)} LIMIT ?"
                 )
                 try:
-                    rows = connection.execute(sql, (DESKTOP_CLOUD_SYNC_ROW_LIMIT - emitted,)).fetchall()
-                except sqlite3.Error:
+                    rows = connection.execute(sql, (DESKTOP_CLOUD_SYNC_ROW_LIMIT - emitted + 1,)).fetchall()
+                except sqlite3.Error as exc:
+                    yield unparsed_source_record(
+                        WindowsBrowserArtifactsProvider.name, path, error=str(exc), source_hashes=source_hashes,
+                        source_table=table_name,
+                    )
                     continue
+                if emitted + len(rows) > DESKTOP_CLOUD_SYNC_ROW_LIMIT:
+                    limit_reached = True
+                    rows = rows[: DESKTOP_CLOUD_SYNC_ROW_LIMIT - emitted]
                 for row in rows:
                     values = {column: normalize_sync_value(row[column]) for column in selected_columns}
                     if not any(values.values()):
@@ -1994,10 +2065,16 @@ def collect_desktop_cloud_sync_row_candidates(
                             "risk_flags": cloud_sync_row_risk_flags(values, semantic_hints),
                         },
                     )
-                    if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT:
-                        break
-    except (sqlite3.Error, OSError):
-        return
+            if limit_reached:
+                yield scan_limit_record(
+                    WindowsBrowserArtifactsProvider.name, path, source_hashes=source_hashes,
+                    limit_kind="sync-db-rows", row_limit=DESKTOP_CLOUD_SYNC_ROW_LIMIT,
+                    table_limit=DESKTOP_CLOUD_SYNC_TABLE_LIMIT, candidate_table_count=len(relevant),
+                )
+    except (sqlite3.Error, OSError) as exc:
+        yield unparsed_source_record(
+            WindowsBrowserArtifactsProvider.name, path, error=str(exc), source_hashes=source_hashes
+        )
 
 
 def is_cloud_sync_db_candidate(path: Path) -> bool:
@@ -2016,8 +2093,8 @@ def infer_cloud_sync_provider(path: Path) -> str:
     return "cloud-sync"
 
 
-def cloud_sync_risk_flags(path: Path, schema_inventory: Mapping[str, object]) -> list[str]:
-    flags = [f"desktop-cloud-sync:{infer_cloud_sync_provider(path)}"]
+def cloud_sync_risk_flags(sync_provider: str, schema_inventory: Mapping[str, object]) -> list[str]:
+    flags = [f"desktop-cloud-sync:{sync_provider}"]
     summary = schema_inventory.get("semantic_summary")
     lowered = json.dumps(summary, ensure_ascii=False, default=str).lower() if summary else ""
     if any(term in lowered for term in ("delete", "removed", "trash")):
@@ -2046,8 +2123,10 @@ def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_column
     except OSError:
         inventory["open_status"] = "read-failed"
         return inventory
+    provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            inventory["database_hashes"] = provenance.get("database_hashes")
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -2203,6 +2282,9 @@ def normalize_sync_timestamp(value: str) -> str:
         return ""
     if re.fullmatch(r"\d{9,18}", stripped):
         number = int(stripped)
+        # WHY: an 18-digit value counts 100 ns units (FILETIME format); read as WebKit microseconds it lands past the year 4700.
+        if number >= 100_000_000_000_000_000:
+            return filetime_to_iso(number) or stripped
         if number > 10_000_000_000_000_000:
             return isoformat_from_webkit_micros(number) or stripped
         if number > 10_000_000_000_000:
@@ -2259,23 +2341,40 @@ def quote_sync_identifier(value: str) -> str:
 
 
 def windows_browser_user_profile(path: Path, *, root: Path | None = None) -> dict[str, object]:
-    parts = list(path.resolve().parts)
+    """The Windows user a file belongs to, read from the evidence tree only.
+
+    The evidence copy usually lies in the examiner's own ``Users\\<examiner>`` folder, so with a ``root`` the
+    folders above it never name the user; a root that is itself a profile folder does.
+    """
+    resolved = path.resolve()
+    base = root.resolve() if root else None
+    try:
+        parts = list(resolved.relative_to(base).parts) if base else list(resolved.parts)
+    except ValueError:
+        parts = list(resolved.parts)
+        base = None
     lowered = [part.lower() for part in parts]
-    for index, part in enumerate(lowered):
-        if part == "users" and index + 1 < len(parts):
-            return {
-                "profile_name": parts[index + 1],
-                "profile_root": str(Path(*parts[: index + 2])) if index + 2 > 0 else "",
-                "relative_path": str(Path(*parts[index + 2 :])) if index + 2 < len(parts) else "",
-                "attribution_basis": "path-under-users-profile",
-                "root": str(root.resolve()) if root else "",
-                "validation_required": True,
-            }
+    index = next((i for i, part in enumerate(lowered[:-1]) if part in ("users", "documents and settings")), -1)
+    basis = "path-under-users-profile"
+    if index < 0 and base is not None and ((base / "AppData").is_dir() or (base / "Application Data").is_dir()):
+        name, profile_root, rest, basis = base.name, base, parts, "evidence-root-is-profile"
+    elif index >= 0:
+        name, rest = parts[index + 1], parts[index + 2 :]
+        profile_root = Path(*([base] if base else []), *parts[: index + 2])
+    else:
+        return {
+            "profile_name": "",
+            "profile_root": "",
+            "relative_path": str(path),
+            "attribution_basis": "not-under-users-profile",
+            "root": str(root.resolve()) if root else "",
+            "validation_required": True,
+        }
     return {
-        "profile_name": "",
-        "profile_root": "",
-        "relative_path": str(path),
-        "attribution_basis": "not-under-users-profile",
+        "profile_name": name,
+        "profile_root": str(profile_root),
+        "relative_path": str(Path(*rest)) if rest else "",
+        "attribution_basis": basis,
         "root": str(root.resolve()) if root else "",
         "validation_required": True,
     }
@@ -2362,7 +2461,7 @@ def build_browser_artifacts(
     usage_rows = summarize_internet_usage(history_rows)
     ai_rows = extract_ai_usage(history_rows)
     profile_dir = source_path.parent
-    source_hashes = file_hashes(source_path)
+    source_hashes = snapshot_database_hashes([*history_rows, *download_rows], source_path) or file_hashes(source_path)
     conversation_rows = extract_ai_conversation_candidates(profile_dir)
     storage_inventory = inventory_browser_storage_artifacts(profile_dir)
     unified_timeline = build_unified_browser_timeline(
@@ -6214,7 +6313,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
         try:
-            data = source.read_bytes()[:MAX_AI_STORAGE_FILE_BYTES]
+            data, digests = read_hashed_source(source, algorithms=("sha256",), retain=MAX_AI_STORAGE_FILE_BYTES)
         except OSError:
             continue
         try:
@@ -6227,11 +6326,11 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         service = detect_ai_service(text, "")
         if not service and not likely_ai_storage_text(text):
             continue
-        service = service or infer_ai_service_from_path(source)
+        service = service or infer_ai_service_from_path(evidence_relative_path(source, profile_dir))
         fragments = extract_ai_text_fragments(text)
         if not fragments:
             continue
-        source_hash = hashlib.sha256(data).hexdigest()
+        source_hash = digests["sha256"]
         for fragment in fragments:
             if len(rows) >= MAX_AI_CONVERSATION_ROWS:
                 break
@@ -7015,14 +7114,12 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
 
 
 def extract_query_hint(url: str) -> str:
-    query = parse_qs(safe_parse_url(url).query, keep_blank_values=False)
+    query: dict[str, str] = {}
+    for key, value in query_pairs(safe_parse_url(url).query):
+        query.setdefault(key, value.strip())
     for key in QUERY_HINT_KEYS:
-        values = query.get(key)
-        if not values:
-            continue
-        value = unquote_plus(str(values[0])).strip()
-        if value:
-            return value[:240]
+        if query.get(key):
+            return query[key][:240]
     return ""
 
 
@@ -7061,6 +7158,16 @@ def count_field(rows: Sequence[Mapping[str, object]], key: str, *, limit: int = 
         {"value": value, "count": count}
         for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
     ]
+
+
+def snapshot_database_hashes(rows: Sequence[Mapping[str, object]], source_path: Path) -> dict[str, str]:
+    """Digests of the very database copy ``rows`` were read from, when it is the copy of ``source_path``."""
+    for row in rows:
+        provenance = row.get("sqlite_snapshot")
+        if isinstance(provenance, Mapping) and provenance.get("source_path") == str(source_path):
+            hashes = provenance.get("database_hashes")
+            return dict(hashes) if isinstance(hashes, Mapping) else {}
+    return {}
 
 
 def file_hashes(path: Path) -> dict[str, str]:
@@ -7146,17 +7253,17 @@ def extract_chromium_history_and_downloads(
             history_rows = [
                 {
                     "source_table": "urls",
-                    "source_row_id": int(row["source_row_id"]),
+                    "source_row_id": browser_int(row["source_row_id"]),
                     "url": row["url"],
                     "title": row["title"] or "",
-                    "visit_count": int(row["visit_count"] or 0),
-                    "typed_count": int(row["typed_count"] or 0),
+                    "visit_count": browser_int(row["visit_count"]) or 0,
+                    "typed_count": browser_int(row["typed_count"]) or 0,
                     "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
                     "last_visit_time_source": "urls.last_visit_time",
                     # 0 is Chromium's LINK core; only NULL is unknown.
                     "transition": "" if row["transition"] is None else str(row["transition"]),
                     "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-                    "visit_duration_micros": int(row["visit_duration"] or 0),
+                    "visit_duration_micros": browser_int(row["visit_duration"]) or 0,
                     "query_hint": extract_query_hint(row["url"] or ""),
                 }
                 for row in connection.execute(
@@ -7212,14 +7319,14 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
             ORDER BY id ASC, chain_index ASC
             """
         ):
-            chain_urls.setdefault(int(row["id"]), str(row["url"]))
+            chain_urls.setdefault(browser_int(row["id"]), str(row["url"]))
 
     chain_all: dict[int, list[str]] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         for row in connection.execute(
             "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
         ):
-            chain_all.setdefault(int(row["id"]), []).append(str(row["url"]))
+            chain_all.setdefault(browser_int(row["id"]), []).append(str(row["url"]))
     select_columns = [
         "id",
         *(
@@ -7237,7 +7344,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
 
     rows: list[dict[str, object]] = []
     for row in connection.execute(query):
-        download_id = int(row["id"])
+        download_id = browser_int(row["id"])
         target_path = row["target_path"] or row["current_path"] or ""
         rows.append(
             {
@@ -7246,13 +7353,13 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "source_url": chain_urls.get(download_id) or row["tab_url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
-                "total_bytes": int(row["total_bytes"] or 0),
-                "state": int(row["state"] or 0),
+                "total_bytes": browser_int(row["total_bytes"]) or 0,
+                "state": browser_int(row["state"]) or 0,
                 "started_at": isoformat_from_webkit_micros(row["start_time"]),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
-                "received_bytes": int(row["received_bytes"] or 0),
-                "state_name": CHROMIUM_DOWNLOAD_STATES.get(int(row["state"] or 0), ""),
+                "received_bytes": browser_int(row["received_bytes"]) or 0,
+                "state_name": CHROMIUM_DOWNLOAD_STATES.get(browser_int(row["state"]) or 0, ""),
                 "danger_type": browser_int(row["danger_type"]),
                 "danger_type_name": (
                     CHROMIUM_DOWNLOAD_DANGER.get(browser_int(row["danger_type"]) or 0, "")
@@ -7307,10 +7414,10 @@ def extract_firefox_history(
                 history_rows.append(
                     {
                         "source_table": "moz_places",
-                        "source_row_id": int(row["source_row_id"]),
+                        "source_row_id": browser_int(row["source_row_id"]),
                         "url": row["url"],
                         "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
+                        "visit_count": browser_int(row["visit_count"]) or 0,
                         "last_visited_at": isoformat_from_unix_micros(row["last_visit_date"]),
                         "last_visit_time_source": "moz_historyvisits.visit_date",
                         "typed_count": 0,
@@ -7828,6 +7935,46 @@ def null_fill_profile(path: Path) -> dict[str, object] | None:
     }
 
 
+class _ReadRows:
+    """The rows of one statement up to the first database error, which is noted instead of raised."""
+
+    def __init__(self, cursor: sqlite3.Cursor | None, note: Callable[[sqlite3.DatabaseError], None]) -> None:
+        self._cursor = cursor
+        self._note = note
+
+    def __iter__(self) -> Iterator[sqlite3.Row]:
+        while (row := self.fetchone()) is not None:
+            yield row
+
+    def fetchone(self) -> sqlite3.Row | None:
+        if self._cursor is None:
+            return None
+        try:
+            return self._cursor.fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._cursor = None
+            self._note(exc)
+            return None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return list(self)
+
+
+class _TolerantConnection:
+    """``execute`` of an evidence database in which one damaged page does not hide the other rows."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.errors: list[sqlite3.DatabaseError] = []
+
+    def execute(self, sql: str, parameters: Sequence[object] = ()) -> _ReadRows:
+        try:
+            return _ReadRows(self._connection.execute(sql, parameters), self.errors.append)
+        except sqlite3.DatabaseError as exc:
+            self.errors.append(exc)
+            return _ReadRows(None, self.errors.append)
+
+
 def browser_sqlite_rows(
     context: BrowserRowContext,
     path: Path,
@@ -7864,7 +8011,12 @@ def browser_sqlite_rows(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            records = reader(connection, resolved)
+            tolerant = _TolerantConnection(connection)
+            records = reader(tolerant, resolved)
+        for exc in tolerant.errors[:5]:
+            errors.append(
+                browser_parse_error_record(context, resolved, reason="SQLite 일부 행을 읽지 못함(손상된 페이지)", error=exc)
+            )
         # Rows that exist only in the WAL are not covered by the database hash;
         # every row names the file set (database + WAL) it was read from.
         snapshot = sqlite_snapshot_reference(provenance)
@@ -7893,7 +8045,7 @@ def chromium_history_row_reader(context: BrowserRowContext):
         urls: dict[int, tuple[str, str, str]] = {}
         url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
         for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
-            url_id = int(row["id"])
+            url_id = browser_int(row["id"])
             url = str(row["url"] or "")
             title = str(row["title"] or "")
             domain = normalize_host(safe_parse_url(url).netloc)
@@ -7926,7 +8078,7 @@ def chromium_history_row_reader(context: BrowserRowContext):
                 ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
             )
             visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
-            visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
+            visit_url = {browser_int(row["id"]): browser_int(row["url"]) for row in visit_rows}
             for row in visit_rows:
                 url_id = browser_int(row["url"])
                 url, title, domain = urls.get(url_id or -1, ("", "", ""))
@@ -7941,7 +8093,7 @@ def chromium_history_row_reader(context: BrowserRowContext):
                         timestamp=webkit_micros_to_iso(row["visit_time"]),
                         timestamp_kind="visited",
                         source_table="visits",
-                        source_row_id=int(row["id"]),
+                        source_row_id=browser_int(row["id"]),
                         fields={
                             "url": url,
                             "title": title,
@@ -7964,7 +8116,7 @@ def chromium_history_row_reader(context: BrowserRowContext):
         if sqlite_table_exists(connection, "keyword_search_terms"):
             term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
             last_visit = {
-                int(row["id"]): browser_int(row["last_visit_time"])
+                browser_int(row["id"]): browser_int(row["last_visit_time"])
                 for row in connection.execute("SELECT id, last_visit_time FROM urls")
             }
             for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
@@ -8195,6 +8347,8 @@ def firefox_cookie_reader(context: BrowserRowContext):
         for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {value_length} FROM moz_cookies ORDER BY {order}"):
             created_at = unix_micros_to_iso(row["creationTime"])
             expiry = browser_int(row["expiry"])
+            # WHY: newer Firefox versions write moz_cookies.expiry as a millisecond timestamp; seconds have at most 11 digits.
+            expires_at = unix_millis_to_iso(expiry) if expiry is not None and expiry >= 10**11 else unix_seconds_to_iso(expiry)
             samesite = browser_int(row["sameSite"])
             records.append(
                 browser_row_record(
@@ -8213,7 +8367,7 @@ def firefox_cookie_reader(context: BrowserRowContext):
                         "created_at": created_at,
                         "last_accessed_at": unix_micros_to_iso(row["lastAccessed"]),
                         "last_updated_at": None,
-                        "expires_at": unix_seconds_to_iso(expiry),
+                        "expires_at": expires_at,
                         "session_cookie": not bool(expiry),
                         "is_secure": bool(row["isSecure"]),
                         "is_httponly": bool(row["isHttpOnly"]),
@@ -8634,7 +8788,7 @@ def read_profile_json(
     data = profile.get("data") or b""
     try:
         payload = json.loads(bytes(data).decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (ValueError, RecursionError) as exc:
         errors.append(browser_parse_error_record(context, resolved, reason="JSON 파싱 실패", error=exc))
         return None
     return payload if isinstance(payload, Mapping) else None
@@ -8650,9 +8804,11 @@ def chromium_bookmark_rows(context: BrowserRowContext, path: Path, errors: list[
     source = path.resolve()
     records: list[ArtifactRecord] = []
 
-    def walk(node: object, folder: list[str], root_name: str) -> None:
+    pending = [(node, "", str(root_name)) for root_name, node in reversed(roots.items())]
+    while pending:
+        node, folder, root_name = pending.pop()
         if not isinstance(node, Mapping):
-            return
+            continue
         if node.get("type") == "url":
             added = webkit_micros_to_iso(node.get("date_added"))
             records.append(
@@ -8667,22 +8823,19 @@ def chromium_bookmark_rows(context: BrowserRowContext, path: Path, errors: list[
                     fields={
                         "name": str(node.get("name") or ""),
                         "url": str(node.get("url") or ""),
-                        "folder": "/".join(folder),
+                        "folder": folder,
                         "date_added": added,
                         "date_last_used": webkit_micros_to_iso(node.get("date_last_used")),
                         "guid": str(node.get("guid") or ""),
                     },
                 )
             )
-            return
+            continue
         name = str(node.get("name") or "")
         children = node.get("children")
         if isinstance(children, list):
-            for child in children:
-                walk(child, [*folder, name] if name else folder, root_name)
-
-    for root_name, node in roots.items():
-        walk(node, [], str(root_name))
+            path_text = "/".join(part for part in (folder, name) if part)[:BOOKMARK_FOLDER_CHARS]
+            pending.extend((child, path_text, root_name) for child in reversed(children))
     return records
 
 
@@ -9041,13 +9194,6 @@ def chromium_local_state_rows(
     return records
 
 
-def first_existing(paths: Sequence[Path]) -> Path | None:
-    for path in paths:
-        if path.is_file():
-            return path
-    return None
-
-
 def collect_chromium_profile_rows(
     *, provider: str, user: str, browser: str, profile: str, profile_dir: Path
 ) -> list[ArtifactRecord]:
@@ -9057,9 +9203,10 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
-    if cookies is not None:
-        records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
+    # WHY: Chromium 96 moved the cookie database into "Network"; an old copy left behind still holds evidence rows of its own.
+    for cookies in (profile_dir / "Network" / "Cookies", profile_dir / "Cookies"):
+        if cookies.is_file():
+            records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
     for name in ("Login Data", "Login Data For Account"):
         if (profile_dir / name).is_file():
             records.extend(browser_sqlite_rows(context, profile_dir / name, errors, chromium_login_reader(context)))
@@ -9090,7 +9237,7 @@ def firefox_places_reader(context: BrowserRowContext):
         places: dict[int, tuple[str, str, str]] = {}
         select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
         for row in connection.execute(f"SELECT {select} FROM moz_places ORDER BY id"):
-            place_id = int(row["id"])
+            place_id = browser_int(row["id"])
             url = str(row["url"] or "")
             title = str(row["title"] or "")
             domain = normalize_host(safe_parse_url(url).netloc)
@@ -9118,7 +9265,7 @@ def firefox_places_reader(context: BrowserRowContext):
         if sqlite_table_exists(connection, "moz_historyvisits"):
             select = select_columns(connection, "moz_historyvisits", ("id", "place_id", "visit_date", "visit_type", "from_visit"))
             visits = list(connection.execute(f"SELECT {select} FROM moz_historyvisits ORDER BY visit_date, id"))
-            visit_place = {int(row["id"]): browser_int(row["place_id"]) for row in visits}
+            visit_place = {browser_int(row["id"]): browser_int(row["place_id"]) for row in visits}
             for row in visits:
                 place_id = browser_int(row["place_id"])
                 url, title, domain = places.get(place_id or -1, ("", "", ""))
@@ -9132,7 +9279,7 @@ def firefox_places_reader(context: BrowserRowContext):
                         timestamp=unix_micros_to_iso(row["visit_date"]),
                         timestamp_kind="visited",
                         source_table="moz_historyvisits",
-                        source_row_id=int(row["id"]),
+                        source_row_id=browser_int(row["id"]),
                         fields={
                             "url": url,
                             "title": title,
@@ -9238,7 +9385,10 @@ def firefox_download_rows(
     milliseconds."""
     if not sqlite_table_exists(connection, "moz_annos") or not sqlite_table_exists(connection, "moz_anno_attributes"):
         return []
-    attributes = {str(row["name"] or ""): int(row["id"]) for row in connection.execute("SELECT id, name FROM moz_anno_attributes")}
+    attributes = {
+        str(row["name"] or ""): browser_int(row["id"])
+        for row in connection.execute("SELECT id, name FROM moz_anno_attributes")
+    }
     destination_id = attributes.get(FIREFOX_DOWNLOAD_DESTINATION_ANNO)
     metadata_id = attributes.get(FIREFOX_DOWNLOAD_METADATA_ANNO)
     wanted = tuple(value for value in (destination_id, metadata_id) if value is not None)
@@ -9256,7 +9406,10 @@ def firefox_download_rows(
         bucket.setdefault(place_id, row)
     visited: dict[int, object] = {}
     if sqlite_table_exists(connection, "moz_places") and "last_visit_date" in sqlite_table_columns(connection, "moz_places"):
-        visited = {int(row["id"]): row["last_visit_date"] for row in connection.execute("SELECT id, last_visit_date FROM moz_places")}
+        visited = {
+            browser_int(row["id"]): row["last_visit_date"]
+            for row in connection.execute("SELECT id, last_visit_date FROM moz_places")
+        }
     records: list[ArtifactRecord] = []
     for place_id in sorted(set(destinations) | set(metadata)):
         destination = destinations.get(place_id)

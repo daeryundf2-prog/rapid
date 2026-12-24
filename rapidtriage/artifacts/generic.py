@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import html
+import io
 import json
 import mmap
 import re
@@ -9,22 +11,42 @@ import sqlite3
 import struct
 import zipfile
 import zlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import IO, BinaryIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipInfo
 
+from ..core.carving_formats import PE_PROBE_BYTES, pe_image_file_end
+from ..core.filetime import filetime_to_iso as filetime_ticks_to_iso
+from ..core.filetime import webkit_to_iso
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._shared import HashedSnapshot, hashed_snapshot, read_prefix, sha256_text
+from ._shared import (
+    ZIP_READ_ERRORS,
+    HashedSnapshot,
+    evidence_relative_path,
+    hashed_snapshot,
+    hashed_source_or_refusal,
+    read_prefix,
+    scan_limit_record,
+    sha256_text,
+    unparsed_source_record,
+)
 from ._walk import sorted_evidence_files
 
 PARSER_VERSION = "generic-documents-v5"
 STICKY_NOTE_ROW_LIMIT = 5000
 STICKY_NOTE_RECOVERY_SCAN_BYTES = 8 * 1024 * 1024
 STICKY_NOTE_RECOVERY_LIMIT = 40
+# WHY: 100 ns ticks between 0001-01-01 (.NET DateTime epoch) and 1601-01-01 (FILETIME epoch).
+DOTNET_FILETIME_OFFSET_TICKS = 504_911_232_000_000_000
+# WHY: Core Data timestamps count seconds from 2001-01-01 UTC, this many seconds after the Unix epoch.
+CORE_DATA_EPOCH_SECONDS = 978_307_200
+# WHY: document metadata XML is a few KiB; a ZIP part that inflates past this many bytes is not read.
+DOCUMENT_XML_PART_BYTES = 16 * 1024 * 1024
 LARGE_FILE_HASH_DEFER_BYTES = 64 * 1024 * 1024
 DESKTOP_AI_TABLE_LIMIT = 20
 DESKTOP_AI_MESSAGE_ROW_LIMIT = 200
@@ -160,6 +182,9 @@ ARCHIVE_EXECUTABLE_SUFFIXES = {
     ".vbs",
     ".wsf",
 }
+# WHY: inner ZIP archives are opened only to count levels; 64 MiB and 8 levels bound a crafted archive that expands without end.
+NESTED_ZIP_READ_BYTES = 64 * 1024 * 1024
+NESTED_ZIP_MAX_DEPTH = 8
 ARCHIVE_NESTED_SUFFIXES = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
 
 
@@ -182,7 +207,8 @@ class GenericDocumentArtifactProvider:
 
 def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.suffix.lower() not in ARCHIVE_SUFFIXES:
+        overlay = path.suffix.lower() == ".exe" and pe_zip_overlay_profile(path) is not None
+        if not overlay and path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
         stat_result = safe_stat(path)
         profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
@@ -199,7 +225,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "source_hashes": source_hashes,
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
-                "archive_format": archive_format_hint(path),
+                "archive_format": "zip" if overlay else archive_format_hint(path),
                 "archive_inventory_profile": profile,
                 "entry_count": profile.get("entry_count", 0),
                 "encrypted_entry_count": profile.get("encrypted_entry_count", 0),
@@ -232,11 +258,37 @@ def archive_profile_and_hashes(path: Path, size: int) -> tuple[dict[str, object]
     return archive_inventory_profile(path), unhashed_source_hashes(path, size)
 
 
+def pe_zip_overlay_profile(path: Path, snapshot: HashedSnapshot | None = None) -> dict[str, object] | None:
+    """Profile of the ZIP archive appended to a PE image; ``None`` when no member lies past the image."""
+    try:
+        with snapshot.open() if snapshot is not None else path.open("rb") as source:
+            return _zip_after_image(source)
+    except (OSError, ValueError, EOFError, NotImplementedError, zipfile.BadZipFile):
+        return None
+
+
+def _zip_after_image(source: BinaryIO) -> dict[str, object] | None:
+    image_end = pe_image_file_end(source.read(PE_PROBE_BYTES))
+    if not image_end or source.seek(0, 2) <= image_end:
+        return None
+    with zipfile.ZipFile(source) as archive:
+        entries = archive.infolist()
+    archive_offset = min((entry.header_offset for entry in entries), default=0)
+    if archive_offset < image_end:
+        return None
+    source.seek(archive_offset)
+    if source.read(4) != b"PK\x03\x04":
+        return None
+    return {**zip_inventory_profile(entries), "sfx": True, "pe_image_end": image_end, "archive_offset": archive_offset}
+
+
 def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None) -> dict[str, object]:
     """Profile of the archive at ``path``, read from ``snapshot`` when given."""
     if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
         source = snapshot.local_path() if snapshot is not None else path
         return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
+    if path.suffix.lower() == ".exe" and (overlay := pe_zip_overlay_profile(path, snapshot)) is not None:
+        return overlay
     if path.suffix.lower() != ".zip":
         if snapshot is None:
             return archive_metadata_only_profile(path, read_prefix(path, 8))
@@ -247,7 +299,7 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             snapshot.open() if snapshot is not None else contextlib.nullcontext(path) as source,
             zipfile.ZipFile(source) as archive,
         ):
-            entries = archive.infolist()
+            return {**zip_inventory_profile(archive.infolist()), **zip_nesting(archive)}
     except (OSError, zipfile.BadZipFile):
         return {
             "profile_version": "archive-inventory-profile-v1",
@@ -256,6 +308,36 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             "sample_entries": [],
             "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
         }
+
+
+def zip_nesting(archive: zipfile.ZipFile) -> dict[str, object]:
+    """How deep ZIPs lie inside ZIPs (1: none inside), reading at most ``NESTED_ZIP_READ_BYTES`` of inner archives in memory."""
+    budget = NESTED_ZIP_READ_BYTES
+    deepest = 1
+    complete = True
+    pending = [(archive, 1)]
+    while pending:
+        current, depth = pending.pop()
+        deepest = max(deepest, depth)
+        for info in current.infolist():
+            if not info.filename.lower().endswith(".zip"):
+                continue
+            if info.flag_bits & 0x1 or info.file_size > budget or depth >= NESTED_ZIP_MAX_DEPTH:
+                complete = False
+                continue
+            try:
+                with current.open(info) as member:
+                    inner = member.read(budget + 1)
+                budget -= len(inner)
+                if budget < 0:
+                    return {"max_nested_depth": deepest, "nested_depth_scan_status": "partial"}
+                pending.append((zipfile.ZipFile(io.BytesIO(inner)), depth + 1))
+            except (OSError, EOFError, ValueError, NotImplementedError, RuntimeError, zipfile.BadZipFile, zlib.error):
+                complete = False
+    return {"max_nested_depth": deepest, "nested_depth_scan_status": "complete" if complete else "partial"}
+
+
+def zip_inventory_profile(entries: Sequence[ZipInfo]) -> dict[str, object]:
     sample_entries: list[dict[str, object]] = []
     total_compressed = 0
     total_uncompressed = 0
@@ -577,7 +659,16 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 continue
         if suffix not in DOCUMENT_METADATA_SUFFIXES:
             continue
-        profile = document_metadata_profile(path)
+        # WHY: the metadata and the digest must come from the same bytes, up to the size that is hashed at all.
+        size = int(safe_stat(path).get("size", 0) or 0)
+        if size <= LARGE_FILE_HASH_DEFER_BYTES:
+            source = hashed_source_or_refusal(GenericDocumentArtifactProvider.name, path)
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            profile, source_hashes = document_metadata_profile(path, source.read()), source.hashes
+        else:
+            profile, source_hashes = document_metadata_profile(path), unhashed_source_hashes(path, size)
         if profile.get("analysis_status") in {"not-a-zip-document", "unrecognized-document-container"}:
             continue
         yield ArtifactRecord(
@@ -589,7 +680,7 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "document-metadata-risk",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "document_family": profile.get("document_family", ""),
                 "container_format": profile.get("container_format", ""),
                 **document_top_level_fields(profile),
@@ -618,15 +709,16 @@ def collect_sticky_notes(root: Path) -> Iterable[ArtifactRecord]:
         yield from collect_sticky_notes_sqlite(path)
 
 
-def document_metadata_profile(path: Path) -> dict[str, object]:
+def document_metadata_profile(path: Path, data: bytes | None = None) -> dict[str, object]:
+    """Metadata of the document at ``path``, read from ``data`` when its bytes are already in memory."""
     suffix = path.suffix.lower()
-    head = read_prefix(path, 1024)
+    head = read_prefix(path, 1024) if data is None else data[:1024]
     if head.startswith(CFB_MAGIC):
-        return ole_document_profile(path, suffix)
+        return ole_document_profile(path, suffix, data)
     if b"%PDF-" in head:
-        return pdf_document_profile(path)
+        return pdf_document_profile(path, data)
     if head.startswith(b"PK"):
-        return zip_document_profile(path, suffix)
+        return zip_document_profile(path if data is None else io.BytesIO(data), suffix)
     if head.startswith(b"HWP Document File V3"):
         return {
             "profile_version": "document-metadata-risk-profile-v2",
@@ -644,8 +736,49 @@ def document_metadata_profile(path: Path) -> dict[str, object]:
     return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
 
 
-def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def ooxml_change_authors(archive: zipfile.ZipFile) -> list[str]:
+    """Names on tracked changes and comments (Word ``w:author``, Excel and PowerPoint comment authors), first seen first."""
+    names: dict[str, None] = {}
+    for info in archive.infolist():
+        pattern = next((pattern for part, pattern in OOXML_AUTHOR_PARTS if part.fullmatch(info.filename)), None)
+        if pattern is None or info.flag_bits & 0x1:
+            continue
+        with archive.open(info) as part:
+            tail = b""
+            while chunk := part.read(1 << 20):
+                window = tail + chunk
+                for match in pattern.finditer(window):
+                    name = html.unescape(match.group(1).decode("utf-8", errors="replace")).strip()
+                    if name:
+                        names[name] = None
+                if len(names) >= OOXML_AUTHOR_LIMIT:
+                    return list(names)[:OOXML_AUTHOR_LIMIT]
+                tail = window[-1024:]
+    return list(names)
+
+
+@contextlib.contextmanager
+def document_bytes(path: Path, data: bytes | None) -> Iterator[bytes | mmap.mmap]:
+    if data is not None:
+        yield data
+        return
+    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        yield mapped
+
+
+def read_document_part(archive: zipfile.ZipFile, name: str) -> bytes:
+    """Bytes of a metadata part, or ``b""`` when it is missing, encrypted, damaged or oversized."""
+    try:
+        with archive.open(name) as part:
+            data = part.read(DOCUMENT_XML_PART_BYTES + 1)
+    except ZIP_READ_ERRORS:
+        return b""
+    return data if len(data) <= DOCUMENT_XML_PART_BYTES else b""
+
+
+def zip_document_profile(path: Path | IO[bytes], suffix: str) -> dict[str, object]:
     encryption: dict[str, object] = {}
+    tracked_authors: list[str] = []
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -656,6 +789,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                     name for name in names if name in OOXML_VBA_PATHS or name.lower().endswith("vbaproject.bin")
                 )
                 external_refs = extract_ooxml_external_references(archive, names)
+                tracked_authors = ooxml_change_authors(archive)
                 family = suffix.lstrip(".")
                 container = "ooxml-zip"
             elif suffix in {".odt", ".ods", ".odp"} or "meta.xml" in names:
@@ -681,7 +815,9 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "zip"
-    except (OSError, zipfile.BadZipFile, ValueError):
+            if not encryption and any(info.flag_bits & 0x1 for info in archive.infolist()):
+                encryption = {"encrypted": True, "encryption_reason": "zip-entry-encryption"}
+    except ZIP_READ_ERRORS:
         return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
     author_candidates = unique_values(
         [
@@ -717,6 +853,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
         "external_reference_candidates": external_refs[:50],
         "external_reference_count": len(external_refs),
         "external_references_truncated": len(external_refs) > 50,
+        **({"tracked_change_authors": tracked_authors} if tracked_authors else {}),
         "risk_flags": risk_flags,
         "values_are_candidates": True,
         "validation_guidance": (
@@ -730,11 +867,7 @@ def zip_manifest_encryption(archive: zipfile.ZipFile, names: set[str]) -> dict[s
     manifest_name = next((name for name in names if name.lower() == "meta-inf/manifest.xml"), "")
     if not manifest_name:
         return {}
-    try:
-        manifest = archive.read(manifest_name)
-    except (KeyError, OSError, zipfile.BadZipFile):
-        return {}
-    if b"encryption-data" in manifest:
+    if b"encryption-data" in read_document_part(archive, manifest_name):
         return {"encrypted": True, "encryption_reason": "zip-manifest-encryption-data"}
     return {}
 
@@ -745,11 +878,7 @@ def extract_hwpx_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[s
         if name.lower() not in {"contents/content.hpf", "docprops/core.xml", "meta-inf/container.rdf"}:
             continue
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
-            continue
-        try:
-            root = safe_xml_fromstring(xml_data)
+            root = safe_xml_fromstring(read_document_part(archive, name))
         except (ET.ParseError, UnsafeXmlError):
             continue
         for node in root.iter():
@@ -841,6 +970,15 @@ def ooxml_normalized_metadata(props: Mapping[str, str], field_map: Mapping[str, 
 
 
 W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
+OOXML_AUTHOR_LIMIT = 50
+OOXML_AUTHOR_PARTS = (
+    (
+        re.compile(r"word/(?:document|comments|footnotes|endnotes|header\d*|footer\d*)\.xml"),
+        re.compile(rb"""\bw:author=["']([^"'<>]{1,512})["']"""),
+    ),
+    (re.compile(r"xl/comments[^/]*\.xml"), re.compile(rb"<(?:\w+:)?author>([^<]{1,512})</")),
+    (re.compile(r"ppt/commentAuthors\.xml"), re.compile(rb"""<(?:\w+:)?cmAuthor\b[^>]*?\bname=["']([^"'<>]{1,512})["']""")),
+)
 DOCUMENT_TOP_LEVEL_KEYS = (
     "title",
     "subject",
@@ -874,6 +1012,9 @@ def document_top_level_fields(profile: Mapping[str, object]) -> dict[str, object
             value = metadata.get(key)
             if value not in (None, "", []):
                 fields[key] = value
+    for key in ("tracked_change_authors", "incremental_update_count"):
+        if key in profile:
+            fields[key] = profile[key]
     encryption = profile.get("encryption")
     encrypted = bool(isinstance(encryption, Mapping) and encryption.get("encrypted"))
     fields["encrypted"] = encrypted
@@ -1208,10 +1349,10 @@ def property_set_metadata(sections: Sequence[Mapping[int, object]], pid_map: Map
     return metadata
 
 
-def ole_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def ole_document_profile(path: Path, suffix: str, content: bytes | None = None) -> dict[str, object]:
     family = suffix.lstrip(".")
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with document_bytes(path, content) as data:
             compound = CompoundFile(data)
             return ole_profile_from_compound(compound, family)
     except (OSError, ValueError, struct.error) as exc:
@@ -1411,9 +1552,9 @@ PDF_OBJSTM_MAX_BYTES = 64 * 1024 * 1024
 PDF_XREF_ROW_RE = re.compile(rb"\d{10} \d{5} [nf]")
 
 
-def pdf_document_profile(path: Path) -> dict[str, object]:
+def pdf_document_profile(path: Path, content: bytes | None = None) -> dict[str, object]:
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with document_bytes(path, content) as data:
             return pdf_profile_from_bytes(data)
     except (OSError, ValueError) as exc:
         return {
@@ -1475,8 +1616,12 @@ def pdf_profile_from_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         flags.append("document-timestamp-metadata")
     if encrypted:
         flags.append("document-encrypted")
+    # WHY: each save that appends to a PDF adds one cross-reference section reached through /Prev; a linearized file has two from the start.
+    sections = sum(source == "startxref-chain" for source, _trailer in trailers)
+    updates = sections - (2 if b"/Linearized" in data[:2048] else 1)
     return {
         "profile_version": "document-metadata-risk-profile-v2",
+        **({"incremental_update_count": max(0, updates)} if sections else {}),
         "analysis_status": "parsed" if raw_info or encrypted else "pdf-info-not-found",
         "document_family": "pdf",
         "container_format": "pdf",
@@ -1842,22 +1987,14 @@ def parse_office_lock_owner(data: bytes) -> dict[str, str]:
 def extract_ooxml_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
     props: dict[str, str] = {}
     for name in sorted(OOXML_PROPS_PATHS.intersection(names)):
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
-            continue
-        props.update(extract_xml_leaf_text(xml_data))
+        props.update(extract_xml_leaf_text(read_document_part(archive, name)))
     return props
 
 
 def extract_odf_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
     props: dict[str, str] = {}
     for name in sorted(ODF_META_PATHS.intersection(names)):
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
-            continue
-        props.update(extract_xml_leaf_text(xml_data))
+        props.update(extract_xml_leaf_text(read_document_part(archive, name)))
     return props
 
 
@@ -1879,11 +2016,7 @@ def extract_ooxml_external_references(archive: zipfile.ZipFile, names: set[str])
     refs: list[dict[str, str]] = []
     for name in sorted(item for item in names if item.endswith(".rels")):
         try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
-            continue
-        try:
-            root = safe_xml_fromstring(xml_data)
+            root = safe_xml_fromstring(read_document_part(archive, name))
         except (ET.ParseError, UnsafeXmlError):
             continue
         for node in root.iter():
@@ -1920,15 +2053,18 @@ def document_metadata_risk_flags(
 
 
 def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = safe_source_hashes(path)
+    source_hashes: Mapping[str, str] = {}
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
+    provenance: dict[str, object] = {}
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
+        source_hashes = dict(provenance["database_hashes"])
     except sqlite3.Error as exc:
         snapshot_stack.close()
+        source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
             artifact_type="sticky-note-db-unreadable",
@@ -1952,6 +2088,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
         schema_profile = sticky_notes_schema_profile(connection, tables)
         emitted = 0
         live_note_hashes: set[str] = set()
+        live_note_texts: set[str] = set()
         for table_name, columns in tables:
             if emitted >= STICKY_NOTE_ROW_LIMIT:
                 break
@@ -1966,7 +2103,11 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
             sql = f'SELECT rowid, * FROM "{table_name}" LIMIT ?'
             try:
                 rows = connection.execute(sql, (STICKY_NOTE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                yield unparsed_source_record(
+                    GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes,
+                    source_table=table_name,
+                )
                 continue
             for row in rows:
                 text = optional_text(row[text_column])
@@ -1974,6 +2115,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                     continue
                 text_hash = sha256_text(text)
                 live_note_hashes.add(text_hash)
+                live_note_texts.add(" ".join(text.split()))
                 emitted += 1
                 is_deleted = boolish(row[deleted_column]) if deleted_column else False
                 account_hint = optional_text(row[account_column]) if account_column else ""
@@ -1989,7 +2131,8 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                         "source_hashes": source_hashes,
                         "source_table": table_name,
                         "source_index": emitted - 1,
-                        "rowid": row["rowid"],
+                        # WHY: SQLite names the projected rowid after an INTEGER PRIMARY KEY column, so read it by position.
+                        "rowid": row[0],
                         "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
                         "updated_at": normalize_sqlite_time(row[updated_column]) if updated_column else "",
                         "is_deleted": is_deleted,
@@ -2013,7 +2156,13 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                         "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
                     },
                 )
-        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(path, live_note_hashes)):
+        if emitted >= STICKY_NOTE_ROW_LIMIT:
+            yield scan_limit_record(
+                GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes, row_limit=STICKY_NOTE_ROW_LIMIT
+            )
+        working_copy = str(connection.execute("PRAGMA database_list").fetchone()[2] or path)
+        recovered = sticky_note_recovery_candidates(Path(working_copy), live_note_hashes, live_note_texts)
+        for candidate_index, candidate in enumerate(recovered):
             yield ArtifactRecord(
                 provider=GenericDocumentArtifactProvider.name,
                 artifact_type="sticky-note-recovery-candidate",
@@ -2133,10 +2282,13 @@ def sticky_notes_schema_profile(
     }
 
 
-def sticky_note_recovery_candidates(path: Path, live_text_hashes: set[str]) -> list[dict[str, object]]:
+def sticky_note_recovery_candidates(
+    path: Path, live_text_hashes: set[str], live_texts: Iterable[str] = ()
+) -> list[dict[str, object]]:
     blob = read_prefix(path, STICKY_NOTE_RECOVERY_SCAN_BYTES)
     candidates: list[dict[str, object]] = []
     seen_hashes: set[str] = set(live_text_hashes)
+    live = sorted((text for text in live_texts if text), key=len, reverse=True)
     for encoding, iterator in (
         ("ascii", iter_ascii_strings_with_offsets(blob, minimum=14)),
         ("utf-16le", iter_utf16le_strings_with_offsets(blob, minimum=14)),
@@ -2145,6 +2297,12 @@ def sticky_note_recovery_candidates(path: Path, live_text_hashes: set[str]) -> l
             cleaned = " ".join(text.split())
             text_hash = sha256_text(cleaned)
             if text_hash in seen_hashes or not looks_like_sticky_note_recovery_text(cleaned):
+                continue
+            # WHY: a live row's columns are stored back to back, so its note text sits inside one longer string run.
+            remainder = cleaned
+            for note in live:
+                remainder = "" if remainder in note else remainder.replace(note, " ")
+            if remainder != cleaned and not looks_like_sticky_note_recovery_text(remainder):
                 continue
             seen_hashes.add(text_hash)
             candidates.append(
@@ -2254,7 +2412,7 @@ def iter_utf16le_strings_with_offsets(blob: bytes, *, minimum: int) -> Iterable[
 
 def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        product = infer_local_llm_product(path)
+        product = infer_local_llm_product(evidence_relative_path(path, root))
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
             continue
@@ -2266,7 +2424,18 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if suffix not in LOCAL_LLM_MODEL_SUFFIXES and suffix not in LOCAL_LLM_CONFIG_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        source_hashes = safe_source_hashes(path)
+        text: bytes | None = None
+        text_size = 0
+        if suffix in LOCAL_LLM_TEXT_SUFFIXES and int(stat_result.get("size", 0) or 0) <= LARGE_FILE_HASH_DEFER_BYTES:
+            source = hashed_source_or_refusal(
+                GenericDocumentArtifactProvider.name, path, retain=LOCAL_LLM_PROMPT_SCAN_BYTES
+            )
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            text, text_size, source_hashes = source.read(), source.size, source.hashes
+        else:
+            source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
             artifact_type="local-llm-artifact",
@@ -2294,7 +2463,12 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": local_llm_risk_flags(path),
             },
         )
-        yield from collect_local_llm_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+        yield from collect_local_llm_prompt_candidates(
+            path=path, product=product, source_hashes=source_hashes, data=text, size=text_size
+        )
+
+
+LOCAL_LLM_TEXT_SUFFIXES = frozenset({".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"})
 
 
 def collect_local_llm_prompt_candidates(
@@ -2302,20 +2476,30 @@ def collect_local_llm_prompt_candidates(
     path: Path,
     product: str,
     source_hashes: Mapping[str, str],
+    data: bytes | None = None,
+    size: int = 0,
 ) -> Iterable[ArtifactRecord]:
+    """``data`` is the start of a text file read together with ``source_hashes``, ``size`` its whole size."""
     suffix = path.suffix.lower()
     if suffix in LOCAL_LLM_MODEL_SUFFIXES:
         return
     if suffix in {".sqlite", ".db"}:
         yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
         return
-    if suffix not in {".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"}:
+    if suffix not in LOCAL_LLM_TEXT_SUFFIXES:
         return
-    data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
+    if data is None:
+        data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
+        size = int(safe_stat(path).get("size", 0) or 0)
     if not data:
         return
     text = data.decode("utf-8", errors="replace")
     fragments = local_llm_jsonl_prompt_fragments(text) if suffix == ".jsonl" else local_llm_text_prompt_fragments(text)
+    if fragments and (size > len(data) or len(fragments) >= LOCAL_LLM_PROMPT_ROW_LIMIT):
+        yield scan_limit_record(
+            GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes, source_size=size,
+            scanned_byte_limit=LOCAL_LLM_PROMPT_SCAN_BYTES, row_limit=LOCAL_LLM_PROMPT_ROW_LIMIT,
+        )
     emitted = 0
     for offset, fragment in fragments:
         if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
@@ -2368,11 +2552,16 @@ def collect_local_llm_sqlite_prompt_candidates(
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
+    provenance: dict[str, object] = {}
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
+        source_hashes = dict(provenance["database_hashes"])
+    except sqlite3.Error as exc:
         snapshot_stack.close()
+        yield unparsed_source_record(
+            GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes
+        )
         return
     emitted = 0
     with snapshot_stack:
@@ -2380,10 +2569,15 @@ def collect_local_llm_sqlite_prompt_candidates(
             table_rows = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
             ).fetchall()
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            yield unparsed_source_record(
+                GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes
+            )
             return
+        truncated = len(table_rows) > DESKTOP_AI_TABLE_LIMIT
         for table_row in table_rows[:DESKTOP_AI_TABLE_LIMIT]:
             if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
+                truncated = True
                 break
             table_name = str(table_row["name"])
             try:
@@ -2414,9 +2608,16 @@ def collect_local_llm_sqlite_prompt_candidates(
                 + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
             )
             try:
-                rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
+                rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted + 1,)).fetchall()
+            except sqlite3.Error as exc:
+                yield unparsed_source_record(
+                    GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes,
+                    source_table=table_name,
+                )
                 continue
+            if emitted + len(rows) > LOCAL_LLM_PROMPT_ROW_LIMIT:
+                rows = rows[: LOCAL_LLM_PROMPT_ROW_LIMIT - emitted]
+                truncated = True
             for row in rows:
                 content = optional_text(row[content_column])
                 if not content.strip():
@@ -2437,11 +2638,15 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,
-                        "rowid": row["rowid"],
+                        "rowid": row[0],
                         "source_kind": "sqlite-row",
                         "role_hint": role_hint,
                         "direction": direction,
-                        "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
+                        "created_at": (
+                            normalize_sqlite_time(row[created_column], core_data=is_core_data_table(columns))
+                            if created_column
+                            else ""
+                        ),
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),
@@ -2462,13 +2667,18 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "risk_flags": local_llm_prompt_risk_flags(direction, content),
                     },
                 )
+        if truncated:
+            yield scan_limit_record(
+                GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes,
+                row_limit=LOCAL_LLM_PROMPT_ROW_LIMIT, table_limit=DESKTOP_AI_TABLE_LIMIT,
+            )
 
 
 def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DESKTOP_AI_APP_SUFFIXES:
             continue
-        product = infer_desktop_ai_product(path)
+        product = infer_desktop_ai_product(evidence_relative_path(path, root))
         if not product:
             continue
         stat_result = safe_stat(path)
@@ -2524,16 +2734,25 @@ def collect_desktop_ai_conversation_candidates(
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
+    provenance: dict[str, object] = {}
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
+        source_hashes = dict(provenance["database_hashes"])
+    except sqlite3.Error as exc:
         snapshot_stack.close()
+        yield unparsed_source_record(
+            GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes
+        )
         return
     emitted = 0
     with snapshot_stack:
+        truncated = len(message_tables) > DESKTOP_AI_MESSAGE_TABLE_LIMIT
         for table_profile in message_tables[:DESKTOP_AI_MESSAGE_TABLE_LIMIT]:
-            if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT or not isinstance(table_profile, Mapping):
+            if not isinstance(table_profile, Mapping):
+                break
+            if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT:
+                truncated = True
                 break
             table_name = str(table_profile.get("name") or "")
             columns = [str(column) for column in table_profile.get("columns") or []]
@@ -2564,16 +2783,27 @@ def collect_desktop_ai_conversation_candidates(
                 + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
             )
             try:
-                rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
+                rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted + 1,)).fetchall()
+            except sqlite3.Error as exc:
+                yield unparsed_source_record(
+                    GenericDocumentArtifactProvider.name, path, error=str(exc), source_hashes=source_hashes,
+                    source_table=table_name,
+                )
                 continue
+            if emitted + len(rows) > DESKTOP_AI_MESSAGE_ROW_LIMIT:
+                rows = rows[: DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted]
+                truncated = True
             for row in rows:
                 content = optional_text(row[content_column])
                 if not content.strip():
                     continue
                 role_hint = optional_text(row[role_column]) if role_column else ""
                 conversation_hint = optional_text(row[conversation_column]) if conversation_column else ""
-                created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
+                created_at = (
+                    normalize_sqlite_time(row[created_column], core_data=is_core_data_table(columns))
+                    if created_column
+                    else ""
+                )
                 direction = desktop_ai_message_direction(role_hint, content_column)
                 emitted += 1
                 yield ArtifactRecord(
@@ -2589,7 +2819,7 @@ def collect_desktop_ai_conversation_candidates(
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,
-                        "rowid": row["rowid"],
+                        "rowid": row[0],
                         "role_hint": role_hint,
                         "direction": direction,
                         "conversation_id_hint": conversation_hint,
@@ -2617,6 +2847,11 @@ def collect_desktop_ai_conversation_candidates(
                         "risk_flags": desktop_ai_conversation_risk_flags(direction, content),
                     },
                 )
+        if truncated:
+            yield scan_limit_record(
+                GenericDocumentArtifactProvider.name, path, source_hashes=source_hashes,
+                row_limit=DESKTOP_AI_MESSAGE_ROW_LIMIT, table_limit=DESKTOP_AI_MESSAGE_TABLE_LIMIT,
+            )
 
 
 def infer_desktop_ai_product(path: Path) -> str:
@@ -3038,11 +3273,25 @@ def boolish(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y", "deleted"}
 
 
-def normalize_sqlite_time(value: object) -> str:
+def is_core_data_table(columns: Iterable[str]) -> bool:
+    return any(column.casefold() == "z_pk" for column in columns)
+
+
+def normalize_sqlite_time(value: object, *, core_data: bool = False) -> str:
     if value in (None, ""):
         return ""
     if isinstance(value, (int, float)):
+        # WHY: 18-digit values are 100 ns ticks (.NET DateTime since year 1, as in plum.sqlite, or FILETIME since
+        # 1601) and 17-digit values WebKit microseconds since 1601; read as Unix microseconds they become year 2393 or 6200.
+        if 600_000_000_000_000_000 <= value < 700_000_000_000_000_000:
+            return filetime_ticks_to_iso(int(value) - DOTNET_FILETIME_OFFSET_TICKS) or str(value)
+        if 100_000_000_000_000_000 <= value < 200_000_000_000_000_000:
+            return filetime_ticks_to_iso(int(value)) or str(value)
+        if 10_000_000_000_000_000 <= value < 20_000_000_000_000_000:
+            return webkit_to_iso(int(value)) or str(value)
         number = float(value)
+        if core_data and abs(number) < CORE_DATA_EPOCH_SECONDS:
+            number += CORE_DATA_EPOCH_SECONDS
         if number > 10_000_000_000_000:
             number = number / 1_000_000
         elif number > 10_000_000_000:

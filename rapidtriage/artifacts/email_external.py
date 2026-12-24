@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from email import policy
 from pathlib import Path
 
 from ..core.docs import write_result
@@ -24,6 +23,7 @@ from .email import (
     attachment_summaries,
     message_body_parts,
 )
+from .email_charset import MAIL_POLICY, mail_part_text
 
 EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v2"
 EMAIL_EXTERNAL_EVIDENCE_MANIFEST_VERSION = "email-external-parser-evidence-manifest-v1"
@@ -546,7 +546,7 @@ def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> li
 
 
 def external_email_message_sample(path: Path, export_row: dict[str, object], index: int, data: bytes) -> dict[str, object]:
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     attachments = attachment_summaries(message)
     body_preview = external_email_body_preview(message)
     headers = {
@@ -577,21 +577,13 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
     parts: list[str] = []
     if message.is_multipart():
         for part in message_body_parts(message):
-            try:
-                value = part.get_content()
-            except Exception:
-                continue
-            if isinstance(value, str) and value.strip():
+            value = mail_part_text(part)
+            if value.strip():
                 parts.append(value.strip())
             if sum(len(part) for part in parts) >= EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS:
                 break
     else:
-        try:
-            value = message.get_content()
-        except Exception:
-            value = ""
-        if isinstance(value, str):
-            parts.append(value.strip())
+        parts.append(mail_part_text(message).strip())
     return "\n\n".join(parts)[:EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS]
 
 

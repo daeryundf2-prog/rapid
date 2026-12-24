@@ -137,6 +137,9 @@ def read_header(handle) -> dict[str, object]:
     return header
 
 
+TAR_END_BYTES = 1024
+
+
 class _Inflate:
     """File-like reader of the (optionally zlib-compressed) payload with bomb guards.
 
@@ -152,6 +155,7 @@ class _Inflate:
         self.read_in = 0
         self.produced = 0
         self.eof = False
+        self.tail = b""
 
     def _next_data(self, room: int) -> bytes:
         if self.decoder is None:
@@ -186,7 +190,15 @@ class _Inflate:
             self.buffer += data
         out = bytes(self.buffer[:want])
         del self.buffer[:want]
+        self.tail = (self.tail + out)[-TAR_END_BYTES:]
         return out
+
+    def ends_with_archive_marker(self) -> bool:
+        """Read the rest of the payload; True when it ends with the two zero blocks that close a tar."""
+        # WHY: the TAR format ends in zero bytes; tarfile takes a payload cut exactly between two members for the end.
+        while self.read(CHUNK):
+            pass
+        return len(self.tail) == TAR_END_BYTES and not any(self.tail)
 
 
 def member_mtime(value: object) -> str | None:
@@ -634,6 +646,8 @@ def collect_adb_backup(
                                 last_member_error = f"{type(exc).__name__}: {exc}"[:300]
                                 continue
                             members.append(record)
+                    if status == "completed" and not stream.ends_with_archive_marker():
+                        status, error = "partial", "백업 끝 표시(0으로 채운 1024바이트)가 없음 — 뒤쪽 항목이 잘렸을 수 있음"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:

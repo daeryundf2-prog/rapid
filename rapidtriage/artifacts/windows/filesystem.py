@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import dataclasses
 import datetime as dt
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core import collection_index
+from ...core.carving_formats import validate_pe
 from ...core.content_signatures import ARCHIVE_MAGIC_RULES, WINDOWS_PE_KIND
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
@@ -51,14 +53,22 @@ from ...core.recovery import (
     CANDIDATE_KIND_ORPHAN_RECORD,
     build_recovery_record,
 )
+from .._shared import (
+    changed_source_record,
+    hashed_source_or_refusal,
+    read_hashed_source,
+    unreadable_source_record,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
-from .common import build_forensic_review
+from .archive_structure import archive_structure
+from .common import build_forensic_review, caseless_glob
 from .system_extras import collect_ntfs_volume_information
 from .vss import collect_vss_shadow_copies
 
 PARSER_VERSION = "windows-filesystem-v9"
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 IMPORT_MEMORY_LIMIT = 1024 * 1024
+EXTRA_COLUMNS_KEY = "extra_columns"
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 NATIVE_SCAN_LIMIT = 16 * 1024 * 1024
@@ -73,8 +83,10 @@ NTFS_LOGFILE_SIGNATURES = {
 NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION = 4096
 NTFS_LOGFILE_CONTEXT_WINDOW = 384
 NTFS_LOGFILE_HINT_LIMIT = 100
-ADS_SCAN_FILE_LIMIT = 10000
 ADS_PREFIX_SCAN_LIMIT = 4096
+# WHY: the PE/COFF format allows a 64 KiB optional header and 96 section headers of 40 bytes after the PE offset.
+ADS_MAX_PE_OFFSET = 0x10000
+ADS_PROBE_BYTES = ADS_MAX_PE_OFFSET + 24 + 0xFFFF + 96 * 40
 ADS_TEXT_PREVIEW_LIMIT = 2048
 # WHY: the live ADS root reaches PowerShell as data, so evidence paths holding quote characters never become script text.
 ADS_ROOT_ENV = "RAPIDTRIAGE_ADS_ROOT"
@@ -113,6 +125,7 @@ NTFS_LOGFILE_OPERATION_KEYWORDS = {
     "security": ("security", "acl", "sacl", "dacl", "owner", "permission"),
 }
 SIGNATURE_SCAN_LIMIT = 4096
+MFT_RECORD_SCAN_LIMIT = 5000
 USN_RECORD_SCAN_LIMIT = 5000
 _USN_NONZERO_BYTE = re.compile(rb"[^\x00]")
 USN_LARGE_RECORD_THRESHOLD = 512
@@ -277,7 +290,7 @@ class WindowsFilesystemProvider:
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
-            family = artifact_family(path)
+            family = artifact_family(path, root)
             if not family:
                 continue
             yield from _collect_import_records(path, family, root)
@@ -285,19 +298,20 @@ class WindowsFilesystemProvider:
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
-    scanned = 0
     for path in sorted_evidence_files(root):
-        scanned += 1
-        if scanned > ADS_SCAN_FILE_LIMIT:
-            break
         parsed = parse_ads_export_name(path.name)
         if not parsed:
             continue
         host_name = parsed["host_name"]
         stream_name = parsed["stream_name"]
-        stat_result = path.stat()
-        blob = read_prefix(path, ADS_PREFIX_SCAN_LIMIT)
-        detected = detect_file_signature(blob)
+        source = read_hashed_head(path, ADS_PROBE_BYTES)
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        probe, source_hashes = source
+        blob = probe[:ADS_PREFIX_SCAN_LIMIT]
+        stat_result = collection_index.indexed_stat(path)
+        detected = detect_ads_signature(probe)
         zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
         host_path = path.with_name(host_name)
         details = {
@@ -307,7 +321,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "ads-export-file",
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "host_file_name": host_name,
@@ -396,10 +410,8 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for row in iter_recovered_ads_rows(root):
         stream_name = str(row.get("stream_name") or "")
         content_path = Path(str(row.get("recovered_path")))
-        try:
-            blob = read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT)
-        except OSError:
-            continue
+        probe = read_prefix(content_path, ADS_PROBE_BYTES)
+        blob = probe[:ADS_PREFIX_SCAN_LIMIT]
         host_relative = str(row.get("host_relative_path") or "")
         host_path = root.joinpath(*[part for part in host_relative.split("/") if part])
         stream_path = f"{host_path}:{stream_name}"
@@ -454,7 +466,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 details=details,
             )
             continue
-        detected = detect_file_signature(blob)
+        detected = detect_ads_signature(probe)
         details = {
             **common,
             "parser": "windows-ads-stream-inventory",
@@ -501,11 +513,13 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             errors="replace",
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        yield ads_enumeration_error_record(root, "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "not-started")
         return
     try:
         payload = json.loads(completed.stdout) if completed.stdout.strip() else []
     except json.JSONDecodeError:
+        yield ads_enumeration_error_record(root, "undecodable-output")
         return
     if isinstance(payload, dict):
         rows = [payload]
@@ -527,8 +541,13 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if stream_key in emitted:
             continue
         emitted.add(stream_key)
-        blob = read_prefix(stream_path, ADS_PREFIX_SCAN_LIMIT)
-        detected = detect_file_signature(blob)
+        source = read_hashed_head(stream_path, ADS_PROBE_BYTES)
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        probe, source_hashes = source
+        blob = probe[:ADS_PREFIX_SCAN_LIMIT]
+        detected = detect_ads_signature(probe)
         zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
         modified_at = ""
         try:
@@ -546,7 +565,7 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "reportability": "triage",
             "source_path": str(stream_path),
             "source_format": "native-ntfs-ads",
-            "source_hashes": {"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
+            "source_hashes": source_hashes,
             "source_size": source_size,
             "modified_at": modified_at,
             "host_file_name": host_path.name,
@@ -748,13 +767,17 @@ def ads_review_priority(
 
 
 def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    recycle_roots = [path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()]
+    recycle_roots = [path for path in iter_evidence_paths(root, caseless_glob("$Recycle.Bin")) if path.is_dir()]
     for recycle_root in sorted(recycle_roots, key=lambda item: str(item).lower()):
         sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
-        for metadata_path in sorted(iter_evidence_paths(recycle_root, "$I*"), key=lambda item: str(item).lower()):
+        for metadata_path in sorted(iter_evidence_paths(recycle_root, caseless_glob("$I*")), key=lambda item: str(item).lower()):
             if not metadata_path.is_file():
                 continue
-            parsed = parse_recycle_bin_i_file(metadata_path)
+            source = read_hashed_head(metadata_path, RECYCLE_I_FILE_BYTES)
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            parsed = parse_recycle_bin_i_file(source[0])
             metadata_status = str(parsed["metadata_status"])
             metadata_complete = metadata_status == "parsed"
             suffix = metadata_path.name[2:]
@@ -777,7 +800,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "reportability": "triage",
                     "source_path": str(metadata_path.resolve()),
                     "source_format": "recycle-bin-i-file",
-                    "source_hashes": file_hashes(metadata_path),
+                    "source_hashes": source[1],
                     "source_size": stat_result.st_size,
                     "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                     "recycle_id": suffix,
@@ -888,16 +911,16 @@ def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str) 
 
 RECYCLE_V1_PATH_BYTES = 520
 RECYCLE_V2_MAX_PATH_CHARS = 32767
+RECYCLE_I_FILE_BYTES = 28 + RECYCLE_V2_MAX_PATH_CHARS * 2
 
 
-def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
-    """Parse a ``$I`` file, validating version, minimum size and path length.
+def parse_recycle_bin_i_file(blob: bytes) -> dict[str, object]:
+    """Parse the bytes of a ``$I`` file, validating version, minimum size and path length.
 
     ``metadata_status`` is ``parsed`` only when the whole declared structure
     is present; ``partial`` keeps the fixed header but withholds the path;
     ``unreadable`` keeps nothing.
     """
-    blob = read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2)
     empty: dict[str, object] = {
         "format_version": 0,
         "deleted_file_size": 0,
@@ -1032,6 +1055,13 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         stat_result = collection_index.indexed_stat(path)
         expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
         mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
+        source = read_hashed_head(path, SIGNATURE_SCAN_LIMIT)
+        if isinstance(source, ArtifactRecord) or source[0] != blob:
+            # WHY: the digest must be that of the bytes judged above; a file replaced in between is no evidence row.
+            refused = source if isinstance(source, ArtifactRecord) else changed_source_record(WindowsFilesystemProvider.name, path)
+            pending.append(refused)
+            continue
+        source_hashes = source[1]
         record = ArtifactRecord(
             provider=WindowsFilesystemProvider.name,
             artifact_type="file-signature-mismatch",
@@ -1044,7 +1074,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 "reportability": "triage",
                 "source_path": str(path.resolve()),
                 "source_format": "filesystem-file",
-                "source_hashes": file_hashes(path),
+                "source_hashes": source_hashes,
                 "source_size": stat_result.st_size,
                 "source_file_mtime": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                 "actual_extension": actual_extension,
@@ -1053,6 +1083,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 "detected_content_label": CONTENT_KIND_LABELS_KO.get(detected_kind, detected_kind),
                 "signature_hex": content["signature_hex"],
                 "header_hex": blob[:16].hex(),
+                **archive_structure(path, blob, stat_result.st_size),
                 "content_entropy": content["entropy"],
                 "content_zero_ratio": content["zero_ratio"],
                 "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),
@@ -1384,6 +1415,41 @@ def _blob_stats_native() -> object | None:
     return module
 
 
+def ads_enumeration_error_record(root: Path, reason: str) -> ArtifactRecord:
+    """A live alternate-data-stream listing that did not finish: "no ADS rows" is not a result."""
+    name = str(root.absolute())
+    return ArtifactRecord(
+        provider=WindowsFilesystemProvider.name,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name, "parser_error": True, "reason": f"ads-enumeration-{reason}", "errno": None,
+            "collection_status": "unreadable-partial",
+        },
+    )
+
+
+def read_hashed_head(path: Path, limit: int) -> tuple[bytes, dict[str, str]] | ArtifactRecord:
+    """First ``limit`` bytes of ``path`` and the digest of the whole file, both from one read; else its refusal row."""
+    source = hashed_source_or_refusal(
+        WindowsFilesystemProvider.name, path, algorithms=("sha256",), retain=limit
+    )
+    return source if isinstance(source, ArtifactRecord) else (source.read(), source.hashes)
+
+
+def detect_ads_signature(probe: bytes) -> dict[str, object] | None:
+    """Signature of one stream from its first ``ADS_PROBE_BYTES``.
+
+    ``MZ`` alone also starts plain text, so a PE needs its headers.
+    """
+    detected = detect_file_signature(probe)
+    if detected is None or detected.get("kind") != WINDOWS_PE_KIND:
+        return detected
+    pe_offset = int_from(probe, 0x3C, 4)
+    return detected if 0x40 <= pe_offset <= ADS_MAX_PE_OFFSET and validate_pe(probe) is None else None
+
+
 def detect_file_signature(blob: bytes) -> dict[str, object] | None:
     for entry in FILE_SIGNATURES:
         signatures = entry["signature"]
@@ -1405,12 +1471,16 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     # parses with Python; a RAPIDTRIAGE_NTFS_ENGINE=rust request is recorded with why.
     engine = resolve_ntfs_engine(reads_python_only=PYTHON_ONLY_FIELDS)
     candidate_paths = sorted_evidence_files(root)
+    mft_sources: dict[Path, tuple[bytes, dict[str, str]] | ArtifactRecord] = {}
     mft_records_by_path: dict[Path, list[dict[str, object]]] = {}
     mft_path_caches_by_volume: dict[Path, dict[int, dict[str, object]]] = {}
     for path in candidate_paths:
         if is_native_mft_path(path):
             resolved = path.resolve()
-            mft_records = parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
+            source = mft_sources[resolved] = read_hashed_head(path, NATIVE_SCAN_LIMIT)
+            if isinstance(source, ArtifactRecord):
+                continue
+            mft_records = parse_mft_record_headers(source[0])
             mft_records_by_path[resolved] = mft_records
             mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
     for path in candidate_paths:
@@ -1425,37 +1495,54 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if resolved in seen:
             continue
         if is_native_mft_path(path):
-            mft_source_hashes = file_hashes(path)
-            inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
+            seen.add(resolved)
+            source = mft_sources[resolved]
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            mft_blob, mft_source_hashes = source
+            mft_records = mft_records_by_path[resolved]
+            inventory = build_mft_inventory_record(
+                path, source_hashes=mft_source_hashes, blob=mft_blob, records=mft_records
+            )
             inventory.details.update(engine.provenance("mft"))
             yield inventory
-            mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
-            bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
+            bounded_path_cache = mft_path_caches_by_volume[resolved.parent]
             for index, record in enumerate(mft_records):
                 yield build_native_mft_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
                 )
-            seen.add(resolved)
         elif is_native_usn_path(path):
+            seen.add(resolved)
             bounded_path_cache = nearest_mft_path_cache(path, mft_path_caches_by_volume)
-            usn_source_hashes = file_hashes(path)
-            inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
+            try:
+                usn_scan = scan_usn_journal(path)
+            except collection_index.ChangedDuringCollectionError:
+                yield changed_source_record(WindowsFilesystemProvider.name, path)
+                continue
+            except OSError as exc:
+                yield unreadable_source_record(WindowsFilesystemProvider.name, path, exc)
+                continue
+            usn_source_hashes = usn_scan["source_hashes"]
+            inventory = build_usn_journal_inventory_record(
+                path, bounded_path_cache, scan=usn_scan
+            )
             inventory.details.update(engine.provenance("usn"))
             yield inventory
-            for index, record in enumerate(parse_usn_records(read_prefix(path, NATIVE_SCAN_LIMIT))):
+            for index, record in enumerate(usn_scan["records"]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
                 )
-            seen.add(resolved)
 
 
 def collect_ntfs_logfile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if not is_native_logfile_path(path):
             continue
-        yield build_ntfs_logfile_inventory_record(path)
+        source = read_hashed_head(path, NTFS_LOGFILE_SCAN_LIMIT)
+        yield source if isinstance(source, ArtifactRecord) else build_ntfs_logfile_inventory_record(path, *source)
 
 
 def is_native_mft_path(path: Path) -> bool:
@@ -1496,12 +1583,12 @@ def collect_ntfs_indx_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if not path.is_file() or not is_native_indx_path(path):
             continue
-        try:
-            source_size = path.stat().st_size
-        except OSError:
+        source = read_hashed_head(path, INDX_SCAN_LIMIT)
+        if isinstance(source, ArtifactRecord):
+            yield source
             continue
-        blob = read_prefix(path, INDX_SCAN_LIMIT)
-        source_hashes = file_hashes(path)
+        blob, source_hashes = source
+        source_size = collection_index.indexed_stat(path).st_size
         directory_name = indx_directory_name(path)
         if not has_indx_signature(blob):
             empty = IndxScan(source_size=source_size, scan_bytes=len(blob))
@@ -1744,9 +1831,8 @@ def build_indx_inventory_record(
     )
 
 
-def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
+def build_ntfs_logfile_inventory_record(path: Path, blob: bytes, source_hashes: Mapping[str, str]) -> ArtifactRecord:
     stat_result = path.stat()
-    blob = read_prefix(path, NTFS_LOGFILE_SCAN_LIMIT)
     signature_scan = ntfs_logfile_signature_scan(blob)
     strings = extract_mixed_strings(blob)
     path_candidates = extract_path_candidates(strings)
@@ -1758,7 +1844,7 @@ def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
         "source_file_readable": bool(blob),
         "has_logfile_name": is_native_logfile_path(path),
         "has_ntfs_log_signatures": has_log_signatures,
-        "bounded_scan_completed": len(blob) <= NTFS_LOGFILE_SCAN_LIMIT,
+        "bounded_scan_completed": len(blob) >= stat_result.st_size,
         "transaction_page_profile_available": bool(page_profile["page_candidates"]),
         "path_operation_hints_available": bool(operation_hints),
         "timeline_join_hints_available": bool(path_candidates or operation_hints),
@@ -1777,7 +1863,7 @@ def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "ntfs-logfile",
-            "source_hashes": file_hashes(path),
+            "source_hashes": dict(source_hashes),
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
@@ -1839,7 +1925,9 @@ def ntfs_logfile_signature_scan(blob: bytes) -> dict[str, object]:
         if offsets:
             signature_offsets[label] = offsets
     return {
-        "signature_counts": [{"value": key, "count": len(value)} for key, value in sorted(signature_offsets.items())],
+        "signature_counts": [
+            {"value": key, "count": blob.count(NTFS_LOGFILE_SIGNATURES[key])} for key in sorted(signature_offsets)
+        ],
         "signature_offsets": signature_offsets,
     }
 
@@ -2056,11 +2144,15 @@ def build_mft_inventory_record(
     path: Path,
     *,
     source_hashes: Mapping[str, str] | None = None,
+    blob: bytes | None = None,
+    records: Sequence[Mapping[str, object]] | None = None,
 ) -> ArtifactRecord:
-    resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    """Inventory row of one ``$MFT``; ``source_hashes``, ``blob`` and ``records`` come from one read of it."""
+    if blob is None or source_hashes is None:
+        blob, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=NATIVE_SCAN_LIMIT)
+    resolved_source_hashes = dict(source_hashes)
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
-    mft_records = parse_mft_record_headers(blob)
+    mft_records = list(records) if records is not None else parse_mft_record_headers(blob)
     strings = extract_utf16_strings(blob)
     path_candidates = extract_path_candidates(strings)
     validation_checks = {
@@ -2095,6 +2187,9 @@ def build_mft_inventory_record(
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
             "native_record_count": len(mft_records),
+            "record_limit": MFT_RECORD_SCAN_LIMIT,
+            "record_limit_reached": len(mft_records) >= MFT_RECORD_SCAN_LIMIT,
+            "scan_truncated": len(blob) < stat_result.st_size or len(mft_records) >= MFT_RECORD_SCAN_LIMIT,
             "recovery_candidate_inventory": {
                 "schema": "candidate-kind-v1",
                 "scope": "bounded-header-scan",
@@ -2171,18 +2266,55 @@ def build_mft_inventory_record(
     )
 
 
+def scan_usn_journal(path: Path) -> dict[str, object]:
+    """:func:`parse_usn_record_scan` over the first ``NATIVE_SCAN_LIMIT`` bytes that hold data.
+
+    An extracted ``$J`` keeps its purged range as leading zeros, often gigabytes of them; whole zero
+    chunks are skipped and every offset stays relative to the file (``scan_base_offset``). ``source_hashes``
+    covers the whole file and comes from the same read.
+    """
+    base = 0
+    window = bytearray()
+    digest = hashlib.sha256()
+    with collection_index.open_content(path) as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            if window or _USN_NONZERO_BYTE.search(chunk):
+                window += chunk[: NATIVE_SCAN_LIMIT - len(window)]
+            else:
+                base += len(chunk)
+    blob = bytes(window)
+    base = base if blob else 0
+    scan = parse_usn_record_scan(blob)
+    if base:
+        for record in scan["records"]:
+            for key in ("record_offset", "record_cursor", "next_record_cursor", "record_end_offset"):
+                record[key] += base
+            for extent in record.get("v4_extents") or []:
+                extent["source_offset"] += base
+        for key in (
+            "scan_start_offset", "scan_end_offset", "scan_stop_offset", "last_scanned_offset", "first_record_offset",
+            "last_record_offset", "next_cursor_offset", "resume_start_offset",
+        ):
+            if scan[key] is not None:
+                scan[key] += base
+        scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
+    return {**scan, "scan_base_offset": base, "scan_blob": blob, "source_hashes": {"sha256": digest.hexdigest()}}
+
+
 def build_usn_journal_inventory_record(
     path: Path,
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
     *,
-    source_hashes: Mapping[str, str] | None = None,
+    scan: Mapping[str, object] | None = None,
 ) -> ArtifactRecord:
-    resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    scan = scan if scan is not None else scan_usn_journal(path)
+    resolved_source_hashes = dict(scan["source_hashes"])
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
-    scan = parse_usn_record_scan(blob)
+    blob = scan["scan_blob"]
     records = list(scan["records"])
-    scan_metadata = {key: value for key, value in scan.items() if key != "records"}
+    scan_metadata = {key: value for key, value in scan.items() if key not in {"records", "scan_blob", "source_hashes"}}
+    scan_covers_file = scan["scan_base_offset"] + len(blob) >= stat_result.st_size
     replay_inventory = usn_replay_inventory_profile(records, scan_metadata, mft_path_cache or {})
     strings = extract_utf16_strings(blob)
     validation_checks = {
@@ -2191,7 +2323,7 @@ def build_usn_journal_inventory_record(
         "cursor_progress_validated": bool(records) and scan_metadata["trailing_unparsed_bytes"] >= 0,
         "has_timestamp_range": bool(scan_metadata["timestamp_range"].get("latest")),
         "full_usn_replay_available": False,
-        "full_journal_pagination_validated": not bool(scan_metadata["next_cursor_available"]),
+        "full_journal_pagination_validated": scan_covers_file and not bool(scan_metadata["next_cursor_available"]),
     }
     report_grade = ntfs_report_grade_assessment(
         ntfs_validation_matrix(validation_checks),
@@ -2215,6 +2347,7 @@ def build_usn_journal_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": not scan_covers_file or bool(scan_metadata["next_cursor_available"]),
             "scan_metadata": scan_metadata,
             "usn_replay_inventory_profile": replay_inventory,
             "record_limit": USN_RECORD_SCAN_LIMIT,
@@ -2323,6 +2456,20 @@ def mft_recovery_record(record: Mapping[str, object], file_path: str) -> dict[st
                 "report-grade validated."
             ),
         )
+    base_record = split_mft_reference(int(record.get("base_file_reference") or 0))["record_number"]
+    if not file_path and base_record:
+        return build_recovery_record(
+            CANDIDATE_KIND_EXISTING,
+            subtype="mft-extension-record",
+            confidence="high",
+            deletion_state="allocated",
+            source_record_id=record.get("record_number_candidate"),
+            source_offset=record.get("record_offset"),
+            limitation=(
+                f"Extension record of MFT record {base_record}: it holds further attributes of that file "
+                "and has no name of its own."
+            ),
+        )
     if not file_path:
         return build_recovery_record(
             CANDIDATE_KIND_ORPHAN_RECORD,
@@ -2359,15 +2506,18 @@ def build_native_mft_record(
     # per record on every volume; the collector resolves it once and passes it down.
     source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
-    file_path = str(path_candidates[0]) if path_candidates else ""
+    primary_file_name = mft_preferred_file_name_entry(record)
+    own_name = str(primary_file_name.get("file_name") or "")
     standard_information = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
     file_name_entries = list(record.get("file_name_entries") or [])
-    primary_file_name = file_name_entries[0] if file_name_entries and isinstance(file_name_entries[0], Mapping) else {}
     timestamps = standard_information.get("timestamps") if isinstance(standard_information.get("timestamps"), Mapping) else {}
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
     parent_reference = primary_file_name.get("parent_reference_raw") if isinstance(primary_file_name, Mapping) else ""
-    file_path = file_path or str(primary_file_name.get("file_name") or "")
+    # WHY: a path string inside the record can be resident file content (evidence about another file); only one
+    # that ends in the record's own $FILE_NAME can be its path.
+    own_paths = [str(item) for item in path_candidates if not own_name or str(item).lower().endswith(f"\\{own_name.lower()}")]
+    file_path = own_paths[0] if own_paths else own_name
     record_number_int = int(record.get("record_number_candidate") or 0)
     bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
     if not file_path and bounded_parent_path.get("path"):
@@ -2958,7 +3108,7 @@ def mft_path_reconstruction_profile(
     bounded_parent_path: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     file_name_entries = [item for item in record.get("file_name_entries") or [] if isinstance(item, Mapping)]
-    primary = file_name_entries[0] if file_name_entries else {}
+    primary = mft_preferred_file_name_entry(record)
     parent_reference = primary.get("parent_reference") if isinstance(primary.get("parent_reference"), Mapping) else {}
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")
@@ -3452,6 +3602,14 @@ def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: s
     return (int(raw_value) >> 48) & 0xFFFF
 
 
+def usn_file_key(record: Mapping[str, object]) -> tuple[int, int | None] | None:
+    """``(MFT slot, generation)`` of a USN record: a reused slot is another file."""
+    frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
+    if frn is None:
+        return None
+    return frn, usn_sequence_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
+
+
 def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
     chain = [item for item in entry.get("chain") or [] if isinstance(item, Mapping)]
     value = chain[0].get("sequence_number") if chain else None
@@ -3877,22 +4035,26 @@ def usn_bounded_state_replay_preview(
     records: Sequence[Mapping[str, object]],
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
-    state: dict[int, str] = {
-        int(record_number): str(entry.get("path") or "")
+    state: dict[tuple[int, int | None], str] = {
+        (int(record_number), mft_cache_entry_sequence(entry)): str(entry.get("path") or "")
         for record_number, entry in (mft_path_cache or {}).items()
         if isinstance(record_number, int) and isinstance(entry, Mapping) and entry.get("path")
     }
-    pending_renames: dict[int, dict[str, object]] = {}
+    pending_renames: dict[tuple[int, int | None], dict[str, object]] = {}
     transitions: list[dict[str, object]] = []
     sorted_records = sorted(records, key=usn_replay_sort_key)
 
     for record in sorted_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
-        if frn is None:
+        key = usn_file_key(record)
+        if key is None:
             continue
+        frn = key[0]
         flags = set(str(item) for item in record.get("reason_flags") or [])
         parent_name_path = usn_parent_name_path_candidate(record, mft_path_cache or {})
-        event_path = str(parent_name_path.get("path_candidate") or state.get(frn) or "")
+        if (frn, None) in state:
+            state.setdefault(key, state.pop((frn, None)))
+        known_path = state.get(key, "")
+        event_path = str(parent_name_path.get("path_candidate") or known_path)
         base = {
             "file_reference_number": frn,
             "file_name": str(record.get("file_name") or ""),
@@ -3909,9 +4071,9 @@ def usn_bounded_state_replay_preview(
             ],
         }
         if "FILE_CREATE" in flags:
-            previous_path = state.get(frn, "")
+            previous_path = known_path
             if event_path:
-                state[frn] = event_path
+                state[key] = event_path
             transitions.append(
                 {
                     **base,
@@ -3926,8 +4088,8 @@ def usn_bounded_state_replay_preview(
                 }
             )
         if "RENAME_OLD_NAME" in flags:
-            previous_path = event_path or state.get(frn, "")
-            pending_renames[frn] = {**base, "old_path": previous_path}
+            previous_path = event_path
+            pending_renames[key] = {**base, "old_path": previous_path}
             transitions.append(
                 {
                     **base,
@@ -3942,11 +4104,11 @@ def usn_bounded_state_replay_preview(
                 }
             )
         if "RENAME_NEW_NAME" in flags:
-            pending = pending_renames.pop(frn, {})
-            previous_path = str(pending.get("old_path") or state.get(frn) or "")
+            pending = pending_renames.pop(key, {})
+            previous_path = str(pending.get("old_path") or known_path)
             new_path = event_path
             if new_path:
-                state[frn] = new_path
+                state[key] = new_path
             transitions.append(
                 {
                     **base,
@@ -3962,8 +4124,8 @@ def usn_bounded_state_replay_preview(
                 }
             )
         if "FILE_DELETE" in flags:
-            previous_path = state.get(frn) or event_path
-            state.pop(frn, None)
+            previous_path = event_path
+            state.pop(key, None)
             transitions.append(
                 {
                     **base,
@@ -4123,21 +4285,21 @@ def usn_delete_lifecycle_preview(
         if "FILE_DELETE" in flags:
             delete_records.append(record)
 
-    create_by_frn: dict[int, list[Mapping[str, object]]] = {}
+    create_by_file: dict[tuple[int, int | None], list[Mapping[str, object]]] = {}
     for record in create_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
-        if frn is None:
-            continue
-        create_by_frn.setdefault(frn, []).append(record)
+        key = usn_file_key(record)
+        if key is not None:
+            create_by_file.setdefault(key, []).append(record)
 
     candidates: list[dict[str, object]] = []
     unmatched_delete_count = 0
     for delete_record in delete_records:
-        frn = usn_record_number_from_record(delete_record, "file_reference_number_decoded", "file_reference_number")
+        delete_key = usn_file_key(delete_record)
+        frn = delete_key[0] if delete_key is not None else None
         delete_usn = int(delete_record.get("usn") or 0)
         matching_create: Mapping[str, object] | None = None
-        if frn is not None:
-            for create_record in reversed(create_by_frn.get(frn, [])):
+        if delete_key is not None:
+            for create_record in reversed(create_by_file.get(delete_key, [])):
                 create_usn = int(create_record.get("usn") or 0)
                 if not delete_usn or not create_usn or create_usn <= delete_usn:
                     matching_create = create_record
@@ -4210,8 +4372,7 @@ def usn_rename_pair_preview(
         for index, new_record in enumerate(new_records):
             if index in used_new_indexes:
                 continue
-            new_frn = usn_record_number_from_record(new_record, "file_reference_number_decoded", "file_reference_number")
-            if old_frn is not None and new_frn is not None and old_frn != new_frn:
+            if old_frn is not None and usn_file_key(new_record) not in (None, usn_file_key(old_record)):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:
@@ -4445,12 +4606,27 @@ def usn_state_replay_validation_profile(
     }
 
 
-def artifact_family(path: Path) -> str:
-    lowered = str(path).lower()
-    if any(hint in lowered for hint in MFT_HINTS):
-        return "mft"
-    if any(hint in lowered for hint in USN_HINTS):
-        return "usn"
+def artifact_family(path: Path, root: Path | None = None) -> str:
+    """``mft``/``usn`` from the export's file name, then from its folders inside the evidence root.
+
+    Folders above ``root`` (the case or mount name) say nothing about the file. MFTECmd names every
+    output after itself (``..._MFTECmd_$J_Output.csv``), so its own name decides only when nothing else does.
+    """
+    if root is None:
+        parents = path.parent
+    else:
+        try:
+            parents = path.parent.relative_to(root)
+        except ValueError:
+            parents = Path()
+    for text in (path.name.lower(), str(parents).lower()):
+        rest = text.replace("mftecmd", "")
+        if any(hint in rest for hint in MFT_HINTS):
+            return "mft"
+        if any(hint in rest for hint in USN_HINTS):
+            return "usn"
+        if rest != text:
+            return "mft"
     return ""
 
 
@@ -5544,7 +5720,7 @@ def usn_journal_replay_profile(artifact_scope: str, details: Mapping[str, object
 def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
+            yield from csv.DictReader(handle, restkey=EXTRA_COLUMNS_KEY)
     except (OSError, UnicodeError, csv.Error):
         return
 
@@ -5554,7 +5730,8 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return
-    yield from _json_rows(path, text)
+    with contextlib.suppress(json.JSONDecodeError):
+        yield from _json_rows(path, text)
 
 
 def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
@@ -5570,11 +5747,10 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
             if isinstance(row, Mapping):
                 yield row
         return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
+    payload = json.loads(text)
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    if not isinstance(rows, list):
         return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
     for row in rows:
         if isinstance(row, Mapping):
             yield row
@@ -5629,7 +5805,7 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
     text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
     try:
         if csv_input:
-            yield from csv.DictReader(text)
+            yield from csv.DictReader(text, restkey=EXTRA_COLUMNS_KEY)
         else:
             yield from _json_rows(path, text.read())
     finally:
@@ -5691,10 +5867,11 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     return
         except collection_index.ChangedDuringCollectionError:
             pass
-        except (UnicodeError, csv.Error):
-            if minimum_rows or stalled_at is not None:
-                break
-            return
+        except (UnicodeError, csv.Error, json.JSONDecodeError, RecursionError) as exc:
+            if not (minimum_rows or stalled_at is not None):
+                reason = f"export-undecodable-after-{next_index}-rows: {type(exc).__name__}"
+                error_number = errno.EILSEQ
+            break
         except (FileNotFoundError, NotADirectoryError):
             if not observed_source:
                 return
@@ -5736,7 +5913,15 @@ def build_filesystem_record(
     file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
     record_number = str(first_value(lowered, "entrynumber", "recordnumber", "filerecordnumber", "frn") or "")
     parent_reference = str(first_value(lowered, "parententrynumber", "parentfrn", "parentfilereference") or "")
-    deleted = truthy(first_value(lowered, "deleted", "isinuse", "inuse", "flags"))
+    deleted_value = first_value(lowered, "deleted", "isdeleted")
+    in_use_value = first_value(lowered, "isinuse", "inuse")
+    if deleted_value != "":
+        deleted = truthy(deleted_value)
+    elif in_use_value != "":
+        deleted = str(in_use_value).strip().lower() in {"false", "no", "n", "0", "deleted"}
+    else:
+        flags_text = str(first_value(lowered, "flags")).lower()
+        deleted = "deleted" in flags_text and "not deleted" not in flags_text
     timestamp = str(
         first_value(
             lowered,
@@ -5747,6 +5932,7 @@ def build_filesystem_record(
             "sitimecreated",
             "eventtime",
             "timestampdate",
+            "updatetimestamp",
         )
         or ""
     ).replace("Z", "+00:00")
@@ -5765,7 +5951,7 @@ def build_filesystem_record(
         "file_path": file_path,
         "timestamp": timestamp,
         "deleted_hint": deleted if family == "mft" else False,
-        "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason") or ""),
+        "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason", "updatereasons") or ""),
         "raw": dict(row),
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
     }
@@ -6568,7 +6754,7 @@ def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
                 }
             )
         offset += 4
-        if len(records) >= 5000:
+        if len(records) >= MFT_RECORD_SCAN_LIMIT:
             return enrich_mft_records_with_attribute_list_resolution(records)
 
 
@@ -6581,7 +6767,7 @@ def enrich_mft_records_with_attribute_list_resolution(
     records_by_number: dict[int, Mapping[str, object]] = {}
     for record in mutable_records:
         try:
-            record_number = int(record.get("record_number_candidate") or -1)
+            record_number = int(record.get("record_number_candidate", -1))
         except (TypeError, ValueError):
             continue
         if record_number >= 0:
@@ -7764,7 +7950,7 @@ def extract_mixed_strings(blob: bytes, *, limit: int = 250) -> list[str]:
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:
-    strings: list[str] = []
+    strings: dict[str, None] = {}
     current = bytearray()
     for byte in blob:
         if 32 <= byte <= 126:
@@ -7773,19 +7959,19 @@ def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) 
         if len(current) >= min_chars:
             decoded = current.decode("ascii", errors="ignore").strip()
             if decoded and decoded not in strings:
-                strings.append(decoded)
+                strings[decoded] = None
                 if len(strings) >= limit:
-                    return strings
+                    return list(strings)
         current.clear()
     if len(current) >= min_chars:
         decoded = current.decode("ascii", errors="ignore").strip()
         if decoded and decoded not in strings:
-            strings.append(decoded)
-    return strings
+            strings[decoded] = None
+    return list(strings)
 
 
 def extract_utf16_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) -> list[str]:
-    strings: list[str] = []
+    strings: dict[str, None] = {}
     current = bytearray()
     for index in range(0, len(blob) - 1, 2):
         value = int.from_bytes(blob[index : index + 2], "little", signed=False)
@@ -7795,15 +7981,15 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) 
         if len(current) >= min_chars * 2:
             decoded = current.decode("utf-16le", errors="ignore").strip()
             if decoded and decoded not in strings:
-                strings.append(decoded)
+                strings[decoded] = None
                 if len(strings) >= limit:
-                    return strings
+                    return list(strings)
         current.clear()
     if len(current) >= min_chars * 2:
         decoded = current.decode("utf-16le", errors="ignore").strip()
         if decoded and decoded not in strings:
-            strings.append(decoded)
-    return strings
+            strings[decoded] = None
+    return list(strings)
 
 
 def extract_path_candidates(strings: list[str]) -> list[str]:
