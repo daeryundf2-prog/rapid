@@ -857,6 +857,21 @@
 
 ### Fixed
 
+- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu,
+  report page, tag menu); before, it undid an older verdict. A verdict from the separate viewer window marks
+  only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
+  rows after a filter or sort change. Marks from the viewer menu show in the list at once.
+- Console: messages that name only the other party (Android SMS) are one conversation per person, no longer one
+  conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
+  A known account is no longer matched to a SID of another domain by its last number, and the rebuilt event XML
+  shows the process and account that wrote the record. GPS coordinates keep all their digits, a stored NT hash
+  is not hidden behind a missing LM hash, and an uninstall command is not shown as the install location.
+- Console: changing the case closes the analysis dialog and clears the viewer history of the case before.
+  Unsaved viewer notes are kept when the row changes, a saved search opens its results from the tree, and
+  rebuilding the combined view updates its counts, citation and graph.
+- Console: lists that cannot be read say so, with a retry, where they said "not run", "no steps", "not
+  reviewed" or kept searching: analysis history, processing steps, notable items, pictures, chats, folder and
+  registry branches, hex blocks. File extensions the carving dialog cannot use are named instead of dropped.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
