@@ -10,7 +10,7 @@ from ....core.appid import appid_candidates, appid_folder_matches
 from ....core.evidence_volumes import windows_volumes
 from ..common import iter_windows_user_homes
 from ..filesystem import extract_utf16_strings
-from .constants import RECENT_ROOT
+from .constants import RECENT_ROOT, SHORTCUT_PATTERN
 from .shortcuts import iter_profile_shortcuts, recent_file_metadata
 
 #: AppID 색인에 쓸 바로가기 수 상한. 넘으면 색인이 부분적이고 이름이 덜 채워진다.
@@ -160,7 +160,7 @@ def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
         start_menu = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
         if start_menu.is_dir():
             yield from sorted(
-                (path for path in start_menu.rglob("*.lnk") if path.is_file()),
+                (path for path in start_menu.rglob(SHORTCUT_PATTERN) if path.is_file()),
                 key=lambda item: str(item).lower(),
             )
     for user_root in iter_windows_user_homes(root):

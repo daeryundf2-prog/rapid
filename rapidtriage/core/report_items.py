@@ -19,7 +19,12 @@ from .report_codes import comparison_text
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
-from .report_text import CATEGORY_LABELS, REVIEW_LABELS, event_text, label
+from .report_text import (
+    CATEGORY_LABELS,
+    REVIEW_LABELS,
+    event_text,
+    label,
+)
 from .report_times import instant, time_cell, time_lines
 from .submission import cited_row
 from .triage_rules.catalog import load_catalog
@@ -265,12 +270,24 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
                 cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
         if cell:
             item.details.append((markdown_text(shown), cell))
+    if "original_path_in_evidence" in fields:
+        item.details.append(("원래 경로의 파일", markdown_text(_original_path_state(fields))))
     if not item.time:
         path, shown = _HOST_FILE_TIME
         item.time, item.time_label = _field(fields, path), shown
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
+
+
+def _original_path_state(fields: Mapping[str, object]) -> str:
+    """Whether a file is at the original path of an item whose Recycle Bin entry was itself deleted, by emptying or by restoring."""
+    present, note = fields["original_path_in_evidence"], str(fields.get("presence_note_ko") or "")
+    if present:
+        return "지금 증거에 있습니다. 휴지통에서 복원했거나 같은 이름으로 다시 만든 파일일 수 있습니다."
+    if present is None:
+        return f"있는지 확인하지 못했습니다. {f'사유: {note}. ' if note else ''}휴지통에서 복원했을 수도 있습니다."
+    return note or "지금 증거에 없습니다."
 
 
 def _zone_of(row: Mapping[str, object], name: str) -> object:

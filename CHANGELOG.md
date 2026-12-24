@@ -82,7 +82,7 @@
   are listed per index, and the notes give the number left out.
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
-  the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a
+  the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
   recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
   an unknown format are counted on the client's inventory row.
 - The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
@@ -1022,6 +1022,17 @@
 
 ### Fixed
 
+- Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
+  what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
+  documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
+  files and archives behind a text, sound, video or OneNote extension, the service pack and Internet
+  Explorer version, volume labels with their serial numbers, and the files that shadow copies and backups
+  leave out.
+- A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
+  zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
+  the case report say which of these it is. A header that belongs to the newer file is not a sign of a disguise.
+- A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
+  it cannot read instead of reporting that `ewfmount` failed.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and

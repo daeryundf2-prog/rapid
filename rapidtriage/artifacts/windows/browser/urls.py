@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import parse_qs, unquote_plus, urlparse
@@ -16,6 +17,7 @@ from .constants import (
     M365_COPILOT_CHAT_PATH,
     QUERY_HINT_KEYS,
     SEARCH_HOST_HINTS,
+    SEARCH_PAGES,
     SOCIAL_HOST_HINTS,
 )
 
@@ -148,6 +150,31 @@ def extract_query_hint(url: str) -> str:
         if value:
             return value[:240]
     return ""
+
+
+def _query_fields(text: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(text, errors="strict")
+    except UnicodeDecodeError:
+        stated = parse_qs(text, encoding="latin-1")
+        for key in ("ie", "ei"):
+            # WHY: format: Google's "ei" is an identifier, so a value that names no encoding says nothing.
+            with contextlib.suppress(LookupError, ValueError):
+                return parse_qs(text, encoding=stated.get(key, [""])[-1] or "utf-8", errors="strict")
+        # WHY: encoding: older Korean result pages have the words in EUC-KR, which is no valid UTF-8.
+        return parse_qs(text, encoding="cp949", errors="replace")
+
+
+def search_term(url: str) -> str:
+    """What was searched for at a search engine, by the address of its result page; empty for any other address."""
+    parts = safe_parse_url(url)
+    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
+    key = next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+    if not key:
+        return ""
+    # WHY: format: a page that changes its search in place keeps the first one in the query and puts the last behind "#".
+    terms = (" ".join(_query_fields(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
+    return next(filter(None, terms), "")[:240]
 
 
 def ai_usage_confidence(service: str, url: str, title: str, query_hint: str) -> float:

@@ -27,6 +27,7 @@ from rapidtriage.artifacts.windows import (
     system_extras,
     web_upload,
 )
+from rapidtriage.artifacts.windows.registry import software_hive
 from rapidtriage.artifacts.windows.system_extras import startup
 from rapidtriage.core.models import ArtifactRecord
 from tests.rule_value_reads import Comparison
@@ -228,6 +229,7 @@ def _signature_domains() -> dict[str, set[str]]:
         "detected_signature_kind": kinds,
         "detected_content_basis": literal_field_values(sniff, "basis"),
         "stream_family": families,
+        "mismatch_class": set(filesystem.signature_mismatch.SIGNATURE_MISMATCH_CLASS_LABELS_KO),
     }
 
 
@@ -339,6 +341,7 @@ def collector_values() -> Domains:
         "parser": literal_field_values(filesystem.build_filesystem_record, "parser"),
         "redirect_kind": _returns(system.hosts_redirect_kind),
         "state_source": literal_field_values(registry_depth.install_state_rows, "state_source"),
+        "mount_kind": literal_field_values(software_hive.volume_label_records, "mount_kind"),
         "scope": literal_field_values(registry_depth.startup_approved_rows, "scope"),
         ("vm-config", "parse_status"): parse_errors,
         ("crypto-wallet-presence", "parse_status"): wallet_status,

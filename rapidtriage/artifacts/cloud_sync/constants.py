@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PARSER = "cloud-sync-clients"
-PARSER_VERSION = "cloud-sync-clients-v1"
+PARSER_VERSION = "cloud-sync-clients-v2"
 
 CLIENT_LABELS: dict[str, str] = {
     "onedrive": "OneDrive",
@@ -20,6 +20,7 @@ OPERATION_LABELS: dict[str, str] = {
     "delete": "삭제",
     "rename": "이름 변경·이동",
     "share": "공유",
+    "unshare": "공유 해제",
     "sign-in": "계정 로그인",
     "sign-out": "계정 로그아웃",
 }

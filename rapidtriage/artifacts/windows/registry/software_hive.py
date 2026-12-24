@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from ....core.models import ArtifactRecord
@@ -27,6 +28,10 @@ RUN_KEY_SUFFIXES = (
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
 )
+VOLUME_INFO_CACHE = r"Microsoft\Windows Search\VolumeInfoCache"
+READYBOOST_VOLUMES = r"Microsoft\Windows NT\CurrentVersion\EMDMgmt"
+# WHY: format: the device is a path of its bus that ends in a GUID, or six characters ("TO_B__") that name none.
+READYBOOST_KEY = re.compile(r"(?:(?P<device>[^#]*#[^#]*#(?P<instance>[^#]*)#\{[0-9A-Fa-f-]{36}\})|[0-9A-Z_]{4}__)?(?P<label>.*)_(?P<serial>\d{1,10})")
 WINLOGON_PERSISTENCE_VALUES = ("Shell", "Userinit", "Taskman", "AppSetup", "GinaDLL", "VmApplet")
 
 
@@ -38,6 +43,8 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
         product_name = registry_text(values.get("ProductName"))
         current_build = registry_text(values.get("CurrentBuild") or values.get("CurrentBuildNumber"))
         os_name = windows_os_name(product_name, current_build)
+        explorer = hive.open_key(r"Microsoft\Internet Explorer")
+        explorer_values = hive.values_dict(explorer) if explorer is not None else {}
         yield context.row(
             "windows-os-version",
             label="운영체제 정보",
@@ -50,6 +57,11 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
                 "edition_id": registry_text(values.get("EditionID")),
                 "current_build": current_build,
                 "ubr": registry_int(values.get("UBR")),
+                "current_version": registry_text(values.get("CurrentVersion")),
+                "service_pack": registry_text(values.get("CSDVersion")),
+                "system_root": registry_text(values.get("SystemRoot")),
+                # WHY: format: Internet Explorer 10 and 11 state 9.x in "Version" for old programs and their own in "svcVersion".
+                "internet_explorer_version": registry_text(explorer_values.get("svcVersion") or explorer_values.get("Version")),
                 "registered_owner": registry_text(values.get("RegisteredOwner")),
                 "registered_organization": registry_text(values.get("RegisteredOrganization")),
                 "install_date": registry_unix_time_iso(values.get("InstallDate")),
@@ -85,6 +97,41 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
         yield from winlogon_records(context, r"Microsoft\Windows NT\CurrentVersion\Winlogon", winlogon)
     for base in (r"Microsoft\Windows\CurrentVersion\Uninstall", r"Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
         yield from installed_program_records(context, base)
+    yield from volume_label_records(context)
+
+
+def volume_label_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
+    """Names of volumes this Windows has seen: Windows Search keeps the last one per drive letter, ReadyBoost
+    (``EMDMgmt``) one key per volume named ``<device><label>_<serial number>``, the serial number in decimal."""
+    hive = context.hive
+    version = hive.open_key(r"Microsoft\Windows NT\CurrentVersion")
+    installed = registry_unix_time_iso(hive.values_dict(version).get("InstallDate")) if version is not None else ""
+    for base, source in ((VOLUME_INFO_CACHE, "windows-search-volume-cache"), (READYBOOST_VOLUMES, "readyboost-volume-key")):
+        parent = hive.open_key(base)
+        for key in hive.subkeys(parent) if parent is not None else []:
+            name = str(key.name)
+            fields: dict[str, object] = {"mount_name": name, "mount_kind": "volume-label", "data_kind": source}
+            if source == "readyboost-volume-key":
+                parts = READYBOOST_KEY.fullmatch(name)
+                if parts is None or int(parts["serial"]) > 0xFFFFFFFF:
+                    continue
+                label, serial = parts["label"], f"{int(parts['serial']):08X}"
+                fields.update(volume_serial_number=f"{serial[:4]}-{serial[4:]}", device_path=parts["device"] or "", usb_serial_number=parts["instance"] if "USBSTOR#" in (parts["device"] or "").upper() else "")
+            else:
+                label = registry_text(hive.values_dict(key).get("VolumeLabel"))
+                fields["drive_letter"] = name
+                if not label:
+                    continue
+            if installed and key.last_written_at[:19] < installed[:19]:
+                fields["evidence_note"] = "키 시각이 이 윈도우의 설치 시각보다 앞섭니다. 설치 원본에 들어 있던 값이고 이 PC에 연결된 볼륨이 아닐 수 있습니다."
+            yield context.row(
+                "windows-mounted-device",
+                label="볼륨 이름",
+                relative_key=f"{base}\\{name}",
+                key=key,
+                fields={**fields, "volume_label": label},
+                raw_preview=f"볼륨 이름 {label or '없음'} ({fields.get('drive_letter') or fields['volume_serial_number']})",
+            )
 
 
 def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterable[ArtifactRecord]:

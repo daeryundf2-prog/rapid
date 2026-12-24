@@ -11,8 +11,8 @@ import re
 from collections.abc import Mapping
 
 from ....core.models import ArtifactRecord
+from ..evidence_presence import Presence
 from .constants import PROVIDER_NAME
-from .presence import Presence
 from .property_store import IndexItem
 
 ITEM_PROPERTIES = frozenset(
@@ -81,6 +81,7 @@ def _row(artifact_type: str, item: IndexItem, base: Mapping[str, object], detail
             "index_marked_deleted": item.record_deleted,
             "source_offset": item.offset,
             "source_locator": dict(item.locator),
+            **item.damage_fields(),
         },
     )
 

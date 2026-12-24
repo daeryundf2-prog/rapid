@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
@@ -47,6 +48,8 @@ class WindowsFilesystemProvider:
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
         yield from collect_native_ntfs_artifacts(root, self.collection_notes)
+        if journal_absent(root):
+            self.collection_notes.append(JOURNAL_ABSENT_NOTE)
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
@@ -72,6 +75,23 @@ class WindowsFilesystemProvider:
             if not family:
                 continue
             yield from _collect_import_records(path, family, root)
+
+
+# WHY: the journal is the $J stream of an evidence file without other data: a copy made by a tool other than our image extraction lacks it.
+JOURNAL_ABSENT_NOTE = (
+    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없음 — 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
+    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요"
+)
+
+
+# WHY: evidence tools that export the $J stream write its name into a file name: "$UsnJrnl_$J", "$UsnJrnl%3A$J", "$UsnJrnl.$J.bin".
+JOURNAL_NAME = re.compile(r"\$j|\$?usnjrnl(?:(?:%3a|[^0-9a-z])*j)?(?:\.bin)?")
+
+
+def journal_absent(root: Path) -> bool:
+    """Whether the evidence has a volume's $MFT and no change journal at all."""
+    names = [path for path in sorted_evidence_files(root) if is_native_mft_path(path) or is_native_usn_path(path)]
+    return any(map(is_native_mft_path, names)) and not any(map(is_native_usn_path, names))
 
 
 def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
@@ -157,4 +177,4 @@ def is_native_mft_path(path: Path) -> bool:
 def is_native_usn_path(path: Path) -> bool:
     name = path.name.lower()
     parent_blob = str(path.parent).lower()
-    return name in {"$j", "$usnjrnl"} or (name.endswith(".usn") and "usn" in parent_blob)
+    return JOURNAL_NAME.fullmatch(name) is not None or (name.endswith(".usn") and "usn" in parent_blob)

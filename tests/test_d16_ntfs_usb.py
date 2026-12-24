@@ -180,11 +180,22 @@ class MftUsnLinkTests(unittest.TestCase):
             journal.extend(data)
         (self.root / "$J").write_bytes(journal)
 
+        provider = WindowsFilesystemProvider()
         rows = {
             row.details["file_name"]: row.details["usn_bounded_mft_path"]
-            for row in WindowsFilesystemProvider().collect(self.root)
+            for row in provider.collect(self.root)
             if row.artifact_type == "usn-record"
         }
+        self.assertEqual(provider.collection_notes, [])
+        (self.root / "$J").unlink()
+        list(provider.collect(self.root))
+        self.assertTrue(any("$UsnJrnl" in note for note in provider.collection_notes))
+        for exported in ("$UsnJrnl_$J", "$UsnJrnl.$J", "$UsnJrnl%3A$J", "UsnJrnl_J.bin"):
+            with self.subTest(exported=exported):
+                (self.root / exported).write_bytes(journal)
+                names = {row.details["file_name"] for row in provider.collect(self.root) if row.artifact_type == "usn-record"}
+                (self.root / exported).unlink()
+                self.assertEqual((names, provider.collection_notes), ({"former.txt", "current.txt"}, []))
 
         former = rows["former.txt"]
         self.assertTrue(former["file_reference_link"]["file_sequence_match"])

@@ -290,6 +290,128 @@ class CloudSyncOtherClientTests(unittest.TestCase):
         self.assertTrue(files[0].details["deleted"])
         self.assertTrue(files[0].details["shared"])
 
+    def test_backup_and_sync_with_only_its_log_names_the_line_it_cannot_read(self) -> None:
+        """CFReDS 2015 PC image: ``user_default`` keeps ``sync_log.log`` only (CCleaner removed the databases). The log has
+        the uploads of the published answers, but the row said that there was no source with events."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = appdata_local(root) / "Google" / "Drive" / "user_default"
+            base.mkdir(parents=True)
+            line = "2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher common.aggregator:114 Received event NewEvent(1)"
+            (base / "sync_log.log").write_text(line, encoding="utf-8")
+            rows, _provider = collect(root)
+        [row] = of(rows, "cloud-sync-inventory", "google-drive")
+        self.assertEqual(row.details["file_roles"], {"drive-log": 1})
+        self.assertIn("Google Drive 로그에서 형식을 알 수 없는 줄·이벤트 1건", row.details["inventory_reason"])
+
+    def test_backup_and_sync_log_gives_transfers_deletions_shares_and_the_account(self) -> None:
+        """CFReDS 2015 PC image, answers 30 and 31: the databases are gone and the log has the account, both deleted files
+        and their modification times. Names are Python 2 literals, and a batch holds several changes."""
+        folder = r"\\\\?\\C:\\Users\\kim\\Google Drive"
+        head = "2015-03-23 16:{} -0400 INFO pid=2576 {}:{} {} "
+        change = "ImmutableChange(Direction.UPLOAD, Action.{}, ino=45, path=u'" + folder + "', name=u'{}', parent_ino=84, "
+        lines = [
+            head.format("05:32,279", 2828, "LaunchThreads  ", "common.service.user:64") + "Initializing User instance with new credentials. kim@example.com",
+            head.format("32:35,072", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(CREATE, path=u'" + folder
+            + r"\\\uacc4\ud68d.jpg', time=1427142755.056, is_dir=False, ino=45L, size=440517L, mtime=1422563714.5256062, parent_ino=84L) None",
+            head.format("32:45,415", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed ["
+            + change.format("CREATE", r"\uacc4\ud68d.jpg") + "is_folder=False, modified=1422563714.53, size=440517, hash=-18), "
+            + change.format("CREATE", "it, too.mp3") + "is_folder=False, modified=1422636560.55, size=6844294, hash=1)]",
+            head.format("34:35,655", 608, "Worker-2       ", "common.workers:199")
+            + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=45, name=plan, final.jpg, rid=0Bz0ye6gX, shared=True, hash=1)]",
+            head.format("42:17,026", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(DELETE, path=u'" + folder
+            + r"\\\uacc4\ud68d.jpg', time=1427143336.964, ino=45L, parent_ino=84L, affects_gdoc=False) None",
+            head.format("42:18,000", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed [ImmutableChange(Direction.UPLOAD, Action.RENAME, ino=45, name=u'x')]",
+            head.format("42:20,072", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed ["
+            + change.format("DELETE", r"\uacc4\ud68d.jpg") + "affects_gdoc=False, hash=1)]",
+            head.format("43:00,000", 1224, "MainThread     ", "common.contextmenu_action_controller:187") + r"Share Google document: C:\Users\kim\Google Drive\it, too.mp3",
+            head.format("43:05,000", 608, "Worker-2       ", "common.workers:199")
+            + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=it, too.mp3, rid=0Bz1, shared=True, hash=1)]",
+            head.format("44:00,000", 608, "Worker-2       ", "common.workers:199")
+            + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=it, too.mp3, rid=0Bz1, shared=False, hash=1)]",
+            "FeatureSwitchSettings(",
+            head.format("50:47,053", 1528, "MainThread     ", "common.sync_app:1630") + "Signing Out",
+            head.format("51:00,000", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(DELETE, path=u'" + folder
+            + r"\\left.txt', time=1427143336.964, ino=47L) None",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = appdata_local(root) / "Google" / "Drive" / "user_default"
+            base.mkdir(parents=True)
+            (base / "sync_log.log").write_text("\n".join(lines), encoding="utf-8")
+            rows, _provider = collect(root)
+        events = [row.details for row in of(rows, "cloud-sync-event", "google-drive")]
+        local, kim = "C:\\Users\\kim\\Google Drive\\", "kim@example.com"
+        self.assertEqual(
+            [(row["operation"], row["sync_state"], row["timestamp"][11:19], row.get("item_path"), row.get("account"), row.get("actor")) for row in events],
+            [
+                ("sign-in", "completed", "20:05:32", None, kim, kim),
+                ("local-create", "detected", "20:32:35", local + "계획.jpg", kim, kim),
+                ("upload", "completed", "20:32:45", local + "계획.jpg", kim, kim),
+                ("upload", "completed", "20:32:45", local + "it, too.mp3", kim, kim),
+                ("share", "completed", "20:34:35", "plan, final.jpg", kim, None),
+                ("delete", "detected", "20:42:17", local + "계획.jpg", kim, kim),
+                ("rename", "completed", "20:42:18", "x", kim, kim),
+                ("delete", "completed", "20:42:20", local + "계획.jpg", kim, kim),
+                ("share", "requested", "20:43:00", local + "it, too.mp3", kim, kim),
+                ("share", "completed", "20:43:05", "it, too.mp3", kim, None),
+                ("unshare", "completed", "20:44:00", "it, too.mp3", kim, None),
+                ("sign-out", "requested", "20:50:47", None, kim, kim),
+                ("delete", "detected", "20:51:00", local + "left.txt", None, None),
+            ],
+        )
+        self.assertEqual([row["operation_label"] for row in events[9:11]], ["공유", "공유 해제"])
+        self.assertEqual((events[3]["size"], events[4]["shared"], events[10]["shared"]), (6844294, True, False))
+        for deleted in (events[5], events[7]):
+            self.assertEqual((deleted["size"], deleted["file_modified_at"][:22]), (440517, "2015-01-29T20:35:14.53"))
+            self.assertIn("앞선 줄의 값", deleted["event_note"])
+        self.assertNotIn("file_modified_at", events[12])
+        [account] = [row.details for row in of(rows, "cloud-sync-account", "google-drive")]
+        self.assertEqual((account["account"], account["first_seen_at"]), (kim, "2015-03-23T20:05:32.279000+00:00"))
+        [inventory] = of(rows, "cloud-sync-inventory", "google-drive")
+        counts = inventory.details["extra_counts"]
+        self.assertEqual((counts["drive_log_lines_continuation"], counts["drive_log_lines_unparsed"]), (1, 0))
+
+    def test_a_share_menu_left_without_sharing_does_not_date_a_later_share(self) -> None:
+        menu = "2015-03-23 16:00:00,000 -0400 INFO pid=2576 1224:MainThread common.contextmenu_action_controller:187 Share Google document: C:\\G\\a.txt"
+        change = (
+            "2015-03-{} -0400 INFO pid=2576 608:Worker-2 common.workers:199 Worker successfully completed "
+            "[ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=a.txt, rid=0Bz1, shared={}, hash=1)]"
+        )
+        for name, changes, expected in (
+            ("two days later", [("25 16:00:00,000", True)], [("share", "2015-03-25T20:00:00+00:00")]),
+            (
+                "after an unshare",
+                [("23 16:01:00,000", False), ("23 16:02:00,000", True)],
+                [("unshare", "2015-03-23T20:01:00+00:00"), ("share", "2015-03-23T20:02:00+00:00")],
+            ),
+            ("at once", [("23 16:01:00,000", True)], [("share", "2015-03-23T20:01:00+00:00")]),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                base = appdata_local(Path(tmp)) / "Google" / "Drive" / "user_default"
+                base.mkdir(parents=True)
+                lines = [menu, *(change.format(moment, shared) for moment, shared in changes)]
+                (base / "sync_log.log").write_text("\n".join(lines), encoding="utf-8")
+                rows, _provider = collect(Path(tmp))
+                events = [row.details for row in of(rows, "cloud-sync-event", "google-drive")]
+                self.assertEqual((events[0]["sync_state"], events[0]["timestamp"]), ("requested", "2015-03-23T20:00:00+00:00"))
+                self.assertEqual([(row["operation"], row["timestamp"]) for row in events[1:]], expected)
+                self.assertEqual({row["sync_state"] for row in events[1:]}, {"completed"})
+
+    def test_the_log_reader_takes_nothing_from_drivefs(self) -> None:
+        """The present Google Drive keeps ``DriveFS\\Logs\\drive_fs.txt``; a line of the old client there, or a new line
+        in the old folder, is no event."""
+        old = "2015-03-23 16:42:17,026 -0400 INFO pid=1 2:LocalWatcher common.aggregator:114 --------> Received event RawEvent(DELETE, path=u'C:\\\\a.txt', ino=1L) None"
+        new = "2026-11-02T01:02:03.456ZI [1234:SyncEngine] sync_engine.cc:88:Upload Received event RawEvent(DELETE, path=u'C:\\\\a.txt', x)"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relative, text in (("DriveFS/Logs/drive_fs.txt", old), ("DriveFS/Logs/sync_log.log", old), ("Drive/user_default/sync_log.log", new)):
+                path = appdata_local(root) / "Google" / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            rows, _provider = collect(root)
+        self.assertEqual({row.artifact_type for row in rows}, {"cloud-sync-inventory"})
+
     def test_mybox_is_inventoried_and_the_web_origin_is_not_a_client(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

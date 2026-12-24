@@ -1,6 +1,6 @@
-"""Whether a file named by the search index is still in the scanned evidence.
+"""Whether a file named by the search index or the Recycle Bin is still in the scanned evidence.
 
-Only a tree that holds the index's whole volume can answer. Triage collections, other volumes and
+Only a tree that holds the whole volume of the record can answer. Triage collections, other volumes and
 extractions that left files out give ``None`` (unknown) with the reason in Korean.
 """
 
@@ -13,13 +13,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from ....core.collection_index import scandir
-from ....core.collection_index.listing import _data_reparse_directory
-from ....core.e01.contract import E01_STAGE_CHECKPOINT_NAME
-from ....core.e01_native.output_names import _safe_component
-from ....core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
-from ....core.link_safe_walk import info_is_link
-from .constants import SEARCH_EDB_PATH
+from ...core.collection_index import scandir
+from ...core.collection_index.listing import _data_reparse_directory
+from ...core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+from ...core.e01_native.output_names import _safe_component
+from ...core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
+from ...core.link_safe_walk import info_is_link
 
 # WHY: Windows cannot run without these, and artifact collectors (KAPE, CyLR and the like) do not copy them.
 SYSTEM_FILES = (("Windows", "explorer.exe"), ("Windows", "System32", "kernel32.dll"), ("Windows", "System32", "ntoskrnl.exe"))
@@ -35,6 +34,7 @@ CUT_EXTRACTION_KO = "이미지 추출이 파일 수 상한이나 디스크 공�
 UNCOUNTED_EXTRACTION_KO = "이미지 추출 기록에 빠진 파일 수가 없어 알 수 없음"
 NO_EMPTY_FOLDERS_KO = "추출한 증거에는 빈 폴더가 남지 않음"
 NO_PROFILE_KO = "사용자 폴더나 최상위 폴더 전체가 복사되지 않은 증거"
+BAD_PATH_KO = "기록된 경로가 Windows 경로 형식이 아니라 확인하지 않음"
 LINK_KO = "상위 폴더가 다른 위치를 가리키는 링크"
 UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
 
@@ -45,29 +45,27 @@ class Presence(NamedTuple):
 
 
 class EvidenceTree:
-    """The scanned volume that holds one search index."""
+    """The scanned volume folder ``root``; ``system_volume``: its records count only when Windows runs from it."""
 
-    def __init__(self, index_path: Path) -> None:
+    def __init__(self, root: Path | None, *, system_volume: bool) -> None:
         self._entries = lru_cache(maxsize=CACHED_FOLDERS)(_folder_entries)
-        self.root: Path | None = None
+        self.root = root
         self.unknown_ko = ""
         self.caveat_ko = ""
         self._lists_empty_folders = False
         self._profile_required = False
-        parts = tuple(part.casefold() for part in index_path.parts[-len(SEARCH_EDB_PATH) : -1])
-        if parts != tuple(part.casefold() for part in SEARCH_EDB_PATH[:-1]):
+        if root is None:
             self.unknown_ko = NO_VOLUME_KO
             return
-        self.root = index_path.parents[len(SEARCH_EDB_PATH) - 1]
-        if self.root.name.casefold().startswith("windows.old"):
+        extraction = _extraction_manifest(root)
+        if root.name.casefold().startswith("windows.old"):
             self.unknown_ko = OLD_WINDOWS_KO
-        elif not all(self._find(parts, folder=False).state for parts in SYSTEM_FILES):
+        elif (system_volume or extraction is None) and not all(self._find(parts, folder=False).state for parts in SYSTEM_FILES):
             self.unknown_ko = PARTIAL_KO
         else:
-            self._describe_volume(self.root)
+            self._describe_volume(root, extraction)
 
-    def _describe_volume(self, root: Path) -> None:
-        extraction = _extraction_manifest(root)
+    def _describe_volume(self, root: Path, extraction: Mapping[str, object] | None) -> None:
         if extraction is not None:
             stats = extraction.get("native_extraction_stats")
             if not isinstance(stats, Mapping):
@@ -89,6 +87,16 @@ class EvidenceTree:
         if drive.upper() != SYSTEM_DRIVE:
             return Presence(None, f"색인이 있는 볼륨(C:)이 아닌 위치({drive})의 파일" if drive else "네트워크 위치의 파일")
         return self._find(tuple(part for part in rest.split("\\") if part), folder=folder)
+
+    def recorded_path(self, path: str) -> Presence:
+        """Whether ``path``, which a record of this very volume names, is in the tree, whatever its drive letter was."""
+        drive, _colon, rest = path.partition(":\\")
+        parts = tuple(rest.split("\\"))
+        # WHY: the evidence chooses this text; "..", a drive or a share in it must not name a place outside the volume folder.
+        if len(drive) != 1 or any(not part.strip(" .") or "/" in part or ":" in part for part in parts):
+            return Presence(None, BAD_PATH_KO)
+        found = self._find(parts, folder=False)
+        return found if found.state or not self.unknown_ko else Presence(None, self.unknown_ko)
 
     def _find(self, parts: tuple[str, ...], *, folder: bool) -> Presence:
         assert self.root is not None

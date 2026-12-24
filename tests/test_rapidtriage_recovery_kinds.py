@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows.filesystem import (
     build_native_mft_record,
@@ -13,6 +14,8 @@ from rapidtriage.artifacts.windows.filesystem import (
 )
 from rapidtriage.core.carving import run_bounded_carving
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+from rapidtriage.core.extraction_failures.deleted_listing import write_deleted_log
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.recovery import (
     CANDIDATE_KINDS,
@@ -22,6 +25,13 @@ from rapidtriage.core.recovery import (
     is_recovered_candidate_kind,
     normalize_candidate_kind,
     recovery_record_from_payload,
+)
+from rapidtriage.core.triage_rules.catalog import load_catalog
+
+RECYCLE_BODY_LABELS = next(
+    column["value_labels"]
+    for family in load_catalog().families if family["id"] == "recycle"
+    for column in family["core_columns"] if column["key"] == "recycle_body_status"
 )
 
 
@@ -209,6 +219,113 @@ class FilesystemRecoveryTests(unittest.TestCase):
             recovery = records[0].details["recovery"]
             self.assertEqual(recovery["candidate_kind"], "deleted-entry")
             self.assertTrue(any("$R" in item for item in recovery["limitations"]))
+
+    def test_index_files_of_an_emptied_bin_are_entries(self) -> None:
+        """Emptying the bin deletes every $I; image extraction gives them back as "<record>-$IXXXXXX.ext"."""
+        def index_file(original: str) -> bytes:
+            """Windows 7: version 1, a fixed 260-character path field."""
+            header = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
+            return header + original.encode("utf-16le").ljust(520, b"\x00")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            swept = Path(tmp_dir) / "_deleted_mft"
+            swept.mkdir()
+            (swept / "74757-$IKXD1U3.jpg").write_bytes(index_file("C:\\Users\\kim\\Burn\\flower.jpg"))
+            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"twelve bytes")
+            (swept / "74311-$I55Z163").write_bytes(index_file("C:\\Users\\kim\\Burn\\pd"))
+            (swept / "80000-$Info.txt").write_bytes(index_file("not an index file"))
+            rows = {str(row.details["original_path"]): row.details for row in collect_recycle_bin_artifacts(Path(tmp_dir))}
+
+        self.assertEqual(set(rows), {"C:\\Users\\kim\\Burn\\flower.jpg", "C:\\Users\\kim\\Burn\\pd"})
+        picture = rows["C:\\Users\\kim\\Burn\\flower.jpg"]
+        self.assertEqual(picture["deleted_at"], "2015-03-24T20:11:42+00:00")
+        self.assertEqual(picture["recycle_id"], "KXD1U3.jpg")
+        self.assertEqual(picture["recycle_body_status"], "present")
+        self.assertEqual(picture["recovery"]["deletion_state"], "unknown", "a folder that is not a whole volume cannot rule out a restored file")
+        self.assertEqual(rows["C:\\Users\\kim\\Burn\\pd"]["recycle_body_status"], "missing")
+
+    def test_a_recovered_body_of_another_size_is_not_the_content(self) -> None:
+        """Windows cuts a file to nothing before it deletes it: nine of ten $R files of the CFReDS 2015 PC image came back
+        with 0 bytes and were called present, with the hash of an empty file."""
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        for body, status in (
+            (b"", "empty"), (b"longer than twelve", "size-mismatch"), (bytes(12), "zero-filled"), (b"twelve bytes", "present"),
+        ):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                swept = Path(tmp_dir) / "_deleted_mft"
+                swept.mkdir()
+                (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
+                (swept / "74700-$RKXD1U3.jpg").write_bytes(body)
+                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                self.assertEqual(row["recycle_body_status"], status)
+                self.assertEqual(bool(row["paired_payload_hashes"]), status != "empty")
+                self.assertNotIn("본문 있음", RECYCLE_BODY_LABELS[status] if status != "present" else "")
+
+    def test_a_recovered_body_whose_storage_another_file_uses_is_not_the_content(self) -> None:
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            swept = Path(tmp_dir) / "fs" / "_deleted_mft"
+            swept.mkdir(parents=True)
+            (swept / "74757-$IKXD1U3.jpg").write_bytes(index)
+            (swept / "74700-$RKXD1U3.jpg").write_bytes(b"other bytes!")
+            write_deleted_log(Path(tmp_dir), "mft", [{"output_path": "_deleted_mft/74700-$RKXD1U3.jpg", "content": "partly-reused", "start_reused": False}])
+            [row] = [record.details for record in collect_recycle_bin_artifacts(swept.parent)]
+        self.assertEqual((row["recycle_body_status"], row["paired_payload_hashes"]), ("reused", {}))
+        self.assertIn("원래 내용 아님", RECYCLE_BODY_LABELS[row["recycle_body_status"]])
+
+    def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
+        for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                recycled = Path(tmp_dir) / "$Recycle.Bin" / "S-1-5-21-1-2-3-1001"
+                recycled.mkdir(parents=True)
+                (recycled / "$IKXD1U3.jpg").write_bytes(b"cut")
+                (recycled / "$RKXD1U3.jpg").write_bytes(body)
+                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                self.assertEqual((row["metadata_status"], row["recycle_body_status"]), ("unreadable", status))
+
+    def test_an_item_put_back_from_the_bin_is_not_called_deleted(self) -> None:
+        """Restoring deletes the $I file as emptying does; then the original path exists."""
+        original = "C:\\Users\\kim\\flower.jpg"
+        index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            (root / "_deleted_mft").mkdir(parents=True)
+            (root / "_deleted_mft" / "74757-$IKXD1U3.jpg").write_bytes(index)
+            [unsure] = [record.details for record in collect_recycle_bin_artifacts(root)]
+            manifest = {"recovered_root_manifest": {"native_extraction_stats": {"files": 1, "errors": 0}}}
+            (Path(tmp_dir) / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+            [emptied] = [record.details for record in collect_recycle_bin_artifacts(root)]
+            (root / "Users" / "kim").mkdir(parents=True)
+            (root / "Users" / "kim" / "flower.jpg").write_bytes(b"twelve bytes")
+            [restored] = [record.details for record in collect_recycle_bin_artifacts(root)]
+        self.assertEqual((unsure["original_path_in_evidence"], unsure["recovery"]["deletion_state"]), (None, "unknown"))
+        self.assertTrue(unsure["presence_note_ko"])
+        self.assertEqual((emptied["original_path_in_evidence"], emptied["recovery"]["deletion_state"]), (False, "deleted"))
+        self.assertEqual((restored["original_path_in_evidence"], restored["recovery"]["deletion_state"]), (True, "unknown"))
+
+    def test_a_recorded_path_that_leaves_the_volume_is_not_looked_up(self) -> None:
+        """The evidence chooses the text of the original path; it must not make the scan ask for a file or a share outside the evidence."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case" / "fs"
+            (root / "_deleted_mft").mkdir(parents=True)
+            (root / "Users").mkdir()
+            (root / "_").write_bytes(b"x")
+            (Path(tmp_dir) / "outside.txt").write_bytes(b"x")
+            manifest = {"recovered_root_manifest": {"native_extraction_stats": {"files": 1, "errors": 0}}}
+            (root.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+            hostile = (
+                "C:\\..\\..\\outside.txt", "C:\\Users\\..\\..\\..\\outside.txt", "C:\\..", "C:\\.. ", f"C:\\{tmp_dir}\\outside.txt",
+                "C:\\C:/Windows/win.ini", "C:\\//host/share/x", "C:\\\\host\\share\\x", "\\\\host\\share\\x", "C:\\Users/", "C:\\",
+            )
+            for number, original in enumerate(hostile):
+                index = (1).to_bytes(8, "little") + bytes(8) + (130_717_015_020_000_000).to_bytes(8, "little") + original.encode("utf-16le").ljust(520, b"\x00")
+                (root / "_deleted_mft" / f"{number}-$IKXD1U3.jpg").write_bytes(index)
+            with mock.patch.object(Path, "exists", side_effect=AssertionError("a path of the evidence was asked for")):
+                rows = {record.details["original_path"]: record.details for record in collect_recycle_bin_artifacts(root)}
+        self.assertEqual(set(rows), set(hostile))
+        self.assertEqual({(row["original_path_in_evidence"], row["recovery"]["deletion_state"]) for row in rows.values()}, {(None, "unknown")})
 
     def test_mft_not_in_use_is_deleted_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -110,7 +110,10 @@ CASES = {
         },
         # Device whose volume never got a MountedDevices entry (only the fixed system disk is listed).
         "negative": {
-            "rows": [usb_device("BB99887766554433&0"), mounted("C:", removable=False)],
+            "rows": [
+                usb_device("BB99887766554433&0"), mounted("C:", removable=False),
+                reg("windows-mounted-device", mount_name="_??_USBSTOR#Disk#BB#{x}LABEL_1", mount_kind="volume-label", usb_serial_number="BB99887766554433&0"),
+            ],
             "flagged": [],
         },
     },

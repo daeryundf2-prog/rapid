@@ -117,6 +117,49 @@ class GoogleDriveLogTests(unittest.TestCase):
         self.assertEqual((asked["operation"], asked["sync_state"]), ("share", "requested"))
         self.assertEqual((shared["operation"], shared["shared"], shared["item_id"]), ("share", True, "D9"))
 
+    def test_the_account_ends_with_the_sign_out_and_is_no_actor_of_cloud_changes(self) -> None:
+        def deleted(clock: str, inode: int) -> str:
+            return line(clock, f"--------> Received event RawEvent(DELETE, path=u'{FOLDER}\\\\{inode}.txt', time=1.0, ino={inode}L) None")
+
+        cloud = "ino=8, name={}.txt, rid=D{}, is_folder=False, size=5"
+        events, _account, _inventory = collect(
+            {
+                "sync_log.log": line("10:00:00", "Initializing User instance with new credentials. kim@example.com")
+                + line("10:00:01", change("done", "DOWNLOAD", "CREATE", cloud.format(1, 1)))
+                + line("10:00:02", change("done", "DOWNLOAD", "DELETE", cloud.format(2, 2)))
+                + line("10:00:03", change("start", "DOWNLOAD", "CREATE", cloud.format(3, 3)))
+                + line("10:00:04", "Signing Out")
+                + deleted("10:00:05", 4)
+                + line("10:00:06", "Sign out remove token success: True")
+                + deleted("10:00:07", 5)
+                + line("10:00:08", "Initializing User instance with new credentials. lee@example.com")
+                + deleted("10:00:09", 6)
+            }
+        )
+        kim, lee = "kim@example.com", "lee@example.com"
+        self.assertEqual(
+            [(*brief(event), event.get("account"), event.get("actor")) for event in events],
+            [
+                ("sign-in", "completed", "", kim, kim),
+                ("download", "completed", "1.txt", kim, None),
+                ("delete", "completed", "2.txt", kim, None),
+                ("sign-out", "requested", "", kim, kim),
+                ("delete", "detected", "4.txt", None, None),
+                ("sign-out", "completed", "", kim, kim),
+                ("delete", "detected", "5.txt", None, None),
+                ("sign-in", "completed", "", lee, lee),
+                ("delete", "detected", "6.txt", lee, lee),
+                ("download", "started", "3.txt", kim, None),
+            ],
+        )
+
+    def test_a_change_of_permissions_without_its_result_is_neither_shared_nor_unshared(self) -> None:
+        log = line("10:00:00", change("done", "DOWNLOAD", "CHANGE_ACL", "ino=1, name=b.txt, rid=D9, is_folder=False"))
+        [event], _account, _inventory = collect({"sync_log.log": log})
+        self.assertEqual((event["operation"], event["timestamp_kind"], event["event_type_raw"]), ("permission-change", "event", "CHANGE_ACL"))
+        self.assertIn("구분 기록 없음", event["operation_label"])
+        self.assertNotIn("shared", event)
+
     def test_rotated_logs_are_read_oldest_first_and_an_unfinished_upload_is_marked(self) -> None:
         def upload(stage: str, number: int) -> str:
             return change(stage, "UPLOAD", "CREATE", f"ino={number}, path=u'{FOLDER}', name=u'{number}.txt', is_folder=False, size=1")

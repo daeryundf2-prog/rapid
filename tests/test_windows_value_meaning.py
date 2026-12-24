@@ -34,11 +34,14 @@ from rapidtriage.artifacts.windows.recent_files.lnk import (
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.artifacts.windows.registry_depth.network import channel_hints_ssid
 from rapidtriage.artifacts.windows.system.tasks import task_temporal_profile
+from rapidtriage.core.appid import appid_folder_matches
 from rapidtriage.core.report_evidence import evidence_facts
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.windows_versions import windows_os_name
 from tests.test_parser_quality_registry import (
+    REG_DWORD,
+    REG_MULTI_SZ,
     REG_SZ,
     HiveWriter,
     Key,
@@ -102,6 +105,62 @@ class RegistryValueTests(unittest.TestCase):
             ("Windows Server 2022 Standard", "20348", "Windows Server 2022 Standard"), ("Windows 10 Pro", "", "Windows 10 Pro"),
         ):
             self.assertEqual(windows_os_name(name, build), expected)
+
+    def test_service_pack_and_internet_explorer_are_part_of_the_version(self) -> None:
+        """Windows 7 has no DisplayVersion: its service pack is ``CSDVersion``. Internet Explorer 11 keeps "9.11..." in ``Version``."""
+        root = Key("ROOT")
+        version = root.path(r"Microsoft\Windows NT\CurrentVersion")
+        for name, value in (("ProductName", "Windows 7 Ultimate"), ("CurrentVersion", "6.1"), ("CSDVersion", "Service Pack 1"), ("SystemRoot", "C:\\Windows")):
+            version.value(name, REG_SZ, sz(value))
+        explorer = root.path(r"Microsoft\Internet Explorer")
+        for name, value in (("Version", "9.11.9600.17691"), ("svcVersion", "11.0.9600.17691")):
+            explorer.value(name, REG_SZ, sz(value))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SOFTWARE", HiveWriter().build(root))
+            details = next(row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "windows-os-version")
+        self.assertEqual(
+            [details[name] for name in ("current_version", "service_pack", "system_root", "internet_explorer_version")],
+            ["6.1", "Service Pack 1", "C:\\Windows", "11.0.9600.17691"],
+        )
+
+    def test_volume_labels_come_from_windows_search_and_readyboost(self) -> None:
+        """CFReDS 2015 PC image, answer 22: the label of the USB stick is in both keys. ReadyBoost writes the volume serial
+        number in decimal: 3034076057 is B4D8-5399, the serial number in the boot sector of that stick."""
+        root = Key("ROOT")
+        cache = r"Microsoft\Windows Search\VolumeInfoCache"
+        root.path(cache + r"\C:").value("VolumeLabel", REG_SZ, sz(""))
+        root.path(cache + r"\E:").value("VolumeLabel", REG_SZ, sz("MY $_@"))
+        device = "_??_USBSTOR#Disk&Ven_SanDisk&Prod_Cruzer#4C53&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+        card = "_??_SD#VID_03&OID_5344#5&1#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+        version = root.path(r"Microsoft\Windows NT\CurrentVersion")
+        version.value("InstallDate", REG_DWORD, struct.pack("<I", 4_000_000_000))
+        for name in ("TO_B__MY $_@_3034076057", device + "A_B_1551191358", "ED_Q___3389815368", card + "CARD_1"):
+            root.path("Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt\\" + name)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SOFTWARE", HiveWriter().build(root))
+            rows = [row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "windows-mounted-device"]
+        self.assertEqual(
+            sorted((row["volume_label"], row.get("drive_letter"), row.get("volume_serial_number"), row.get("usb_serial_number")) for row in rows if row.get("volume_serial_number")),
+            [("", None, "CA0C-7A48", ""), ("A_B", None, "5C75-4D3E", "4C53&0"), ("CARD", None, "0000-0001", ""), ("MY $_@", None, "B4D8-5399", "")],
+        )
+        self.assertEqual([(row["volume_label"], row["drive_letter"]) for row in rows if row.get("drive_letter")], [("MY $_@", "E:")])
+        self.assertTrue(all("설치 원본" in row["evidence_note"] for row in rows), "every key is older than this installation")
+
+    def test_files_left_out_of_shadow_copies_and_backups(self) -> None:
+        """The same case, answer 50: an OST is not in the shadow copy because Outlook put it on this list."""
+        root = Key("ROOT")
+        root.path("Select").value("Current", REG_DWORD, struct.pack("<I", 1))
+        lists = root.path(r"ControlSet001\Control\BackupRestore")
+        ost = r"$UserProfile$\AppData\Local\Microsoft\Outlook\*.ost"
+        lists.path("FilesNotToSnapshot").value("OutlookOST", REG_MULTI_SZ, sz(ost) + b"\0\0")
+        lists.path("FilesNotToBackup").value("Power Management", REG_MULTI_SZ, sz(r"\hiberfil.sys") + b"\0\0")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hive(Path(tmp), "Windows/System32/config/SYSTEM", HiveWriter().build(root))
+            rows = [row.details for row in WindowsRegistryProvider().collect(Path(tmp)) if row.artifact_type == "windows-backup-exclusion"]
+        self.assertEqual(
+            [(row["exclusion_list"], row["value_name"], row["excluded_paths"]) for row in rows],
+            [("FilesNotToSnapshot", "OutlookOST", [ost]), ("FilesNotToBackup", "Power Management", [r"\hiberfil.sys"])],
+        )
 
     def test_product_column_shows_the_corrected_name_first(self) -> None:
         family = next(family for family in load_catalog().families if family["id"] == "system-info")
@@ -169,6 +228,18 @@ class ShortcutValueTests(unittest.TestCase):
         )
         self.assertEqual((details["target_path"], details["target_path_source"]), ("C:\\Tools\\evil.exe", "link-target-id-list"))
         self.assertEqual(details["relative_path"], relative)
+
+    def test_a_link_target_with_a_variable_confirms_the_folder_of_the_app_id(self) -> None:
+        for target, hashed, expected in (
+            (r"%windir%\system32\notepad.exe", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe", True),
+            (r"%SystemRoot%\System32\notepad.exe", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe", True),
+            (r"%windir%\system32\notepad.exe", r"{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}\notepad.exe", False),
+            (r"%ProgramFiles%\Office\a.exe", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Office\a.exe", True),
+            (r"%ProgramFiles%\Office\a.exe", r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Office\a.exe", False),
+            (r"%ProgramFiles(x86)%\Office\a.exe", r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Office\a.exe", True),
+        ):
+            with self.subTest(target=target, hashed=hashed):
+                self.assertIs(appid_folder_matches(target, hashed), expected)
 
     def test_app_id_of_the_32_bit_folder_is_not_shown_as_system32(self) -> None:
         """https://hexacorn.com/tools/appid_calc.pl : {D65231B0-...}\\notepad.exe is 918e0ecb43d17e23, in SysWOW64."""

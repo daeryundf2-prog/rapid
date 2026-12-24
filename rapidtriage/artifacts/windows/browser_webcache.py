@@ -340,6 +340,8 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
             result.rows.append((artifact_type, timestamp, timestamp_kind, fields, f"Container_{container_id}", row.get("EntryId")))
         entry["row_count"] = row_count
         entry["error_count"] = int(entry.get("error_count") or 0) + error_count
+    if pages := len({number for number, _reason in database.page_failures}):
+        result.limitations.append(f"{pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
     return result
 
 

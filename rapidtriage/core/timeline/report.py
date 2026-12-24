@@ -151,6 +151,14 @@ def _event_line(event: Mapping[str, object]) -> str:
     )
 
 
+_OTHER_RECYCLE_BODIES = {
+    "empty": "$R이 비었음",
+    "zero-filled": "$R 내용이 전부 0",
+    "size-mismatch": "$R 크기가 기록과 다름",
+    "reused": "$R 저장 자리를 다른 파일이 씀",
+}
+
+
 class ActivityCounts:
     """Lawyer-facing activity counts that must not be misread: active logons apart from
     recovered (slack/inactive) logon candidates, Recycle Bin entries with/without a body."""
@@ -185,10 +193,12 @@ class ActivityCounts:
                 ": 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
             )
         if recycle:
+            unknown = sum(count for status, count in recycle.items() if status not in ("present", "missing", *_OTHER_RECYCLE_BODIES))
             lines.append(
                 f"- 휴지통($I) 항목: {sum(recycle.values())}건. 대응 $R 본문 있음 {recycle['present']}건,"
                 f" 대응 본문 없음 {recycle['missing']}건"
-                + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
+                + "".join(f", {shown} {recycle[status]}건" for status, shown in _OTHER_RECYCLE_BODIES.items() if recycle[status])
+                + (f", 확인 불가 {unknown}건" if unknown else "")
             )
         if len(lines) == 2:
             lines.append("- 해당 없음")

@@ -21,7 +21,7 @@ from .row_records import (
     browser_row_record,
     browser_sqlite_rows,
 )
-from .urls import extract_query_hint, normalize_host, safe_parse_url
+from .urls import extract_query_hint, normalize_host, safe_parse_url, search_term
 from .values import (
     browser_int,
     row_number,
@@ -166,6 +166,22 @@ def firefox_places_reader(context: BrowserRowContext):
                     },
                 )
             )
+            if term := search_term(url):
+                records.append(
+                    browser_row_record(
+                        context,
+                        "browser-search",
+                        source,
+                        timestamp=unix_micros_to_iso(row["last_visit_date"]),
+                        timestamp_kind="search-url-last-visited",
+                        source_table="moz_places",
+                        source_row_id=place_id,
+                        fields={
+                            "term": term, "normalized_term": term.lower(), "url_id": place_id, "url": url, "title": title,
+                            "search_engine_host": domain,
+                        },
+                    )
+                )
         if sqlite_table_exists(connection, "moz_historyvisits"):
             select = select_columns(connection, "moz_historyvisits", ("id", "place_id", "visit_date", "visit_type", "from_visit"))
             visits = list(connection.execute(f"SELECT {select} FROM moz_historyvisits ORDER BY visit_date, id"))

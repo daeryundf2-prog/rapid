@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
+from rapidtriage.artifacts.windows.filesystem.provider import JOURNAL_ABSENT_NOTE
 from rapidtriage.artifacts.windows.vss import CATALOG_TYPE, SHADOW_COPY_TYPE
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
@@ -114,7 +115,7 @@ class VssOfAnImageTests(unittest.TestCase):
         provider = WindowsFilesystemProvider()
         rows = list(provider.collect(root))
         catalogs, copies = ([r.details for r in rows if r.artifact_type == kind] for kind in (CATALOG_TYPE, SHADOW_COPY_TYPE))
-        return catalogs, copies, provider.collection_notes
+        return catalogs, copies, [note for note in provider.collection_notes if note != JOURNAL_ABSENT_NOTE]
 
     def assert_both_shadow_copies(self, root: Path) -> dict:
         catalogs, copies, notes = self.rows(root)

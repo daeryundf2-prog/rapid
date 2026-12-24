@@ -30,6 +30,7 @@ from rapidtriage.artifacts.windows.browser.chromium_history import (
     extract_chromium_history_and_downloads,
 )
 from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
+from rapidtriage.artifacts.windows.browser.urls import search_term
 
 UNIX_S = 1_700_000_000
 WEBKIT_US = 13_344_473_600_000_000
@@ -458,7 +459,45 @@ class WebDataTests(unittest.TestCase):
                 self.assertEqual((row["expires_at"], row["created_at"], row["expiry_raw"], row["is_persistent"]), (INSTANT, INSTANT, expiry, True))
 
 
+class SearchTermTests(unittest.TestCase):
+    def test_only_the_result_page_of_a_search_engine_has_a_search_term(self) -> None:
+        for url, term in (
+            ("https://www.google.com/search?q=lock+box&hl=ko", "lock box"), ("https://www.google.co.kr/webhp?hl=ko#q=lock", "lock"),
+            ("http://www.bing.com/news/search?q=lock&FORM=X", "lock"), ("https://m.search.naver.com/search.naver?query=lock", "lock"),
+            ("https://kr.search.yahoo.com/search?p=lock", "lock"), ("https://duckduckgo.com/?q=lock", "lock"),
+            ("https://www.google.com/images?q=lock", "lock"), ("https://encrypted.google.com/search?q=lock", "lock"),
+            ("https://search.yahoo.com/yhs/search?p=lock", "lock"), ("https://www.youtube.com/results?search_query=lock+box", "lock box"),
+            ("https://search.shopping.naver.com/search/all?query=lock", "lock"), ("https://kin.naver.com/search/list.nhn?query=lock", "lock"),
+            ("http://cafeblog.search.naver.com/search.naver?where=post&query=lock", "lock"),
+            ("http://search.naver.com/search.naver?query=%C1%F5%B0%C5+%BB%E8%C1%A6", "증거 삭제"),
+            ("https://search.yahoo.co.jp/search?p=%82%A0&ei=Shift_JIS", "あ"), ("https://www.google.fr/search?q=caf%E9&ie=ISO-8859-1", "café"),
+            ("https://www.google.co.kr/search?q=%C1%F5%B0%C5&ei=EgRyZXN0GM7", "증거"), ("https://www.google.co.kr/search?q=%C1%F5%B0%C5&ie=hex", "증거"),
+            ("https://www.youtube.com/watch?v=x&search_query=lock", ""),
+            ("https://www.google.com/sorry/index?continue=https://www.google.com/search&q=EgRyZXN0GM7", ""),
+            ("https://www.google.com/url?q=https://a.example/", ""), ("https://mail.google.com/mail/u/0/?q=from:kim", ""),
+            ("https://drive.google.com/drive/search?q=plan", ""), ("https://translate.google.com/?q=hello", ""),
+            ("https://www.google.com/maps?q=37.5,127.0", ""), ("https://www.notgoogle.com/search?q=lock", ""),
+            ("https://cafe.naver.com/list?query=lock", ""), ("https://mail.yahoo.com/d/search?p=2", ""),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(search_term(url), term)
+
+
 class FirefoxPlacesTests(unittest.TestCase):
+    def test_result_pages_of_a_search_engine_give_search_rows(self) -> None:
+        """Firefox stores no terms of a search made from the address bar; the address of the result page has them."""
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript(
+                f"""
+                CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_date INTEGER);
+                INSERT INTO moz_places VALUES (1, 'https://search.naver.com/search.naver?where=web&query=%EC%A6%9D%EA%B1%B0+%EC%82%AD%EC%A0%9C', '', {UNIX_S}000000),
+                    (2, 'https://example.test/?q=lamp', '', {UNIX_S}000000);
+                """
+            )
+            rows = [r.details for r in firefox.firefox_places_reader(CONTEXT)(db, Path("places.sqlite")) if r.artifact_type == "browser-search"]
+        self.assertEqual([(r["term"], r["timestamp"], r["source_row_id"]) for r in rows], [("증거 삭제", INSTANT, 1)])
+
     def test_bookmark_with_a_missing_parent_says_its_path_is_incomplete(self) -> None:
         """moz_bookmarks.parent of a partly recovered store can point at a lost folder: the known part of the
         path is kept and flagged. ``dateAdded`` is PRTime (us since 1970); type 3 is a separator."""

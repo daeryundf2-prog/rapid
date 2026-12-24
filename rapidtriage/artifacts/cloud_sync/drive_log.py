@@ -2,7 +2,8 @@
 
 One log line becomes at most one row per changed file: a change the client saw in the sync folder (``detected``), a
 transfer it finished (``completed``), a transfer without a recorded end (``started``), a share request, and the account
-signing in or out. The line's own UTC offset gives the time.
+signing in or out. The line's own UTC offset gives the time. A change that came from the cloud has no ``actor``: the log
+does not say who made it.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ _LOCAL_ENTRY = re.compile(r"Updating local entry (?:inode=|local_id=LocalID\(ino
 _MAPPING = re.compile(r"Adding Mapping (?:inode=|local_id=LocalID\(inode=)(\d+).*?\bdoc_id=([\w-]+)")
 _SHARE_REQUEST = "Share Google document: "
 _SIGN_IN = "Initializing User instance with new credentials."
+_SIGN_OUT_STARTED = "Signing Out"
 _SIGN_OUT = "Sign out remove token success: True"
 _STAGES = (
     ("Received event ", STATE_DETECTED),
@@ -67,13 +69,13 @@ _STAGES = (
 )
 _MARKERS = tuple(
     marker.encode() for marker in (
-        *(text for text, _stage in _STAGES), "Updating local entry ", "Adding Mapping ", _SHARE_REQUEST, _SIGN_IN, _SIGN_OUT
+        *(text for text, _stage in _STAGES), "Updating local entry ", "Adding Mapping ", _SHARE_REQUEST, _SIGN_IN, _SIGN_OUT_STARTED, _SIGN_OUT
     )
 )
 _LOCAL_OPERATIONS = {"CREATE": "local-create", "DELETE": "delete", "RENAME": "rename", "MOVE": "rename"}
 _TRANSFERS = {"UPLOAD": "upload", "DOWNLOAD": "download"}
-_ITEM_OPERATIONS = {"DELETE": "delete", "RENAME": "rename", "MOVE": "rename", "CHANGE_ACL": "share"}
-_LABELS = {**OPERATION_LABELS, "local-create": "동기화 폴더에 파일 생김"}
+_ITEM_OPERATIONS = {"DELETE": "delete", "RENAME": "rename", "MOVE": "rename"}
+_LABELS = {**OPERATION_LABELS, "local-create": "동기화 폴더에 파일 생김", "permission-change": "공유 설정 변경(공유·해제 구분 기록 없음)"}
 _DIRECTION_LABELS = {"UPLOAD": "PC → 클라우드", "DOWNLOAD": "클라우드 → PC"}
 _TIMESTAMP_KINDS = {STATE_DETECTED: "local-change", STATE_STARTED: "transfer-started"}
 
@@ -105,6 +107,8 @@ class DriveChange:
             return _LOCAL_OPERATIONS.get(self.action, "")
         if self.action in ("CREATE", "MODIFY"):
             return _TRANSFERS.get(self.direction, "")
+        if self.action == "CHANGE_ACL":
+            return {True: "share", False: "unshare", None: "permission-change"}[self.fields["shared"]]
         return _ITEM_OPERATIONS.get(self.action, "")
 
     @property
@@ -112,17 +116,24 @@ class DriveChange:
         fields = self.fields
         return self.direction, self.action, fields.get("inode") or fields.get("item_id") or fields.get("item_path")
 
+    @property
+    def local_file(self) -> tuple[object, object]:
+        """The file by number and path: a number alone is given to another file once the first one is gone."""
+        return self.fields["inode"], self.fields["item_path"]
+
 
 @dataclass
 class DriveLogState:
     """Facts carried from line to line, and the line counts the inventory row reports."""
 
     account: str = ""
+    leaving_account: str = ""
     signed_in: tuple[str, str] = ("", "")
     accounts: dict[str, LogLine] = field(default_factory=dict)
     sync_roots: list[str] = field(default_factory=list)
     checksums: dict[int, str] = field(default_factory=dict)
     documents: dict[int, str] = field(default_factory=dict)
+    local_facts: dict[tuple[object, object], tuple[object, object]] = field(default_factory=dict)
     inodes: dict[str, int] = field(default_factory=dict)
     pending: dict[tuple[object, ...], tuple[LogLine, DriveChange, str]] = field(default_factory=dict)
     lines: Counter[str] = field(default_factory=Counter)
@@ -299,8 +310,11 @@ def _line_rows(
     text = line.text
     if text.startswith(_SIGN_IN):
         yield from _sign_in_row(collector, instance, state, line)
-    elif text.startswith(_SIGN_OUT):
-        yield from _event_row(collector, instance, line, "sign-out", STATE_COMPLETED, state.account, {})
+    elif text == _SIGN_OUT_STARTED or text.startswith(_SIGN_OUT):
+        stage = STATE_REQUESTED if text == _SIGN_OUT_STARTED else STATE_COMPLETED
+        account = state.account or state.leaving_account
+        yield from _event_row(collector, instance, line, "sign-out", stage, account, {})
+        state.account, state.leaving_account = "", account if stage == STATE_REQUESTED else ""
         state.signed_in = ("", "")
     elif text.startswith(_SHARE_REQUEST):
         path = _plain_path(text[len(_SHARE_REQUEST) :].strip())
@@ -322,6 +336,8 @@ def _line_rows(
 def _track_change(
     collector: CloudSyncCollector, instance: ClientInstance, state: DriveLogState, line: LogLine, change: DriveChange
 ) -> Iterator[ArtifactRecord]:
+    if change.direction == "UPLOAD" and change.fields["file_modified_at"]:
+        state.local_facts[change.local_file] = change.fields["size"], change.fields["file_modified_at"]
     if change.stage == STATE_STARTED:
         state.pending[change.key] = (line, change, state.account)
         return
@@ -347,6 +363,10 @@ def _change_row(
         fields["content_hash"] = state.checksums.get(inode)
         # WHY: an NTFS file reference holds the MFT record number in its low 48 bits and the sequence number above them.
         fields["mft_entry"], fields["mft_sequence"] = inode & 0xFFFFFFFFFFFF, inode >> 48
+    if change.operation == "delete" and not fields["file_modified_at"] and change.local_file in state.local_facts:
+        size, fields["file_modified_at"] = state.local_facts[change.local_file]
+        fields["size"] = size if fields["size"] is None else fields["size"]
+        fields["event_note"] = "파일 수정 시각은 삭제를 적은 줄이 아니라 같은 파일을 적은 앞선 줄의 값"
     fields["direction_raw"] = change.direction
     fields["direction_label"] = _DIRECTION_LABELS.get(change.direction)
     fields["event_type_raw"] = change.action
@@ -360,7 +380,7 @@ def _sign_in_row(
     if found is None:
         return
     email = found.group(0)
-    state.account = email
+    state.account, state.leaving_account = email, ""
     if state.signed_in == (line.pid, email):
         return
     state.signed_in = (line.pid, email)
@@ -376,6 +396,7 @@ def _event_row(
     collector: CloudSyncCollector, instance: ClientInstance, line: LogLine, operation: str, state_name: str, account: str,
     fields: dict[str, object],
 ) -> Iterator[ArtifactRecord]:
+    from_cloud = fields.get("direction_raw") == "DOWNLOAD"
     row = collector.record(
         instance,
         line.source,
@@ -384,13 +405,13 @@ def _event_row(
         source_format=SOURCE_FORMAT,
         locator=f"line={line.number} offset={line.offset:#x}",
         offset=line.offset,
-        actor=account,
+        actor=None if from_cloud else account,
         account=account,
         operation=operation,
         operation_label=_LABELS[operation],
         operation_basis="log-text",
         timestamp=line.moment,
-        timestamp_kind=_TIMESTAMP_KINDS.get(state_name, f"cloud-{operation}"),
+        timestamp_kind=_TIMESTAMP_KINDS.get(state_name, "event" if operation == "permission-change" else f"cloud-{operation}"),
         sync_state=state_name,
         file_name=re.split(r"[\\/]", str(fields.get("item_path") or ""))[-1],
         log_strings=[line.text[:MAX_LOG_TEXT]],

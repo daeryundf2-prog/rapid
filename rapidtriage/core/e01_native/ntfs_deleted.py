@@ -152,12 +152,14 @@ class _ClusterUse:
 
     def used(self, first: int, count: int) -> int | None:
         """Clusters in use of ``count`` from ``first``; ``None`` where the bitmap does not reach."""
+        if first < 0:
+            return None
         used, cluster, end = 0, first, first + count
         while cluster < end:
             index, offset = divmod(cluster // 8, _BITMAP_CHUNK_BYTES)
             chunk = self._chunk(index)
             last = min(end, (index * _BITMAP_CHUNK_BYTES + len(chunk)) * 8)
-            if first < 0 or last <= cluster:
+            if last <= cluster:
                 return None
             bits = int.from_bytes(chunk[offset : (last + 7) // 8 - index * _BITMAP_CHUNK_BYTES], "little") >> (cluster % 8)
             used += (bits & ((1 << (last - cluster)) - 1)).bit_count()
@@ -285,6 +287,7 @@ class DeletedFiles:
         unknown: dict[str, object] = {**facts, "content": CONTENT_UNKNOWN}
         needed = -(-valid // self._volume.cluster_size)
         vcn = total = used = 0
+        start_reused = False
         try:
             for part in parts:
                 if int.from_bytes(part.raw[0x10:0x18], "little") != vcn:
@@ -297,6 +300,8 @@ class DeletedFiles:
                     in_use = self._clusters.used(lcn, wanted)
                     if in_use is None:
                         return unknown
+                    if vcn == count:
+                        start_reused = self._clusters.used(lcn, 1) == 1
                     total, used = total + wanted, used + in_use
         except (NtfsUnallocError, NativeImageError, OSError):
             return unknown
@@ -308,6 +313,7 @@ class DeletedFiles:
             "content": state if size else CONTENT_EMPTY,
             "content_clusters": total,
             "reused_clusters": used,
+            "start_reused": start_reused,
         }
 
     def rows(self) -> Iterator[dict[str, object]]:

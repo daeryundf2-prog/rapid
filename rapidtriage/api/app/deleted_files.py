@@ -48,15 +48,16 @@ def deleted_file_rows(
     query: FlagQuery,
     *,
     categories: frozenset[str],
-    row_filter: Callable[[Mapping[str, object]], bool] | None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None,
     offset: int,
     limit: int,
-) -> tuple[dict[str, list[object]], int, dict[str, Sequence[object]]]:
-    """``(page rows by list, matches in all, the whole lists)``; every row keeps its place in its own list."""
+) -> tuple[dict[str, list[object]], int, int, dict[str, Sequence[object]]]:
+    """``(page rows by list, matches in all, rows with an undecided time in all, the whole lists)``; every row keeps
+    its place in its own list."""
     lists = _file_lists(store, run_id)
     positions = _positions(store, run_id, lists)
     page: dict[str, list[object]] = {}
-    matched = 0
+    matched = undecided = 0
     for scope, rows in lists.items():
         room = limit - sum(len(found) for found in page.values())
         found, pagination = filter_files_rows(
@@ -72,4 +73,5 @@ def deleted_file_rows(
         )
         page[scope] = found if room > 0 else []
         matched += int(str(pagination["matched"]))
-    return page, matched, lists
+        undecided += int(str(pagination.get("time_undecided_rows", 0)))
+    return page, matched, undecided, lists
