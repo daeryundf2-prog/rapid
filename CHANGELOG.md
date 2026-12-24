@@ -845,6 +845,11 @@
 
 ### Fixed
 
+- Security: `scripts/kakaotalk_zip_to_report.py` wrote chat text such as `=HYPERLINK(…)` as a live formula into its
+  workbook. Its XLSX and CSV files, and the hash list of a KakaoTalk collection, now follow the rules of the other exports.
+  The workbook also keeps every digit of long log IDs, and one control character in a message no longer stops the report:
+  `control_char_cells` and `cut_text_cells` on the Summary sheet count the changed cells.
+
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

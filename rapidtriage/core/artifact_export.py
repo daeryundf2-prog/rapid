@@ -29,6 +29,7 @@ from .hash_cache import compute_hashes_fresh
 
 if TYPE_CHECKING:
     from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+    from openpyxl.worksheet.worksheet import Worksheet
 
 __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
@@ -43,6 +44,7 @@ __all__ = [
     "infer_header_pairs",
     "unique_sheet_title",
     "write_artifact_export_manifest",
+    "xlsx_cell_value",
 ]
 
 COVER_SHEET_NAME = "표지"
@@ -144,9 +146,12 @@ def _stored_length(text: str) -> int:
     return len(text) + sum(1 for char in text if char > "\uffff")
 
 
-def _safe_cell_value(
-    sheet: WriteOnlyWorksheet, value: object, altered: Counter[str], cut: Counter[str]
+def xlsx_cell_value(
+    sheet: WriteOnlyWorksheet | Worksheet, value: object, altered: Counter[str], cut: Counter[str]
 ) -> object:
+    """``value`` as a cell of ``sheet`` that Excel shows unchanged and never runs as a formula.
+
+    ``altered`` and ``cut`` count, by sheet title, the cells that lost control characters or the end of a long text."""
     if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
     text = value if isinstance(value, str) else str(value)
@@ -224,7 +229,7 @@ def _cover_rows(
 ) -> Iterator[list[object]]:
     yield ["전체 아티팩트 내보내기 표지"]
     for key, value in cover.items():
-        yield [key, _safe_cell_value(sheet, value, altered, cut)]
+        yield [key, xlsx_cell_value(sheet, value, altered, cut)]
 
 
 def _changed_cells_note(changed: Counter[str], what: str) -> str:
@@ -278,11 +283,11 @@ def build_artifact_export_workbook(
             this_part_count = min(remaining, MAX_SHEET_DATA_ROWS)
             title = label if part == 1 else f"{label} ({part})"
             sheet = workbook.create_sheet(unique_sheet_title(title, used_titles))
-            sheet.append([_safe_cell_value(sheet, f"{label} ({this_part_count}건)", altered, cut)])
-            sheet.append([_safe_cell_value(sheet, header, altered, cut) for header in headers])
+            sheet.append([xlsx_cell_value(sheet, f"{label} ({this_part_count}건)", altered, cut)])
+            sheet.append([xlsx_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                cells = [_safe_cell_value(sheet, row.get(field), altered, cut) for field in fields]
+                cells = [xlsx_cell_value(sheet, row.get(field), altered, cut) for field in fields]
                 if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
                     cells.append(INVALID_UNICODE_FIELD)
                 sheet.append(cells)

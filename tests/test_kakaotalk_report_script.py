@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import csv
 import importlib.util
 import os
+import sqlite3
 import tempfile
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+
+from openpyxl import load_workbook
 
 from rapidtriage.core.kakaotalk import KakaoTalkDecryptError, extract_zip_archive_safely
 
@@ -21,6 +26,56 @@ ALGORITHM_SPEC = importlib.util.spec_from_file_location("kakaotalk_algorithm_ref
 assert ALGORITHM_SPEC is not None and ALGORITHM_SPEC.loader is not None
 kakao_algorithm = importlib.util.module_from_spec(ALGORITHM_SPEC)
 ALGORITHM_SPEC.loader.exec_module(kakao_algorithm)
+
+
+def chat_rows(root: Path, *messages: str) -> list[dict[str, object]]:
+    """The report rows of a synthetic opened chat DB, one message per log ID from 3141592653589793238."""
+    path = root / "chatLogs_7.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE chatLogs (logId INTEGER, authorId INTEGER, type INTEGER, sendAt INTEGER, message TEXT)")
+        db.executemany(
+            "INSERT INTO chatLogs VALUES (?, 1, 1, 1700000000, ?)",
+            [(3141592653589793238 + index, message) for index, message in enumerate(messages)],
+        )
+    return kakao_report.read_chatlog_messages(path, chat_id="7", room_title="=1+1", analysis_method="synthetic")
+
+
+def workbook_columns(path: Path, sheet: str) -> dict[str, list[tuple[str, object]]]:
+    """``(cell type, value)`` of every data row by header."""
+    workbook = load_workbook(path)
+    try:
+        headers, *rows = workbook[sheet].iter_rows()
+        return {str(head.value): [(row[index].data_type, row[index].value) for row in rows] for index, head in enumerate(headers)}
+    finally:
+        workbook.close()
+
+
+class KakaoTalkReportSpreadsheetTests(unittest.TestCase):
+    def test_messages_that_look_like_formulas_stay_text(self) -> None:
+        texts = ['=HYPERLINK("http://127.0.0.1:9/x","a")', "@SUM(A1)", "hello"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = chat_rows(root, *texts)
+            self.assertTrue(kakao_report.write_xlsx(root / "r.xlsx", summary={}, rooms=[], messages=rows, media=[]))
+            columns = workbook_columns(root / "r.xlsx", "Messages")
+            kakao_report.write_csv(root / "r.csv", rows)
+            with (root / "r.csv").open(encoding="utf-8-sig", newline="") as handle:
+                written = list(csv.DictReader(handle))
+        self.assertEqual(columns["message"], [("s", text) for text in texts])
+        self.assertEqual({kind for kind, _ in columns["room_title"]}, {"s"})
+        self.assertEqual([row["message"] for row in written], ["'" + texts[0], "'@SUM(A1)", "hello"])
+
+    def test_long_log_ids_keep_every_digit_and_a_control_character_stops_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = chat_rows(root, "a\x01b", "정상")
+            self.assertTrue(kakao_report.write_xlsx(root / "r.xlsx", summary={"n": 1}, rooms=[], messages=rows, media=[]))
+            columns = workbook_columns(root / "r.xlsx", "Messages")
+            summary = {str(row[0].value): row[1].value for row in load_workbook(root / "r.xlsx")["Summary"].iter_rows()}
+        self.assertEqual([value for _, value in columns["log_id"]], ["3141592653589793238", "3141592653589793239"])
+        self.assertEqual([value for _, value in columns["message"]], ["ab", "정상"])
+        self.assertEqual(rows[0]["message"], "a\x01b")
+        self.assertEqual((summary["n"], summary["control_char_cells"], summary["cut_text_cells"]), (1, 1, 0))
 
 
 class KakaoTalkReportScriptTests(unittest.TestCase):
