@@ -228,6 +228,7 @@ def collect_xml_events(
             computer=text_from_child(system, "Computer"),
             event_created_at=attr_from_child(system, "TimeCreated", "SystemTime"),
             data=data,
+            event_data=data,
             raw_preview=ET.tostring(event, encoding="unicode")[:2000],
             user_sid=attr_from_child(system, "Security", "UserID"),
             process_id=attr_from_child(system, "Execution", "ProcessID"),

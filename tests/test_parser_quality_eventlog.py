@@ -490,8 +490,11 @@ class NativeEvtxDecodeTests(unittest.TestCase):
         self.assertEqual(details["provider_guid"], "{03020100-0504-0706-0809-0A0B0C0D0E0F}")
         self.assertEqual(details["channel"], "Security")
         self.assertEqual(details["record_id"], "653881")
-        self.assertEqual(details["user_sid"], "S-1-5-18")
-        self.assertEqual(details["process_id"], "612")
+        # WHY: changed expectation, EVTX schema: System/Security UserID (S-1-5-18) and System/Execution ProcessID (612) are the account and
+        # process that wrote the record. The SID shown with 홍길동 is TargetUserSid, and this event has no ProcessId
+        # (https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624).
+        self.assertEqual((details["user_sid"], details["record_user_sid"]), ("S-1-5-21-1111-2222-3333-1001", "S-1-5-18"))
+        self.assertEqual((details["process_id"], details["record_process_id"]), ("", "612"))
         self.assertEqual(details["thread_id"], "616")
         self.assertEqual(details["keywords"], "0x8020000000000000")
         fields = details["binxml_event_data_fields"]
