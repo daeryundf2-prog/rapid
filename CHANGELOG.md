@@ -849,6 +849,8 @@
 
 ### Fixed
 
+- An E01 image whose media cannot be decoded is no longer shown as hashed ("계산만 됨"): the evidence says that the
+  media hash could not be computed (`hash_status` `media-not-hashed`) and why. Evidence registered earlier is shown the same way.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
