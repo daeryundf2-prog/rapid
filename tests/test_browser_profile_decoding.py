@@ -459,6 +459,20 @@ class WebDataTests(unittest.TestCase):
 
 
 class FirefoxPlacesTests(unittest.TestCase):
+    def test_result_pages_of_a_search_engine_give_search_rows(self) -> None:
+        """Firefox stores no terms of a search made from the address bar; the address of the result page has them."""
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript(
+                f"""
+                CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_date INTEGER);
+                INSERT INTO moz_places VALUES (1, 'https://search.naver.com/search.naver?where=web&query=%EC%A6%9D%EA%B1%B0+%EC%82%AD%EC%A0%9C', '', {UNIX_S}000000),
+                    (2, 'https://example.test/?q=lamp', '', {UNIX_S}000000);
+                """
+            )
+            rows = [r.details for r in firefox.firefox_places_reader(CONTEXT)(db, Path("places.sqlite")) if r.artifact_type == "browser-search"]
+        self.assertEqual([(r["term"], r["timestamp"], r["source_row_id"]) for r in rows], [("증거 삭제", INSTANT, 1)])
+
     def test_bookmark_with_a_missing_parent_says_its_path_is_incomplete(self) -> None:
         """moz_bookmarks.parent of a partly recovered store can point at a lost folder: the known part of the
         path is kept and flagged. ``dateAdded`` is PRTime (us since 1970); type 3 is a separator."""

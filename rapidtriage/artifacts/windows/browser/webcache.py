@@ -22,6 +22,7 @@ from .row_records import (
     browser_parse_error_record,
     browser_row_record,
 )
+from .urls import search_term
 from .values import (
     browser_unique_preserve_order,
     evidence_user_name,
@@ -103,7 +104,12 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             browser="ie-edge-legacy",
             profile="WebCacheV01",
         )
+        searches: dict[str, tuple[str | None, dict[str, object], str, object]] = {}
         for artifact_type, timestamp, timestamp_kind, fields, table, row_id in decoded.rows:
+            url = str(fields.get("url") or "")
+            # The main container has the last visit in UTC; the daily and weekly ones repeat its addresses.
+            if artifact_type == "browser-history" and (url not in searches or fields["row_kind"] == "webcache-history"):
+                searches[url] = timestamp, fields, table, row_id
             yield browser_row_record(
                 context,
                 artifact_type,
@@ -114,6 +120,20 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 source_table=table,
                 source_row_id=row_id,
             )
+        # Internet Explorer has no table of search terms as Chromium has: the address of the result page is the record.
+        for url, (timestamp, fields, table, row_id) in searches.items():
+            if term := search_term(url):
+                yield browser_row_record(
+                    context,
+                    "browser-search",
+                    path,
+                    timestamp=timestamp,
+                    timestamp_kind="search-url-last-visited",
+                    timestamp_basis=str(fields.get("timestamp_timezone") or "UTC"),
+                    fields={"term": term, "normalized_term": term.lower(), "url": url, "search_engine_host": fields["domain"]},
+                    source_table=table,
+                    source_row_id=row_id,
+                )
         if decoded.errors and not decoded.rows:
             record = browser_parse_error_record(context, path, reason="webcache-ese-rows-not-decoded")
             record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})

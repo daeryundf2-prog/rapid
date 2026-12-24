@@ -160,7 +160,9 @@ AI_SERVICE_DOMAIN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 M365_COPILOT_CHAT_HOST = "m365.cloud.microsoft"
 M365_COPILOT_CHAT_PATH = "/chat"
 QUERY_HINT_KEYS = ("q", "query", "prompt", "text", "message", "ask", "p")
-SEARCH_HOST_HINTS = ("google.", "bing.com", "duckduckgo.com", "naver.com", "daum.net", "yahoo.")
+# Query field that holds the search words, by the search engine host it belongs to.
+SEARCH_QUERY_KEYS = {"google.": "q", "bing.com": "q", "duckduckgo.com": "q", "naver.com": "query", "daum.net": "q", "yahoo.": "p"}
+SEARCH_HOST_HINTS = tuple(SEARCH_QUERY_KEYS)
 EMAIL_HOST_HINTS = ("mail.google.com", "outlook.live.com", "outlook.office.com", "mail.naver.com", "mail.daum.net")
 SOCIAL_HOST_HINTS = ("facebook.com", "instagram.com", "x.com", "twitter.com", "threads.net", "linkedin.com")
 CLOUD_HOST_HINTS = ("drive.google.com", "onedrive.live.com", "dropbox.com", "icloud.com", "box.com")

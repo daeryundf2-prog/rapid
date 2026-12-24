@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts.windows import browser_cache as cache
 from rapidtriage.artifacts.windows import browser_webcache as webcache
+from rapidtriage.artifacts.windows.browser.webcache import collect_webcachev01_artifacts
 from rapidtriage.artifacts.windows import browser_webstorage as storage
 from tests import browser_cache_fixtures as cfx
 from tests import messenger_fixtures as mfx
@@ -310,6 +311,26 @@ class WebCacheRowTests(_Temp):
         self.assertEqual((first["last_visited_at"], first["timestamp_timezone"]), (LOCAL_NEXT_SECOND, "local-unknown"))
         capped = webcache.decode_webcache(path, max_rows=2)
         self.assertEqual((len(capped.rows), capped.truncated, capped.containers[0]["row_count"]), (2, True, 3))
+
+    def test_searches_in_internet_explorer_have_rows_of_their_own(self) -> None:
+        """Internet Explorer stores no search terms, so the result pages in its history are the record. In the CFReDS 2015
+        "Data Leakage Case" (answer 16) half of the searches, "anti-forensic tools" among them, were made there."""
+        result_page = "http://www.bing.com/search?q=anti-forensic+tools&qs=n&form=QBLH&pq=anti-forensic+tools"
+        rows = [
+            {"EntryId": 1, "ModifiedTime": FILETIME, "Url": "Visited: alice@" + result_page},
+            {"EntryId": 2, "ModifiedTime": FILETIME, "Url": "Visited: alice@https://www.google.com/webhp?hl=en&q=first#hl=en&q=how+to%20delete"},
+            {"EntryId": 3, "ModifiedTime": FILETIME, "Url": "Visited: alice@https://www.google.com/url?q=http://a.example/&sa=U"},
+            {"EntryId": 4, "ModifiedTime": FILETIME, "Url": "Visited: alice@https://shop.example/list?q=lamp"},
+        ]
+        daily = [{"EntryId": 9, "AccessedTime": FILETIME, "ModifiedTime": FILETIME, "Url": ":2023111420231115: alice@" + result_page}]
+        path = self.database(
+            [{"ContainerId": 9, "Name": "MSHist012023111420231115"}, {"ContainerId": 10, "Name": "History"}], {9: daily, 10: rows}
+        )
+        searches = [row.details for row in collect_webcachev01_artifacts(path.parent) if row.artifact_type == "browser-search"]
+        self.assertEqual(
+            [(row["term"], row["timestamp"], row["search_engine_host"], row["source_row_id"]) for row in searches],
+            [("anti-forensic tools", INSTANT, "www.bing.com", 1), ("how to delete", INSTANT, "www.google.com", 2)],
+        )
 
     def test_daily_history_has_the_visit_in_utc_and_in_local_time(self) -> None:
         """libmsiecf, "MSIE Cache File (index.dat) format": History (daily) holds the last visit in UTC and in the local
