@@ -861,20 +861,23 @@
   group or account that was changed; lock and unlock (4800, 4801), task registration (106) and Defender detection (1116)
   rows name their account, 4697 the account the service runs as, and 4740 the calling computer as the workstation instead
   of as a domain. Event exports in UTF-16 or the Korean code page (CSV, JSON, JSONL) are read.
-- Suspicious commands are found as Windows records them: encoded PowerShell with `.exe`, a path or other options before
-  `-enc` (also `-e`, `-ec`), `IEX(` and `vssadmin.exe`, in event detections and in the typed PowerShell history. A member
-  added to a universal group (4756, for example Enterprise Admins) is a detection like the other groups.
-- Registry: USB disks that use UASP (most external SSDs) are listed as USB devices with their serial number and drive
-  letter. Autostart commands stored as expandable text in a `.reg` file are shown as text and scored; commands below
-  `RunOnceEx` sections are listed. Windows XP hives give the drive letter of a USB stick, the user of a hive below
-  `Documents and Settings`, the file dialog history and the Search Assistant terms. UserAssist paths of 32-bit Windows
-  show `%PROGRAMFILES%`.
+- Suspicious commands are found as Windows records them: encoded PowerShell with `.exe`, a path or other options
+  before `-enc` (also `-e`, `-ec`), `IEX(` and `vssadmin.exe`, in event detections and in the typed PowerShell
+  history; the encoded text has to decode. A member added to a universal group (4756, for example Enterprise Admins)
+  is a detection like the other groups.
+- Registry: USB disks that use UASP (most external SSDs) are listed as USB devices with their serial number, and their
+  drive letter where the registry records the device path. A `.reg` string cut at a line break is marked. Autostart
+  commands stored as expandable text in a `.reg` file are shown as text and scored; commands below `RunOnceEx`
+  sections are listed. Windows XP hives give the drive letter of a USB stick, the user of a hive below `Documents and
+  Settings`, the file dialog history and the Search Assistant terms. UserAssist paths of 32-bit Windows show
+  `%PROGRAMFILES%`.
 - Remote Desktop: the computers a user connected to are read from `NTUSER.DAT`, and `.reg` files also give the typed
   computers and the user name of each server. Older `setupapi.dev.<date>.log` files are read as well.
 - Browsers: WebCache rows lost to damage or limits are reported beside the rows that were read; host entries of the
   Internet Explorer history name their site; search terms keep `+`, `%` and Korean letters.
-- Mobile exports in the Korean code page or UTF-16 keep their letters, and a mobile or cloud export cut inside its last
-  letter is no longer read as Korean code page text. Use `--resume` to correct the rows of an earlier run.
+- Mobile exports in the Korean code page or UTF-16 keep their letters, and a mobile, cloud or event export cut inside
+  its last letter is read up to there. Exports that read as UTF-8 and as Korean code page text are marked as
+  uncertain. Use `--resume` to correct the rows of an earlier run.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
