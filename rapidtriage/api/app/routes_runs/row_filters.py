@@ -52,7 +52,7 @@ def row_conditions_or_422(
 
 
 GEO_ARTIFACTS_ONLY = (
-    "geo(위치 상자) 조건은 아티팩트 목록(/artifacts)에서만 쓸 수 있습니다 — 파일·타임라인 행에는 좌표가 없습니다"
+    "geo(위치 상자) 조건은 아티팩트 목록(/artifacts)에서만 쓸 수 있습니다. 파일·타임라인 행에는 좌표가 없습니다"
 )
 
 

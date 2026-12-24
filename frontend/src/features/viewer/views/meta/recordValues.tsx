@@ -64,7 +64,8 @@ export function NestedValue({
       </dl>
     );
   }
-  const entries = Object.entries(value);
+  const entries = Object.entries(value).filter(([, v]) => v !== null && v !== undefined && v !== "");
+  if (entries.length === 0) return <>—</>;
   const labels = sectionLabels(entries.map(([k]) => k));
   const list = (
     <dl className="viewer-dl viewer-dl-nested">

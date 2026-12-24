@@ -146,7 +146,7 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
         if not raw or raw in seen:
             continue
         seen.add(raw)
-        path = Path(raw)
+        path = Path(scope.locate(raw))
         if path.suffix.lower() not in IMAGE_EXTS or not path.is_file():
             continue
         resolved = path.resolve()

@@ -46,7 +46,7 @@ const toggle = (name: string) => screen.getByRole("button", { name });
 /** The "cannot show here" block (reason + 원본 열기) that replaces the frame. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
-describe("DocumentView — PDF", () => {
+describe("DocumentView: PDF", () => {
   it("frames the original's bytes as application/pdf, whatever type the server declared", async () => {
     const calls = installFetch({
       "source-file": () => new Response("%PDF-1.7\n1 0 obj", { headers: { "content-type": "text/html" } }),
@@ -206,7 +206,7 @@ describe("DocumentView — PDF", () => {
   });
 });
 
-describe("DocumentView — other documents", () => {
+describe("DocumentView: other documents", () => {
   it("shows the extracted text of a DOCX with no PDF toggle", () => {
     const calls = installFetch({});
     show(preview({ name: "memo.docx", extension: ".docx", preview_type: "text", text: "메모 본문" }));

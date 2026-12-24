@@ -19,7 +19,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from .media import NativeImageError
 
@@ -233,6 +233,15 @@ class ClusterTable:
         return entries[index] & self._mask
 
 
+class EarlierEntry(NamedTuple):
+    """A file as an older state of a write-once disc shows it."""
+
+    node: FatNode
+    path: str
+    current_path: str
+    """Where the same content is now or was shown last under another name; empty when nowhere."""
+
+
 class FatFamilyVolume:
     """What FAT12/16/32 and exFAT have in common: a cluster heap and a table that chains its clusters."""
 
@@ -396,6 +405,16 @@ class FatFamilyVolume:
             runs.append((start, cluster - start))
         method = "contiguous-recorded" if node.contiguous else "contiguous-assumed" if len(runs) < 2 else "next-free-assumed"
         return runs, taken, method
+
+    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str]:
+        """``(content, bytes, method)`` of a deleted ``node``; no bytes when nothing of it is left."""
+        runs, clusters, method = self.recoverable_runs(node)
+        size = min(node.size, clusters * self.cluster_size)
+        return self.read_runs(runs, size if node.valid_size is None else min(size, node.valid_size)), size, method
+
+    def earlier_entries(self) -> Iterator[EarlierEntry]:
+        """Files that only an older state of the volume shows; FAT and exFAT keep none."""
+        return iter(())
 
     def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
         """``(cluster, foreign)`` of the free clusters, none of them in ``known``, that begin a directory no

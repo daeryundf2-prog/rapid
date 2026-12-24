@@ -17,7 +17,7 @@ CASE_FIELD_LABELS = {
     "case_number": "사건 번호",
     "name": "사건명",
     "case_type": "사건 유형",
-    "examiner": "검사관",
+    "examiner": "분석관",
     "requester": "의뢰처",
     "organization": "소속",
     "description": "설명",

@@ -37,16 +37,13 @@ it("shows processing counts and only the file types present, never a rule or sea
   expect(screen.getByTestId("summary-reviewable").textContent).not.toContain("동영상");
   expect(screen.getByTestId("summary-records").textContent).toContain("5,678건");
   expect(screen.getByTestId("summary-timeline").textContent).toContain("90건");
-  expect(screen.getByTestId("summary-exceptions").textContent).toContain("2건");
   expect(screen.getByTestId("processing-summary").textContent).not.toContain("적중 7");
   expect(calls.map((call) => call.url)).toEqual([expect.stringContaining("/api/runs/r1/summary")]);
   fireEvent.click(screen.getByTestId("summary-records"));
   expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "artifacts" });
-  fireEvent.click(screen.getByTestId("summary-exceptions"));
-  expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "process" });
 });
 
-it("leaves out the problem line when processing reported none", async () => {
+it("reads the whole image as the scope", async () => {
   mockFetch({
     "GET /api/runs/r3/summary": {
       root: "C:/out/_e01/fs",
@@ -60,7 +57,6 @@ it("leaves out the problem line when processing reported none", async () => {
   });
   renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" />);
   await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("이미지 전체"));
-  expect(screen.queryByTestId("summary-exceptions")).toBeNull();
 });
 
 it("says the summary could not be read instead of showing zeros", async () => {

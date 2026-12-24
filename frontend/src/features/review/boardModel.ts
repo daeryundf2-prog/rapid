@@ -1,13 +1,8 @@
-/**
- * Facts the 검토 panel and the 보고 page read from the review board's rows (design review F12/F16):
- * who set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
- * decisions carry no name, and how far the evidence hashes are verified.
- */
-
 import { useQuery } from "@tanstack/react-query";
 import type { CaseEvidence } from "../../api/cases";
 import { fetchReviewRows } from "../../api/collections";
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
+import { loadEvidenceView } from "../../state/evidenceView";
 import { decidedByText, reviewCollection } from "../grid/columns/review";
 import { UNNAMED_REVIEWER_LABEL } from "./author";
 
@@ -19,7 +14,10 @@ export function useReviewBoardRows(runId: string | null) {
   return useQuery({
     queryKey: ["review-map", runId, "board-rows"],
     queryFn: async ({ signal }) => {
-      const page = await fetchReviewRows(runId as string, signal);
+      const [page] = await Promise.all([
+        fetchReviewRows(runId as string, signal),
+        loadEvidenceView(runId as string),
+      ]);
       return page.rows.map((raw, index) => reviewCollection.mapRow(raw, index, { ref: { id: "review" } }));
     },
     enabled: runId !== null,
@@ -28,7 +26,6 @@ export function useReviewBoardRows(runId: string | null) {
   });
 }
 
-/** 판정자 column filter (URL `cf=reviewer:<name>`): rows whose verdict that reviewer set ("이름 없음" included). */
 export function reviewerFilter(label: string): ColumnFilter[] {
   return [{ col: "reviewer", op: ":", value: label }];
 }

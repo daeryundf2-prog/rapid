@@ -54,7 +54,7 @@ const railButton = (page: Page, name: string) =>
 test("Q-IA-2: an old collection link redirects to its stage URL (same view, same row)", async ({ page }) => {
   test.skip(!runId, "sample case could not be created");
   await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail — rebuild static first");
+  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
   const row = encodeURIComponent("files||/candidates/0||");
   await page.evaluate(
     ([run, r]) => {
@@ -77,7 +77,7 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
   test.skip(!analysesAvailable, "backend without /api/runs/{id}/analyses (plan §3.1)");
 
   await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail — rebuild static first");
+  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
   await page.evaluate((run) => {
     window.location.hash = `#/case/${run}/process/carve`;
   }, runId);
@@ -145,7 +145,7 @@ test("Q-IA-1 / review 16–17: Alt+n switches stage with focus on the panel head
 }) => {
   test.skip(!runId, "sample case could not be created");
   await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail — rebuild static first");
+  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
   await page.evaluate((run) => {
     window.location.hash = `#/case/${run}/explore/files`;
   }, runId);

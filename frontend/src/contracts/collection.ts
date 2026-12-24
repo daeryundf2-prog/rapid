@@ -71,6 +71,12 @@ export interface ColumnFilter {
   value: string;
 }
 
+export const MAIL_CATEGORY = "mail";
+
+export function sortsAcrossKinds(ref: { kind?: string; category?: string }): boolean {
+  return !ref.kind && ref.category === MAIL_CATEGORY;
+}
+
 /** Server sort key: `timestamp` or `details.<name>`; URL `sort=<key>:<order>`. */
 export interface ServerSort {
   key: string;

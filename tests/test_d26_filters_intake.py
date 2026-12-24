@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.cli import main, runops
-from rapidtriage.core.run.markdown import apply_report_disclosures
+from rapidtriage.core.run_report import build_run_report
 from tests.test_d16_ntfs_usb import HiveWriter, Key, storage, usb
 from tests.test_parser_quality_eventlog import Event, EvtxWriter, filetime, u32, wstr
 from tests.test_parser_quality_prefetch_lnk import (
@@ -287,8 +287,9 @@ class D26ScanScopeSummaryTests(D26RunMixin, unittest.TestCase):
 
     def test_report_overview_states_scanned_files_and_unindexed_documents(self) -> None:
         report = (self.output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("- 스캔 파일: 10", report)
-        self.assertIn("- 문서 후보: 4 (텍스트 색인 2, 미색인 2 [이진 본문 제외 2건], 암호화 0, 키워드 일치 0)", report)
+        self.assertIn("| 파일 | 10개 |", report)
+        self.assertIn("| 문서 | 4건 (본문 색인 2건, 색인 못 함 2건) |", report)
+        self.assertIn("문서 4건 중 2건은 본문을 검색 색인에 넣지 못해 검색 결과에 나오지 않습니다. 사유: 글자가 아닌 내용 2건.", report)
 
     def test_summary_line_falls_back_without_per_status_split(self) -> None:
         payload = {
@@ -302,8 +303,9 @@ class D26ScanScopeSummaryTests(D26RunMixin, unittest.TestCase):
             "스캔 파일: 7  문서 후보: 3  텍스트 색인: 1  미색인: 2 (암호화 2건)  "
             "키워드 일치: 1  파일 후보: 2",
         )
-        markdown = apply_report_disclosures("# r\n\n- 문서 키워드 일치: 1\n", {**payload, "plan": None})
-        self.assertIn("- 스캔 파일: 7\n- 문서 후보: 3 (텍스트 색인 1, 미색인 2 [암호화 2건]", markdown)
+        report = build_run_report(payload)
+        self.assertIn("| 문서 | 3건 (본문 색인 1건, 색인 못 함 2건) |", report)
+        self.assertIn("암호화되어 열지 못함 2건", report)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")

@@ -8,12 +8,12 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import __version__
+from .write_probe import probe_write
 from .wsl import WSL_DRIVE_WARNING, warn_wsl_drive_paths
 
 ToolResolver = Callable[[str], str | None]
@@ -250,9 +250,7 @@ def check_app_data_dir(app_data_dir: Path, *, write_probe: bool) -> DoctorCheck:
         )
     try:
         target.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(prefix="rapidtriage-doctor-", dir=target, delete=True) as handle:
-            handle.write(b"ok")
-            handle.flush()
+        probe_write(target)
         return DoctorCheck(
             name="app-data-dir",
             category="storage",
@@ -354,26 +352,28 @@ def check_e01_tools(tool_resolver: ToolResolver) -> DoctorCheck:
 
 
 def check_email_tools(tool_resolver: ToolResolver) -> DoctorCheck:
-    """PST/OST normalisation (r2 M2): libpff ``pffexport`` or libpst ``readpst`` on PATH."""
+    """PST/OST reading needs nothing installed; pffexport/readpst are optional second readers."""
+    from ..artifacts.email_pst import external_tools_enabled
+
     tools = ("pffexport", "readpst")
     resolved = {tool: tool_resolver(tool) for tool in tools}
     available = [tool for tool, path in resolved.items() if path is not None]
-    details = {"tools": resolved, "available": available}
-    if not available:
-        return DoctorCheck(
-            name="tools:email-pst",
-            category="email",
-            status=WARN,
-            summary="PST/OST 도구 없음: pffexport·readpst가 없어 Outlook 메일함은 컨테이너 인벤토리만 만듭니다.",
-            details=details,
-            remediation="libpff(pffexport) 또는 libpst(readpst)를 설치해 PATH에 두고 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1로 처리 작업을 실행하면 PST/OST를 메일·일정·연락처·첨부 행으로 변환합니다.",
-        )
+    enabled = external_tools_enabled()
+    summary = "PST/OST/MSG는 내장 판독기로 읽습니다. 따로 설치할 프로그램이 없습니다."
+    status, remediation = OK, None
+    if enabled and available:
+        summary = f"PST/OST를 외부 도구({', '.join(available)})로 읽도록 켜져 있습니다. 도구가 실패하면 내장 판독기로 읽습니다."
+    elif enabled:
+        status = WARN
+        summary = "PST/OST 외부 도구가 켜져 있지만 pffexport·readpst가 없어 내장 판독기로 읽습니다."
+        remediation = "외부 도구가 필요하면 libpff(pffexport) 또는 libpst(readpst)를 PATH에 두고, 아니면 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS 환경 변수를 지우세요."
     return DoctorCheck(
         name="tools:email-pst",
         category="email",
-        status=OK,
-        summary=f"{', '.join(available)} 있음 — 처리 작업에서는 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1일 때만 사용",
-        details=details,
+        status=status,
+        summary=summary,
+        details={"reader": "builtin", "external_tools_enabled": enabled, "tools": resolved, "available": available},
+        remediation=remediation,
     )
 
 

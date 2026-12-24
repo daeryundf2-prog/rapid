@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ...core.app_data_coverage import scan_unclaimed_app_data
+from ...core.moved_run import evidence_locator
+from ...core.report_disclosures import stopped_tasks
+from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
@@ -33,7 +36,7 @@ PARTIAL_PARSER_REASON_IDS = frozenset(
     {"row-truncated", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
 )
 PARTIAL_PARSER_REASON_ID = "parser-partial"
-PARTIAL_PARSER_LABEL_KO = "일부만 해석한 파서"
+PARTIAL_PARSER_LABEL_KO = "일부만 읽은 자료"
 PARTIAL_PARSER_MISSING_KO = "건너뛴 항목 해석"
 
 DOC_ENCRYPTED_REASON_ID = "doc-encrypted"
@@ -55,6 +58,12 @@ def _documents_encrypted_count(summary: Mapping[str, object] | None) -> int:
     return int(count) if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
 
 
+def _image_files_left_out(summary: Mapping[str, object] | None) -> int:
+    source = summary.get("source") if isinstance(summary, Mapping) else None
+    count = source.get("extraction_left_out") if isinstance(source, Mapping) else None
+    return count if isinstance(count, int) else 0
+
+
 def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str, int]:
     """``{app folder: unclaimed store count}`` (N11); ``{}`` on a missing/unreadable root."""
     if not isinstance(summary, Mapping):
@@ -64,7 +73,7 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     if not root:
         return {}
     try:
-        return scan_unclaimed_app_data(Path(str(root)))
+        return scan_unclaimed_app_data(Path(evidence_locator(summary)(str(root))))
     except OSError:
         # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
         return {}
@@ -111,6 +120,27 @@ def build_unanalyzed_summary(
                 "count": partial_count,
                 "missing_ko": ", ".join(sorted(partial_limit_labels)) or PARTIAL_PARSER_MISSING_KO,
                 "detail_ko": sorted(partial_providers),
+            }
+        )
+    stopped = stopped_tasks(run_summary) if run_summary else []
+    if stopped:
+        items.append(
+            {
+                "reason_id": "task-stopped",
+                "label_ko": "멈춰서 처리하지 않은 항목",
+                "count": len(stopped),
+                "missing_ko": "이어서 실행",
+                "detail_ko": [step_label(task) for task in stopped],
+            }
+        )
+    left_out = _image_files_left_out(run_summary)
+    if left_out:
+        items.append(
+            {
+                "reason_id": "image-not-copied",
+                "label_ko": "증거 이미지에서 꺼내지 못한 파일",
+                "count": left_out,
+                "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
             }
         )
     encrypted = _documents_encrypted_count(run_summary)

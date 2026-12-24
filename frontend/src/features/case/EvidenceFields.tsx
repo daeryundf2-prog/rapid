@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { BrowsePanel } from "./BrowsePanel";
-import { EVIDENCE_TYPES, type EvidenceDraft, type EvidenceErrors } from "./wizardModel";
+import { EVIDENCE_TYPES, type EvidenceDraft, type EvidenceErrors, evidenceTypeOf } from "./wizardModel";
 
 export function EvidenceFields({
   draft,
@@ -29,6 +29,8 @@ export function EvidenceFields({
   const id = (name: string) => `${idPrefix}-${name}`;
   const set = <K extends keyof EvidenceDraft>(key: K, value: EvidenceDraft[K]) =>
     onChange({ ...draft, [key]: value });
+  const setPath = (path: string, folder?: boolean) =>
+    onChange({ ...draft, path, sourceType: evidenceTypeOf(path, folder) ?? draft.sourceType });
   const shown = (key: keyof EvidenceErrors) => (showErrors || touched[key] ? errors[key] : undefined);
   const touch = (key: string) => setTouched((t) => ({ ...t, [key]: true }));
   const numberError = shown("evidenceNumber");
@@ -91,7 +93,7 @@ export function EvidenceFields({
             aria-describedby={pathError ? id("path-error") : undefined}
             disabled={locked}
             onBlur={() => touch("path")}
-            onChange={(e) => set("path", e.target.value)}
+            onChange={(e) => setPath(e.target.value)}
           />
           {locked ? null : (
             <button
@@ -114,8 +116,8 @@ export function EvidenceFields({
       {browsing && !locked ? (
         <BrowsePanel
           initialPath={draft.path}
-          onPick={(path) => {
-            set("path", path);
+          onPick={(path, kind) => {
+            setPath(path, kind === "directory" && draft.sourceType !== "mobile");
             setBrowsing(false);
           }}
         />
@@ -141,12 +143,12 @@ export function EvidenceFields({
           disabled={locked}
           onChange={(e) => set("verifyHash", e.target.checked)}
         />{" "}
-        해시 검증 (파일 증거의 MD5·SHA-1·SHA-256을 백그라운드에서 계산)
+        해시 계산 (MD5·SHA-1·SHA-256, 이미지나 파일 증거만)
       </label>
       {draft.verifyHash && draft.sourceType === "e01" ? (
         <p className="case-reason">
-          E01은 이미지 파일(컨테이너) 바이트의 해시를 계산해 기록합니다. 획득 기록의 매체 해시와는 값이 달라
-          비교하지 않습니다.
+          이미지에 저장된 획득 해시와 비교합니다. 처리와 함께 진행하고, 남은 시간은 접수 화면의 증거 목록에
+          나옵니다.
         </p>
       ) : null}
       {draft.verifyHash && draft.sourceType !== "e01" ? (

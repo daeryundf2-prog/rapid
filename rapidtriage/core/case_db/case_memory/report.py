@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 
 from ...report_markdown import markdown_code, markdown_text
+from ...report_text import REVIEW_LABELS, label
 from .drafts import CLAIM_LABELS, KIND_LABELS, UNRESOLVED_TARGET
 from .reads import (
     _entries,
@@ -70,12 +71,19 @@ def case_memory_report(
 _WARNING_TEXT = {
     "verdict-changed": "근거 행의 판정이 메모 작성 뒤 바뀜",
     "hash-mismatch": "근거 행 내용이 메모 작성 당시와 다름(행 해시 불일치)",
-    "row-missing": "근거 행을 처리 작업 출력에서 찾지 못함",
+    "row-missing": "근거 행을 처리 결과에서 찾지 못함",
     "unresolved": "재처리 뒤 근거 행을 다시 잇지 못함",
     "audit-mismatch": "메모 내용·작성자·근거가 작성 당시 감사 기록과 다름(케이스 DB를 직접 고친 흔적)",
     "state-unrecorded": "메모 상태가 기록된 변경 이력과 맞지 않음(케이스 DB를 직접 고친 흔적)",
     "entry-missing": "감사 기록에 있는 메모가 케이스 DB에 없음(케이스 DB를 직접 고친 흔적)",
 }
+
+
+_ROW_CHECK = {"ok": "작성 당시와 같음", "hash-mismatch": "작성 당시와 다름", "row-missing": "찾지 못함"}
+
+
+def _verdict(status: object) -> str:
+    return label(REVIEW_LABELS, status)
 
 
 def case_memory_markdown(report: Mapping[str, object]) -> str:
@@ -85,13 +93,16 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
     lines = [
         "## 부록. 분석 메모(참고)",
         "",
-        "이 부록은 분석 과정의 작업 기록(분석 메모)이며 증거가 아니다. 행의 판정은 검토 표시가 정본이다.",
-        "메모상 사실은 근거 행 로케이터와 작성 당시 행 SHA-256에 묶여 있다. "
-        + ("보고서를 만들 때 근거 행을 처리 작업 출력에서 다시 읽어 해시와 현재 판정을 확인했다." if report.get("rows_rechecked")
-           else "근거 행의 현재 판정을 확인했다(행 해시 재확인은 처리 작업 보고서에서 한다)."),
-        "작성자는 기록된 그대로 적는다. 에이전트가 쓴 항목은 `agent:<이름>`(사람이 돌린 에이전트는 `agent:<이름>@<사람>`)이다. 시각은 UTC다.",
-        f"대체된 항목 {int(closed.get('superseded') or 0)}건과 철회된 항목 {int(closed.get('withdrawn') or 0)}건은 싣지 않았다"  # type: ignore[union-attr]
-        "(감사 기록에는 남아 있다).",
+        "이 부록은 분석 과정의 작업 기록(분석 메모)이며 증거가 아닙니다. 항목의 판정은 검토 표시를 따릅니다.",
+        "",
+        "메모상 사실은 근거 행의 위치와 작성 당시 행의 SHA-256에 묶여 있습니다. "
+        + ("보고서를 만들 때 근거 행을 처리 결과에서 다시 읽어 해시와 현재 판정을 확인했습니다." if report.get("rows_rechecked")
+           else "근거 행의 현재 판정을 확인했습니다(행 해시는 처리 작업 보고서에서 다시 확인합니다)."),
+        "",
+        "작성자는 기록된 그대로 적습니다. AI 도우미가 쓴 항목은 `agent:이름`, 사람이 실행한 도우미는 `agent:이름@사람`입니다. 시각은 UTC입니다.",
+        "",
+        f"대체된 항목 {int(closed.get('superseded') or 0)}건과 철회된 항목 {int(closed.get('withdrawn') or 0)}건은 싣지 않았습니다"  # type: ignore[union-attr]
+        "(감사 기록에는 남아 있습니다).",
         "",
     ]
     warnings = list(report.get("warnings") or [])  # type: ignore[call-overload]
@@ -100,12 +111,12 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
         for warning in warnings:
             detail = _WARNING_TEXT.get(str(warning.get("type")), str(warning.get("type")))
             if warning.get("type") == "verdict-changed":
-                detail += f": {warning['was']} → {warning['now']} ({warning['by']}, {warning['at']})"
+                detail += f": {_verdict(warning['was'])} → {_verdict(warning['now'])} ({warning['by']}, {warning['at']})"
             located = f" 근거 {markdown_code(warning['locator'])}" if warning.get("locator") else ""
             lines.append(f"- {markdown_code(warning['citation_id'])}{located}: {markdown_text(detail)}")
         lines.append("")
     if not entries:
-        lines.extend(["실을 분석 메모가 없다.", ""])
+        lines.extend(["실을 분석 메모가 없습니다.", ""])
         return "\n".join(lines)
     for kind, title in REPORT_SECTIONS:
         group = [entry for entry in entries if entry["kind"] == kind]
@@ -131,10 +142,10 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
                     str(source.get("event_type") or ""),
                     str(source.get("row_time") or ""),
                     f"행 SHA-256 {str(source['row_sha256'])[:16]}…",
-                    f"재확인 {check.get('status')}" if check and check.get("status") != "unresolved" else "",
+                    f"다시 확인: {_ROW_CHECK.get(str(check.get('status')), check.get('status'))}" if check and check.get("status") != "unresolved" else "",
                     "재처리 근거 미연결" if source["target_type"] == UNRESOLVED_TARGET else
-                    f"판정 {source.get('verdict_status') or 'unreviewed'}"
-                    + (f" → 지금 {verdict.get('status')}" if verdict and _verdict_changed(source, verdict) else ""),
+                    f"판정 {_verdict(source.get('verdict_status') or 'unreviewed')}"
+                    + (f" → 지금 {_verdict(verdict.get('status'))}" if verdict and _verdict_changed(source, verdict) else ""),
                 ]
                 lines.append(f"  - 근거: {markdown_text(' · '.join(part for part in parts if part))}")
         lines.append("")

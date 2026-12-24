@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from .json_safe import json_default
+from .stream_digest import update_digests
 
 ARTIFACT_RECORD_SCHEMA = "ArtifactRecordV1"
 REQUIRED_ARTIFACT_RECORD_FIELDS = {
@@ -35,8 +36,11 @@ ARTIFACT_RECORD_FIELDS_SOURCE = "details"
 # inserting or removing another row never changes an id (r3; the r2 scheme
 # hashed the row position), and without decoder-engine provenance keys (v3;
 # v2 hashed them). See docs/rapidtriage-output-schemas.md.
-ARTIFACT_ID_SCHEME = "content-sha256-v3"
+ARTIFACT_ID_SCHEME = "content-sha256-v4"
+"""v4 leaves out what only identifies the extracted copy (:func:`without_copy_host_times`); v3 hashed it."""
+ARTIFACT_ID_SCHEME_V3 = "content-sha256-v3"
 ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
+ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME)
 ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
     {
         "source_index",
@@ -64,6 +68,48 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
     "native_e01_extract_engine",
     "native_memscan_engine",
 )
+
+
+# WHY: an extracted evidence file keeps its modification time only. The run that extracts it creates the copy (a new
+# file number, creation time and folder time), and reading it moves its access time, so two runs of one image never
+# agree on these.
+COPY_HOST_TIME_KEYS: Mapping[str, frozenset[str]] = {
+    "webshell_timeline_correlation": frozenset({"source_accessed_at", "source_metadata_changed_at"}),
+}
+"""Per block of a row's ``details``: the members that hold the access or creation time of the file that was read."""
+COPY_HOST_DETAIL_KEYS = frozenset({"profile_modified_at"})
+"""Members of ``details`` itself: the time of a user profile folder, which no extraction sets."""
+COPY_HOST_FILE_KEYS = frozenset({"st_dev", "st_ino", "st_ctime_ns"})
+BROWSER_ROW_BLOCKS = ("history", "downloads")
+"""Lists in a browser summary's ``details`` whose rows name the database files they were read from (``sqlite_snapshot``)."""
+
+
+def without_copy_host_times(details: dict[str, object]) -> dict[str, object]:
+    """``details`` without what only identifies the copy that was read; the same object when it has none."""
+    if not COPY_HOST_DETAIL_KEYS.isdisjoint(details):
+        details = {key: value for key, value in details.items() if key not in COPY_HOST_DETAIL_KEYS}
+    for block_name, names in COPY_HOST_TIME_KEYS.items():
+        block = details.get(block_name)
+        if isinstance(block, Mapping):
+            details = {**details, block_name: _without(block, names)}
+    for block_name in BROWSER_ROW_BLOCKS:
+        rows = details.get(block_name)
+        if isinstance(rows, list) and any(isinstance(row, Mapping) and "sqlite_snapshot" in row for row in rows):
+            details = {**details, block_name: [_without_copied_files(row) for row in rows]}
+    return details
+
+
+def _without(members: Mapping[str, object], names: frozenset[str]) -> dict[str, object]:
+    return {key: value for key, value in members.items() if key not in names}
+
+
+def _without_copied_files(row: object) -> object:
+    snapshot = row.get("sqlite_snapshot") if isinstance(row, Mapping) else None
+    files = snapshot.get("files") if isinstance(snapshot, Mapping) else None
+    if not isinstance(files, list):
+        return row
+    kept = [_without(item, COPY_HOST_FILE_KEYS) if isinstance(item, Mapping) else item for item in files]
+    return {**row, "sqlite_snapshot": {**snapshot, "files": kept}}
 
 
 def evidence_details(row: Mapping[str, object]) -> object:
@@ -521,12 +567,11 @@ def adapt_artifact_row(
         index=index,
         case_id=case_id,
         source_id=kind,
+        include_fields=include_fields,
         id_allocator=id_allocator,
     )
-    errors = validate_artifact_record(artifact_record)
-    if not include_fields:
-        artifact_record.pop("fields", None)
-        artifact_record["fields_source"] = ARTIFACT_RECORD_FIELDS_SOURCE
+    # WHY: a stored artifact envelope lacks only ``fields``, an object that its readers rebuild from the row.
+    errors = validate_artifact_record(artifact_record if include_fields else {**artifact_record, "fields": {}})
     adapted = dict(row)
     adapted["artifact_record"] = artifact_record
     if errors:
@@ -664,7 +709,8 @@ def artifact_content_digest(
     scheme: str = ARTIFACT_ID_SCHEME,
 ) -> str:
     """sha256 over the row content that identifies it (no row position). ``scheme``
-    ``content-sha256-v2`` keeps the decoder-engine provenance keys (ids written before v3)."""
+    ``content-sha256-v3`` keeps the host times of an extracted copy (ids written before v4),
+    ``content-sha256-v2`` also the decoder-engine provenance keys (ids written before v3)."""
     keep_engine_keys = scheme == ARTIFACT_ID_SCHEME_V2
     source = record_core.get("source") if isinstance(record_core.get("source"), Mapping) else {}
     stable_details = {
@@ -673,6 +719,8 @@ def artifact_content_digest(
         if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS
         and (keep_engine_keys or not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES))
     }
+    if scheme == ARTIFACT_ID_SCHEME:
+        stable_details = without_copy_host_times(stable_details)
     material = {
         "family": record_core.get("artifact_family"),
         "type": record_core.get("artifact_type"),
@@ -703,10 +751,10 @@ def rekey_artifact_ids(rows: Iterable[Mapping[str, object]]) -> Iterator[dict[st
     """Per stored row of one output (in output order), its id under each scheme.
 
     ``rows`` are profile-expanded rows of one per-kind output (``iter_artifact_output_rows``).
-    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2`` and
-    ``content-sha256-v3`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
+    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2``, ``-v3`` and
+    ``-v4`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
     schemes whose id equals the stored one. Rows without an ArtifactRecordV1 are skipped."""
-    allocators = {ARTIFACT_ID_SCHEME_V2: ArtifactIdAllocator(), ARTIFACT_ID_SCHEME: ArtifactIdAllocator()}
+    allocators = {scheme: ArtifactIdAllocator() for scheme in ARTIFACT_ID_SCHEMES}
     for index, row in enumerate(rows):
         record = row.get("artifact_record")
         if not isinstance(record, Mapping):
@@ -737,9 +785,8 @@ def read_jsonl_artifacts(path: Path) -> Iterable[dict[str, object]]:
             yield payload
 
 
-def sha256_file(path: Path, *, chunk_size: int = 1024 * 1024) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(chunk_size), b""):
-            digest.update(chunk)
+        update_digests(handle, digest)
     return digest.hexdigest()

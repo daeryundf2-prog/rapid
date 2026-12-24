@@ -34,7 +34,7 @@ describe("Rapid UI product branding", () => {
       { runId: "run-1", collection: "files" },
       { run_id: "run-1", request: { root: "D:/evidence/sample.E01" } },
     );
-    expect(caseTitle).toBe("파일/미디어 · sample.E01 — Rapid");
+    expect(caseTitle).toBe("파일/미디어 · sample.E01 · Rapid");
     expect(caseTitle).not.toMatch(/RapidForensic|RapidTriage/);
   });
 });

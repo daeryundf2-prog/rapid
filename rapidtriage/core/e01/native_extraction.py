@@ -1,4 +1,4 @@
-"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT reader."""
+"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT/UDF reader."""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ from ..e01_extract_engine import (
     run_e01_catalog,
 )
 from ..e01_native import (
+    DISC_READER_TOOL,
     FAT_READER_TOOL,
-    MAX_NATIVE_EXTRACT_FILES,
-    NATIVE_EXTRACT_FILES_CEILING,
     NATIVE_MAX_EXTRACT_FILES_ENV,
-    NATIVE_MIN_FREE_GB_ENV,
     NATIVE_MOUNT_STRATEGY,
     ExtractProgress,
     default_native_partition,
+    deleted_file_notes,
+    existing_file_notes,
     fat_extraction_notes,
     ntfs_engine_choice,
     ntfs_engine_label,
@@ -98,7 +98,7 @@ def _extract_e01_native_fallback(
     stats = dict(result.get("stats") or {})
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = (
-        f"pyewf+{FAT_READER_TOOL}"
+        f"pyewf+{result['reader_tool']}"
         if result.get("fat_extraction")
         else E01_RUST_EXTRACT_ENGINE_LABEL
         if extract_engine.get("active") == "rust"
@@ -113,7 +113,7 @@ def _extract_e01_native_fallback(
     partition_offset = int(selected_partition.get("byte_offset") or 0)
     partition_size = int(selected_partition.get("size_bytes") or 0)
     catalog_status = (
-        {"written": False, "reason": "FAT/exFAT partition"}
+        {"written": False, "reason": "FAT, exFAT or UDF volume"}
         if result.get("fat_extraction")
         else _catalog_status(
             dict(result.get("materialization") or {}),
@@ -191,8 +191,15 @@ def native_recovered_manifest(
     extract_engine = dict(result.get("extract_engine") or {})
     fat_extraction = result.get("fat_extraction")
     notes = [note] if (note := unextracted_partitions_note(partitions)) else []
+    reading: list[str] = []
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
+    else:
+        missing, reading = native_coverage_notes(stats)
+        notes.extend(missing)
+    deleted_files = dict(result.get("deleted_files") or {})
+    existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
+    notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -206,7 +213,11 @@ def native_recovered_manifest(
         **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
+        **({"deleted_files": deleted_files} if deleted_files else {}),
+        **({"existing_files": existing_files} if existing_files else {}),
+        **({"usn_journal": usn_journal} if usn_journal else {}),
         "extraction_notes_ko": notes,
+        "extraction_reading_notes_ko": reading,
     }
 
 
@@ -219,7 +230,9 @@ def native_recovery_counts(stats: Mapping[str, object]) -> dict[str, object]:
 def native_extraction_warnings(
     result: Mapping[str, object], engine_label: str, manifest: Mapping[str, object], *, engine_note: str
 ) -> list[str]:
-    notes = [str(note) for note in manifest.get("extraction_notes_ko") or ()]
+    notes = [
+        str(note) for key in ("extraction_notes_ko", "extraction_reading_notes_ko") for note in manifest.get(key) or ()
+    ]
     fat_extraction = result.get("fat_extraction")
     damage = container_damage_warnings(dict(result.get("container_damage") or {}))
     if isinstance(fat_extraction, Mapping):
@@ -240,7 +253,7 @@ def native_extraction_warnings(
         warnings.append(str(extract_engine["notice_ko"]))
     named_streams = dict(result.get("named_streams") or {})
     notes.extend(str(item) for item in named_streams.get("warnings") or ())
-    return [*warnings, *notes, *_native_coverage_warnings(dict(result.get("stats") or {})), *damage]
+    return [*warnings, *notes, *damage]
 
 
 def _catalog_status(
@@ -277,8 +290,9 @@ def _selective_status(*, rust_engine: bool) -> dict[str, object]:
 
 
 def _native_recovery_tool(engine_label: str) -> str:
-    if engine_label.endswith(FAT_READER_TOOL):
-        return FAT_READER_TOOL
+    for tool in (FAT_READER_TOOL, DISC_READER_TOOL):
+        if engine_label.endswith(tool):
+            return tool
     return "rapid-extract" if "rapid-extract" in engine_label else "dissect.ntfs"
 
 
@@ -291,6 +305,9 @@ def native_recovery_scope(engine_label: str) -> dict[str, object]:
         "FAT or exFAT partition (allocated tree walk plus deleted directory entries, recovered under _deleted_mft/ "
         "on the assumption that their content is contiguous)"
         if engine_label.endswith(FAT_READER_TOOL)
+        else "UDF disc (its files as shown now, plus those of earlier states still recorded on a write-once disc, "
+        "recovered under _deleted_mft/)"
+        if engine_label.endswith(DISC_READER_TOOL)
         else "NTFS partition (allocated tree walk plus a best-effort deleted-record MFT sweep under _deleted_mft/)"
     )
     return {
@@ -353,76 +370,47 @@ def _native_lead_warning(engine_note: str, engine_label: str) -> str:
     )
 
 
-def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
-    """What the walk did not write, or wrote under another name or time."""
-    warnings: list[str] = []
-    if stats.get("truncated"):
-        # The active cap, applied separately to the allocated tree and to the deleted-record
-        # sweep: RAPIDTRIAGE_NATIVE_MAX_EXTRACT_FILES when set, else sized from the $MFT.
-        file_limit = int(stats.get("file_limit") or 0)
-        if stats.get("file_limit_from_env"):
-            origin = f"set by {NATIVE_MAX_EXTRACT_FILES_ENV}"
-            remedy = f"raise or unset {NATIVE_MAX_EXTRACT_FILES_ENV}"
-        else:
-            origin = (
-                f"default, sized from {int(stats.get('mft_record_count') or 0):,} $MFT records "
-                f"(floor {MAX_NATIVE_EXTRACT_FILES:,}, ceiling {NATIVE_EXTRACT_FILES_CEILING:,})"
-            )
-            remedy = f"set {NATIVE_MAX_EXTRACT_FILES_ENV} above the cap"
-        warnings.append(
-            f"Native extraction hit the {file_limit:,}-file safety cap ({origin}; "
-            f"{stats.get('truncated'):,} further entries skipped; the cap applies to allocated "
-            "files and to deleted records separately; Windows forensic sources (hives, event "
-            "logs, Prefetch, ...) are recovered first and never capped). Re-run with a narrower "
-            f"partition selection or {remedy} if complete coverage is required."
+def native_coverage_notes(stats: Mapping[str, object]) -> tuple[list[str], list[str]]:
+    """What the NTFS walk left out of the copy, and what to know when reading the copies it wrote."""
+
+    def count(key: str) -> int:
+        return int(stats.get(key) or 0)
+
+    missing: list[str] = []
+    reading: list[str] = []
+    if count("disk_space_skips"):
+        missing.append(
+            f"출력 드라이브의 남은 공간이 {count('min_free_bytes') / (1 << 30):.0f} GB에 가까워져 증거 이미지의 항목 "
+            f"{count('disk_space_skips'):,}개를 꺼내지 못했습니다. 이 파일들은 분석하지 않았습니다. "
+            "공간을 비우거나 다른 드라이브를 출력 폴더로 정해 다시 처리하세요."
         )
-    if stats.get("disk_space_skips"):
-        min_free_gib = int(stats.get("min_free_bytes") or 0) / (1 << 30)
-        warnings.append(
-            f"Native extraction stopped writing when the output drive reached its {min_free_gib:.0f} GB "
-            f"free-space reserve ({stats.get('disk_space_skips'):,} entries not recovered). Free space "
-            f"or choose another output drive, or lower {NATIVE_MIN_FREE_GB_ENV}, and re-run."
+    if count("truncated"):
+        origin = "" if not stats.get("file_limit_from_env") else f"({NATIVE_MAX_EXTRACT_FILES_ENV}로 정한 값)"
+        missing.append(
+            f"꺼내는 파일 수 상한 {count('file_limit'):,}개{origin}에 걸려 증거 이미지의 항목 {count('truncated'):,}개를 꺼내지 않았습니다. "
+            f"모두 필요하면 {NATIVE_MAX_EXTRACT_FILES_ENV} 값을 올려 다시 처리하세요."
         )
-    if stats.get("refused_reads"):
-        warnings.append(
-            f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {stats.get('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "
-            "나머지 파일은 계속 추출했습니다. 빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하십시오."
+    if count("refused_reads"):
+        missing.append(
+            f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {count('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "
+            "나머지 파일은 계속 추출했습니다. 빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하세요."
         )
-    if stats.get("name_collision_renames"):
-        warnings.append(
-            f"{stats.get('name_collision_renames'):,} recovered files or folders would have reached a "
-            "file or folder another record of the image was written to (names equal after the "
-            "180-character cut or character replacement, or folded together by the output drive). "
-            "Each was written as <name>~mft<record> instead; native_output_name_collisions lists the "
-            "source path and MFT record of each renamed entry (the first 1,000)."
+    if count("name_collisions_unresolved"):
+        missing.append(f"이름이 겹쳐 저장하지 못한 파일이 {count('name_collisions_unresolved'):,}개 있습니다.")
+    if count("short_files"):
+        missing.append(
+            f"파일 {count('short_files'):,}개는 기록된 크기보다 짧게 꺼냈습니다. 이미지가 중간에 끊겼거나 손상되어 뒷부분이 없으므로 "
+            "이 파일의 해시는 원본 파일의 해시가 아닙니다."
         )
-    if stats.get("name_collisions_unresolved"):
-        warnings.append(
-            f"{stats.get('name_collisions_unresolved'):,} recovered files were not written because no "
-            "free output name was left for them or their folder; they are listed as unresolved in "
-            "native_output_name_collisions and counted as errors."
+    if count("name_collision_renames"):
+        reading.append(f"이름이 겹친 파일이나 폴더 {count('name_collision_renames'):,}개는 이름 뒤에 ~mft와 기록 번호를 붙여 저장했습니다.")
+    if count("uninitialized_tail_files"):
+        reading.append(
+            f"파일 {count('uninitialized_tail_files'):,}개는 기록된 크기의 뒷부분에 아직 쓴 내용이 없어, Windows가 보여 주는 대로 0으로 채웠습니다. "
+            "그 자리의 디스크에 남은 예전 내용은 사본과 미할당 영역 어느 쪽에도 들어 있지 않습니다."
         )
-    if stats.get("short_files"):
-        warnings.append(
-            f"{stats.get('short_files'):,} recovered files are shorter than the size their MFT record states: "
-            "their data runs reach past the end of the partition or image (cut acquisition or damage). The missing "
-            "end is not in the copies, so their hashes are not those of the original files."
+    if count("time_restore_skips"):
+        reading.append(
+            f"파일 {count('time_restore_skips'):,}개는 저장된 시각이 없거나 잘못되어 사본의 파일 시각이 꺼낸 시각입니다. 증거 시각으로 쓰면 안 됩니다."
         )
-    if stats.get("uninitialized_tail_files"):
-        warnings.append(
-            f"{stats.get('uninitialized_tail_files'):,} recovered files are longer than their valid data length: "
-            "nothing was written behind it through the file system, so the copies hold zeros there, as Windows shows "
-            "them. The shadow copy catalog and stores, which Windows writes below the file system, are read from the "
-            "volume instead. Clusters "
-            "allocated behind that point can still hold data of earlier files. It is not in the copies or in the "
-            "unallocated area; native_uninitialized_tails lists the MFT record and both lengths of each file (the first "
-            "1,000), and icat -s reads those bytes from the image."
-        )
-    if stats.get("time_restore_skips"):
-        warnings.append(
-            f"{stats.get('time_restore_skips'):,} recovered files keep their extraction time as file "
-            "time: their MFT record has no $STANDARD_INFORMATION or $FILE_NAME time from 1970 on, or "
-            "the output drive refused it. Parser fields read from those copies' file times "
-            "(source_file_mtime, ...) are not evidence times."
-        )
-    return warnings
+    return missing, reading

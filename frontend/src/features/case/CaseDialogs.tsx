@@ -29,7 +29,7 @@ import { messageOf } from "./messageOf";
 import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
-import { summarizeRunRequest } from "./runSummary";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   CASE_TYPE_SUGGESTIONS,
   type CaseInfoForm,
@@ -174,7 +174,7 @@ export function LinkCaseDialog({
           {pathDiffers && chosenEvidence ? (
             <div className="case-field" data-testid="link-force">
               <p className="case-error">
-                처리 작업 경로가 증거 경로와 다릅니다 — 처리 작업:{" "}
+                처리 작업 경로가 증거 경로와 다릅니다. 처리 작업:{" "}
                 <span className="mono break-all">{runRoot || "(없음)"}</span> · 증거{" "}
                 {chosenEvidence.evidence_number}:{" "}
                 <span className="mono break-all">{chosenEvidence.path}</span>
@@ -248,7 +248,7 @@ const EDIT_FIELDS: Array<{ key: keyof CaseInfoForm; label: string; max: number }
   { key: "caseNumber", label: "사건 번호", max: 100 },
   { key: "name", label: "사건명", max: 200 },
   { key: "caseType", label: "사건 유형", max: 100 },
-  { key: "examiner", label: "검사관", max: 200 },
+  { key: "examiner", label: "분석관", max: 200 },
   { key: "requester", label: "의뢰처", max: 200 },
   { key: "organization", label: "소속", max: 200 },
 ];
@@ -426,13 +426,11 @@ export function AddEvidenceDialog({
 export function AddRunDialog({
   caseId,
   evidenceCitationId,
-  runIsActive,
   onClose,
   onNotice,
 }: {
   caseId: string;
   evidenceCitationId?: string;
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -451,15 +449,20 @@ export function AddRunDialog({
   const evidenceId = evidence.some((item) => item.citation_id === picked) ? picked : "";
   const chosen = evidence.find((item) => item.citation_id === evidenceId);
   const body = caseRunBody(form, evidenceId);
-  const summary = summarizeRunRequest(body as unknown as Record<string, unknown>);
-  const reason = runIsActive
-    ? "실행 중 처리 작업이 있습니다"
-    : !evidenceId
-      ? "증거를 고르세요"
-      : caseRunFormReason(form);
+  const output = useOutputCheck({
+    roots: chosen ? [chosen.path] : [],
+    outputDir: form.outputDir.trim() || (detail.data?.case_root ?? ""),
+    mode: form.mode,
+    readOnly: form.readOnly,
+    overwrite: form.overwrite,
+  });
+  const reason = !evidenceId
+    ? "증거를 고르세요"
+    : (caseRunFormReason(form) ?? (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
   const start = useMutation({
-    mutationFn: () => createCaseRun(caseId, body),
+    mutationFn: async () => ((await output.verify()) ? createCaseRun(caseId, body) : null),
     onSuccess: (result) => {
+      if (!result) return;
       invalidateCase(queryClient, caseId);
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.(`증거 ${chosen?.evidence_number ?? ""} 처리 작업을 시작했습니다.`);
@@ -520,17 +523,8 @@ export function AddRunDialog({
         advanced={advanced}
         onAdvancedChange={setAdvanced}
         idPrefix={`${id}-run`}
+        output={output.verdict}
       />
-      <table className="data-table dash-table" aria-label="처리 옵션 요약">
-        <tbody>
-          {summary.map((row) => (
-            <tr key={row.key}>
-              <th scope="row">{row.label}</th>
-              <td>{row.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
       {start.error ? <ErrorText>{messageOf(start.error)}</ErrorText> : null}
     </Modal>
   );
@@ -592,7 +586,7 @@ export function ProblemsDialog({
               {group.items.map((item, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: problem items have no id; order is stable
                 <tr key={index}>
-                  <td className="mono">{item.step || "—"}</td>
+                  <td>{item.step_label || "—"}</td>
                   <td>{LEVEL_LABEL[item.level] ?? item.level}</td>
                   <td className="break-all">{item.message}</td>
                 </tr>

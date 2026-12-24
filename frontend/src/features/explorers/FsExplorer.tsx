@@ -54,7 +54,7 @@ export function folderItem(folder: FsFolder): ExplorerTreeItem {
     description: `파일 ${n(folder.file_count)}개${size ? `, ${size}` : ""}, 하위 폴더 ${n(folder.folder_count)}개`,
     hasChildren: folder.has_children,
     icon: "folder",
-    title: `${folder.path} — 파일 ${n(folder.file_count)}개(직속 ${n(folder.direct_file_count)}개)${size ? ` · ${size}` : ""}`,
+    title: `${folder.path}: 파일 ${n(folder.file_count)}개(직속 ${n(folder.direct_file_count)}개)${size ? ` · ${size}` : ""}`,
   };
 }
 
@@ -86,7 +86,7 @@ function specialItem(node: FsSpecialNode): ExplorerTreeItem {
     description: `${n(node.count)}건, 출처 ${source}`,
     hasChildren: false,
     icon: node.id === "orphan" ? "file" : "partition",
-    title: node.note ?? `${node.label} — ${source} ${n(node.count)}건`,
+    title: node.note ?? `${node.label}: ${source} ${n(node.count)}건`,
   };
 }
 
@@ -366,7 +366,7 @@ export function FsExplorerHeader() {
       </label>
       {route.category && scope === "candidates" ? (
         <span className="explorer-note" title="폴더 수치는 후보 파일 전체 기준입니다">
-          범주 필터 적용 중 — 폴더 수치는 범주 전체 기준
+          범주 필터 적용 중: 폴더 수치는 범주 전체 기준
         </span>
       ) : null}
       {closeButton}

@@ -10,7 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict, TypeVar
 
@@ -42,6 +42,9 @@ DATABASE_DAMAGED = "database_damaged"
 DEVICE_ERROR = "device_error"
 MISSING_TOOL = "missing_tool"
 UNKNOWN = "unknown"
+INTERRUPTED = "interrupted"
+NOT_RECORDED = "not_recorded"
+PARTIAL_RESULT = "partial_result"
 
 _TEXT: dict[str, tuple[str, str]] = {
     DISK_FULL: (
@@ -89,6 +92,14 @@ _TEXT: dict[str, tuple[str, str]] = {
         "저장 장치에서 읽거나 쓰는 중 오류가 났습니다.",
         "케이블과 연결 상태를 확인하세요. 같은 오류가 되풀이되면 매체가 손상되었을 수 있으니 먼저 이미지를 뜬 뒤 분석하세요.",
     ),
+    INTERRUPTED: (
+        "처리하는 동안 RapidTriage가 꺼지거나 다시 시작되어 중단되었습니다.",
+        "‘이어서 실행’을 누르면 끝난 단계는 다시 하지 않고 남은 단계부터 처리합니다.",
+    ),
+    NOT_RECORDED: (
+        "실패한 원인이 이 처리 작업에 기록되어 있지 않습니다.",
+        "‘처음부터 다시’로 다시 실행하세요. 또 실패하면 그때는 원인이 기록됩니다.",
+    ),
 }
 
 _WINERROR_CODES = {
@@ -112,6 +123,17 @@ _ERRNO_CODES = {
 _SQLITE_CODES = {7: OUT_OF_MEMORY, 8: ACCESS_DENIED, 10: DEVICE_ERROR, 11: DATABASE_DAMAGED, 13: DISK_FULL, 26: DATABASE_DAMAGED}
 _REASON_CODES = {REASON_LOCKED: FILE_LOCKED, REASON_BUSY: FILE_LOCKED, REASON_PERMISSION: ACCESS_DENIED}
 _WINDOWS_MAX_PATH = 260
+_PARTIAL_NAMES_MAX = 3
+_LOST_RESULTS = {
+    "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
+    "timeline": "타임라인에 빠진 사건이 있습니다",
+    "indicators": "지표 목록이 없거나 일부만 있습니다",
+    "docs": "문서 본문 검색 결과가 없거나 일부만 있습니다",
+    "files": "파일 목록이 없거나 일부만 있습니다",
+    "carve": "복구 후보가 없거나 일부만 있습니다",
+    "triage-flags": "특이사항 표시가 없거나 일부만 있습니다",
+    "derived": "통합 보기가 비어 있거나 일부만 있습니다",
+}
 _CONTEXT_CODES = frozenset({DISK_FULL, WRITE_PROTECTED, DRIVE_MISSING, DEVICE_ERROR, OUT_OF_MEMORY, MEMORY_CAP})
 
 ErrorT = TypeVar("ErrorT", bound=BaseException)
@@ -187,6 +209,42 @@ def failure_text(failure: Failure) -> str:
     return f"원인: {failure['cause']}\n조치: {failure['action']}"
 
 
+def known_failure(code: str) -> Failure:
+    """The cause and action of a condition known without an exception."""
+    cause, action = _TEXT[code]
+    return Failure(code=code, cause=cause, action=action)
+
+
+def _lost_result(task: Mapping[str, object]) -> str:
+    """What the results lack because ``task`` did not run to its end."""
+    known = _LOST_RESULTS.get(str(task.get("id")))
+    if known is not None:
+        return known
+    return "이 단계의 흔적이 일부만 있습니다" if task.get("status") == "partial" else "이 단계의 흔적이 결과에 없습니다"
+
+
+def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
+    """Which ``tasks`` of a finished run did not run to their end, what the results lack, and what to do."""
+    names = ", ".join(f"‘{task.get('label') or task.get('id')}’" for task in tasks[:_PARTIAL_NAMES_MAX])
+    if len(tasks) > _PARTIAL_NAMES_MAX:
+        names += f" 외 {len(tasks) - _PARTIAL_NAMES_MAX}개"
+    lost = {_lost_result(task) for task in tasks}
+    ended = "가 실패해" if tasks and all(task.get("status") == "failed" for task in tasks) else "를 끝까지 처리하지 못해"
+    cause = (
+        f"{names} 단계{ended} {lost.pop() if len(lost) == 1 else '이 단계들의 결과가 없거나 일부만 있습니다'}."
+        if tasks
+        else "일부 단계를 끝까지 처리하지 못해 결과가 일부만 있습니다."
+    )
+    if tasks and all(task.get("requested_by") for task in tasks):
+        action = "사용자가 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
+    else:
+        action = (
+            "처리 화면의 ‘처리 문제’에서 이유를 확인하고, 원인을 없앤 뒤 같은 증거로 처리 작업을 추가하세요. "
+            "그 전에는 이 단계의 흔적이 없다고 판단하지 마세요."
+        )
+    return Failure(code=PARTIAL_RESULT, cause=cause, action=action)
+
+
 def explain_failure(exc: BaseException) -> Failure:
     """The Korean cause and next action for ``exc``.
 
@@ -206,12 +264,11 @@ def explain_failure(exc: BaseException) -> Failure:
                 action="rapidtriage doctor로 빠진 항목과 설치 방법을 확인하세요. "
                 "디스크 이미지라면 다른 도구로 읽기 전용 마운트하거나 추출한 폴더를 입력으로 지정할 수도 있습니다.",
             )
-        cause, action = _TEXT[code]
-        return Failure(code=code, cause=cause, action=action)
+        return known_failure(code)
     log_path = configured_log_file() or log_file_path()
     return Failure(
         code=UNKNOWN,
         cause="원인을 자동으로 구분하지 못한 오류입니다.",
         action=f"로그 파일({log_path})에서 자세한 내용을 확인하세요. "
-        "해결되지 않으면 'rapidtriage support-bundle --output 파일.zip'으로 지원 묶음을 만들어 문의하세요.",
+        "해결되지 않으면 콘솔의 ‘지원 파일 받기’나 'rapidtriage support-bundle --output 파일.zip'으로 지원 묶음을 만들어 문의하세요.",
     )

@@ -73,8 +73,7 @@
   border-block-start: 1px solid var(--line-subtle);
 }
 
-.ps-link,
-.ps-problem {
+.ps-link {
   display: block;
   width: 100%;
   margin: 0;
@@ -93,36 +92,13 @@
   padding-block: 0;
 }
 
-.ps-link:hover,
-.ps-problem:hover {
+.ps-link:hover {
   background: var(--bg-hover);
 }
 
-.ps-link:focus-visible,
-.ps-problem:focus-visible {
+.ps-link:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
-}
-
-.ps-problem {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  width: auto;
-  padding-block: var(--space-2);
-  border-block-start: 1px solid var(--line-subtle);
-  border-radius: 0;
-}
-
-.ps-problem b {
-  display: inline;
-  color: var(--warn);
-  font-size: 1em;
-}
-
-.ps-problem small {
-  display: inline;
 }
 
 .ps-note {

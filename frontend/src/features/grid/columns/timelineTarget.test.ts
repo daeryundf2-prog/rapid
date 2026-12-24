@@ -27,7 +27,7 @@ function synthetic(artifactType: string, eventType: string, summary: string) {
   };
 }
 
-describe("timelineTarget — synthetic run families (summary basis, prefix removed)", () => {
+describe("timelineTarget: synthetic run families (summary basis, prefix removed)", () => {
   it.each([
     ["amcache-entry", "artifact-amcache-entry-last-written", "incident-notes.log (합성 12)"],
     ["bam-entry", "artifact-bam-entry-run", "payload-installer.exe (합성 14)"],
@@ -85,7 +85,7 @@ describe("timelineTarget — synthetic run families (summary basis, prefix remov
   });
 });
 
-describe("timelineTarget — structured fields (build_artifact_summary branches)", () => {
+describe("timelineTarget: structured fields (build_artifact_summary branches)", () => {
   it("browser history: URL host + path, the full URL and summary on hover", () => {
     const raw = {
       event_type: "artifact-browser-history-last-visited",

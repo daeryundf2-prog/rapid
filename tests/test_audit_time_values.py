@@ -264,17 +264,17 @@ class MergedEventTests(unittest.TestCase):
     def test_a_cut_citation_list_says_so(self) -> None:
         """Rows of one URL and instant are one event; the event says how many other rows it stands for."""
         builder = TimelineBuilder(TimelineStats())
-        for index in range(8):
-            builder.add(
-                {
-                    "timestamp": "2024-05-06T07:08:10+00:00",
-                    "timestamp_kind": "visited",
-                    "timezone": "UTC",
-                    "event_type": "artifact-browser-visit-visited",
-                    "record_key": "History|url=https://a.example/|",
-                    "details": {"source_record": {"output": "artifacts_browser", "row_index": index, "input_file": "a.json"}},
-                }
-            )
+        builder.extend(
+            {
+                "timestamp": "2024-05-06T07:08:10+00:00",
+                "timestamp_kind": "visited",
+                "timezone": "UTC",
+                "event_type": "artifact-browser-visit-visited",
+                "record_key": "History|url=https://a.example/|",
+                "details": {"source_record": {"output": "artifacts_browser", "row_index": index, "input_file": "a.json"}},
+            }
+            for index in range(8)
+        )
         (event,) = builder.events()
         details = event["details"]
         self.assertEqual((len(details["also_in"]), details["also_in_count"], details["also_in_truncated"]), (5, 7, True))

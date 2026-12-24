@@ -1,6 +1,7 @@
 import type { GridRow } from "../../contracts/collection";
 import { plainText } from "../../contracts/evidenceText";
 import type { RowRef } from "../../contracts/rowRef";
+import { shownPath } from "../../state/evidenceView";
 import { flatValue, isScalarish } from "../../utils/flatValue";
 import type { CellValue, ColumnSpec } from "./types";
 
@@ -30,6 +31,7 @@ export function rowHaystack(row: GridRow): string {
   const parts: string[] = [
     row.title,
     row.sourcePath ?? "",
+    row.sourcePath ? shownPath(row.sourcePath) : "",
     row.artifactType ?? "",
     row.provider ?? "",
     row.tags.join(" "),

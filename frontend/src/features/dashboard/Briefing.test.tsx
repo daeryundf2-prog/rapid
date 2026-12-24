@@ -16,12 +16,12 @@ describe("Briefing", () => {
         text: "이벤트 로그 삭제(1102/104) 4건",
         route: { collection: "artifacts", kind: "eventlog", flags: ["eventlog.log_cleared"] },
       },
-      { severity: "정상", text: "분석 완료 — 오류 없음", route: null },
+      { severity: "정상", text: "분석 완료: 오류 없음", route: null },
     ];
     render(<Briefing lines={lines} processLines={0} ready onOpen={onOpen} />);
     expect(screen.getByText("이벤트 로그 삭제(1102/104) 4건")).toBeTruthy();
     expect(screen.getByText("경고")).toBeTruthy();
-    expect(screen.getByText("분석 완료 — 오류 없음")).toBeTruthy();
+    expect(screen.getByText("분석 완료: 오류 없음")).toBeTruthy();
 
     fireEvent.click(screen.getByText("이벤트 로그 삭제(1102/104) 4건"));
     expect(onOpen).toHaveBeenCalledWith({
@@ -35,13 +35,13 @@ describe("Briefing", () => {
     const onOpen = vi.fn();
     render(
       <Briefing
-        lines={[{ severity: "정상", text: "분석 완료 — 오류 없음", route: null }]}
+        lines={[{ severity: "정상", text: "분석 완료: 오류 없음", route: null }]}
         processLines={0}
         ready
         onOpen={onOpen}
       />,
     );
-    const text = screen.getByText("분석 완료 — 오류 없음");
+    const text = screen.getByText("분석 완료: 오류 없음");
     expect(text.tagName).not.toBe("BUTTON");
     expect(onOpen).not.toHaveBeenCalled();
   });

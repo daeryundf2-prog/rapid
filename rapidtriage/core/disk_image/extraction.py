@@ -32,9 +32,12 @@ from ..e01 import (
 )
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
+from ..e01.external_extraction import run_e01_extraction_gap_stage
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import ExtractProgress, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
+from ..extraction_failures import StreamRunner, default_stream_runner
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
@@ -42,11 +45,15 @@ from .contract import (
     RAW_IMAGE_NATIVE_CAPABILITIES,
     RAW_IMAGE_REPORT_GRADE_BLOCKERS,
     RAW_IMAGE_REQUIRED_TOOLS,
-    RAW_IMAGE_STAGE_CHECKPOINT_NAME,
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
-from .native_extraction import native_raw_filesystems, recover_raw_image
+from .native_extraction import (
+    is_disc_image_path,
+    is_readable_disc,
+    native_raw_filesystems,
+    recover_raw_image,
+)
 from .split_set import (
     build_split_set_profile,
     discover_split_image_parts,
@@ -310,12 +317,14 @@ def extract_raw_image_to_directory(
     tool_resolver: ToolResolver = shutil.which,
     partition_start_sector: int | None = None,
     on_progress: ExtractProgress | None = None,
+    stream_runner: StreamRunner | None = None,
 ) -> DiskImageExtractionResult:
-    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed."""
+    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed or
+    the image is a UDF or ISO 9660 disc."""
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
-    if not is_raw_image_path(source_path):
+    if not (is_raw_image_path(source_path) or is_disc_image_path(source_path)):
         raise DiskImageExtractionError(f"unsupported raw disk image extension: {source_path.name}")
 
     missing = missing_raw_image_tools(tool_resolver)
@@ -325,7 +334,7 @@ def extract_raw_image_to_directory(
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
-            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions, and this image has none they can read. "
+            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions and UDF and ISO 9660 discs, and this image has none they can read. "
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
@@ -338,7 +347,7 @@ def extract_raw_image_to_directory(
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
 
-    checkpoint_path = stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME
+    checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
     source_signature = raw_image_source_signature(image_paths)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     if raw_image_checkpoint_resume_ready(
@@ -369,7 +378,7 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
-    if missing:
+    if missing or is_readable_disc(image_paths):
         native = recover_raw_image(
             source_path,
             image_paths,
@@ -435,10 +444,11 @@ def extract_raw_image_to_directory(
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
+    sector_size = mmls_sector_size_bytes(mmls_result.stdout or "")
     command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        *sector_offset_arguments(start_sector, mmls_sector_size_bytes(mmls_result.stdout or "")),
+        *sector_offset_arguments(start_sector, sector_size),
         *image_arguments,
         str(extract_dir),
     ]
@@ -450,33 +460,43 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
-    volume_offset = (start_sector or 0) * mmls_sector_size_bytes(mmls_result.stdout or "")
+    volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     selected_partition_table = mark_selected_partition(partition_table, start_sector)
 
-    write_e01_stage_checkpoint(
-        checkpoint_path,
-        {
-            "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
-            "source_signature": source_signature,
-            "partition_start_sector": start_sector,
-            "recovery_mode": recovery_mode,
+    checkpoint_payload: dict[str, object] = {
+        "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
+        "source_signature": source_signature,
+        "partition_start_sector": start_sector,
+        "recovery_mode": recovery_mode,
+        "recovery_scope": recovery_scope,
+        "tool_inputs": {
+            "partition_tool": "mmls",
+            "recovery_tool": "tsk_recover",
             "recovery_scope": recovery_scope,
-            "tool_inputs": {
-                "partition_tool": "mmls",
-                "recovery_tool": "tsk_recover",
-                "recovery_scope": recovery_scope,
-                "mmls_argv": mmls_command,
-                "tsk_recover_argv": command,
-            },
-            "partition_table": selected_partition_table,
-            "recovered_root_manifest": recovered_manifest,
-            "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
-            "command_history": command_history,
-            "completed": True,
-            "resume_ready": True,
+            "mmls_argv": mmls_command,
+            "tsk_recover_argv": command,
         },
+        "partition_table": selected_partition_table,
+        "recovered_root_manifest": recovered_manifest,
+        "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
+        "completed": True,
+        "resume_ready": True,
+    }
+    gap_warnings = run_e01_extraction_gap_stage(
+        stage=stage,
+        extract_dir=extract_dir,
+        raw_image=image_paths,
+        start_sector=start_sector or 0,
+        sector_size=sector_size,
+        runner=runner,
+        stream_runner=default_stream_runner if stream_runner is None and runner is default_runner else stream_runner,
+        tool_resolver=tool_resolver,
+        tsk_stderr=str(recover_result.stderr or ""),
+        checkpoint_payload=checkpoint_payload,
+        checkpoint_path=checkpoint_path,
+        command_history=command_history,
     )
 
     return DiskImageExtractionResult(
@@ -491,8 +511,8 @@ def extract_raw_image_to_directory(
         partition_table=tuple(selected_partition_table),
         split_part_warnings=split_part_warnings,
         split_set_profile=split_set_profile,
-        recovered_root_manifest=recovered_manifest,
+        recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
         command_history=tuple(command_history),
-        warnings=_recovery_warnings(partition_table, start_sector),
+        warnings=(*_recovery_warnings(partition_table, start_sector), *gap_warnings),
         recovery_scope=recovery_scope,
     )

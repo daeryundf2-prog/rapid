@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from itertools import islice
 from pathlib import Path
 
+from ...core.text_runs import PRINTABLE_AND_LINES, ascii_runs, utf16le_runs
 from .._shared import read_prefix
 
 ESE_HEADER_READ_SIZE = 8192
@@ -262,7 +263,7 @@ def iter_printable_strings(blob: bytes) -> Iterable[str]:
 
 
 def iter_ascii_strings(blob: bytes, *, min_chars: int = 5) -> Iterable[str]:
-    for _offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+    for _offset, text in ascii_runs(blob, min_chars=min_chars):
         yield text
 
 
@@ -271,40 +272,10 @@ def iter_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> Iterable[str]:
         yield text
 
 
-def iter_ascii_runs(blob: bytes, *, min_chars: int = 5) -> Iterator[tuple[int, str]]:
-    """``(offset, text)`` of each printable ASCII run."""
-    current = bytearray()
-    start = 0
-    for index, byte in enumerate(blob):
-        if 32 <= byte <= 126:
-            if not current:
-                start = index
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            yield start, current.decode("ascii", errors="ignore")
-        current.clear()
-    if len(current) >= min_chars:
-        yield start, current.decode("ascii", errors="ignore")
-
-
 def iter_utf16le_runs(blob: bytes, *, min_chars: int = 4) -> Iterator[tuple[int, str]]:
     """``(offset, stripped text)`` of each 2-byte-aligned UTF-16LE run of ASCII characters; the text may be empty."""
-    current = bytearray()
-    start = 0
-    for index in range(0, len(blob) - 1, 2):
-        code_unit = blob[index : index + 2]
-        value = int.from_bytes(code_unit, "little", signed=False)
-        if 32 <= value <= 126 or value in {9, 10, 13}:
-            if not current:
-                start = index
-            current.extend(code_unit)
-            continue
-        if len(current) >= min_chars * 2:
-            yield start, current.decode("utf-16le", errors="ignore").strip()
-        current.clear()
-    if len(current) >= min_chars * 2:
-        yield start, current.decode("utf-16le", errors="ignore").strip()
+    for offset, text in utf16le_runs(blob, min_chars=min_chars, characters=PRINTABLE_AND_LINES):
+        yield offset, text.strip()
 
 
 def take_first(values: Iterable[str], limit: int) -> list[str]:

@@ -52,6 +52,7 @@ class RunOutputCheckRequest(BaseModel):
     read_only: bool = False
     mode: str | None = Field(None, max_length=64)
     allow_output_in_evidence: bool = False
+    overwrite: bool = False
 
 
 class RunRetryRequest(BaseModel):

@@ -155,10 +155,9 @@ function filteredNote(target: DomainTarget, tree: RunTree | undefined): string {
 }
 
 /**
- * A domain's count badge. The total leaves out catch-all and filtered views (they span domains),
- * so a domain holding only those read "0" over a child with rows (메신저·메일 0 › 문서/메일 색인
- * 6). Then the largest child count is shown — a lower bound, exact for one child — so a 0 always
- * means nothing to open.
+ * WHY: The total leaves out catch-all and filtered views (they span domains), so a domain holding
+ * only those read "0" over a child with evidence rows. Then the largest child count is shown: a lower
+ * bound, exact for one child, so a 0 always means nothing to open.
  */
 export function domainBadgeCount(total: number, children: readonly Pick<TreeModelNode, "count">[]): number {
   if (total > 0) return total;

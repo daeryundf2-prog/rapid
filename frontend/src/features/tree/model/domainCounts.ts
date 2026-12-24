@@ -64,14 +64,14 @@ export function liveKindState(kindNode: TreeNode): DomainCount | undefined {
 
 /** 통합 보기 node of a run without a derived set (older run, or the step failed). */
 export const NO_DERIVED_REASON =
-  "통합 보기 결과가 없습니다 — 명령 팔레트의 '통합 보기 다시 만들기'로 만드세요";
+  "통합 보기 결과가 없습니다. 명령 팔레트의 '통합 보기 다시 만들기'로 만드세요";
 
 /** WHY: reason shown when a category node has no matching artifact rows in this run. */
 export const NO_USER_ACTIVITY_REASON = "이 처리 작업에 해당 행위 범주의 아티팩트 행이 없습니다";
 export const NO_INSTALLED_PROGRAMS_REASON = "이 처리 작업에 설치 프로그램 증거 행이 없습니다";
 
 /** U-F7 reason of an analysis node that never ran. */
-export const NEVER_RAN_REASON = "분석 안 됨 — 처리 단계에서 실행하면 결과가 여기에 나타납니다";
+export const NEVER_RAN_REASON = "분석 안 됨: 처리 단계에서 실행하면 결과가 여기에 나타납니다";
 
 /** U-F7: why a node with this count state is hidden by default (undefined = shown). */
 export function emptyNodeReason(state: DomainCount): string | undefined {
@@ -328,16 +328,18 @@ export function inventoryReason(
 }
 /** Why the 이벤트 로그 channel nodes are empty on an output written before the channel counts (R3). */
 export const NO_CHANNEL_COUNTS_REASON =
-  "이 처리 작업의 이벤트 로그 출력에는 채널별 건수가 없습니다 — 이벤트 로그를 다시 수집하면 나타납니다";
+  "이 처리 작업의 이벤트 로그 출력에는 채널별 건수가 없습니다. 이벤트 로그를 다시 수집하면 나타납니다";
 
 /** WHY: shown when the run's files output recorded no inventory (docs/rapidtriage-output-schemas.md). */
 export const NO_INVENTORY_REASON =
-  "이 처리 작업의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
+  "이 처리 작업의 파일 출력에는 인벤토리가 없습니다. 선택한 범주의 후보만 기록되었습니다";
+
+export const PROVIDER_NOT_RUN = "제공자 ";
 
 const SKIP_STATUS_LABEL: Record<string, string> = {
-  skipped: "제공자 건너뜀",
-  "failed-isolated": "제공자 실패",
-  failed: "제공자 실패",
+  skipped: `${PROVIDER_NOT_RUN}건너뜀`,
+  "failed-isolated": `${PROVIDER_NOT_RUN}실패`,
+  failed: `${PROVIDER_NOT_RUN}실패`,
   partial: "일부만 수집",
 };
 

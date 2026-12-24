@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..e01_native import media
@@ -94,7 +94,7 @@ def run_e01_extraction_gap_stage(
     *,
     stage: Path,
     extract_dir: Path,
-    raw_image: Path,
+    raw_image: Path | Sequence[Path],
     start_sector: int,
     sector_size: int,
     runner: CommandRunner,
@@ -150,6 +150,12 @@ def run_e01_extraction_gap_stage(
                     f"{long_path.get('recovered_count')} files beyond Windows MAX_PATH were recovered with icat into "
                     f"{stage / 'long'}; the files index shows their original paths."
                 )
+    deleted_files = gap_row.get("deleted_files")
+    if isinstance(deleted_files, Mapping) and deleted_files["separated_path_count"]:
+        # WHY: a resume compares the tree with this manifest's digests, and separating the versions rewrote files.
+        recovered_manifest = build_recovered_root_manifest(extract_dir)
+        checkpoint_payload["recovered_root_manifest"] = recovered_manifest
+        checkpoint_payload["recovered_inventory_fingerprint"] = recovered_inventory_fingerprint(recovered_manifest)
     set_checkpoint_stage(checkpoint_payload, "extraction-gap-recovery", gap_row)
     checkpoint_payload["command_history"] = command_history
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
@@ -299,7 +305,7 @@ def extract_e01_external(
             command_history=tuple(command_history),
             warnings=tuple(warnings),
             resume_status=build_e01_resume_status(checkpoint_path, checkpoint_payload, resumed=False),
-            recovered_root_manifest=recovered_manifest,
+            recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
             segment_set_profile=context.segment_set_profile,
             recovery_scope=recovery_scope,
             mount_strategy=mount_strategy,

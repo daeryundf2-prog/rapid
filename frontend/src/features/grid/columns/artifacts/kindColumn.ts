@@ -1,4 +1,5 @@
-import { clipValue, flatValue } from "../../../../utils/flatValue";
+import { shownValue } from "../../../../state/evidenceView";
+import { clipValue } from "../../../../utils/flatValue";
 import { formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
@@ -81,7 +82,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       if (first === "risk_flags" && Array.isArray(v)) {
         return riskFlagsText(v.map((item) => String(item)));
       }
-      return typeof v === "number" ? v : flatValue(v);
+      return typeof v === "number" ? v : shownValue(v);
     },
     format: (row) => {
       const v = read(row);
@@ -94,7 +95,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       ) {
         return formatGridTime(v, currentTimezone());
       }
-      return clipValue(flatValue(v), 300);
+      return clipValue(shownValue(v), 300);
     },
     ...(def.tooltip
       ? { tooltip: (row) => (def.tooltip as (d: Record<string, unknown>) => string)(detailsOf(row)) }

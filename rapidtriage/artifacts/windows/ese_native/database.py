@@ -126,6 +126,10 @@ class EseDatabase:
     def pages_read_count(self) -> int:
         return len(self._page_cache)
 
+    def release_pages(self) -> None:
+        """Forget the pages read so far; a caller that walks a large table keeps its memory bounded with it."""
+        self._page_cache.clear()
+
     def page_file_offset(self, num: int) -> int:
         return (num + 1) * self.page_size
 

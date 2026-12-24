@@ -146,6 +146,7 @@ _EVIDENCE_SELECT = """
 
 CASES_DB_ENV = "RAPIDTRIAGE_CASES_DB"
 CASES_DB_NAME = "rapidtriage-cases.db"
+REMOVED_CASE_STATUS = "removed"
 CASE_FIELDS = ("case_number", "name", "case_type", "examiner", "requester", "organization", "description", "status")
 
 
@@ -314,7 +315,7 @@ class CaseIntake:
 
     def _case_row(self, connection: sqlite3.Connection, case_id: str) -> sqlite3.Row:
         row = connection.execute("SELECT * FROM case_record WHERE case_id = ?", (case_id,)).fetchone()
-        if row is None:
+        if row is None or row["status"] == REMOVED_CASE_STATUS:
             raise CaseNotFoundError("케이스를 찾을 수 없습니다")
         return row
 
@@ -431,6 +432,39 @@ class CaseIntake:
                     params={"changed": sorted(changed), "previous": {key: before.get(key) for key in changed}},
                 )
             return self._case_payload(self._case_row(connection, case_id))
+
+    def remove_case(self, case_id: str, *, actor: str) -> dict[str, object]:
+        """Take the case out of the list and unlink its runs; returns the ``case.removed`` audit record.
+
+        The case number becomes free. The row itself stays under :data:`REMOVED_CASE_STATUS`, because
+        the case's audit trail, evidence hashes and notes hang on it and must stay readable.
+        """
+        with self.connect() as connection:
+            _begin_immediate(connection)
+            case = self._case_payload(self._case_row(connection, case_id))
+            evidence = connection.execute(
+                "SELECT citation_id, evidence_number, original_path FROM evidence_source WHERE case_id = ? ORDER BY id",
+                (case_id,),
+            ).fetchall()
+            links = connection.execute(
+                "SELECT run_id, evidence_citation_id, captured_at FROM processing_snapshot WHERE case_id = ? ORDER BY captured_at",
+                (case_id,),
+            ).fetchall()
+            notes = connection.execute(
+                "SELECT COUNT(*) FROM case_note WHERE case_id = ? AND deleted_at IS NULL", (case_id,)
+            ).fetchone()[0]
+            removed: dict[str, object] = {
+                "case": case,
+                "evidence": [dict(row) for row in evidence],
+                "runs": [dict(row) for row in links],
+                "note_count": int(notes),
+            }
+            _audit(connection, case_id, "case.removed", target_type="case", target_id=case_id, actor=actor, params=removed)
+            connection.execute("DELETE FROM processing_snapshot WHERE case_id = ?", (case_id,))
+            connection.execute(
+                "UPDATE case_record SET status = ?, case_number = '' WHERE case_id = ?", (REMOVED_CASE_STATUS, case_id)
+            )
+        return removed
 
     # --- evidence ------------------------------------------------------------
 
@@ -612,12 +646,15 @@ class CaseIntake:
                 )
 
     def mark_interrupted_hashes(self, started_before: str) -> list[str]:
-        """``hashing`` rows saved before ``started_before`` have no worker any more: store ``interrupted``."""
+        """``hashing`` rows saved up to ``started_before`` have no worker any more: store ``interrupted``.
+
+        The caller runs this before it adds a row of its own, so a row saved in the same tick of the
+        Windows clock (about 15 ms) is one of the previous server."""
         message = "서버가 다시 시작되어 해시 계산이 끊겼습니다. 다시 계산하세요"
         with self.connect() as connection:
             _begin_immediate(connection)
             rows = connection.execute(
-                "SELECT citation_id, case_id FROM evidence_source WHERE hash_status = 'hashing' AND added_at < ?",
+                "SELECT citation_id, case_id FROM evidence_source WHERE hash_status = 'hashing' AND added_at <= ?",
                 (started_before,),
             ).fetchall()
             for citation_id, case_id in rows:

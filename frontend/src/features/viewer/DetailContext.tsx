@@ -23,7 +23,7 @@ import { HistoryItem } from "../review/NotePanel";
 import { useAsync } from "./useAsync";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
-const NOT_CURSOR_ROW = "이 행은 지금 표의 커서 행이 아닙니다 — 표에서 행을 고르세요";
+const NOT_CURSOR_ROW = "이 행은 지금 표의 커서 행이 아닙니다. 표에서 행을 고르세요";
 
 export function positionText(position: ListPosition): string {
   return `${n(position.index + 1)} / ${n(position.count)}${position.more ? "+" : ""}`;
@@ -199,7 +199,7 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
                   ? NOT_CURSOR_ROW
                   : position.index + 1 >= position.count
                     ? position.more
-                      ? "불러온 행의 끝입니다 — 뒤에 행이 더 있을 수 있습니다"
+                      ? "불러온 행의 끝입니다. 뒤에 행이 더 있을 수 있습니다"
                       : "마지막 행입니다"
                     : undefined
               }

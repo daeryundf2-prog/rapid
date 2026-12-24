@@ -16,11 +16,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from ...core.jobs import RunControlConflict, RunJobStore, progress_belongs_to_job
+from ...core.report_text import message_text
 from ...core.run.plan import (
     PlanTargetError,
     build_run_plan,
     parse_utc,
     plan_preview,
+    settled_run_plan,
     utc_now,
 )
 from ...core.run.profiles import RUN_PROFILES
@@ -37,6 +39,12 @@ def _elapsed_ms(started_at: object, ended_at: object = None) -> int | None:
         return None
     end = parse_utc(ended_at) or parse_utc(utc_now())
     return max(0, int((end - start).total_seconds() * 1000)) if end else None
+
+
+def _with_shown_messages(group: dict[str, Any]) -> dict[str, Any]:
+    """The plan group with its tasks' recorded messages in Korean."""
+    tasks = group.get("tasks") or []
+    return {**group, "tasks": [{**task, "message": message_text(task["message"])} if task.get("message") else task for task in tasks]}
 
 
 def build_plan_response(store: RunJobStore, run_id: str) -> dict[str, Any]:
@@ -79,7 +87,9 @@ def build_plan_response(store: RunJobStore, run_id: str) -> dict[str, Any]:
         plan["started_at"] = None
         plan["updated_at"] = job.updated_at
         progress = None
-    response = dict(plan)
+    elif job.summary is not None:
+        plan = settled_run_plan({**job.summary, "plan": plan}) or plan
+    response = {**plan, "groups": [_with_shown_messages(group) for group in plan.get("groups") or []]}
     run_status = job.status
     if run_status in LIVE_STATUSES and isinstance(progress, dict) and progress.get("status") == "interrupted":
         run_status = "interrupted"

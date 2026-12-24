@@ -53,7 +53,7 @@ const spreadsheet = (overrides: Partial<SourcePreview> = {}) =>
     ...overrides,
   });
 
-describe("ViewerBody — hex as the fallback for a type with no viewer", () => {
+describe("ViewerBody: hex as the fallback for a type with no viewer", () => {
   it("puts the notice, the file facts and 원본 열기 above the hex grid", () => {
     const onOpenOriginal = showHex(spreadsheet());
     expect(notice()).not.toBeNull();

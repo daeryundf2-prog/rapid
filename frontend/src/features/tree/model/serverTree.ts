@@ -66,9 +66,9 @@ export function findServerNode(tree: RunTree | undefined, id: string): TreeNode 
 }
 
 /**
- * 문서/메일 count: every document candidate (the docs view lists all of them; "일치만" narrows to
- * keyword matches). `/tree` `docs.candidate_count`, else the summary's `document_candidates`,
- * else the match count of servers that only page matches.
+ * WHY: The docs view lists every document candidate of the evidence, so the count is `/tree`
+ * `docs.candidate_count`, else the summary's `document_candidates`, else the match count of servers
+ * that only page matches.
  */
 export function docsCount(input: Pick<TreeModelInput, "summary" | "tree">): number | undefined {
   const node = findServerNode(input.tree, "docs");

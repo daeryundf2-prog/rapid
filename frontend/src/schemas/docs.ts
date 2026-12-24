@@ -42,6 +42,9 @@ attachments?: {
 archives?: {
 [k: string]: unknown | undefined
 }
+mailboxes?: {
+[k: string]: unknown | undefined
+}
 }
 index?: {
 command: "docs-index"
@@ -94,9 +97,16 @@ text_reason?: (string | null)
 matched?: boolean
 matched_keywords?: unknown[]
 modified_at_origin?: (string | null)
+title?: string
+item_kind?: string
+attachment_count?: number
+attachments_not_indexed?: unknown[]
+attachments_indexed?: string[]
 }[]
 results: {
 name_invalid_unicode?: true
+title?: string
+item_kind?: string
 path: string
 kind: string
 matched_keywords: string[]

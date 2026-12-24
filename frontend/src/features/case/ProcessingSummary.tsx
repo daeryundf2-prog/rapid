@@ -23,7 +23,6 @@ export const SUMMARY_LABELS = {
   reviewable: { text: "검토할 파일", term: "검토 대상(Review set) 파일" },
   records: { text: "읽어 낸 기록", term: "추출 레코드(Processing output)" },
   timeline: { text: "시간순 기록", term: "타임라인 이벤트" },
-  exceptions: { text: "처리 중 문제", term: "처리 예외(Processing exception)" },
 } as const;
 
 const count = (value: unknown, unit: string) =>
@@ -69,7 +68,6 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
   const finished = data?.generated_at
     ? formatTimestamp(data.generated_at, timezone, { precision: "minute" })
     : "";
-  const exceptions = counts?.validation_issues;
   return (
     <section className="ps" aria-label="처리 현황" data-testid="processing-summary">
       <div className="ps-head">
@@ -129,18 +127,6 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
           <small>시각이 있어 시간순으로 볼 수 있는 기록</small>
         </button>
       </div>
-      {typeof exceptions === "number" && exceptions > 0 ? (
-        <button
-          type="button"
-          className="ps-problem"
-          data-testid="summary-exceptions"
-          onClick={() => navigate({ runId, collection: "process" })}
-        >
-          <Label name="exceptions" />
-          <b>{count(exceptions, "건")}</b>
-          <small>읽지 못한 파일·지원하지 않는 형식 등 · 확인하기</small>
-        </button>
-      ) : null}
       {summary.isError ? (
         <p className="ps-note">처리 현황을 불러오지 못했습니다. 케이스를 열어 다시 확인하세요.</p>
       ) : null}

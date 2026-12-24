@@ -7,7 +7,8 @@
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { BriefingLine } from "../../api/dashboard";
-import type { CanonicalCounts } from "../../api/runs";
+import type { CanonicalCounts, RunSummary } from "../../api/runs";
+import { problemCountText } from "../../components/RunFailure";
 import {
   formatTimestamp,
   startOfDayMs,
@@ -17,7 +18,8 @@ import {
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import { formatCount } from "../grid/gridUtils";
-import { findTreeNode } from "../tree/model/questions";
+import { NO_DATA_REASON, PROVIDER_NOT_RUN } from "../tree/model/domainCounts";
+import { findTreeNode, questionGap } from "../tree/model/questions";
 import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
@@ -53,16 +55,8 @@ export interface TodoInput {
   marksTruncated?: boolean;
 }
 
-// WHY: processing warnings and notices are not evidence questions; only error groups (as the 처리 문제 list labels them) reach the first screen.
-export function processingErrors(problems: RunProblems | undefined): number {
-  return problemCount(problems, "error");
-}
-
 export function problemCount(problems: RunProblems | undefined, level: string): number {
-  if (!problems) return 0;
-  if (problems.groups.length)
-    return problems.groups.reduce((sum, group) => (group.level === level ? sum + group.count : sum), 0);
-  return problems.by_level[level] ?? 0;
+  return problems?.by_level[level] ?? 0;
 }
 
 // WHY: briefing lines routed to 처리 repeat the processing state that 먼저 할 일 already reports once; evidence lines stay.
@@ -128,13 +122,14 @@ export function todoItems(input: TodoInput): TodoItem[] {
       severity: "warn",
     });
   }
-  const errors = processingErrors(input.problems);
-  if (errors > 0) {
+  const errors = problemCount(input.problems, "error");
+  const problems = problemCountText({ error: errors, warning: problemCount(input.problems, "warning") });
+  if (problems) {
     items.push({
       id: "problems",
-      text: `처리 오류 ${formatCount(errors)}건이 있습니다`,
+      text: `처리 문제를 확인하세요: ${problems}`,
       action: "처리 화면에서 보기",
-      severity: "warn",
+      severity: errors ? "warn" : "info",
     });
   }
   // A truncated review-map misses marks: fewer verdicts seen (unreviewed is an upper bound) and
@@ -198,10 +193,14 @@ export interface QuestionCard {
   count: number | string | undefined;
   population: string;
   node: TreeModelNode;
+  gap?: "unprocessed" | "partial";
 }
 
-// WHY: Each card counts the same evidence list its tree question node opens (first candidate found), so the card and the list never disagree.
-const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: string, label: string]> }> = [
+// WHY: Each card shows the evidence count and list of its tree node (first one found), so the card and the list never disagree.
+const QUESTION_CARDS: ReadonlyArray<{
+  id: string;
+  nodes: ReadonlyArray<[id: string, label: string, caption?: string]>;
+}> = [
   { id: "exec", nodes: [["question:exec", "실행 흔적"]] },
   { id: "usb", nodes: [["question:usb", "USB·장치"]] },
   { id: "logon", nodes: [["question:logon", "로그인·계정"]] },
@@ -209,21 +208,41 @@ const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: stri
   {
     id: "photo",
     nodes: [
-      ["flags:rule:media.gps_present", "GPS 사진"],
+      ["flags:rule:media.gps_present", "GPS 사진", "찍은 위치가 남은 사진"],
       ["question:photo", "사진"],
     ],
   },
   { id: "docs", nodes: [["question:docs", "문서"]] },
-  { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
+  { id: "mail", nodes: [["question:mail", "메일"]] },
+  { id: "download", nodes: [["question:download", "다운로드"]] },
 ];
 
-export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
+function cardGap(id: string, node: TreeModelNode, tasks: ReadonlyMap<string, string>): QuestionCard["gap"] {
+  if (node.count !== 0) return undefined;
+  const state = questionGap(id, tasks);
+  if (state) return state;
+  const reason = node.disabledReason ?? "";
+  if (reason.startsWith(PROVIDER_NOT_RUN)) return "unprocessed";
+  return reason.startsWith(`${NO_DATA_REASON} · `) ? "partial" : undefined;
+}
+
+export function questionCards(
+  model: readonly TreeModelNode[],
+  tasks: ReadonlyMap<string, string> = new Map(),
+): QuestionCard[] {
   return QUESTION_CARDS.flatMap((card) => {
-    for (const [id, label] of card.nodes) {
+    for (const [id, label, caption] of card.nodes) {
       const node = findTreeNode(model, id);
       if (node)
         return [
-          { id: card.id, label, count: node.count, population: `‘${node.opens ?? node.label}’ 목록`, node },
+          {
+            id: card.id,
+            label,
+            count: node.count,
+            population: caption ?? node.caption ?? node.label,
+            node,
+            gap: cardGap(card.id, node, tasks),
+          },
         ];
     }
     return [];

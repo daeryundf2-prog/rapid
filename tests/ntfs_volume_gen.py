@@ -205,6 +205,8 @@ class Link:
     parent: int
     name: str
     namespace: int = NS_WIN32
+    parent_sequence: int | None = None
+    """Sequence number the reference to the parent names; ``None``: the parent record's own."""
 
 
 @dataclass
@@ -219,6 +221,10 @@ class Entry:
     deleted: bool = False
     sequence: int = 1
     indexed: bool = True
+    reused_clusters: int = 0
+    """Clusters of a deleted file that another file uses now."""
+    valid_size: int | None = None
+    """Valid data length of the default stream; ``None``: all of it."""
 
 
 class VolumeBuilder:
@@ -231,6 +237,7 @@ class VolumeBuilder:
         self.extra_records: dict[int, bytes] = {}
         self.stale_index: list[tuple[int, Link]] = []
         self.broken_fixup: set[int] = set()
+        self.free_clusters: set[int] = set()
         self._children: dict[int, list[tuple[str, int, bytes]]] | None = None
         self.root = 5
         self.entries[5] = Entry(5, True, [Link(5, ".", NS_WIN32_AND_DOS)], self._times(5))
@@ -347,7 +354,13 @@ class VolumeBuilder:
             raise ValueError(layout)
         if layout != "past-end":
             self.write_runs(runs, data)
-        return [nonresident_attr(0x80, runs, size, name=name, instance=instance)]
+        if entry.deleted:
+            held = [lcn + index for lcn, count in runs if lcn is not None for index in range(count)]
+            self.free_clusters.update(held[entry.reused_clusters :])
+        attr = bytearray(nonresident_attr(0x80, runs, size, name=name, instance=instance))
+        if entry.valid_size is not None and not name:
+            struct.pack_into("<q", attr, 0x38, entry.valid_size)
+        return [bytes(attr)]
 
     def _compressed_attr(self, data: bytes, name: str, instance: int) -> bytes:
         unit = 16 * CLUSTER
@@ -375,13 +388,18 @@ class VolumeBuilder:
                 merged.append((lcn, count))
         return nonresident_attr(0x80, merged, len(data), name=name, instance=instance, compression_unit=4, flags=0x0001)
 
+    def _parent_sequence(self, link: Link) -> int:
+        if link.parent_sequence is not None:
+            return link.parent_sequence
+        return self.entries[link.parent].sequence if link.parent in self.entries else 1
+
     def _fn_values(self, entry: Entry) -> list[tuple[Link, bytes]]:
         attributes = 0x20 | (FILE_NAME_INDEX_PRESENT if entry.is_dir else 0)
         return [
             (
                 link,
                 file_name_value(
-                    file_ref(link.parent, self.entries[link.parent].sequence if link.parent in self.entries else 1),
+                    file_ref(link.parent, self._parent_sequence(link)),
                     link.name,
                     link.namespace,
                     (entry.times[0] + 11, entry.times[1] + 11, entry.times[2] + 11, entry.times[3] + 11),
@@ -543,7 +561,8 @@ class VolumeBuilder:
         self.alloc(8)
         volume_bitmap = bytearray(4 * CLUSTER)
         for cluster in range(total_clusters):
-            volume_bitmap[cluster // 8] |= 1 << (cluster % 8)
+            if cluster not in self.free_clusters:
+                volume_bitmap[cluster // 8] |= 1 << (cluster % 8)
         self.write_runs([(bitmap_lcn, 4)], bytes(volume_bitmap))
         mft_size = mft_clusters * CLUSTER
 

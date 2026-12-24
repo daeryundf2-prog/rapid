@@ -30,6 +30,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -46,8 +47,8 @@ LNK_MAGIC = b"L\x00\x00\x00"
 
 
 def trusted_side(path: Path) -> dict[str, object]:
-    import LnkParse3
     import olefile
+    from LnkParse3.lnk_file import LnkFile
 
     ole = olefile.OleFileIO(str(path))
     streams: list[str] = []
@@ -56,18 +57,19 @@ def trusted_side(path: Path) -> dict[str, object]:
     for entry in ole.listdir():
         name = entry[0]
         streams.append(name)
-        if not name.isdigit():
+        if not re.fullmatch(r"[0-9a-fA-F]+", name):
             continue
         try:
             blob = ole.openstream(entry).read()
-            lnk = LnkParse3.lnk_file(io.BytesIO(blob))
-            parsed = lnk.get_json()
+            parsed = LnkFile(fhandle=io.BytesIO(blob)).get_json()
             link_info = parsed.get("link_info") or {}
+            network = link_info.get("location_info") or {}
             header = parsed.get("header") or {}
             destinations.append(
                 {
                     "stream": name,
                     "local_base_path": link_info.get("local_base_path"),
+                    "net_name": network.get("net_name"),
                     "common_path_suffix": link_info.get("common_path_suffix"),
                     "creation_time": header.get("creation_time"),
                     "modified_time": header.get("modified_time"),
@@ -88,6 +90,7 @@ def rapid_side(path: Path) -> dict[str, object]:
         "streams": stream_names,
         "destinations": [
             {
+                "stream": str(d.get("stream_name") or d.get("stream_path") or "").rsplit("/", 1)[-1],
                 "target_path": d.get("target_path"),
                 "target_created_at": d.get("target_created_at"),
                 "target_modified_at": d.get("target_modified_at"),
@@ -115,6 +118,15 @@ def norm_path(value: object) -> str:
     return text.lower()
 
 
+def reference_target(destination: dict[str, object]) -> str:
+    """Join the LinkInfo base (local path or network share) and the common path suffix."""
+    base = norm_path(destination.get("local_base_path") or destination.get("net_name"))
+    suffix = norm_path(destination.get("common_path_suffix"))
+    if not base or not suffix or base.endswith(suffix):
+        return base or suffix
+    return base.rstrip("\\") + "\\" + suffix.lstrip("\\")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", required=True, type=Path)
@@ -126,6 +138,10 @@ def main(argv: list[str] | None = None) -> int:
     total_streams_match = 0
     total_path_match = 0
     total_destinations = 0
+    total_rapid = 0
+    total_mismatch = 0
+    total_errors = 0
+    kinds: dict[str, int] = {}
     for path in files:
         trusted = trusted_side(path)
         rapid = rapid_side(path)
@@ -133,9 +149,21 @@ def main(argv: list[str] | None = None) -> int:
         trusted_dests = trusted["destinations"]
         rapid_dests = rapid["destinations"]
         path_matches = 0
-        for tdest, rdest in zip(trusted_dests, rapid_dests, strict=False):
-            if norm_path(tdest.get("local_base_path")) == norm_path(rdest.get("target_path")):
+        mismatches: list[dict[str, str]] = []
+        by_stream = {str(d["stream"]).lower(): d for d in rapid_dests}
+        for tdest in trusted_dests:
+            rdest = by_stream.get(str(tdest["stream"]).lower())
+            if rdest is None:
+                kinds["missing-in-rapid"] = kinds.get("missing-in-rapid", 0) + 1
+                continue
+            expected, observed = reference_target(tdest), norm_path(rdest.get("target_path"))
+            if expected == observed:
                 path_matches += 1
+                continue
+            kind = "reference-has-no-linkinfo-path" if not expected else (
+                "rapid-has-no-path" if not observed else "different-path")
+            kinds[kind] = kinds.get(kind, 0) + 1
+            mismatches.append({"stream": str(tdest["stream"]), "kind": kind, "trusted": expected, "rapid": observed})
         file_reports.append(
             {
                 "file": str(path),
@@ -146,12 +174,16 @@ def main(argv: list[str] | None = None) -> int:
                 "trusted_destinations": len(trusted_dests),
                 "rapid_destinations": len(rapid_dests),
                 "path_matches": path_matches,
+                "path_mismatches": mismatches,
                 "trusted_errors": trusted["errors"],
             }
         )
         total_streams_match += int(stream_match)
         total_path_match += path_matches
         total_destinations += len(trusted_dests)
+        total_rapid += len(rapid_dests)
+        total_mismatch += len(mismatches)
+        total_errors += len(trusted["errors"])
 
     report = {
         "schema_version": "jumplist-reference-diff-v1",
@@ -165,7 +197,11 @@ def main(argv: list[str] | None = None) -> int:
         "files": file_reports,
         "files_stream_sets_match": total_streams_match,
         "trusted_destination_count": total_destinations,
+        "rapid_destination_count": total_rapid,
+        "trusted_error_count": total_errors,
         "path_matches": total_path_match,
+        "path_mismatches": total_mismatch,
+        "path_mismatch_kinds": kinds,
         "path_agreement": round(total_path_match / total_destinations, 6) if total_destinations else None,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

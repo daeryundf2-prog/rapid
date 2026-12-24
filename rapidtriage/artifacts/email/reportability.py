@@ -109,7 +109,7 @@ def email_commercial_uplift_evidence(
             "native_pst_ost_msg_object_decode": False,
             "broad_mailbox_known_answer_corpus_required": True,
         },
-        "next_internal_step": "Add libpff/native MAPI object decoding, folder/deleted item recovery, attachment hashing, and mailbox known-answer corpus validation.",
+        "next_internal_step": "Add recovery from unallocated mailbox space and mailbox known-answer corpus validation.",
         "external_evidence_required": True,
     }
 
@@ -302,7 +302,7 @@ def email_core_accuracy_gates(
         satisfied.append("MAPI container bounded review profile")
     if validation.get("bounded_candidate_inventory_present"):
         satisfied.append("bounded mailbox candidate inventory")
-    if source_format in {"pst", "ost", "msg"} or not EMAIL_NATIVE_CAPABILITIES["native_pst_ost_msg_object_decode"]:
+    if source_format in {"pst", "ost", "msg"} or not EMAIL_NATIVE_CAPABILITIES["deleted_item_recovery"]:
         satisfied.append("PST/OST native limitation warning")
     if not validation.get("commercial_parser_validated"):
         satisfied.append("threading/dedup validation warning")

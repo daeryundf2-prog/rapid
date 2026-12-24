@@ -670,7 +670,7 @@ describe("미디어 탐색기 패널", () => {
     });
     renderWithClient(<MediaExplorerPanel {...props} mode="related" />);
     const panel = await screen.findByTestId("media-panel");
-    expect(within(panel).getByRole("heading", { name: /관련 미디어 — a.jpg/ })).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: /관련 미디어: a.jpg/ })).toBeTruthy();
     await waitFor(() => expect(within(panel).getByText(/같은 해시 1/)).toBeTruthy());
     await waitFor(() => expect(within(panel).getByText(/pHash 근접\(≤ 8\) 1/)).toBeTruthy());
     expect(calls.some((call) => call.url.includes("max_distance=8"))).toBe(true);

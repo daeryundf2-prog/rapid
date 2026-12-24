@@ -34,6 +34,9 @@
     "/api/case-db/search": {
       "post": "search_case_db_api_case_db_search_post"
     },
+    "/api/case-report/templates": {
+      "get": "list_case_report_templates_api_case_report_templates_get"
+    },
     "/api/cases": {
       "get": "list_cases_api_cases_get",
       "post": "create_case_api_cases_post"
@@ -42,6 +45,7 @@
       "post": "check_evidence_api_cases_evidence_check_post"
     },
     "/api/cases/{case_id}": {
+      "delete": "remove_case_api_cases__case_id__delete",
       "get": "get_case_api_cases__case_id__get",
       "patch": "patch_case_api_cases__case_id__patch"
     },
@@ -220,6 +224,9 @@
     },
     "/api/runs/{run_id}/docs-index-search": {
       "get": "search_run_docs_index_api_runs__run_id__docs_index_search_get"
+    },
+    "/api/runs/{run_id}/evidence-paths": {
+      "get": "get_run_evidence_paths_api_runs__run_id__evidence_paths_get"
     },
     "/api/runs/{run_id}/export-context": {
       "get": "export_context_api_runs__run_id__export_context_get"

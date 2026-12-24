@@ -25,6 +25,7 @@ from .recycle_bin import collect_recycle_bin_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import file_hashes, read_prefix
 from .usn_records import scan_usn_journal
+from .usn_renames import find_later_renames
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
 
@@ -45,7 +46,7 @@ class WindowsFilesystemProvider:
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
-        yield from collect_native_ntfs_artifacts(root)
+        yield from collect_native_ntfs_artifacts(root, self.collection_notes)
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
@@ -73,7 +74,7 @@ class WindowsFilesystemProvider:
             yield from _collect_import_records(path, family, root)
 
 
-def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
     # The review profiles and record samples read every Python-only field (hashes,
     # attribute-list resolution, the USN cursor window), so this collector always
@@ -124,11 +125,15 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             usn_source_hashes = file_hashes(path)
             inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
             inventory.details.update(engine.provenance("usn"))
-            yield inventory
             scan = usn_scans.get(resolved) or scan_usn_journal(
                 path, read_prefix(path, NATIVE_SCAN_LIMIT), inventory.details["scan_start_offset"]
             )[1]
-            for index, record in enumerate(scan["records"]):
+            later = find_later_renames(path, int(scan["last_scanned_offset"]))
+            inventory.details.update(later_rename_count=later.found, later_user_file_rename_count=later.of_user_files)
+            yield inventory
+            if notes is not None and (note := later.note()):
+                notes.append(note)
+            for index, record in enumerate([*scan["records"], *later.listed]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),

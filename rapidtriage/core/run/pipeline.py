@@ -41,10 +41,12 @@ from .plan import (
     build_run_plan,
     find_task,
     iter_tasks,
+    recorded_plan_outcome,
     utc_now,
 )
 from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
 from .progress import RunProgress, read_run_progress
+from .source import extraction_left_out
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -185,7 +187,7 @@ def run_triage_mode(
     # one by one.
     previous_progress = read_run_progress(output_dir) if resume else None
     previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
-    stage_reuse_blocked = isinstance(previous_plan, Mapping) and previous_plan.get("outcome") != "complete"
+    stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
     if isinstance(previous_plan, Mapping):
         # The new progress file replaces the old one: keep the earlier run's
         # cancel/skip requests and how it ended as evidence in this plan.
@@ -229,9 +231,11 @@ def run_triage_mode(
     control_watcher.start()
     progress.control_watcher = control_watcher
 
-    def record_memory_cap(stage: str) -> None:
+    def record_memory_cap(stage: str, worker_rss_bytes: int = 0) -> None:
         memory_cap_stage_checks.append(
-            enforce_memory_cap(stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1)
+            enforce_memory_cap(
+                stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1, worker_rss_bytes=worker_rss_bytes
+            )
         )
 
     try:
@@ -259,6 +263,8 @@ def run_triage_mode(
         progress.set_run_root(str(input_root.root_path))
         if image_result is None:
             progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
+        elif left_out := extraction_left_out(image_result):
+            progress.task_finished("image-extract", status="partial", reason=left_out)
         progress.complete_stage("prepare")
         with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
             summary_payload = _run_triage_stages(

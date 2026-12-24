@@ -8,24 +8,28 @@ families:
   - cloud-mail
   kinds:
   - email
-  # 시각: Outlook PST/OST rows carry the MAPI submit (else delivery) time; .eml/.msg rows the
-  # Date header (the sender's claim, also as its own auxiliary column below).
+  # WHY: every mail collector writes sent_at as ISO 8601 (the MAPI submit, else delivery time of Outlook items, the
+  # Date header of EML/mbox), so the whole list sorts on it; submit_time is missing outside Outlook rows.
   core_columns:
-  - key: submit_time
-    label: 시각(제출·배달·Date)
+  - key: sent_at
+    label: 시각
     aliases:
+    - submit_time
     - delivery_time
     - date
     - date_header
+    - timestamp
     format: time
     ts_kind: sent
     width: 170
   - key: from
     semantic: person_sender
     label: 보낸 사람
+    width: 190
   - key: to
     semantic: person_recipient
     label: 받는 사람
+    width: 190
     aliases:
     - cc
     - bcc
@@ -42,10 +46,15 @@ families:
     label: 폴더
     aliases:
     - mailbox_folder
+  aux_columns:
   - key: read_state
     label: 읽음
     width: 80
-  aux_columns:
+  - key: submit_time
+    label: 보낸 시각(제출)
+    format: time
+    ts_kind: sent
+    width: 170
   - key: date
     label: Date 헤더(발신 주장)
     aliases:
@@ -118,6 +127,7 @@ families:
       not-decoded: 해석 안 함
       unknown: 불명
       index-only: 색인에만 있음
+      index-copy: 검색 색인 사본
       deleted-folder: 삭제 폴더
   # R5 L1: desktop mail clients (email-clients kind) attribute rows to client / account / store.
   - key: mail_client
@@ -129,6 +139,15 @@ families:
     semantic: path
     label: 메일함 원본
     format: path
+  # Windows Search copies (windows-search-index kind): the beginning of the body and when it was indexed.
+  - key: body_excerpt
+    label: 색인에 남은 본문(앞부분)
+  - key: index_gathered_at
+    label: 색인된 시각
+    format: time
+    width: 170
+  - key: index_note_ko
+    label: 검색 색인 안내
   rules:
   - email.spf_fail
   - email.dkim_fail
@@ -194,6 +213,12 @@ families:
       candidate-marker-present: 삭제 표식 후보
       not-decoded: 해석 안 함
       unknown: 불명
+      index-copy: 검색 색인 사본
+      deleted-folder: 삭제 폴더
+  - key: document_title
+    label: 문서 제목(색인)
+  - key: body_excerpt
+    label: 색인에 남은 본문(앞부분)
   - key: export_item
     label: 내보내기 항목
     format: path

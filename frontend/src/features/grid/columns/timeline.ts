@@ -162,7 +162,8 @@ export function eventTypeLabel(eventType: string, sourceType?: string | null): s
 
 /** 이벤트 column text of a timeline row (`eventTypeLabel` with the row's source artifact type). */
 export function timelineEventLabel(row: GridRow): string {
-  return eventTypeLabel(row.artifactType ?? "", str(row.fields.sourceArtifactType) || null);
+  const label = eventTypeLabel(row.artifactType ?? "", str(row.fields.sourceArtifactType) || null);
+  return row.fields.fileDeleted === true ? `삭제된 ${label}` : label;
 }
 
 export function timestampKindOf(raw: Record<string, unknown>): string {
@@ -285,6 +286,14 @@ export const timelineCollection: CollectionDef = {
         // its type: the viewer's "원본 아티팩트 열기" pivot.
         ...(isRecord(details.source_record) ? { sourceRecord: details.source_record } : {}),
         ...(strOrNull(details.artifact_type) ? { sourceArtifactType: str(details.artifact_type) } : {}),
+        // WHY: the event's path is that of the recovered evidence copy, not where the deleted file was.
+        ...((raw.source === "files" || raw.source === "docs") && details.is_deleted === true
+          ? {
+              fileDeleted: true,
+              originalPath: strOrNull(details.original_path),
+              contentState: strOrNull(details.content_state),
+            }
+          : {}),
       },
     );
   },

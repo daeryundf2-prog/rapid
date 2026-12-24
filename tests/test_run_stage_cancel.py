@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core import hash_cache, provider_progress
+from rapidtriage.core import hash_cache, provider_progress, read_ahead
 from rapidtriage.core.docs import document_search
 from rapidtriage.core.files import duplicate_groups, scan
 from rapidtriage.core.provider_progress import (
@@ -99,7 +99,10 @@ class StageCancelRunTests(unittest.TestCase):
 
     def test_docs_cancel_keeps_read_documents_and_lists_the_rest(self) -> None:
         extract = self.cancel_after(3, document_search._extract_candidate_text, self.cancel_task("docs"))
-        with mock.patch.object(document_search, "_extract_candidate_text", extract):
+        with (
+            mock.patch.object(document_search, "_extract_candidate_text", extract),
+            mock.patch.object(document_search, "READERS", 1),
+        ):
             summary = self.run_mode(docs_index=True)
         docs = self.output("docs")
         validate(docs, load_schema("docs.schema.json"))
@@ -116,14 +119,18 @@ class StageCancelRunTests(unittest.TestCase):
         self.assertNotIn("unread_document_count", self.output("docs")["summary"])
 
     def test_files_cancel_keeps_listed_files(self) -> None:
+        read_ahead_files = 1
         visit = self.cancel_after(4, scan._CandidateWalk._visit_file, self.cancel_task("files"))
-        with mock.patch.object(scan._CandidateWalk, "_visit_file", lambda walk, *args: visit(walk, *args)):
+        with (
+            mock.patch.object(scan._CandidateWalk, "_visit_file", lambda walk, *args: visit(walk, *args)),
+            mock.patch.multiple(read_ahead, BATCH_ROWS=1, BATCHES_AHEAD=read_ahead_files),
+        ):
             summary = self.run_mode()
         files = self.output("files")
         validate(files, load_schema("files.schema.json"))
         self.assertEqual(files["plan_status"], "partial")
         kept = len(files["candidates"]) + len(files.get("inventory") or [])
-        self.assertEqual(files["summary"]["scanned_file_count"], 4)
+        self.assertEqual(files["summary"]["scanned_file_count"], 4 + read_ahead_files)
         self.assert_task_partial(summary, "files", kept)
         self.assert_resume_completes("files")
         self.assertGreater(self.output("files")["summary"]["scanned_file_count"], 10)
@@ -141,8 +148,8 @@ class StageCancelRunTests(unittest.TestCase):
         self.assertEqual(files["summary"]["duplicate_hash_profile"]["hash_error_count"], 0)
 
     def test_timeline_cancel_keeps_collected_events(self) -> None:
-        tick = self.cancel_after(3, builder.stage_tick, self.cancel_task("timeline"))
-        with mock.patch.object(builder, "STAGE_CHECK_EVENTS", 1), mock.patch.object(builder, "stage_tick", tick):
+        tick = self.cancel_after(3, builder.stage_cancelled, self.cancel_task("timeline"))
+        with mock.patch.object(builder, "STAGE_CHECK_EVENTS", 1), mock.patch.object(builder, "stage_cancelled", tick):
             summary = self.run_mode()
         timeline = self.output("timeline")
         validate(timeline, load_schema("timeline.schema.json"))
@@ -183,10 +190,11 @@ class StageControlTests(unittest.TestCase):
         reads = 0
 
         class Endless(io.RawIOBase):
-            def read(self, _size: int = -1) -> bytes:
+            def readinto(self, buffer) -> int:
                 nonlocal reads
                 reads += 1
-                return b"x" * 1024
+                buffer[:1024] = b"x" * 1024
+                return 1024
 
         with stage_control(lambda: reads >= 3, lambda _message: None) as control, self.assertRaises(StageCancelled):
             hash_cache.hash_stream(Endless())
@@ -238,9 +246,10 @@ class StageControlTests(unittest.TestCase):
         cancelled = threading.Event()
 
         class Slow(io.RawIOBase):
-            def read(self, _size: int = -1) -> bytes:
+            def readinto(self, buffer) -> int:
                 time.sleep(0.01)
-                return b"x"
+                buffer[:1] = b"x"
+                return 1
 
         threading.Timer(0.1, cancelled.set).start()
         started = time.monotonic()

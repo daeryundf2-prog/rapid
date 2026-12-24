@@ -30,6 +30,7 @@ import {
   RECORD_FIELD_LABELS,
   type RecordFieldFilters,
 } from "../../../contracts/collection";
+import { storedText } from "../../../state/evidenceView";
 import type { Grade } from "../../flags/catalog";
 import { FAMILY_FILTER_COLUMN } from "../../views/artifactFamilyRows";
 import {
@@ -141,7 +142,7 @@ function placeColumnFilters(
   for (const filter of filters.columns ?? []) {
     const contains = filter.op === ":";
     if (contains && filter.col === "path" && pathOnServer && !server.path) {
-      server.path = filter.value;
+      server.path = storedText(filter.value);
       serverColumns.push(filter);
     } else if (
       contains &&
@@ -278,7 +279,7 @@ export function partitionFilters(
   }
   if (filters.path) {
     if (pathOnServer) {
-      server.path = filters.path;
+      server.path = storedText(filters.path);
       serverLabels.push("경로");
     } else clientLabels.push("경로");
   }
@@ -306,7 +307,7 @@ export function clientOnlyFilters(filters: FilterState, plan: FilterPlan): Filte
     ...filters,
     types: plan.server.artifactTypes ? [] : filters.types,
     ext: plan.server.extension ? [] : filters.ext,
-    path: plan.server.path && filters.path === plan.server.path ? "" : filters.path,
+    path: plan.server.path === storedText(filters.path) ? "" : filters.path,
     columns: plan.clientColumns,
     flags: plan.server.flags ? [] : filters.flags,
     flagGrade: plan.server.flagGrade || plan.server.flags ? undefined : filters.flagGrade,

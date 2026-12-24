@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
-from rapidtriage.core.e01.native_extraction import _native_coverage_warnings
+from rapidtriage.core.e01.native_extraction import native_coverage_notes
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
 
@@ -57,9 +57,9 @@ class ShortFileTests(unittest.TestCase):
                     self.assertEqual(result["stats"]["short_files"], 1)
                     if engine == "rust":
                         self.assertEqual(result["extract_engine"]["active"], "rust")
-        warnings = _native_coverage_warnings(result["stats"])
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("1 recovered files are shorter than", warnings[0])
+        missing, reading = native_coverage_notes(result["stats"])
+        self.assertEqual((len(missing), reading), (1, []))
+        self.assertIn("파일 1개는 기록된 크기보다 짧게", missing[0])
 
 
 if __name__ == "__main__":

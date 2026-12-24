@@ -367,7 +367,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
     <section className="media-panel" aria-labelledby={headingId} data-testid="media-panel" data-mode={mode}>
       <h3 id={headingId}>
         {MEDIA_PANEL_LABELS[mode]}
-        {mode !== "groups" && activePath ? ` — ${activeName}` : ""}
+        {mode !== "groups" && activePath ? `: ${activeName}` : ""}
       </h3>
       {body}
     </section>

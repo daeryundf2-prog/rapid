@@ -25,6 +25,10 @@ from pathlib import Path
 from typing import Any
 
 from .e01_extract_engine import E01_MATERIALIZE_ENV, load_extract_extension
+from .extraction_failures.stage_files import (
+    E01_EXTRACT_DIR_NAME,
+    E01_LEGACY_EXTRACT_DIR_NAMES,
+)
 from .projfs import (
     ProjectedTree,
     TreeEntry,
@@ -32,9 +36,11 @@ from .projfs import (
     new_instance_id,
     projfs_available,
 )
+from .source_paths import recorded_path
 from .sqlite_files import sqlite_file_uri
 
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
+_TREE_NAMES = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
 STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
 SERVER_LOG_NAME = "rapidtriage-lazy-tree.log"
 _STATS_INTERVAL_SECONDS = 5
@@ -47,6 +53,15 @@ _DIR_PATH_FLOOR = 248
 _FILE_PATH_FLOOR = 260
 _EARLY_FLAG = "--early"
 _PLAN_LINE = b"PLAN\n"
+_IMAGE_MOVED = (
+    "이 파일의 내용은 사본을 두지 않고 원본 이미지에서 바로 읽는데, 이미지가 처리할 때의 위치에 없습니다: {image}. "
+    "이미지 파일을 조각까지 모두 그 위치에 다시 두고 Rapid을 다시 시작하십시오. "
+    "그 위치에 둘 수 없으면 이미지를 지금 위치에서 다시 처리하십시오."
+)
+_PROJFS_OFF = (
+    "이 파일의 내용은 사본을 두지 않고 원본 이미지에서 바로 읽는데, 이 PC에는 그 기능(Windows Projected File System)이 꺼져 있습니다. "
+    "Windows 기능 켜기/끄기에서 켠 뒤 Rapid을 다시 시작하십시오."
+)
 _ROW = tuple[int, int | None, str, str, int, str, int, int | None, int | None]
 _LOG = logging.getLogger(__name__)
 
@@ -419,11 +434,43 @@ def ensure_lazy_tree(extract_dir: Path) -> bool:
     return True
 
 
+def _served_beside(plan: Path) -> Path:
+    """The tree a plan describes: it stays beside its plan when the run folder is moved or renamed."""
+    return plan.parent / recorded_path(str(read_plan_meta(plan)["extract_dir"])).name
+
+
+def _planned(plan: Path, relpath: str) -> bool:
+    con = sqlite3.connect(sqlite_file_uri(plan), uri=True)
+    try:
+        return con.execute("SELECT 1 FROM entries WHERE relpath = ? COLLATE NOCASE", (relpath,)).fetchone() is not None
+    finally:
+        con.close()
+
+
+def on_demand_problem(path: Path) -> str:
+    """Why the bytes of an on-demand evidence file cannot be read here, in Korean; empty for any other file."""
+    tree = next((folder for folder in path.parents if folder.name in _TREE_NAMES and plan_path_for(folder).is_file()), None)
+    if tree is None or path.is_dir():
+        return ""
+    try:
+        with path.open("rb") as stream:
+            stream.read(1)
+        return ""
+    except OSError:
+        plan = plan_path_for(tree)
+    if not _planned(plan, path.relative_to(tree).as_posix()):
+        return ""
+    image = next((str(item) for item in read_plan_meta(plan)["segments"] if not Path(str(item)).is_file()), None)
+    if image is not None:
+        return _IMAGE_MOVED.format(image=image)
+    return "" if projfs_available() else _PROJFS_OFF
+
+
 def ensure_lazy_trees_below(output_dir: Path) -> int:
     started = 0
     for plan in (*output_dir.glob(PLAN_FILE_NAME), *output_dir.glob(f"*/{PLAN_FILE_NAME}")):
         try:
-            started += ensure_lazy_tree(Path(str(read_plan_meta(plan)["extract_dir"])))
+            started += ensure_lazy_tree(_served_beside(plan))
         except Exception as exc:
             _LOG.warning("on-demand tree for %s is not served: %s", plan.parent, exc)
     return started

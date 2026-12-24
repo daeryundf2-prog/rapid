@@ -100,6 +100,13 @@ def contact_record(card: Mapping[str, object], *, base: Mapping[str, object], fo
     )
 
 
+# WHY: only the built-in reader sees how an attachment is stored in the PST/OST or .msg format.
+NATIVE_ATTACHMENT_KEYS = (
+    "attach_method", "attachment_node_id", "attachment_storage", "content_id", "embedded_class", "hash_basis",
+    "hash_skipped_over_bytes", "not_stored", "ole_streams", "ole_stream_count", "read_error", "reference_path",
+)  # fmt: skip
+
+
 def attachment_record(attachment: Mapping[str, object], message: Mapping[str, object], *, base: Mapping[str, object]) -> ArtifactRecord:
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -121,6 +128,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "folder": message.get("folder", ""),
             "deleted_state": message.get("deleted_state", ""),
             "export_item": message.get("export_item", ""),
+            **{key: attachment[key] for key in NATIVE_ATTACHMENT_KEYS if attachment.get(key)},
             **{key: value for key, value in attachment.items() if key.startswith("enclosed_")},
         },
     )

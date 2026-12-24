@@ -84,6 +84,11 @@ def imported_summary_path(job: RunJob) -> Path | None:
     return Path(path) if path is not None else None
 
 
+def declared_import_dir(job: RunJob) -> str | None:
+    """The folder an imported run's summary declared, when it was imported from another one."""
+    return _latest_import_detail(job, "declared_output_dir")
+
+
 def summary_evidence_root(summary: Mapping[str, object]) -> str:
     """Evidence a run summary describes: the image for an image run, else the scanned folder.
 

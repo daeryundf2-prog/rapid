@@ -1,3 +1,4 @@
+import type { CollectionId } from "../contracts/collection";
 import { api } from "./client";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -13,6 +14,20 @@ export function normalizeRunStatus(status: unknown): string {
 
 /** Run states that "이어서 실행" / "처음부터 다시" accept (`POST /retry`). */
 export const RETRYABLE_RUN_STATUSES: ReadonlySet<string> = new Set(["failed", "cancelled", "interrupted"]);
+
+export interface RunFailure {
+  code: string;
+  cause: string;
+  action: string;
+}
+
+// WHY: a run that ended without one of its stages lacks that stage's artifacts, so it never reads as 완료.
+export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
+  const status = normalizeRunStatus(run.status);
+  const outcome = normalizeRunStatus(run.plan_outcome);
+  if (status !== "completed" || outcome === "" || outcome === "complete") return status;
+  return outcome === "cancelled" ? "cancelled" : "partial";
+}
 
 export interface RunRequest {
   root?: string;
@@ -40,12 +55,17 @@ export interface RunListItem {
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
   direct_read?: DirectReadStats | null;
+  plan_outcome?: string | null;
+  failure?: RunFailure | null;
+  // WHY: `error` is the recorded exception text, often English; evidence for support, never the message shown.
+  error?: string | null;
+  problem_counts?: { error: number; warning: number };
+  outputs?: Record<string, string>;
 }
 
 export interface RunJob extends RunListItem {
   summary?: RunSummary;
   steps?: Array<Record<string, unknown>>;
-  error?: string;
 }
 
 export interface CanonicalCounts {
@@ -66,6 +86,7 @@ export interface CanonicalCounts {
 }
 
 export interface RunSummary {
+  plan?: { groups?: { tasks?: { id: string; status: string }[] }[] };
   mode?: string;
   generated_at?: string;
   scan_scope_root?: string;
@@ -321,10 +342,18 @@ export interface RunTreeLive {
   message?: string;
 }
 
+export interface TreeQuestion {
+  id: string;
+  count: number | null;
+  rows: { collection: CollectionId; kind?: string; category?: string; types?: string[] };
+  remark?: string;
+}
+
 export interface RunTree {
   run_id: string;
   root: { label?: string; mode?: string; status?: string };
   nodes: TreeNode[];
+  questions?: TreeQuestion[];
   /** Absent: the run has no triage-flags analysis yet. */
   flags?: TreeFlagsSection;
   /** Present only while browsing a run that has no summary yet (R4 V1). */
@@ -364,6 +393,27 @@ export interface RunCreateBody {
 
 export function createRun(body: RunCreateBody): Promise<RunJob> {
   return api<RunJob>("/api/runs", { method: "POST", body: JSON.stringify(body) });
+}
+
+export interface RunOutputCheck {
+  output_dir: string;
+  free_bytes: number | null;
+  total_bytes: number | null;
+  writable: boolean;
+  level: "ok" | "warn" | "block";
+  message: string;
+}
+
+export interface RunOutputCheckBody {
+  root: string;
+  output_dir: string | null;
+  mode: string;
+  read_only: boolean;
+  overwrite: boolean;
+}
+
+export function checkRunOutput(body: RunOutputCheckBody): Promise<RunOutputCheck> {
+  return api<RunOutputCheck>("/api/run-output-check", { method: "POST", body: JSON.stringify(body) });
 }
 
 /** `POST /api/runs/import` — `RunImportRequest`. */

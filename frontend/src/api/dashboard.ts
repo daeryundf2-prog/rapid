@@ -1,10 +1,3 @@
-/**
- * 접수 dashboard API (S7, plan §9 X1/X2/X17):
- * `GET /api/runs/{id}/dashboard` (profile keywords, evidence source + partitions,
- * export history) and `GET|PUT /api/runs/{id}/case-notes` (examiner + case summary,
- * stored in `<output_dir>/rapidtriage-case-notes.json`, fills the report's 분석자/범위).
- */
-
 import { api } from "./client";
 
 const run = (runId: string) => `/api/runs/${encodeURIComponent(runId)}`;
@@ -45,6 +38,7 @@ export interface ExportEntry {
   status: string;
   item_count?: number | null;
   download_url: string;
+  sha256?: string | null;
 }
 
 export interface RunDashboard {

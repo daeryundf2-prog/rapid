@@ -7,6 +7,7 @@ import {
   type RecordFieldKey,
   type ReviewStatus,
 } from "../../../contracts/collection";
+import { shownPath } from "../../../state/evidenceView";
 import { formatTimeRange, type TimezoneChoice } from "../../../utils/time";
 import { CARVE_KINDS } from "../../analysis/analysisForm";
 import { kindLabel } from "../../derived/tables";
@@ -187,7 +188,7 @@ export function activeChips(
     chips.push({ key: "type", value: t, label: `유형 ${options.typeLabel?.(t) ?? t}` });
   for (const t of filters.tags) chips.push({ key: "tag", value: t, label: `태그 ${t}` });
   for (const e of filters.ext) chips.push({ key: "ext", value: e, label: `확장자 .${e}` });
-  if (filters.path) chips.push({ key: "path", label: `경로 ${filters.path}` });
+  if (filters.path) chips.push({ key: "path", label: `경로 ${shownPath(filters.path)}` });
   if (filters.notes) chips.push({ key: "note", label: "메모 있음" });
   if (filters.flagGrade) chips.push({ key: "flagGrade", label: `특이사항 ${filters.flagGrade} 이상` });
   for (const id of filters.flags ?? [])

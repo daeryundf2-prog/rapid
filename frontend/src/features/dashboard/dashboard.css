@@ -190,11 +190,23 @@ button.dash-briefing-text {
 
 .dash-figures {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  grid-template-columns: repeat(var(--middle), minmax(0, 14rem));
   gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@container dash (min-width: 1200px) {
+  .dash-figures {
+    grid-template-columns: repeat(var(--wide), minmax(0, 14rem));
+  }
+}
+
+@container dash (max-width: 719px) {
+  .dash-figures {
+    grid-template-columns: repeat(var(--narrow), minmax(0, 1fr));
+  }
 }
 
 .dash-figure {
@@ -415,30 +427,6 @@ button.dash-figure:disabled {
   cursor: pointer;
 }
 
-.dash-disclosure-list {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-}
-
-.dash-disclosure {
-  display: grid;
-  grid-template-columns: minmax(96px, max-content) 1fr;
-  gap: var(--space-2);
-  align-items: baseline;
-}
-
-.dash-disclosure dt,
-.dash-disclosure dd {
-  margin: 0;
-}
-
-.dash-disclosure dd {
-  color: var(--text);
-  font-size: var(--fs-table-aux);
-  overflow-wrap: anywhere;
-}
-
 .dash-issues {
   max-block-size: 200px;
   margin: var(--space-1) 0 0;
@@ -501,6 +489,18 @@ textarea.dash-input {
   cursor: pointer;
 }
 
+.dash-name-line {
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.dash-name-line .dash-link {
+  display: inline;
+  color: inherit;
+}
+
 .dash-link:hover {
   color: var(--accent-hover);
   text-decoration: underline;
@@ -512,6 +512,13 @@ textarea.dash-input {
 }
 
 /* --- case intake cards (AXIOM adoption E1) ---------------------------------------------- */
+
+.dash-other-verdicts {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
 
 .dash-crumb {
   margin: 0;

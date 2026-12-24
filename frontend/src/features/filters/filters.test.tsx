@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
-import { parseHash, serializeRoute } from "../../router";
+import { EMPTY_ROUTE, parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
 import { COLLECTIONS, presetColumnIds } from "../grid/columns";
 import { setAxiomMode } from "../grid/columns/axiom";
@@ -20,7 +20,7 @@ import {
   partitionFilters,
   removeChip,
 } from "./filterModel";
-import { FILTER_EVENT, setTimeRange, useFilterStore } from "./filterStore";
+import { FILTER_EVENT, openList, setTimeRange, useFilterStore } from "./filterStore";
 
 function row(over: Partial<GridRow> & { title: string }, fields: Record<string, unknown> = {}): GridRow {
   return makeRow(makeRef("files", `/candidates/${over.title}`), over, fields);
@@ -199,6 +199,28 @@ describe("chips", () => {
     expect(useFilterStore.getState().filters.from).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "조건 지우기" }));
     expect(useFilterStore.getState().filters.from).toBeUndefined();
+  });
+});
+
+describe("the types a list consists of", () => {
+  it("are no condition until the user changes them, and 조건 지우기 keeps the list", () => {
+    openList({
+      ...EMPTY_ROUTE,
+      runId: "r1",
+      collection: "artifacts",
+      types: ["browser-download", "zone-identifier"],
+    });
+    renderWithClient(
+      <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
+    );
+    expect(screen.queryByRole("button", { name: "조건 지우기" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "적용된 조건" })).toBeNull();
+    act(() => useFilterStore.getState().patchFilters({ path: "Users" }));
+    fireEvent.click(screen.getByRole("button", { name: "조건 지우기" }));
+    expect(useFilterStore.getState().filters.path).toBe("");
+    expect(useFilterStore.getState().filters.types).toHaveLength(2);
+    act(() => useFilterStore.getState().patchFilters({ types: ["browser-download"] }));
+    expect(screen.getByRole("list", { name: "적용된 조건" }).textContent).toContain("유형");
   });
 });
 

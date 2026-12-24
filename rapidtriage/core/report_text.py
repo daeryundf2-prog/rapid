@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 
-from .report_markdown import markdown_code
 from .task_labels import TASK_LABELS
 
 STEP_LABELS = {
@@ -114,6 +113,10 @@ TIME_ORIGIN_LABELS = {
     "unknown": "알 수 없음",
 }
 OUTPUT_LABELS = {
+    "disk_image": "증거 이미지 추출 기록",
+    "e01": "증거 이미지 추출 기록",
+    "virtual_disk": "증거 이미지 추출 기록",
+    "archive_image": "증거 이미지 추출 기록",
     "fingerprint": "입력 지문",
     "checkpoints": "단계별 진행 기록",
     "parser_scheduler": "수집기 실행 순서",
@@ -181,7 +184,7 @@ def counts_text(counts: Mapping[str, object], table: Mapping[str, str]) -> str:
 
 
 def yes_no(value: object) -> str:
-    return "예" if value else "아니오"
+    return "예" if value else "아니요"
 
 
 def step_label(name: object) -> str:
@@ -189,19 +192,10 @@ def step_label(name: object) -> str:
     return STEP_LABELS.get(code.removeprefix("artifacts-"), code)
 
 
-def step_text(name: object) -> str:
-    """Korean step name with its code, which names the step in the run summary and its output file."""
+def output_label(name: object) -> str:
+    """What a named output file of a run holds."""
     code = str(name or "")
-    shown = step_label(code)
-    return markdown_code(code) if shown == code else f"{shown} ({markdown_code(code)})"
-
-
-def output_text(name: object) -> str:
-    code = str(name or "")
-    shown = OUTPUT_LABELS.get(code)
-    if shown is None:
-        shown = step_label(code.removeprefix("artifacts_")) if code.startswith("artifacts_") else code
-    return markdown_code(code) if shown == code else f"{shown} ({markdown_code(code)})"
+    return OUTPUT_LABELS.get(code) or step_label(code.removeprefix("artifacts_"))
 
 
 def detail_text(detail: object) -> str:
@@ -293,8 +287,50 @@ _MESSAGES: tuple[tuple[re.Pattern[str], _Render], ...] = tuple(
             r"Candidate evidence exists but no timeline events were produced\.",
             "후보 파일이나 문서가 있는데 타임라인 이벤트가 없습니다.",
         ),
+        (r"disabled by --no-case-db$", "--no-case-db로 끈 단계입니다"),
+        (r"Known-good feed changed during the run", "실행 중에 알려진 정상 파일 목록이 바뀌었습니다"),
+        (r"changed during collection", "읽는 동안 파일이 바뀌었습니다"),
+        (r"parser_error row$", "파서가 오류로 표시한 행입니다"),
+        (r"Image dimensions could not be read from the header", "이미지 머리글에서 크기를 읽지 못했습니다"),
+        (r"Image exceeds the header reader's pixel limit", "이미지가 머리글 판독기의 픽셀 상한을 넘습니다"),
+        (r"Image header exceeds the ([\d,]+) pixel limit", lambda m: f"이미지 머리글의 크기가 {m[1]}픽셀 상한을 넘습니다"),
+        (r"Source exceeds the ([\d,]+) byte limit", lambda m: f"원본이 {m[1]}바이트 상한을 넘습니다"),
+        (r"file exceeds ([\d,]+) byte bounded inventory limit", lambda m: f"파일이 목록 상한 {m[1]}바이트를 넘습니다"),
+        (r"invalid TIFF header in EXIF block", "EXIF 안의 TIFF 머리글이 잘못되었습니다"),
+        (r"not a JSON object", "JSON 개체가 아닙니다"),
+        (r"NTUSER\.DAT is not a regf hive \(signature missing or unreadable\)", "NTUSER.DAT가 레지스트리 하이브 형식이 아닙니다(서명이 없거나 읽을 수 없음)"),
+        (r"not a regf hive", "레지스트리 하이브 형식이 아닙니다"),
+        (r"not a compound file", "복합 문서(OLE) 형식이 아닙니다"),
+        (r"record has no root element", "이벤트 레코드에 루트 요소가 없습니다"),
+        (
+            r"truncated Prefetch v(\d+): (\d+) of (\d+) bytes required for header and file information",
+            lambda m: f"Prefetch v{m[1]} 파일이 잘렸습니다: 머리글과 파일 정보에 {m[3]}바이트가 필요한데 {m[2]}바이트만 있습니다",
+        ),
+        (r"table magic missing \(truncated or not a LevelDB table\)", "LevelDB 표식이 없습니다(잘렸거나 LevelDB 파일이 아님)"),
+        (r"file shorter than a table footer", "파일이 LevelDB 표의 끝부분보다 짧습니다"),
+        (r"database is locked", "다른 프로그램이 데이터베이스를 쓰고 있습니다"),
+        (r"unable to open database file", "데이터베이스 파일을 열 수 없습니다"),
+        (r"database disk image is malformed", "데이터베이스 파일이 손상되었습니다"),
+        (r"file is not a database", "데이터베이스 형식의 파일이 아닙니다"),
+        (r"database or disk is full", "저장할 드라이브의 공간이 부족합니다"),
+        (r"disk I/O error", "디스크에서 읽거나 쓰는 중 오류가 났습니다"),
+        (r"attempt to write a readonly database", "읽기 전용 데이터베이스라 쓸 수 없습니다"),
+        (r"\[Errno 2\] No such file or directory", "파일이나 폴더를 찾을 수 없습니다"),
+        (r"\[Errno 5\] Input/output error", "저장 장치에서 읽거나 쓰는 중 오류가 났습니다"),
+        (r"\[Errno 13\] Permission denied", "파일이나 폴더에 접근할 권한이 없습니다"),
+        (r"\[Errno 22\] Invalid argument", "파일을 읽을 수 없습니다(잘못된 요청)"),
+        (r"\[Errno 28\] No space left on device", "저장할 드라이브의 공간이 부족합니다"),
+        (r"(?s)(\w*(?:Error|Exception)): (.+)", lambda m: _class_named(m[1], m[2])),
     )
 )
+
+
+def _class_named(error_type: str, message: str) -> str:
+    """``OperationalError: database is locked``: the sentence first, when it is a known one."""
+    shown = message_text(message)
+    return f"{error_type}: {message}" if shown == message else f"{shown} ({error_type})"
+
+
 _EVENT_PREFIXES = (
     ("Artifact event: ", "아티팩트 이벤트: "),
     ("AI usage: ", "AI 사용: "),
@@ -318,6 +354,41 @@ def message_text(message: object, *, step: object = "") -> str:
         if match:
             return (render if isinstance(render, str) else render(match)) + text[match.end() :]
     return text
+
+
+def parser_error_text(error: object) -> str:
+    """One ``parser_errors`` entry as a sentence: the file, what went wrong and what to do; ``""`` without a message."""
+    if not isinstance(error, Mapping) or not error.get("message"):
+        return ""
+    message = message_text(error["message"], step=error.get("kind"))
+    where = f"{error['path']}: " if error.get("path") else ""
+    action = f" {error['next_action']}" if error.get("next_action") else ""
+    return f"{where}{message}{action}"
+
+
+def shown_run_messages(summary: Mapping[str, object]) -> dict[str, object]:
+    """``summary`` with the step messages a person reads in Korean; the recorded summary file keeps its own text."""
+
+    def rows(value: object) -> list[object]:
+        return [
+            {**row, "message": message_text(row["message"], step=row.get("step"))} if isinstance(row, Mapping) and row.get("message") else row
+            for row in value
+        ] if isinstance(value, list) else []
+
+    shown = dict(summary)
+    if isinstance(shown.get("warnings"), list):
+        shown["warnings"] = rows(shown["warnings"])
+    processing = shown.get("processing")
+    if isinstance(processing, Mapping) and isinstance(processing.get("warnings"), list):
+        shown["processing"] = {**processing, "warnings": rows(processing["warnings"])}
+    if isinstance(shown.get("steps"), list):
+        shown["steps"] = [
+            {**step, "warning_messages": [message_text(item, step=step.get("name")) for item in step["warning_messages"]]}
+            if isinstance(step, Mapping) and isinstance(step.get("warning_messages"), list)
+            else step
+            for step in shown["steps"]
+        ]
+    return shown
 
 
 def event_text(summary: object) -> str:

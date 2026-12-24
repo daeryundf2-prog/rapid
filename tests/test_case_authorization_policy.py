@@ -37,7 +37,7 @@ def fixture(tmp_path, monkeypatch):
         summary = output / "rapidtriage-run-summary.json"
         summary.write_text(json.dumps({"mode": "fraud", "root": str(root), "output_dir": str(output),
                                        "outputs": {"summary": str(summary)}}), encoding="utf-8")
-        (output / ARTIFACT_EXPORT_MANIFEST_NAME).write_text("synthetic\n", encoding="utf-8")
+        (output / ARTIFACT_EXPORT_MANIFEST_NAME).write_bytes(b"synthetic\n")
         job = store.import_completed_run(output)
         runs[case_id] = job.run_id
         intake = app.state.case_workspace.intake

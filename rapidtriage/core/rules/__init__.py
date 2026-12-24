@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from .annotate import (
     StreamingArtifactAnnotator,
+    StreamingTimelineAnnotator,
     annotate_artifacts_payload,
     annotate_docs_payload,
     annotate_files_payload,
-    annotate_timeline_payload,
 )
 from .loading import YARA_RULE_EXTS, load_rule_set, parse_rule_set
 from .matching import (
@@ -30,12 +30,12 @@ __all__ = [
     "RuleConfigError",
     "RuleSet",
     "StreamingArtifactAnnotator",
+    "StreamingTimelineAnnotator",
     "_RuleEvaluator",
     "_extract_pdf_literal_strings",
     "annotate_artifacts_payload",
     "annotate_docs_payload",
     "annotate_files_payload",
-    "annotate_timeline_payload",
     "build_context",
     "domain_term_matches",
     "load_rule_set",

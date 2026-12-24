@@ -12,19 +12,21 @@ from ..docs import scan_document_candidates
 from ..files import run_files_scan
 from ..input_root import resolve_input_root
 from ..provider_progress import stage_cancelled
-from ..rules import RuleSet, annotate_timeline_payload
-from .artifact_events import extract_artifact_events
+from ..rules import RuleSet, StreamingTimelineAnnotator
+from .artifact_events import iter_artifact_events
 from .builder import TimelineBuilder
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
+    ListedMftRecords,
     extract_docs_events,
     extract_document_candidate_events,
-    extract_file_events,
+    iter_file_events,
 )
 from .inputs import TimelineError, load_input_payload, normalize_input_paths
+from .spool import EventSpool
 from .stats import TimelineStats
-from .times import _is_zone_undetermined, event_sort_key
-from .timezones import build_timezone_disclosure
+from .times import _is_zone_undetermined
+from .timezones import TimeBasisCounts, build_timezone_disclosure
 
 
 def run_timeline(
@@ -38,11 +40,15 @@ def run_timeline(
     input_payloads: Mapping[str, Mapping[str, object]] | None = None,
     reference_time: dt.datetime | None = None,
     reference_basis: str = "run-start",
+    spool: EventSpool | None = None,
 ) -> dict[str, object]:
     """Build the timeline payload.
 
     ``reference_time`` (run start or acquisition time, when known) bounds the
     plausible range at reference + 1 day instead of the wall clock.
+
+    With a ``spool`` the events stay in it (``payload["events"]`` is the spool,
+    open until the caller closes it) instead of a list.
 
     When the run stage is cancelled, the payload holds the events collected so
     far and ``summary.unread_input_count`` the artifact inputs not opened.
@@ -56,26 +62,33 @@ def run_timeline(
         raise TimelineError("timeline requires a ROOT or at least one --files, --docs, or --artifacts input")
 
     stats = TimelineStats(now=reference_time, reference_basis=reference_basis)
-    builder = TimelineBuilder(stats)
+    store = EventSpool() if spool is None else spool
+    builder = TimelineBuilder(stats, store)
     file_times: dict[str, str] = {}
+    deleted_files: dict[str, str] = {}
+    mft_records = ListedMftRecords()
     file_time_origin = ""
     if normalized_files:
         for input_path in normalized_files:
             payload = load_input_payload(input_path, expected_command="files", input_payloads=input_payloads)
             file_time_origin = file_time_origin or str(_summary(payload).get("time_origin") or "")
-            builder.extend(extract_file_events(payload, input_path, stats=stats, file_times=file_times))
+            builder.extend(iter_file_events(
+                payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files, mft_records=mft_records
+            ))
     else:
         payload = run_files_scan(input_root, rule_set=rule_set)
         file_time_origin = str(_summary(payload).get("time_origin") or "")
-        builder.extend(extract_file_events(payload, Path("generated:files"), stats=stats, file_times=file_times))
+        builder.extend(iter_file_events(
+            payload, Path("generated:files"), stats=stats, file_times=file_times, deleted_files=deleted_files, mft_records=mft_records
+        ))
 
     if normalized_docs:
         for input_path in normalized_docs:
             payload = load_input_payload(input_path, expected_command="docs", input_payloads=input_payloads)
-            builder.extend(extract_docs_events(payload, input_path, file_times=file_times))
+            builder.extend(extract_docs_events(payload, input_path, file_times=file_times, deleted_files=deleted_files))
     else:
         builder.extend(
-            extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times)
+            extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times, deleted_files=deleted_files)
         )
 
     unread_inputs = 0
@@ -85,18 +98,27 @@ def run_timeline(
                 unread_inputs += 1
                 continue
             payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
-            builder.extend(extract_artifact_events(payload, input_path, stats=stats))
+            builder.extend(iter_artifact_events(payload, input_path, stats=stats, mft_records=mft_records))
     else:
         for kind in SUPPORTED_ARTIFACT_KINDS:
             payload = run_artifact_collection(input_root, kind=kind, rule_set=rule_set)
-            builder.extend(extract_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats))
+            builder.extend(iter_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats, mft_records=mft_records))
 
-    events = builder.events()
-    del builder  # Release the deduplication index before the sort allocates its keys.
-    events.sort(key=event_sort_key)
-    event_type_counts = Counter(str(event["event_type"]) for event in events)
-    source_counts = Counter(str(event["source"]) for event in events)
-    kind_counts = Counter(str(event.get("timestamp_kind") or "") for event in events)
+    event_type_counts: Counter[str] = Counter()
+    source_counts: Counter[str] = Counter()
+    kind_counts: Counter[str] = Counter()
+    basis = TimeBasisCounts()
+    earliest = latest = None
+    for event in store:
+        event_type_counts[str(event["event_type"])] += 1
+        source_counts[str(event["source"])] += 1
+        kind_counts[str(event.get("timestamp_kind") or "")] += 1
+        basis.add(event)
+        # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
+        # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
+        if not _is_zone_undetermined(event):
+            latest = str(event["timestamp"])
+            earliest = latest if earliest is None else earliest
 
     payload = {
         "command": "timeline",
@@ -109,15 +131,13 @@ def run_timeline(
         },
         "summary": {
             "input_file_count": len(normalized_files) + len(normalized_docs) + len(normalized_artifacts),
-            "event_count": len(events),
+            "event_count": len(store),
             "source_counts": dict(source_counts),
             "event_type_counts": dict(event_type_counts),
             "timestamp_kind_counts": dict(kind_counts),
-            # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
-            # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
-            "earliest_event_at": next((str(event["timestamp"]) for event in events if not _is_zone_undetermined(event)), None),
-            "latest_event_at": next((str(event["timestamp"]) for event in reversed(events) if not _is_zone_undetermined(event)), None),
-            "timezone": build_timezone_disclosure(stats.evidence_timezone, events),
+            "earliest_event_at": earliest,
+            "latest_event_at": latest,
+            "timezone": build_timezone_disclosure(stats.evidence_timezone, basis),
             "file_time_origin": file_time_origin or "unknown",
             "time_policy": {
                 "event_sources": "아티팩트 내부 시각(TIMELINE_FIELD_MAP)과 파일시스템 fs_* 시각만 사용",
@@ -141,12 +161,17 @@ def run_timeline(
             },
             **stats.as_dict(),
         },
-        "events": events,
+        "events": store,
     }
     if unread_inputs:
         payload["summary"]["unread_input_count"] = unread_inputs
     if rule_set is not None:
-        annotate_timeline_payload(payload, rule_set)
+        annotator = StreamingTimelineAnnotator(rule_set)
+        store.update_each(annotator.annotate)
+        annotator.apply(payload)
+    if spool is None:
+        payload["events"] = list(store)
+        store.close()
     return payload
 
 

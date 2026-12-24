@@ -6,8 +6,11 @@ import { CHECKED_EMPTY_LABEL } from "./model/domainNodes";
 import { flagCountsText } from "./model/flags";
 import type { TreeModelNode } from "./model/types";
 
+const DAMAGED_ONLY = "손상된 기록만 있음";
+
 function treeItemLabel(node: TreeModelNode): string {
-  const label = node.marker ? `${node.label} (${node.marker})` : node.label;
+  const marker = node.count === 0 && node.remark ? DAMAGED_ONLY : node.marker;
+  const label = marker ? `${node.label} (${marker})` : node.label;
   const flags = node.flagCounts ? `, ${flagCountsText(node.flagCounts)}` : "";
   if (node.checkedEmpty) return `${label}, ${CHECKED_EMPTY_LABEL}${flags}`;
   if (node.count === undefined) return `${label}${flags}`;
@@ -109,7 +112,15 @@ export function TreeItem({
       ) : (
         <span className="case-tree-icon" aria-hidden="true" />
       )}
-      <span className="case-tree-label">{node.label}</span>
+      <span className="case-tree-label">
+        {node.label}
+        {node.count === 0 && node.remark ? (
+          <span className="case-tree-remark" aria-hidden="true">
+            {" "}
+            {DAMAGED_ONLY}
+          </span>
+        ) : null}
+      </span>
       {node.marker ? (
         <span className="case-tree-marker" aria-hidden="true">
           {node.marker}
@@ -130,6 +141,7 @@ export function TreeItem({
         </span>
       ) : (
         node.count !== undefined &&
+        !(node.count === 0 && node.marker) &&
         showCount && (
           <span
             className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}

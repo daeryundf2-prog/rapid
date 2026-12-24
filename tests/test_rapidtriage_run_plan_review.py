@@ -298,13 +298,13 @@ class ControlTimingTests(unittest.TestCase):
             progress.begin_stage("report")
             _accepted, rejected, effects = evaluate_control(progress.plan_snapshot(), "cancel_all")
             self.assertEqual(effects, {})
-            self.assertIn("이미 끝난 태스크", rejected[0]["reason"])
+            self.assertIn("이미 끝난 항목", rejected[0]["reason"])
             with self.assertRaises(RunControlConflict) as caught:
                 store.cancel("r")
-            self.assertIn("이미 끝난 태스크", str(caught.exception))
+            self.assertIn("이미 끝난 항목", str(caught.exception))
             self.assertFalse(store.get("r").cancellation_requested)
             result = store.control("r", "cancel_all")
-            self.assertIn("이미 끝난 태스크", result["rejected"][0]["reason"])
+            self.assertIn("이미 끝난 항목", result["rejected"][0]["reason"])
             # Even a request written straight to the control file is rejected by the run.
             progress.apply_control({"action": "cancel_all", "targets": [], "actor": "cli", "at": utc_now(), "seq": 9})
             self.assertFalse(progress.cancel_all_requested.is_set())

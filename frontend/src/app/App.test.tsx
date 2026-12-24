@@ -140,7 +140,7 @@ describe("App shell", () => {
     await waitFor(() => expect(screen.getByTestId("status-connection").textContent).toBe("연결됨"));
   });
 
-  it("top bar: brand mark, case, search with its options inside, ⌘K, then only colour mode + help (S7)", () => {
+  it("top bar: brand mark, case, search with its options inside, ⌘K, then only settings + help (S7)", () => {
     renderApp();
     // The global search is offered once a case is open (review #14).
     expect(screen.getByTestId("topbar").querySelector(".global-search")).toBeNull();
@@ -155,7 +155,7 @@ describe("App shell", () => {
     expect(screen.getByTestId("palette-button").getAttribute("aria-keyshortcuts")).toBe("Control+K");
     const actions = topbar.querySelector(".topbar-actions") as HTMLElement;
     expect(Array.from(actions.querySelectorAll("button")).map((b) => b.dataset.testid)).toEqual([
-      "theme-menu",
+      "settings-button",
       "help-button",
     ]);
     // 리뷰보드 / 보고 are rail stages; density lives in the grid's column menu.
@@ -170,7 +170,7 @@ describe("App shell", () => {
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Rapid" })).toBeTruthy();
-    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"])
+    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 바로 처리", "샘플"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     const recent = await screen.findByRole("link", { name: /case1\.E01/ });
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
@@ -207,12 +207,12 @@ describe("App shell", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/intake");
     const status = await screen.findByTestId("status-run");
-    expect(status.textContent).toContain("provider 3/8");
+    expect(status.textContent).toContain("3/8");
     expect(status.textContent).toContain("오류 1");
     // 취소 / 재시도 only show when they apply (review #8): a running run offers 취소 only.
     expect(screen.queryByTestId("run-retry")).toBeNull();
     expect(screen.getByTestId("run-cancel").getAttribute("aria-disabled")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("처리 오류1"));
+    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("실행 중"));
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
     // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.

@@ -6,11 +6,11 @@ from collections.abc import Iterable, Mapping
 from itertools import islice
 from pathlib import Path
 
+from ...core.text_runs import ascii_runs
 from .ese import (
     ESE_SCAN_READ_SIZE,
     URL_RE,
     WINDOWS_PATH_RE,
-    iter_ascii_runs,
     iter_utf16le_runs,
     read_prefix,
 )
@@ -520,7 +520,7 @@ def iter_printable_string_hits(blob: bytes) -> Iterable[dict[str, object]]:
 
 
 def iter_ascii_string_hits(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
-    for offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+    for offset, text in ascii_runs(blob, min_chars=min_chars):
         yield {"value": text, "offset": offset, "encoding": "ascii"}
 
 

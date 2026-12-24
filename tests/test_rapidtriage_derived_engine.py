@@ -181,7 +181,7 @@ class CatalogSemanticTests(unittest.TestCase):
         # + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
         # + R6 S2 lane A (1: av-product-presence)
         # + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
-        self.assertEqual(len(catalog.families), 177)
+        self.assertEqual(len(catalog.families), 180)
         # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
         #   omnibox-shortcut, top-site).
         # + hosts 파일 항목 (1: hosts-entry).
@@ -269,12 +269,12 @@ class R2ConsoleCatalogTests(unittest.TestCase):
         self.assertEqual(self.column("contact", "email")["semantic"], self.column("messenger-contact", "email")["semantic"])
 
     def test_email_core_order_and_pst_time(self) -> None:
-        self.assertEqual(self.core_labels("email"), ["시각(제출·배달·Date)", "보낸 사람", "받는 사람", "제목", "첨부", "폴더", "읽음"])
+        self.assertEqual(self.core_labels("email"), ["시각", "보낸 사람", "받는 사람", "제목", "첨부", "폴더"])
         time = self.families["email"]["core_columns"][0]
-        self.assertEqual(time["key"], "submit_time")
-        self.assertEqual(time["aliases"][:2], ["delivery_time", "date"])
+        self.assertEqual(time["key"], "sent_at")
+        self.assertEqual(time["aliases"][:3], ["submit_time", "delivery_time", "date"])
         aux = [column["key"] for column in self.families["email"]["aux_columns"]]
-        for key in ("date", "message_id", "authentication_results", "return_path", "reply_to"):
+        for key in ("submit_time", "delivery_time", "date", "read_state", "message_id", "authentication_results", "return_path", "reply_to"):
             self.assertIn(key, aux)
         self.assertEqual(self.column("email", "date")["label"], "Date 헤더(발신 주장)")
 

@@ -121,7 +121,7 @@ export const DOMAINS: readonly DomainDef[] = [
         id: "af-av-presence",
         label: "백신 제품 흔적",
         target: a("windows-system", ["av-product-presence"]),
-        note: "현재 AhnLab V3만 수집합니다(로그 형식 미확인) — 제품 폴더·로그 후보·격리 폴더(파일 수·크기만, 내용은 열지 않음)를 보여 줍니다",
+        note: "현재 AhnLab V3만 수집합니다(로그 형식 미확인): 제품 폴더·로그 후보·격리 폴더(파일 수·크기만, 내용은 열지 않음)를 보여 줍니다",
       },
       {
         id: "af-av-logs",
@@ -129,19 +129,22 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-system", ["av-detection-log"]),
       },
       {
+        id: "af-ads",
+        label: "숨은 스트림(ADS)",
+        target: a("windows-filesystem", ["ads-stream-candidate"]),
+        typeLabels: { "ads-stream-candidate": "ADS 스트림 후보" },
+      },
+      {
         id: "af-crypto-wallets",
         label: "암호화폐 지갑(존재만)",
         target: a("windows-system", ["crypto-wallet-presence"]),
-        note: "정책상 개인키·시드·키스토어 내용은 읽지 않습니다 — 지갑의 존재·위치·크기·암호화 표시(평문 Electrum은 공개 주소)만 보여 줍니다",
+        note: "정책상 개인키·시드·키스토어 내용은 읽지 않습니다. 지갑의 존재·위치·크기·암호화 표시(평문 Electrum은 공개 주소)만 보여 줍니다",
       },
       {
-        id: "af-ads",
-        label: "ADS",
-        target: a("windows-filesystem", ["ads-stream-candidate", "zone-identifier"]),
-        typeLabels: {
-          "ads-stream-candidate": "ADS 스트림 후보",
-          "zone-identifier": "Zone.Identifier(다운로드 출처)",
-        },
+        id: "af-zone",
+        label: "인터넷에서 받은 표시(Zone.Identifier)",
+        target: a("windows-filesystem", ["zone-identifier"]),
+        typeLabels: { "zone-identifier": "Zone.Identifier(다운로드 출처)" },
       },
       // r3 O1: BitLocker recovery key files (key value never stored: masked value, identifier, hashes).
       {

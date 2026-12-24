@@ -20,6 +20,7 @@ from ..collection_scope import current_scope
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
 from ..mediascan_engine import build_ref
 from ..rules import RuleSet
+from ..stream_digest import update_digests
 from .incremental_indexing import build_stage_reuse_binding, load_reusable_json
 from .plan import MEMORY_RESIDUE_TASK
 
@@ -43,8 +44,7 @@ def known_good_feed_sha256(path: Path) -> str | None:
     digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
+            update_digests(handle, digest)
     except OSError:
         return None
     return digest.hexdigest()

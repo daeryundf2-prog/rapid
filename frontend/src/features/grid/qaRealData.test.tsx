@@ -181,6 +181,7 @@ describe("files default preset (17)", () => {
     // No loaded row is reviewed or flagged yet: 판정 / 특이사항 wait in the 열 menu ("값이 없어 숨김", review #9);
     // NTFS 생성 has no value either: hidden too, the column note names it and runs the analysis (F27).
     expect(cols).toEqual(["title", "timestamp", "size", "path"]);
+    fireEvent.click(screen.getByRole("button", { name: "열 설정" }));
     await waitFor(() => expect(screen.getByTestId("grid-column-note").textContent).toContain("NTFS 생성"));
     expect(filesCollection.columns.find((c) => c.id === "ntfsCreated")?.presets).toEqual([
       "analysis",

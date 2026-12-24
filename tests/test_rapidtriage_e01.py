@@ -897,9 +897,9 @@ Units are in 512-byte sectors
                     root / "stage",
                     tool_resolver=lambda _: None,
                 )
-            cap_warning = next(warning for warning in result.warnings if "safety cap" in warning)
+            cap_warning = next(warning for warning in result.warnings if "파일 수 상한" in warning)
             # The active (env-overridable) cap and the variable that raises it, not a fixed 200,000.
-            self.assertIn("50,000-file safety cap", cap_warning)
+            self.assertIn("상한 50,000개", cap_warning)
             self.assertIn("RAPIDTRIAGE_NATIVE_MAX_EXTRACT_FILES", cap_warning)
             checkpoint = json.loads(
                 (root / "stage" / "rapidtriage-e01-stage-status.json").read_text(encoding="utf-8")
@@ -1802,7 +1802,7 @@ Units are in 512-byte sectors
             self.assertEqual(first.partition_start_sector, 2048)
             self.assertTrue((first.extract_dir / "evidence.txt").is_file())
             workflow_commands_first = [command for command in commands if command[1:] != ["--version"]]
-            self.assertEqual(len(workflow_commands_first), 2)
+            self.assertEqual([command[0] for command in workflow_commands_first], ["mmls", "tsk_recover", "fls"])
 
             commands.clear()
             second = extract_raw_image_to_directory(
@@ -1857,7 +1857,7 @@ Units are in 512-byte sectors
             )
 
             workflow_commands = [command for command in commands if command[1:] != ["--version"]]
-            self.assertEqual(len(workflow_commands), 2)
+            self.assertEqual([command[0] for command in workflow_commands], ["mmls", "tsk_recover", "fls"])
             self.assertEqual((result.extract_dir / "evidence.txt").read_text(encoding="utf-8"), "changed image")
 
     def test_extract_raw_image_runs_mmls_and_tsk_recover(self) -> None:

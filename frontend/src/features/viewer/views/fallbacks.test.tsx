@@ -1,6 +1,7 @@
 // What each typed view shows when it cannot show the file the usual way.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../state/store";
 import { installFetch, jsonResponse, preview } from "../testSupport";
 import { DocumentView } from "./DocumentView";
 import { EmailView } from "./EmailView";
@@ -21,7 +22,7 @@ afterEach(() => {
 /** The "cannot show here" block: a reason and the 원본 열기 button. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
-describe("ImageView — a format the browser cannot decode", () => {
+describe("ImageView: a format the browser cannot decode", () => {
   it("shows the server's JPEG instead, then 원본 열기 when that cannot be shown either", async () => {
     const calls = installFetch({
       "source-file": () => new Response("II*"),
@@ -71,7 +72,7 @@ describe("ImageView — a format the browser cannot decode", () => {
   });
 });
 
-describe("ImageView — an SVG original", () => {
+describe("ImageView: an SVG original", () => {
   it("shows it from a data: URL, never a blob: URL in the console's origin", async () => {
     installFetch({
       "source-file": () =>
@@ -108,7 +109,7 @@ describe("ImageView — an SVG original", () => {
   });
 });
 
-describe("ImageView — a server without an image decoder", () => {
+describe("ImageView: a server without an image decoder", () => {
   const renderJpeg = (image: Record<string, unknown>) => {
     installFetch({
       "source-file": () => new Response("jpeg", { headers: { "content-type": "image/jpeg" } }),
@@ -157,7 +158,7 @@ describe("ImageView — a server without an image decoder", () => {
   });
 });
 
-describe("MediaView — a codec the browser cannot play", () => {
+describe("MediaView: a codec the browser cannot play", () => {
   it("replaces the player with the reason and 원본 열기", async () => {
     installFetch({ "source-file": () => new Response("mp4v") });
     const onOpenOriginal = vi.fn();
@@ -186,7 +187,7 @@ describe("MediaView — a codec the browser cannot play", () => {
   });
 });
 
-describe("SourceView — a text file the server previewed as bytes (over its size limit)", () => {
+describe("SourceView: a text file the server previewed as bytes (over its size limit)", () => {
   const oversized = preview({
     path: "C:/evidence/big.log",
     name: "big.log",
@@ -229,7 +230,7 @@ describe("SourceView — a text file the server previewed as bytes (over its siz
 /** A BitLocker recovery key as the server masks it (antiforensics.mask_recovery_password). */
 const MASKED_KEY = "XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXX53";
 
-describe("SourceView — secrets in the text views", () => {
+describe("SourceView: secrets in the text views", () => {
   const masked = (complete: boolean) => ({
     text: `복구 키: ${MASKED_KEY}\n`,
     size: 30_000_000,
@@ -348,13 +349,97 @@ describe("server-masked previews say so in every text view", () => {
         onCopy={() => undefined}
       />,
     );
-    expect(screen.getByRole("heading", { name: selected.subject })).toBeTruthy();
+    expect(screen.getByRole("article", { name: selected.subject })).toBeTruthy();
     expect(screen.queryByText("Other conversation")).toBeNull();
     expect(screen.queryByText("reader")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "메일함 전체 보기" }));
     expect(screen.getByRole("heading", { name: "Other message" })).toBeTruthy();
     expect(screen.getByText("Other conversation")).toBeTruthy();
     expect(screen.getByText("reader")).toBeTruthy();
+  });
+
+  it("saves one attachment, then shows the SHA-256 the server sent with its bytes", async () => {
+    const calls: string[] = [];
+    installFetch({
+      "source-email-attachment": (url) => {
+        calls.push(url.search);
+        return new Response("bytes", {
+          headers: {
+            "content-disposition": "attachment; filename*=UTF-8''%EA%B3%84%EC%95%BD.docx",
+            "x-rapidtriage-sha256": "ab".repeat(32),
+            "x-rapidtriage-recorded": "yes",
+          },
+        });
+      },
+    });
+    const message = {
+      index: 2,
+      subject: "계약",
+      attachments: [{ index: 3, filename: "계약.docx", size: 5 }],
+    };
+    render(
+      <EmailView
+        runId="run-1"
+        preview={preview({ email: { messages: [message] } })}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "계약.docx 저장" }));
+    expect(await screen.findByText(`sha256 ${"ab".repeat(32)}`)).toBeTruthy();
+    expect(calls).toHaveLength(1);
+    const query = new URLSearchParams(calls[0]);
+    expect([query.get("message_index"), query.get("attachment_index"), query.get("download")]).toEqual([
+      "2",
+      "3",
+      "1",
+    ]);
+  });
+
+  it("saves an attachment of an attached mail by the numbers that lead to it", async () => {
+    const calls: string[] = [];
+    installFetch({
+      "source-email-attachment": (url) => {
+        calls.push(url.search);
+        return new Response("bytes", { headers: { "x-rapidtriage-sha256": "cd".repeat(32) } });
+      },
+    });
+    const enclosed = { within: [2, 1], index: 3, filename: "단가.xlsx", size: 5, enclosed_in: "원본.msg" };
+    const attachments = [{ index: 2, filename: "전달.msg", enclosed_attachments: [enclosed] }];
+    render(
+      <EmailView
+        runId="run-1"
+        preview={preview({ email: { messages: [{ index: 1, subject: "전달", attachments }] } })}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    expect(screen.getByText("원본.msg > 단가.xlsx")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "단가.xlsx 저장" }));
+    expect(await screen.findByText(`sha256 ${"cd".repeat(32)}`)).toBeTruthy();
+    const query = new URLSearchParams(calls[0]);
+    expect([query.getAll("within"), query.get("attachment_index")]).toEqual([["2", "1"], "3"]);
+  });
+
+  it("one mail: its time in the display zone with the raw header beside it, nothing said twice", () => {
+    useAppStore.getState().setTimezone("Asia/Seoul");
+    const raw = "Mon, 05 Jan 2026 00:30:00 +0000";
+    const only = { index: 1, subject: "견적 송부", date: raw, date_iso: "2026-01-05T00:30:00+00:00" };
+    const threads = [{ subject: "견적 송부", message_count: 1, first_date: raw }];
+    const { container } = render(
+      <EmailView
+        runId="run-1"
+        preview={preview({ email: { messages: [only], conversation_view: { threads } } })}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    const date = screen.getByText(raw);
+    expect(date.tagName).toBe("SMALL");
+    expect(date.parentElement?.textContent).toBe(`2026-01-05 09:30:00 KST ${raw}`);
+    expect(container.textContent).not.toContain("견적 송부");
+    expect(screen.queryByTestId("email-threads")).toBeNull();
+    useAppStore.getState().setTimezone(null);
   });
 
   it("메일: 대화 목록 · 숨은 참조 · 공유 링크가 화면에 나온다", () => {

@@ -107,10 +107,45 @@ describe("files of a FAT volume", () => {
     expect(shown("timestamp")).toBe("2024-05-01 23:34:56 현지(미확정)");
     expect(shown("fsCreated")).toBe("2024-05-01 23:30:00 현지(미확정)");
     expect(shown("fsAccessed")).toBe("2024-05-02 (날짜만 기록됨)");
-    expect(column(filesCollection.columns, "originalPath").value(row)).toBe("DCIM/a.jpg");
     expect(column(filesCollection.columns, "attributes").value(row)).toBe("hidden");
     expect(rowWallClock(row)).toBe("2024-05-01 23:34:56");
     expect(row.fields.deletion).toBe("deleted");
+  });
+});
+
+describe("deleted files of an NTFS image", () => {
+  it("say so before the name in the list", () => {
+    const title = column(filesCollection.columns, "title");
+    const deleted = mapFile({
+      name: "41-plan.docx",
+      path: "C:/x/fs/_deleted_mft/41-plan.docx",
+      recovery: { deletion_state: "deleted", original_relative_path: "Users/a/plan.docx" },
+    });
+    render(<div>{title.render?.(deleted)}</div>);
+    expect(screen.getByTestId("files-deleted-name").textContent).toBe("삭제됨");
+    cleanup();
+    const existing = mapFile({
+      name: "plan.docx",
+      path: "C:/x/fs/plan.docx",
+      recovery: { deletion_state: "allocated" },
+    });
+    render(<div>{title.render?.(existing)}</div>);
+    expect(screen.queryByTestId("files-deleted-name")).toBeNull();
+    expect(screen.getByText("plan.docx")).toBeTruthy();
+  });
+
+  it("are named in the timeline events of their own times, and only there", () => {
+    const event = (details: Record<string, unknown>) =>
+      timelineCollection.mapRow(
+        { event_type: "file-modified", source: "files", summary: "파일 modified: plan.docx", details },
+        0,
+        { ref: { id: "timeline" } },
+      );
+    const label = (row: GridRow) => column(timelineCollection.columns, "eventType").format?.(row);
+    const deleted = event({ name: "41-plan.docx", is_deleted: true, original_path: "Users/a/plan.docx" });
+    expect(label(deleted)).toBe("삭제된 파일 · 수정");
+    expect(deleted.fields.originalPath).toBe("Users/a/plan.docx");
+    expect(label(event({ name: "plan.docx", is_deleted: false }))).toBe("파일 · 수정");
   });
 });
 
@@ -204,7 +239,7 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(all).not.toContain("matched=");
     expect(matched).not.toContain("all=");
     expect(matched).not.toContain("matched=");
-    expect(unmatched).toContain("all=1&matched=0");
+    expect(unmatched).toContain("all=1&order=documents-first&matched=0");
   });
 
   it("renders a results-only page (candidates omitted as []) as ordinary grid rows", async () => {

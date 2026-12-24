@@ -1,12 +1,18 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRunProblems } from "../../api/cases";
 import { ApiError } from "../../api/client";
-import { useRunPlan } from "../../api/runPlan";
-import { type DirectReadStats, normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../../api/runs";
+import { type RunPlan, useRunPlan } from "../../api/runPlan";
+import {
+  type DirectReadStats,
+  normalizeRunStatus,
+  RETRYABLE_RUN_STATUSES,
+  shownRunStatus,
+} from "../../api/runs";
 import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
+import { RunFailureNote } from "../../components/RunFailure";
 import { progressText as runProgressText, staleText } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
@@ -34,7 +40,7 @@ export { disambiguatedRunNames, ProcessPanel, runNameParts } from "./ProcessPane
 
 export { stepNameLabel, stepStatusLabel } from "./stepLabels";
 
-// WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 moved here off the 접수 first screen.
+// WHY: processing quality is not evidence; 처리 문제 and 처리 설정 moved here off the 접수 first screen.
 function RunProblemsSection({ runId }: { runId: string }) {
   const problems = useQuery({
     queryKey: ["run-problems", runId],
@@ -70,7 +76,7 @@ function RunProblemsSection({ runId }: { runId: string }) {
   );
 }
 
-function RunSettingsSection({ runId }: { runId: string }) {
+function RunSettingsSection({ runId, plan }: { runId: string; plan?: RunPlan }) {
   const snapshot = useRunCaseLink(runId);
   return (
     <section
@@ -78,13 +84,13 @@ function RunSettingsSection({ runId }: { runId: string }) {
       aria-labelledby="process-snapshot-title"
       data-testid="process-snapshot"
     >
-      <h3 id="process-snapshot-title">처리 설정 스냅샷</h3>
+      <h3 id="process-snapshot-title">처리 설정</h3>
       {snapshot.isPending ? (
         <CardLoading />
       ) : snapshot.isError || !snapshot.data ? (
         <CardError error={snapshot.error} />
       ) : (
-        <SnapshotCard snapshot={snapshot.data} />
+        <SnapshotCard snapshot={snapshot.data} plan={plan} />
       )}
     </section>
   );
@@ -114,6 +120,7 @@ export function ProcessPage() {
   const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
+  const errors = active ? (run?.progress?.error_count ?? undefined) : undefined;
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
@@ -123,7 +130,7 @@ export function ProcessPage() {
           <dl className="stage-dl">
             <dt>상태</dt>
             <dd data-testid="process-run-status">
-              <StatusBadge status={String(run.status)} />
+              <StatusBadge status={shownRunStatus(run)} />
               {runStatus === "interrupted" ? <span className="process-run-note"> · 서버 재시작</span> : null}
               {staleText(run, now) ? (
                 <span className="process-run-note is-warn"> · {staleText(run, now)}</span>
@@ -145,10 +152,15 @@ export function ProcessPage() {
                 <dd>{progress}</dd>
               </>
             ) : null}
-            <dt>오류</dt>
-            <dd>{run.progress?.error_count ?? 0}</dd>
+            {errors === undefined ? null : (
+              <>
+                <dt>오류</dt>
+                <dd>{formatCount(errors)}</dd>
+              </>
+            )}
           </dl>
         ) : null}
+        {run ? <RunFailureNote run={run} /> : null}
         {run ? (
           <details className="stage-details" data-testid="process-run-more">
             <summary>자세히</summary>
@@ -176,7 +188,7 @@ export function ProcessPage() {
               onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
             />
           </div>
-        ) : runsStatus === "ok" ? (
+        ) : runsStatus === "ok" && plan.isError ? (
           <div data-testid="process-run-missing">
             <ErrorState message={`처리 작업을 찾을 수 없습니다 (${runId}).`} />
           </div>
@@ -214,7 +226,7 @@ export function ProcessPage() {
           처리 계획을 불러오지 못했습니다: {plan.error.message}
         </p>
       ) : null}
-      <StepList runId={runId} planned={Boolean(plan.data) || plan.isLoading} />
+      {plan.data || plan.isLoading ? null : <StepList runId={runId} />}
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
@@ -230,7 +242,7 @@ export function ProcessPage() {
           ))}
         </div>
       </section>
-      <RunSettingsSection runId={runId} />
+      <RunSettingsSection runId={runId} plan={plan.data} />
     </section>
   );
 }

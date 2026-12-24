@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
+import { useRunWithoutResults } from "../../state/hooks";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
@@ -17,6 +18,7 @@ const LinkCaseDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.L
 const ProblemsDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.ProblemsDialog));
 const CasePicker = lazyFeature(() => import("./CasePicker").then((m) => m.CasePicker));
 const DeleteCaseDialog = lazyFeature(() => import("./CasePicker").then((m) => m.DeleteCaseDialog));
+const RemoveCaseDialog = lazyFeature(() => import("./RemoveCaseDialog").then((m) => m.RemoveCaseDialog));
 const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWizard));
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
@@ -35,10 +37,11 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   const close = useCaseDialogs((s) => s.close);
   const setNotice = useCaseDialogs((s) => s.setNotice);
 
+  const noResults = useRunWithoutResults(runId);
   const review = useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
+    enabled: Boolean(runId) && !noResults,
     retry: false,
   });
   const reportCandidates = review.data?.report_candidates;
@@ -61,20 +64,21 @@ export function CaseFeature({ runId }: { runId: string | null }) {
 
   return (
     <>
-      {open === "run" && <RunDialog runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />}
-      {open === "import" && (
-        <ImportDialog runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />
-      )}
+      {open === "run" && <RunDialog onClose={close} onNotice={setNotice} />}
+      {open === "import" && <ImportDialog onClose={close} onNotice={setNotice} />}
       {open === "picker" && <CasePicker currentRunId={runId} onClose={close} />}
       {open === "report" && (
         <ReportDialog runId={runId} runIsActive={live.active} onClose={close} onNotice={setNotice} />
       )}
-      {open === "create" && <CaseWizard runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />}
+      {open === "create" && <CaseWizard onClose={close} onNotice={setNotice} />}
       {open === "link" && (target.runId ?? runId) && (
         <LinkCaseDialog runId={(target.runId ?? runId) as string} onClose={close} onNotice={setNotice} />
       )}
       {open === "case-edit" && target.caseId && (
         <CaseEditDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
+      )}
+      {open === "case-remove" && target.caseId && (
+        <RemoveCaseDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
       )}
       {open === "evidence-add" && target.caseId && (
         <AddEvidenceDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
@@ -83,7 +87,6 @@ export function CaseFeature({ runId }: { runId: string | null }) {
         <AddRunDialog
           caseId={target.caseId}
           evidenceCitationId={target.evidenceCitationId}
-          runIsActive={live.anyActive}
           onClose={close}
           onNotice={setNotice}
         />

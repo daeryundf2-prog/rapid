@@ -330,7 +330,7 @@ export function urlCarveHitLength(d: Record<string, unknown>): number | undefine
 /** Extensions of a flat (raw / dd) disk image: a media offset is also the file's byte offset. */
 const RAW_IMAGE_EXTENSION = /\.(dd|raw|img|bin)$/i;
 /** Meta note of an image-unallocated hit in a container image (E01/Ex01/split). */
-export const MEDIA_OFFSET_NOTE = "E01 미디어 오프셋 — 파일 위치가 아님";
+export const MEDIA_OFFSET_NOTE = "E01 미디어 오프셋: 파일 위치가 아님";
 
 /**
  * True when a url-carve `image-unallocated` hit's offset is a media (disk) offset inside a

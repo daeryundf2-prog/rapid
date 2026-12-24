@@ -13,7 +13,6 @@ import os
 import tempfile
 import threading
 import time
-import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,11 +20,12 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.archive_entry import ArchiveEntry, SourceFile, open_source, source_size
-from ...core.image_io import (
-    IMAGE_MAX_PIXELS,
-    IMAGE_MAX_SOURCE_BYTES,
-    PILLOW_HEADER_ONLY_FORMATS,
-    webp_size_from_prefix,
+from ...core.image_io import IMAGE_MAX_PIXELS, IMAGE_MAX_SOURCE_BYTES
+from ...core.image_thumbnail import (
+    JPEG_QUALITY,
+    ThumbnailError,
+    ThumbnailTooLargeError,
+    jpeg_thumbnail,
 )
 
 THUMBNAIL_DEFAULT_SIZE = 160
@@ -33,7 +33,6 @@ THUMBNAIL_MAX_SIZE = 512
 THUMBNAIL_MAX_SOURCE_BYTES = IMAGE_MAX_SOURCE_BYTES
 # Decoded-pixel ceiling (decompression-bomb guard); tighter than Pillow's default.
 THUMBNAIL_MAX_PIXELS = IMAGE_MAX_PIXELS
-THUMBNAIL_JPEG_QUALITY = 82
 THUMBNAIL_CACHE_DIRNAME = "thumbs"
 # A video's poster frame is taken this far in: the first frames are often black or a title card.
 VIDEO_POSTER_AT_SECONDS = 3.0
@@ -84,55 +83,22 @@ def thumbnail_cache_path(output_dir: Path, source_path: Path, size: int, identit
 def render_thumbnail_jpeg(source_path: SourceFile, size: int) -> bytes:
     """Decode a file or ZIP member with Pillow and return a JPEG no larger than ``size`` px per side."""
     try:
-        from PIL import Image, ImageOps, UnidentifiedImageError
-    except ImportError as exc:  # Pillow ships in the [web] extra; an older web-only install lacks it
-        raise HTTPException(
-            status_code=503,
-            detail="썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.",
-        ) from exc
-
-    try:
         source_bytes = source_size(source_path)
     except OSError as exc:
         raise HTTPException(status_code=404, detail="source file is not readable") from exc
     if source_bytes > THUMBNAIL_MAX_SOURCE_BYTES:
         raise HTTPException(status_code=413, detail="source image is too large for a thumbnail")
-
-    limit = THUMBNAIL_MAX_PIXELS
-    if Image.MAX_IMAGE_PIXELS:
-        limit = min(limit, int(Image.MAX_IMAGE_PIXELS))
     try:
-        with open_source(source_path) as handle, warnings.catch_warnings():
-            # Pillow's WebP opener allocates the canvas. Admit that plugin only after reading
-            # the dimensions from the same stream that Pillow will rewind and decode.
-            webp_size = webp_size_from_prefix(handle.read(30))
-            if webp_size and webp_size[0] * webp_size[1] > limit:
-                raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail")
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(handle, formats=("WEBP",) if webp_size else PILLOW_HEADER_ONLY_FORMATS) as image:
-                width, height = image.size
-                if width * height > limit:
-                    raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail")
-                if image.format == "JPEG":
-                    image.draft("RGB", (size, size))
-                image.load()
-                frame = ImageOps.exif_transpose(image) or image
-                frame.thumbnail((size, size))
-                if frame.mode in ("RGBA", "LA", "P"):
-                    rgba = frame.convert("RGBA")
-                    canvas = Image.new("RGB", rgba.size, (255, 255, 255))
-                    canvas.paste(rgba, mask=rgba.getchannel("A"))
-                    frame = canvas
-                elif frame.mode != "RGB":
-                    frame = frame.convert("RGB")
-                out = io.BytesIO()
-                frame.save(out, format="JPEG", quality=THUMBNAIL_JPEG_QUALITY, optimize=True)
-                return out.getvalue()
-    except HTTPException:
-        raise
-    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        with open_source(source_path) as handle:
+            return jpeg_thumbnail(handle, size, max_pixels=THUMBNAIL_MAX_PIXELS)
+    except ImportError as exc:  # Pillow ships in the [web] extra; an older web-only install lacks it
+        raise HTTPException(
+            status_code=503,
+            detail="썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.",
+        ) from exc
+    except ThumbnailTooLargeError as exc:
         raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail") from exc
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
+    except (ThumbnailError, OSError) as exc:
         raise HTTPException(status_code=415, detail="source file could not be decoded as an image") from exc
 
 
@@ -178,7 +144,7 @@ def render_video_poster_jpeg(source_path: SourceFile, size: int) -> bytes:
     height, width = rgb.shape[:2]
     image = Image.frombytes("RGB", (width, height), rgb.tobytes())
     out = io.BytesIO()
-    image.save(out, format="JPEG", quality=THUMBNAIL_JPEG_QUALITY, optimize=True)
+    image.save(out, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return out.getvalue()
 
 

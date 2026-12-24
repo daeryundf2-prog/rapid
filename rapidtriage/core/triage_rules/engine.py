@@ -32,7 +32,12 @@ from pathlib import Path
 from typing import Any
 
 from ..json_safe import json_default
-from ..json_stream import JsonStreamError, iter_array_items, read_member
+from ..json_stream import (
+    ARRAY_TYPES,
+    JsonStreamError,
+    iter_array_items,
+    read_member,
+)
 from . import RULE_CLASSES
 from .base import (
     GRADE_RANK,
@@ -189,13 +194,13 @@ class FilesOutput:
 
     def total(self, collection: str) -> int | None:
         rows = self.payload.get(collection) if self.payload is not None else None
-        return len(rows) if isinstance(rows, list) else None
+        return len(rows) if isinstance(rows, ARRAY_TYPES) else None
 
     def rows(self, collection: str):
         """``(index, row)`` of one collection (``JsonStreamError``/``OSError`` propagate to the caller)."""
         if self.payload is not None:
             rows = self.payload.get(collection)
-            yield from enumerate(rows if isinstance(rows, list) else [])
+            yield from enumerate(rows if isinstance(rows, ARRAY_TYPES) else [])
             return
         if self.path is None:
             return
@@ -218,7 +223,7 @@ class FilesOutput:
     def has_rows(self, collection: str) -> bool:
         if self.payload is not None:
             rows = self.payload.get(collection)
-            return isinstance(rows, list) and bool(rows)
+            return isinstance(rows, ARRAY_TYPES) and bool(rows)
         return self.path is not None
 
 

@@ -83,7 +83,7 @@ export function PlanGroupRow({
           value={Math.min(done, group.counts.total)}
           aria-label={`${group.label} 진행률`}
         />
-        <span>{`${done}/${group.counts.total} 태스크`}</span>
+        <span>{`${done}/${group.counts.total}`}</span>
       </td>
       <td className="is-right">
         {typeof group.artifact_count === "number" ? `${formatCount(group.artifact_count)}건` : "—"}
@@ -124,7 +124,7 @@ export function PlanTaskRow({
   busy,
   send,
 }: PlanRowState & {
-  task: PlanTask;
+  task: PlanTask & { members?: string[] };
   now: number;
 }) {
   const { timezone } = useTimezone();
@@ -185,7 +185,11 @@ export function PlanTaskRow({
             data-action={action ?? "none"}
             onClick={() => {
               if (!action) return;
-              void send(action, [{ task: task.id }], `${task.label} ${verb}`);
+              void send(
+                action,
+                (task.members ?? [task.id]).map((id) => ({ task: id })),
+                `${task.label} ${verb}`,
+              );
             }}
           >
             <Icon name="close" />

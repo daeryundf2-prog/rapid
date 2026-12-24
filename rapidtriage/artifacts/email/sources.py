@@ -12,8 +12,11 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from xml.parsers.expat import ExpatError
 
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
+from ...core.pst.errors import PstError
+from ...core.pst.msg import MSG_SUFFIXES
 from .._coverage import failed_source_record, truncated_source_record
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
@@ -22,7 +25,7 @@ from .._shared import (
     plist_date_text,
     read_prefix,
 )
-from ..email_pst import collect_outlook_container
+from ..email_pst import collect_outlook_container, msg_records
 from .constants import (
     CACHE_LIKE_DIRS,
     CONTAINER_SCAN_LIMIT,
@@ -59,20 +62,24 @@ def plausible_mbox_name(path: Path, root: Path | None = None) -> bool:
     return not any(part.lower() in CACHE_LIKE_DIRS for part in parts)
 
 
-def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> list[ArtifactRecord]:
-    """r2 M2: PST/OST rows through pffexport/readpst, else one ``email-container-inventory`` row."""
+def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> Iterable[ArtifactRecord]:
+    """PST/OST rows with the ``email-container-inventory`` row last; a failure keeps the rows read before it."""
+    read = 0
     try:
-        return collect_outlook_container(path, source_hashes=source_hashes)
+        for record in collect_outlook_container(path, source_hashes=source_hashes):
+            yield record
+            read += 1
+    except ChangedDuringCollectionError:
+        raise
     except (OSError, ValueError, UnicodeError, LookupError) as exc:
-        return [
-            failed_source_record(
-                PROVIDER_NAME,
-                path,
-                f"{path.name}의 메일을 풀다가 멈춰 메일·일정 행을 만들지 못했습니다({type(exc).__name__}: {exc}). "
-                "Outlook이나 전용 도구로 메일을 내보낸 뒤 그 폴더를 다시 분석하세요.",
-                error_type=type(exc).__name__,
-            )
-        ]
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}을(를) 읽다가 멈춰 메일·일정 행 {read:,}개까지만 만들었습니다({type(exc).__name__}: {exc}). "
+            "Outlook이나 전용 도구로 메일을 내보낸 뒤 그 폴더를 다시 분석하세요.",
+            error_type=type(exc).__name__,
+            rows_read=read,
+        )
 
 
 def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
@@ -83,6 +90,8 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
         yield from collect_emlx(path)
     elif suffix == ".mbox":
         yield from collect_mbox(path)
+    elif suffix in MSG_SUFFIXES:
+        yield from collect_msg(path)
     else:
         yield collect_mail_container(path)
 
@@ -156,6 +165,23 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
         yield from mbox_rows(path.resolve(), source.hashes, handle)
 
 
+def collect_msg(path: Path) -> Iterable[ArtifactRecord]:
+    """The item of a .msg or .oft file with its attachments; the string inventory, with the reason, when it cannot be read."""
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    with source, source.open() as handle:
+        try:
+            records = msg_records(path.resolve(), source.hashes["sha256"], handle)
+        except PstError as exc:
+            handle.seek(0)
+            record = collect_mail_container(path, source_hashes=source.hashes, blob=handle.read(CONTAINER_SCAN_LIMIT))
+            record.details["native_read_error"] = str(exc)
+            records = [record]
+    yield from records
+
+
 def mbox_rows(
     path: Path, source_hashes: dict[str, str], handle: BinaryIO, *, extra_details: Mapping[str, object] | None = None
 ) -> Iterable[ArtifactRecord]:
@@ -211,7 +237,8 @@ def collect_mail_container(
     emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
     subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
     strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]
-    source_format = path.suffix.lower().lstrip(".")
+    suffix = path.suffix.lower()
+    source_format = "msg" if suffix in MSG_SUFFIXES else suffix.lstrip(".")
     mapi_profile = mapi_container_review_profile(
         source_format=source_format,
         scan_bytes=len(blob),
@@ -395,7 +422,7 @@ def mapi_container_review_profile(
         "threading_status": "not-reconstructed",
         "recommended_external_validation_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, []),
         "required_before_report": [
-            "decode PST/OST/MSG with libpff/readpst/Outlook/Purview or another trusted mailbox parser",
+            "repair or re-acquire the PST/OST/MSG, or decode it with libpff/readpst/Outlook/Purview",
             "diff folder tree, message count, subjects, recipients, timestamps, flags, and attachments against RapidTriage candidates",
             "validate deleted/recoverable item handling and OST sync-state limitations with known-answer fixtures",
             "treat these candidate strings as triage hints only until native object decoding and trusted diff pass",

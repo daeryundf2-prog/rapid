@@ -90,8 +90,8 @@ export function CaseQuickRanges() {
   if (!onTimeline)
     rangeBody = (
       <span className="filter-empty">
-        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다 — 타임라인 이벤트의 시각으로 센
-        범위라 이 목록의 행 시각과 맞지 않습니다.
+        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다. 타임라인 이벤트의 시각으로 센 범위라
+        이 목록의 행 시각과 맞지 않습니다.
       </span>
     );
   else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
@@ -153,7 +153,7 @@ export function CaseQuickRanges() {
                 aria-label={`커서 행 ${span.label}`}
                 title={
                   pressed && elsewhere !== null
-                    ? `${cursorLabel(elsewhere, timezone)} ${span.label} 적용 중 — 누르면 풉니다`
+                    ? `${cursorLabel(elsewhere, timezone)} ${span.label} 적용 중: 누르면 풉니다`
                     : cursor.ms === null
                       ? cursor.reason
                       : undefined

@@ -24,8 +24,10 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
+from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
 from .evidence_text import INVALID_UNICODE_FIELD, PLAIN_ERRORS, plain_text
 from .hash_cache import compute_hashes_fresh
+from .task_labels import TASK_LABELS
 
 if TYPE_CHECKING:
     from openpyxl.worksheet._write_only import WriteOnlyWorksheet
@@ -41,7 +43,9 @@ __all__ = [
     "build_artifact_export_workbook",
     "build_cover_fields",
     "infer_header_pairs",
+    "rows_with_evidence_paths",
     "unique_sheet_title",
+    "with_evidence_paths",
     "write_artifact_export_manifest",
 ]
 
@@ -87,6 +91,8 @@ def artifact_type_label(type_id: str) -> str:
     label = KOREAN_TYPE_LABELS.get(type_id)
     if label:
         return label
+    if type_id in TASK_LABELS:
+        return TASK_LABELS[type_id]
     # WHY: an unseeded artifact type id must still get a legible sheet title (humanized) instead of the export failing.
     return type_id.replace("-", " ").replace("_", " ").strip() or type_id
 
@@ -232,7 +238,7 @@ def _changed_cells_note(changed: Counter[str], what: str) -> str:
     if not total:
         return "없음"
     per_sheet = ", ".join(f"{title} {count}" for title, count in changed.items())
-    return f"{total}개 셀 ({per_sheet}): {what} 원래 값은 런 결과 파일에 그대로 있습니다."
+    return f"{total}개 셀 ({per_sheet}): {what} 원래 값은 처리 결과 파일에 그대로 있습니다."
 
 
 def build_artifact_export_workbook(
@@ -326,6 +332,7 @@ def build_artifact_export_workbook(
     }
 
 
+EVIDENCE_PATH_KEY = "_evidence_path"
 # WHY: an unlisted artifact field keeps its raw key as its header (never dropped) so a provider-specific field still shows in the sheet.
 FIELD_LABELS: Mapping[str, str] = {
     "timestamp_utc": "시각(UTC)",
@@ -350,6 +357,34 @@ def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]
     # WHY: a timestamp column is the report's time basis and reads left-most by forensic report convention.
     keys.sort(key=lambda key: (0 if "timestamp" in key or key.endswith("_utc") else 1, key))
     return [(key, FIELD_LABELS.get(key, key)) for key in keys]
+
+
+def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) -> list[tuple[str, str]]:
+    """``pairs`` between the path inside the evidence, first, and the place on this computer, last."""
+    if not any(key == "path" for key, _ in pairs):
+        return list(pairs)
+    place = "추출 사본 위치" if extracted else "이 PC의 위치"
+    return [(EVIDENCE_PATH_KEY, "증거 경로"), *(pair for pair in pairs if pair[0] != "path"), ("path", place)]
+
+
+def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: EvidenceDisplay) -> Iterator[Mapping[str, object]]:
+    """Each row with :data:`EVIDENCE_PATH_KEY`; paths in its other values start at the evidence too, ``path`` stays."""
+    # WHY: a nested value is written as its Python text, in which a backslash of the evidence path is doubled.
+    prefixes = [(str([root])[2:-2], f"{display.evidence}{EVIDENCE_SEPARATOR}") for root in display.roots]
+    if display.stage:
+        # WHY: a hidden stream is extracted next to the file system, at a place that is not in the evidence.
+        prefixes.append((str([display.stage])[2:-2], "추출 사본"))
+    for row in rows:
+        shown = dict(row)
+        for key, value in row.items():
+            if key == "path" or not isinstance(value, (str, dict, list)):
+                continue
+            text = display.show(value) if isinstance(value, str) else str(value)
+            for prefix, place in prefixes:
+                text = text.replace(prefix, place)
+            shown[key] = text
+        shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
+        yield shown
 
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:

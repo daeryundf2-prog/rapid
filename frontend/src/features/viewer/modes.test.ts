@@ -12,7 +12,7 @@ function reason(result: ReturnType<typeof resolveModes>, mode: ViewerMode): stri
   return result.modes.find((m) => m.mode === mode)?.reason;
 }
 
-describe("resolveModes — one case per preview_type", () => {
+describe("resolveModes: one case per preview_type", () => {
   it("text (.log) → source", () => {
     const result = resolveModes({
       target: target(),
@@ -159,7 +159,7 @@ describe("resolveModes — one case per preview_type", () => {
   });
 });
 
-describe("naturalMode — the viewer each file type opens in", () => {
+describe("naturalMode: the viewer each file type opens in", () => {
   const zipEntry = { path: "C:/evidence/a.zip::x.pdf", container_path: "C:/evidence/a.zip" };
   it.each<[string, ViewerMode, Partial<SourcePreview>]>([
     ["pdf with extracted text", "document", { preview_type: "text", extension: ".pdf" }],
@@ -206,7 +206,7 @@ describe("naturalMode — the viewer each file type opens in", () => {
   });
 });
 
-describe("resolveModes — edge cases", () => {
+describe("resolveModes: edge cases", () => {
   it("no target → every mode disabled", () => {
     const result = resolveModes({ target: null, preview: null });
     expect(result.best).toBeNull();

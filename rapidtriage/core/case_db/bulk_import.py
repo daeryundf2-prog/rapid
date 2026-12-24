@@ -27,27 +27,32 @@ import json
 import queue
 import sqlite3
 import threading
-import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..textnorm import normalize_nfc
 from .base import now_iso
 from .constants import ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL
-from .fts import sync_fts_row_nfc
+from .fts import batched_fts_rows
 from .helpers import (
     artifact_details,
     artifact_summary,
     artifact_title,
     indexed_artifact_data,
 )
+from .parallel_fts import ParallelTextIndex
 from .schema import encode_artifact_data
 
 BULK_IMPORT_BATCH_ROWS = 2000
 # Prepared batches buffered between the producer thread and the connection
 # thread (bounded memory: a few batches of ~2.5 KB rows).
 BULK_IMPORT_QUEUE_BATCHES = 4
+BULK_IMPORT_ENCODERS = 2
+"""Threads compressing prepared batches; zlib works without the interpreter lock."""
+TITLE_COLUMN = 6
+"""Position of the title, followed by the summary, in a row of :func:`_prepared_artifacts`."""
 
 _ARTIFACT_INSERT_SQL = """
     INSERT INTO artifact (
@@ -74,8 +79,20 @@ def next_autoincrement_id(connection: sqlite3.Connection, table: str) -> int:
     return max(int(max_row[0] or 0) if max_row else 0, int(seq_row[0] or 0) if seq_row else 0) + 1
 
 
-def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[object]]:
-    """Yield ``items`` in batches produced by a background thread (order kept)."""
+def artifact_output_bytes(outputs: Mapping[str, object]) -> int:
+    """Stored size of the artifact rows ``outputs`` name."""
+    total = 0
+    for name, path in outputs.items():
+        if str(name).startswith("artifacts_"):
+            with contextlib.suppress(OSError):
+                total += Path(str(path)).with_suffix(".jsonl").stat().st_size
+    return total
+
+
+def _threaded(
+    items: Iterable[object], *, batch_rows: int, finish: Callable[[list[object]], list[object]]
+) -> Iterator[list[object]]:
+    """Yield ``items`` in batches produced by a background thread (order kept), each through ``finish`` in a thread pool."""
     channel: queue.Queue[object] = queue.Queue(maxsize=BULK_IMPORT_QUEUE_BATCHES)
     stop = threading.Event()
 
@@ -87,14 +104,15 @@ def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[obje
                     return
                 batch.append(item)
                 if len(batch) >= batch_rows:
-                    channel.put(batch)
+                    channel.put(pool.submit(finish, batch))
                     batch = []
             if batch:
-                channel.put(batch)
+                channel.put(pool.submit(finish, batch))
             channel.put(_DONE)
         except BaseException as exc:  # handed to the connection thread
             channel.put(exc)
 
+    pool = ThreadPoolExecutor(max_workers=BULK_IMPORT_ENCODERS, thread_name_prefix="rapidtriage-case-db-encode")
     worker = threading.Thread(target=produce, name="rapidtriage-case-db-bulk", daemon=True)
     worker.start()
     try:
@@ -104,7 +122,7 @@ def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[obje
                 return
             if isinstance(item, BaseException):
                 raise item
-            yield item  # type: ignore[misc]
+            yield item.result()  # type: ignore[attr-defined]
     finally:
         stop.set()
         # Unblock a producer waiting on a full queue, then let it finish.
@@ -113,6 +131,7 @@ def _threaded(items: Iterable[object], *, batch_rows: int) -> Iterator[list[obje
                 channel.get_nowait()
             except queue.Empty:
                 worker.join(timeout=0.05)
+        pool.shutdown(cancel_futures=True)
 
 
 def iter_artifact_views(
@@ -152,9 +171,7 @@ def _prepared_artifacts(
             title = artifact_title(row)
             summary = artifact_summary(row)
             locator = {"output_name": name, "row_index": row_index}
-            stored = indexed_artifact_data(row, varying_row, locator)
-            data_json = encode(stored)
-            stub, blob, codec = encode_artifact_data(data_json, locator=locator)
+            data_json = encode(indexed_artifact_data(row, varying_row, locator))
             yield (
                 name,
                 int(row_index),
@@ -164,14 +181,24 @@ def _prepared_artifacts(
                 str(details.get("parser_version") or ""),
                 title,
                 summary,
-                stub,
                 now_iso(),
-                blob,
-                codec,
-                normalize_nfc(title),
-                normalize_nfc(summary),
-                normalize_nfc(data_json),
+                locator,
+                data_json,
             )
+
+
+def _encoded_artifacts(batch: list[object]) -> list[object]:
+    """Each row of :func:`_prepared_artifacts` with its stored data (stub, blob, codec) and search text."""
+    return [
+        (
+            *columns,
+            *encode_artifact_data(data_json, locator=locator),
+            normalize_nfc(columns[TITLE_COLUMN]),
+            normalize_nfc(columns[TITLE_COLUMN + 1]),
+            normalize_nfc(data_json),
+        )
+        for *columns, locator, data_json in batch  # type: ignore[misc]
+    ]
 
 
 def bulk_import_run_artifacts(
@@ -184,6 +211,7 @@ def bulk_import_run_artifacts(
     file_id_for: Callable[[str], int | None],
     artifact_ids: dict[tuple[str, int], int],
     on_unread: Callable[[str], None],
+    parallel_index: ParallelTextIndex | None = None,
     batch_rows: int = BULK_IMPORT_BATCH_ROWS,
     on_rows: Callable[[int], None] | None = None,
 ) -> int:
@@ -191,12 +219,13 @@ def bulk_import_run_artifacts(
 
     ``citations`` is the caller's ``CitationAllocator`` (``next()``);
     ``artifact_ids`` receives ``(output_name, row_index) -> id`` for the
-    timeline import. ``on_rows`` gets the running row count after each batch.
+    timeline import; ``parallel_index`` fills an empty ``artifact_fts``. ``on_rows`` gets the running row count after each batch.
     """
     next_id = next_autoincrement_id(connection, "artifact")
     count = 0
     connection.execute("DROP TRIGGER IF EXISTS artifact_fts_ai")
-    for batch in _threaded(_prepared_artifacts(outputs, file_id_for, on_unread), batch_rows=batch_rows):
+    prepared = _prepared_artifacts(outputs, file_id_for, on_unread)
+    for batch in _threaded(prepared, batch_rows=batch_rows, finish=_encoded_artifacts):
         rows = []
         fts_rows = []
         for (
@@ -208,8 +237,8 @@ def bulk_import_run_artifacts(
             parser_version,
             title,
             summary,
-            stub,
             created_at,
+            stub,
             blob,
             codec,
             fts_title,
@@ -240,10 +269,15 @@ def bulk_import_run_artifacts(
             fts_rows.append((row_id, fts_title, fts_summary, fts_metadata))
             artifact_ids[(name, row_index)] = row_id
         connection.executemany(_ARTIFACT_INSERT_SQL, rows)
-        connection.executemany(_ARTIFACT_FTS_INSERT_SQL, fts_rows)
+        if parallel_index is not None:
+            parallel_index.add(fts_rows)
+        else:
+            connection.executemany(_ARTIFACT_FTS_INSERT_SQL, fts_rows)
         count += len(rows)
         if on_rows is not None:
             on_rows(count)
+    if parallel_index is not None:
+        parallel_index.finish()
     connection.execute(ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL)
     return count
 
@@ -265,15 +299,15 @@ def bulk_import_run_events(
     next_id = next_autoincrement_id(connection, "event")
     count = 0
     batch: list[tuple[object, ...]] = []
-    nfc_fixups: list[tuple[int, dict[str, str]]] = []
 
     def flush() -> None:
-        connection.executemany(_EVENT_INSERT_SQL, batch)
-        for row_id, values in nfc_fixups:
-            sync_fts_row_nfc(connection, "event_fts", row_id, values)
+        with batched_fts_rows(connection, "event") as search_rows:
+            connection.executemany(_EVENT_INSERT_SQL, batch)
+            search_rows.extend(fts_rows)
         batch.clear()
-        nfc_fixups.clear()
+        fts_rows.clear()
 
+    fts_rows: list[tuple[object, ...]] = []
     for row in rows:
         if not isinstance(row, Mapping):
             continue
@@ -313,9 +347,7 @@ def bulk_import_run_events(
                 None,
             )
         )
-        if not all(unicodedata.is_normalized("NFC", value) for value in (event_type, event_path, summary, source)):
-            fts_values = {"event_type": event_type, "target": event_path, "description": summary, "source": source}
-            nfc_fixups.append((row_id, fts_values))
+        fts_rows.append((row_id, normalize_nfc(event_type), timestamp, *map(normalize_nfc, (event_path, summary, source))))
         count += 1
         if len(batch) >= batch_rows:
             flush()

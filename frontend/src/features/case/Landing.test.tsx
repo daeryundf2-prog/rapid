@@ -47,14 +47,14 @@ describe("landing card (visual-polish S10)", () => {
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
   });
 
-  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 처리 작업 (E1)", () => {
+  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 바로 처리 (E1)", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
       .filter(Boolean);
-    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"]);
+    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 바로 처리", "샘플"]);
     unregister();
   });
 
@@ -65,7 +65,7 @@ describe("landing card (visual-polish S10)", () => {
           {
             case_id: "c1",
             case_number: "2026-1",
-            name: "회계 부정 내부 감사 — 재무팀 공용 PC 두 대와 메일함 사본",
+            name: "회계 부정 내부 감사: 재무팀 공용 PC 두 대와 메일함 사본",
             evidence: [{ citation_id: "e1", evidence_number: "E-01", runs: [{ run_id: "run-linked01" }] }],
           },
         ],
@@ -98,7 +98,7 @@ describe("landing card (visual-polish S10)", () => {
     const title = first.querySelector(".landing-case-title") as HTMLElement;
     // The title is the row's first child: number, then the whole name (wraps, no ellipsis).
     expect(first.firstElementChild).toBe(title);
-    expect(title.textContent).toBe("2026-1회계 부정 내부 감사 — 재무팀 공용 PC 두 대와 메일함 사본");
+    expect(title.textContent).toBe("2026-1회계 부정 내부 감사: 재무팀 공용 PC 두 대와 메일함 사본");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("마지막 활동");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("문서·부정 조사");
     expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("E-01");

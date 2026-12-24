@@ -29,12 +29,12 @@ from typing import BinaryIO
 
 from ..core import collection_index
 from ..core.models import ArtifactRecord
+from ..core.stream_digest import BUFFER_BYTES, update_digests
 
 SNAPSHOT_HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
-_SNAPSHOT_CHUNK = 1024 * 1024
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
 CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"
@@ -44,8 +44,7 @@ def file_hashes(path: Path) -> dict[str, str]:
     digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
+            update_digests(handle, digest)
     except OSError:
         return {}
     return {"sha256": digest.hexdigest()}
@@ -86,7 +85,7 @@ class HashedSnapshot:
         memory: io.BytesIO | None = io.BytesIO()
         spill: BinaryIO | None = None
         try:
-            for chunk in iter(lambda: stream.read(_SNAPSHOT_CHUNK), b""):
+            for chunk in iter(lambda: stream.read(BUFFER_BYTES), b""):
                 for hasher in hashers.values():
                     hasher.update(chunk)
                 self.size += len(chunk)

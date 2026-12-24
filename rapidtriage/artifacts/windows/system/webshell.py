@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.collection_scope import image_copy
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
 from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
@@ -116,7 +117,7 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=is_extracted_copy(path))
+    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=image_copy.get() or is_extracted_copy(path))
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -584,12 +585,10 @@ def correlate_webshell_to_web_logs(
 
 
 def webshell_timeline_correlation(
-    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool = False
+    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool
 ) -> dict[str, object]:
     """Times of the page against its log hits; a ``copied`` page keeps only the restored modification time."""
     modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-    accessed_at = "" if copied else isoformat_from_timestamp(stat_result.st_atime)
-    created_at = "" if copied else isoformat_from_timestamp(stat_result.st_ctime)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
@@ -612,8 +611,9 @@ def webshell_timeline_correlation(
     return {
         "profile_version": "webshell-filesystem-log-timeline-v1",
         "source_modified_at": modified_at,
-        "source_accessed_at": accessed_at,
-        "source_metadata_changed_at": created_at,
+        # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
+        "source_accessed_at": "" if copied else isoformat_from_timestamp(stat_result.st_atime),
+        "source_metadata_changed_at": "" if copied else isoformat_from_timestamp(stat_result.st_ctime),
         "first_log_seen": first_seen,
         "last_log_seen": last_seen,
         "seconds_from_modified_to_first_log": delta_seconds,

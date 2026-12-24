@@ -16,7 +16,7 @@ export function WizardEvidenceStep({
     wizard;
   return (
     <section aria-labelledby={titleId} className="wizard-panel" data-testid="wizard-step-evidence">
-      <p className="case-reason">증거 {drafts.length}개 · 증거마다 처리 작업 1개를 시작합니다.</p>
+      <p className="case-reason">증거마다 처리 작업을 하나씩 시작합니다.</p>
       {drafts.map((draft, index) => {
         const saved = savedEvidence[draft.key];
         const label = draft.evidenceNumber.trim() || `${index + 1}번째`;
@@ -45,20 +45,16 @@ export function WizardEvidenceStep({
                 setDrafts((list) => list.map((d) => (d.key === draft.key ? nextDraft : d)))
               }
             />
-            <ReasonButton
-              data-testid="case-wizard.button.set-drafts"
-              aria-label={`증거 ${label} 삭제`}
-              reason={
-                saved
-                  ? "이미 케이스에 저장된 증거입니다"
-                  : drafts.length === 1
-                    ? "증거가 하나 이상 있어야 합니다"
-                    : undefined
-              }
-              onClick={() => setDrafts((list) => list.filter((d) => d.key !== draft.key))}
-            >
-              삭제
-            </ReasonButton>
+            {drafts.length > 1 ? (
+              <ReasonButton
+                data-testid="case-wizard.button.set-drafts"
+                aria-label={`증거 ${label} 삭제`}
+                reason={saved ? "이미 케이스에 저장된 증거입니다" : undefined}
+                onClick={() => setDrafts((list) => list.filter((d) => d.key !== draft.key))}
+              >
+                삭제
+              </ReasonButton>
+            ) : null}
           </fieldset>
         );
       })}

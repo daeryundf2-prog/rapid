@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
-from rapidtriage.core.e01.native_extraction import _native_coverage_warnings
+from rapidtriage.core.e01.native_extraction import native_coverage_notes
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
@@ -111,7 +111,7 @@ class ValidDataLengthTests(unittest.TestCase):
                 | {"gone.bin": (None, 35_007, 3_000), "$MFT": ("$MFT", self.mft_size, self.earlier * RECORD)},
             )
             self.assertEqual(result["stats"]["uninitialized_tail_files"], 7)
-            self.assertTrue(any("7 recovered files are longer than" in text for text in _native_coverage_warnings(result["stats"])))
+            self.assertTrue(any("파일 7개는 기록된 크기의 뒷부분에" in text for text in native_coverage_notes(result["stats"])[1]))
         self.assertEqual(len({json.dumps(rows) for rows in tails.values()}), 1)
 
     def test_single_streams_hold_zeros_too(self) -> None:

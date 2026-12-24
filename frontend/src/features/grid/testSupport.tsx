@@ -73,6 +73,9 @@ export function installFetch(routes: Record<string, Handler>): FetchCall[] {
       ) {
         return jsonResponse({ marks: [], exists: false, truncated: false });
       }
+      if (url.pathname.endsWith("/evidence-paths") && !("/evidence-paths" in routes)) {
+        return jsonResponse({ evidence: "", roots: [], extracted: false, recovered: {}, final: true });
+      }
       calls.push({
         url: `${url.pathname}${url.search}`,
         method: init?.method ?? "GET",

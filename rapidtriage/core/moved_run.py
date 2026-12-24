@@ -1,0 +1,91 @@
+"""Evidence files a finished run extracted into its own folder, when that folder is at another place now.
+
+Output rows, bookmarks and the run summary keep the paths the run recorded. A path below the recorded
+run folder is read at the same place below the folder the run was opened from; every other path stays
+as it is. The result is only ever inside that folder, and callers still check it against the run's roots.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from functools import lru_cache
+from pathlib import Path
+
+from .extraction_failures.stage_files import (
+    E01_STAGE_STATUS_NAME,
+    RAW_IMAGE_STAGE_STATUS_NAME,
+)
+from .run_summary_file import recorded_path_here
+
+
+def _source(summary: Mapping[str, object]) -> Mapping[str, object]:
+    source = summary.get("source")
+    return source if isinstance(source, Mapping) else {}
+
+
+@lru_cache(maxsize=64)
+def _extracted_into(checkpoint: str, _mtime_ns: int, _size: int) -> str:
+    """The folder the extraction of this stage recorded that it wrote to; empty when it recorded none."""
+    try:
+        payload = json.loads(Path(checkpoint).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(payload, Mapping):
+        return ""
+    manifest = payload.get("recovered_root_manifest")
+    root = manifest.get("root") if isinstance(manifest, Mapping) else None
+    return str(root or payload.get("extract_dir") or "")
+
+
+def _same_text(left: str, right: str) -> bool:
+    return left.replace("\\", "/").rstrip("/").casefold() == right.replace("\\", "/").rstrip("/").casefold()
+
+
+def foreign_extraction(summary: Mapping[str, object]) -> str:
+    """Why the extracted files in the moved folder are not this run's, or an empty string.
+
+    Like the verdicts of a moved run (``case_db.run_case``), the files are this run's unless what the
+    extraction itself recorded names another place than the run summary does."""
+    recorded = str(_source(summary).get("analysis_root") or "")
+    here = recorded_path_here(summary, recorded)
+    if not recorded or here == recorded:
+        return ""
+    for name in (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME):
+        checkpoint = Path(here).parent / name
+        try:
+            status = checkpoint.stat()
+        except OSError:
+            continue
+        extracted = _extracted_into(str(checkpoint), status.st_mtime_ns, status.st_size)
+        if extracted and not _same_text(extracted, recorded):
+            return (
+                "이 폴더에 있는 추출 파일은 이 처리 작업이 만든 것이 아닙니다"
+                f"(추출 기록: {extracted}, 처리 작업 기록: {recorded}). 처리 작업 폴더를 통째로 옮겼는지 확인하십시오."
+            )
+    return ""
+
+
+def evidence_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
+    """Where a path the run recorded is now. Extracted files of another run are left at the recorded path."""
+    stage = str(_source(summary).get("stage_dir") or "")
+    foreign = bool(foreign_extraction(summary))
+
+    def locate(recorded: str) -> str:
+        here = recorded_path_here(summary, recorded)
+        if foreign and here != recorded and here.startswith(recorded_path_here(summary, stage)):
+            return recorded
+        return here
+
+    return locate
+
+
+def moved_folder_note(summary: Mapping[str, object], recorded: str) -> str:
+    """What to tell an analyst whose file is not in the moved run folder; empty for any other path."""
+    here = recorded_path_here(summary, recorded)
+    if here == recorded:
+        return ""
+    return foreign_extraction(summary) or (
+        f"처리 작업 폴더가 {summary.get('recorded_output_dir')}에서 {summary.get('output_dir')}(으)로 옮겨졌고, "
+        f"옮긴 폴더에 이 파일의 추출 사본이 없습니다: {here}. 추출 파일까지 폴더를 통째로 옮겼는지 확인하십시오."
+    )

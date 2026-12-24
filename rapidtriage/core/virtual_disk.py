@@ -39,6 +39,7 @@ from .e01.workflow_records import (
     trusted_workflow_diff_command,
     validation_command,
 )
+from .extraction_failures import default_stream_runner
 from .failures import missing_tools_error
 from .process_bounds import run_bounded_command
 
@@ -911,6 +912,7 @@ def extract_virtual_disk_to_directory(
         stage / "raw-extract",
         runner=runner,
         tool_resolver=tool_resolver,
+        stream_runner=default_stream_runner if runner is default_runner else None,
     )
     return VirtualDiskExtractionResult(
         source_path=source_path,

@@ -42,8 +42,10 @@ def artifact_scheduler_worker_source(kinds: Sequence[str], max_workers: int) -> 
     :func:`artifact_scheduler_workers`), with the values of this run."""
     scheduled = len(tuple(kinds))
     cpu_count = os.cpu_count() or 4
+    limited = max_workers < artifact_scheduler_workers(kinds)
+    memory = f", free memory for {max_workers} worker processes" if limited else ""
     return (
-        f"min({MANIFEST_COLLECT_MAX_WORKERS}, cpu_count={cpu_count}, scheduled parser kinds={scheduled}) = {max_workers}"
+        f"min({MANIFEST_COLLECT_MAX_WORKERS}, cpu_count={cpu_count}, scheduled parser kinds={scheduled}{memory}) = {max_workers}"
     )
 
 

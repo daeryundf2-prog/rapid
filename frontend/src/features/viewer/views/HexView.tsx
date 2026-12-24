@@ -315,7 +315,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
             ref={gridRef}
             className="hex-grid"
             role="grid"
-            aria-label="헥스 보기 — 화살표로 바이트 이동, Ctrl+Home/End로 처음·끝"
+            aria-label="헥스 보기: 화살표로 바이트 이동, Ctrl+Home/End로 처음·끝"
             aria-rowcount={totalRows}
             aria-colcount={3}
             tabIndex={-1}

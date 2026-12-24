@@ -19,6 +19,7 @@ from .files import (
     normalized_path_mismatch,
 )
 from .input_root import InputRoot, resolve_input_root
+from .json_stream import ARRAY_TYPES
 
 SUPPORTED_EXTRACT_COMMANDS: tuple[str, ...] = ("docs", "files")
 SUPPORTED_DOC_KINDS: tuple[str, ...] = (
@@ -302,7 +303,7 @@ def validate_extract_payload(payload: object) -> dict[str, object]:
 def extract_source_items(payload: dict[str, object], source_command: str) -> list[dict[str, object]]:
     key = "candidates" if source_command == "files" else "results"
     source_items = payload.get(key)
-    if not isinstance(source_items, list):
+    if not isinstance(source_items, ARRAY_TYPES):
         raise ExtractError(f"input JSON is missing a valid '{key}' array")
     normalized_items: list[dict[str, object]] = []
     for item in source_items:

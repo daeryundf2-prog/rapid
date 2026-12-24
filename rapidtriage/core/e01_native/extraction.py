@@ -1,4 +1,4 @@
-"""Native extraction of one NTFS, FAT or exFAT partition from an EWF segment set or a raw image."""
+"""Native extraction of one NTFS, FAT, exFAT or UDF volume from an EWF segment set or a raw image."""
 
 from __future__ import annotations
 
@@ -21,9 +21,12 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from ..extraction_failures.deleted_listing import deleted_log_path
+from ..extraction_failures.existing_listing import existing_log_path
 from .damaged_files import container_damage_report
 from .fat_extraction import (
-    FAT_FILESYSTEMS,
+    DISC_FILESYSTEMS,
+    WALKED_FILESYSTEMS,
     extract_fat_partition,
     open_fat_volume,
 )
@@ -43,6 +46,7 @@ from .media import (
     reference_engine_problem,
     require_ntfs_engine,
 )
+from .ntfs_existing import extract_usn_journal, write_ntfs_file_logs
 from .ntfs_named_streams import recover_named_streams
 from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
@@ -66,6 +70,7 @@ from .vss_volume import write_vss_volume_copy
 
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 FAT_READER_TOOL = "rapid-fat(python)"
+DISC_READER_TOOL = "rapid-disc(python)"
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -210,6 +215,34 @@ def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *,
     return True
 
 
+def _log_files(
+    volume: NtfsMetadataStreams,
+    mft_path: Path,
+    extract_dir: Path,
+    system_artifacts: dict[str, str],
+    collisions: list[dict[str, object]],
+    guard: ExtractSpaceGuard,
+    *,
+    include_deleted: bool,
+) -> dict[str, dict[str, object]]:
+    """Record what the existing and the deleted files are and copy the change journal; a volume too damaged for
+    it keeps its extracted files."""
+    try:
+        existing, deleted, journal = write_ntfs_file_logs(
+            volume, mft_path, extract_dir, collisions, include_deleted=include_deleted
+        )
+    except (NativeImageError, OSError, ValueError) as exc:
+        error: dict[str, object] = {"error": str(exc)}
+        return {"existing_files": error, "deleted_files": error if include_deleted else {}, "usn_journal": {}}
+    system_artifacts["existing_files"] = str(existing_log_path(extract_dir.parent))
+    if include_deleted:
+        system_artifacts["deleted_files"] = str(deleted_log_path(extract_dir.parent))
+    copied = extract_usn_journal(volume, journal, extract_dir, guard)
+    if "path" in copied:
+        system_artifacts["usn_journal"] = str(copied["path"])
+    return {"existing_files": existing, "deleted_files": deleted, "usn_journal": copied}
+
+
 def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions: list[dict[str, object]]) -> NativeImageError:
     signature = boot[3:11].decode("ascii", "replace").strip("\x00 ") or "unknown"
     readable = [
@@ -217,7 +250,7 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     ]
     return NativeImageError(
         f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
-        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT)이 아닙니다. "
+        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF, ISO 9660)이 아닙니다. "
         + (
             f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
             if readable
@@ -269,7 +302,7 @@ def extract_e01_native(
         }
         guard = ExtractSpaceGuard(extract_dir, native_min_free_bytes())
         filesystem = selected.get("filesystem_guess")
-        if filesystem in FAT_FILESYSTEMS:
+        if filesystem in WALKED_FILESYSTEMS:
             stats = _new_extract_stats(0, guard)
             extracted = extract_fat_partition(
                 open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
@@ -284,7 +317,8 @@ def extract_e01_native(
                 **image_facts,
                 **_damage_fields(handle, None, byte_offset),
                 "stats": stats,
-                "materialization": {"mode": "full", "reason": "FAT and exFAT partitions are always copied"},
+                "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
+                "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extracted,
             }
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
@@ -341,6 +375,7 @@ def extract_e01_native(
             )
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
+        file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
@@ -348,6 +383,9 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+                file_logs = _log_files(
+                    volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
+                )
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
@@ -369,6 +407,7 @@ def extract_e01_native(
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
             "system_artifacts": system_artifacts,
+            **file_logs,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,

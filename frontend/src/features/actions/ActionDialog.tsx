@@ -4,11 +4,12 @@ import { announce } from "../../a11y";
 import { MiddlePath } from "../../components/MiddlePath";
 import { pushToast } from "../../components/toastStore";
 import type { GridRow } from "../../contracts/collection";
+import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { Modal } from "../case/Modal";
 import { notifyReviewApplied } from "../grid/reviewActions";
-import { currentReviewer } from "../review/author";
+import { currentReviewer, nameReviewerOnce } from "../review/author";
 import { toIsoBounds } from "../views/timelineRange";
 import {
   type ActionSelection,
@@ -79,7 +80,11 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
     setBusy(true);
     setError(null);
     try {
-      const result = await markRows(target.runId, request);
+      await nameReviewerOnce();
+      const result = await markRows(target.runId, {
+        ...request,
+        actor: { kind: "human", name: currentReviewer() },
+      });
       notifyReviewApplied(target.runId);
       const message = `${(result.updated_count ?? count).toLocaleString("ko-KR")}건을 '${statusLabel}'(으)로 표시했습니다`;
       announce(message);
@@ -218,7 +223,7 @@ function ProfileView({ profile }: { profile: SelectionProfile }) {
             <dd className="action-paths">
               {line.paths.map((entry) => (
                 <span key={entry.path} className="action-path">
-                  <MiddlePath path={entry.path} whole />
+                  <MiddlePath path={shownPath(entry.path)} whole />
                   <span className="action-path-count">({entry.count.toLocaleString("ko-KR")})</span>
                 </span>
               ))}

@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..pst.mailbox import split_item_path, split_mailbox_path
 from ..source_paths import is_relative_to
 from ..submission import compute_hashes
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError
@@ -28,6 +29,7 @@ from .locate import (
 )
 from .previews import (
     build_archived_source_preview,
+    build_mailbox_item_preview,
     build_source_read_preview,
     forensic_read_profile,
 )
@@ -51,9 +53,12 @@ def run_source_read(
     summary = load_summary_or_raise(run_summary)
     source = summary_source(summary)
     analysis_root = source_analysis_root(source)
-    archive_request = parse_archived_source_request(raw_path)
+    item = split_item_path(raw_path)
+    mailbox_path, mailbox_member = split_mailbox_path(item[0]) if item else ("", "")
+    mailbox_item = raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :] if item else ""
+    archive_request = None if mailbox_item else parse_archived_source_request(raw_path)
     source_path = resolve_source_read_path(
-        archive_request["archive_path"] if archive_request else raw_path,
+        mailbox_path if mailbox_item else archive_request["archive_path"] if archive_request else raw_path,
         analysis_root=analysis_root,
     )
 
@@ -66,9 +71,12 @@ def run_source_read(
     max_chars = normalize_limit(max_chars, default=DEFAULT_MAX_TEXT_CHARS, maximum=MAX_SOURCE_READ_TEXT_CHARS)
     hex_bytes = normalize_limit(hex_bytes, default=DEFAULT_MAX_HEX_BYTES, maximum=MAX_SOURCE_READ_HEX_BYTES)
     archive_entry: dict[str, object] | None = None
-    if archive_request:
-        if sqlite_table:
-            raise SourceReadError("sqlite table preview is not supported for archived source entries")
+    if sqlite_table and (archive_request or mailbox_item):
+        raise SourceReadError("sqlite table preview is not supported for archived source entries")
+    if mailbox_item:
+        mailbox = Path(f"{source_path}{ARCHIVED_SOURCE_SEPARATOR}{mailbox_member}") if mailbox_member else source_path
+        preview, archive_entry = build_mailbox_item_preview(mailbox, mailbox_item, max_chars=max_chars)
+    elif archive_request:
         preview, archive_entry = build_archived_source_preview(
             source_path,
             entry_name=str(archive_request["entry_name"]),

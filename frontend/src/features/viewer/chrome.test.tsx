@@ -137,20 +137,13 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
 });
 
 describe("함께 볼 것: 한 줄 (F19)", () => {
-  it("누를 수 없는 피벗은 칩에서 빠지고 사유는 접힘 안에 모인다", () => {
+  it("누를 수 없는 피벗은 칩에서 빠진다", () => {
     render(<PivotStrip row={recordRow()} runId="r1" />);
     const strip = screen.getByTestId("viewer-pivots");
     const chips = Array.from(strip.querySelectorAll("button.viewer-pivot"));
     // 시각도 대상도 없는 행: 같은 원본 파일만 남는다.
     expect(chips.map((chip) => chip.getAttribute("data-pivot"))).toEqual(["same-source"]);
     expect(strip.querySelector('[aria-disabled="true"]')).toBeNull();
-    const why = screen.getByTestId("viewer-pivots-none") as HTMLDetailsElement;
-    expect(why.open).toBe(false);
-    expect(Array.from(why.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
-      "타임라인 ±5분",
-      "같은 대상",
-    ]);
-    expect(why.textContent).toContain("이 레코드에 해석할 수 있는 시각이 없습니다.");
   });
 
   it("건수 자리는 글자 수와 무관하게 유지되고, 전체 라벨은 버튼 이름으로 읽힌다", () => {
@@ -184,6 +177,6 @@ describe("증거 정보 꼬리: 값 있는 줄만 (U-F8)", () => {
       "파서 버전",
       "원본 행",
     ]);
-    expect(empty.textContent).toContain("없음 — 원본 안 오프셋이 기록되지 않았습니다");
+    expect(empty.textContent).toContain("없음: 원본 안 오프셋이 기록되지 않았습니다");
   });
 });

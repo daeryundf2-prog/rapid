@@ -6,10 +6,12 @@ import datetime as dt
 import functools
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
+from ....core.text_runs import ascii_runs
 from ..._shared import decode_utf16le_string
 from .constants import EVTX_RECORD_STATE_LIVE, MAX_NATIVE_EVTX_STRINGS, PROVIDER_NAME
 
@@ -180,20 +182,7 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            strings.append(current.decode("ascii", errors="ignore").strip())
-            if len(strings) >= limit:
-                return strings
-        current.clear()
-    if len(current) >= min_chars:
-        strings.append(current.decode("ascii", errors="ignore").strip())
-    return strings
+    return [text.strip() for _offset, text in islice(ascii_runs(blob, min_chars=min_chars), limit)]
 
 
 def unique_texts(values: Sequence[str]) -> list[str]:

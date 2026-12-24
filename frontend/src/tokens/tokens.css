@@ -6,8 +6,8 @@
    Aliases (--bg, --bg-panel, --bg-raised, --focus, --deleted) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
    components written before U-V1 keep working.
-   Colour modes (state/slices/prefs.ts THEMES, picked in the top bar's 색상 모드 menu or 화면
-   설정, remembered per browser): 다크 (dark), 라이트 (light), 고대비 다크 (hc-dark), 고대비 라이트
+   Colour modes (state/slices/prefs.ts THEMES, picked in the top bar's 설정,
+   remembered per browser): 다크 (dark), 라이트 (light), 고대비 다크 (hc-dark), 고대비 라이트
    (hc-light), 색약 안전 (cvd) and 저조도 (dim). Every mode has the same meanings — 관련 있음
    magenta-ish, 재검토 cyan, 제외 grey, 북마크 green, 보고서 포함 violet/blue, red for errors only
    — and a complete block of its own; [data-theme] always names the mode on screen (the OS

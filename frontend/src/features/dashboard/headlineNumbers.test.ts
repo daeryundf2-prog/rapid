@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewCounts } from "../../api/caseDb";
 import { reviewCount } from "../tree/model";
-import { disclosureItems } from "./disclosures";
 import { shareText } from "./overviewModel";
 
 describe("headline numbers against the API data", () => {
@@ -29,16 +28,5 @@ describe("headline numbers against the API data", () => {
     expect(shareText(6, 9)).toBe("67%");
     expect(shareText(9, 9)).toBe("100%");
     expect(shareText(0, 0)).toBe("0%");
-  });
-
-  it("says that tools and limits were not recorded instead of 없음", () => {
-    const text = (disclosures: Record<string, unknown>, id: string) =>
-      disclosureItems({ disclosures: { timeline_excluded: {}, ...disclosures } }).find(
-        (item) => item.id === id,
-      )?.text;
-    expect(text({}, "missing-tools")).toBe("확인 기록 없음");
-    expect(text({}, "caps")).toBe("기록 없음");
-    expect(text({ missing_tools: {} }, "missing-tools")).toBe("없음");
-    expect(text({ caps: {} }, "caps")).toBe("적용된 단계 없음");
   });
 });

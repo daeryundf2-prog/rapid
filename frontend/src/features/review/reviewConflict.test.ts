@@ -154,7 +154,7 @@ describe("conflict wording (F14, P2-1, P3-4)", () => {
     expect(conflictSentence(conflict, "utc", now)).toBe("김철수가 05:05 UTC에 ‘재검토’로 바꿈 (메모도 바뀜)");
   });
 
-  it("a note-only change says the note changed, by its writer — not that the verdict did", () => {
+  it("a note-only change says the note changed, by its writer: not that the verdict did", () => {
     const conflict = parse({
       status: "relevant",
       reviewer: "lee",
@@ -346,7 +346,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     ]);
   });
 
-  it("판정자 / 판정 시각 are who set the verdict and when; a later note writer is only the last change", () => {
+  it("검토자 / 판정 시각 are who set the verdict and when; a later note writer is only the last change", () => {
     const board = boardRow({
       target_type: "file_record",
       target_id: "10",
@@ -362,7 +362,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     expect(column("reviewer").value(board)).toBe("lee");
     expect(column("decidedAt").value(board)).toBe("2026-11-28T05:05:00+00:00");
     expect(board.fields.markVersion).toBe(4);
-    expect(reviewerTooltip(board)).toMatch(/^판정자 lee, 마지막 변경 kim /);
+    expect(reviewerTooltip(board)).toMatch(/^검토자 lee, 마지막 변경 kim /);
     const noteOnly = boardRow({
       target_type: "file_record",
       target_id: "11",
@@ -395,7 +395,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     // The actor stays the one who pressed Z; the restored 제외 is lee's, not kim's.
     expect(column("reviewer").value(board)).toBe("kim");
     expect(reviewerTooltip(board)).toMatch(
-      /^판정자 kim, kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:01 \S+\) 복원 \(되돌린 사람 kim\)$/,
+      /^검토자 kim, kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:01 \S+\) 복원 \(되돌린 사람 kim\)$/,
     );
     expect(reviewerTooltip(board)).not.toContain("원래 판정");
     // Z back to a row that had no verdict before.
@@ -409,7 +409,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
       }),
     ).toBe("kim v1 취소 → 판정 없음으로 복원 (되돌린 사람 kim)");
     expect(KEY_DESCRIPTIONS.undoVerdict).toBe(
-      "직전 판정을 되돌림 — 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
+      "직전 판정을 되돌림: 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
     );
   });
 

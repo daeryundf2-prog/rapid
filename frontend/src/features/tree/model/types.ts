@@ -61,8 +61,8 @@ export interface TreeModelNode {
    * run). Groups and domains are hidden when every child is.
    */
   hiddenReason?: string;
-  /** WHY: Question nodes name the evidence list they open, so a count always says what it counts. */
-  opens?: string;
+  caption?: string;
+  remark?: string;
   checkedEmpty?: boolean;
 }
 

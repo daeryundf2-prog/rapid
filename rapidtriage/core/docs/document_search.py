@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
@@ -15,14 +15,18 @@ from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
 from ..provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
+    CountMessage,
     StageCancelled,
     stage_cancelled,
 )
+from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
+from ..read_ahead import READERS, read_ahead
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ZipDocuments
+from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
+    LISTED_DOC_EXTS,
     MAX_EXTRACT_TEXT_BYTES,
     MAX_PDF_STREAM_DECOMPRESSED_BYTES,
     MAX_ZIP_TEXT_MEMBER_BYTES,
@@ -31,11 +35,15 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .inverted_index import build_docs_index
+from .mailbox_members import MailboxScan
 from .manifest import build_manifest, build_manifest_summary
 from .result_writer import write_result
 
 DocsProgress = Callable[[int, str], None]
 """``(documents extracted so far, Korean phase message)`` of a docs search (run progress)."""
+
+READ_AHEAD_MAX_BYTES = 4 * 1024 * 1024
+"""Largest document read before its turn, so that waiting texts stay a small part of the run's memory."""
 
 TEXT_STATUS_CANCELLED = "cancelled"
 """``text_status`` of a listed document whose text a cancelled docs stage did not read."""
@@ -47,21 +55,24 @@ def scan_document_candidates(
     limit: int = 0,
     *,
     on_progress: DocsProgress | None = None,
-    archives: ZipDocuments | None = None,
+    archives: ContainerDocuments | None = None,
     archive_scan: ArchiveScan | None = None,
+    mailbox_scan: MailboxScan | None = None,
 ) -> list[DocumentCandidate]:
-    """Every document below ``root``, and every document inside its ZIP files (``archive.zip::member``)."""
-    archives = archives if archives is not None else ZipDocuments()
+    """Every document below ``root``, every document inside its ZIP files (``archive.zip::member``) and every item of
+    its Outlook mailboxes (``mail.pst::folder/0x200024``), also of those inside a ZIP file."""
+    archives = archives if archives is not None else ContainerDocuments()
     with archives:
-        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan())
+        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
 
 
 def _scan_candidates(
     root: InputRoot | Path,
     limit: int,
     on_progress: DocsProgress | None,
-    archives: ZipDocuments,
+    archives: ContainerDocuments,
     archive_scan: ArchiveScan,
+    mailbox_scan: MailboxScan,
 ) -> list[DocumentCandidate]:
     input_root = resolve_input_root(root)
     origin = file_time_origin_for_input_kind(input_root.kind)
@@ -79,7 +90,7 @@ def _scan_candidates(
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
             suffix = path.suffix.lower()
-            if suffix not in SUPPORTED_DOC_EXTS and suffix != ".zip":
+            if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
                 continue
             change_reason = ""
             try:
@@ -103,11 +114,20 @@ def _scan_candidates(
             except OSError:
                 continue
             if suffix == ".zip":
-                for candidate in archive_scan.candidates(path, archives):
+                for member in archive_scan.candidates(path, archives):
+                    for candidate in _member_candidates(member, archives, mailbox_scan):
+                        candidates.append(candidate)
+                        if limit and len(candidates) >= limit:
+                            return candidates
+                continue
+            if suffix in MAILBOX_SUFFIXES and not change_reason:
+                unreadable = mailbox_scan.unreadable_count
+                for candidate in mailbox_scan.candidates(path, archives.mailboxes):
                     candidates.append(candidate)
                     if limit and len(candidates) >= limit:
                         return candidates
-                continue
+                if mailbox_scan.unreadable_count == unreadable:
+                    continue
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
@@ -122,6 +142,18 @@ def _scan_candidates(
             if limit and len(candidates) >= limit:
                 return candidates
     return candidates
+
+
+def _member_candidates(
+    member: DocumentCandidate, archives: ContainerDocuments, mailbox_scan: MailboxScan
+) -> Iterator[DocumentCandidate]:
+    """The items of a mailbox inside a ZIP file; the member itself when it is another document or cannot be read."""
+    if f".{member.kind}" in MAILBOX_SUFFIXES:
+        unreadable = mailbox_scan.unreadable_count
+        yield from mailbox_scan.candidates(Path(member.path), archives.mailboxes)
+        if mailbox_scan.unreadable_count == unreadable:
+            return
+    yield member
 
 
 # Keyword hits that only occur inside Windows shell boilerplate: desktop.ini
@@ -145,9 +177,10 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
     return ""
 
 
-def _extract_candidate_text(
-    candidate: DocumentCandidate, archives: ZipDocuments
-) -> tuple[DocumentText, str, dict[str, object] | None]:
+CandidateText = tuple[DocumentText, str, dict[str, object] | None]
+
+
+def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDocuments) -> CandidateText:
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
         path = Path(candidate.path)
@@ -197,9 +230,14 @@ def run_docs_search(
     ``cancelled`` and no index is written."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
-    archives, archive_scan = ZipDocuments(), ArchiveScan()
+    archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
-        input_root, limit=limit, on_progress=on_progress, archives=archives, archive_scan=archive_scan
+        input_root,
+        limit=limit,
+        on_progress=on_progress,
+        archives=archives,
+        archive_scan=archive_scan,
+        mailbox_scan=mailbox_scan,
     )
     listing_cancelled = stage_cancelled()
     matches: list[DocumentMatch] = []
@@ -208,8 +246,20 @@ def run_docs_search(
     extraction_errors: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
     method_counts: Counter[str] = Counter()
-    for done, candidate in enumerate(candidates):
+
+    def read_file(candidate: DocumentCandidate) -> CandidateText | None:
+        """The text of an ordinary file of moderate size, ``None`` once the stage is cancelled and for
+        every other document, which the loop reads itself."""
         if stage_cancelled():
+            return None
+        if candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
+            return None
+        return _extract_candidate_text(candidate, archives)
+
+    for done, (candidate, read_text) in enumerate(
+        read_ahead(candidates, read_file, batch_rows=1, batches_ahead=READERS)
+    ):
+        if read_text is None and stage_cancelled():
             candidate.text_status = TEXT_STATUS_CANCELLED
             candidate.text_reason = CANCELLED_TEXT_REASON
             status_counts[TEXT_STATUS_CANCELLED] += 1
@@ -218,10 +268,11 @@ def run_docs_search(
                 text_sink(candidate.path, "", f"{TEXT_STATUS_CANCELLED}: {CANCELLED_TEXT_REASON}")
             continue
         if on_progress is not None:
-            on_progress(done, f"문서 텍스트 추출 중 · {done:,}/{len(candidates):,}개")
-        result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
+            on_progress(done, CountMessage("문서 텍스트 추출 중 ·", done, len(candidates)))
+        result, extraction_error, error_record = read_text or _extract_candidate_text(candidate, archives)
         if error_record is not None:
             extraction_errors.append(error_record)
+            mailbox_scan.unread_item_count += split_item_path(candidate.path) is not None
         text = result.text
         candidate.text_status = result.status
         candidate.extraction_method = result.method
@@ -229,6 +280,7 @@ def run_docs_search(
         candidate.encrypted = result.encrypted
         candidate.text_reason = result.reason
         candidate.attachments = result.attachments
+        candidate.title, candidate.item_kind = result.title, result.item_kind
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
@@ -255,6 +307,8 @@ def run_docs_search(
                 preview=build_preview(text, matched[0]),
                 size=candidate.size,
                 noise_hint=keyword_noise_hint(haystack, matched),
+                title=candidate.title,
+                item_kind=candidate.item_kind,
             )
         )
     archives.close()
@@ -281,6 +335,7 @@ def run_docs_search(
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
             **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
+            **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(
             manifest if manifest is not None else build_manifest(input_root, normalized)

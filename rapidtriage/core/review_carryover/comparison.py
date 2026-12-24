@@ -6,7 +6,11 @@ import json
 import re
 from collections.abc import Mapping
 
-from ..artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES, evidence_details
+from ..artifact_store import (
+    ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    evidence_details,
+    without_copy_host_times,
+)
 
 # Row fields that differ between two copies of the same selection: digests the
 # parsers derive over row text that includes absolute paths, and the host
@@ -50,10 +54,29 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     return copy_times and key in ("modified_at", "modified_epoch")
 
 
+_FILE_ATTRIBUTE_KEYS = ("attributes", "attributes_origin")
+
+
+def _copy_time_form(row: object) -> dict[str, object] | None:
+    """A row of an existing file as a run that had only the extracted copy's times recorded it."""
+    # WHY: the built-in NTFS reader wrote no log of existing files at first; the verdict was on the same evidence file.
+    if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing" or row.get("time_origin") != "acquisition-copy":
+        return None
+    form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref"}
+    form["modified_at_origin"] = "acquisition-copy"
+    if isinstance(form.get("recovery"), Mapping):
+        form["recovery"] = {key: value for key, value in form["recovery"].items() if key != "mft_ref"}
+    return form
+
+
 def _without_keys_added_since(row: object, original: object) -> object:
     """Ignore only documented diagnostics that the original run did not record."""
     if not isinstance(row, Mapping):
         return row
+    if isinstance(original, Mapping) and original.get("modified_at_origin") == "acquisition-copy":
+        form = _copy_time_form(row)
+        if form is not None:
+            return {**form, **{key: original[key] for key in _FILE_ATTRIBUTE_KEYS if key in original}}
     details = row.get("details")
     if not isinstance(details, Mapping):
         return row
@@ -184,10 +207,10 @@ def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
 
 def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
-    installation may run the other engine): provenance, not content, left out where artifact ids
-    leave it out. Evidence values nested deeper (EventData names) keep counting."""
+    installation may run the other engine) and without the host times of the copy that was read:
+    provenance, not content, left out where artifact ids leave it out. Evidence values nested deeper (EventData names) keep counting."""
     details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
-    return {**row, "details": kept}
+    return {**row, "details": without_copy_host_times(kept)}

@@ -21,8 +21,8 @@ from ..e01_extract_engine import (
     E01_RUST_EXTRACT_ENGINE_LABEL,
 )
 from ..e01_native import (
-    FAT_FILESYSTEMS,
-    FAT_READER_TOOL,
+    DISC_FILESYSTEMS,
+    WALKED_FILESYSTEMS,
     ExtractProgress,
     default_native_partition,
     identify_partition_filesystems,
@@ -55,13 +55,23 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
     except OSError:
         return []
     found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
-    return [name for name in found if name in FAT_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+    return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+
+
+def is_readable_disc(image_paths: Sequence[Path]) -> bool:
+    """Whether the image is a UDF or ISO 9660 disc. Only the built-in reader sees its older states."""
+    return not DISC_FILESYSTEMS.isdisjoint(native_raw_filesystems(image_paths))
+
+
+def is_disc_image_path(path: Path) -> bool:
+    """An ``.iso`` file the built-in disc reader takes, so no archive tool is needed for it."""
+    return path.suffix.lower() == ".iso" and path.is_file() and is_readable_disc([path])
 
 
 def _reader_label(result: Mapping[str, Any]) -> str:
     """What read the files of an ``extract_e01_native`` result, named as for E01 images."""
     if result.get("fat_extraction"):
-        return f"raw+{FAT_READER_TOOL}"
+        return f"raw+{result['reader_tool']}"
     active = dict(result.get("extract_engine") or {}).get("active")
     label = E01_RUST_EXTRACT_ENGINE_LABEL if active == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
     return label.replace("pyewf+", "raw+", 1)

@@ -280,7 +280,7 @@ export function IntegritySeal() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
-        aria-label={`${sealSentence(state.seal)}${checked ? `, ${checked}` : ""} — 증거별 해시 보기`}
+        aria-label={`${sealSentence(state.seal)}${checked ? `, ${checked}` : ""}: 증거별 해시 보기`}
         title={checked || undefined}
         onClick={() => setOpen((value) => !value)}
       >

@@ -9,16 +9,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import stat
 import struct
 import zipfile
 from collections.abc import Iterator, Sequence
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from .e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
+from .source_paths import recorded_path
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_MEMBERS = 10_000
@@ -221,9 +221,3 @@ def _on_demand_folder_name(plan: Path) -> str | None:
 def _is_link(found: os.stat_result) -> bool:
     # WHY: a Windows junction is a directory that lstat does not report as a link; followed, it leaves the evidence deliverable.
     return stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
-
-
-def recorded_path(value: str) -> PureWindowsPath | PurePosixPath:
-    """A path written on the analysis PC, read by that PC's rules whichever system verifies it."""
-    windows = re.match(r"[A-Za-z]:[\\/]|\\\\", value)
-    return PureWindowsPath(value) if windows else PurePosixPath(value)
