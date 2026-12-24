@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from .._shared import JSON_READ_ERRORS, quote_sqlite_identifier
 from ..url_redaction import redact_url
@@ -71,7 +71,7 @@ def google_doc_fields(mime_type: object = None, item_id: object = None, *, doc_t
 def parse_google_stub(data: bytes) -> dict[str, object]:
     """Fields of a Google Docs stub JSON (``url``, ``doc_id``, ``email``, ``resource_id``); never ``resource_key``."""
     try:
-        payload = json.loads(decode_text(data))
+        payload = evidence_json(decode_text(data))
     except JSON_READ_ERRORS as exc:
         raise CloudSyncParseError(f"Google 문서 바로가기 JSON이 아닙니다: {exc}") from exc
     if not isinstance(payload, Mapping):

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import unquote
 
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ..._shared import JSON_READ_ERRORS, read_numbers
@@ -322,7 +322,7 @@ def firefox_download_rows(
         payload: Mapping[str, object] = {}
         if meta_row is not None and meta_row["content"]:
             try:
-                parsed = json.loads(str(meta_row["content"]))
+                parsed = evidence_json(str(meta_row["content"]))
             except JSON_READ_ERRORS as exc:
                 records.append(
                     browser_parse_error_record(context, source, reason="다운로드 metaData JSON 파싱 실패", error=exc)

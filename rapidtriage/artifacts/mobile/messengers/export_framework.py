@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.evidence_json import decimal_number
 from ....core.report_grade import as_list
 from ..._shared import optional_text
 from ..constants import (
@@ -200,8 +201,8 @@ def messenger_participant_count(details: Mapping[str, object]) -> int:
     participant_count = details.get("participant_count")
     if isinstance(participant_count, int):
         return max(participant_count, 0)
-    if isinstance(participant_count, str) and participant_count.strip().isdigit():
-        return int(participant_count.strip())
+    if isinstance(participant_count, str) and (stated := decimal_number(participant_count.strip())) is not None:
+        return stated
     participants = details.get("participants")
     if isinstance(participants, Sequence) and not isinstance(participants, (str, bytes)):
         return len([item for item in participants if optional_text(item)])

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 import sys
 from collections import Counter
@@ -16,6 +15,7 @@ else:
     import tomli as tomllib
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.evidence_json import evidence_json
 from ..core.models import ArtifactRecord
 from ..core.report_grade import as_list
 from ._shared import dict_or_empty
@@ -95,7 +95,7 @@ def pi_header_agent(path: Path) -> str | None:
     agent = "pi-family"
     for index, raw in enumerate(head[:2]):
         try:
-            doc = dict_or_empty(json.loads(raw.decode("utf-8")))
+            doc = dict_or_empty(evidence_json(raw.decode("utf-8")))
         except (ValueError, RecursionError):
             return None
         if index == 0 and doc.get("type") == "title" and doc.get("v") == 1:
@@ -256,7 +256,7 @@ def line_records(path, text=False):
             if stream.tell() == limit and limit < size and not raw.endswith(b"\n"):
                 break
             try:
-                doc = raw.decode("utf-8", "replace").rstrip("\r\n") if text else json.loads(raw.decode("utf-8"))
+                doc = raw.decode("utf-8", "replace").rstrip("\r\n") if text else evidence_json(raw.decode("utf-8"))
             except (ValueError, RecursionError):
                 yield location, None, "invalid-json-line"
                 continue
@@ -417,7 +417,7 @@ def parse_document(suffix, text):
             return safe_load(text)
         except yaml.YAMLError as error:
             raise ValueError(str(error)) from error
-    return json.loads(text)
+    return evidence_json(text)
 
 
 def read_source(src, path, mode, *, pane_history_text=False, bot_memory_text=False):

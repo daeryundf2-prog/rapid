@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from .._shared import (
     JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
@@ -301,7 +302,7 @@ def split_participants(value: object) -> list[str]:
         return []
     if text.startswith("[") or text.startswith("{"):
         try:
-            parsed = json.loads(text)
+            parsed = evidence_json(text)
         except JSON_READ_ERRORS:
             parsed = None
         if isinstance(parsed, list):

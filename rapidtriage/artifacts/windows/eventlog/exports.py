@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.json_safe import escape_lone_surrogates
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import (
@@ -454,7 +455,7 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
             if not line:
                 continue
             try:
-                row = json.loads(line)
+                row = evidence_json(line)
             except JSON_READ_ERRORS as exc:
                 reason = exc.msg if isinstance(exc, json.JSONDecodeError) else exc
                 record_export_row_failure(stats, {"line": line_number, "error": f"{type(exc).__name__}: {reason}"})
@@ -472,7 +473,7 @@ def _event_list(path: Path) -> Iterable[object]:
             return iter_event_list(path, find_event_list(path))
         except NotStreamable:
             pass
-    payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    payload = evidence_json(path.read_text(encoding="utf-8-sig"))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, Mapping):

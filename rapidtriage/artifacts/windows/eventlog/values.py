@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
 from ..._shared import decode_utf16le_string
@@ -273,7 +273,7 @@ def exported_payload_fields(lowered: Mapping[str, object]) -> dict[str, object]:
     payload = lowered.get("payload")
     if isinstance(payload, str) and payload.lstrip().startswith("{"):
         try:
-            payload = json.loads(payload)
+            payload = evidence_json(payload)
         except (ValueError, RecursionError):
             payload = None
     fields: dict[str, object] = {}

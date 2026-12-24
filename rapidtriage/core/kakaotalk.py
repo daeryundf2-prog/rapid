@@ -36,6 +36,7 @@ from ..artifacts.windows.registry import (
 )
 from .aes_cbc import aes_cbc_decrypt, decrypt_round_keys
 from .docs import write_result
+from .evidence_json import evidence_json, evidence_json_value
 from .kakaotalk_attachments import file_part
 from .kakaotalk_residue_memory import (
     RESIDUE_CONFIDENCE,
@@ -4371,8 +4372,8 @@ def parse_kakaotalk_last_chatlog_json(value: str) -> dict[str, object]:
     if not value:
         return {"_status": "missing"}
     try:
-        parsed = json.loads(value)
-    except json.JSONDecodeError:
+        parsed = evidence_json(value)
+    except (ValueError, RecursionError):
         return {"_status": "invalid-json", "raw_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
     if not isinstance(parsed, dict):
         return {"_status": "not-object"}
@@ -4673,14 +4674,13 @@ def memory_chat_message_residues(
                 break
     residues: list[dict[str, object]] = []
     seen: set[tuple[int, int, int]] = set()
-    decoder = json.JSONDecoder()
     for offset in sorted(distinct):
         if max_messages and len(residues) >= max_messages:
             break
         window = data[offset : offset + 64 * 1024].decode("utf-8", errors="ignore")
         try:
-            parsed, consumed = decoder.raw_decode(window)
-        except json.JSONDecodeError:
+            parsed, consumed = evidence_json_value(window)
+        except (ValueError, RecursionError):
             continue
         if not isinstance(parsed, dict):
             continue
@@ -6565,7 +6565,7 @@ def extract_kakaotalk_attachment_rows(
         for record in connection.execute(sql):
             raw_attachment = str(record["attachement"] or "")
             try:
-                parsed = json.loads(raw_attachment)
+                parsed = evidence_json(raw_attachment)
             except (ValueError, RecursionError):
                 parsed = {"_parse_error": True}
             files = [

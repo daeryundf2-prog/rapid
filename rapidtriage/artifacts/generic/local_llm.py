@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import (
@@ -351,7 +351,7 @@ def local_llm_jsonl_prompt_fragments(text: str) -> list[tuple[int, str]]:
 
 def jsonl_role_message(line: str) -> str:
     try:
-        item = json.loads(line)
+        item = evidence_json(line)
     except JSON_READ_ERRORS:
         return ""
     if not isinstance(item, dict):

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ...core.evidence_json import evidence_json
 from ...core.submission import compute_hashes
 from .._shared import JSON_READ_ERRORS, mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
@@ -113,7 +113,7 @@ def read_codec_metadata_payload(path: Path) -> tuple[object | None, str, str]:
         return None, "too-large", f"metadata sidecar exceeds {CODEC_METADATA_SIDECAR_MAX_BYTES} bytes"
     try:
         with path.open("rb") as handle:
-            payload = json.loads(handle.read().decode("utf-8", errors="replace"))
+            payload = evidence_json(handle.read().decode("utf-8", errors="replace"))
     except (OSError, *JSON_READ_ERRORS) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""

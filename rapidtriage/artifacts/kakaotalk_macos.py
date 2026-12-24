@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from ..core.evidence_json import evidence_json
 from ..core.kakaotalk_attachments import file_part
 from ..core.models import ArtifactRecord
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
@@ -1855,7 +1856,7 @@ def parse_attachment_summary(attachment: str, *, include_name: bool = True) -> d
     if not attachment:
         return {}
     try:
-        parsed = json.loads(attachment)
+        parsed = evidence_json(attachment)
     except JSON_READ_ERRORS:
         return {"kind": "raw-text", "name": "", "url_present": "http" in attachment.lower()}
     if not parsed:

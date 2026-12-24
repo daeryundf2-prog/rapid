@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json_value
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths
@@ -146,7 +146,7 @@ def electrum_wallet_record(path: Path, provider: str, root: Path, product: tuple
         try:
             # WHY: file format (Electrum json_db.py load_data): JSON patches may follow the wallet object.
             text = stripped.decode("utf-8", errors="replace")
-            document, end = json.JSONDecoder().raw_decode(text)
+            document, end = evidence_json_value(text)
             patched = bool(text[end:].strip())
         except (ValueError, RecursionError):
             document = None

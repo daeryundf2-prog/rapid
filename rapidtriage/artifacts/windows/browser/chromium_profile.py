@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ..._shared import JSON_READ_ERRORS, mapping_field
 from ..common import isoformat_from_timestamp
@@ -250,7 +250,7 @@ def resolve_extension_message(value: object, extension_dir: Path, default_locale
     for locale in locales:
         messages = extension_dir / "_locales" / locale / "messages.json"
         try:
-            payload = json.loads(messages.read_text(encoding="utf-8-sig"))
+            payload = evidence_json(messages.read_text(encoding="utf-8-sig"))
         except (OSError, *JSON_READ_ERRORS):
             continue
         if isinstance(payload, Mapping):
@@ -310,7 +310,7 @@ def installed_extension_manifests(
     if extensions_dir.is_dir():
         for manifest_path in sorted(extensions_dir.glob("*/*/manifest.json"), key=extension_version_key):
             try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                manifest = evidence_json(manifest_path.read_text(encoding="utf-8-sig"))
             except (OSError, *JSON_READ_ERRORS) as exc:
                 errors.append(browser_parse_error_record(context, manifest_path.resolve(), reason="확장 manifest.json 파싱 실패", error=exc))
                 continue

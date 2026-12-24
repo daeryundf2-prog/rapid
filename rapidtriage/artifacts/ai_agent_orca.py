@@ -16,13 +16,13 @@ a hash unless the collector option ``bot_memory_text`` asks for its text. Every 
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import urllib.parse
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from ._shared import dict_or_empty
@@ -120,7 +120,7 @@ def json_cell(value):
     if not isinstance(value, str):
         return None
     try:
-        return json.loads(value)
+        return evidence_json(value)
     except (ValueError, RecursionError):
         return None
 
@@ -144,7 +144,7 @@ def orca(src, path: Path, mode: str, memory_text: bool = False):
         yield src.note("document-size-limit")
         return
     try:
-        doc = json.loads(raw.decode("utf-8-sig"))
+        doc = evidence_json(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError):
         if mode == "cloud-session":
             # A sealed file that does not parse is still evidence of a stored session.

@@ -849,6 +849,9 @@
 
 ### Fixed
 
+- One number of more than 4,300 digits in an exported JSON file (event log, `$MFT`/`$UsnJrnl`, SRUM, Windows Search,
+  Volatility, phone export and others) lost the rest of the file, for some kinds the rest of the step. The row stays now,
+  and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
