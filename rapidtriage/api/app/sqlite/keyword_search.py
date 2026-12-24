@@ -14,7 +14,11 @@ from ....core.source_reader.sqlite_tables import (
     quote_sqlite_identifier,
     sqlite_holds_text,
 )
-from ....core.textnorm import FoldedText, normalize_search_term
+from ....core.textnorm import (
+    FoldedText,
+    normalize_search_term,
+    normalize_search_text,
+)
 from ..helpers import optional_int_for_api, stable_payload_sha256
 from ..search import snippet_around
 from .database import (
@@ -132,12 +136,12 @@ def _row_matches(
         if value is None or (column in typed_columns and not isinstance(value, str)):
             continue
         text = str(value)
-        folded = FoldedText(text)
+        folded = normalize_search_text(text)
         for keyword in keywords:
-            place = next(folded.find(normalize_search_term(keyword)), None)
-            if place is None:
+            needle = normalize_search_term(keyword)
+            if needle not in folded:
                 continue
-            offset, end = place
+            offset, end = next(FoldedText(text).find(needle))
             rowid = row["__rapid_source_rowid"] if rowid_available else ""
             primary_key_values = {name: sqlite_preview_value(row[name]) for name in primary_key_columns}
             query_hash = stable_payload_sha256(
