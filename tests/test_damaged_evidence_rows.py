@@ -116,6 +116,31 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
         self.assertIn(f"표 Messages: 손상된 부분을 건너뛰고 {kept['chat-message']:,}행을 읽음", notice)
         self.assertIn("확인하지 못했습니다", notice)
 
+    def test_a_text_order_only_the_phone_knows_does_not_hide_the_damage(self) -> None:
+        path = self.base / "contacts2.db"
+        with closing(sqlite3.connect(path)) as connection:
+            connection.create_collation("LOCALIZED", lambda left, right: (left > right) - (left < right))
+            connection.execute("CREATE TABLE contacts(id INTEGER PRIMARY KEY, name TEXT COLLATE LOCALIZED)")
+            connection.execute("CREATE INDEX by_name ON contacts(name)")
+            connection.executemany("INSERT INTO contacts VALUES(?, ?)", ((number, f"name {number} " + "x" * 80) for number in range(1000)))
+            connection.commit()
+
+        def read() -> tuple[int, list[str]]:
+            notes: list[str] = []
+            with source_damage_sink(lambda _source, reason: notes.append(reason)), open_sqlite_snapshot(path) as connection:
+                rows = connection.execute("SELECT id, name FROM contacts").fetchall()
+            return len(rows), notes
+
+        self.assertEqual(read(), (1000, []))
+        with source_damage_sink(lambda _source, _reason: None), open_sqlite_snapshot(path) as connection:
+            # WHY: a stand-in order left behind would search the index of the evidence wrongly and miss rows without an error.
+            with self.assertRaisesRegex(sqlite3.OperationalError, "no such collation"):
+                connection.execute("SELECT id FROM contacts WHERE name = 'name 1'")
+        damage_leaf_pages(path, "contacts", 5)
+        rows, notes = read()
+        self.assertGreater(rows, 900)
+        self.assertIn("contacts", " ".join(notes))
+
     def test_undecodable_text_changes_only_its_own_cell(self) -> None:
         path = self.skype()
         database(path, "UPDATE Messages SET body_xml = CAST(x'eab0ff' AS TEXT) WHERE id = 7")
