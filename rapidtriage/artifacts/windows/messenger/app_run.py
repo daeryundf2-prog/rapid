@@ -35,7 +35,8 @@ class AppRun:
     store_path: Path = Path()
     rows: list[ArtifactRecord] = field(default_factory=list)
     seen: dict[str, int] = field(default_factory=dict)
-    message_ids: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    message_ids: dict[str, dict[str, str]] = field(default_factory=dict)
+    first_messages: dict[str, str] = field(default_factory=dict)
     table_rows: Counter[str] = field(default_factory=Counter)
     bytes_read: int = 0
     attachment_files: int = 0
@@ -126,8 +127,8 @@ class AppRun:
         """Identity of a message: two rows of one table, or two message ids, are two messages however alike they read.
 
         ``content`` is the hash of what both say. The same record found again (a copy of the database, the log and the
-        table of one LevelDB, a cached page) has the same id, or the same place in the source when it has neither
-        id nor time.
+        table of one LevelDB, a cached page, a SQLite table beside the LevelDB) has the same id, or the same place in
+        the source when it has neither id nor time.
         """
         fields = candidate.fields
         message_id = str(fields.get("message_id") or "")
@@ -135,19 +136,20 @@ class AppRun:
         if table is not None:
             place = f"{path}|{table}|{content}|{message_id}"
             self.table_rows[place] += 1
-            message_id = f"{message_id}#{self.table_rows[place]}"
+            if not message_id or self.table_rows[place] > 1:
+                message_id = f"{message_id}#{self.table_rows[place]}"
         elif not message_id and not (fields.get("timestamp") or fields.get("local_timestamp")):
             record = extra.get("leveldb_sequence")
             source = f"{extra.get('leveldb_key_preview')}|{record}" if record is not None else str(path)
             return f"{content}|{source}|{extra.get('carve_value_offset')}"
-        known = self.message_ids.setdefault(content, [])
-        for index, (other_id, fingerprint) in enumerate(known):
-            # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
-            if other_id == message_id or table is None and not (other_id and message_id):
-                known[index] = (other_id or message_id, fingerprint)
-                return fingerprint
-        fingerprint = f"{content}|{message_id}"
-        known.append((message_id, fingerprint))
+        known = self.message_ids.setdefault(content, {})
+        # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
+        if table is None and known and not message_id:
+            return self.first_messages[content]
+        if table is None and "" in known:
+            known[message_id] = known.pop("")
+        fingerprint = known.setdefault(message_id, f"{content}|{message_id}")
+        self.first_messages.setdefault(content, fingerprint)
         return fingerprint
 
     def guard(self, path: Path, store_kind: str, reader: Callable[..., None], **options: object) -> None:
