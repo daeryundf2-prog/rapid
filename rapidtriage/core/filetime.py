@@ -44,6 +44,8 @@ __all__ = [
     "filetime_to_datetime",
     "filetime_to_iso",
     "filetime_to_iso_7",
+    "is_date_only",
+    "is_undetermined_time",
     "iso_utc",
     "normalize_iso_utc",
     "parse_iso_utc",
@@ -269,6 +271,21 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     if ticks is None or ticks <= 0:
         return None, "unparsed"
     return ticks, ("iso-offset" if zone else "iso-no-offset-assumed-utc")
+
+
+def is_date_only(value: object) -> bool:
+    """``YYYY-MM-DD`` (or an ``InstallDate`` style ``YYYYMMDD``): a day, with no time of day recorded."""
+    text = value.strip() if isinstance(value, str) else ""
+    if len(text) == 8:
+        return text.isascii() and text.isdigit()
+    return len(text) == 10 and text[4] == text[7] == "-" and (text[:4] + text[5:7] + text[8:]).isdigit()
+
+
+def is_undetermined_time(value: object, zone: str | None) -> bool:
+    """Offset-free time text whose zone the evidence does not establish: it names no UTC instant."""
+    if zone not in LOCAL_TIMEZONE_LABELS or not isinstance(value, str):
+        return False
+    return is_date_only(value) or event_timestamp_utc_ticks(value)[1] == "iso-no-offset-assumed-utc"
 
 
 def precise_time_value(container: object, key: str, value: object) -> object:

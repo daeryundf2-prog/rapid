@@ -2,6 +2,7 @@ import { Icon } from "../../../../icons";
 import { useRoute, useTimezone } from "../../../../state/hooks";
 import { flatValue } from "../../../../utils/flatValue";
 import {
+  dateOnlyOf,
   evidenceTime,
   evidenceTimeTooltip,
   exactEvidenceTime,
@@ -80,7 +81,7 @@ export function TimeValue({
       {kindLabel}
     </span>
   ) : null;
-  if (wallClockOf(input, sourceZone)) {
+  if (wallClockOf(input, sourceZone) || dateOnlyOf(input)) {
     return (
       <span className="meta-time" title={evidenceTimeTooltip(input, timezone, null, sourceZone)}>
         {exactEvidenceTime(input, timezone, { sourceZone })?.display}

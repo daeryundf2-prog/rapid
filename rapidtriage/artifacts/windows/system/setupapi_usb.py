@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
@@ -316,6 +317,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
                 "first_install_at": first,
                 "install_at": last,
                 "timestamp": first or last,
+                "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if first or last else "",
                 "install_context_count": int(device.get("install_context_count") or 0),
                 "setupapi_line_numbers": [
                     line for line in (device.get("line_numbers") or []) if isinstance(line, int)

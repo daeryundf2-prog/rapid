@@ -16,6 +16,7 @@ export interface UserActivityRow {
   /** WHY: evidence semantics: a time that is not the action's own (the opened file's, a registry key's), with the label that says so. */
   other_time?: string;
   other_time_label?: string;
+  other_time_zone?: string;
 }
 
 export interface UserActivityColumn {
@@ -80,7 +81,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     width: 320,
     text: (row, timezone) =>
       row.other_time
-        ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone)}`.trim()
+        ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone, row.other_time_zone)}`.trim()
         : "",
   },
 ];

@@ -35,9 +35,10 @@ class TimelineField(NamedTuple):
 
 
 def field_timezone(field: TimelineField, details: Mapping[str, object]) -> str:
-    """The time-zone label of ``field`` in ``details``: the row's own label when it has one."""
-    if field.timezone_key:
-        value = details.get(field.timezone_key)
+    """The time-zone label of ``field`` in ``details``: ``<field>_timezone`` (or ``timezone_key``)
+    of the row when it has one, else the declared zone."""
+    for key in (f"{field.path}_timezone", field.timezone_key):
+        value = details.get(key) if key else None
         if isinstance(value, str) and value.strip():
             return value.strip()
     return field.timezone

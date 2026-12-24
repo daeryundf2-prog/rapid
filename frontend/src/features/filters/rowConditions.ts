@@ -7,7 +7,14 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
-import { minuteBound, parseInstant, wallClockOf, zoneName } from "../../utils/time";
+import {
+  dateOnlyOf,
+  minuteBound,
+  parseInstant,
+  WALL_CLOCK_ZONES,
+  wallClockOf,
+  zoneName,
+} from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
 import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
@@ -89,6 +96,14 @@ export function clockMatches(date: Date, conditions: ClockConditions, tz: string
   }
   if (conditions.weekdays?.length && !conditions.weekdays.includes(weekday)) return false;
   return !window || inHours(hour, window);
+}
+
+/** WHY: a date-only timestamp has a weekday but no hour, so an hour condition is never met by it. */
+function dayMatches(date: Date, conditions: ClockConditions): boolean {
+  const { weekday } = localClock(date, "utc");
+  if (conditions.offhours)
+    return (conditions.weekdays?.length ? conditions.weekdays : DEFAULT_WEEKEND).includes(weekday);
+  return !parseHours(conditions.hours) && Boolean(conditions.weekdays?.includes(weekday));
 }
 
 /** Korean chip label of the clock conditions ("업무 외 시간 18–09시·토·일", "요일 월·화", "시간 09–18시"). */
@@ -206,7 +221,9 @@ export function rowIsPartial(row: GridRow): boolean {
 
 /** WHY: a row timestamp whose zone the evidence does not establish (현지(미확정)) is a written wall clock, not a UTC instant. */
 export function rowWallClock(row: GridRow): string | null {
-  return wallClockOf(row.timestamp, rowZoneLabel(row));
+  const zone = rowZoneLabel(row);
+  const day = zone && Object.hasOwn(WALL_CLOCK_ZONES, zone) ? dateOnlyOf(row.timestamp) : null;
+  return day ?? wallClockOf(row.timestamp, zone);
 }
 
 /* WHY: the timestamp zone label rule of grid/columns/common rowTimeZone (timeline tsZone, else the artifact's
@@ -232,7 +249,10 @@ export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters,
   if (hasClock(filters)) {
     const at = parseInstant(row.timestamp);
     // WHY: parseInstant reads offset-free text as UTC, so the UTC clock of a wall clock is its written timestamp.
-    if (!at || !clockMatches(at, filters, rowWallClock(row) ? "utc" : tz)) return false;
+    if (!at) return false;
+    if (dateOnlyOf(row.timestamp)) {
+      if (!dayMatches(at, filters)) return false;
+    } else if (!clockMatches(at, filters, rowWallClock(row) ? "utc" : tz)) return false;
   }
   if (filters.partial && !rowIsPartial(row)) return false;
   if (filters.content?.length) {

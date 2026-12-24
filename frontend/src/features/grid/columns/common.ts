@@ -15,6 +15,7 @@ import {
   exactEvidenceTime,
   formatGridTime,
   headerZone,
+  WALL_CLOCK_ZONES,
   zoneStatusLabel,
 } from "../../../utils/time";
 import type { CellValue, ColumnSpec } from "../types";
@@ -49,6 +50,8 @@ const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
   "detected_at",
   "registration_date",
   "download_time",
+  "event_time",
+  "normalized_time",
 ]);
 
 /** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */
@@ -65,7 +68,8 @@ export function detailTimeZone(details: Record<string, unknown>, key: string, va
   if (WALL_CLOCK_FIELDS.has(key)) return "local-unknown";
   if ((key === "start" || key === "end") && LOCAL_CALENDAR_STATUS.has(str(details.timezone_status)))
     return "local-unknown";
-  return null;
+  const row = strOrNull(details.timestamp_timezone);
+  return row && Object.hasOwn(WALL_CLOCK_ZONES, row) ? row : null;
 }
 
 /** WHY: the timeline names its zone, other artifacts name `timestamp_timezone`, and some only show it by the wall-clock field the timestamp came from. */

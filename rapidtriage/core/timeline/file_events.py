@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE, is_date_only
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
-from .times import _has_explicit_offset, normalize_event_time
+from .times import DATE_ONLY_NOTE, _has_explicit_offset, normalize_event_time
 
 FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("fs_created_at", "created"),
@@ -69,7 +69,7 @@ def extract_file_events(
                 continue
             timestamp, timezone, _source_timezone = normalized
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
-            date_only = len(str(raw)) == len("2026-12-23")
+            date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
                 file_times[path] = timestamp
             events.append(
@@ -81,7 +81,7 @@ def extract_file_events(
                     "event_type": event_type,
                     "path": path,
                     "input_file": str(input_path),
-                    "summary": f"파일 {label}{' (날짜만 기록됨)' if date_only else ''}: {name}",
+                    "summary": f"파일 {label}{DATE_ONLY_NOTE if date_only else ''}: {name}",
                     "details": {
                         "name": candidate.get("name"),
                         "extension": candidate.get("extension"),
@@ -90,6 +90,7 @@ def extract_file_events(
                         "field": field,
                         "time_origin": "unknown-legacy" if legacy else (candidate.get("modified_at_origin") or origin),
                         "is_deleted": candidate.get("is_deleted"),
+                        **({"time_precision": "date"} if date_only else {}),
                     },
                     "record_key": f"file:{path}",
                 }

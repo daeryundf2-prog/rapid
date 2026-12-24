@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifact_profiles import iter_payload_records
-from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks, is_date_only
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .context import MAX_CONTEXT_VALUE_LENGTH, _short, compact_event_context
@@ -22,7 +22,7 @@ from .field_map import (
 )
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
-from .times import normalize_event_time
+from .times import DATE_ONLY_NOTE, normalize_event_time
 from .timezones import detect_evidence_timezone
 
 # What names one row under a shared key LastWrite (value, entry path, ...), first present wins.
@@ -109,6 +109,9 @@ def extract_artifact_events(
             }
             if element_identity:
                 event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
+            date_only = is_date_only(detail_event["timestamp"])
+            if date_only:
+                event_details["time_precision"] = "date"
             if source_timezone:
                 event_details["source_timezone"] = source_timezone
             if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
@@ -126,7 +129,8 @@ def extract_artifact_events(
                 "source": "artifacts",
                 "event_type": event_type,
                 "path": artifact_path,
-                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH),
+                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
+                + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
                 "record_key": f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",

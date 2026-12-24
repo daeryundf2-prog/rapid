@@ -14,6 +14,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 
+from .evidence_zone import field_time_zone
+
 # WHY: Action category ids mirror the model's artifact evidence categories, not UI labels.
 
 DOCUMENT_OPEN = "document-open"
@@ -322,6 +324,8 @@ class ActivityRow:
     basis: str
     other_time: str = ""
     other_time_label: str = ""
+    time_zone: str = ""
+    other_time_zone: str = ""
 
 
 def build_sid_name_map(account_rows: Iterable[Mapping[str, object]]) -> dict[str, str]:
@@ -369,7 +373,8 @@ def classify_row(
     if category == WEB_VISIT and target.lower().startswith("file:"):
         # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
         category = DOCUMENT_OPEN
-    other = next(((str(details[name]), label) for name, label in rule.other_times if details.get(name)), ("", ""))
+    other = next(((name, label) for name, label in rule.other_times if details.get(name)), ("", ""))
+    time_field = next((name for name in rule.time_fields if details.get(name) not in (None, "")), "")
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(
         time=_first_present(details, rule.time_fields),
@@ -381,8 +386,10 @@ def classify_row(
         app=app,
         direct=direct,
         basis=basis or artifact_type,
-        other_time=other[0],
+        other_time=str(details[other[0]]) if other[0] else "",
         other_time_label=other[1],
+        time_zone=(field_time_zone(artifact_type, details, time_field) or "") if time_field else "",
+        other_time_zone=(field_time_zone(artifact_type, details, other[0]) or "") if other[0] else "",
     )
 
 
@@ -428,6 +435,8 @@ def aggregate_user_activity(
             "basis": row.basis,
             "other_time": row.other_time,
             "other_time_label": row.other_time_label,
+            "time_zone": row.time_zone,
+            "other_time_zone": row.other_time_zone,
         }
         for row in filtered
     ]
