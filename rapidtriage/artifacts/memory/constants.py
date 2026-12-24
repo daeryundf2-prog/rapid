@@ -21,6 +21,7 @@ MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
 # 180-character preview, or the 300 characters before an environment value) takes 1,050 bytes in UTF-16 evidence.
 MEMORY_DUMP_OVERLAP = 2048
 MEMORY_DUMP_PIVOT_LIMIT = 80
+MEMORY_DUMP_TERM_LIMIT = 10
 MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
 MEMORY_URL_CONTEXT_CHARS = 180
 PLUGIN_HINTS = (
@@ -128,5 +129,8 @@ ENVIRONMENT_ANSI_RE = re.compile(rb"(?<![A-Za-z_])(" + b"|".join(name.encode("as
 ENVIRONMENT_TEXT_RE = re.compile(r"(?<![A-Za-z_])(" + "|".join(ENVIRONMENT_VARIABLE_NAMES) + r")=([^\x00\r\n]{1,96})\x00")
 LOCAL_NETWORKS = tuple(
     ipaddress.ip_network(value)
-    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128")
+    for value in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+        "::1/128", "fc00::/7", "fe80::/10",
+    )
 )

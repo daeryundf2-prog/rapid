@@ -66,6 +66,8 @@ def parse_destlist_entries_strict(
     entries: list[dict[str, object]] = []
     offset = DESTLIST_HEADER_SIZE
     while offset + fixed_size <= len(data):
+        if not any(data[offset : offset + fixed_size]):
+            break
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
         property_store_size = read_u32(data, path_end) if trailer else 0

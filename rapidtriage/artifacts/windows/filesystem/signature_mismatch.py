@@ -14,6 +14,7 @@ from ....core.provider_progress import (
     report_provider_progress,
 )
 from ..._walk import sorted_evidence_files
+from .archive_structure import archive_structure
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
 from .source_files import file_hashes, read_prefix
@@ -172,6 +173,7 @@ def _signature_mismatch_record(
             "detected_content_label": CONTENT_KIND_LABELS_KO.get(detected_kind, detected_kind),
             "signature_hex": content["signature_hex"],
             "header_hex": blob[:16].hex(),
+            **archive_structure(path, blob, stat_result.st_size),
             "content_entropy": content["entropy"],
             "content_zero_ratio": content["zero_ratio"],
             "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),

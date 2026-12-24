@@ -16,7 +16,6 @@ from .constants import (
     IP_TEXT_RE,
     MEMORY_DUMP_CHUNK_SIZE,
     MEMORY_DUMP_OVERLAP,
-    MEMORY_DUMP_PIVOT_LIMIT,
     MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT,
     MEMORY_DUMP_RANGE_COUNT,
     MEMORY_DUMP_SCAN_LIMIT,
@@ -39,6 +38,7 @@ from .pivot_values import (
     ipv4_indicator_strength,
     is_environment_block_value,
     is_printf_template,
+    pivots_full,
     printable_preview,
     text_context_preview,
     trim_indicator,
@@ -87,7 +87,7 @@ def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> list[dic
                 data = b""
                 data_offset = max(0, start - MEMORY_DUMP_OVERLAP)
                 handle.seek(data_offset)
-                while start < end and len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                while start < end:
                     owned = (start, min(end, start + MEMORY_DUMP_CHUNK_SIZE))
                     data += handle.read(owned[1] + MEMORY_DUMP_OVERLAP - data_offset - len(data))
                     if data_offset + len(data) <= start:
@@ -147,12 +147,12 @@ def _add_process_candidates(
     context_text: Callable[[int, int], str],
     reconstruction_status: str,
 ) -> bool:
-    """Pivot each process name in ``text``; False when a candidate or pivot limit stopped the scan."""
+    """Pivot each process name in ``text``; False when the candidate limit stopped the scan."""
     emitted = 0
     for match in PROCESS_NAME_TEXT_RE.finditer(text):
         if not owned[0] <= base + match.start() * char_bytes < owned[1]:
             continue
-        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
+        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or pivots_full(pivots, "process-candidate"):
             return False
         process_name = match.group(0)
         if is_environment_block_value(text, match.start()):
@@ -224,6 +224,8 @@ def collect_memory_pivots(
         )
     latin_text = data.decode("latin-1")
     for term in MEMORY_SUSPICIOUS_TERMS:
+        if pivots_full(pivots, "suspicious-string", term):
+            continue
         index = first_non_environment_index(term, latin_text, first, last)
         if index >= 0:
             add_memory_pivot(
@@ -239,6 +241,8 @@ def collect_memory_pivots(
     for match in URL_RE.finditer(data):
         if not first <= match.start() < last:
             continue
+        if pivots_full(pivots, "url"):
+            break
         value = trim_indicator(match.group(0)).decode("latin-1", errors="ignore")
         if is_printf_template(value):
             continue
@@ -257,6 +261,8 @@ def collect_memory_pivots(
     for match in IP_RE.finditer(data):
         if not first <= match.start() < last:
             continue
+        if pivots_full(pivots, "ip"):
+            break
         value = match.group(0).decode("ascii", errors="ignore")
         before = data[max(0, match.start() - 1) : match.start()].decode("latin-1")
         after = data[match.end() : match.end() + 2].decode("latin-1")
@@ -276,6 +282,8 @@ def collect_memory_pivots(
     for match in EMAIL_RE.finditer(data):
         if not first <= match.start() < last:
             continue
+        if pivots_full(pivots, "email"):
+            break
         value = match.group(0).decode("ascii", errors="ignore")
         context = byte_context_preview(data, match.start(), match.end())
         add_memory_pivot(
@@ -315,6 +323,8 @@ def collect_utf16_memory_pivots(
             sensitive=True,
         )
     for term in MEMORY_SUSPICIOUS_TERMS:
+        if pivots_full(pivots, "suspicious-string", term):
+            continue
         index = first_non_environment_index(term, text, first, last)
         if index >= 0:
             add_memory_pivot(
@@ -331,6 +341,8 @@ def collect_utf16_memory_pivots(
             continue
         add_environment_pivot(pivots, seen, match.group(1), match.group(2), base + match.start() * 2, "utf-16le")
     for match in URL_TEXT_RE.finditer(text):
+        if pivots_full(pivots, "url"):
+            break
         if not first <= match.start() < last or is_printf_template(match.group(0)):
             continue
         context = text_context_preview(text, match.start(), match.end())
@@ -346,6 +358,8 @@ def collect_utf16_memory_pivots(
             classification=classify_memory_url(match.group(0).rstrip(".,);]"), context),
         )
     for match in IP_TEXT_RE.finditer(text):
+        if pivots_full(pivots, "ip"):
+            break
         if not first <= match.start() < last:
             continue
         value = match.group(0)
@@ -369,6 +383,8 @@ def collect_utf16_memory_pivots(
     for match in EMAIL_TEXT_RE.finditer(text):
         if not first <= match.start() < last:
             continue
+        if pivots_full(pivots, "email"):
+            break
         context = text_context_preview(text, match.start(), match.end())
         add_memory_pivot(
             pivots,

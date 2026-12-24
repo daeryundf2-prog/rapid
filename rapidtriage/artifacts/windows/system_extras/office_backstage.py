@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_path
 from .values import (
     APPDATA_LOCAL,
     MAX_JSON_BYTES,
@@ -33,7 +33,7 @@ def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactReco
 
 
 def _user_backstage_items(home: Path, provider: str) -> Iterable[ArtifactRecord]:
-    office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
+    office = evidence_path(home, *APPDATA_LOCAL, "Microsoft", "Office")
     if not office.is_dir():
         return
     for version in sorted(office.iterdir(), key=lambda item: item.name):

@@ -26,8 +26,6 @@ def build_unified_contact_call_sms_view(
     message_rows: list[Mapping[str, object]],
     contact_rows: list[Mapping[str, object]],
     call_rows: list[Mapping[str, object]],
-    *,
-    limit: int = 200,
 ) -> list[dict[str, object]]:
     actors: dict[str, dict[str, object]] = {}
 
@@ -120,7 +118,7 @@ def build_unified_contact_call_sms_view(
             }
         )
     normalized.sort(key=lambda item: (-(int(item["message_count"]) + int(item["call_count"])), str(item["actor"])))
-    return normalized[:limit]
+    return normalized
 
 
 def build_mobile_actor_review_profile(actor_rows: list[Mapping[str, object]], *, limit: int = 100) -> dict[str, object]:

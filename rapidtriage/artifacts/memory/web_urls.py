@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from urllib.parse import parse_qsl, unquote_plus, urlparse
+from urllib.parse import urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
+from .._text_encoding import query_pairs
 from .constants import (
     PRIVATE_BROWSING_TERMS,
     SEARCH_ENGINE_DOMAINS,
@@ -68,11 +69,11 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
 
 def extract_url_query_terms(query: str) -> list[dict[str, str]]:
     terms: list[dict[str, str]] = []
-    for key, value in parse_qsl(query, keep_blank_values=False):
+    for key, value in query_pairs(query):
         normalized_key = key.lower()
         if normalized_key not in SEARCH_QUERY_PARAM_NAMES:
             continue
-        decoded = unquote_plus(value).strip()
+        decoded = value.strip()
         if not decoded:
             continue
         terms.append(

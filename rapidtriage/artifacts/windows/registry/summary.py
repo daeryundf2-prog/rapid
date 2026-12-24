@@ -359,6 +359,7 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
             if details.get("transaction_log_disclosure_status") in {
                 "newer-sequence-not-replayed",
                 "dirty-hive-log-not-replayed",
+                "dirty-hive-log-missing",
             }:
                 disclosures.append(
                     {

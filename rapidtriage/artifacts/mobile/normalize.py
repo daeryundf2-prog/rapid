@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -90,6 +91,52 @@ def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Pa
 SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateserver", "receiptservertimestamp")
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
 
+# WHY: export formats with a "Deleted" column fill it on every row; these values say the message is still there.
+NOT_DELETED_VALUES = frozenset(
+    {"0", "false", "no", "n", "none", "null", "not deleted", "live", "active", "intact", "아니오", "아니요", "정상"}
+)
+FROM_ME_DIRECTIONS = {
+    "1": "outgoing", "true": "outgoing", "yes": "outgoing", "0": "incoming", "false": "incoming", "no": "incoming"
+}
+# WHY: Korean apps and vendor tools write "2025. 2. 1. 오후 3:20:11" or "2025/02/01 15:20:11(UTC+9)". Dates that start
+# with the day or month stay unparsed: a timestamp 01/02/2025 is two different days in two locales.
+YEAR_FIRST_DATE_RE = re.compile(
+    r"(?P<y>\d{4})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-./월]\s*(?P<d>\d{1,2})\s*[.일]?(?:\s*[월화수목금토일]요일)?\s*,?\s*"
+    r"(?P<before>오전|오후|AM|PM)?\s*(?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:\.(?P<f>\d{1,6}))?)?\s*(?P<after>AM|PM)?\s*"
+    r"(?:\(?(?P<utc>UTC|GMT)(?P<offset>[+-]\d{1,2}(?::?\d{2})?)?\)?)?",
+    re.IGNORECASE,
+)
+
+
+def year_first_date_iso(text: str) -> str:
+    match = YEAR_FIRST_DATE_RE.fullmatch(text.strip())
+    if match is None:
+        return ""
+    hour = int(match["H"])
+    half = (match["before"] or match["after"] or "").upper()
+    if half in {"오후", "PM"} and hour < 12:
+        hour += 12
+    elif half in {"오전", "AM"} and hour == 12:
+        hour = 0
+    zone = None
+    if match["utc"]:
+        digits = (match["offset"] or "+0").replace(":", "")
+        hours, minutes = (digits[1:-2], digits[-2:]) if len(digits) > 3 else (digits[1:], "0")
+        offset = dt.timedelta(hours=int(hours), minutes=int(minutes))
+        zone = dt.timezone(-offset if digits[0] == "-" else offset)
+    try:
+        return dt.datetime(
+            int(match["y"]), int(match["m"]), int(match["d"]), hour, int(match["M"]), int(match["S"] or 0),
+            int((match["f"] or "0").ljust(6, "0")), tzinfo=zone,
+        ).isoformat()
+    except ValueError:
+        return ""
+
+
+def from_me_direction(row: Mapping[str, object]) -> str:
+    from_me = optional_text(first_value(row, ("fromme", "isfromme", "isoutgoing", "outgoing")))
+    return FROM_ME_DIRECTIONS.get(from_me.strip().lower(), "")
+
 
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
     text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
@@ -114,6 +161,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     if raw_timestamp:
         timestamp.setdefault("timestamp_raw", raw_timestamp)
     if timestamp["timestamp"] and "timestamp_status" not in timestamp:
+        timestamp["timestamp"] = year_first_date_iso(timestamp["timestamp"]) or timestamp["timestamp"]
         try:
             parsed = dt.datetime.fromisoformat(timestamp["timestamp"])
         except ValueError:
@@ -135,6 +183,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
     deleted_state = optional_text(first_value(row, ("deleted", "deletedstate", "isdeleted", "deletionstatus")))
+    if deleted_state.strip().lower() in NOT_DELETED_VALUES:
+        deleted_state = ""
     review_row = {
         "service": service,
         "row": row,
@@ -162,7 +212,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
         "message_id_sha256": sha256_text(message_id) if message_id else "",
-        "direction": message_direction(row),
+        "direction": message_direction(row) or from_me_direction(row),
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
         "sender": sender,

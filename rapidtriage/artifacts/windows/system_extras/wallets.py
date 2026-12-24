@@ -10,7 +10,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths
-from ..common import collect_user_homes, isoformat_from_timestamp
+from ..common import collect_user_homes, evidence_path, isoformat_from_timestamp
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
@@ -196,14 +196,14 @@ def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> It
 
 
 def _user_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
-    roaming_bitcoin = home.joinpath(*APPDATA_ROAMING, "Bitcoin", "wallet.dat")
+    roaming_bitcoin = evidence_path(home, *APPDATA_ROAMING, "Bitcoin", "wallet.dat")
     if roaming_bitcoin.is_file():
         handled.add(str(roaming_bitcoin.resolve()).casefold())
         record = wallet_dat_record(roaming_bitcoin, provider, root, product=("bitcoin-core", "Bitcoin Core"))
         if record is not None:
             yield record
     for product, label, parts, entry in DESKTOP_WALLETS:
-        target = home.joinpath(*parts)
+        target = evidence_path(home, *parts)
         if entry == "file":
             if target.is_file():
                 details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")

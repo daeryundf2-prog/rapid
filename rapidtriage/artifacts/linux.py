@@ -13,6 +13,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping
 from pathlib import Path
 
 from ..core.evidence_volumes import unix_volume_roots
+from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
 from ._coverage import (
     collect_homes,
@@ -102,7 +103,8 @@ class LinuxSystemArtifactsProvider:
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, collect_home_artifacts)
+        guard = RootLinkGuard(root)
+        yield from collect_linux_homes(root, lambda home: collect_home_artifacts(home, guard))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -275,14 +277,14 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[Arti
     yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
 
 
-def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_home_artifacts(user_root: Path, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
     yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user_root.name, home_units(user_root)),
+        lambda: unit_records("user", user_root.name, home_units(user_root, guard)),
         subject_ko="사용자 systemd 설정을",
     )
 
@@ -665,7 +667,10 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     docker_root = root.joinpath(*DOCKER_CONTAINER_ROOT)
     if not docker_root.is_dir():
         return
+    guard = RootLinkGuard(root)
     for config_path in sorted(docker_root.glob("*/config.v2.json"), key=lambda item: str(item).lower()):
+        if not guard.allows(config_path):
+            continue
         source = hashed_source_or_refusal(LinuxSystemArtifactsProvider.name, config_path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source
@@ -690,7 +695,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object]:
     try:
         payload = json.loads(data.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(payload, dict):
         return {}
@@ -878,7 +883,7 @@ def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
 
 
 def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
-    for scope, units in system_units(root):
+    for scope, units in system_units(root, RootLinkGuard(root)):
         yield from unit_records(scope, "", units)
 
 

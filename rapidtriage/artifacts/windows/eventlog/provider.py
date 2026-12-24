@@ -36,6 +36,7 @@ from .constants import (
 )
 from .detections import build_builtin_detection_records
 from .exports import (
+    LEGACY_EVT_CHANNELS,
     build_eventlog_export_file_record,
     collect_csv_events,
     collect_json_like_events,
@@ -244,7 +245,11 @@ class WindowsEventLogProvider:
                             engine_fields=engine.file_row_fields(native_stats),
                         )
                     )
-                elif suffix == ".evt" and read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe":
+                elif suffix == ".evt" and (
+                    read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe"
+                    or path.stem.lower() in LEGACY_EVT_CHANNELS
+                    or strong_eventlog_location(path, root)
+                ):
                     for record in collect_legacy_evt(path):
                         yield emit(record)
                 elif suffix in ETL_SUFFIXES:

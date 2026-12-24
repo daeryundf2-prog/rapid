@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
 from ..registry import filetime_to_iso_ticks
 from .constants import (
+    ADMINISTRATORS_SID,
     PARSER_VERSION,
+    PRIVILEGED_BUILTIN_SIDS,
     PROVIDER_NAME,
     SAM_V_DATA_BASE_OFFSET,
     SAM_V_STRING_LAYOUT,
@@ -195,7 +197,7 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
         users_key = hive.open_key(r"SAM\Domains\Account\Users")
         if users_key is None:
             return [], False
-        source_hashes = file_hashes(path)
+        source_hashes = {"sha256": hashlib.sha256(hive._data).hexdigest()}
         source_path = str(path.resolve())
         domain_sid = sam_domain_sid(hive)
         accounts = _native_accounts(hive, users_key, domain_sid)
@@ -205,9 +207,18 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
         for group in groups:
             for sid in group.get("member_sids") or []:
                 memberships.setdefault(str(sid), []).append(str(group.get("group_name") or ""))
+        # WHY: the SID is the forensic identity; localized Windows stores a translated group name (Administratoren).
+        admin_sids = {
+            sid for group in groups if group["group_sid"] == ADMINISTRATORS_SID for sid in group.get("member_sids") or []
+        }
         records = [
             _native_account_record(
-                account, sorted(memberships.get(str(account.get("sid") or ""), [])), path.name, source_path, source_hashes
+                account,
+                sorted(memberships.get(str(account.get("sid") or ""), [])),
+                path.name,
+                source_path,
+                source_hashes,
+                is_admin=bool(account.get("sid")) and account["sid"] in admin_sids,
             )
             for account in accounts
         ]
@@ -292,7 +303,13 @@ def _native_groups(hive, domain_sid: str, sid_to_name: dict[str, str]) -> list[d
 
 
 def _native_account_record(
-    account: dict[str, object], member_of: list[str], hive_name: str, source_path: str, source_hashes: dict[str, str]
+    account: dict[str, object],
+    member_of: list[str],
+    hive_name: str,
+    source_path: str,
+    source_hashes: dict[str, str],
+    *,
+    is_admin: bool,
 ) -> ArtifactRecord:
     last_logon = str(account.get("last_logon_at") or "")
     return ArtifactRecord(
@@ -312,7 +329,7 @@ def _native_account_record(
             "hive_name": hive_name,
             **account,
             "group_memberships": member_of,
-            "admin_member": "Administrators" in member_of,
+            "admin_member": is_admin,
             "timestamp": last_logon,
             "timestamp_label": "last_logon" if last_logon else "",
             "timeline_events": [
@@ -358,7 +375,8 @@ def _native_group_record(
             "source_hashes": source_hashes,
             "hive_name": hive_name,
             **group,
-            "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
+            "privileged_group": is_privileged_group_name(str(group.get("group_name") or ""))
+            or group["group_sid"] in PRIVILEGED_BUILTIN_SIDS,
             "timestamp": "",
             "raw_preview": f"{group.get('group_name')} 구성원 {group.get('member_count', 0)}명",
         },

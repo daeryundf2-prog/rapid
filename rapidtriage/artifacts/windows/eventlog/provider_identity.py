@@ -73,3 +73,10 @@ def resolved_event_provider(provider_name: str, provider_guid: str = "") -> str:
     if guid.startswith("{") and guid.endswith("}"):
         guid = guid[1:-1]
     return EVENT_PROVIDER_BY_GUID.get(guid, "").casefold()
+
+
+def is_print_service_event(provider_name: str, provider_guid: str, channel: str) -> bool:
+    source = resolved_event_provider(provider_name, provider_guid)
+    if not source and not recorded_provider_identity(provider_guid):
+        source = channel.partition("/")[0].strip().casefold()
+    return PROVIDER_MESSAGE_FAMILIES.get(source) == "printservice"

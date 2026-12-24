@@ -49,10 +49,8 @@ def decode_mplog_text(data: bytes) -> str:
         len(data) >= 4 and data[1:2] == b"\x00" and data[3:4] == b"\x00"
     )
     if looks_utf16le:
-        try:
-            return data.decode("utf-16-le")
-        except UnicodeDecodeError:
-            pass
+        # WHY: a log copied while Defender writes it can end in half a code unit; the encoding of the rest stands.
+        return data.decode("utf-16-le", errors="replace")
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -96,6 +94,7 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
             {
                 **common,
                 "time": match.group("time"),
+                **({"timestamp": match.group("time"), "timestamp_kind": "event"} if match.group("time").endswith("Z") else {}),
                 "event_kind": mplog_event_kind(body),
                 "path": mplog_path_from_body(body),
                 "raw_preview": line[:240],

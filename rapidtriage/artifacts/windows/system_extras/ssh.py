@@ -15,7 +15,7 @@ from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_path
 from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
@@ -151,7 +151,7 @@ def _user_ssh_files(home: Path, provider: str) -> Iterable[ArtifactRecord]:
     yield from isolated_rows(
         provider, ssh_dir, lambda: _ssh_directory(ssh_dir, provider, user=home.name, scope="user"), subject_ko="SSH 폴더를"
     )
-    ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
+    ini = evidence_path(home, *APPDATA_ROAMING, "WinSCP.ini")
     if ini.is_file():
         yield from parse_winscp_ini(ini, provider, user=home.name)
 

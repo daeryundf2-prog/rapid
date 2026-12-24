@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
+from ..common import evidence_path, isoformat_from_timestamp
 from ..registry_depth import unescape_reg_string
 from .constants import (
     PROVIDER_NAME,
@@ -272,7 +272,7 @@ DEFENDER_INTERESTING_EXCERPT_LIMIT = 25
 
 
 def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
-    support_root = root.joinpath(*DEFENDER_SUPPORT_ROOT)
+    support_root = evidence_path(root, *DEFENDER_SUPPORT_ROOT)
     if not support_root.is_dir():
         return
     for path in sorted(support_root.glob("MPLog*.log"), key=lambda item: item.name.lower()):

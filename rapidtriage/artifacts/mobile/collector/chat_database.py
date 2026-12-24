@@ -49,9 +49,14 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
+            # WHY: SQLite reads the file header only on the first query, and the inventory helpers turn a query error
+            # into an empty list: without this query an encrypted database looks like one with no tables.
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
             validation["opened_readonly"] = True
             profile_tables = chat_profile_message_tables(service)
-            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
+            table_names = sqlite_table_names(connection)
+            validation.update({"table_count": len(table_names), "tables_truncated": len(table_names) > MAX_SQLITE_TABLES})
+            for table_name in table_names[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)
                 is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
                 if is_message_candidate:

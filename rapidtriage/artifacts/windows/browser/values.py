@@ -237,10 +237,3 @@ def chromium_transition_profile(value: object) -> dict[str, object]:
 def select_columns(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> str:
     present = sqlite_table_columns(connection, table)
     return ", ".join(column_or_null(present, name) for name in wanted)
-
-
-def first_existing(paths: Sequence[Path]) -> Path | None:
-    for path in paths:
-        if path.is_file():
-            return path
-    return None

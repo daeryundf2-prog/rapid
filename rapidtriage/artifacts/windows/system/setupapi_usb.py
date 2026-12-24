@@ -22,11 +22,13 @@ SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
 USB_DEVICE_RE = re.compile(r"""(?i)(USBSTOR\\[^\s\]"']+|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^\s\]"']*)""")
 USB_VID_PID_RE = re.compile(r"(?i)VID_([0-9A-F]{4})&PID_([0-9A-F]{4})")
 SETUPAPI_TIMESTAMP_RE = re.compile(r"(?P<date>\d{4}[/-]\d{2}[/-]\d{2})\s+(?P<time>\d{2}:\d{2}:\d{2}(?:\.\d+)?)")
+# WHY: the artifact is rotated by Windows into setupapi.dev.<yyyymmdd>_<hhmmss>.log; older USB installs are only there.
+SETUPAPI_LOG_NAME_RE = re.compile(r"(?i)^setupapi\.dev(?:\.\d{8}_\d{6})?\.log$")
 
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.name.lower() != "setupapi.dev.log":
+        if not SETUPAPI_LOG_NAME_RE.match(path.name):
             continue
         stat_result = path.stat()
         scanned = [0]
@@ -321,7 +323,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
                     line for line in (device.get("line_numbers") or []) if isinstance(line, int)
                 ][:20],
                 "device_id_spellings": device.get("device_id_spellings") or [],
-                "evidence_source": "setupapi.dev.log",
+                "evidence_source": path.name.lower(),
                 "risk_flags": ["setupapi-usb-device-install"]
                 + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])
                 + ([] if serial else ["usb-serial-not-in-device-id"]),

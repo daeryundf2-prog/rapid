@@ -26,12 +26,16 @@ def _zoom_folder_start(name: str) -> tuple[dt.date | None, int | None]:
 
 
 def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[str, object]]:
-    """Zoom saved meeting chat: ``HH:MM:SS From A to B:`` + tab-indented body lines, or the older ``HH:MM:SS From A : body``."""
+    """Zoom saved meeting chat: ``HH:MM:SS From A to B:`` + tab-indented body lines, or the older ``HH:MM:SS From A : body``.
+
+    ``text`` is the file decoded with ``errors="surrogateescape"``, so every ``offset`` is the byte offset of the line in the file.
+    """
     messages: list[dict[str, object]] = []
     offset = 0
     current: dict[str, object] | None = None
     for line_number, line in enumerate(text.splitlines(keepends=True), start=1):
-        stripped = line.rstrip("\r\n")
+        raw = line.encode("utf-8", "surrogateescape")
+        stripped = raw.decode("utf-8-sig" if line_number == 1 else "utf-8", errors="replace").rstrip("\r\n")
         # WHY: indentation marks the body in the saved chat format, even when it quotes a complete timestamp and sender.
         match = _ZOOM_NEW.match(stripped)
         if match:
@@ -46,7 +50,7 @@ def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[s
                 messages.append(current)
             elif current is not None and stripped[:1] in ("\t", " ") and stripped.strip():
                 current["text"] = (str(current["text"]) + "\n" + stripped.strip()).strip()
-        offset += len(line.encode("utf-8", "surrogatepass"))
+        offset += len(raw)
         if len(messages) >= max_messages:
             break
     return [message for message in messages if str(message["text"]).strip()]

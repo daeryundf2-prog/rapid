@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core.models import ArtifactRecord
+from .._coverage import failed_source_record
+from .._export_rows import export_text_encoding
 from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from .constants import (
     LOCAL_NETWORKS,
@@ -26,11 +28,19 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
     if isinstance(source, ArtifactRecord):
         yield source
         return
+    errors: list[str] = []
     with source, source.open() as handle:
-        rows = load_rows(path, handle)
+        rows = load_rows(path, handle, errors=errors)
     file_hashes = source.hashes
-    if not rows:
-        return
+    if errors:
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"Volatility 결과({path.name})를 끝까지 읽지 못했습니다({'; '.join(errors)}). 결과를 다시 내보내 분석하세요.",
+            reason="export-unreadable",
+            source_plugin=plugin,
+            source_hashes=file_hashes,
+        )
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
@@ -60,35 +70,55 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
-    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8."""
+def load_rows(path: Path, handle: BinaryIO, *, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; what kept some from being read goes to ``errors``."""
+    errors = [] if errors is None else errors
+    encoding = export_text_encoding(handle)
+    if not encoding:
+        errors.append("text encoding is neither UTF-8, UTF-16 nor cp949")
+        return []
+    handle.seek(0)
+    text = io.TextIOWrapper(handle, encoding=encoding, newline="\n")
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
-        try:
-            for line in io.TextIOWrapper(handle, encoding="utf-8"):
-                if not line.strip():
-                    continue
-                try:
-                    value = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(value, Mapping):
-                    rows.append(value)
-        except UnicodeDecodeError:
-            return []
-        return rows
+        damaged = 0
+        for line in text:
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except (ValueError, RecursionError):
+                damaged += 1
+                continue
+            if isinstance(value, Mapping):
+                rows.append(value)
+        if damaged:
+            errors.append(f"{damaged} lines are not valid JSON")
+        return flatten_tree_rows(rows)
     try:
-        payload = json.load(io.TextIOWrapper(handle, encoding="utf-8", newline=""))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = json.load(text)
+    except (ValueError, RecursionError) as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
         return []
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
     if isinstance(payload, Mapping):
-        for key in ("rows", "data", "results", "items"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                return [item for item in value if isinstance(item, Mapping)]
-    return []
+        payload = next(
+            (payload[key] for key in ("rows", "data", "results", "items") if isinstance(payload.get(key), list)), []
+        )
+    return flatten_tree_rows([item for item in payload if isinstance(item, Mapping)] if isinstance(payload, list) else [])
+
+
+def flatten_tree_rows(rows: list[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    """Volatility 3 nests a tree plugin's rows (pstree) under ``__children``; every node is a row."""
+    flat: list[Mapping[str, object]] = []
+    pending = rows[::-1]
+    while pending:
+        row = pending.pop()
+        children = row.get("__children")
+        if isinstance(children, list):
+            pending.extend(child for child in reversed(children) if isinstance(child, Mapping))
+            row = {key: value for key, value in row.items() if key != "__children"}
+        flat.append(row)
+    return flat
 
 
 def artifact_type_for_plugin(plugin: str) -> str:
@@ -176,7 +206,12 @@ def build_risk_flags(
 
 
 def is_local_address(value: str) -> bool:
-    host = value.split(":", 1)[0].strip("[]")
+    host = value.strip()
+    if host.startswith("["):
+        host = host[1:].partition("]")[0]
+    elif host.count(":") == 1:
+        host = host.partition(":")[0]
+    host = host.partition("%")[0]
     if host in {"localhost", "*"}:
         return True
     try:

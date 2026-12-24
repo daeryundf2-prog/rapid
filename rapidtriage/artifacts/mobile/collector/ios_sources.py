@@ -56,10 +56,15 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
+            validation["total_row_count"] = 0
+            # WHY: SQLite reads the file header only on the first query, and the inventory helpers turn a query error
+            # into an empty list: without this query an encrypted manifest looks like one with no tables.
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
             validation["opened_readonly"] = True
             columns = sqlite_columns(connection, "Files")
             validation["files_table_present"] = bool(columns)
             if columns:
+                validation["total_row_count"] = sqlite_row_count(connection, "Files") or 0
                 selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name in columns]
                 if selected:
                     query = f"SELECT {', '.join(selected)} FROM Files LIMIT ?"
@@ -181,6 +186,8 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
+            # WHY: SQLite reads the file header only on the first query; see collect_ios_manifest_db.
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
             validation["opened_readonly"] = True
             for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)[:50]

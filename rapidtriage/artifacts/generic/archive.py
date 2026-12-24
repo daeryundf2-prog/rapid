@@ -7,11 +7,13 @@ import io
 import re
 import struct
 import zipfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
 from zipfile import ZipInfo
 
+from ...core.carving_formats import PE_PROBE_BYTES, pe_image_file_end
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso, zip_entry_name
 from .._shared import HashedSnapshot, hashed_snapshot
@@ -26,6 +28,8 @@ from .constants import (
     ARCHIVE_SUFFIXES,
     EXTENDED_ARCHIVE_FORMATS,
     LARGE_FILE_HASH_DEFER_BYTES,
+    NESTED_ZIP_MAX_DEPTH,
+    NESTED_ZIP_READ_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
@@ -34,7 +38,8 @@ from .values import safe_stat, unhashed_source_hashes
 
 def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.suffix.lower() not in ARCHIVE_SUFFIXES:
+        overlay = path.suffix.lower() == ".exe" and pe_zip_overlay_profile(path) is not None
+        if not overlay and path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
         stat_result = safe_stat(path)
         profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
@@ -51,7 +56,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "source_hashes": source_hashes,
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
-                "archive_format": archive_format_hint(path),
+                "archive_format": "zip" if overlay else archive_format_hint(path),
                 "archive_inventory_profile": profile,
                 "entry_count": profile.get("entry_count", 0),
                 "encrypted_entry_count": profile.get("encrypted_entry_count", 0),
@@ -89,6 +94,8 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
     if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
         source = snapshot.local_path() if snapshot is not None else path
         return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
+    if path.suffix.lower() == ".exe" and (overlay := pe_zip_overlay_profile(path, snapshot)) is not None:
+        return overlay
     if path.suffix.lower() != ".zip":
         try:
             with snapshot.open() if snapshot is not None else path.open("rb") as stream:
@@ -100,59 +107,33 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             snapshot.open() if snapshot is not None else contextlib.nullcontext(path) as source,
             zipfile.ZipFile(source) as archive,
         ):
-            entries = archive.infolist()
+            return {**zip_inventory_profile(archive.infolist()), **zip_nesting(archive)}
     except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
         return unreadable_zip_profile(path, snapshot, exc)
-    sample_entries: list[dict[str, object]] = []
-    total_compressed = 0
-    total_uncompressed = 0
-    encrypted_count = 0
-    path_traversal_count = 0
-    executable_count = 0
-    nested_archive_count = 0
-    suspicious_entries: list[dict[str, object]] = []
-    for index, info in enumerate(entries):
-        entry = zip_entry_profile(info, index)
-        total_compressed += int(entry["compressed_size"])
-        total_uncompressed += int(entry["uncompressed_size"])
-        if entry["encrypted"]:
-            encrypted_count += 1
-        if entry["path_traversal_risk"]:
-            path_traversal_count += 1
-        if entry["executable_or_script"]:
-            executable_count += 1
-        if entry["nested_archive"]:
-            nested_archive_count += 1
-        if len(sample_entries) < ARCHIVE_ENTRY_SAMPLE_LIMIT:
-            sample_entries.append(entry)
-        if entry["risk_flags"] and len(suspicious_entries) < ARCHIVE_RISK_ENTRY_LIMIT:
-            suspicious_entries.append(entry)
-    ratio = float(total_uncompressed / max(total_compressed, 1)) if total_uncompressed else 0.0
-    return {
-        "profile_version": "archive-inventory-profile-v1",
-        "analysis_status": "zip-central-directory-parsed",
-        "entry_count": len(entries),
-        "sample_entries": sample_entries,
-        "suspicious_entries": suspicious_entries,
-        "encrypted_entry_count": encrypted_count,
-        "path_traversal_entry_count": path_traversal_count,
-        "executable_entry_count": executable_count,
-        "nested_archive_entry_count": nested_archive_count,
-        "total_compressed_size": total_compressed,
-        "total_uncompressed_size": total_uncompressed,
-        "compression_ratio": round(ratio, 3),
-        "zip_bomb_candidate": total_uncompressed >= ARCHIVE_BOMB_SIZE_THRESHOLD and ratio >= ARCHIVE_BOMB_RATIO_THRESHOLD,
-        "truncated_entries": len(entries) > ARCHIVE_ENTRY_SAMPLE_LIMIT,
-        "sample_entries_truncated": len(entries) > ARCHIVE_ENTRY_SAMPLE_LIMIT,
-        "sample_entry_limit": ARCHIVE_ENTRY_SAMPLE_LIMIT,
-        "entry_time_timezone": "local-unknown",
-        "entry_time_note": "ZIP DOS 시각은 압축 당시 PC의 로컬 시각이며 시간대 정보가 없습니다.",
-        "values_are_metadata_only": True,
-        "validation_guidance": (
-            "ZIP central-directory metadata is safe to review, but extraction, passwords, path traversal, and nested "
-            "archives require a sandboxed recursive workflow before reporting file contents."
-        ),
-    }
+
+
+def zip_nesting(archive: zipfile.ZipFile) -> dict[str, object]:
+    """How deep ZIPs lie inside ZIPs (1: none inside), reading at most ``NESTED_ZIP_READ_BYTES`` of inner archives in memory."""
+    budget = NESTED_ZIP_READ_BYTES
+    deepest = 1
+    complete = True
+    pending = [(archive, 1)]
+    while pending:
+        current, depth = pending.pop()
+        deepest = max(deepest, depth)
+        for info in current.infolist():
+            if not info.filename.lower().endswith(".zip"):
+                continue
+            # WHY: zipfile returns no more than the size in the ZIP directory format, so that size bounds the read.
+            if info.flag_bits & 0x1 or info.file_size > budget or depth >= NESTED_ZIP_MAX_DEPTH:
+                complete = False
+                continue
+            budget -= info.file_size
+            try:
+                pending.append((zipfile.ZipFile(io.BytesIO(current.read(info))), depth + 1))
+            except (*ZIP_MEMBER_ERRORS, *ZIP_DIRECTORY_ERRORS):
+                complete = False
+    return {"max_nested_depth": deepest, "nested_depth_scan_status": "complete" if complete else "partial"}
 
 
 def unreadable_zip_profile(path: Path, snapshot: HashedSnapshot | None, error: Exception) -> dict[str, object]:
@@ -475,3 +456,80 @@ def archive_format_hint(path: Path) -> str:
     if suffix in EXTENDED_ARCHIVE_FORMATS:
         return EXTENDED_ARCHIVE_FORMATS[suffix]
     return suffix.lstrip(".")
+
+
+def pe_zip_overlay_profile(path: Path, snapshot: HashedSnapshot | None = None) -> dict[str, object] | None:
+    """Profile of the ZIP archive appended to a PE image; ``None`` when no member lies past the image."""
+    try:
+        with snapshot.open() if snapshot is not None else path.open("rb") as source:
+            return _zip_after_image(source)
+    except (OSError, ValueError, EOFError, NotImplementedError, zipfile.BadZipFile):
+        return None
+
+
+def _zip_after_image(source: BinaryIO) -> dict[str, object] | None:
+    image_end = pe_image_file_end(source.read(PE_PROBE_BYTES))
+    if not image_end or source.seek(0, 2) <= image_end:
+        return None
+    with zipfile.ZipFile(source) as archive:
+        entries = archive.infolist()
+    archive_offset = min((entry.header_offset for entry in entries), default=0)
+    if archive_offset < image_end:
+        return None
+    source.seek(archive_offset)
+    if source.read(4) != b"PK\x03\x04":
+        return None
+    return {**zip_inventory_profile(entries), "sfx": True, "pe_image_end": image_end, "archive_offset": archive_offset}
+
+
+def zip_inventory_profile(entries: Sequence[ZipInfo]) -> dict[str, object]:
+    sample_entries: list[dict[str, object]] = []
+    total_compressed = 0
+    total_uncompressed = 0
+    encrypted_count = 0
+    path_traversal_count = 0
+    executable_count = 0
+    nested_archive_count = 0
+    suspicious_entries: list[dict[str, object]] = []
+    for index, info in enumerate(entries):
+        entry = zip_entry_profile(info, index)
+        total_compressed += int(entry["compressed_size"])
+        total_uncompressed += int(entry["uncompressed_size"])
+        if entry["encrypted"]:
+            encrypted_count += 1
+        if entry["path_traversal_risk"]:
+            path_traversal_count += 1
+        if entry["executable_or_script"]:
+            executable_count += 1
+        if entry["nested_archive"]:
+            nested_archive_count += 1
+        if len(sample_entries) < ARCHIVE_ENTRY_SAMPLE_LIMIT:
+            sample_entries.append(entry)
+        if entry["risk_flags"] and len(suspicious_entries) < ARCHIVE_RISK_ENTRY_LIMIT:
+            suspicious_entries.append(entry)
+    ratio = float(total_uncompressed / max(total_compressed, 1)) if total_uncompressed else 0.0
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": "zip-central-directory-parsed",
+        "entry_count": len(entries),
+        "sample_entries": sample_entries,
+        "suspicious_entries": suspicious_entries,
+        "encrypted_entry_count": encrypted_count,
+        "path_traversal_entry_count": path_traversal_count,
+        "executable_entry_count": executable_count,
+        "nested_archive_entry_count": nested_archive_count,
+        "total_compressed_size": total_compressed,
+        "total_uncompressed_size": total_uncompressed,
+        "compression_ratio": round(ratio, 3),
+        "zip_bomb_candidate": total_uncompressed >= ARCHIVE_BOMB_SIZE_THRESHOLD and ratio >= ARCHIVE_BOMB_RATIO_THRESHOLD,
+        "truncated_entries": len(entries) > ARCHIVE_ENTRY_SAMPLE_LIMIT,
+        "sample_entries_truncated": len(entries) > ARCHIVE_ENTRY_SAMPLE_LIMIT,
+        "sample_entry_limit": ARCHIVE_ENTRY_SAMPLE_LIMIT,
+        "entry_time_timezone": "local-unknown",
+        "entry_time_note": "ZIP DOS 시각은 압축 당시 PC의 로컬 시각이며 시간대 정보가 없습니다.",
+        "values_are_metadata_only": True,
+        "validation_guidance": (
+            "ZIP central-directory metadata is safe to review, but extraction, passwords, path traversal, and nested "
+            "archives require a sandboxed recursive workflow before reporting file contents."
+        ),
+    }

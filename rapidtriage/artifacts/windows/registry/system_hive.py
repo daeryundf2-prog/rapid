@@ -92,6 +92,7 @@ def system_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecor
             },
             raw_preview=f"컴퓨터 이름: {computer_name}",
         )
+    yield from terminal_server_records(context, ccs)
     yield from timezone_records(context, ccs)
     yield from service_records(context, ccs)
     yield from network_interface_records(context, ccs)
@@ -200,3 +201,20 @@ def network_interface_records(context: NativeHiveRowContext, ccs: str) -> Iterab
             timestamp_label="dhcp_lease_obtained",
             raw_preview=f"{name} {address}".strip(),
         )
+
+
+def terminal_server_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:
+    """``fDenyTSConnections``: 0 lets Remote Desktop clients connect, 1 (the Windows default) refuses them."""
+    relative = f"{ccs}\\Control\\Terminal Server"
+    key = context.hive.open_key(relative)
+    denied = context.hive.values_dict(key).get("fDenyTSConnections") if key is not None else None
+    if not isinstance(denied, int):
+        return
+    yield context.row(
+        "registry-key",
+        label="원격 데스크톱 연결 설정",
+        relative_key=relative,
+        key=key,
+        fields={"value_name": "fDenyTSConnections", "value_data": str(denied), "value_names": ["fDenyTSConnections"]},
+        raw_preview=f"fDenyTSConnections = {denied} (원격 데스크톱 연결 {'차단' if denied else '허용'})",
+    )

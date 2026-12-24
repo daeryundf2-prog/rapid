@@ -9,7 +9,7 @@ from types import MappingProxyType
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
-from ..common import collect_user_homes, isoformat_from_timestamp
+from ..common import caseless_glob, collect_user_homes, isoformat_from_timestamp
 from .appid_index import build_appid_index
 from .constants import (
     PARSER_VERSION,
@@ -19,6 +19,7 @@ from .constants import (
 )
 from .shortcuts import (
     iter_profile_shortcuts,
+    iter_shortcuts,
     lnk_invalid_content_details,
     lnk_row_timestamp,
     recent_file_metadata,
@@ -68,16 +69,15 @@ class WindowsRecentFilesProvider:
             scan_root = recent_root.joinpath(*extra_parts)
             if not scan_root.is_dir():
                 continue
-            for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
+            for candidate in sorted(scan_root.glob(caseless_glob(pattern)), key=lambda item: item.name.lower()):
                 if candidate.is_file():
                     yield from self._records_for(candidate, artifact_type, user_root, "recent")
 
     def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
         if not start_menu.is_dir():
             return
-        for candidate in sorted(start_menu.rglob("*.lnk"), key=lambda item: str(item).lower()):
-            if candidate.is_file():
-                yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
+        for candidate in iter_shortcuts(start_menu):
+            yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
 
     def _records_for(
         self, candidate: Path, artifact_type: str, user_root: Path | None, location: str

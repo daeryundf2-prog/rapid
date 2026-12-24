@@ -417,25 +417,27 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
 
 
-MESSAGE_ID_KEYS = {"guid", "id", "messageid", "msgid", "rowid", "serverid"}
+# WHY: These are searched in order, most specific name first. A set has a new order in every process,
+# so an export with both ``id`` and ``messageid`` got a different row identity from run to run.
+MESSAGE_ID_KEYS = ("messageid", "msgid", "guid", "serverid", "rowid", "id")
 
 
-REACTION_KEYS = {"reaction", "reactions", "emoji", "like", "likes"}
+REACTION_KEYS = ("reaction", "reactions", "emoji", "like", "likes")
 
 
-MEDIA_REFERENCE_KEYS = {
-    "attachment",
-    "attachmentname",
+MEDIA_REFERENCE_KEYS = (
+    "mediapath",
     "attachmentpath",
-    "attachmenturl",
+    "mediafilename",
+    "attachmentname",
+    "attachment",
+    "media",
     "file",
     "filename",
-    "media",
-    "mediafilename",
-    "mediapath",
     "mediaurl",
+    "attachmenturl",
     "thumbnail",
-}
+)
 
 
 CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
@@ -803,17 +805,32 @@ QC_PREP_CHAT_APP_CONTRACTS = {
 
 TIMESTAMP_KEYS = (
     "timestamp",
+    # WHY: Telegram's export writes the local "date" without a zone next to this UTC epoch of the same moment.
+    "dateunixtime",
     "time",
     "date",
     "datetime",
+    "messagetime",
+    "messagedate",
+    "messagetimestamp",
     "created",
+    "createdat",
     "createdtime",
     "createddate",
     "sent",
+    "sentat",
     "senttime",
+    "sentdate",
+    "senddate",
+    "sendat",
+    "datesent",
     "received",
+    "receivedat",
     "receivedtime",
+    "receiveddate",
+    "datereceived",
     "starttime",
+    "startdate",
 )
 
 

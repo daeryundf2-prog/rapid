@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ...core.report_grade import validation_slot
 from .._shared import mapping_field, stable_json_sha256
+from .av_sidecars import refused_sidecar_details
 from .constants import (
     KOREAN_OCR_TRANSLATION_REPORT_GRADE_VALIDATION_BLOCKERS,
     KOREAN_OCR_TRANSLATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -57,6 +58,7 @@ def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
         payload["ocr_sidecar"] = sidecar
     if translation_sidecar:
         payload["translation_sidecar"] = translation_sidecar
+    payload.update(refused_sidecar_details(path))
     return payload
 
 

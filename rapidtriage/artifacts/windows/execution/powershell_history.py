@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal
 from ..antiforensics import redact_recovery_passwords
-from ..common import collect_user_homes
+from ..common import caseless_glob, collect_user_homes
 from .constants import (
     PARSER_VERSION,
     POWERSHELL_HISTORY,
@@ -45,9 +45,14 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def _user_powershell_history(user_root: Path) -> Iterable[ArtifactRecord]:
-    path = user_root.joinpath(*POWERSHELL_HISTORY)
-    if not path.is_file():
-        return
+    """Every host's history: PSReadLine names the file ``<host name>_history.txt`` (console, ISE, VS Code)."""
+    folder = user_root.joinpath(*POWERSHELL_HISTORY[:-1])
+    for path in sorted(folder.glob(caseless_glob("*_history.txt")), key=lambda item: item.name.lower()):
+        if path.is_file() and not path.is_symlink():
+            yield from _history_file_rows(user_root, path)
+
+
+def _history_file_rows(user_root: Path, path: Path) -> Iterable[ArtifactRecord]:
     source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",))
     if isinstance(source, ArtifactRecord):
         yield source

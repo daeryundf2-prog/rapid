@@ -6,6 +6,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..._shared import file_hashes
+from ..._walk import iter_evidence_paths
+from ..common import caseless_glob
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .jumplist import jump_list_metadata
 from .lnk import parse_lnk_metadata
@@ -18,11 +20,15 @@ def iter_profile_shortcuts(user_root: Path, recent_root: Path) -> Iterable[Path]
     ``Recent-Archive`` is not mistaken for ``Recent``.
     """
     recent_parts = tuple(part.lower() for part in recent_root.parts)
-    for candidate in sorted(user_root.rglob("*.lnk"), key=lambda item: str(item).lower()):
-        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) == recent_parts:
-            continue
-        if candidate.is_file():
+    for candidate in iter_shortcuts(user_root):
+        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) != recent_parts:
             yield candidate
+
+
+def iter_shortcuts(folder: Path) -> list[Path]:
+    """``.lnk`` files below ``folder``, without links that lead out of it or run-output folders."""
+    found = (path for path in iter_evidence_paths(folder, caseless_glob("*.lnk")) if path.is_file())
+    return sorted(found, key=lambda item: str(item).lower())
 
 
 SHORTCUT_LOCATION_MARKERS = (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import errno
 import io
@@ -51,12 +52,27 @@ MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 
 
-def artifact_family(path: Path) -> str:
-    lowered = str(path).lower()
-    if any(hint in lowered for hint in MFT_HINTS):
-        return "mft"
-    if any(hint in lowered for hint in USN_HINTS):
-        return "usn"
+def artifact_family(path: Path, root: Path | None = None) -> str:
+    """``mft``/``usn`` from the export's file name, then from its folders inside the evidence root.
+
+    Folders above ``root`` (the case or mount name) say nothing about the file. MFTECmd names every
+    output after itself (``..._MFTECmd_$J_Output.csv``), so its own name decides only when nothing else does.
+    """
+    if root is None:
+        parents = path.parent
+    else:
+        try:
+            parents = path.parent.relative_to(root)
+        except ValueError:
+            parents = Path()
+    for text in (path.name.lower(), str(parents).lower()):
+        rest = text.replace("mftecmd", "")
+        if any(hint in rest for hint in MFT_HINTS):
+            return "mft"
+        if any(hint in rest for hint in USN_HINTS):
+            return "usn"
+        if rest != text:
+            return "mft"
     return ""
 
 
@@ -65,7 +81,8 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return
-    yield from _json_rows(_json_layout(path, text), text)
+    with contextlib.suppress(json.JSONDecodeError):
+        yield from _json_rows(_json_layout(path, text), text)
 
 
 def _json_layout(path: Path, text: str) -> Path:
@@ -90,10 +107,7 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
             if isinstance(row, Mapping):
                 yield row
         return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return
+    payload = json.loads(text)
     rows = payload.get("rows") if isinstance(payload, Mapping) else payload
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
@@ -171,10 +185,11 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     return
         except collection_index.ChangedDuringCollectionError:
             pass
-        except (UnicodeError, csv.Error):
-            if minimum_rows or stalled_at is not None:
-                break
-            return
+        except (UnicodeError, csv.Error, json.JSONDecodeError, RecursionError) as exc:
+            if not (minimum_rows or stalled_at is not None):
+                reason = f"export-undecodable-after-{next_index}-rows: {type(exc).__name__}"
+                error_number = errno.EILSEQ
+            break
         except (FileNotFoundError, NotADirectoryError):
             if not observed_source:
                 return

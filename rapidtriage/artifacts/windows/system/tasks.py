@@ -11,7 +11,7 @@ from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import local_name, unreadable_source_record
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
+from ..common import evidence_path, isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .manifest import with_system_deep_parser_manifest
 from .review import (
@@ -72,7 +72,7 @@ TASK_LOLBINS = {
 
 
 def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
-    tasks_root = root.joinpath(*TASKS_ROOT)
+    tasks_root = evidence_path(root, *TASKS_ROOT)
     if not tasks_root.is_dir():
         return
     for path in sorted_evidence_files(tasks_root):

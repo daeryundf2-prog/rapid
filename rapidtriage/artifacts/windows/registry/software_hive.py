@@ -25,6 +25,8 @@ RUN_KEY_SUFFIXES = (
     r"Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
     r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnceEx",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
 )
 WINLOGON_PERSISTENCE_VALUES = ("Shell", "Userinit", "Taskman", "AppSetup", "GinaDLL", "VmApplet")
 
@@ -85,16 +87,20 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
     hive = context.hive
     for suffix in RUN_KEY_SUFFIXES:
         relative = f"{prefix}{suffix}"
-        key = hive.open_key(relative)
-        if key is None:
+        base = hive.open_key(relative)
+        if base is None:
             continue
-        for value in hive.values(key):
+        holders = [(relative, base)]
+        if suffix.endswith("RunOnceEx"):
+            holders.extend((f"{relative}\\{section.name}", section) for section in hive.subkeys(base))
+        entries = [(holder_relative, holder, value) for holder_relative, holder in holders for value in hive.values(holder)]
+        for holder_relative, key, value in entries:
             command = registry_text(hive.value_data(value))
             name = str(value.name) or "(default)"
             yield context.row(
                 "registry-persistence-entry",
                 label="자동 실행(Run/RunOnce)",
-                relative_key=relative,
+                relative_key=holder_relative,
                 key=key,
                 fields={
                     "persistence_category": suffix.rsplit("\\", 1)[-1],

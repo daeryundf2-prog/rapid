@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import unreadable_path_record
 from ..._shared import file_hashes
 from ..._walk import sorted_evidence_files
 from ..registry import (
@@ -54,7 +55,8 @@ def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
                 header = handle.read(4096)
                 handle.seek(0)
                 scan_blob = handle.read(min(stat_result.st_size, MAX_HIVE_CELL_SCAN_BYTES))
-        except OSError:
+        except OSError as exc:
+            yield unreadable_path_record(PROVIDER_NAME, path, exc)
             continue
         metadata = parse_registry_hive_header(header)
         if not metadata.get("regf_valid"):

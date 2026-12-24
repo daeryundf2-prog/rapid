@@ -7,6 +7,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.link_safe_walk import RootLinkGuard
+
 # WHY: format rule (systemd.unit(5), "UNIT FILE LOAD PATH"): an earlier directory overrides a later one.
 SYSTEM_PATHS = (("etc", "systemd", "system"), ("run", "systemd", "system"), ("usr", "local", "lib", "systemd", "system"),
                 ("usr", "lib", "systemd", "system"), ("lib", "systemd", "system"))  # fmt: skip
@@ -29,18 +31,18 @@ class Unit:
         return self.file if self.file is not None else self.drop_ins[0]
 
 
-def system_units(root: Path) -> Iterator[tuple[str, list[Unit]]]:
+def system_units(root: Path, guard: RootLinkGuard) -> Iterator[tuple[str, list[Unit]]]:
     """``(scope, units)``: the system units, then the units for every user."""
-    yield "system", _units([root.joinpath(*parts) for parts in SYSTEM_PATHS])
-    yield "user", _units([root.joinpath(*parts) for parts in USER_PATHS])
+    yield "system", _units([root.joinpath(*parts) for parts in SYSTEM_PATHS], guard)
+    yield "user", _units([root.joinpath(*parts) for parts in USER_PATHS], guard)
 
 
-def home_units(home: Path) -> list[Unit]:
+def home_units(home: Path, guard: RootLinkGuard) -> list[Unit]:
     """The user units that one home folder holds."""
-    return _units([home.joinpath(*parts) for parts in HOME_PATHS])
+    return _units([home.joinpath(*parts) for parts in HOME_PATHS], guard)
 
 
-def _units(directories: list[Path]) -> list[Unit]:
+def _units(directories: list[Path], guard: RootLinkGuard) -> list[Unit]:
     units: list[Unit] = []
     effective: dict[str, Unit] = {}
     drop_ins: dict[str, dict[str, Path]] = {}
@@ -54,6 +56,9 @@ def _units(directories: list[Path]) -> list[Unit]:
             if path.name.endswith(SUFFIXES) and path.is_symlink() and os.readlink(path) == "/dev/null":
                 # WHY: format rule (systemd.unit(5)): a link to /dev/null masks the unit; a file behind it never runs.
                 effective.setdefault(path.name, Unit(path.name, path))
+            elif not guard.allows(path):
+                # WHY: an absolute link in copied evidence resolves on the analysis computer, whose units are no evidence.
+                continue
             elif path.name.endswith(SUFFIXES) and path.is_file():
                 unit = Unit(path.name, path)
                 if path.name in effective:
@@ -63,7 +68,8 @@ def _units(directories: list[Path]) -> list[Unit]:
                 units.append(unit)
             elif path.name.endswith(tuple(f"{suffix}.d" for suffix in SUFFIXES)) and path.is_dir():
                 for config in path.glob("*.conf"):
-                    drop_ins.setdefault(path.name[:-2], {}).setdefault(config.name, config)
+                    if guard.allows(config):
+                        drop_ins.setdefault(path.name[:-2], {}).setdefault(config.name, config)
     for name, files in drop_ins.items():
         if name not in effective:
             effective[name] = Unit(name)

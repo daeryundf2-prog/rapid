@@ -22,14 +22,14 @@ EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
     "4698": ("scheduled-task-created", "A scheduled task was created. Task={TaskName}; content={TaskContent|CommandLine}."),
     "4720": ("user-created", "A user account was created. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4726": ("user-deleted", "A user account was deleted. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
-    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|TargetUserName}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
+    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|MemberSid}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
     "4738": ("user-changed", "A user account was changed. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
     "4103": ("powershell-module", "PowerShell module logging recorded command activity. Command={CommandLine|Payload|ScriptBlockText}."),
     "4104": ("powershell-script-block", "PowerShell script block was recorded. Script={ScriptBlockText|CommandLine|Payload}."),
     "7045": ("service-installed", "A service was installed. Service={ServiceName}; image={ServiceFileName|ImagePath}; account={AccountName|User}."),
-    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName}; source={SourceNetworkAddress|IpAddress|SourceIp}."),
+    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName|Param1}; source={SourceNetworkAddress|IpAddress|SourceIp|Param3}."),
     "1102": ("audit-log-cleared", "The Security audit log was cleared. Subject={SubjectUserName|User}."),
-    "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
+    "104": ("system-log-cleared", "An event log was cleared. Channel={UserData.Channel|Channel}; user={SubjectUserName|User}."),
 }
 
 PROVIDER_EVENT_MESSAGE_TEMPLATES = {
@@ -78,8 +78,8 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
         "8003": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
     },
     "printservice": {
-        "307": "PrintService recorded document activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; pages={Pages|Param4}.",
-        "805": "PrintService recorded queue or render activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; status={Status|ErrorCode}.",
+        "307": "PrintService recorded document activity. Document={DocumentName|Param2}; printer={PrinterName|Param5}; user={UserName|Param3}; pages={Pages|Param8}.",
+        "805": "PrintService recorded queue or render activity. Document={DocumentName}; printer={PrinterName}; user={UserName}; status={Status|ErrorCode}.",
     },
     "bitsclient": {
         "59": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
@@ -336,9 +336,11 @@ def render_message_template(
 
     def replace_field(expression: str) -> str:
         keys = [key.strip() for key in expression.split("|") if key.strip()]
-        for key in keys:
-            value = first_data_text(data, key)
-            if value:
+        found = {key: value for key in keys if (value := first_data_text(data, key))}
+        # WHY: Windows writes "-" for an event field without a value (MemberName of a local account): evidence
+        # of the member is then in the next field (MemberSid).
+        for key, value in found.items():
+            if value.strip() != "-" or len(found) == 1:
                 rendered_value, mapping = render_manifest_mapped_value(key, value, value_maps)
                 used_field = {"expression": expression, "field": key}
                 if mapping:

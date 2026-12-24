@@ -57,7 +57,8 @@ def build_ios_backup_scope_profile(
         "profile_version": "ios-backup-scope-v1",
         "manifest_row_count": len(rows),
         "row_limit": validation.get("row_limit", MAX_IOS_BACKUP_FILES),
-        "truncated_by_row_limit": len(rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+        "manifest_total_row_count": validation.get("total_row_count", len(rows)),
+        "truncated_by_row_limit": int(validation.get("total_row_count") or 0) > len(rows),
         "domain_count": len(domain_counts),
         "top_domains": [
             {"domain": domain, "file_count": count}
@@ -188,7 +189,7 @@ def build_ios_backup_deep_parser_manifest(
             "files_table_present": bool(validation.get("files_table_present")),
             "manifest_row_count": len(manifest_rows),
             "row_limit": MAX_IOS_BACKUP_FILES,
-            "truncated_by_row_limit": len(manifest_rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+            "truncated_by_row_limit": bool(scope_profile.get("truncated_by_row_limit")),
         },
         "root_integrity": {
             "required_files_present": bool(root_profile.get("required_files_present")),

@@ -56,11 +56,11 @@ def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
     return python_xpress_huffman_decompress(compressed, declared_size)
 
 
-def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
+def decompress_mam_prefetch(blob: bytes, *, budget: MamRunBudget | None = None) -> tuple[bytes, dict[str, object]]:
     """MAM container: u32 signature ("MAM" + compression-algorithm nibble + CRC flag), u32
     declared uncompressed size, optional u32 CRC32, then the compressed stream. Algorithm 4
     (XPRESS Huffman, the Windows 8+ Prefetch format) uses the bounded XPRESS decoder; other
-    ids are reported."""
+    ids are reported. ``budget`` defaults to the Prefetch provider's run budget."""
     status: dict[str, object] = {"attempted": bool(blob[:3] == b"MAM" and len(blob) >= 8)}
     if not status["attempted"]:
         status["status"] = "not-mam"
@@ -93,7 +93,7 @@ def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
         # Every 64 KiB output block starts with its 256-byte Huffman table.
         status["status"] = "declared-size-exceeds-stream"
         return b"", status
-    if not MAM_RUN_BUDGET.take(declared_size):
+    if not (MAM_RUN_BUDGET if budget is None else budget).take(declared_size):
         # Pure-Python decoding costs ~0.2 s per MiB in the worst case (1-bit literal codes):
         # a run decodes at most MAM_RUN_OUTPUT_BUDGET bytes in total (real images: ~60 MiB).
         status["status"] = "run-budget-exhausted"

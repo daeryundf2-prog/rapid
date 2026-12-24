@@ -151,6 +151,7 @@ def _attachment_summaries(
             "filename": part.get_filename() or "",
             "content_type": part.get_content_type(),
             "content_id": str(part.get("Content-ID") or "").strip(),
+            "content_disposition": part.get_content_disposition() or "",
             "inline": bool(str(part.get("Content-ID") or "").strip()) and part.get_content_type().startswith("image/"),
             "size": len(payload),
             "sha256": hashlib.sha256(payload).hexdigest() if payload else "",

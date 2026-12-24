@@ -28,6 +28,7 @@ from .av_sidecars import (
     find_codec_metadata_sidecars,
     find_media_preview_sidecars,
     find_transcript_sidecars,
+    refused_sidecar_details,
 )
 from .byte_scan import image_byte_profiles, media_review_risk_flags
 from .constants import (
@@ -118,6 +119,7 @@ def build_media_av_record(
         "preview_sidecar_count": len(preview_sidecars),
         "codec_metadata_sidecars": codec_metadata_sidecars,
         "codec_metadata_sidecar_count": len(codec_metadata_sidecars),
+        **refused_sidecar_details(resolved),
         "codec_metadata_summary": codec_metadata_summary(codec_metadata_sidecars),
         "waveform_preview": waveform_preview,
         "preview_workflow": {
@@ -397,3 +399,5 @@ def image_format_fields(path: Path, structure: Mapping[str, object]) -> dict[str
         if key in structure:
             fields[key] = structure[key]
     return fields
+
+

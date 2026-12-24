@@ -47,7 +47,9 @@ def hive_hint_from_path(path: Path) -> str:
     name = path.name.upper()
     if name in {"NTUSER.DAT", "USRCLASS.DAT"}:
         return "HKEY_CURRENT_USER"
-    if name in {"SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}:
+    if name == "DEFAULT":
+        return "HKEY_USERS\\.DEFAULT"
+    if name in {"SYSTEM", "SOFTWARE", "SAM", "SECURITY", "COMPONENTS"}:
         return f"HKEY_LOCAL_MACHINE\\{name}"
     return name
 

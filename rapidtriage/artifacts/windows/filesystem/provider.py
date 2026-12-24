@@ -67,7 +67,7 @@ class WindowsFilesystemProvider:
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
-            family = artifact_family(path)
+            family = artifact_family(path, root)
             if not family:
                 continue
             yield from _collect_import_records(path, family, root)

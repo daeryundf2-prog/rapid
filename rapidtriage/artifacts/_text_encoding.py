@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import io
+import urllib.parse
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import BinaryIO
@@ -47,3 +48,17 @@ def decode_export_text(data: bytes) -> tuple[str, str]:
     """``(text, encoding)`` of ``data``; see :func:`detect_text_encoding`."""
     encoding = detect_text_encoding(lambda: io.BytesIO(data))
     return data.decode(*codec_and_errors(encoding)), encoding
+
+
+def query_pairs(query: str) -> list[tuple[str, str]]:
+    """``key=value`` pairs of a URL query, each decoded once; blank values are left out."""
+    pairs: list[tuple[str, str]] = []
+    for part in query.split("&"):
+        key, _separator, value = part.partition("=")
+        # WHY: older Korean sites percent-encode search terms in the CP949 encoding, which UTF-8 turns into U+FFFD.
+        name, text = (
+            decode_export_text(urllib.parse.unquote_to_bytes(item.replace("+", " ")))[0] for item in (key, value)
+        )
+        if text:
+            pairs.append((name, text))
+    return pairs

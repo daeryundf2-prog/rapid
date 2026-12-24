@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ...core.source_paths import is_folder_sidecar, refused_sidecar_links
 from ...core.submission import compute_hashes
 from .._shared import mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
@@ -15,6 +16,7 @@ from .pixels import preview_image_profile
 from .text_sidecars import (
     contains_hangul,
     ocr_sidecar_candidates,
+    read_sidecar_text,
     translation_sidecar_candidates,
 )
 from .values import parse_float, parse_int
@@ -36,7 +38,7 @@ def find_media_preview_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[str] = set()
     for candidate in media_preview_candidates(path):
-        if str(candidate) in seen or not candidate.is_file():
+        if str(candidate) in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(str(candidate))
         image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
@@ -44,7 +46,7 @@ def find_media_preview_sidecars(
             {
                 "path": str(candidate.resolve()),
                 "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": (preview_hashes or compute_hashes)(candidate),
+                "sidecar_hashes": sidecar_digests(candidate, preview_hashes or compute_hashes),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
                 "image_profile": image_profile,
@@ -80,14 +82,14 @@ def find_codec_metadata_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
     for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
+        if candidate in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(candidate)
         payload, parse_status, error = read_codec_metadata_payload(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
             "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-            "sidecar_hashes": compute_hashes(candidate),
+            "sidecar_hashes": sidecar_digests(candidate),
             "format": candidate.suffix.lower().lstrip("."),
             "size": candidate.stat().st_size,
             "parse_status": parse_status,
@@ -114,7 +116,7 @@ def read_codec_metadata_payload(path: Path) -> tuple[object | None, str, str]:
     try:
         with path.open("rb") as handle:
             payload = json.loads(handle.read().decode("utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return None, "parse-failed", str(exc)[:120]
     return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
 
@@ -201,18 +203,18 @@ def find_transcript_sidecars(
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
     for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
+        if candidate in seen or not is_folder_sidecar(candidate, path):
             continue
         seen.add(candidate)
         try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
+            text = read_sidecar_text(candidate)
         except OSError:
             text = ""
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
                 "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": compute_hashes(candidate),
+                "sidecar_hashes": sidecar_digests(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
                 "contains_hangul": contains_hangul(text),
@@ -253,3 +255,17 @@ def parse_transcript_cues(text: str) -> list[dict[str, str]]:
             }
         )
     return cues
+
+
+def sidecar_digests(path: Path, hasher: Callable[[Path], dict[str, str]] = compute_hashes) -> dict[str, str]:
+    """Digests of a sidecar, or ``hash_status``/``hash_error`` when it cannot be read; the media file keeps its row."""
+    try:
+        return hasher(path)
+    except OSError as exc:
+        return {"hash_status": "unreadable", "hash_error": f"{type(exc).__name__}: {exc.strerror or exc}"}
+
+
+def refused_sidecar_details(path: Path) -> dict[str, object]:
+    """``{refused_sidecar_links: [names]}`` when a sidecar of ``path`` is a link out of its folder (not read), else ``{}``."""
+    names = refused_sidecar_links(media_sidecar_candidates(path), path)
+    return {"refused_sidecar_links": names} if names else {}

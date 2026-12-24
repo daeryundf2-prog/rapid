@@ -28,7 +28,6 @@ from .row_records import (
 from .values import (
     browser_int,
     chromium_transition_profile,
-    first_existing,
     webkit_micros_to_iso,
 )
 
@@ -47,6 +46,8 @@ CHROMIUM_EXTENSION_LOCATIONS = {
 }
 SNSS_MAGIC = b"SNSS"
 MAX_SNSS_FILE_BYTES = 64 * 1024 * 1024
+# WHY: nested folders repeat every parent name; a crafted evidence file would otherwise build paths of unlimited length.
+BOOKMARK_FOLDER_CHARS = 4096
 
 
 def chromium_bookmark_rows(context: BrowserRowContext, path: Path, errors: list[ArtifactRecord]) -> list[ArtifactRecord]:
@@ -59,9 +60,11 @@ def chromium_bookmark_rows(context: BrowserRowContext, path: Path, errors: list[
     source = path.resolve()
     records: list[ArtifactRecord] = []
 
-    def walk(node: object, folder: list[str], root_name: str) -> None:
+    pending = [(node, "", str(root_name)) for root_name, node in reversed(roots.items())]
+    while pending:
+        node, folder, root_name = pending.pop()
         if not isinstance(node, Mapping):
-            return
+            continue
         if node.get("type") == "url":
             added = webkit_micros_to_iso(node.get("date_added"))
             records.append(
@@ -76,22 +79,19 @@ def chromium_bookmark_rows(context: BrowserRowContext, path: Path, errors: list[
                     fields={
                         "name": str(node.get("name") or ""),
                         "url": str(node.get("url") or ""),
-                        "folder": "/".join(folder),
+                        "folder": folder,
                         "date_added": added,
                         "date_last_used": webkit_micros_to_iso(node.get("date_last_used")),
                         "guid": str(node.get("guid") or ""),
                     },
                 )
             )
-            return
+            continue
         name = str(node.get("name") or "")
         children = node.get("children")
         if isinstance(children, list):
-            for child in children:
-                walk(child, [*folder, name] if name else folder, root_name)
-
-    for root_name, node in roots.items():
-        walk(node, [], str(root_name))
+            path_text = "/".join(part for part in (folder, name) if part)[:BOOKMARK_FOLDER_CHARS]
+            pending.extend((child, path_text, root_name) for child in reversed(children))
     return records
 
 
@@ -498,9 +498,10 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
-    if cookies is not None:
-        records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
+    # WHY: Chromium 96 moved the cookie database into "Network"; an old copy left behind still holds evidence rows of its own.
+    for cookies in (profile_dir / "Network" / "Cookies", profile_dir / "Cookies"):
+        if cookies.is_file():
+            records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
     for name, reader in (
         ("Login Data", chromium_login_reader),
         ("Login Data For Account", chromium_login_reader),

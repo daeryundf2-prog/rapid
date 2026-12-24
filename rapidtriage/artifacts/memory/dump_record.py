@@ -21,7 +21,11 @@ from .constants import (
 )
 from .dump_scan import build_scan_ranges, scan_memory_dump, scanned_bytes
 from .minidump import minidump_top_level_fields, parse_minidump
-from .pivot_values import compute_text_sha256, environment_variables_from_pivots
+from .pivot_values import (
+    compute_text_sha256,
+    environment_variables_from_pivots,
+    pivots_full,
+)
 from .web_urls import build_memory_web_recovery_profile
 
 
@@ -39,6 +43,9 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
+    truncated_types = sorted(
+        {str(pivot["type"]) for pivot in pivots if pivots_full(pivots, str(pivot["type"]), str(pivot.get("value") or ""))}
+    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=memory_artifact_type(memory_file_kind),
@@ -58,7 +65,9 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
             "scan_truncated": scanned_bytes(scan_ranges) < file_size,
             "indicator_pivots": pivots,
             "pivot_limit": MEMORY_DUMP_PIVOT_LIMIT,
-            "pivots_truncated": len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT,
+            "pivot_limit_scope": "per-type",
+            "pivots_truncated": bool(truncated_types),
+            "pivots_truncated_types": truncated_types,
             "indicator_filtering": {
                 "printf_template_urls": "dropped",
                 "asn1_oid_and_version_like_dotted_quads": "dropped (OID arcs, major.minor.build.rev versions)",
@@ -208,3 +217,5 @@ def memory_dump_recommendation(flags: list[str]) -> str:
     if "suspicious-memory-string" in flags or "network-indicator" in flags:
         return "Review memory string pivots with Volatility process/network output before reporting."
     return "No high-value bounded memory indicators were found; run Volatility/Volatility3 for full process, handle, network, and malfind analysis."
+
+

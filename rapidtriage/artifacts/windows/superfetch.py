@@ -244,15 +244,19 @@ def superfetch_profile(path: Path, size: int) -> dict[str, object]:
     raw = read_prefix(path, MAX_SUPERFETCH_SCAN_BYTES)
     signature = raw[:4]
     container, decoded, status, detail = decode_superfetch_container(raw, size)
-    scan_truncated = bool(detail.get("output_truncated")) or (
-        container == "uncompressed" and size > MAX_SUPERFETCH_SCAN_BYTES
+    declared = int(detail.get("declared_uncompressed_size") or 0)
+    # WHY: a file read only in part, or a MEM0 block walk that stopped early, leaves evidence bytes unscanned.
+    scan_truncated = (
+        size > len(raw)
+        or bool(detail.get("output_truncated"))
+        or (status == "mem0-decompressed" and len(decoded) < declared)
     )
     paths, volumes = utf16le_candidates(decoded)
     names = ascii_executable_candidates(decoded)
     return {
         "container_format": container,
         "container_signature_hex": signature.hex(),
-        "declared_uncompressed_size": int(detail.get("declared_uncompressed_size") or 0),
+        "declared_uncompressed_size": declared,
         "decompression_status": status,
         "decompression_detail": detail,
         "scanned_bytes": len(decoded),

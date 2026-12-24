@@ -81,7 +81,8 @@ def resolve_lnk_target_path(
     embedded_paths: Sequence[str],
 ) -> tuple[str, str]:
     """The link's target path and the structure it was read from (``""`` when none names one)."""
-    target_path = first_non_empty(link_info.get("full_path"), string_data.get("relative_path"), id_list_path)
+    # WHY: the ID list of the format names an absolute path; RELATIVE_PATH ("..\..\a.txt") depends on the link's own folder.
+    target_path = first_non_empty(link_info.get("full_path"), id_list_path, string_data.get("relative_path"))
     # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
     # A path scan can pick the working directory, and expanding variables would use the analyst's host.
     if (
@@ -93,10 +94,10 @@ def resolve_lnk_target_path(
         return environment_target, "extra-data:environment-variable"
     if link_info.get("full_path"):
         return target_path, f"link-info:{link_info.get('full_path_source', '')}"
-    if string_data.get("relative_path"):
-        return target_path, "string-data:relative-path"
     if id_list_path:
         return target_path, "link-target-id-list"
+    if string_data.get("relative_path"):
+        return target_path, "string-data:relative-path"
     if embedded_paths:
         return embedded_paths[0], "embedded-path-string-scan"
     return target_path, ""

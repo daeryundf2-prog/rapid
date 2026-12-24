@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._walk import evidence_relative_path
 from .strings import IP_RE
 from .values import unique_preserve_order
 
@@ -155,9 +156,15 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
     return unique_preserve_order(flags)
 
 
-def remote_control_product_for_path(path: Path) -> str:
-    lower = str(path).lower().replace("\\", "/")
+def remote_control_product_for_path(path: Path, root: Path) -> str:
+    """Product named by ``path`` inside the evidence ``root``.
+
+    The root's own name counts only when it is a product folder itself ("TeamViewer"): a case folder called
+    "teamviewer-2024" says nothing about the files in it.
+    """
+    lower = "/".join(evidence_relative_path(path, root).parts[1:]).lower()
+    own = root.name.lower()
     for product, terms in REMOTE_CONTROL_PRODUCTS.items():
-        if any(term in lower for term in terms):
+        if own in terms or any(term in lower for term in terms):
             return product
     return ""

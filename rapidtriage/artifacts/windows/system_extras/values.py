@@ -14,7 +14,7 @@ from ..._shared import read_prefix
 from ..common import evidence_profile_folder, isoformat_from_timestamp
 
 PARSER = "windows-system-extras"
-PARSER_VERSION = "system-extras-v1"
+PARSER_VERSION = "system-extras-v2"
 MAX_KEY_FILE_BYTES = 1024 * 1024
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
 MAX_JSON_BYTES = 16 * 1024 * 1024

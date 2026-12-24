@@ -12,10 +12,12 @@ from .._coverage import isolated_rows, without_repeated_refusals
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import (
+    caseless_glob,
     collect_user_homes,
     evidence_profile_folder,
     isoformat_from_timestamp,
 )
+from .os_account.values import decode_reg_export
 from .prefetch import prefetch_header_hints
 from .recent_files import parse_lnk_metadata_from_bytes
 from .system import (
@@ -32,9 +34,11 @@ from .system import (
     unique_strings,
 )
 
-PARSER_VERSION = "windows-remote-access-v4"
+PARSER_VERSION = "windows-remote-access-v5"
 RDP_CACHE_ROOT = ("AppData", "Local", "Microsoft", "Terminal Server Client", "Cache")
-RDP_DESTINATION_RE = re.compile(r"(?i)\\terminal server client\\(?:default|servers)\\(?P<destination>[^\\\]\"]+)")
+RDP_KEY_RE = re.compile(r"(?i)^\[.*\\terminal server client\\(?P<branch>default|servers)(?:\\(?P<name>[^\\]+))?(?:\\.*)?\]$")
+RDP_MRU_RE = re.compile(r'(?i)^"MRU\d+"="(?P<host>.+)"$')
+MAX_RDP_THUMBNAIL_CANDIDATES = 20
 RDP_CACHE_SCAN_LIMIT = 4 * 1024 * 1024
 IMAGE_SIGNATURES = (
     ("png", b"\x89PNG\r\n\x1a\n"),
@@ -72,10 +76,7 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
 
 def _user_rdp_config_files(user_root: Path) -> Iterable[ArtifactRecord]:
     documents = user_root / "Documents"
-    candidates = list(documents.glob("*.rdp")) if documents.is_dir() else []
-    default_rdp = user_root / "Documents" / "Default.rdp"
-    if default_rdp.is_file() and default_rdp not in candidates:
-        candidates.append(default_rdp)
+    candidates = documents.glob(caseless_glob("*.rdp")) if documents.is_dir() else ()
     for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
         source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
@@ -127,6 +128,8 @@ def _user_rdp_cache_files(user_root: Path) -> Iterable[ArtifactRecord]:
                 "size": stat_result.st_size,
                 "cache_parse_status": "image-signature-pivots",
                 "thumbnail_candidate_count": len(thumbnail_candidates),
+                "thumbnail_candidates_truncated": len(thumbnail_candidates) >= MAX_RDP_THUMBNAIL_CANDIDATES
+                or stat_result.st_size > RDP_CACHE_SCAN_LIMIT,
                 "thumbnail_candidates": thumbnail_candidates,
                 "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": "",
@@ -137,17 +140,16 @@ def _user_rdp_cache_files(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
+    for path in sorted(iter_evidence_paths(root, caseless_glob("*.reg")), key=lambda item: str(item).lower()):
+        if path.is_dir():
+            continue
         source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source
             continue
         data, source_hashes = source.read(), source.hashes
-        text = decode_rdp_text(data)
-        if "Terminal Server Client" not in text:
-            continue
-        destinations = sorted(set(match.group("destination") for match in RDP_DESTINATION_RE.finditer(text)))
-        for destination in destinations:
+        text = decode_reg_export(data)
+        for destination, basis in sorted(rdp_export_destinations(text).items()):
             yield ArtifactRecord(
                 provider=WindowsRemoteAccessProvider.name,
                 artifact_type="rdp-destination",
@@ -156,6 +158,7 @@ def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
                 details={
                     **source_details(path, "reg-export", source_hashes=source_hashes),
                     "destination": destination,
+                    "destination_basis": basis,
                     "evidence_strength": "remote-access-destination",
                     "raw_preview": text[:1000],
                 },
@@ -176,7 +179,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
     files show installation/execution, not sessions.
     """
     for path in sorted_evidence_files(root):
-        product = remote_control_product_for_path(path)
+        product = remote_control_product_for_path(path, root)
         if not product:
             continue
         # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
@@ -414,3 +417,22 @@ def source_details(
         "source_format": source_format,
         "source_hashes": dict(source_hashes) if source_hashes is not None else {"sha256": compute_sha256(path)},
     }
+
+
+def rdp_export_destinations(text: str) -> dict[str, str]:
+    """Destination -> where the export names it: a ``Servers`` key or an ``MRU<n>`` value of ``Default``.
+
+    ``Default\\AddIns`` configures channel add-ins and is no destination.
+    """
+    found: dict[str, str] = {}
+    in_default = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            match = RDP_KEY_RE.match(line)
+            in_default = bool(match and match["branch"].lower() == "default" and not match["name"])
+            if match and match["name"] and not (match["branch"].lower() == "default" and match["name"].lower() == "addins"):
+                found.setdefault(match["name"], "registry-key")
+        elif in_default and (value := RDP_MRU_RE.match(line)):
+            found.setdefault(value["host"], "default-mru-value")
+    return found

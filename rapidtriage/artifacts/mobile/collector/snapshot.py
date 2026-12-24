@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ..._export_rows import export_text_encoding
 from ..loaders import load_rows
 
 
@@ -72,9 +73,18 @@ class _ExportSnapshot:
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
+            encoding = export_text_encoding(stream)
+            self.decoding_notes: list[str] = []
+            if encoding == "cp949":
+                self.decoding_notes.append("Export is not valid UTF-8; decoded as cp949 (Korean ANSI). Confirm names and message text.")
+            elif not encoding:
+                self.decoding_notes.append("Export encoding is unknown; undecodable bytes were replaced with U+FFFD.")
+            stream.seek(0)
             reader = _HashingReader(stream)
             newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
+            with io.TextIOWrapper(
+                io.BufferedReader(reader), encoding=encoding or "utf-8", errors="replace", newline=newline
+            ) as text:
                 self.read_errors: list[str] = []
                 self.rows = load_rows(path, stream=text, errors=self.read_errors)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.

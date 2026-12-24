@@ -127,8 +127,6 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-        # one unreadable plist gets one refusal row, not one per walk.
         return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
@@ -155,9 +153,12 @@ class MacOsSystemArtifactsProvider:
             collect_macos_home,
         )
         system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+        # WHY: an extracted home folder holds the user's TCC.db and launch agents at the paths of the system ones;
+        # read again here, each evidence row would come out twice, once with the wrong owner.
+        is_home = macos_home_candidates(volume, extracted_home=extracted_home) == [volume]
         for collector, collect in (
-            ("tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system")),
-            ("launch-agents", lambda: collect_system_launch_agents(volume)),
+            ("tcc", lambda: () if is_home else collect_tcc_permissions(system_tcc, owner="system", scope="system")),
+            ("launch-agents", lambda: collect_system_launch_agents(volume, LAUNCH_AGENT_DIRS[1:] if is_home else LAUNCH_AGENT_DIRS)),
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
             ("login-items", lambda: collect_background_items(volume, self.name)),
@@ -178,9 +179,11 @@ def isolated_system_rows(
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
-    if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
-        return True
-    return any(_has_library(candidate) for candidate in macos_home_candidates(root))
+    return is_macos_system_volume(root) or any(_has_library(candidate) for candidate in macos_home_candidates(root))
+
+
+def is_macos_system_volume(root: Path) -> bool:
+    return (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir()
 
 
 def _has_library(home: Path) -> bool:
@@ -197,7 +200,7 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
         return sorted(
             (item for item in users_dir.iterdir() if item.name.lower() not in SKIP_USERS), key=lambda item: item.name.lower()
         )
-    return [root] if extracted_home and (root / "Library").is_dir() else []
+    return [root] if extracted_home and (root / "Library").is_dir() and not is_macos_system_volume(root) else []
 
 
 def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
@@ -685,8 +688,8 @@ def collect_launch_agents(user_root: Path) -> Iterable[ArtifactRecord]:
         yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name)
 
 
-def collect_system_launch_agents(root: Path) -> Iterable[ArtifactRecord]:
-    for relative_parts in LAUNCH_AGENT_DIRS:
+def collect_system_launch_agents(root: Path, directories: tuple[tuple[str, ...], ...]) -> Iterable[ArtifactRecord]:
+    for relative_parts in directories:
         yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system")
 
 

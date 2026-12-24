@@ -212,21 +212,24 @@ def walk_cfb_directory(
     entries: Sequence[dict[str, object]],
     entry_id: int,
     parent_path: tuple[str, ...],
-    seen: set[int] | None = None,
 ) -> Iterable[tuple[int, tuple[str, ...]]]:
-    if seen is None:
-        seen = set()
-    if entry_id in (CFB_FREESECT, CFB_ENDOFCHAIN) or entry_id >= len(entries) or entry_id in seen:
-        return
-    seen.add(entry_id)
-    entry = entries[entry_id]
-    yield from walk_cfb_directory(entries, int(entry["left_id"]), parent_path, seen)
-    name = str(entry["name"])
-    current_path = (*parent_path, name)
-    yield entry_id, current_path
-    if entry["type"] == 1:
-        yield from walk_cfb_directory(entries, int(entry["child_id"]), current_path, seen)
-    yield from walk_cfb_directory(entries, int(entry["right_id"]), parent_path, seen)
+    """In-order walk with an explicit stack: a file can chain more siblings than Python can recurse."""
+    seen: set[int] = set()
+    stack = [(entry_id, parent_path, False)]
+    while stack:
+        current, parent, left_done = stack.pop()
+        if left_done:
+            yield current, (*parent, str(entries[current]["name"]))
+            continue
+        if current in (CFB_FREESECT, CFB_ENDOFCHAIN) or current >= len(entries) or current in seen:
+            continue
+        seen.add(current)
+        entry = entries[current]
+        stack.append((int(entry["right_id"]), parent, False))
+        if entry["type"] == 1:
+            stack.append((int(entry["child_id"]), (*parent, str(entry["name"])), False))
+        stack.append((current, parent, True))
+        stack.append((int(entry["left_id"]), parent, False))
 
 
 def cfb_sector(data: bytes, sector_size: int, sector_id: int) -> bytes:

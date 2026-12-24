@@ -8,10 +8,11 @@ from pathlib import Path
 
 from ....core.appid import appid_candidates
 from ....core.evidence_volumes import windows_volumes
-from ..common import iter_windows_user_homes
+from ..common import caseless_glob, iter_windows_user_homes
 from ..filesystem import extract_utf16_strings
 from .constants import RECENT_ROOT
-from .shortcuts import iter_profile_shortcuts, recent_file_metadata
+from .shortcuts import iter_profile_shortcuts, iter_shortcuts, recent_file_metadata
+from .values import read_u32
 
 #: AppID 색인에 쓸 바로가기 수 상한. 넘으면 색인이 부분적이고 이름이 덜 채워진다.
 APPID_INDEX_SHORTCUT_LIMIT = 5000
@@ -21,7 +22,7 @@ APPID_EXECUTABLE_SUFFIXES = (".exe", ".com", ".scr", ".cpl")
 APPID_PREFETCH_ROOT = ("Windows", "Prefetch")
 APPID_INDEX_PREFETCH_LIMIT = 2000
 #: ``\DEVICE\HARDDISKVOLUME1\WINDOWS\…`` 형태의 볼륨 경로.
-PREFETCH_DEVICE_PATH_RE = re.compile(r"(?i)^\\DEVICE\\HARDDISKVOLUME\d+\\(?P<tail>.+)$")
+PREFETCH_DEVICE_PATH_RE = re.compile(r"(?i)^\\(?:DEVICE\\HARDDISKVOLUME\d+|VOLUME\{[0-9a-f-]+\})\\(?P<tail>.+)$")
 #: Amcache 하이브. 문자열에서 경로만 꺼낸다(구조 파싱 없음).
 APPID_AMCACHE_PATHS = (
     ("Windows", "appcompat", "Programs", "Amcache.hve"),
@@ -95,31 +96,44 @@ def iter_appid_shortcut_targets(root: Path) -> Iterable[str]:
 def iter_appid_prefetch_paths(root: Path) -> Iterable[str]:
     """프리패치가 기록한 참조 경로. 실행된 적 있는 파일의 전체 경로다.
 
-    ``\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\...`` 형태라 볼륨 접두사를 드라이브 문자로
+    볼륨 접두사(``\\DEVICE\\HARDDISKVOLUME1\\…``, ``\\VOLUME{…}\\…``)를 드라이브 문자로
     바꿔야 AppID 계산에 쓸 수 있다. 어느 문자인지는 알 수 없으므로 ``C:`` 로 본다 —
     맞지 않으면 그 후보는 어떤 AppID 와도 일치하지 않아 조용히 버려질 뿐, 틀린 이름을
-    만들지 않는다.
+    만들지 않는다. Windows 10 이상의 프리패치(MAM)는 압축을 풀어 읽는다.
     """
+    from ..prefetch.constants import MAX_PREFETCH_FILE_BYTES
+    from ..prefetch.mam import MamRunBudget, decompress_mam_prefetch
+    from ..prefetch.scca import decode_scca_structure
+
     prefetch_root = root.joinpath(*APPID_PREFETCH_ROOT)
     if not prefetch_root.is_dir():
         return
+    budget = MamRunBudget()
     scanned = 0
-    for path in sorted(prefetch_root.glob("*.pf"), key=lambda item: item.name.lower()):
+    for path in sorted(prefetch_root.glob(caseless_glob("*.pf")), key=lambda item: item.name.lower()):
         if scanned >= APPID_INDEX_PREFETCH_LIMIT:
             break
         scanned += 1
         try:
+            if path.stat().st_size > MAX_PREFETCH_FILE_BYTES:
+                continue
             blob = path.read_bytes()
         except OSError:
             continue
-        for value in extract_utf16_strings(blob, min_chars=8, limit=MAX_PREFETCH_STRINGS):
-            drive_path = prefetch_device_path_to_drive(value)
+        blob = decompress_mam_prefetch(blob, budget=budget)[0] or blob
+        values: Iterable[object]
+        if blob[4:8] == b"SCCA":
+            values = decode_scca_structure(blob, read_u32(blob, 0))["referenced_paths"]  # type: ignore[assignment]
+        else:
+            values = extract_utf16_strings(blob, min_chars=8, limit=MAX_PREFETCH_STRINGS)
+        for value in values:
+            drive_path = prefetch_device_path_to_drive(str(value))
             if drive_path:
                 yield drive_path
 
 
 def prefetch_device_path_to_drive(value: str) -> str:
-    """``\\DEVICE\\HARDDISKVOLUME<n>\\…`` → ``C:\\…``. 그 형태가 아니면 빈 문자열."""
+    """``\\DEVICE\\HARDDISKVOLUME<n>\\…`` · ``\\VOLUME{…}\\…`` → ``C:\\…``. 그 형태가 아니면 빈 문자열."""
     match = PREFETCH_DEVICE_PATH_RE.match(value.strip())
     return f"C:\\{match.group('tail')}" if match else ""
 
@@ -149,10 +163,7 @@ def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
     for volume in windows_volumes(root):
         start_menu = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
         if start_menu.is_dir():
-            yield from sorted(
-                (path for path in start_menu.rglob("*.lnk") if path.is_file()),
-                key=lambda item: str(item).lower(),
-            )
+            yield from iter_shortcuts(start_menu)
     for user_root in iter_windows_user_homes(root):
         try:
             yield from iter_profile_shortcuts(user_root, user_root.joinpath(*RECENT_ROOT))

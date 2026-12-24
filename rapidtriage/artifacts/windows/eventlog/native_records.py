@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import hashlib
 import mmap
 import re
@@ -76,6 +77,7 @@ from .evtx_regions import (
     iter_evtx_chunk_record_slots,
     iter_evtx_record_candidates,
     iter_native_evtx_regions,
+    native_evtx_active_chunk_count,
     native_evtx_chunk_context,
     native_evtx_chunk_context_from_header,
     native_evtx_chunk_header,
@@ -159,6 +161,7 @@ def collect_native_evtx_events(
     try:
         with open_evtx_binary_view(path) as blob:
             if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
+                counters["invalid_file_signature"] = 1
                 return
             source_hashes = file_hashes(path)
             file_header = native_evtx_file_header(blob)
@@ -170,7 +173,9 @@ def collect_native_evtx_events(
             counters["declared_end_offset"] = declared_end
             counters["data_end_offset"] = len(blob)
             counters["missing_declared_byte_count"] = max(0, declared_end - len(blob))
-            live_ids = native_evtx_live_record_ids(blob, declared_chunks)
+            active_chunks = native_evtx_active_chunk_count(blob, declared_chunks)
+            counters["undeclared_active_chunk_count"] = active_chunks - declared_chunks
+            live_ids = native_evtx_live_record_ids(blob, active_chunks)
             context = NativeEvtxFileContext(
                 path=path,
                 blob=blob,
@@ -181,6 +186,7 @@ def collect_native_evtx_events(
                 structure_rows=structure_rows,
                 filetime_upper_bound=filetime_now_plus_one_day(),
                 declared_chunks=declared_chunks,
+                active_chunks=active_chunks,
                 live_ids=live_ids,
                 first_live_id=min(live_ids, default=0),
                 last_live_id=max(live_ids, default=0),
@@ -191,14 +197,14 @@ def collect_native_evtx_events(
                 if kind == "gap":
                     yield from _native_gap_rows(context, first, second)
                     continue
-                if first < declared_chunks:
+                if first < active_chunks:
                     walked_active_chunks.add(first)
                 yield from _native_chunk_rows(context, first, second, native_decoder)
             missing_chunks = [index for index in range(declared_chunks) if index not in walked_active_chunks]
             counters["missing_declared_chunk_count"] = len(missing_chunks)
             counters["first_missing_declared_chunk_index"] = missing_chunks[0] if missing_chunks else -1
-    except OSError:
-        return
+    except OSError as exc:
+        counters["read_error_errno"] = exc.errno or errno.EIO
 
 
 def _native_gap_rows(context: NativeEvtxFileContext, start: int, end: int) -> Iterable[ArtifactRecord]:
@@ -228,7 +234,7 @@ def _native_chunk_rows(
 ) -> Iterable[ArtifactRecord]:
     """The chunk structure row, then one row per record slot."""
     chunk = bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
-    active = chunk_index < context.declared_chunks
+    active = chunk_index < context.active_chunks
     context.bump("chunk_count")
     context.bump("active_chunk_count" if active else "inactive_chunk_count")
     if active and len(chunk) < EVTX_CHUNK_SIZE:
@@ -359,6 +365,7 @@ class NativeEvtxFileContext:
     structure_rows: bool
     filetime_upper_bound: int
     declared_chunks: int
+    active_chunks: int
     live_ids: set[int]
     first_live_id: int
     last_live_id: int
@@ -856,6 +863,12 @@ def _native_row_data(
         "Channel": native_indicators.get("channel", ""),
         "Computer": native_indicators.get("computer", ""),
         **fields.promoted["flat_fields"],
+        # WHY: UserData of an EVTX record may reuse a System name (event 104: Channel is the cleared log, not its own).
+        **{
+            key: value
+            for key, value in fields.promoted["user_data_fields"].items()
+            if key.removeprefix("UserData.") in fields.promoted["system_fields"]
+        },
     }
 
 

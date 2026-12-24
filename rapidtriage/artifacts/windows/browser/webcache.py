@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ....core.models import ArtifactRecord
+from ..._coverage import unreadable_path_record
 from ..._walk import sorted_evidence_files
 from ..browser_webcache import WEBCACHE_PARSER, decode_webcache
 from ..common import isoformat_from_timestamp
@@ -34,18 +35,23 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.name.lower() not in WEBCACHE_NAMES:
             continue
-        stat_result = path.stat()
-        ese_probe = probe_ese_database(path)
-        string_pivots = build_ese_string_pivots(path, max_strings=180)
-        page_map = build_ese_page_map(
-            path,
-            table_markers=WEBCACHE_TABLE_MARKERS,
-            max_pages=512,
-            max_strings_per_page=24,
-        )
+        try:
+            stat_result = path.stat()
+            source_hashes = safe_browser_file_hashes(path)
+            ese_probe = probe_ese_database(path)
+            string_pivots = build_ese_string_pivots(path, max_strings=180)
+            page_map = build_ese_page_map(
+                path,
+                table_markers=WEBCACHE_TABLE_MARKERS,
+                max_pages=512,
+                max_strings_per_page=24,
+            )
+            decoded = decode_webcache(path)
+        except OSError as exc:
+            yield unreadable_path_record(PROVIDER_NAME, path, exc)
+            continue
         review_profile = webcachev01_review_profile(string_pivots, page_map)
         profile = windows_browser_user_profile(path, root=root)
-        decoded = decode_webcache(path)
         decode_summary = decoded.summary()
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -57,7 +63,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
                 "source_format": "ese-webcachev01",
-                "source_hashes": safe_browser_file_hashes(path),
+                "source_hashes": source_hashes,
                 "source_profile": profile,
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),

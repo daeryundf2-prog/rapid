@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import mmap
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 # MINIDUMP_STREAM_TYPE (minidumpapiset.h).
@@ -115,19 +115,31 @@ def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         "stream_count": stream_count,
         "streams": directory,
     }
+    damaged: list[str] = []
+
+    def read_stream(stream_type: int, reader: Callable[[], object]) -> object:
+        """One damaged stream leaves the other streams of the dump readable."""
+        try:
+            return reader()
+        except struct.error:
+            damaged.append(MINIDUMP_STREAM_NAMES[stream_type])
+            return None
+
     if 7 in streams:
-        result["system_info"] = parse_minidump_system_info(data, streams[7][1])
+        result["system_info"] = read_stream(7, lambda: parse_minidump_system_info(data, streams[7][1])) or {}
     if 15 in streams:
-        result["misc_info"] = parse_minidump_misc_info(data, *streams[15])
+        result["misc_info"] = read_stream(15, lambda: parse_minidump_misc_info(data, *streams[15])) or {}
     if 6 in streams:
-        result["exception"] = parse_minidump_exception(data, streams[6][1])
+        result["exception"] = read_stream(6, lambda: parse_minidump_exception(data, streams[6][1])) or {}
     if 4 in streams:
-        modules = parse_minidump_modules(data, streams[4][1])
+        modules = read_stream(4, lambda: parse_minidump_modules(data, streams[4][1])) or []
         result["modules"] = modules
         result["module_count"] = len(modules)
         result["module_timestamp_note"] = (
             "모듈 TimeDateStamp는 PE 링크 시각이며, Windows 10 이후 재현 가능 빌드에서는 해시 값이라 실제 시각이 아닐 수 있습니다."
         )
+    if damaged:
+        result["damaged_streams"] = damaged
     return result
 
 

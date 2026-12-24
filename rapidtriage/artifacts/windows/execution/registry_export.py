@@ -540,8 +540,13 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         # WHY: .reg format: string data is escaped like the value names above.
         value = re.sub(r'\\([\\"])', r"\1", value[1:-1])
     elif value.lower().startswith("hex(b):"):
+        # WHY: a REG_QWORD holds any 64-bit number; only the plausible FILETIME range is a timestamp.
         parsed_time = parse_timestamp_value(value)
-        value = parsed_time or value
+        raw = parse_hex_bytes(value[7:])
+        if "1980" <= parsed_time[:4] <= "2100":
+            value = parsed_time
+        elif len(raw) >= 8:
+            value = str(int.from_bytes(raw[:8], "little"))
     elif value.lower().startswith("hex:"):
         octets = value.split(":", 1)[1]
         # WHY: Damaged octets are evidence: they stay as written instead of becoming an empty value.

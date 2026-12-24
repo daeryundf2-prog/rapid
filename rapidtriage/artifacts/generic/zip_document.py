@@ -8,6 +8,7 @@ import re
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from xml.etree import ElementTree as ET
 
 from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS, read_zip_member
@@ -16,7 +17,7 @@ from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
 from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
 
 
-def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def zip_document_profile(path: Path | BinaryIO, suffix: str) -> dict[str, object]:
     encryption: dict[str, object] = {}
     unreadable_parts: list[str] = []
     content: dict[str, object] = {}
@@ -59,6 +60,8 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "zip"
+            if not encryption and any(info.flag_bits & 0x1 for info in archive.infolist()):
+                encryption = {"encrypted": True, "encryption_reason": "zip-entry-encryption"}
     except (OSError, RuntimeError, zipfile.BadZipFile, ValueError):
         return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
     metadata = ooxml_normalized_metadata(props, field_map)

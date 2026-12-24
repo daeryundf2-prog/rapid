@@ -6,7 +6,11 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._coverage import isolated_rows, unreadable_path_record
+from .._coverage import (
+    COLLECTION_ERROR_TYPE,
+    isolated_rows,
+    unreadable_path_record,
+)
 from .._walk import iter_evidence_paths
 from ..windows.browser import collect_ai_service_export_artifacts
 from .collection import (
@@ -65,21 +69,24 @@ class CloudExportProvider:
         self.export_roots = [scope.to_details(root) for scope in roots]
         self.collection_notes = [] if roots else [CLOUD_NO_EXPORT_ROOT_NOTICE]
         skips = CloudSkips()
+        reported: set[str] = set()
         for path in files:
             collector = self._collector_for(path)
             if collector is not None:
                 scope = cloud_scope_for_path(path, roots)
-                yield from isolated_rows(
+                for record in isolated_rows(
                     self.name,
                     path,
                     lambda path=path, scope=scope, collector=collector: collector(
                         path, skips=skips, scope=scope, walk_root=root
                     ),
                     subject_ko="클라우드 내보내기 파일을",
-                )
+                ):
+                    if record.artifact_type == COLLECTION_ERROR_TYPE:
+                        reported.add(record.path)
+                    yield record
         self.collection_notes.extend(skips.notes())
-        yield from collect_ai_service_export_artifacts(
-            root,
-            provider=self.name,
-            parser_version=PARSER_VERSION,
-        )
+        # WHY: the same evidence archive is read once more here; what the cloud reader reported about it is not repeated.
+        for record in collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION):
+            if record.artifact_type != COLLECTION_ERROR_TYPE or record.path not in reported:
+                yield record

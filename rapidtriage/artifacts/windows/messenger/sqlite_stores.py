@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.sqlite_snapshot import TolerantConnection
 from ..._shared import read_prefix
 from ...mobile.helpers import (
     chat_table_is_message_candidate,
@@ -27,6 +27,10 @@ from .file_stores import read_encrypted_store
 from .files import SQLITE_HEADER, _snapshot_size
 from .vocabulary import CONTACT_STRONG_KEYS
 
+_SQLITE_ROW_ERROR_REASON_KO = "SQLite 일부 행을 읽지 못함(손상된 페이지) — 손상 앞까지 읽은 행은 그대로 표시"
+# WHY: one damaged page fails every later query over the same evidence table; more copies of that row add nothing.
+_SQLITE_ERROR_ROWS = 5
+
 
 def read_sqlite_store(run: AppRun, path: Path) -> None:
     header = read_prefix(path, 16)
@@ -41,24 +45,33 @@ def read_sqlite_store(run: AppRun, path: Path) -> None:
         return
     run.bytes_read += snapshot_bytes  # the snapshot copy (database + journal/WAL) counts as bytes read
     with open_sqlite_snapshot(path, provenance=provenance) as connection:
-        # Probe the schema outside the helpers (which swallow errors): a damaged DB must become a parse-error row.
+        # WHY: a damaged SQLite schema must fail the whole store, so this probe runs outside the tolerant reader.
         connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
-        tables = sqlite_table_names(connection)[: run.limits.max_sqlite_tables]
-        lowered = {table.lower(): table for table in tables}
-        mapper = _SQLITE_MAPPERS.get(run.spec.sqlite_mapper)
-        if mapper is not None and mapper(run, path, connection, lowered, provenance):
-            run.stores.append(
-                {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables),
-                 "mapper": run.spec.sqlite_mapper, "status": "read"}
-            )
-            return
-        tables_read = _generic_tables(run, path, connection, lowered, tables, provenance)
-    run.stores.append(
-        {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "tables_read": tables_read, "status": "read"}
-    )
+        tolerant = TolerantConnection(connection)
+        store = _read_tables(run, path, tolerant, provenance)
+    for exc in tolerant.errors[:_SQLITE_ERROR_ROWS]:
+        run.parse_error(path, "sqlite", exc, reason_ko=_SQLITE_ROW_ERROR_REASON_KO)
+    if tolerant.errors:
+        store["read_error_count"] = len(tolerant.errors)
+    run.stores.append(store)
 
 
-def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str], tables: list[str],
+def _read_tables(
+    run: AppRun, path: Path, connection: TolerantConnection, provenance: Mapping[str, object]
+) -> dict[str, object]:
+    """Emit the rows of one plaintext database; returns its entry of the store list."""
+    tables = sqlite_table_names(connection)[: run.limits.max_sqlite_tables]
+    lowered = {table.lower(): table for table in tables}
+    store: dict[str, object] = {
+        "path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "status": "read"
+    }
+    mapper = _SQLITE_MAPPERS.get(run.spec.sqlite_mapper)
+    if mapper is not None and mapper(run, path, connection, lowered, provenance):
+        return {**store, "mapper": run.spec.sqlite_mapper}
+    return {**store, "tables_read": _generic_tables(run, path, connection, lowered, tables, provenance)}
+
+
+def _generic_tables(run: AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str], tables: list[str],
                     provenance: Mapping[str, object]) -> int:
     """Emit the rows of every table that looks like messages, contacts or files; returns how many were read."""
     if "accounts" in lowered:
@@ -144,7 +157,7 @@ def _apply_skype_transfer(candidate: Candidate, record: Mapping[str, object], ow
         candidate.fields.update({"timestamp": start_iso, "timestamp_source": "field:starttime"})
 
 
-def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
+def _viber_store(run: AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str],
                  provenance: Mapping[str, object]) -> bool:
     """Viber PC ``viber.db``: ``Events`` (time, direction, contact, chat) joined with ``Messages`` (body, payload).
 
@@ -215,7 +228,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
     return True
 
 
-def _fb_msys_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
+def _fb_msys_store(run: AppRun, path: Path, connection: TolerantConnection, lowered: Mapping[str, str],
                    provenance: Mapping[str, object]) -> bool:
     """Facebook Messenger desktop ``msys_*.db`` (best effort): ``messages`` + ``contacts`` + ``threads`` when present."""
     if "messages" not in lowered:
@@ -260,11 +273,11 @@ def _fb_msys_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowe
 _SQLITE_MAPPERS = {"viber": _viber_store, "fb-msys": _fb_msys_store}
 
 
-def _lowered_rows(run: AppRun, connection: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
+def _lowered_rows(run: AppRun, connection: TolerantConnection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
     return [_lower_map(row) for row in _capped_select(run, connection, table, columns)]
 
 
-def _capped_select(run: AppRun, connection: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
+def _capped_select(run: AppRun, connection: TolerantConnection, table: str, columns: tuple[str, ...]) -> list[dict[str, object]]:
     rows = _select(connection, table, columns, run.limits.max_sqlite_rows + 1)
     if len(rows) > run.limits.max_sqlite_rows:
         run.cap("sqlite-row-cap")
@@ -272,7 +285,7 @@ def _capped_select(run: AppRun, connection: sqlite3.Connection, table: str, colu
     return rows
 
 
-def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, object]]:
+def _select(connection: TolerantConnection, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, object]]:
     if not safe_sqlite_identifier(table):
         return []
     available = {column.lower(): column for column in sqlite_columns(connection, table)}
@@ -280,11 +293,7 @@ def _select(connection: sqlite3.Connection, table: str, columns: tuple[str, ...]
     if not chosen:
         return []
     quoted = ", ".join(f'"{column}"' for column in chosen)
-    try:
-        cursor = connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),))
-        rows = cursor.fetchall()
-    except sqlite3.Error:
-        return []
+    rows = connection.execute(f'SELECT {quoted} FROM "{table}" LIMIT ?', (int(limit),))
     out: list[dict[str, object]] = []
     for row in rows:
         record: dict[str, object] = {}

@@ -11,6 +11,7 @@ PROVIDER_NAME = "media-image-artifacts"
 PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v3"
+SIDECAR_TEXT_MAX_BYTES = 16 * 1024 * 1024
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",

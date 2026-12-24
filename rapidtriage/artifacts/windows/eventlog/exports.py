@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import csv
+import errno
+import hashlib
+import io
 import itertools
 import json
+import mmap
+import os
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -16,7 +22,13 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import CSV_EXTRA_FIELDS_KEY, file_hashes, local_name
+from ..._export_rows import export_text_encoding
+from ..._shared import (
+    CSV_EXTRA_FIELDS_KEY,
+    file_hashes,
+    hashed_snapshot,
+    local_name,
+)
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -37,7 +49,11 @@ from .json_export_stream import (
     iter_event_list,
     utf8_error,
 )
-from .normalize import details_from_mapping, normalize_event_details
+from .normalize import (
+    details_from_mapping,
+    nested_event_export,
+    normalize_event_details,
+)
 from .values import (
     channel_hint_from_path,
     event_record,
@@ -57,6 +73,16 @@ from .xml_values import (
     user_data_leaf_values,
 )
 
+LEGACY_EVT_CHANNELS = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}
+EVENT_VIEWER_KO_HEADERS = {
+    "수준": "Level",
+    "날짜 및 시간": "Date and Time",
+    "원본": "Source",
+    "이벤트 ID": "Event ID",
+    "작업 범주": "Task Category",
+}
+EVENT_VIEWER_COLUMNS = [normalize_key(name) for name in EVENT_VIEWER_KO_HEADERS.values()]
+
 
 def mapping_has_event_identity(row: object) -> bool:
     """이 줄이 이벤트 한 건처럼 보이는가.
@@ -68,6 +94,8 @@ def mapping_has_event_identity(row: object) -> bool:
     """
     if not isinstance(row, Mapping):
         return False
+    if nested_event_export(row) is not None:
+        return True
     return any(normalize_key(str(key)) in EVENT_IDENTITY_KEYS for key in row)
 
 
@@ -77,13 +105,14 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
         "parser_version": "evt-v2",
         "source_format": "evt",
         "source_path": resolved_path_text(path),
-        "source_hashes": file_hashes(path),
+        "source_hashes": {},
     }
-    channel = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}.get(path.stem.lower(), "")
+    channel = LEGACY_EVT_CHANNELS.get(path.stem.lower(), "")
     count = 0
     status = "complete-active-record-walk"
     try:
         with open_evtx_binary_view(path) as blob:
+            common["source_hashes"] = {"sha256": sha256_of_view(blob)}
             for fields in iter_evt_records(blob):
                 yield event_record(path, "eventlog-event", {
                     **common,
@@ -97,6 +126,23 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
                 count += 1
     except EvtFormatError as exc:
         status = str(exc)
+    except OSError as exc:
+        status = "unreadable"
+        common["error"] = os.strerror(exc.errno or errno.EIO)
+    if status != "complete-active-record-walk":
+        # WHY: the walk stopped before the end of the log; the records after that offset are missing from the rows.
+        common.update(
+            {
+                "parser_error": True,
+                "reason": status,
+                "error": common.get("error") or f"{path.name}: {status}; {count} event row(s) read",
+                "collection_status": "unreadable-partial",
+            }
+        )
+    try:
+        size: int | None = path.stat().st_size
+    except OSError:
+        size = None
     yield ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="eventlog-file",
@@ -104,7 +150,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
         supported=False,
         details={
             **common,
-            "size": path.stat().st_size,
+            "size": size,
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "native_parse_status": status,
@@ -306,16 +352,25 @@ def collect_csv_events(
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported CSV file; a read/decode error is recorded in ``stats``."""
     stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        with hashed_snapshot(path, algorithms=("sha256",)) as source, source.open() as stream:
+            source_hashes = source.hashes
+            encoding = export_text_encoding(stream) or "utf-8-sig"
+            stream.seek(0)
+            handle = io.TextIOWrapper(stream, encoding=encoding, newline="")
             reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
+            if reader.fieldnames:
+                reader.fieldnames = [EVENT_VIEWER_KO_HEADERS.get(name.strip(), name) for name in reader.fieldnames]
+            message_unnamed = [normalize_key(name) for name in reader.fieldnames or ()] == EVENT_VIEWER_COLUMNS
             # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
             if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
                 stats["skipped_without_event_identity"] = True
                 stats["skipped_reason"] = "no-event-identity-in-header"
                 return
             for index, row in enumerate(reader):
+                if message_unnamed and row.get(CSV_EXTRA_FIELDS_KEY):
+                    # WHY: Event Viewer's CSV format has the message of each event as one more column that its header does not name.
+                    row["Message"] = ",".join(row.pop(CSV_EXTRA_FIELDS_KEY))
                 details = details_from_mapping(
                     row,
                     parser=guess_parser_name(row, path),
@@ -385,6 +440,9 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "export_missing_row_count": None if error_type else failed,
         "export_missing_row_count_status": "unknown-read-error" if error_type else "exact",
     }
+    if stats.get("skipped_without_event_identity"):
+        details["export_read_status"] = "not-an-event-log"
+        details["export_skipped_reason"] = stats.get("skipped_reason")
     xml_shape = str(stats.get("xml_shape") or "")
     # An .xml that is not an event log at all stays apart from an event log
     # export that is damaged (ParseError): both are reported, for different
@@ -427,35 +485,43 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
     no rows, as when it is read whole.
     """
     try:
-        if error := utf8_error(path):
-            stats.update(error_type="UnicodeDecodeError", error=error)
+        encoding = _export_encoding(path)
+        if not encoding:
+            stats.update(error_type="UnicodeDecodeError", error=utf8_error(path) or "not decodable")
             return
         if path.suffix.lower() in {".jsonl", ".ndjson"}:
-            yield from _iter_json_lines(path, stats)
+            yield from _iter_json_lines(path, encoding, stats)
             return
-        rows = _event_list(path)
-        for element, row in enumerate(rows):
+        for element, (line_number, row) in enumerate(_event_list(path, encoding, stats)):
             if isinstance(row, Mapping):
-                yield None, row
+                yield line_number, row
             else:
-                record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
-    except (OSError, UnicodeError, json.JSONDecodeError, NotStreamable) as exc:
+                location = {"element": element} if line_number is None else {"line": line_number}
+                record_export_row_failure(stats, {**location, "error": "not a JSON object"})
+    except (OSError, UnicodeError, json.JSONDecodeError, NotStreamable, RecursionError) as exc:
         record_export_read_error(stats, exc)
 
 
 JSON_WHOLE_READ_BYTES = 4 * 1024 * 1024
 
 
-def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int, Mapping[str, object]]]:
-    with path.open("r", encoding="utf-8-sig") as handle:
+def _export_encoding(path: Path) -> str:
+    with path.open("rb") as stream:
+        return export_text_encoding(stream)
+
+
+def _iter_json_lines(
+    path: Path, encoding: str, stats: dict[str, object]
+) -> Iterable[tuple[int, Mapping[str, object]]]:
+    with path.open("r", encoding=encoding) as handle:
         for line_number, line in enumerate(handle, 1):
             line = line.strip()
             if not line:
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                record_export_row_failure(stats, {"line": line_number, "error": f"JSONDecodeError: {exc.msg}"})
+            except (json.JSONDecodeError, RecursionError) as exc:
+                record_export_row_failure(stats, {"line": line_number, "error": _json_error_text(exc)})
                 continue
             if isinstance(row, Mapping):
                 yield line_number, row
@@ -463,17 +529,55 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
                 record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
 
 
-def _event_list(path: Path) -> Iterable[object]:
-    """The event elements of a JSON export; small, damaged or listless files are parsed whole."""
-    if path.stat().st_size > JSON_WHOLE_READ_BYTES:
+def _event_list(path: Path, encoding: str, stats: dict[str, object]) -> Iterable[tuple[int | None, object]]:
+    """``(line or None, event element)`` of a JSON export; small, damaged or listless files are parsed whole."""
+    if encoding in {"utf-8", "utf-8-sig"} and path.stat().st_size > JSON_WHOLE_READ_BYTES:
         try:
-            return iter_event_list(path, find_event_list(path))
+            return ((None, row) for row in iter_event_list(path, find_event_list(path)))
         except NotStreamable:
             pass
-    payload = json.loads(path.read_text(encoding="utf-8-sig"))
-    if isinstance(payload, list):
-        return payload
+    text = path.read_text(encoding=encoding).removeprefix("\ufeff")
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        if exc.msg != "Extra data" or not text.lstrip().startswith("{"):
+            raise
+        return _concatenated_json(text, stats)
     if isinstance(payload, Mapping):
         rows = next((payload[key] for key in EVENT_LIST_KEYS if payload.get(key)), None)
-        return rows if isinstance(rows, (list, Mapping)) else [payload]
-    return []
+        payload = rows if isinstance(rows, (list, Mapping)) else [payload]
+    return ((None, row) for row in payload) if isinstance(payload, (list, Mapping)) else ()
+
+
+def _concatenated_json(text: str, stats: dict[str, object]) -> Iterable[tuple[int, object]]:
+    """Objects written one after another (EvtxECmd ``--json`` one per line, Hayabusa pretty-printed); a damaged one
+    is skipped up to the next line starting with ``{``."""
+    decoder = json.JSONDecoder()
+    position = counted = 0
+    line = 1
+    while (match := _NON_SPACE_RE.search(text, position)) is not None:
+        line += text.count("\n", counted, match.start())
+        counted = position = match.start()
+        try:
+            row, position = decoder.raw_decode(text, position)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            record_export_row_failure(stats, {"line": line, "error": _json_error_text(exc)})
+            position = text.find("\n{", position)
+            if position < 0:
+                return
+            continue
+        yield line, row
+
+
+_NON_SPACE_RE = re.compile(r"\S")
+
+
+def _json_error_text(exc: Exception) -> str:
+    return f"JSONDecodeError: {exc.msg}" if isinstance(exc, json.JSONDecodeError) else "RecursionError: nested too deeply"
+
+
+def sha256_of_view(blob: bytes | mmap.mmap, block: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    for offset in range(0, len(blob), block):
+        digest.update(blob[offset : offset + block])
+    return digest.hexdigest()

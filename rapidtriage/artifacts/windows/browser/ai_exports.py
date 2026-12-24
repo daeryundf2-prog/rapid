@@ -7,10 +7,20 @@ import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ....core.models import ArtifactRecord
 from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
-from ..._shared import hashed_source_or_refusal, stable_json_sha256
-from ..._walk import sorted_evidence_files
+from ..._coverage import (
+    failed_source_record,
+    truncated_source_record,
+    unreadable_path_record,
+)
+from ..._shared import (
+    changed_source_record,
+    hashed_source_or_refusal,
+    stable_json_sha256,
+)
+from ..._walk import evidence_relative_path, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
@@ -47,29 +57,30 @@ def collect_ai_service_export_artifacts(
     provider: str | None = None,
     parser_version: str | None = None,
 ) -> Iterable[ArtifactRecord]:
-    scanned = 0
-    for path in sorted_evidence_files(root):
-        if scanned >= MAX_AI_EXPORT_FILES:
-            break
-        if path.suffix.lower() not in AI_EXPORT_SUFFIXES:
-            continue
-        if not is_ai_export_candidate_name(path):
-            continue
-        scanned += 1
+    provider = provider or PROVIDER_NAME
+    parser_version = parser_version or PARSER_VERSION
+    candidates = [
+        path
+        for path in sorted_evidence_files(root)
+        if path.suffix.lower() in AI_EXPORT_SUFFIXES and is_ai_export_candidate_name(evidence_relative_path(path, root))
+    ]
+    if len(candidates) > MAX_AI_EXPORT_FILES:
+        yield truncated_source_record(
+            provider,
+            root,
+            f"AI 서비스 내보내기 후보 파일 {len(candidates):,}개 중 상한인 {MAX_AI_EXPORT_FILES:,}개까지만 읽었습니다. "
+            "폴더를 나누어 다시 분석하세요.",
+            rows_read=MAX_AI_EXPORT_FILES,
+            rows_total=len(candidates),
+            limit_kind="ai-export-files",
+        )
+    for path in candidates[:MAX_AI_EXPORT_FILES]:
         if path.suffix.lower() == ".zip":
             yield from collect_ai_service_export_archive_artifacts(
-                path,
-                root=root,
-                provider=provider or PROVIDER_NAME,
-                parser_version=parser_version or PARSER_VERSION,
+                path, root=root, provider=provider, parser_version=parser_version
             )
             continue
-        record = build_ai_service_export_artifact(
-            path,
-            root=root,
-            provider=provider or PROVIDER_NAME,
-            parser_version=parser_version or PARSER_VERSION,
-        )
+        record = build_ai_service_export_artifact(path, root=root, provider=provider, parser_version=parser_version)
         if record:
             yield record
 
@@ -83,24 +94,47 @@ def collect_ai_service_export_archive_artifacts(
 ) -> Iterable[ArtifactRecord]:
     try:
         archive_stat = archive_path.stat()
-    except OSError:
+    except OSError as exc:
+        yield unreadable_path_record(provider, archive_path, exc)
         return
-    if archive_stat.st_size <= 0 or archive_stat.st_size > MAX_AI_EXPORT_FILE_BYTES:
+    if archive_stat.st_size <= 0:
         return
+    if archive_stat.st_size > MAX_AI_EXPORT_FILE_BYTES:
+        yield oversized_ai_export_record(provider, archive_path, archive_stat.st_size)
+        return
+    source = hashed_source_or_refusal(provider, archive_path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    relative_archive = evidence_relative_path(archive_path, root)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            entries = [
+        with source.open() as stream, zipfile.ZipFile(stream) as archive:
+            candidates = [
                 info
                 for info in sorted(archive.infolist(), key=lambda item: item.filename.lower())
                 if not info.is_dir()
                 and Path(info.filename).suffix.lower() in AI_EXPORT_ENTRY_SUFFIXES
-                and info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES
-                and is_ai_export_candidate_name(f"{archive_path}::{info.filename}")
-            ][:MAX_AI_EXPORT_ARCHIVE_ENTRIES]
+                and is_ai_export_candidate_name(f"{relative_archive}::{info.filename}")
+            ]
+            entries = [info for info in candidates if info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES]
+            entries = entries[:MAX_AI_EXPORT_ARCHIVE_ENTRIES]
+            if len(entries) < len(candidates):
+                yield truncated_source_record(
+                    provider,
+                    archive_path,
+                    f"압축 파일 안의 AI 서비스 내보내기 후보 {len(candidates):,}개 중 {len(entries):,}개만 읽었습니다"
+                    f"(항목 {MAX_AI_EXPORT_ARCHIVE_ENTRIES:,}개, 항목당 {MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES:,}바이트까지). "
+                    "압축을 푼 폴더를 입력으로 다시 분석하세요.",
+                    rows_read=len(entries),
+                    rows_total=len(candidates),
+                    limit_kind="ai-export-archive-entries",
+                    source_hashes=source.hashes,
+                )
             for archive_index, info in enumerate(entries):
                 try:
                     data = archive.read(info)
-                except (RuntimeError, OSError, zipfile.BadZipFile):
+                except ZIP_MEMBER_ERRORS as exc:
+                    yield unread_ai_archive_record(provider, archive_path, exc, source.hashes, info.filename)
                     continue
                 entry_modified_at = zip_datetime_iso(info)
                 record = build_ai_service_export_artifact_from_bytes(
@@ -120,11 +154,41 @@ def collect_ai_service_export_archive_artifacts(
                         "archive_entry_modified_at": entry_modified_at,
                         "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
                     },
+                    source_hashes=source.hashes,
                 )
                 if record:
                     yield record
     except (OSError, *ZIP_DIRECTORY_ERRORS):
+        # WHY: the archive inventory (generic-documents) already has the evidence row of a ZIP that does not open.
         return
+
+
+def oversized_ai_export_record(provider: str, path: Path, size: int) -> ArtifactRecord:
+    return truncated_source_record(
+        provider,
+        path,
+        f"파일 크기 {size:,}바이트가 AI 서비스 내보내기 파일의 상한 {MAX_AI_EXPORT_FILE_BYTES:,}바이트를 넘어 읽지 않았습니다. "
+        "파일을 나누어 다시 분석하세요.",
+        rows_read=0,
+        limit_kind="ai-export-bytes",
+        source_size=size,
+        file_byte_limit=MAX_AI_EXPORT_FILE_BYTES,
+    )
+
+
+def unread_ai_archive_record(
+    provider: str, path: Path, exc: Exception, source_hashes: Mapping[str, str], entry_name: str
+) -> ArtifactRecord:
+    return failed_source_record(
+        provider,
+        path,
+        f"압축 파일 안의 {entry_name} 항목을 읽지 못했습니다({type(exc).__name__}: {str(exc)[:200]}). "
+        "원본 파일을 직접 확인하세요.",
+        reason="archive-unreadable",
+        error_type=type(exc).__name__,
+        source_hashes=dict(source_hashes),
+        archive_entry_name=entry_name,
+    )
 
 
 def is_ai_export_candidate_name(value: object) -> bool:
@@ -141,16 +205,18 @@ def build_ai_service_export_artifact(
 ) -> ArtifactRecord | None:
     try:
         stat_result = path.stat()
-    except OSError:
+    except OSError as exc:
+        return unreadable_path_record(provider, path, exc)
+    if stat_result.st_size <= 0:
         return None
-    if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
-        return None
+    if stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
+        return oversized_ai_export_record(provider, path, stat_result.st_size)
     source = hashed_source_or_refusal(provider, path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
     if isinstance(source, ArtifactRecord):
         return source
     data, source_hashes = source.read(), source.hashes
     if len(data) > MAX_AI_EXPORT_FILE_BYTES:
-        return None
+        return changed_source_record(provider, path)
     return build_ai_service_export_artifact_from_bytes(
         path,
         data,
@@ -185,7 +251,11 @@ def build_ai_service_export_artifact_from_bytes(
         return None
     archive_entry_name = str((archive_context or {}).get("archive_entry_name") or "")
     service_hint = infer_ai_service_from_path(Path(archive_entry_name)) if archive_entry_name else ""
-    service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
+    service_hint = (
+        service_hint
+        or infer_ai_service_from_path(evidence_relative_path(path, root))
+        or detect_ai_service(text[:16000], "")
+    )
     rows: list[dict[str, object]] = []
     source_hash = hashlib.sha256(data).hexdigest()
     for payload in payloads:
@@ -207,10 +277,11 @@ def build_ai_service_export_artifact_from_bytes(
         rows.extend(payload_rows)
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
+    limit_reached = len(rows) >= MAX_AI_CONVERSATION_ROWS
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
     if not rows:
         return None
-    return build_ai_service_export_record(
+    record = build_ai_service_export_record(
         provider=provider,
         source=path,
         root=root,
@@ -222,6 +293,9 @@ def build_ai_service_export_artifact_from_bytes(
         archive_context=archive_context,
         source_hashes=source_hashes,
     )
+    record.details["conversation_row_limit"] = MAX_AI_CONVERSATION_ROWS
+    record.details["conversation_row_limit_reached"] = limit_reached
+    return record
 
 
 def with_ai_export_archive_context(
@@ -269,7 +343,7 @@ def build_ai_service_export_record(
     source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
-    service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(source) or "AI service")
+    service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(evidence_relative_path(source, root)) or "AI service")
     location = {
         "browser": "service-export",
         "profile": service,

@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ...core.collection_index.checked_read import ChangedDuringCollectionError
 from ...core.models import ArtifactRecord
+from .._shared import changed_source_record, unreadable_source_record
 from .._walk import sorted_evidence_files
 from .av_sidecars import media_preview_candidates
 from .constants import (
@@ -16,7 +18,7 @@ from .constants import (
     PROVIDER_NAME,
     VIDEO_EXTENSIONS,
 )
-from .hashing import _media_hash_queue
+from .hashing import _media_hash_queue, _MediaHashQueue
 from .records import build_image_record, build_media_av_record
 from .text_sidecars import clear_sibling_stems_cache
 
@@ -53,16 +55,23 @@ class MediaImageProvider:
         }
         with _media_hash_queue(self.media_hash_profile) as queue:
             for path in queue.ordered_paths(paths, posters):
-                suffix = path.suffix.lower()
-                if suffix in AV_EXTENSIONS:
-                    kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
-                    yield build_media_av_record(
-                        path,
-                        media_kind=kind,
-                        # WHY: The listed alias determines digest policy; cache accesses must stay serial.
-                        source_hashes=lambda _, source=path: queue.hashes(source),
-                        preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
-                        media_hash_profile=self.media_hash_profile,
-                    )
-                else:
-                    yield build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
+                try:
+                    record = self._record(path, queue)
+                except ChangedDuringCollectionError:
+                    record = changed_source_record(self.name, path)
+                except OSError as exc:
+                    record = unreadable_source_record(self.name, path, exc)
+                yield record
+
+    def _record(self, path: Path, queue: _MediaHashQueue) -> ArtifactRecord:
+        suffix = path.suffix.lower()
+        if suffix not in AV_EXTENSIONS:
+            return build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
+        return build_media_av_record(
+            path,
+            media_kind="video" if suffix in VIDEO_EXTENSIONS else "audio",
+            # WHY: The listed alias determines digest policy; cache accesses must stay serial.
+            source_hashes=lambda _: queue.hashes(path),
+            preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
+            media_hash_profile=self.media_hash_profile,
+        )

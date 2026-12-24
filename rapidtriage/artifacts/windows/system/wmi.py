@@ -8,10 +8,10 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ....core.wmi import WMI_COMMAND
+from ....core.wmi import wmi_command_candidates
 from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
+from ..common import evidence_path, isoformat_from_timestamp
 from ..execution import (
     iter_ascii_string_occurrences,
     iter_utf16le_string_occurrences,
@@ -90,7 +90,7 @@ WMI_PERSISTENCE_PREVIEW_CHARS = 400
 
 
 def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
-    repository = root.joinpath(*WMI_REPOSITORY_ROOT)
+    repository = evidence_path(root, *WMI_REPOSITORY_ROOT)
     if not repository.is_dir():
         return
     for path in sorted_evidence_files(repository):
@@ -269,6 +269,7 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         char_bytes = 2 if encoding == "utf-16le" else 1
         marker_offset = string_offset + lowered.index(matched[0][0].lower()) * char_bytes
         window = unique_strings([str(item.get("text") or "") for item in nearby(string_offset)])
+        properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
         script = []
         commands = []
@@ -280,9 +281,8 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
             ][:10]
         elif matched[0][0] == "CommandLineEventConsumer":
-            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
+            commands = wmi_command_candidates(window, properties)[:10]
         urls = regex_candidates(window, URL_RE)[:10]
-        properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         risk_flags = [f"wmi-persistence:{kind}" for _, kind in matched]
         if wql:
             risk_flags.append("wmi-wql-filter-candidate")

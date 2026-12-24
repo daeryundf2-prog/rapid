@@ -9,7 +9,7 @@ from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_path
 from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
@@ -83,10 +83,10 @@ def shortcut_fields(path: Path) -> dict[str, object]:
 
 def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     yield from collect_user_homes(
-        provider, root, lambda home: _startup_folder_rows(home.joinpath(*USER_STARTUP), "user", home.name, provider)
+        provider, root, lambda home: _startup_folder_rows(evidence_path(home, *USER_STARTUP), "user", home.name, provider)
     )
     for volume in windows_volumes(root):
-        machine = volume.path.joinpath(*MACHINE_STARTUP)
+        machine = evidence_path(volume.path, *MACHINE_STARTUP)
         yield from isolated_rows(
             provider,
             machine,

@@ -10,12 +10,23 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
-from .._walk import sorted_evidence_files
+from ...core.sqlite_snapshot import (
+    DatabaseCopy,
+    TolerantConnection,
+    open_sqlite_snapshot,
+)
+from .._shared import (
+    hashed_source_or_refusal,
+    normalize_key,
+    read_prefix,
+    sha256_text,
+    sqlite_table_names,
+)
+from .._walk import evidence_relative_path, sorted_evidence_files
 from .constants import (
     DESKTOP_AI_TABLE_LIMIT,
     EMAIL_RE,
+    LARGE_FILE_HASH_DEFER_BYTES,
     LOCAL_LLM_CONFIG_SUFFIXES,
     LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES,
     LOCAL_LLM_MODEL_SUFFIXES,
@@ -28,9 +39,12 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    damaged_table_record,
     database_citation,
     first_matching_column,
     first_regex_match,
+    is_core_data_table,
+    limit_record,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
@@ -40,10 +54,12 @@ from .values import (
     sqlite_table_columns,
 )
 
+LOCAL_LLM_TEXT_SUFFIXES = frozenset({".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"})
+
 
 def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        product = infer_local_llm_product(path)
+        product = infer_local_llm_product(evidence_relative_path(path, root))
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
             continue
@@ -55,7 +71,16 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if suffix not in LOCAL_LLM_MODEL_SUFFIXES and suffix not in LOCAL_LLM_CONFIG_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        source_hashes = safe_source_hashes(path)
+        text: bytes | None = None
+        text_size = 0
+        if suffix in LOCAL_LLM_TEXT_SUFFIXES and int(stat_result.get("size", 0) or 0) <= LARGE_FILE_HASH_DEFER_BYTES:
+            source = hashed_source_or_refusal(PROVIDER_NAME, path, retain=LOCAL_LLM_PROMPT_SCAN_BYTES)
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            text, text_size, source_hashes = source.read(), source.size, source.hashes
+        else:
+            source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="local-llm-artifact",
@@ -83,7 +108,9 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": local_llm_risk_flags(path),
             },
         )
-        yield from collect_local_llm_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+        yield from collect_local_llm_prompt_candidates(
+            path=path, product=product, source_hashes=source_hashes, data=text, size=text_size
+        )
 
 
 def collect_local_llm_prompt_candidates(
@@ -91,21 +118,37 @@ def collect_local_llm_prompt_candidates(
     path: Path,
     product: str,
     source_hashes: Mapping[str, str],
+    data: bytes | None = None,
+    size: int = 0,
 ) -> Iterable[ArtifactRecord]:
+    """``data`` is the start of a text file read together with ``source_hashes``, ``size`` its whole size."""
     suffix = path.suffix.lower()
     if suffix in LOCAL_LLM_MODEL_SUFFIXES:
         return
     if suffix in {".sqlite", ".db"}:
         yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product)
         return
-    if suffix not in {".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"}:
+    if suffix not in LOCAL_LLM_TEXT_SUFFIXES:
         return
-    data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
+    if data is None:
+        data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
+        size = int(safe_stat(path).get("size", 0) or 0)
     if not data:
         return
     # WHY: ``surrogateescape`` keeps one character per undecodable byte, so a fragment's byte offset stays exact.
     text = data.decode("utf-8", errors="surrogateescape")
     fragments = local_llm_jsonl_prompt_fragments(text) if suffix == ".jsonl" else local_llm_text_prompt_fragments(text)
+    if fragments and (size > len(data) or len(fragments) >= LOCAL_LLM_PROMPT_ROW_LIMIT):
+        yield limit_record(
+            path,
+            "프롬프트 후보를",
+            {"source_hashes": dict(source_hashes)},
+            rows_read=min(len(fragments), LOCAL_LLM_PROMPT_ROW_LIMIT),
+            limit_kind="local-llm-prompts",
+            source_size=size,
+            scanned_byte_limit=LOCAL_LLM_PROMPT_SCAN_BYTES,
+            row_limit=LOCAL_LLM_PROMPT_ROW_LIMIT,
+        )
     emitted = 0
     for offset, fragment in fragments:
         if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
@@ -167,17 +210,11 @@ def collect_local_llm_sqlite_prompt_candidates(
     citation = database_citation(path, database_copy)
     emitted = 0
     with snapshot_stack:
-        try:
-            table_names = sqlite_table_names(connection)
-        except sqlite3.Error:
-            return
+        tolerant = TolerantConnection(connection)
+        table_names = sqlite_table_names(tolerant)
+        rows_dropped = len(table_names) > DESKTOP_AI_TABLE_LIMIT
         for table_name in table_names[:DESKTOP_AI_TABLE_LIMIT]:
-            if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
-                break
-            try:
-                columns = sqlite_table_columns(connection, table_name)
-            except sqlite3.Error:
-                continue
+            columns = sqlite_table_columns(tolerant, table_name)
             content_column = first_matching_column(
                 columns,
                 ("prompt", "content", "text", "message", "input", "output", "response", "completion"),
@@ -190,14 +227,17 @@ def collect_local_llm_sqlite_prompt_candidates(
                 ("createdat", "created_at", "created", "timestamp", "time", "date", "updatedat", "updated_at"),
             )
             sql = sqlite_rows_query(table_name, (content_column, role_column, created_column))
-            try:
-                rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
-                continue
+            rows = tolerant.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted + 1,)).fetchall()
+            for exc in tolerant.errors:
+                yield damaged_table_record(path, table_name, exc, citation)
+            tolerant.errors.clear()
             for row in rows:
                 content = optional_text(row[content_column])
                 if not content.strip():
                     continue
+                if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
+                    rows_dropped = True
+                    break
                 role_hint = optional_text(row[role_column]) if role_column else ""
                 direction = local_llm_prompt_direction(role_hint or content_column)
                 emitted += 1
@@ -218,7 +258,9 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "source_kind": "sqlite-row",
                         "role_hint": role_hint,
                         "direction": direction,
-                        "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
+                        "created_at": normalize_sqlite_time(row[created_column], core_data=is_core_data_table(columns))
+                        if created_column
+                        else "",
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),
@@ -239,6 +281,17 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "risk_flags": local_llm_prompt_risk_flags(direction, content),
                     },
                 )
+    if rows_dropped:
+        yield limit_record(
+            path,
+            "프롬프트 행을",
+            citation,
+            rows_read=emitted,
+            limit_kind="local-llm-messages",
+            row_limit=LOCAL_LLM_PROMPT_ROW_LIMIT,
+            table_limit=DESKTOP_AI_TABLE_LIMIT,
+            table_count=len(table_names),
+        )
 
 
 def local_llm_model_magic(path: Path) -> str:

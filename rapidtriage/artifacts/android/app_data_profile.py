@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot
 from .._shared import LINE_APP_NAME_RE, read_prefix, sqlite_table_names
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
+
+# WHY: Android's storage format keeps each further user, work profile and Secure Folder in /data/user/<id> (``#``).
+ANDROID_DATA_MARKERS = (
+    (("android", "data"), "external-app-data"),
+    (("android", "media"), "external-app-media"),
+    (("data", "data"), "private-app-data"),
+    (("data", "user", "#"), "private-app-data"),
+    (("data", "user_de", "#"), "private-app-data"),
+)
 
 
 def android_user_storage(path: Path) -> tuple[str, str, str]:
@@ -43,7 +53,7 @@ def looks_like_android_package(value: str) -> bool:
 
 
 def build_android_app_data_profile(path: Path, package: str, category: str) -> dict[str, object]:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     candidate_family = "other"
     if any(
         token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram")
@@ -130,8 +140,9 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
         # (and WAL) into a private directory so no -wal/-shm sidecar can be
         # created next to the evidence file.
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            opened = True
+            # WHY: SQLite reads the file header only on the first query, so only an answered one shows the evidence file opened.
             table_names = sqlite_table_names(connection)
+            opened = True
             for table_name in table_names[:MAX_ANDROID_SQLITE_TABLES]:
                 columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
                 tables.append(
@@ -163,7 +174,7 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
 def build_android_artifact_family_matrix(path: Path, sqlite_inventory: dict[str, object]) -> dict[str, object]:
     haystack = " ".join(
         [
-            str(path).lower(),
+            app_data_path_text(path),
             *[
                 f"{table.get('table', '')} {' '.join(str(column) for column in table.get('columns', []))}".lower()
                 for table in sqlite_inventory.get("tables", [])
@@ -222,7 +233,7 @@ def android_sqlite_row_count(connection: sqlite3.Connection, table_name: str) ->
 
 
 def android_app_data_category(path: Path) -> str:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     if lowered.endswith((".db", ".sqlite", ".sqlite3")):
         return "database"
     if any(token in lowered for token in ("shared_prefs", ".xml", ".json", ".plist")):
@@ -235,7 +246,7 @@ def android_app_data_category(path: Path) -> str:
 
 
 def android_app_data_risk_flags(path: Path, category: str) -> list[str]:
-    lowered = str(path).lower()
+    lowered = app_data_path_text(path)
     flags = ["android-app-data-export", f"android-app-data-{category}"]
     if any(token in lowered for token in ("shared_prefs", "account", "cookie", "token", "credential", "key")):
         flags.append("sensitive-store-candidate")
@@ -248,3 +259,23 @@ def android_app_data_risk_flags(path: Path, category: str) -> list[str]:
     if category == "database":
         flags.append("structured-data-file")
     return flags
+
+
+def android_marker_ends(path: Path, marker: tuple[str, ...]) -> Iterator[int]:
+    """Index of the path part after each occurrence of ``marker``."""
+    lowered = [part.lower() for part in path.parts]
+    for index in range(len(lowered) - len(marker)):
+        if all(part.isdigit() if token == "#" else part == token for token, part in zip(marker, lowered[index:])):
+            yield index + len(marker)
+
+
+def app_data_path_text(path: Path) -> str:
+    """Lowercase path from the package folder down; the whole path when it has no Android layout."""
+    # WHY: folders above the evidence (/tmp/case, "카카오톡 message 사건") must not decide what kind of file this is.
+    if path.parts[:1] == ("apps",):
+        return "/".join(path.parts[1:]).lower()
+    for marker, _label in ANDROID_DATA_MARKERS:
+        for position in android_marker_ends(path, marker):
+            if looks_like_android_package(path.parts[position]):
+                return "/".join(path.parts[position:]).lower()
+    return str(path).lower()

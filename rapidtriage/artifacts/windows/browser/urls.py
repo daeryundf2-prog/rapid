@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import urlparse
 
+from ..._text_encoding import query_pairs
 from .constants import (
     AI_SERVICE_DOMAIN_PATTERNS,
     AI_SERVICE_DOMAINS,
@@ -134,14 +135,12 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
 
 
 def extract_query_hint(url: str) -> str:
-    query = parse_qs(safe_parse_url(url).query, keep_blank_values=False)
+    query: dict[str, str] = {}
+    for key, value in query_pairs(safe_parse_url(url).query):
+        query.setdefault(key, value.strip())
     for key in QUERY_HINT_KEYS:
-        values = query.get(key)
-        if not values:
-            continue
-        value = unquote_plus(str(values[0])).strip()
-        if value:
-            return value[:240]
+        if query.get(key):
+            return query[key][:240]
     return ""
 
 

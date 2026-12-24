@@ -7,6 +7,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import truncated_source_record
 from ..._shared import (
     hashed_source_or_refusal,
     parse_hex_bytes,
@@ -219,12 +220,12 @@ def read_export_lines(path: Path) -> list[str]:
 
 
 def read_export_snapshot(path: Path, provider: str) -> tuple[list[str], dict[str, str]] | ArtifactRecord:
-    """Decoded lines and the sha256 of one read of a ``.reg`` export (empty when too large), or the
-    refusal row ``provider`` emits instead when the file is unreadable or changes during collection.
+    """Decoded lines and the sha256 of one read of a ``.reg`` export, or the refusal row ``provider``
+    emits instead when the file is unreadable, changes during collection or exceeds the size cap.
     """
     try:
         if path.stat().st_size > MAX_EXPORT_BYTES:
-            return [], {}
+            return _oversized_export_record(provider, path)
     except OSError as exc:
         return unreadable_source_record(provider, path, exc)
     source = hashed_source_or_refusal(provider, path, algorithms=("sha256",), retain=MAX_EXPORT_BYTES + 1)
@@ -232,5 +233,17 @@ def read_export_snapshot(path: Path, provider: str) -> tuple[list[str], dict[str
         return source
     data = source.read()
     if len(data) > MAX_EXPORT_BYTES:
-        return [], {}
+        return _oversized_export_record(provider, path)
     return decode_export_bytes(data).splitlines(), source.hashes
+
+
+def _oversized_export_record(provider: str, path: Path) -> ArtifactRecord:
+    return truncated_source_record(
+        provider,
+        path,
+        f"레지스트리 내보내기 {path.name}이(가) 상한 {MAX_EXPORT_BYTES:,}바이트를 넘어 읽지 않았습니다. "
+        "키를 나누어 다시 내보내거나 하이브 파일을 분석하세요.",
+        rows_read=0,
+        limit_kind="registry-export-bytes",
+        byte_limit=MAX_EXPORT_BYTES,
+    )

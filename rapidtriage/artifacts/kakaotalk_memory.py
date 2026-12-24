@@ -431,7 +431,7 @@ def build_analysis_rows(
             (item, engine_fields) for item in list_of(residue, key)
         ]
 
-    for item, fields in tagged("chat_message_residues", carve)[:MAX_MESSAGE_ROWS]:
+    for item, fields in tagged("chat_message_residues", carve):
         yield ArtifactRecord(
             provider=KakaoTalkMemoryProvider.name,
             artifact_type="kakaotalk-memory-message-residue",
@@ -535,6 +535,10 @@ def build_analysis_rows(
                 }
                 for match in list_of(probe, "matches")
             ],
+            "message_residue_row_limit": MAX_MESSAGE_ROWS,
+            "message_residue_limit_reached": any(
+                len(list_of(source, "chat_message_residues")) >= MAX_MESSAGE_ROWS for source in (carve, residue)
+            ),
             "key_store": key_store.get("summary", {}),
             "key_store_residue_hits": [
                 hit

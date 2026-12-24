@@ -2,23 +2,30 @@
 
 from __future__ import annotations
 
+import io
 import struct
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._shared import read_prefix
+from .._shared import hashed_source_or_refusal, read_prefix
 from .._walk import sorted_evidence_files
 from .compound_file import CFB_MAGIC
 from .constants import (
     DOCUMENT_METADATA_SUFFIXES,
+    LARGE_FILE_HASH_DEFER_BYTES,
     OFFICE_LOCK_SUFFIXES,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
 from .ole import ole_document_profile
 from .pdf import pdf_document_profile
-from .values import decode_ansi_text, safe_source_hashes, safe_stat
+from .values import (
+    decode_ansi_text,
+    safe_source_hashes,
+    safe_stat,
+    unhashed_source_hashes,
+)
 from .zip_document import zip_document_profile
 
 DOCUMENT_CONTENT_KEYS = (
@@ -41,7 +48,16 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 continue
         if suffix not in DOCUMENT_METADATA_SUFFIXES:
             continue
-        profile = document_metadata_profile(path)
+        # WHY: the metadata and the digest must come from the same bytes, up to the size that is hashed at all.
+        size = int(safe_stat(path).get("size", 0) or 0)
+        if size <= LARGE_FILE_HASH_DEFER_BYTES:
+            source = hashed_source_or_refusal(PROVIDER_NAME, path)
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            profile, source_hashes = document_metadata_profile(path, source.read()), source.hashes
+        else:
+            profile, source_hashes = document_metadata_profile(path), unhashed_source_hashes(path, size)
         if profile.get("analysis_status") in {"not-a-zip-document", "unrecognized-document-container"}:
             continue
         yield ArtifactRecord(
@@ -53,7 +69,7 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "document-metadata-risk",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "document_family": profile.get("document_family", ""),
                 "container_format": profile.get("container_format", ""),
                 **document_top_level_fields(profile),
@@ -76,15 +92,16 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def document_metadata_profile(path: Path) -> dict[str, object]:
+def document_metadata_profile(path: Path, data: bytes | None = None) -> dict[str, object]:
+    """Metadata of the document at ``path``, read from ``data`` when its bytes are already in memory."""
     suffix = path.suffix.lower()
-    head = read_prefix(path, 1024)
+    head = read_prefix(path, 1024) if data is None else data[:1024]
     if head.startswith(CFB_MAGIC):
-        return ole_document_profile(path, suffix)
+        return ole_document_profile(path, suffix, data)
     if b"%PDF-" in head:
-        return pdf_document_profile(path)
+        return pdf_document_profile(path, data)
     if head.startswith(b"PK"):
-        return zip_document_profile(path, suffix)
+        return zip_document_profile(path if data is None else io.BytesIO(data), suffix)
     if head.startswith(b"HWP Document File V3"):
         return {
             "profile_version": "document-metadata-risk-profile-v2",

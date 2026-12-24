@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ....core.collection_scope import record_decoder_execution
 from ..._shared import decode_utf16le_string, read_u16, read_u32, read_u64
 from ..registry_depth import RegistryValueMap
 from ..registry_engine import load_registry_extension, registry_engine_status
@@ -166,6 +167,7 @@ class NativeRegistryHive:
             else cls(data, path=path, handle=handle)
         )
         hive.engine_status = status
+        record_decoder_execution("registry", status["active"])
         return hive
 
     @classmethod

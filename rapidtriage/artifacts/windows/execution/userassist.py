@@ -16,6 +16,7 @@ from .constants import (
     PROVIDER_NAME,
     USERASSIST_GUID_PATH_MAPPINGS,
     USERASSIST_METADATA_NAMES,
+    USERASSIST_XP_COUNTER_NOTE,
 )
 from .hives import collect_hive_records, decode_native_hive
 from .validation import (
@@ -137,6 +138,7 @@ def build_userassist_schema_entry_record(
             "known_folder_resolved": bool(row.get("known_folder_resolved")),
             "session_id": row.get("session_id", ""),
             "run_counter": row.get("run_counter", ""),
+            **({"run_counter_note": row["run_counter_note"]} if row.get("run_counter_note") else {}),
             "focus_count": row.get("focus_count", ""),
             "total_focus_time_ms": row.get("total_focus_time_ms", ""),
             "timestamp": timestamp,
@@ -255,6 +257,7 @@ def userassist_value_layout(data: bytes) -> dict[str, object]:
             "session_id": int.from_bytes(data[0:4], "little"),
             "run_counter": int.from_bytes(data[4:8], "little"),
             "timestamp": filetime_to_iso_ticks(int.from_bytes(data[8:16], "little")),
+            "run_counter_note": USERASSIST_XP_COUNTER_NOTE,
         }
     else:
         fields = {"layout": "unrecognized"}

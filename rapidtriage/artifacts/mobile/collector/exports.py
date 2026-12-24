@@ -52,8 +52,10 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
+    unread_rows = 0
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
+            unread_rows = len(rows) - index
             break
         normalized = normalize_keys(row)
         artifact_type = detect_artifact_type(normalized, hint_path)
@@ -107,7 +109,9 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             emitted=emitted,
             detected_types=detected_types,
             vendor_manifest_profile=vendor_manifest_profile,
+            unread_rows=unread_rows,
         )
+        source_profile["warnings"].extend(snapshot.decoding_notes)
         mapper_manifest = build_mobile_vendor_schema_mapper_manifest(
             path=path,
             source_format=source_format,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -20,6 +21,8 @@ from .constants import (
     URL_RE,
 )
 from .reporting import android_report_grade_assessment, android_validation_matrix
+
+SU_COMMAND_RE = re.compile(r"(?<![0-9a-z_])su(?![0-9a-z_])")
 
 
 def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
@@ -39,6 +42,7 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         certificate_entries=certificate_entries,
         manifest_format=str(manifest.get("manifest_format", "")),
         string_pivots=string_pivots,
+        accessibility_service=bool(manifest.get("declares_accessibility_service")),
     )
     validation_checks = apk_validation_checks(names, manifest, permissions, dex_entries, certificate_entries)
     apk_profile = build_apk_analysis_profile(
@@ -139,7 +143,7 @@ def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> di
     }
     for element in root.iter():
         tag = local_name(element.tag)
-        if tag == "uses-permission":
+        if tag in {"uses-permission", "uses-permission-sdk-23"}:
             name = element.attrib.get(f"{ANDROID_NAMESPACE}name") or element.attrib.get("name")
             if name:
                 permissions.append(name)
@@ -163,6 +167,10 @@ def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> di
         "target_sdk": sdk_attr(uses_sdk, "targetSdkVersion"),
         "application_label": sdk_attr(application, "label"),
         "permissions": permissions,
+        # WHY: in the manifest format the app's service demands this permission; the app itself never requests it.
+        "declares_accessibility_service": any(
+            item["permission"].endswith("BIND_ACCESSIBILITY_SERVICE") for item in components["service"]
+        ),
         "uses_features": sorted(uses_features)[:50],
         "components": {key: value[:50] for key, value in components.items()},
         "component_counts": {key: len(value) for key, value in components.items()},
@@ -214,6 +222,7 @@ def build_risk_flags(
     certificate_entries: list[str],
     manifest_format: str,
     string_pivots: list[dict[str, str]],
+    accessibility_service: bool = False,
 ) -> list[str]:
     flags: list[str] = []
     dangerous = dangerous_permissions(permissions)
@@ -221,7 +230,7 @@ def build_risk_flags(
         flags.append("dangerous-permissions")
     if any(permission.endswith("REQUEST_INSTALL_PACKAGES") for permission in permissions):
         flags.append("can-install-packages")
-    if any(permission.endswith("BIND_ACCESSIBILITY_SERVICE") for permission in permissions):
+    if accessibility_service or any(permission.endswith("BIND_ACCESSIBILITY_SERVICE") for permission in permissions):
         flags.append("accessibility-service-capability")
     if any(permission.endswith("RECEIVE_BOOT_COMPLETED") for permission in permissions):
         flags.append("boot-persistence-capability")
@@ -392,7 +401,9 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreada
             continue
         lowered_text = blob.decode("latin-1", errors="ignore").lower()
         for term in APK_SUSPICIOUS_STRING_TERMS:
-            if term.lower() in lowered_text:
+            # WHY: "su" is also part of result and issue, which the string table of every DEX format file contains.
+            found = SU_COMMAND_RE.search(lowered_text) if term == "su" else term.lower() in lowered_text
+            if found:
                 add_pivot(pivots, seen, entry, "suspicious-string", term)
         for match in URL_RE.finditer(blob):
             add_pivot(pivots, seen, entry, "url", match.group(0).decode("latin-1", errors="ignore"))

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import mmap
 import re
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.doc_text.msoffice import ppt_is_encrypted
@@ -166,10 +167,10 @@ def property_set_metadata(sections: Sequence[Mapping[int, object]], pid_map: Map
     return metadata
 
 
-def ole_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def ole_document_profile(path: Path, suffix: str, content: bytes | None = None) -> dict[str, object]:
     family = suffix.lstrip(".")
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with document_bytes(path, content) as data:
             compound = CompoundFile(data)
             return ole_profile_from_compound(compound, family)
     except (OSError, ValueError, struct.error) as exc:
@@ -395,3 +396,12 @@ def biff_filepass_encryption(stream: bytes) -> dict[str, object]:
         position += 4 + length
         records += 1
     return {"encrypted": False}
+
+
+@contextlib.contextmanager
+def document_bytes(path: Path, data: bytes | None) -> Iterator[bytes | mmap.mmap]:
+    if data is not None:
+        yield data
+        return
+    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        yield mapped

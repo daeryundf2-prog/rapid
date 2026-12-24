@@ -24,6 +24,9 @@ from .constants import (
     MAX_NATIVE_EVTX_RECORD_SIZE,
 )
 
+# WHY: EVTX file format: bit 0 of the header flags at offset 120 means the log was not closed and its header can be stale.
+EVTX_FILE_FLAG_DIRTY = 0x1
+
 
 class NativeEvtxRecordCandidate(NamedTuple):
     offset: int
@@ -97,6 +100,38 @@ def native_evtx_file_header(blob: bytes | mmap.mmap) -> dict[str, object]:
         "header_checksum_present": checksum != 0,
         "validation_status": "signature-only" if checksum == 0 else "checksum-present-unverified",
     }
+
+
+def native_evtx_active_chunk_count(blob: bytes | mmap.mmap, declared_chunks: int) -> int:
+    """Chunks holding live records: the header's count, extended when the header is flagged dirty.
+
+    The Event Log service rewrites the file header lazily, so a log copied while Windows runs can
+    declare fewer chunks than it holds. A following chunk is live when its header checksum matches
+    and its record ids continue the previous chunk's; anything else stays residue.
+    """
+    active = declared_chunks
+    if not read_u32(blob, 120) & EVTX_FILE_FLAG_DIRTY:
+        return active
+    previous_last = 0
+    if active:
+        previous_last = int(_chunk_header_at(blob, active - 1)["last_event_record_identifier"])
+        if not previous_last:
+            return active
+    while True:
+        header = _chunk_header_at(blob, active)
+        if (
+            not header["signature_valid"]
+            or header["header_checksum"] != header["computed_header_crc32"]
+            or (previous_last and header["first_event_record_identifier"] != previous_last + 1)
+        ):
+            return active
+        previous_last = int(header["last_event_record_identifier"])
+        active += 1
+
+
+def _chunk_header_at(blob: bytes | mmap.mmap, index: int) -> dict[str, object]:
+    offset = EVTX_FILE_HEADER_SIZE + index * EVTX_CHUNK_SIZE
+    return native_evtx_chunk_header(bytes(blob[offset : offset + EVTX_CHUNK_SIZE]), offset)
 
 
 def native_evtx_chunk_header(chunk_blob: bytes, chunk_offset: int) -> dict[str, object]:

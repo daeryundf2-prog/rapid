@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from ..._walk import iter_evidence_paths
+from ..._shared import read_hashed_source
+from ..._walk import evidence_relative_path, iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import (
     AI_SERVICE_DOMAIN_PATTERNS,
@@ -28,8 +28,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
         try:
-            with source.open("rb") as handle:
-                data = handle.read(MAX_AI_STORAGE_FILE_BYTES)
+            data, hashes = read_hashed_source(source, algorithms=("sha256",), retain=MAX_AI_STORAGE_FILE_BYTES)
         except OSError:
             continue
         try:
@@ -42,11 +41,10 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         service = detect_ai_service(text, "")
         if not service and not likely_ai_storage_text(text):
             continue
-        service = service or infer_ai_service_from_path(source)
+        service = service or infer_ai_service_from_path(evidence_relative_path(source, profile_dir))
         fragments = extract_ai_text_fragments(text)
         if not fragments:
             continue
-        source_hash = hashlib.sha256(data).hexdigest()
         area = storage_area(profile_dir, source)
         for fragment in fragments:
             if len(rows) >= MAX_AI_CONVERSATION_ROWS:
@@ -66,7 +64,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
                     "source_offset": fragment.get("source_offset"),
                     "service_detection_source": "content-or-path",
                     "source_path": str(source.resolve()),
-                    "source_sha256": source_hash,
+                    "source_sha256": hashes["sha256"],
                     "evidence_note": "Recovered from browser storage; verify with the raw storage file before reporting as a transcript.",
                 }
             )

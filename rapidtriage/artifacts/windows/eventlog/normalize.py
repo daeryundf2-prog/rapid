@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from ....core.filetime import event_timestamp_utc_ticks
+from ....core.filetime import event_timestamp_utc_ticks, unix_to_iso
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
@@ -16,6 +16,7 @@ from .provider_identity import (
     PROVIDER_SYSMON,
     PROVIDER_TERMINAL_LSM,
     PROVIDER_TERMINAL_RCM,
+    is_print_service_event,
     recorded_provider_identity,
     resolved_event_provider,
 )
@@ -55,7 +56,18 @@ def details_from_mapping(
     source_hashes: Mapping[str, str],
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
 ) -> dict[str, object]:
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    nested = nested_event_export(row)
+    data = nested[1] if nested is not None else dict(row)
+    payload = row.get("Payload")
+    if nested is None and isinstance(payload, str) and payload.startswith("{"):
+        try:
+            parsed = json.loads(payload)
+        except (ValueError, RecursionError):
+            parsed = None
+        if isinstance(parsed, Mapping):
+            fields = {**export_payload_fields(parsed.get("EventData")), **export_payload_fields(parsed.get("UserData"))}
+            data = {**fields, **data}
+    lowered = {normalize_key(key): value for key, value in (nested[0] if nested is not None else row).items()}
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
     details = normalize_event_details(
         parser=parser,
@@ -70,8 +82,8 @@ def details_from_mapping(
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
         level=str(first_value(lowered, "level", "severity") or ""),
         computer=str(first_value(lowered, "computer", "computername", "hostname") or ""),
-        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or ""),
-        data=dict(row),
+        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "dateandtime", "date") or ""),
+        data=data,
         raw_preview=json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
         user_sid=str(first_value(lowered, "usersid", "user_sid", "subjectusersid", "targetusersid") or ""),
         user_name=str(first_value(lowered, "user", "username", "user_name", "subjectusername", "targetusername") or ""),
@@ -138,6 +150,8 @@ def normalize_event_details(
         process_name=process_name,
         command_line=command_line,
     )
+    if normalized_event_id == "307" and is_print_service_event(provider_name, provider_guid, channel):
+        _add_printed_document(pivots, pick_data_text)
     category, description = event_category_for(normalized_event_id, channel, provider_name, data, provider_guid=provider_guid)
     channel_family_value = channel_family(channel)
     event_family = inferred_event_family(category, channel_family_value)
@@ -292,13 +306,23 @@ def _event_pivot_fields(
         "device_id": device_instance_id,
         "ssid": pick("SSID", "Ssid", "ProfileName", "ConnectionName"),
         "interface_guid": pick("InterfaceGuid", "InterfaceGUID", "InterfaceGuidString"),
-        "document_name": pick("DocumentName", "Param1"),
-        "printer_name": pick("PrinterName", "Param2"),
+        "document_name": pick("DocumentName"),
+        "printer_name": pick("PrinterName"),
         "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName"),
         "url": pick("URL", "Url", "RemoteName", "OwnerUrl"),
         "remote_name": pick("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url"),
         "local_file": pick("LocalFile", "LocalName", "FileName", "Path"),
     }
+
+
+def _add_printed_document(pivots: dict[str, str], pick: Callable[..., str]) -> None:
+    # WHY: the artifact PrintService 307 (DocumentPrinted) is Param1 job ID, Param2 document, Param3 owner, Param4 client,
+    # Param5 printer; other providers' Param1/Param2 (SCM 7036 service and state, RDP 1149 user) are no print job.
+    pivots["document_name"] = pivots["document_name"] or pick("Param2")
+    pivots["printer_name"] = pivots["printer_name"] or pick("Param5")
+    pivots["job_id"] = pivots["job_id"] or pick("Param1")
+    if not pivots["user_name"] and (owner := pick("Param3")):
+        pivots.update(user_name=owner, user_name_source="Param3")
 
 
 def _export_timestamp_fields(event_created_at: str) -> dict[str, object]:
@@ -316,12 +340,12 @@ def _export_timestamp_fields(event_created_at: str) -> dict[str, object]:
 
 # Identity fields come from decoded/imported event fields only, chosen by
 # (provider, EventID) semantics. "-" and empty values are no identity.
-_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776"})
+_IDENTITY_TARGET_EVENT_IDS = frozenset({"4624", "4625", "4634", "4647", "4768", "4769", "4771", "4776", "4800", "4801"})
 _IDENTITY_SUBJECT_EVENT_IDS = frozenset(
     {
         "4616", "4648", "4656", "4663", "4672", "4688", "4697", "4698", "4699", "4700", "4701", "4702",
         "4719", "4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4741", "4756",
-        "4800", "4801", "5140", "5145", "6416", "1102", "104",
+        "5140", "5145", "6416", "1102", "104",
     }
 )
 _IDENTITY_PLACEHOLDERS = frozenset({"", "-", "n/a", "null"})
@@ -452,3 +476,60 @@ def eventlog_record_source_viewer_locator(
             "provider-message-rendering-diff-required",
         ],
     }
+
+
+def export_payload_fields(section: object) -> dict[str, object]:
+    """Name -> value of a JSON ``EventData``/``UserData`` object (``Data`` lists keep their element names)."""
+    fields: dict[str, object] = {}
+    if not isinstance(section, Mapping):
+        return fields
+    for key, value in section.items():
+        if str(key).startswith(("#", "@")):
+            continue
+        if key == "Data" and isinstance(value, (list, Mapping)):
+            for index, item in enumerate(value if isinstance(value, list) else [value]):
+                fields[str(export_node(item, "Name") or f"Data{index}")] = export_node(item)
+        elif isinstance(value, Mapping) and not {"#text", "Value"} & set(value):
+            fields.update(export_payload_fields(value))
+        else:
+            fields[str(key)] = export_node(value)
+    return fields
+
+
+def nested_event_export(row: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]] | None:
+    """``(System fields, EventData/UserData fields)`` of an ``evtx_dump``/Velociraptor row, which keeps the
+    event's XML nesting; ``None`` for a flat row."""
+    event = row.get("Event") if isinstance(row.get("Event"), Mapping) else row
+    system = event.get("System")  # type: ignore[union-attr]
+    if not isinstance(system, Mapping) or "EventID" not in system:
+        return None
+    created = export_node(system.get("TimeCreated"), "SystemTime") or export_node(system.get("TimeCreated"))
+    if isinstance(created, (int, float)):
+        created = unix_to_iso(created)
+    fields: dict[str, object] = {
+        **{name: export_node(system.get(name, "")) for name in ("EventID", "EventRecordID", "Channel", "Computer", "Level", "Task", "Opcode", "Keywords")},
+        "ProviderName": export_node(system.get("Provider"), "Name"),
+        "ProviderGuid": export_node(system.get("Provider"), "Guid"),
+        "TimeCreated": created,
+        "UserSid": export_node(system.get("Security"), "UserID"),
+        "ProcessID": export_node(system.get("Execution"), "ProcessID"),
+    }
+    data = {**export_payload_fields(event.get("EventData")), **export_payload_fields(event.get("UserData"))}  # type: ignore[union-attr]
+    message = event.get("Message") or row.get("Message")  # type: ignore[union-attr]
+    return fields, {**data, "Message": message} if message else data
+
+
+def export_node(value: object, name: str = "") -> object:
+    """Text or attribute of one element in the JSON forms event tools write: a plain value, ``{"#text"}``/
+    ``{"Value"}``, and attributes inline, ``@``-prefixed or under ``#attributes``."""
+    if not isinstance(value, Mapping):
+        return "" if name else value
+    if not name:
+        return next((value[key] for key in ("#text", "Value") if key in value), "")
+    attributes = value.get("#attributes")
+    for holder in (attributes, value):
+        if isinstance(holder, Mapping):
+            for key in (name, f"@{name}"):
+                if key in holder:
+                    return holder[key]
+    return ""

@@ -14,13 +14,12 @@ from ..leveldb import (
     iter_log_records,
     iter_table_records,
 )
-from .app_run import AppRun
+from .app_run import FILE_ERROR_REASON_KO, AppRun
 from .carving import json_fragments, localstorage_text, v8_key_objects, walk_dicts
 from .classify import classify_object
 from .files import GZIP_MAGIC, _inflate_gzip
 
 MAX_GZIP_MEMBERS_PER_CACHE_FILE = 64  # Chromium blockfile data_N files hold many bodies
-_FILE_ERROR_REASON_KO = "이 파일을 처리하다 오류가 나 건너뜀 — 같은 저장소의 나머지 파일은 계속 처리"
 
 
 def read_leveldb_store(run: AppRun, directory: Path) -> None:
@@ -40,11 +39,11 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
     carved: list[tuple[bytes, int, ArtifactRecord]] = []
     local_storage = directory.name.lower() == "leveldb" and directory.parent.name.lower() == "local storage"
     for path in files:
-        data = run.read_bounded(path)
+        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
+        data = run.read_bounded(path, source_format)
         if data is None:
             continue
         stats = ReadStats()
-        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
         try:
             _leveldb_file(run, path, source_format, data, stats, deleted_keys, carved, local_storage=local_storage)
         except LevelDBError as exc:
@@ -53,9 +52,9 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
             try:
                 _carve_blob(run, path, "leveldb-raw", data, offset=0, extra={"carve_scope": "raw-file-after-parse-error"})
             except Exception as raw_exc:  # hostile bytes must not end the store
-                run.parse_error(path, "leveldb-raw", raw_exc, reason_ko=_FILE_ERROR_REASON_KO)
+                run.parse_error(path, "leveldb-raw", raw_exc, reason_ko=FILE_ERROR_REASON_KO)
         except Exception as exc:  # one hostile file must not end the store
-            run.parse_error(path, source_format, exc, reason_ko=_FILE_ERROR_REASON_KO)
+            run.parse_error(path, source_format, exc, reason_ko=FILE_ERROR_REASON_KO)
         finally:
             # Snappy output costs memory and time like bytes read: charged to the app budget.
             run.bytes_read += stats.decompressed_bytes
@@ -152,13 +151,13 @@ def read_cache_store(run: AppRun, directory: Path) -> None:
         files = files[: run.limits.max_store_files]
     run.stores.append({"path": str(directory), "kind": "chromium-cache", "files": len(files), "status": "read"})
     for path in files:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "chromium-cache")
         if not data:
             continue
         try:
             _cache_file(run, path, data)
         except Exception as exc:  # one hostile cache file must not end the store
-            run.parse_error(path, "chromium-cache", exc, reason_ko=_FILE_ERROR_REASON_KO)
+            run.parse_error(path, "chromium-cache", exc, reason_ko=FILE_ERROR_REASON_KO)
 
 
 def _cache_file(run: AppRun, path: Path, data: bytes) -> None:

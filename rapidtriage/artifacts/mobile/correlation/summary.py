@@ -18,6 +18,7 @@ from .actors import (
     build_unified_contact_call_sms_view,
 )
 from .media_timeline import (
+    MAX_MESSAGE_MEDIA_LINKS,
     build_message_media_links,
     build_mobile_correlation_citation_manifest,
     build_mobile_timeline_correlation_profile,
@@ -28,6 +29,8 @@ from .reporting import (
     mobile_correlation_forensic_review,
     mobile_correlation_report_grade_assessment,
 )
+
+MAX_UNIFIED_ACTORS = 200
 
 
 def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[str, object]:
@@ -52,8 +55,12 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
             if optional_text(row.get("schema_version"))
         }
     )
-    message_media_links = build_message_media_links(message_rows, media_rows)
+    message_media_links = build_message_media_links(message_rows, media_rows, limit=MAX_MESSAGE_MEDIA_LINKS + 1)
+    links_truncated = len(message_media_links) > MAX_MESSAGE_MEDIA_LINKS
+    message_media_links = message_media_links[:MAX_MESSAGE_MEDIA_LINKS]
     unified_actor_view = build_unified_contact_call_sms_view(message_rows, contact_rows, call_rows)
+    unified_actor_total = len(unified_actor_view)
+    unified_actor_view = unified_actor_view[:MAX_UNIFIED_ACTORS]
     schema_version_registry = build_schema_version_registry([*message_rows, *app_rows])
     timeline_profile = build_mobile_timeline_correlation_profile(
         message_rows=message_rows,
@@ -61,6 +68,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         contact_rows=contact_rows,
         call_rows=call_rows,
         message_media_links=message_media_links,
+        links_truncated=links_truncated,
     )
     correlation_citation_manifest = build_mobile_correlation_citation_manifest(
         message_rows=message_rows,
@@ -143,6 +151,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         ],
         "message_media_links": message_media_links,
         "media_message_link_count": len(message_media_links),
+        "media_message_links_truncated": links_truncated,
         "mobile_timeline_correlation_profile": timeline_profile,
         "mobile_correlation_citation_manifest": correlation_citation_manifest,
         "mobile_correlation_citation_manifest_hash": correlation_citation_manifest["manifest_sha256"],
@@ -152,6 +161,8 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         ],
         "unified_contact_call_sms_view": unified_actor_view,
         "unified_contact_call_sms_view_count": len(unified_actor_view),
+        "unified_contact_call_sms_view_total": unified_actor_total,
+        "unified_contact_call_sms_view_truncated": unified_actor_total > len(unified_actor_view),
         "mobile_actor_review_profile": actor_review_profile,
         "mobile_actor_citation_manifest": actor_citation_manifest,
         "mobile_actor_citation_manifest_hash": actor_citation_manifest["manifest_sha256"],

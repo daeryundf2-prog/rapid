@@ -126,3 +126,26 @@ def isoformat_from_webkit_micros(value: int | None) -> str | None:
     except (OverflowError, TypeError, ValueError):
         return None
     return moment.isoformat()
+
+
+def evidence_path(base: Path, *parts: str) -> Path:
+    """``base`` joined with ``parts`` as Windows would find it: names compare without case, also on an
+    analysis host whose file system does not (``WINDOWS/system32`` extracted on Linux)."""
+    current = base
+    for index, part in enumerate(parts):
+        exact = current / part
+        if not exact.exists():
+            try:
+                match = next((child for child in current.iterdir() if child.name.casefold() == part.casefold()), None)
+            except OSError:
+                match = None
+            if match is None:
+                return current.joinpath(*parts[index:])
+            exact = match
+        current = exact
+    return current
+
+
+def caseless_glob(pattern: str) -> str:
+    """Windows names are case-insensitive, but globbing on macOS/Linux is not (``REPORT.LNK``, ``$RECYCLE.BIN``)."""
+    return "".join(f"[{char.lower()}{char.upper()}]" if char.isalpha() else char for char in pattern)

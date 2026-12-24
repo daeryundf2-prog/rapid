@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_path
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
@@ -86,7 +86,7 @@ def collect_credential_store_presence(root: Path, provider: str) -> Iterable[Art
     )
     for volume in windows_volumes(root):
         for parts in SYSTEM_PROFILE_HOMES:
-            yield from _credential_home_rows(volume.path.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS, provider)
+            yield from _credential_home_rows(evidence_path(volume.path, *parts), parts[-1], CREDENTIAL_ROOTS, provider)
         yield from _credential_home_rows(volume.path, "(시스템)", SYSTEM_CREDENTIAL_ROOTS, provider)
 
 
@@ -94,7 +94,7 @@ def _credential_home_rows(
     home: Path, owner: str, roots: tuple[tuple[tuple[str, ...], str, str], ...], provider: str
 ) -> Iterable[ArtifactRecord]:
     for parts, family, family_label in roots:
-        base = home.joinpath(*parts)
+        base = evidence_path(home, *parts)
         yield from isolated_rows(
             provider,
             base,

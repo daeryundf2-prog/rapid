@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "windows-os-account"
-PARSER_VERSION = "windows-os-account-v11"
+PARSER_VERSION = "windows-os-account-v12"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(
@@ -52,7 +52,7 @@ SAM_BUILTIN_GROUP_RIDS = {
     "00000222": "Guests",
     "00000223": "Power Users",
     "00000227": "Backup Operators",
-    "0000022F": "Remote Desktop Users",
+    "0000022B": "Remote Desktop Users",
     "0000023D": "Event Log Readers",
 }
 SAM_BUILTIN_GROUP_SIDS = {
@@ -65,6 +65,9 @@ SAM_BUILTIN_GROUP_SIDS = {
     "Event Log Readers": "S-1-5-32-573",
 }
 BUILTIN_SID_NAMES = {sid: name for name, sid in SAM_BUILTIN_GROUP_SIDS.items()}
+ADMINISTRATORS_SID = "S-1-5-32-544"
+# WHY: evidence: Administrators, Account Operators and Backup Operators, whose names Windows translates.
+PRIVILEGED_BUILTIN_SIDS = frozenset({ADMINISTRATORS_SID, "S-1-5-32-548", "S-1-5-32-551"})
 ACCOUNT_HINT_KEYS = (
     "Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
     "Microsoft\\Windows NT\\CurrentVersion\\Winlogon",

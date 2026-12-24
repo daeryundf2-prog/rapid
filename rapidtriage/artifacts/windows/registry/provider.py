@@ -56,7 +56,7 @@ from .recovery_records import (
     build_registry_value_recovery_records,
 )
 from .reg_export import collect_reg_export
-from .software_hive import software_hive_records
+from .software_hive import persistence_records, software_hive_records
 from .summary import build_registry_summary, registry_summary_input
 from .system_hive import system_hive_records
 from .timezone import export_timezone_records
@@ -149,6 +149,8 @@ def collect_registry_hive(
                 values = hive.values(key)
                 key_count += 1
                 value_count += len(values)
+                if int(key.value_count or 0) > len(values):
+                    hive.errors["value-count-mismatch"] += 1
                 yield build_native_key_tree_record(
                     row_context,
                     components,
@@ -294,3 +296,5 @@ def registry_native_semantic_records(context: NativeHiveRowContext) -> Iterable[
         yield from software_hive_records(context)
     elif upper == "NTUSER.DAT":
         yield from ntuser_hive_records(context)
+    elif upper == "DEFAULT":
+        yield from persistence_records(context, prefix="Software\\")

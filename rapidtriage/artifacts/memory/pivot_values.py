@@ -8,11 +8,14 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
+from ..url_redaction import redact_url
 from .constants import (
     BITLOCKER_RECOVERY_KEY_TEXT_RE,
+    EMAIL_TEXT_RE,
     ENVIRONMENT_ANSI_RE,
     ENVIRONMENT_ASSIGNMENT_RE,
     MEMORY_DUMP_PIVOT_LIMIT,
+    MEMORY_DUMP_TERM_LIMIT,
     MEMORY_URL_CONTEXT_CHARS,
     OID_PREFIXES,
     PRINTF_CONVERSION_RE,
@@ -49,7 +52,7 @@ def add_memory_pivot(
     context_preview: str = "",
     classification: Mapping[str, object] | None = None,
 ) -> None:
-    if len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
+    if pivots_full(pivots, pivot_type, value):
         return
     normalized_value = value.strip("\x00\r\n\t ")
     if not normalized_value:
@@ -72,7 +75,10 @@ def add_memory_pivot(
         pivot["value_redacted"] = redact_secret(normalized_value)
         pivot["value_sha256"] = compute_text_sha256(normalized_value)
     else:
-        pivot["value"] = decode_process_candidate_value(pivot_type, normalized_value)
+        redacted_url = redact_url(normalized_value) if pivot_type == "url" else normalized_value
+        if redacted_url != normalized_value:
+            pivot.update({"value_sha256": compute_text_sha256(normalized_value), "url_tokens_redacted": True})
+        pivot["value"] = decode_process_candidate_value(pivot_type, redacted_url)
     if context_preview:
         pivot["context_preview"] = context_preview
     if classification:
@@ -123,6 +129,7 @@ def decode_process_candidate_value(pivot_type: str, value: str) -> object:
 def printable_preview(value: str) -> str:
     cleaned = "".join(character if character.isprintable() else " " for character in value)
     redacted = BITLOCKER_RECOVERY_KEY_TEXT_RE.sub(lambda match: redact_secret(match.group(0)), cleaned)
+    redacted = EMAIL_TEXT_RE.sub(lambda match: redact_secret(match.group(0)), redact_url(redacted))
     return " ".join(redacted.split())[:320]
 
 
@@ -313,10 +320,17 @@ def valid_ipv4(value: str) -> bool:
 def byte_context_preview(data: bytes, start: int, end: int) -> str:
     context_start = max(0, start - MEMORY_URL_CONTEXT_CHARS)
     context_end = min(len(data), end + MEMORY_URL_CONTEXT_CHARS)
-    return printable_preview(data[context_start:context_end].decode("latin-1", errors="ignore"))
+    return printable_preview(decode_ansi_memory_text(data[context_start:context_end]))
 
 
 def text_context_preview(text: str, start: int, end: int) -> str:
     context_start = max(0, start - MEMORY_URL_CONTEXT_CHARS)
     context_end = min(len(text), end + MEMORY_URL_CONTEXT_CHARS)
     return printable_preview(text[context_start:context_end])
+
+
+def pivots_full(pivots: Sequence[Mapping[str, object]], pivot_type: str, value: str = "") -> bool:
+    """Whether no more pivots of this type (for ``suspicious-string``: of this term) are kept."""
+    if pivot_type == "suspicious-string":
+        return sum(1 for pivot in pivots if pivot["type"] == pivot_type and pivot["value"] == value) >= MEMORY_DUMP_TERM_LIMIT
+    return sum(1 for pivot in pivots if pivot["type"] == pivot_type) >= MEMORY_DUMP_PIVOT_LIMIT

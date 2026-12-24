@@ -10,6 +10,7 @@ from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..registry_depth import (
     SECRET_PLACEHOLDER,
+    decode_export_value,
     is_secret_value,
     iter_logical_lines,
     read_export_snapshot,
@@ -26,8 +27,9 @@ from .user_activity import (
     registry_user_activity_profile,
     user_activity_risk_flags,
 )
-from .values import clean_reg_value
+from .values import clean_reg_value, registry_text
 
+RUN_KEY_EXPORT_PATTERN = re.compile(r"(?:^|\\)run(?:once(?:ex)?|services(?:once)?)?(?:\\|$)")
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
 REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"(?:[^"\\]|\\.)+")=(?P<value>.*)$')
 
@@ -46,6 +48,7 @@ def collect_reg_export(
     if not lines:
         return
 
+    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
     current_key = ""
     values: dict[str, str] = {}
     oversized = 0
@@ -56,7 +59,7 @@ def collect_reg_export(
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+                yield from _export_key_records(path, current_key, values, source_hashes, oversized, ansi)
             current_key = key_match.group("key")
             values, oversized = {}, 0
             continue
@@ -66,15 +69,15 @@ def collect_reg_export(
             name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
             values[name] = value_match.group("value")
     if current_key:
-        yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+        yield from _export_key_records(path, current_key, values, source_hashes, oversized, ansi)
 
 
 def _export_key_records(
-    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, ansi: bool
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
     records = [
-        build_registry_record(path, key, values, source_hashes),
+        build_registry_record(path, key, values, source_hashes, ansi=ansi),
         build_registry_user_activity_from_reg(path, key, values, source_hashes),
     ]
     for record in records:
@@ -89,6 +92,8 @@ def build_registry_record(
     key: str,
     values: dict[str, str],
     source_hashes: Mapping[str, str] | None = None,
+    *,
+    ansi: bool = False,
 ) -> ArtifactRecord:
     resolved_hashes = dict(source_hashes or file_hashes(path))
     # R5 L2: PuTTY/WinSCP password values of a .reg export are never copied.
@@ -97,11 +102,11 @@ def build_registry_record(
     artifact_type = "registry-key"
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
-    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+    if RUN_KEY_EXPORT_PATTERN.search(lowered_key):
         artifact_type = "registry-run-key"
-    persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
+    persistence_values = registry_persistence_values(values, ansi=ansi) if artifact_type == "registry-run-key" else []
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
-    risk_flags = registry_risk_flags(key, values)
+    risk_flags = registry_risk_flags(key, {name: export_value_text(value, ansi=ansi) for name, value in values.items()})
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -209,10 +214,17 @@ def build_registry_user_activity_from_reg(
     )
 
 
-def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, object]]:
+def export_value_text(raw_value: str, *, ansi: bool = False) -> str:
+    """A value literal as text; the octets of an expandable or multi string (``hex(2):``, ``hex(7):``) are decoded."""
+    if re.match(r"(?i)hex\([127]\):", raw_value.strip()):
+        return registry_text(decode_export_value(raw_value, ansi=ansi))
+    return clean_reg_value(raw_value)
+
+
+def registry_persistence_values(values: Mapping[str, str], *, ansi: bool = False) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for name, raw_value in sorted(values.items()):
-        command = clean_reg_value(raw_value)
+        command = export_value_text(raw_value, ansi=ansi)
         entries.append(
             {
                 "value_name": name,

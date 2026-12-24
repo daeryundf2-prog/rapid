@@ -8,8 +8,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
+from ...core.sqlite_snapshot import (
+    DatabaseCopy,
+    TolerantConnection,
+    open_sqlite_snapshot,
+)
+from .._shared import (
+    normalize_key,
+    quote_sqlite_identifier,
+    read_prefix,
+    sha256_text,
+    sqlite_table_names,
+)
 from .._walk import sorted_evidence_files
 from .constants import (
     EMAIL_RE,
@@ -22,9 +32,11 @@ from .constants import (
 )
 from .values import (
     boolish,
+    damaged_table_record,
     database_citation,
     first_matching_column,
     first_regex_match,
+    limit_record,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
@@ -174,9 +186,10 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
         schema_profile = sticky_notes_schema_profile(connection, tables)
         emitted = 0
         live_note_hashes: set[str] = set()
+        live_note_texts: set[str] = set()
+        rows_dropped = False
+        tolerant = TolerantConnection(connection)
         for table_name, columns in tables:
-            if emitted >= STICKY_NOTE_ROW_LIMIT:
-                break
             text_column = first_matching_column(columns, ("text", "content", "body", "note", "plain", "payload"))
             if not text_column:
                 continue
@@ -187,16 +200,16 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 "color": first_matching_column(columns, ("color", "theme")),
                 "account": first_matching_column(columns, ("account", "user", "userid", "email")),
             }
-            sql = f'SELECT rowid AS "__rapid_rowid__", * FROM "{table_name}" LIMIT ?'
-            try:
-                rows = connection.execute(sql, (STICKY_NOTE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
-                continue
-            for row in rows:
+            for row in tolerant.execute(f'SELECT rowid AS "__rapid_rowid__", * FROM {quote_sqlite_identifier(table_name)}'):
                 text = optional_text(row[text_column])
                 if not text.strip():
                     continue
+                # WHY: a live row past the row limit is still in the SQLite table; its text must not come back below as a deleted note.
                 live_note_hashes.add(sha256_text(text))
+                live_note_texts.add(" ".join(text.split()))
+                if emitted >= STICKY_NOTE_ROW_LIMIT:
+                    rows_dropped = True
+                    continue
                 emitted += 1
                 yield _sticky_note_record(
                     path,
@@ -208,7 +221,24 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                     citation=citation,
                     schema_profile=schema_profile,
                 )
-        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(database_copy.path, live_note_hashes)):
+            for exc in tolerant.errors:
+                yield damaged_table_record(path, table_name, exc, citation)
+            tolerant.errors.clear()
+        if rows_dropped:
+            yield limit_record(path, "메모 행을", citation, rows_read=emitted, limit_kind="sticky-note-rows")
+        recovered = sticky_note_recovery_candidates(database_copy.path, live_note_hashes, live_note_texts)
+        if len(recovered) > STICKY_NOTE_RECOVERY_LIMIT or database_copy.size > STICKY_NOTE_RECOVERY_SCAN_BYTES:
+            recovered = recovered[:STICKY_NOTE_RECOVERY_LIMIT]
+            yield limit_record(
+                path,
+                "삭제된 메모 후보를",
+                citation,
+                rows_read=len(recovered),
+                limit_kind="sticky-note-recovery",
+                scanned_byte_limit=STICKY_NOTE_RECOVERY_SCAN_BYTES,
+                source_size=database_copy.size,
+            )
+        for candidate_index, candidate in enumerate(recovered):
             yield _recovery_candidate_record(
                 path,
                 candidate,
@@ -286,10 +316,14 @@ def sticky_notes_schema_profile(
     }
 
 
-def sticky_note_recovery_candidates(path: Path, live_text_hashes: set[str]) -> list[dict[str, object]]:
+def sticky_note_recovery_candidates(
+    path: Path, live_text_hashes: set[str], live_texts: Iterable[str] = ()
+) -> list[dict[str, object]]:
+    """Note-like strings of the database file that are no live note, at most one more than the limit."""
     blob = read_prefix(path, STICKY_NOTE_RECOVERY_SCAN_BYTES)
     candidates: list[dict[str, object]] = []
     seen_hashes: set[str] = set(live_text_hashes)
+    live = sorted((text for text in live_texts if text), key=len, reverse=True)
     for encoding, iterator in (
         ("ascii", iter_ascii_strings_with_offsets(blob, minimum=14)),
         ("utf-16le", iter_utf16le_strings_with_offsets(blob, minimum=14)),
@@ -298,6 +332,12 @@ def sticky_note_recovery_candidates(path: Path, live_text_hashes: set[str]) -> l
             cleaned = " ".join(text.split())
             text_hash = sha256_text(cleaned)
             if text_hash in seen_hashes or not looks_like_sticky_note_recovery_text(cleaned):
+                continue
+            # WHY: the SQLite record format stores a live row's columns back to back, so its note text sits inside one longer string run.
+            remainder = cleaned
+            for note in live:
+                remainder = "" if remainder in note else remainder.replace(note, " ")
+            if remainder != cleaned and not looks_like_sticky_note_recovery_text(remainder):
                 continue
             seen_hashes.add(text_hash)
             candidates.append(
@@ -310,7 +350,7 @@ def sticky_note_recovery_candidates(path: Path, live_text_hashes: set[str]) -> l
                     "recovery_reason": "string-fragment-not-present-in-live-note-rows",
                 }
             )
-            if len(candidates) >= STICKY_NOTE_RECOVERY_LIMIT:
+            if len(candidates) > STICKY_NOTE_RECOVERY_LIMIT:
                 return candidates
     return candidates
 

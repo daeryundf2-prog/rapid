@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from .._coverage import unreadable_path_record
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .app_data_profile import package_from_android_data_path
 from .constants import MAX_APP_DATA_FILES, PROVIDER_NAME
@@ -45,6 +46,10 @@ def collect_android_app_data_exports(root: Path, notes: list[str] | None = None)
             left_out += 1
             continue
         emitted += 1
-        yield build_android_app_data_record(path, package)
+        try:
+            record = build_android_app_data_record(path, package)
+        except OSError as exc:
+            record = unreadable_path_record(PROVIDER_NAME, path, exc)
+        yield record
     if left_out and notes is not None:
         notes.append(f"안드로이드 앱 데이터 파일이 상한({MAX_APP_DATA_FILES:,}개)을 넘어 경로순으로 뒤의 {left_out:,}개는 행으로 만들지 않음")

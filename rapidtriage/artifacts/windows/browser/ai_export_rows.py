@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import itertools
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -23,18 +22,18 @@ CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "ite
 def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
     if suffix == ".jsonl":
         payloads: list[Any] = []
-        for line in itertools.islice(io.StringIO(text, newline=""), MAX_AI_CONVERSATION_ROWS):
+        for line in io.StringIO(text, newline=""):
             line = line.strip()
             if not line:
                 continue
             try:
                 payloads.append(json.loads(line))
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
         return payloads
     try:
         return [json.loads(text)]
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return []
 
 

@@ -5,17 +5,20 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
 
+from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy
 from ...core.submission import compute_hashes
+from .._coverage import failed_source_record, truncated_source_record
 from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
-from .constants import LARGE_FILE_HASH_DEFER_BYTES
+from .constants import LARGE_FILE_HASH_DEFER_BYTES, PROVIDER_NAME
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 UNIX_1980, UNIX_2100 = 315_532_800, 4_102_444_800
+CORE_DATA_EPOCH = 978_307_200
 # WHY: format: (Unix seconds of the epoch, units per second); between 1980 and 2100 no two of these ranges overlap.
 SQLITE_TIME_EPOCHS = (
     (0, 1),
@@ -180,7 +183,11 @@ def boolish(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y", "deleted"}
 
 
-def normalize_sqlite_time(value: object) -> str:
+def is_core_data_table(columns: Iterable[str]) -> bool:
+    return any(column.casefold() == "z_pk" for column in columns)
+
+
+def normalize_sqlite_time(value: object, *, core_data: bool = False) -> str:
     """ISO UTC of a numeric time cell whose size fits one known epoch between 1980 and 2100; else the value as text."""
     if value in (None, ""):
         return ""
@@ -189,6 +196,8 @@ def normalize_sqlite_time(value: object) -> str:
             number = Fraction(value)
         except (OverflowError, ValueError):
             return str(value)
+        if core_data and abs(number) < CORE_DATA_EPOCH:
+            number += CORE_DATA_EPOCH
         for epoch_seconds, units_per_second in SQLITE_TIME_EPOCHS:
             seconds = number / units_per_second + epoch_seconds
             if UNIX_1980 <= seconds < UNIX_2100:
@@ -199,3 +208,30 @@ def normalize_sqlite_time(value: object) -> str:
 def redact_note_preview(text: str) -> str:
     preview = " ".join(text.split())[:1200]
     return preview
+
+
+def damaged_table_record(
+    path: Path, table_name: str, error: Exception, citation: Mapping[str, object]
+) -> ArtifactRecord:
+    return failed_source_record(
+        PROVIDER_NAME,
+        path,
+        f"{path.name}의 {table_name} 표를 끝까지 읽지 못했습니다({type(error).__name__}: {str(error)[:200]}). "
+        "읽은 행은 그대로 표시합니다. 원본 데이터베이스를 직접 확인하세요.",
+        reason="table-unreadable",
+        source_table=table_name,
+        **citation,
+    )
+
+
+def limit_record(
+    path: Path, subject_ko: str, citation: Mapping[str, object], *, rows_read: int, **details: object
+) -> ArtifactRecord:
+    return truncated_source_record(
+        PROVIDER_NAME,
+        path,
+        f"{path.name}의 {subject_ko} 상한인 {rows_read:,}건까지만 읽었습니다. 나머지는 원본 파일에서 직접 확인하세요.",
+        rows_read=rows_read,
+        **citation,
+        **details,
+    )

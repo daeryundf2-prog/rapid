@@ -10,11 +10,14 @@ from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.doc_text.decoding import detect_and_decode_text
+from ...core.source_paths import is_folder_sidecar
 from ...core.submission import compute_hashes
 from .constants import (
     HANGUL_RE,
     IMAGE_EXTENSIONS,
     OCR_SIDECAR_MAX_CHARS,
+    SIDECAR_TEXT_MAX_BYTES,
     TRANSLATION_SIDECAR_MAX_CHARS,
 )
 
@@ -95,13 +98,13 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
     stem_candidates = [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
     # The folder is listed only when a stem sidecar exists (most images have none).
-    if any(candidate.is_file() for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
+    if any(is_folder_sidecar(candidate, path) for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
         candidates += stem_candidates
     for candidate, match in candidates:
-        if candidate == path or not candidate.is_file():
+        if candidate == path or not is_folder_sidecar(candidate, path):
             continue
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue
@@ -132,10 +135,10 @@ def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
 
 def load_translation_sidecar(path: Path) -> dict[str, object]:
     for candidate in translation_sidecar_candidates(path):
-        if not candidate.is_file():
+        if not is_folder_sidecar(candidate, path):
             continue
         try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            raw = read_sidecar_text(candidate)
             stat = candidate.stat()
         except OSError:
             continue
@@ -186,3 +189,10 @@ def ocr_quality_metrics(value: str) -> dict[str, object]:
         "whitespace_ratio": round(whitespace_count / max(len(value), 1), 3),
         "korean_text_present": hangul_count > 0,
     }
+
+
+def read_sidecar_text(path: Path) -> str:
+    """A text sidecar decoded by its BOM, UTF-8 or CP949, line ends as ``\\n`` (first 16 MiB)."""
+    with path.open("rb") as handle:
+        text, _codec = detect_and_decode_text(handle.read(SIDECAR_TEXT_MAX_BYTES), final=False)
+    return text.replace("\r\n", "\n").replace("\r", "\n")

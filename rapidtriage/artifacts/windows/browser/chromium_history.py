@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
+from ..._coverage import truncated_source_record
 from ..common import (
     isoformat_from_timestamp,
     isoformat_from_webkit_micros,
@@ -62,10 +63,21 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
         sqlite_freelist_deleted_table_rows,
     )
 
+    limits: set[str] = set()
     try:
-        candidates = sqlite_freelist_deleted_table_rows(source_path)
+        candidates = sqlite_freelist_deleted_table_rows(source_path, limits=limits)
     except (OSError, ValueError):
         return
+    if limits:
+        yield truncated_source_record(
+            provider,
+            source_path,
+            f"삭제된 레코드 후보를 {len(candidates):,}건까지만 읽었습니다(상한 도달: {', '.join(sorted(limits))}). "
+            "나머지는 SQLite 복구 도구로 확인하세요.",
+            rows_read=len(candidates),
+            limit_kind="sqlite-deleted-records",
+            limits_reached=sorted(limits),
+        )
     for candidate in candidates:
         yield ArtifactRecord(
             provider=provider,
@@ -126,17 +138,17 @@ def extract_chromium_history_and_downloads(
             history_rows = [
                 {
                     "source_table": "urls",
-                    "source_row_id": int(row["source_row_id"]),
+                    "source_row_id": browser_int(row["source_row_id"]),
                     "url": row["url"],
                     "title": row["title"] or "",
-                    "visit_count": int(row["visit_count"] or 0),
-                    "typed_count": int(row["typed_count"] or 0),
+                    "visit_count": browser_int(row["visit_count"]) or 0,
+                    "typed_count": browser_int(row["typed_count"]) or 0,
                     "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
                     "last_visit_time_source": "urls.last_visit_time",
                     # 0 is Chromium's LINK core; only NULL is unknown.
                     "transition": "" if row["transition"] is None else str(row["transition"]),
                     "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-                    "visit_duration_micros": int(row["visit_duration"] or 0),
+                    "visit_duration_micros": browser_int(row["visit_duration"]) or 0,
                     "query_hint": extract_query_hint(row["url"] or ""),
                 }
                 for row in connection.execute(
@@ -204,8 +216,8 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         download_id = int(row["id"])
         target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
         url_chain = url_chains.get(download_id, [])
-        total_bytes = int(row["total_bytes"] or 0)
-        state = int(row["state"] or 0)
+        total_bytes = browser_int(row["total_bytes"]) or 0
+        state = browser_int(row["state"]) or 0
         danger_type = browser_int(row["danger_type"])
         rows.append(
             {
@@ -219,7 +231,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "started_at": start_iso(row["start_time"] or None),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
-                "received_bytes": int(row["received_bytes"] or 0),
+                "received_bytes": browser_int(row["received_bytes"]) or 0,
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(state, ""),
                 "danger_type": danger_type,
                 "danger_type_name": (
@@ -318,7 +330,7 @@ def chromium_visit_rows(
         ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
     )
     visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
-    visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
+    visit_url = {browser_int(row["id"]): browser_int(row["url"]) for row in visit_rows}
     records: list[ArtifactRecord] = []
     for row in visit_rows:
         url_id = browser_int(row["url"])
@@ -334,7 +346,7 @@ def chromium_visit_rows(
                 timestamp=webkit_micros_to_iso(row["visit_time"]),
                 timestamp_kind="visited",
                 source_table="visits",
-                source_row_id=int(row["id"]),
+                source_row_id=browser_int(row["id"]),
                 fields={
                     "url": url,
                     "title": title,
@@ -364,7 +376,7 @@ def chromium_search_rows(
         return []
     term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
     last_visit = {
-        int(row["id"]): browser_int(row["last_visit_time"])
+        browser_int(row["id"]): browser_int(row["last_visit_time"])
         for row in connection.execute("SELECT id, last_visit_time FROM urls")
     }
     records: list[ArtifactRecord] = []

@@ -10,7 +10,7 @@ from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ..._shared import read_u16, read_u32
 from ..._walk import iter_evidence_paths
-from ..common import isoformat_from_timestamp
+from ..common import evidence_path, isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
     WER_REPORT_GRADE_BLOCKERS,
@@ -29,10 +29,10 @@ WER_ROOTS = (
 
 def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     candidates: list[Path] = []
-    programdata = root.joinpath(*WER_ROOTS[0])
+    programdata = evidence_path(root, *WER_ROOTS[0])
     if programdata.is_dir():
         candidates.extend(path for path in iter_evidence_paths(programdata, "Report.wer") if path.is_file())
-    users = root / "Users"
+    users = evidence_path(root, "Users")
     if users.is_dir():
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):

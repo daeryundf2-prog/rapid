@@ -10,16 +10,17 @@ from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
 from ..._walk import iter_evidence_paths
+from ..common import caseless_glob
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
 from .values import filetime_to_iso
 
 
 def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    recycle_roots = [path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()]
+    recycle_roots = [path for path in iter_evidence_paths(root, caseless_glob("$Recycle.Bin")) if path.is_dir()]
     for recycle_root in sorted(recycle_roots, key=lambda item: str(item).lower()):
         sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
-        for metadata_path in sorted(iter_evidence_paths(recycle_root, "$I*"), key=lambda item: str(item).lower()):
+        for metadata_path in sorted(iter_evidence_paths(recycle_root, caseless_glob("$I*")), key=lambda item: str(item).lower()):
             if not metadata_path.is_file():
                 continue
             parsed = parse_recycle_bin_i_file(metadata_path)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_path
 from .values import (
     APPDATA_ROAMING,
     base_details,
@@ -59,7 +59,7 @@ def collect_wallpaper_files(root: Path, provider: str) -> Iterable[ArtifactRecor
 
 
 def _user_wallpapers(home: Path, provider: str) -> Iterable[ArtifactRecord]:
-    themes = home.joinpath(*THEMES)
+    themes = evidence_path(home, *THEMES)
     if not themes.is_dir():
         return
     candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]

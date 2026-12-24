@@ -46,8 +46,10 @@ class WindowsOsAccountProvider:
 
 
 def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
-    users_root = root / USER_PROFILE_ROOT
-    if not users_root.is_dir():
+    # WHY: Windows 2000 and XP, and copies of their evidence, keep the profiles in this folder.
+    folders = (root / name for name in (USER_PROFILE_ROOT, "Documents and Settings"))
+    users_root = next((folder for folder in folders if folder.is_dir()), None)
+    if users_root is None:
         return
     ignored = {"all users", "default", "default user", "public", "desktop.ini"}
     yield from collect_homes(

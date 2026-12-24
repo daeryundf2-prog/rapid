@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import datetime
 import struct
 import uuid
@@ -92,7 +93,7 @@ def parse_column_value(column: EseColumn, raw: bytes) -> Any:
     if coltyp in (9, 11, 13):
         return bytes(raw)
     if coltyp in (10, 12):
-        encoding = CODEPAGE_MAP.get(column.codepage, "cp1252")
+        encoding = column_encoding(column.codepage)
         buf = bytes(raw)
         if encoding == "utf-16-le" and len(buf) % 2:
             buf += b"\x00"
@@ -104,3 +105,13 @@ def parse_column_value(column: EseColumn, raw: bytes) -> Any:
     if coltyp == 17:
         return int.from_bytes(raw[:2], "little") if len(raw) >= 2 else None
     return bytes(raw)
+
+
+def column_encoding(codepage: int) -> str:
+    """Python codec of a catalog code page (949 on Korean systems); cp1252 when unset or unknown."""
+    if codepage in CODEPAGE_MAP:
+        return CODEPAGE_MAP[codepage]
+    try:
+        return codecs.lookup(f"cp{codepage}").name
+    except LookupError:
+        return "cp1252"

@@ -8,9 +8,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
+from ...core.sqlite_snapshot import (
+    DatabaseCopy,
+    TolerantConnection,
+    open_sqlite_snapshot,
+)
 from .._shared import normalize_key, sha256_text, sqlite_table_names
-from .._walk import sorted_evidence_files
+from .._walk import evidence_relative_path, sorted_evidence_files
 from .constants import (
     DESKTOP_AI_APP_PATH_TERMS,
     DESKTOP_AI_APP_STORAGE_MARKERS,
@@ -24,9 +28,12 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    damaged_table_record,
     database_citation,
     first_matching_column,
     first_regex_match,
+    is_core_data_table,
+    limit_record,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
@@ -41,7 +48,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DESKTOP_AI_APP_SUFFIXES:
             continue
-        product = infer_desktop_ai_product(path)
+        product = infer_desktop_ai_product(evidence_relative_path(path, root))
         if not product:
             continue
         stat_result = safe_stat(path)
@@ -91,7 +98,7 @@ def collect_desktop_ai_conversation_candidates(
     if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
         return
     message_tables = sqlite_profile.get("message_table_candidates")
-    if not isinstance(message_tables, list) or not message_tables:
+    if not isinstance(message_tables, list) or not (message_tables or sqlite_profile.get("truncated_tables")):
         return
     database_copy = DatabaseCopy()
     # Evidence SQLite is only ever read from a private snapshot copy
@@ -105,10 +112,10 @@ def collect_desktop_ai_conversation_candidates(
         return
     citation = database_citation(path, database_copy)
     emitted = 0
+    rows_dropped = len(message_tables) > DESKTOP_AI_MESSAGE_TABLE_LIMIT or bool(sqlite_profile.get("truncated_tables"))
     with snapshot_stack:
+        tolerant = TolerantConnection(connection)
         for table_profile in message_tables[:DESKTOP_AI_MESSAGE_TABLE_LIMIT]:
-            if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT or not isinstance(table_profile, Mapping):
-                break
             table_name = str(table_profile.get("name") or "")
             columns = [str(column) for column in table_profile.get("columns") or []]
             if not table_name or not columns:
@@ -129,17 +136,24 @@ def collect_desktop_ai_conversation_candidates(
                 ("conversationid", "conversation_id", "chatid", "chat_id", "threadid", "thread_id", "sessionid"),
             )
             sql = sqlite_rows_query(table_name, (content_column, role_column, created_column, conversation_column))
-            try:
-                rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
-                continue
+            rows = tolerant.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted + 1,)).fetchall()
+            for exc in tolerant.errors:
+                yield damaged_table_record(path, table_name, exc, citation)
+            tolerant.errors.clear()
             for row in rows:
                 content = optional_text(row[content_column])
                 if not content.strip():
                     continue
+                if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT:
+                    rows_dropped = True
+                    break
                 role_hint = optional_text(row[role_column]) if role_column else ""
                 conversation_hint = optional_text(row[conversation_column]) if conversation_column else ""
-                created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
+                created_at = (
+                    normalize_sqlite_time(row[created_column], core_data=is_core_data_table(columns))
+                    if created_column
+                    else ""
+                )
                 direction = desktop_ai_message_direction(role_hint, content_column)
                 emitted += 1
                 yield ArtifactRecord(
@@ -183,6 +197,18 @@ def collect_desktop_ai_conversation_candidates(
                         "risk_flags": desktop_ai_conversation_risk_flags(direction, content),
                     },
                 )
+    if rows_dropped:
+        yield limit_record(
+            path,
+            "대화 행을",
+            citation,
+            rows_read=emitted,
+            limit_kind="desktop-ai-messages",
+            row_limit=DESKTOP_AI_MESSAGE_ROW_LIMIT,
+            table_limit=DESKTOP_AI_TABLE_LIMIT,
+            table_count=sqlite_profile.get("table_count"),
+            message_table_limit=DESKTOP_AI_MESSAGE_TABLE_LIMIT,
+        )
 
 
 def infer_desktop_ai_product(path: Path) -> str:
@@ -239,6 +265,9 @@ def desktop_ai_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> dict[s
             table_profile = {"name": table_name, "columns": columns, "row_count": row_count}
             tables.append(table_profile)
             normalized_columns = {normalize_key(column) for column in columns}
+            if is_core_data_table(columns):
+                # WHY: the Core Data SQLite schema prefixes every attribute column with Z (ZROLE, ZCONTENT).
+                normalized_columns |= {column.removeprefix("z") for column in normalized_columns}
             if normalized_columns.intersection({"role", "author", "sender", "content", "text", "message", "prompt", "answer", "response"}):
                 message_candidates.append(table_profile)
     return {

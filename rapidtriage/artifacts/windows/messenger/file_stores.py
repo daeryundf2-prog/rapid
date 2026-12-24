@@ -48,7 +48,9 @@ def read_encrypted_store(run: AppRun, path: Path) -> None:
         return
     sha256, header = run.charged_sha256(path)
     if not sha256:
-        header = read_prefix(path, 16)
+        # WHY: a file that cannot be opened has no header bytes either; it must fail here, not be listed as an empty database.
+        with path.open("rb") as handle:
+            header = handle.read(16)
     try:
         size = path.stat().st_size
     except OSError:
@@ -130,10 +132,10 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
         if path.name.lower() in ("meeting_saved_chat.txt", "chat.txt")
     ][: run.limits.max_store_files]
     for path in logs:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "text")
         if data is None:
             continue
-        text = data.decode("utf-8-sig", errors="replace")
+        text = data.decode("utf-8", errors="surrogateescape")
         meeting_date, previous_seconds = _zoom_folder_start(path.parent.name)
         day_offset = 0
         for message in parse_zoom_chat_log(text):

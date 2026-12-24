@@ -12,7 +12,7 @@ from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import hashed_source_or_refusal, local_name, mapping_field
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
+from ..common import evidence_path, isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
     SYSTEM_REPORT_GRADE_BLOCKERS,
@@ -62,7 +62,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
     행에 적는다 — 판정은 하지 않는다.
     """
     for parts in HOSTS_FILE_PATHS:
-        path = root.joinpath(*parts)
+        path = evidence_path(root, *parts)
         if not path.is_file():
             continue
         try:
@@ -346,7 +346,7 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
 
 def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
     for parts in FIREWALL_LOG_PATHS:
-        path = root.joinpath(*parts)
+        path = evidence_path(root, *parts)
         if not path.is_file():
             continue
         samples: list[dict[str, str]] = []

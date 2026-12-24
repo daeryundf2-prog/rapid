@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, read_prefix, regex_candidates
+from ..._shared import (
+    file_hashes,
+    hashed_source_or_refusal,
+    regex_candidates,
+)
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
 from .constants import (
     ETL_IP_RE,
@@ -88,6 +93,7 @@ def build_eventlog_file_record(
                 ),
             }
         )
+    extra.update(_unread_log_fields(stats))
     if not structure_rows:
         # Chunk/record-candidate rows were counted but not emitted
         # (``--eventlog-structure-rows`` restores them).
@@ -132,6 +138,22 @@ def build_eventlog_file_record(
     )
 
 
+def _unread_log_fields(stats: Mapping[str, int]) -> dict[str, object]:
+    """Why no record of the log was read, or nothing when it was an EVTX file that could be read."""
+    read_errno = int(stats.get("read_error_errno", 0))
+    if not read_errno and not stats.get("invalid_file_signature"):
+        return {}
+    # WHY: a locked, denied or damaged evidence log yields no rows; it must not look like an empty log.
+    return {
+        "parser_error": True,
+        "reason": "unreadable" if read_errno else "invalid-evtx-signature",
+        **({"errno": read_errno} if read_errno else {}),
+        "error": os.strerror(read_errno) if read_errno else "EVTX file signature (ElfFile) missing; no record was read",
+        "collection_status": "unreadable-partial",
+        "native_parse_status": "unreadable" if read_errno else "invalid-file-signature",
+    }
+
+
 def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool) -> dict[str, object]:
     """Chunks and bytes the EVTX file header declares against what the file holds."""
     declared_chunks = int(stats["declared_chunk_count"])
@@ -159,12 +181,24 @@ def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool)
             f"실제 데이터는 오프셋 {data_end}에서 끝나며, 누락 청크 {missing_chunks}개·"
             f"불완전 청크 {short_chunks}개입니다. 누락 구간의 레코드는 집계되지 않았습니다."
         )
+    undeclared = int(stats.get("undeclared_active_chunk_count", 0))
+    if undeclared:
+        fields["native_undeclared_active_chunk_count"] = undeclared
+        fields["native_dirty_header_note_ko"] = (
+            f"파일 헤더가 갱신 전(dirty) 상태라 선언된 청크 {declared_chunks}개 뒤에 레코드 ID가 "
+            f"이어지는 청크 {undeclared}개를 정상(live) 청크로 읽었습니다."
+        )
     return fields
 
 
 def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
+    source = hashed_source_or_refusal(
+        PROVIDER_NAME, path, algorithms=("sha256",), retain=ETL_SCAN_LIMIT
+    )
+    if isinstance(source, ArtifactRecord):
+        return source
     stat_result = path.stat()
-    blob = read_prefix(path, ETL_SCAN_LIMIT)
+    blob = source.read()
     strings = unique_texts([*extract_ascii_strings(blob), *extract_utf16le_strings(blob)])
     provider_hints = [hint for hint in ETL_PROVIDER_HINTS if any(hint.lower() in value.lower() for value in strings)]
     url_candidates = regex_candidates(strings, ETL_URL_RE)[:50]
@@ -173,7 +207,7 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
     trace_families = etl_trace_families(provider_hints, strings)
     validation_checks = {
         "source_file_readable": bool(blob),
-        "bounded_scan_completed": len(blob) <= ETL_SCAN_LIMIT,
+        "bounded_scan_completed": len(blob) >= source.size,
         "provider_hints_present": bool(provider_hints),
         "trace_decoder_available": False,
         "trusted_etl_parser_diff_available": False,
@@ -188,13 +222,15 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "etl",
-            "source_hashes": file_hashes(path),
-            "size": stat_result.st_size,
+            "source_hashes": source.hashes,
+            "size": source.size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp_source": "etl_file_modified_at",
             "channel_hint": channel_hint_from_path(path),
             "scan_bytes": len(blob),
+            "scan_truncated": len(blob) < source.size,
+            "unscanned_bytes": max(0, source.size - len(blob)),
             "provider_hints": provider_hints[:50],
             "trace_families": trace_families,
             "url_candidates": url_candidates,

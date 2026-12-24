@@ -102,10 +102,10 @@ def extract_firefox_history(
                 history_rows.append(
                     {
                         "source_table": "moz_places",
-                        "source_row_id": int(row["source_row_id"]),
+                        "source_row_id": browser_int(row["source_row_id"]),
                         "url": row["url"],
                         "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
+                        "visit_count": browser_int(row["visit_count"]) or 0,
                         "last_visited_at": isoformat_from_unix_micros(row["last_visit_date"]),
                         "last_visit_time_source": "moz_historyvisits.visit_date",
                         "typed_count": 0,
@@ -130,7 +130,7 @@ def firefox_places_reader(context: BrowserRowContext):
         places: dict[int, tuple[str, str, str]] = {}
         select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
         for row in connection.execute(f"SELECT {select} FROM moz_places ORDER BY id"):
-            place_id = int(row["id"])
+            place_id = browser_int(row["id"])
             url = str(row["url"] or "")
             title = str(row["title"] or "")
             domain = normalize_host(safe_parse_url(url).netloc)
@@ -158,7 +158,7 @@ def firefox_places_reader(context: BrowserRowContext):
         if sqlite_table_exists(connection, "moz_historyvisits"):
             select = select_columns(connection, "moz_historyvisits", ("id", "place_id", "visit_date", "visit_type", "from_visit"))
             visits = list(connection.execute(f"SELECT {select} FROM moz_historyvisits ORDER BY visit_date, id"))
-            visit_place = {int(row["id"]): browser_int(row["place_id"]) for row in visits}
+            visit_place = {browser_int(row["id"]): browser_int(row["place_id"]) for row in visits}
             for row in visits:
                 place_id = browser_int(row["place_id"])
                 url, title, domain = places.get(place_id or -1, ("", "", ""))
@@ -172,7 +172,7 @@ def firefox_places_reader(context: BrowserRowContext):
                         timestamp=unix_micros_to_iso(row["visit_date"]),
                         timestamp_kind="visited",
                         source_table="moz_historyvisits",
-                        source_row_id=int(row["id"]),
+                        source_row_id=browser_int(row["id"]),
                         fields={
                             "url": url,
                             "title": title,

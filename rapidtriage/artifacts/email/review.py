@@ -22,7 +22,8 @@ def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object
     flags: list[str] = []
     if any(token in lowered for token in ("password", "otp", "invoice", "wire", "payment", "credential")):
         flags.append("sensitive-email-content")
-    if attachments:
+    # WHY: an image the body shows through its Content-ID (RFC 2392) is part of the letter, unless the sender declared it an attachment.
+    if any(not item.get("inline") or item.get("content_disposition") == "attachment" for item in attachments):
         flags.append("email-attachments")
     return flags
 

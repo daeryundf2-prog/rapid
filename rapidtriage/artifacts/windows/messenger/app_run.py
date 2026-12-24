@@ -18,6 +18,7 @@ from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
 PARSER_VERSION = "windows-messenger-v1"
+FILE_ERROR_REASON_KO = "이 파일을 처리하다 오류가 나 건너뜀 — 같은 저장소의 나머지 파일은 계속 처리"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -151,18 +152,20 @@ class AppRun:
             )
         )
 
-    def read_bounded(self, path: Path) -> bytes | None:
+    def read_bounded(self, path: Path, source_format: str) -> bytes | None:
+        """Bytes of one file, or ``None``; a file that cannot be read (locked, I/O error) is recorded and the store goes on."""
         try:
             size = path.stat().st_size
-        except OSError:
+            to_read = min(size, self.limits.max_file_bytes)
+            if size > self.limits.max_file_bytes:
+                self.cap("file-byte-cap")
+            if not self.can_read(to_read):
+                return None
+            with path.open("rb") as handle:
+                data = handle.read(to_read)
+        except OSError as exc:
+            self.parse_error(path, source_format, exc, reason_ko=FILE_ERROR_REASON_KO)
             return None
-        to_read = min(size, self.limits.max_file_bytes)
-        if size > self.limits.max_file_bytes:
-            self.cap("file-byte-cap")
-        if not self.can_read(to_read):
-            return None
-        with path.open("rb") as handle:
-            data = handle.read(to_read)
         self.bytes_read += len(data)
         return data
 

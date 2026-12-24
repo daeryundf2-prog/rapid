@@ -475,4 +475,12 @@ def registry_transaction_disclosure(evidence: Mapping[str, object]) -> dict[str,
             "status": status,
             "message_ko": "트랜잭션 로그가 있으나 하이브보다 새로운 시퀀스는 없습니다(재생하지 않음).",
         }
+    if evidence.get("hive_dirty"):
+        return {
+            "status": "dirty-hive-log-missing",
+            "message_ko": (
+                "하이브 쓰기가 끝나지 않은 상태(dirty)인데 인접 트랜잭션 로그가 없습니다. "
+                "최근 키·값 변경이 빠졌는지 확인할 수 없습니다."
+            ),
+        }
     return {"status": status, "message_ko": "인접 트랜잭션 로그 없음 — 하이브 파일 상태 그대로 해석했습니다."}

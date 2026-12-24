@@ -9,7 +9,11 @@ from pathlib import Path
 
 from ....core.collector_errors import classify_collector_error
 from ....core.models import ArtifactRecord
-from ....core.sqlite_snapshot import SqliteSourceChangedError, sqlite_snapshot_reference
+from ....core.sqlite_snapshot import (
+    SqliteSourceChangedError,
+    TolerantConnection,
+    sqlite_snapshot_reference,
+)
 from ..common import open_sqlite_snapshot
 from .constants import PARSER_VERSION
 from .values import SQLITE_HEADER
@@ -28,6 +32,8 @@ from .values import SQLITE_HEADER
 
 BROWSER_ROW_PARSER = "browser-profile-rows-v1"
 BROWSER_NULL_FILL_RATIO = 0.5
+# WHY: one damaged page fails every later query over the same evidence table; more copies of that row add nothing.
+BROWSER_SQLITE_ERROR_ROWS = 5
 
 
 class BrowserRowContext:
@@ -178,7 +184,10 @@ def browser_sqlite_rows(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            records = reader(connection, resolved)
+            tolerant = TolerantConnection(connection)
+            records = reader(tolerant, resolved)
+        for exc in tolerant.errors[:BROWSER_SQLITE_ERROR_ROWS]:
+            errors.append(browser_parse_error_record(context, resolved, reason="손상된 페이지의 행을 읽지 못함", error=exc))
         # Rows that exist only in the WAL are not covered by the database hash;
         # every row names the file set (database + WAL) it was read from.
         snapshot = sqlite_snapshot_reference(provenance)
@@ -216,7 +225,7 @@ def read_profile_json(
     data = profile.get("data") or b""
     try:
         payload = json.loads(bytes(data).decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (ValueError, RecursionError) as exc:
         errors.append(browser_parse_error_record(context, resolved, reason="JSON 파싱 실패", error=exc))
         return None
     return payload if isinstance(payload, Mapping) else None

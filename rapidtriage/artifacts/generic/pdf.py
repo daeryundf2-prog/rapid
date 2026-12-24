@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 
 from .._shared import find_bytes
+from .ole import document_bytes
 from .values import W3CDTF_ZONE_RE, unique_values
 
 PDF_INFO_KEYS = {
@@ -30,9 +31,9 @@ PDF_OBJSTM_MAX_BYTES = 64 * 1024 * 1024
 PDF_XREF_ROW_RE = re.compile(rb"\d{10} \d{5} [nf]")
 
 
-def pdf_document_profile(path: Path) -> dict[str, object]:
+def pdf_document_profile(path: Path, content: bytes | None = None) -> dict[str, object]:
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with document_bytes(path, content) as data:
             return pdf_profile_from_bytes(data)
     except (OSError, ValueError) as exc:
         return {
