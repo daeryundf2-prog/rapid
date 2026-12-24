@@ -160,9 +160,18 @@ AI_SERVICE_DOMAIN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 M365_COPILOT_CHAT_HOST = "m365.cloud.microsoft"
 M365_COPILOT_CHAT_PATH = "/chat"
 QUERY_HINT_KEYS = ("q", "query", "prompt", "text", "message", "ask", "p")
-# Query field that holds the search words, by the search engine host it belongs to.
-SEARCH_QUERY_KEYS = {"google.": "q", "bing.com": "q", "duckduckgo.com": "q", "naver.com": "query", "daum.net": "q", "yahoo.": "p"}
-SEARCH_HOST_HINTS = tuple(SEARCH_QUERY_KEYS)
+# Result pages of web search engines: host, first folder of the path, and the query field with the search words.
+# WHY: other pages of the same companies have a field of that name for something else (a mail or file search, a text to
+# translate, the token of a "not a robot" page).
+SEARCH_PAGES = (
+    (re.compile(r"(?:(?:www|m|news|images|scholar|books)\.)?google\.(?:com|[a-z]{2}|com?\.[a-z]{2})"), {"", "search", "webhp", "news", "scholar", "books", "imghp"}, "q"),
+    (re.compile(r"(?:[a-z]{2,3}\.)?bing\.com"), {"search", "news", "images", "videos", "shop"}, "q"),
+    (re.compile(r"(?:(?:html|lite|www)\.)?duckduckgo\.com"), {"", "html", "lite"}, "q"),
+    (re.compile(r"(?:m\.)?search\.naver\.com"), {"search.naver"}, "query"),
+    (re.compile(r"(?:m\.)?search\.daum\.net"), {"search", "nate"}, "q"),
+    (re.compile(r"(?:[a-z.]+\.)?search\.yahoo\.(?:com|co\.jp)"), {"search"}, "p"),
+)
+SEARCH_HOST_HINTS = ("google.", "bing.com", "duckduckgo.com", "naver.com", "daum.net", "yahoo.")
 EMAIL_HOST_HINTS = ("mail.google.com", "outlook.live.com", "outlook.office.com", "mail.naver.com", "mail.daum.net")
 SOCIAL_HOST_HINTS = ("facebook.com", "instagram.com", "x.com", "twitter.com", "threads.net", "linkedin.com")
 CLOUD_HOST_HINTS = ("drive.google.com", "onedrive.live.com", "dropbox.com", "icloud.com", "box.com")

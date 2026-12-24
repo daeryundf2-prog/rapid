@@ -30,6 +30,7 @@ from rapidtriage.artifacts.windows.browser.chromium_history import (
     extract_chromium_history_and_downloads,
 )
 from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
+from rapidtriage.artifacts.windows.browser.urls import search_term
 
 UNIX_S = 1_700_000_000
 WEBKIT_US = 13_344_473_600_000_000
@@ -456,6 +457,22 @@ class WebDataTests(unittest.TestCase):
                     cookies.firefox_cookie_reader,
                 )
                 self.assertEqual((row["expires_at"], row["created_at"], row["expiry_raw"], row["is_persistent"]), (INSTANT, INSTANT, expiry, True))
+
+
+class SearchTermTests(unittest.TestCase):
+    def test_only_the_result_page_of_a_search_engine_has_a_search_term(self) -> None:
+        for url, term in (
+            ("https://www.google.com/search?q=lock+box&hl=ko", "lock box"), ("https://www.google.co.kr/webhp?hl=ko#q=lock", "lock"),
+            ("http://www.bing.com/news/search?q=lock&FORM=X", "lock"), ("https://m.search.naver.com/search.naver?query=lock", "lock"),
+            ("https://kr.search.yahoo.com/search?p=lock", "lock"), ("https://duckduckgo.com/?q=lock", "lock"),
+            ("https://www.google.com/sorry/index?continue=https://www.google.com/search&q=EgRyZXN0GM7", ""),
+            ("https://www.google.com/url?q=https://a.example/", ""), ("https://mail.google.com/mail/u/0/?q=from:kim", ""),
+            ("https://drive.google.com/drive/search?q=plan", ""), ("https://translate.google.com/?q=hello", ""),
+            ("https://www.google.com/maps?q=37.5,127.0", ""), ("https://www.notgoogle.com/search?q=lock", ""),
+            ("https://cafe.naver.com/list?query=lock", ""), ("https://mail.yahoo.com/d/search?p=2", ""),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(search_term(url), term)
 
 
 class FirefoxPlacesTests(unittest.TestCase):

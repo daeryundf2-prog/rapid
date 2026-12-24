@@ -16,7 +16,7 @@ from .constants import (
     M365_COPILOT_CHAT_PATH,
     QUERY_HINT_KEYS,
     SEARCH_HOST_HINTS,
-    SEARCH_QUERY_KEYS,
+    SEARCH_PAGES,
     SOCIAL_HOST_HINTS,
 )
 
@@ -154,10 +154,10 @@ def extract_query_hint(url: str) -> str:
 def search_term(url: str) -> str:
     """What was searched for at a search engine, by the address of its result page; empty for any other address."""
     parts = safe_parse_url(url)
-    host = normalize_host(parts.netloc)
-    key = next((name for token, name in SEARCH_QUERY_KEYS.items() if token in host), "")
-    if not key or parts.path.rstrip("/") == "/url":
-        return ""  # google.com/url is the redirect of a result, and its "q" the address behind it
+    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
+    key = next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+    if not key:
+        return ""
     # WHY: a result page that changes its search in place keeps the first one in the query and puts the last behind "#".
     terms = (" ".join(parse_qs(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
     return next(filter(None, terms), "")[:240]
