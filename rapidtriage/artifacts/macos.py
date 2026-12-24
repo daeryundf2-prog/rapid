@@ -23,6 +23,7 @@ from ._shared import (
     file_hashes,
     hashed_source_or_refusal,
     plist_text,
+    read_numbers,
     regex_candidates,
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
@@ -46,7 +47,6 @@ from .windows.browser.row_records import (
     browser_parse_error_record,
     sqlite_failure_reason,
 )
-from .windows.browser.values import stored_int
 from .windows.common import open_sqlite_snapshot
 
 PARSER_VERSION = "macos-system-v3"
@@ -393,12 +393,14 @@ def extract_safari_history(
                 ORDER BY last_visit_time DESC, url ASC
                 """
             ):
+                numbers, unread = read_numbers(visit_count=row["visit_count"])
                 rows.append(
                     {
                         "url": row["url"],
                         "title": row["title"] or "",
-                        "visit_count": stored_int(row["visit_count"]),
+                        **numbers,
                         "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
+                        **unread,
                     }
                 )
             return rows

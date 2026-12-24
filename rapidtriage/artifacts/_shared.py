@@ -382,6 +382,31 @@ def plist_date_text(value: dt.datetime) -> str:
     return value.replace(tzinfo=dt.timezone.utc).isoformat()
 
 
+def read_numbers(**cells: object) -> tuple[dict[str, int | None], dict[str, object]]:
+    """``(values, note)`` of number cells: an absent value is 0, one that holds no number is None and named in ``note``.
+
+    SQLite keeps text, bytes or infinity in any column. ``note`` is empty or goes into the row as it is."""
+    values: dict[str, int | None] = {}
+    for name, cell in cells.items():
+        try:
+            values[name] = int(cell or 0)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            values[name] = None
+    return values, unread_note(name for name, value in values.items() if value is None)
+
+
+def unread_note(names: Iterable[str]) -> dict[str, object]:
+    """Row fields that say which values the evidence holds but nobody could read."""
+    unread = list(names)
+    return {"unread_fields": unread, "unread_note_ko": f"확인 못 함(원본 값 손상): {', '.join(unread)}"} if unread else {}
+
+
+def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, int | None], dict[str, object]]:
+    """Numbers and note of a row made with :func:`read_numbers`, for a row derived from it."""
+    unread = [name for name in names if name in (row.get("unread_fields") or ())]  # type: ignore[operator]
+    return {name: None if name in unread else int(row.get(name) or 0) for name in names}, unread_note(unread)  # type: ignore[call-overload]
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())

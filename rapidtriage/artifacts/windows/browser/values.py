@@ -190,12 +190,9 @@ def browser_int(value: object) -> int | None:
         return None
 
 
-def stored_int(value: object) -> int:
-    """Whole number of a history cell, 0 for one that holds none: SQLite keeps text, bytes or infinity in any column."""
-    try:
-        return int(value or 0)  # type: ignore[call-overload]
-    except (TypeError, ValueError, OverflowError):
-        return 0
+def row_number(value: object) -> int | None:
+    """Row id of a table; None for a cell that holds no whole number."""
+    return value if isinstance(value, int) else browser_int(value)
 
 
 def epoch_offset_to_iso(epoch: dt.datetime, value: object, unit: dt.timedelta) -> str | None:

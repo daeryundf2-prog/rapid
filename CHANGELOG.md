@@ -850,7 +850,9 @@
     any notice. The rows before, between and after the damage are read now, and a `collection-error` row names
     the table, the number of rows read, and that the rest could not be checked.
   - A web address that is not valid UTF-8, or text in a number column, emptied the whole Chrome, Firefox or
-    Safari history. Only that value is affected now (undecodable bytes show as `�`, such a number as 0).
+    Safari history. Only that value is affected now (undecodable bytes show as `�`).
+  - A number that cannot be read (visit count, size, duration, state, KakaoTalk message type) is empty with
+    `unread_fields` and 확인 못 함, no longer 0.
   - A JSON file nested too deeply or a cut property list emptied all rows of its kind (file system, system,
     media, KakaoTalk for Mac, cloud, event logs, memory). It is named as unread now. A collector that still
     stops early keeps the rows it found: `collection_status` is `unreadable-partial`, no longer `failed-isolated`.

@@ -10,9 +10,11 @@ import unittest
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.artifacts import clear_collect_cache
+from rapidtriage.artifacts.kakaotalk_messages import message_details
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.sqlite_salvage import readable_copy
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
@@ -153,6 +155,45 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
                 self.assertEqual(kept["browser-history"], whole["browser-history"] + 1)
                 self.assertEqual(kept["browser-visit"], whole["browser-visit"])
                 self.assertEqual(summary["parser_error_count"], 0)
+
+    def test_a_number_nobody_could_read_is_not_a_zero(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)",
+            "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 'abc', 1, 13300000000000000, 5)",
+            "UPDATE urls SET visit_count = 'abc' WHERE id = 3",
+            "UPDATE urls SET visit_count = 0 WHERE id = 4",
+            "UPDATE visits SET visit_duration = 9e999 WHERE id = 5",
+        )
+
+        rows = run_artifact_collection(self.root, kind="browser", use_cache=False)["artifacts"]
+
+        def row(kind: str, number: int) -> dict:
+            [found] = [item["details"] for item in rows if item["artifact_type"] == kind and item["details"]["source_row_id"] == number]
+            return found
+
+        damaged = row("browser-history", 3)
+        self.assertIsNone(damaged["visit_count"])
+        self.assertEqual((damaged["typed_count"], damaged["unread_fields"]), (0, ["visit_count"]))
+        self.assertIn("확인 못 함", damaged["unread_note_ko"])
+        zero = row("browser-history", 4)
+        self.assertEqual(zero["visit_count"], 0)
+        self.assertNotIn("unread_fields", zero)
+        visit = row("browser-visit", 5)
+        self.assertEqual((visit["visit_duration_micros"], visit["visit_duration_seconds"]), (None, None))
+        self.assertEqual(visit["unread_fields"], ["visit_duration_micros"])
+        download = row("browser-download", 1)
+        self.assertEqual((download["total_bytes"], download["received_bytes"], download["unread_fields"]), (None, 5, ["total_bytes"]))
+        [profile] = [item["details"] for item in rows if item["artifact_type"] == "browser-history-downloads"]
+        [copied] = [item for item in profile["unified_timeline"] if item["url"] == "http://site3.kr/"]
+        self.assertEqual((copied["visit_count"], copied["unread_fields"]), (None, ["visit_count"]))
+
+    def test_an_unread_kakaotalk_message_type_is_not_called_undeleted(self) -> None:
+        result = SimpleNamespace(matched=None, path=self.base / "chatLogs_1.edb", decrypted_sha256="")
+        for kind, expected in (("abc", (None, "확인 못 함(메시지 종류 값 손상)")), (1, (1, "")), (None, (0, ""))):
+            with self.subTest(kind):
+                details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
+                self.assertEqual((details["message_type"], details["deleted_state"]), expected)
 
     def test_a_damaged_history_page_keeps_the_other_visits(self) -> None:
         chrome_history(
