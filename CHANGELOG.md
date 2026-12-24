@@ -864,6 +864,15 @@
   signature-mismatch flags or the cluster-residue note. ShimCache picks the Windows 8/8.1/10/10-Creators layout
   from the header-size DWORD (0x80/0x30/0x34), so a Windows 10 cache whose second entry starts at 0x80 is no
   longer decoded as Windows 8.1 with its first entry dropped.
+- Report outputs: the whole-run artifact workbook gives each `details` field of an artifact row its own
+  column (labels and timestamp-first order apply; nested values are JSON, not Python text), and its cover
+  states that the time basis differs by row and names the evidence time zone the run recorded instead of
+  always saying UTC. A run import with a case ID such as `CASE 01` files its rows under the normalized
+  `CASE-01` case instead of failing. `timeline-export --reviewed-status` stops with an error instead of
+  silently filtering on review marks run timeline events never carry. Case reports read the run audit past
+  a long `provenance.media_hash_files` list, so the tool version and source hash are no longer reported as
+  unknown for runs with many hashed media files. The telemetry export writes `events.jsonl` as the exact
+  bytes its manifest hash covers on every platform.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,

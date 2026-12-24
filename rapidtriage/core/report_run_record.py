@@ -35,15 +35,24 @@ FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 
 
 def load_run_audit(output_dir: Path) -> dict[str, object] | None:
-    """The audit of the run in ``output_dir`` without its output list; ``None`` when absent or unreadable.
+    """The audit of the run in ``output_dir`` without its output list and per-file media hash rows;
+    ``None`` when absent or unreadable.
 
-    WHY: the output list holds one entry per extracted evidence file and can reach hundreds of
-    megabytes, so reading stops at that key (the writer indents the top level by two spaces)."""
+    WHY: the output list and ``provenance.media_hash_files`` hold one entry per evidence file and can
+    reach hundreds of megabytes, so reading stops at the output list and skips the media rows (the
+    writer indents the top level by two spaces, provenance members by four)."""
     head: list[str] = []
     size = 0
+    skipping_media_rows = False
     try:
         with (output_dir / RUN_AUDIT_NAME).open(encoding="utf-8") as handle:
             for line in handle:
+                if skipping_media_rows:
+                    skipping_media_rows = line.rstrip() not in ("    ],", "    ]")
+                    continue
+                if line.startswith('    "media_hash_files": '):
+                    skipping_media_rows = line.rstrip().endswith("[")
+                    continue
                 if line.startswith('  "integrity":'):
                     head.append('  "integrity": {}\n}')
                     break

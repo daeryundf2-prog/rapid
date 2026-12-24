@@ -123,13 +123,11 @@ class ArtifactExportJobTests(unittest.TestCase):
             finally:
                 workbook.close()
 
-    def _cover(self, source: dict[str, object]) -> dict[str, object]:
+    def _cover(self, source: dict[str, object], **summary_fields: object) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            (root / "rapidtriage-run-summary.json").write_text(
-                json.dumps({"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source}),
-                encoding="utf-8",
-            )
+            summary = {"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source, **summary_fields}
+            (root / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
             store = RunJobStore()
             result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
             workbook = load_workbook(result["output"])
@@ -156,6 +154,14 @@ class ArtifactExportJobTests(unittest.TestCase):
     def test_cover_of_a_folder_claims_no_hash(self) -> None:
         cover = self._cover({"type": "folder", "source_path": "/cases/out/stage/fs"})
         self.assertEqual((cover["증거명"], cover["무결성 상태"]), ("fs", "미확인"))
+
+    def test_cover_time_basis_is_per_row_and_names_the_recorded_evidence_zone(self) -> None:
+        zone = {"evidence_timezone": {"name": "Korea Standard Time", "utc_offset": "+09:00"}}
+        basis = self._cover({"type": "folder"}, disclosures={"timezone": zone})["시간 기준"]
+        self.assertFalse(basis.startswith("UTC."))
+        self.assertIn("행마다 다름", basis)
+        self.assertIn("증거 시스템 시간대: Korea Standard Time (+09:00)", basis)
+        self.assertIn("증거 시스템 시간대: 알 수 없음(기록 없음)", self._cover({"type": "folder"})["시간 기준"])
 
     def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
