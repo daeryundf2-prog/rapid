@@ -12,7 +12,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.windows import eventlog
 
-from .test_parser_quality_eventlog import (
+from tests.test_parser_quality_eventlog import (
     BASE_TIME,
     SECURITY,
     Event,
