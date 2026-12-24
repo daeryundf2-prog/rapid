@@ -120,19 +120,20 @@ def _network_profile(
         )
 
 
-def channel_hints_ssid(raw: object) -> str:
-    """SSID from ``MetaData\\Channel Hints`` (DWORD length + SSID bytes); ``""`` when not decodable."""
+def channel_hints_ssid(raw: object) -> dict[str, str]:
+    """SSID of ``MetaData\\Channel Hints`` (DWORD length + SSID bytes): text, guessed encoding and the bytes as hex.
+
+    An SSID is up to 32 bytes without a declared encoding (IEEE 802.11). Korean routers can send CP949 names.
+    """
     data = as_bytes(raw)
-    if len(data) < 5:
-        return ""
     length = int.from_bytes(data[:4], "little")
-    if not 0 < length <= 32 or len(data) < 4 + length:
-        return ""
-    ssid = data[4 : 4 + length]
-    try:
-        return ssid.decode("utf-8")
-    except UnicodeDecodeError:
-        return ssid.decode("latin-1")
+    ssid = data[4 : 4 + length] if 0 < length <= 32 and len(data) >= 4 + length else b""
+    for encoding in ("utf-8", "cp949", "latin-1") if ssid else ():
+        try:
+            return {"ssid": ssid.decode(encoding), "ssid_encoding": encoding, "ssid_hex": ssid.hex()}
+        except UnicodeDecodeError:
+            continue
+    return {"ssid": "", "ssid_encoding": "", "ssid_hex": ""}
 
 
 def wlan_profile_rows(source: KeySource) -> Iterable[DepthRow]:
@@ -142,13 +143,14 @@ def wlan_profile_rows(source: KeySource) -> Iterable[DepthRow]:
         for profile in source.subkeys(profiles) if profiles is not None else []:
             metadata = source.key(f"{profile.rel}\\MetaData")
             meta = metadata.values if metadata is not None else {}
-            ssid = channel_hints_ssid(meta.get("Channel Hints"))
+            hint = channel_hints_ssid(meta.get("Channel Hints"))
+            ssid = hint["ssid"]
             yield last_written_row(
                 "registry-wlan-profile",
                 "무선 프로필(WlanSvc)",
                 profile,
                 {
-                    "ssid": ssid,
+                    **hint,
                     "ssid_source": "channel-hints" if ssid else "",
                     "profile_guid": profile.name,
                     "interface_guid": interface.name,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,9 +12,14 @@ from ..._shared import normalized_diff_value
 from ..row_values import first_alias
 from .constants import EXECUTABLE_SUFFIXES, PREFETCH_HEADER_NAME_CHARS
 
+# WHY: format: an operation Prefetch file is ``Op-<EXE>-<path hash>-<operation ID>.pf``.
+OPERATION_PREFETCH_RE = re.compile(r"^Op-(?P<executable>.+)-(?P<hash>[0-9A-F]{8})-[0-9A-F]{8}$", re.IGNORECASE)
+
 
 def executable_hint(name: str) -> str:
     stem = Path(name).stem
+    if operation := OPERATION_PREFETCH_RE.match(stem):
+        return operation["executable"]
     if "-" not in stem:
         return stem
     return stem.rsplit("-", 1)[0]
@@ -45,6 +51,8 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
 
 def prefetch_hash_hint(name: str) -> str:
     stem = Path(name).stem
+    if operation := OPERATION_PREFETCH_RE.match(stem):
+        return operation["hash"]
     if "-" not in stem:
         return ""
     return stem.rsplit("-", 1)[1]

@@ -451,7 +451,7 @@ def map_container_row(
                 "title": "",
                 "domain": host_of(url),
                 "visit_count": row.get("AccessCount") or 0,
-                "typed_count": 0,
+                "typed_count": None,
                 "hidden": False,
             }
         )

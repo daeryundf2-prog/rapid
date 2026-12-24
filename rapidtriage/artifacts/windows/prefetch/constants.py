@@ -4,7 +4,7 @@ from __future__ import annotations
 
 PREFETCH_ROOT = ("Windows", "Prefetch")
 PROVIDER_NAME = "windows-prefetch"
-PARSER_VERSION = "prefetch-inventory-v10"
+PARSER_VERSION = "prefetch-inventory-v11"
 QC_PREP_PREFETCH_ITEM = 31
 QC_PREP_PREFETCH_GOAL = (
     "Deepen Prefetch version 17/23/26/30/31 support, compressed PF handling, "
@@ -46,8 +46,9 @@ MAX_PREFETCH_FILE_BYTES = 64 * 1024 * 1024
 MAX_PREFETCH_REFERENCE_ROWS = 65_536
 MAX_PREFETCH_DIRECTORY_STRINGS = 4_096
 MAM_ALGORITHM_XPRESS_HUFFMAN = 4
-# Trace-chain entry size: 12 bytes before Windows 8 (v17/v23), 8 bytes after.
-PREFETCH_TRACE_CHAIN_ENTRY_SIZE = {17: 12, 23: 12, 26: 8, 30: 8, 31: 8}
+# WHY: format: trace-chain entries have 12 bytes up to Windows 8.1 (v17/v23/v26) and 8 bytes since Windows 10
+# (https://github.com/libyal/libscca, documentation of the Prefetch file format).
+PREFETCH_TRACE_CHAIN_ENTRY_SIZE = {17: 12, 23: 12, 26: 12, 30: 8, 31: 8}
 PREFETCH_VERSION_LAYOUTS = {
     17: {
         "layout_name": "windows-xp-2003",
