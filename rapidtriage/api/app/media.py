@@ -8,13 +8,17 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.doc_text.decoding import detect_and_decode_text
+from ...core.docs.redaction import redact_document_text
 from ...core.evidence_text import quote_path as quote
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.report_grade import validation_slot
+from ...core.source_paths import is_folder_sidecar, refused_sidecar_links
 from ...core.submission import compute_hashes
 from .constants import (
     MEDIA_CUE_EXPORT_MAX_CHARS,
     MEDIA_TRANSCRIPT_PREVIEW_CHARS,
+    MEDIA_TRANSCRIPT_READ_MAX_BYTES,
     MEDIA_TRANSCRIPT_REPORT_GRADE_BLOCKERS,
     MEDIA_TRANSCRIPT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     MEDIA_TRANSCRIPT_SUFFIXES,
@@ -358,6 +362,7 @@ def build_media_preview(source_path: Path, *, mime_type: str, run_id: str | None
             },
             "transcript_sidecar_count": len(sidecars),
             "transcript_sidecars": sidecars,
+            "refused_sidecar_links": refused_sidecar_links(transcript_sidecar_candidates(source_path), source_path),
             "media_transcript_manifest": transcript_manifest,
             "media_transcript_manifest_hash": transcript_manifest["manifest_hash"],
             "media_transcript_report_grade_validation_plan": validation_plan,
@@ -685,22 +690,20 @@ def build_media_cue_proof_manifest(
 
 
 def collect_media_transcript_sidecars(source_path: Path) -> list[dict[str, object]]:
-    candidates: list[Path] = []
-    for suffix in MEDIA_TRANSCRIPT_SUFFIXES:
-        candidates.append(source_path.with_suffix(source_path.suffix + suffix))
-        candidates.append(source_path.with_suffix(suffix))
     output = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        if candidate in seen or not candidate.is_file():
+    for candidate in transcript_sidecar_candidates(source_path):
+        if not is_folder_sidecar(candidate, source_path):
             continue
-        seen.add(candidate)
         try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
             stat = candidate.stat()
+            with candidate.open("rb") as handle:
+                data = handle.read(MEDIA_TRANSCRIPT_READ_MAX_BYTES)
         except OSError:
             continue
+        complete = stat.st_size <= len(data)
+        text = redact_document_text(candidate, detect_and_decode_text(data, final=complete)[0])
         cues = parse_transcript_cues(text)
+        cue_total = sum(1 for line in text.splitlines() if "-->" in line)
         output.append(
             {
                 "path": str(candidate),
@@ -711,7 +714,8 @@ def collect_media_transcript_sidecars(source_path: Path) -> list[dict[str, objec
                 "preview": text[:MEDIA_TRANSCRIPT_PREVIEW_CHARS],
                 "cues": cues,
                 "cue_count": len(cues),
-                "truncated": len(text) > MEDIA_TRANSCRIPT_PREVIEW_CHARS,
+                "cue_total": cue_total,
+                "truncated": not complete or len(text) > MEDIA_TRANSCRIPT_PREVIEW_CHARS or cue_total > len(cues),
                 "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["media"]],
                 "validation_status": "sidecar-review-required",
                 "report_use": "review-aid-until-verified-against-original-media",
@@ -768,3 +772,12 @@ def read_wav_metadata(source_path: Path) -> dict[str, object]:
             }
     except (OSError, wave.Error):
         return {}
+
+
+def transcript_sidecar_candidates(source_path: Path) -> list[Path]:
+    names = [
+        name
+        for suffix in MEDIA_TRANSCRIPT_SUFFIXES
+        for name in (source_path.with_suffix(source_path.suffix + suffix), source_path.with_suffix(suffix))
+    ]
+    return list(dict.fromkeys(names))

@@ -16,7 +16,11 @@ from ....core.case_db.run_locator import canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
 from ....core.jobs import RunJobStore
 from ....core.report_run_record import load_run_audit
-from ....core.review_submission import review_mark_bookmarks, with_review_marks
+from ....core.review_submission import (
+    ReviewMarksUnreadableError,
+    review_mark_bookmarks,
+    with_review_marks,
+)
 from ....core.submission import build_submission_manifest, missing_submission_message
 from ..dashboard import apply_case_notes_to_report_metadata
 from ..finished_runs import get_finished_job
@@ -59,12 +63,15 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
             snapshot["path"] = full_evidence_path(job, snapshot["path"])
     database, case_id = canonical_run_case(job.summary, run_id)
     outputs = job.summary.get("outputs")
-    marks = review_mark_bookmarks(
-        database,
-        case_id,
-        outputs if isinstance(outputs, Mapping) else {},
-        output_dir=served_run_output_dir(job),
-    )
+    try:
+        marks = review_mark_bookmarks(
+            database,
+            case_id,
+            outputs if isinstance(outputs, Mapping) else {},
+            output_dir=served_run_output_dir(job),
+        )
+    except ReviewMarksUnreadableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return with_review_marks(case_payload, marks) if marks else case_payload
 
 

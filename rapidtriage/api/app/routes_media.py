@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import mimetypes
 import sqlite3
+from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     Response,
 )
+from fastapi.routing import APIRoute
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.evidence_text import plain_text
@@ -75,6 +77,22 @@ from .thumbnail import (
     source_identity,
     thumbnail_etag,
 )
+
+
+class _ArchiveEntryRoute(APIRoute):
+    """Answers with the stated reason when a ZIP member turns out damaged while its bytes are read."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def answer(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except ArchiveEntryError as exc:
+                raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+        return answer
+
 
 # WHY: the thumbnail is derived from evidence bytes that can be replaced in place; the browser must
 # revalidate against the source-identity ETag rather than keep a stale preview for a day.
@@ -479,7 +497,7 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
 def build_media_router(
     store: RunJobStore,
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=_ArchiveEntryRoute)
     _register_content_routes(router, store)
     _register_sqlite_routes(router, store)
     _register_media_routes(router, store)

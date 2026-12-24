@@ -403,7 +403,8 @@ def parse_folder_path(value: str | None, roots: Sequence[str]) -> tuple[str, ...
             if _fold(variant.replace("\\", "/").rstrip("/")) in folded_roots:
                 return ()
         raise HTTPException(status_code=403, detail=OUTSIDE_ROOT_MESSAGE)
-    parts = _clean_parts(text)
+    # WHY: an evidence folder name can begin or end with a space; only an absolute path typed by hand is stripped.
+    parts = _clean_parts((value or "") if text else "")
     if parts is None:
         raise HTTPException(status_code=422, detail="경로에 '..'(상위 폴더)를 쓸 수 없습니다")
     return parts

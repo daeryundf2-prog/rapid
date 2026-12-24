@@ -240,10 +240,11 @@ _HOURS = re.compile(r"^(\d{1,2})-(\d{1,2})$")
 # --- value helpers ------------------------------------------------------------------------
 
 
-def parse_moment(value: object, default_tz: dt.tzinfo = dt.timezone.utc) -> dt.datetime | None:
+def parse_moment(value: object, default_tz: dt.tzinfo | None = dt.timezone.utc) -> dt.datetime | None:
     """ISO-8601 text (``Z``, 7-digit fractions, space separator) or epoch seconds -> aware datetime.
 
-    Naive text is read in ``default_tz`` (UTC for row values, like the console's ``parseInstant``).
+    Naive text is read in ``default_tz`` (UTC for row values, like the console's ``parseInstant``) and stays naive
+    with ``None``.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -956,3 +957,16 @@ def rows_page(
         "truncated": False,
     }
     return page, pagination
+
+
+def event_zone_undetermined(event: Mapping[str, object]) -> bool:
+    """Whether a timeline event's time carries no UTC offset and its zone is recorded as undetermined.
+
+    WHY: the evidence time may be a date alone ("2025-01-01"), which :func:`row_reading` does not count as a wall clock;
+    it is no UTC instant either.
+    """
+    zone = event.get("timezone") or _details(event).get("timestamp_timezone")
+    if str(zone or "") not in LOCAL_TIMEZONE_LABELS:
+        return False
+    moment = parse_moment(event.get("timestamp"), default_tz=None)
+    return moment is not None and moment.tzinfo is None

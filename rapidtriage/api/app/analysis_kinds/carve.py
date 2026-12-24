@@ -23,7 +23,7 @@ from ....core.carving import (
 )
 from ....core.link_safe_walk import WalkStats
 from ..analyses import AnalysisContext, AnalysisFailure, RunScope
-from .base import GIB, _Options, iter_evidence_files
+from .base import GIB, _Options, iter_evidence_files, unreadable_summary
 
 # --- carve ----------------------------------------------------------------------
 
@@ -175,6 +175,7 @@ def _carve_sources(
     tally = _CarveTally(ctx, options)
     scanned_files = 0
     scanned_bytes = 0
+    byte_capped = 0
     skipped: list[dict[str, object]] = []
     cap_reached = False
 
@@ -214,6 +215,7 @@ def _carve_sources(
             continue
         scanned_files += 1
         scanned_bytes += scanned
+        byte_capped += size > options.max_scan_bytes
         ctx.advance(message=f"{path.name} · 후보 {tally.candidates}건")
     if cap_reached or tally.candidates >= options.max_candidates:
         # Remaining sources are skipped by the cap: the job is done, not 2% done.
@@ -226,6 +228,7 @@ def _carve_sources(
             # Symlinks/junctions are never followed (evidence integrity); counted here.
             "skipped_link_count": walk_stats.skipped_links,
             "pruned_output_dir_count": walk_stats.pruned_dirs,
+            **unreadable_summary(walk_stats),
             "scanned_file_count": scanned_files,
             "scanned_byte_count": scanned_bytes,
             "candidate_count": tally.candidates,
@@ -238,6 +241,12 @@ def _carve_sources(
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
             "extract_dir": str(carved_dir) if options.extract else None,
-            "limitation": "시그니처 카빙은 선별 보조 수단입니다. 후보는 헥스 뷰어에서 offset을 확인한 뒤 인용하세요.",
+            "byte_capped_source_count": byte_capped,
+            "limitation": "시그니처 카빙은 선별 보조 수단입니다. 후보는 헥스 뷰어에서 offset을 확인한 뒤 인용하세요."
+            + (
+                f" 파일당 스캔 상한({options.max_scan_bytes:,}바이트)보다 큰 파일 {byte_capped:,}개는 앞부분만 검사했습니다."
+                if byte_capped
+                else ""
+            ),
         }
     )

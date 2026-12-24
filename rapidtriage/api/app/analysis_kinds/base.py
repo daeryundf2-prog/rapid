@@ -58,5 +58,10 @@ def iter_evidence_files(
     )
 
 
+def unreadable_summary(stats: WalkStats) -> dict[str, object]:
+    """Folders and files the walk could not open: they were not examined, so the summary names them."""
+    return {"unreadable_path_count": len(stats.unreadable_paths), "unreadable_paths": stats.unreadable_paths[:200]}
+
+
 class _Options(BaseModel):
     model_config = ConfigDict(extra="forbid")

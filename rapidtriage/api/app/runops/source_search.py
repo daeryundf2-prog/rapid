@@ -10,7 +10,13 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_text
+from ....core.docs import (
+    SUPPORTED_DOC_EXTS,
+    TEXT_EXTS,
+    extract_document_text,
+    extract_text,
+)
+from ....core.docs.mail_text import BOUNDED_MAIL_CONTAINER_SCAN_LIMIT
 from ....core.large_case_controls import build_source_search_full_cursor_contract
 from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
@@ -170,6 +176,15 @@ def build_source_search(
                 matches = search_text_content(text, normalized, limit=limit, context=context)
                 if kind in TEXT_EXTS:
                     search_diagnostics = text_encoding_diagnostics(source_path)
+                elif kind in {"msg", "ost", "pst"} and stat.st_size > BOUNDED_MAIL_CONTAINER_SCAN_LIMIT:
+                    truncated = True
+                    message = f"Only the first {BOUNDED_MAIL_CONTAINER_SCAN_LIMIT:,} bytes of this mail container were searched."
+                elif not text and stat.st_size:
+                    # WHY: an encrypted or scanned document yields no text; zero hits in it is not evidence of absence.
+                    extracted = extract_document_text(source_path, kind, max_input_bytes=max_plain_text_bytes)
+                    if extracted.status != "ok":
+                        searchable = False
+                        message = f"No searchable text ({extracted.status}): {extracted.reason}"
         except HTTPException:
             raise
         except Exception as exc:

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+MEDIA_TRANSCRIPT_READ_MAX_BYTES = 20 * 1024 * 1024
+
+
 SQLITE_PREVIEW_EXTS = {".sqlite", ".sqlite3", ".db", ".db3"}
 
 

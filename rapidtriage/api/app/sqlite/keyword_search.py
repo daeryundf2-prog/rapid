@@ -31,6 +31,7 @@ from .viewer_snapshot import (
     SqliteViewerBudget,
     _sqlite_interrupted,
     open_sqlite_viewer_snapshot,
+    sqlite_column_rows,
 )
 
 # WHY: one evidence SQLite VIEW that never yields a row must not hold the search budget; later tables still get scanned.
@@ -194,7 +195,7 @@ def _search_table(
     """Search one table from ``start``; ``True`` when the search stops here."""
     table = start.table
     quoted = quote_sqlite_identifier(table)
-    column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+    column_rows = sqlite_column_rows(connection, table)
     columns = [str(row["name"]) for row in column_rows]
     if not columns:
         return False
@@ -323,17 +324,28 @@ def search_sqlite_file(
                     break
                 state.next_row_number = start.row_number
                 table_started_at = time.monotonic()
-                stopped = _search_table(
-                    connection,
-                    budget,
-                    start,
-                    state,
-                    source_path=source_path,
-                    keywords=keywords,
-                    limit=limit,
-                    context=context,
-                    row_scan_limit=row_scan_limit,
-                )
+                try:
+                    stopped = _search_table(
+                        connection,
+                        budget,
+                        start,
+                        state,
+                        source_path=source_path,
+                        keywords=keywords,
+                        limit=limit,
+                        context=context,
+                        row_scan_limit=row_scan_limit,
+                    )
+                except sqlite3.DatabaseError as exc:
+                    if _sqlite_interrupted(exc):
+                        raise
+                    # WHY: a virtual table whose module or tokenizer this SQLite lacks (Thunderbird's mozporter) or a damaged
+                    # page fails one table; it is skipped and disclosed, the evidence in the others is still searched.
+                    state.truncated_tables.append(start.table)
+                    state.skipped_tables.append(
+                        {"table": start.table, "reason": f"sqlite-error: {exc}", "next_row_number": state.next_row_number}
+                    )
+                    stopped = False
                 if stopped:
                     break
         except sqlite3.OperationalError as exc:

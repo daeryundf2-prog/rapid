@@ -46,6 +46,7 @@ from ..previews import (
     build_json_preview_from_text,
     build_plist_preview,
     build_xml_preview,
+    read_preview_text,
 )
 from ..sqlite import build_sqlite_preview
 from ..viewer_core import (
@@ -311,11 +312,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             payload["message"] = f"Text extraction failed: {exc}"
             return payload
     elif stat.st_size <= 2_000_000 and not is_probably_binary(source_path):
-        try:
-            raw = source_path.read_text(encoding="utf-8", errors="ignore")
-        except UnicodeError as exc:
-            payload["message"] = f"Text decoding failed: {exc}"
-            return payload
+        raw = read_preview_text(source_path)
         text = redact_document_text(source_path, raw)
         redacted = text != raw
 
@@ -448,7 +445,7 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         "mime_type": mime_type,
         "hashes": {},
         "hash_status": "not-requested",
-        "hash_cache_assessment": hash_cache_assessment(),
+        "hash_cache_assessment": hash_cache_assessment(scope=source_path.resolve()),
     }
     if include_hashes:
         # WHY: the viewer displays this as the source hash of the evidence; read the bytes now instead of
@@ -456,5 +453,5 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         payload["hashes"] = compute_hashes_fresh(source_path)
         payload["hash_source"] = "fresh-file-read"
         payload["hash_status"] = "computed"
-        payload["hash_cache_assessment"] = hash_cache_assessment()
+        payload["hash_cache_assessment"] = hash_cache_assessment(scope=source_path.resolve())
     return payload

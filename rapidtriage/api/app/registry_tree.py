@@ -146,7 +146,7 @@ class RegistryIndex:
 
     def find(self, hive: HiveInfo, key: str) -> int | None:
         """Node of ``key`` (full key path, mount included; ``""`` = the hive root)."""
-        text = key.strip().strip("\\")
+        text = key.strip("\\")
         if not text:
             return hive.root
         mount = hive.mount.strip("\\")
@@ -445,7 +445,8 @@ def require_hive(index: RegistryIndex, value: str | None) -> HiveInfo:
 
 
 def require_key(index: RegistryIndex, hive: HiveInfo, value: str | None) -> int:
-    text = (value or "").strip()
+    # WHY: "Run " (trailing space) is its own registry key in the hive format and can sit beside "Run"; the spelling sent is not stripped.
+    text = value if value and value.strip() else ""
     if len(text) > KEY_PATH_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"key(키 경로)는 {KEY_PATH_MAX_CHARS:,}자 이하여야 합니다")
     if any(ord(char) < 0x20 for char in text):

@@ -3,6 +3,7 @@ the entry's bytes as a (ranged) streaming download."""
 
 from __future__ import annotations
 
+import itertools
 import mimetypes
 import re
 import zipfile
@@ -28,7 +29,7 @@ from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
-_RANGE_PATTERN = re.compile(r"bytes=(\d*)-(\d*)")
+_RANGE_PATTERN = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
 
 
 def resolve_allowed_source_target(
@@ -116,8 +117,12 @@ def archive_entry_response(entry: ArchiveEntry, range_header: str | None) -> Str
     }
     if byte_range:
         headers["Content-Range"] = f"bytes {start}-{end}/{entry.size}"
+    chunks = _iter_entry_bytes(entry, start, length)
+    # WHY: a damaged ZIP member fails at its first read; read before the headers go out, it is a stated
+    # refusal instead of an empty 200 download of the evidence.
+    first = next(chunks, b"")
     return StreamingResponse(
-        _iter_entry_bytes(entry, start, length),
+        itertools.chain((first,), chunks),
         status_code=206 if byte_range else 200,
         media_type=mimetypes.guess_type(entry.name)[0] or "application/octet-stream",
         headers=headers,

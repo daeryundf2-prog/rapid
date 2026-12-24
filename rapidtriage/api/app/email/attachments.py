@@ -11,14 +11,23 @@ from fastapi import HTTPException
 
 from ....artifacts.email import attachment_payloads
 from ....core.evidence_text import quote_path as quote
-from ..constants import EMAIL_ATTACHMENT_EXPORT_MAX_BYTES, VIEWER_WORKFLOW_GAP_IDS
+from ....core.mail_decoding import header_text
+from ..constants import (
+    EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
+    EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
+    VIEWER_WORKFLOW_GAP_IDS,
+)
 from ..helpers import (
     compute_hashes_for_bytes,
     optional_int_for_api,
     stable_payload_sha256,
 )
 from ..viewer_core import viewer_workflow_reportability_decision
-from .messages import read_email_messages_with_diagnostics
+from .messages import (
+    is_cut_part,
+    read_email_messages_with_diagnostics,
+    read_mbox_message,
+)
 from .report_grade import (
     build_email_viewer_report_grade_validation_plan,
     email_viewer_core_accuracy_gates,
@@ -81,19 +90,29 @@ def build_email_attachment_package(
         sources, diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"Email attachment package failed: {exc}") from exc
-    if message_index > len(sources):
+    source = sources[message_index - 1] if message_index <= len(sources) else None
+    if source is None and suffix == ".mbox":
+        source = read_mbox_message(source_path, message_index)
+    if source is None:
         detail = (
             "message_index not found within bounded email parse"
             if diagnostics.get("source_truncated") or diagnostics.get("message_limit_reached")
             else "message_index not found"
         )
         raise HTTPException(status_code=404, detail=detail)
-    source = sources[message_index - 1]
     message = source.message
     attachments = attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset)
     if attachment_index > len(attachments):
         raise HTTPException(status_code=404, detail="attachment_index not found")
     part, payload, provenance = attachments[attachment_index - 1]
+    if is_cut_part(source, part):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"메일이 뷰어 해석 한도({EMAIL_PREVIEW_MESSAGE_MAX_BYTES:,}바이트)를 넘어 이 첨부가 중간에서 잘렸습니다. "
+                "잘린 바이트의 해시는 내보내지 않습니다. 메일 원본을 여세요."
+            ),
+        )
     hashes = compute_hashes_for_bytes(payload)
     content_b64 = ""
     content_status = "not-requested"
@@ -120,8 +139,8 @@ def build_email_attachment_package(
     cited_messages = [
         {
             "index": message_index,
-            "from": str(message.get("from") or ""),
-            "subject": str(message.get("subject") or ""),
+            "from": header_text(message, "from"),
+            "subject": header_text(message, "subject"),
             "attachment_count": 1,
         }
     ]
@@ -152,7 +171,7 @@ def build_email_attachment_package(
         "attachment_index": attachment_index,
         "filename": part.get_filename() or "",
         "content_type": part.get_content_type(),
-        "content_id": str(part.get("content-id") or ""),
+        "content_id": header_text(part, "content-id"),
         "size": len(payload),
         "hashes": hashes,
         **provenance,

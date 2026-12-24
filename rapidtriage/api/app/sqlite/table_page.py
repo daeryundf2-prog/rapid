@@ -35,7 +35,10 @@ from .row_locator import (
     sqlite_table_query_core,
     sqlite_table_query_hash,
 )
-from .viewer_snapshot import open_sqlite_viewer_snapshot
+from .viewer_snapshot import open_sqlite_viewer_snapshot, sqlite_column_rows
+
+# WHY: SQLite's record format holds a 64-bit offset at most; a larger one is past every evidence row.
+SQLITE_MAX_INTEGER = 2**63 - 1
 
 
 def _table_page_filter(
@@ -89,7 +92,7 @@ def _read_table_page(
     if table not in tables:
         raise HTTPException(status_code=404, detail="table not found in SQLite database")
     quoted_table = quote_sqlite_identifier(table)
-    column_rows = connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+    column_rows = sqlite_column_rows(connection, table)
     all_columns = [str(row["name"]) for row in column_rows]
     if not all_columns:
         raise HTTPException(status_code=400, detail="table has no readable columns")
@@ -118,7 +121,7 @@ def _read_table_page(
         connection,
         selected_columns,
         f"{quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
-        [*params, limit, offset],
+        [*params, limit, min(offset, SQLITE_MAX_INTEGER)],
     )
     rows = [
         sqlite_row_entry(

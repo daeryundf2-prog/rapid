@@ -7,7 +7,7 @@ import re
 import threading
 import unicodedata
 from collections import Counter, OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -95,7 +95,7 @@ def _locator_path(scope: RunScope, locator: str) -> str:
         if not text.startswith(prefix):
             continue
         tail = text[len(prefix):]
-        if not tail.isdigit():
+        if not (tail.isascii() and tail.isdigit()):
             raise HTTPException(status_code=400, detail=f"로케이터 형식이 올바르지 않습니다: {locator}")
         index = int(tail)
         if kind is not None:
@@ -131,7 +131,12 @@ def prepare_ocr_batch(options: OcrBatchOptions, scope: RunScope) -> dict[str, ob
     return payload
 
 
-def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
+def _media_image_paths(scope: RunScope, limit: int, has_result: Callable[[Path], bool]) -> tuple[list[Path], bool]:
+    """``(images, more)``: every listed image that already has a result and at most ``limit`` others.
+
+    WHY: image results copied from an earlier batch must not use up the limit, or the images after the first
+    ``limit`` could never be read; ``more`` says some are left.
+    """
     from ....core.search import IMAGE_EXTS
 
     loaded = _artifact_payload(scope, "media-image")
@@ -141,6 +146,7 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
     roots = scope.input_roots()
     seen: set[str] = set()
     paths: list[Path] = []
+    pending = 0
     for _index, row in iter_artifact_records(payload, payload_path=payload_path):
         raw = str(row.get("path") or "")
         if not raw or raw in seen:
@@ -152,10 +158,12 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
         resolved = path.resolve()
         if not any(resolved == root or is_relative_to(resolved, root) for root in roots):
             continue
+        if not has_result(resolved):
+            if pending >= limit:
+                return paths, True
+            pending += 1
         paths.append(resolved)
-        if len(paths) >= limit:
-            break
-    return paths
+    return paths, False
 
 
 def _default_ocr_engine():
@@ -287,15 +295,29 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
     import time
 
     options: OcrBatchOptions = ctx.options  # type: ignore[assignment]
-    if options.resolved_paths is not None:
-        paths = [Path(item) for item in options.resolved_paths]
-    else:
-        ctx.set_message("미디어 이미지 목록 작성 중")
-        paths = _media_image_paths(ctx.scope, options.max_items)
     languages = "+".join(options.languages)
-    ctx.set_total(len(paths), unit="이미지", message=f"이미지 {len(paths)}장")
     own_id = str(ctx.state.get("analysis_id"))
     earlier = [state for state in ANALYSIS_RUNNER.list_states(ctx.scope.output_dir) if state.get("analysis_id") != own_id]
+
+    def stored(path: Path) -> dict[str, object] | None:
+        """The earlier result this batch copies instead of reading ``path`` again."""
+        found = find_ocr_result(ctx.scope.output_dir, path, states=earlier, languages=languages)
+        if found is None and not options.retry_failures:
+            found = find_ocr_result(ctx.scope.output_dir, path, states=earlier, include_failed=True, languages=languages)
+        return found
+
+    if options.resolved_paths is not None:
+        paths = [Path(item) for item in options.resolved_paths]
+        capped = len(options.target.locators or ()) > options.max_items
+    else:
+        ctx.set_message("미디어 이미지 목록 작성 중")
+        paths, capped = _media_image_paths(ctx.scope, options.max_items, lambda path: stored(path) is not None)
+    cap_note = ""
+    if capped and options.resolved_paths is not None:
+        cap_note = f" 고른 {len(options.target.locators or ()):,}개 중 앞 {options.max_items:,}개만 처리했습니다. 최대 항목 수를 늘리세요."
+    elif capped:
+        cap_note = f" 한 번에 {options.max_items:,}장까지만 OCR하므로 남은 이미지가 있습니다. 다시 실행하면 이어서 처리합니다."
+    ctx.set_total(len(paths), unit="이미지", message=f"이미지 {len(paths)}장")
     engine = None
     counts: Counter[str] = Counter()
     reused = 0
@@ -312,7 +334,10 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
                 "languages": options.languages,
                 "engine_error": engine_error,
                 "engine_error_detail": engine_detail,
-                "limitation": "OCR 텍스트는 원본 이미지와 대조한 뒤 인용하세요.",
+                "max_items": options.max_items,
+                "max_items_reached": capped,
+                "limitation": "OCR 텍스트는 원본 이미지와 대조한 뒤 인용하세요."
+                + cap_note,
             }
         )
 
@@ -324,9 +349,7 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
 
     for path in paths:
         ctx.check_cancel()
-        previous = find_ocr_result(ctx.scope.output_dir, path, states=earlier)
-        if previous is None and not options.retry_failures:
-            previous = find_ocr_result(ctx.scope.output_dir, path, states=earlier, include_failed=True)
+        previous = stored(path)
         if previous is not None:
             details = korean_ocr_row_details({key: previous.get(key) for key in OCR_DETAIL_KEYS})
             details["reused_from"] = previous.get("analysis_id")
@@ -448,11 +471,13 @@ def find_ocr_result(
     *,
     states: list[dict[str, object]] | None = None,
     include_failed: bool = False,
+    languages: str | None = None,
 ) -> dict[str, object] | None:
     """Newest stored ``ocr-batch`` result for ``source_path`` (``details`` + ``analysis_id``).
 
     Published rows survive a batch failure. Failed rows are skipped unless
-    ``include_failed`` (older text then wins over a newer failure).
+    ``include_failed`` (older text then wins over a newer failure); with
+    ``languages`` so are rows read with other OCR languages.
     ``states`` is the run's analysis list (newest first), taken once per batch
     by callers that loop. The image viewer checks it before reporting "no OCR
     sidecar". The returned ``source_path`` is the row's recorded path, not the
@@ -469,9 +494,14 @@ def find_ocr_result(
         except OSError:
             # WHY: An unreadable JSONL prefix cannot disqualify an older OCR result.
             continue
-        if found is None:
+        if found is None or not _same_ocr_languages(found.get("language"), languages):
             continue
         if found.get("status") == "failed" and not include_failed:
             continue
         return {**found, "analysis_id": state.get("analysis_id")}
     return None
+
+
+def _same_ocr_languages(stored: object, wanted: str | None) -> bool:
+    # WHY: tesseract reads only the scripts of its languages; an English pass over a Korean evidence image is not its Korean text.
+    return not wanted or not stored or set(str(stored).split("+")) == set(wanted.split("+"))

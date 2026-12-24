@@ -149,7 +149,9 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
 
 def write_run_validation_package_audit(store: RunJobStore, run_id: str, package_path: Path) -> None:
     job = get_job(store, run_id)
-    input_files = [("run-summary", Path(str(job.summary["outputs"]["summary"])))] if job.summary else []
+    outputs = job.summary.get("outputs") if job.summary else None
+    summary_path = outputs.get("summary") if isinstance(outputs, Mapping) else None
+    input_files = [("run-summary", Path(str(summary_path)))] if summary_path else []
     case_path = default_case_path(store, run_id)
     if case_path.is_file():
         input_files.append(("case-json", case_path))

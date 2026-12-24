@@ -59,8 +59,8 @@ def _index(source: dict[str, object], run_key: str, table: str) -> TableIndex:
 def value_graph(store: RunJobStore, run_id: str, table: str, value: str, max_nodes: int) -> dict[str, object]:
     """The value, its sample rows and the other values on those rows."""
     require_table(table)
-    text = value.strip()
-    if not text or len(text) > MAX_VALUE_CHARS:
+    text = value  # WHY: a file URL from evidence can end with a space; the table's value is compared as it is.
+    if not text.strip() or len(text) > MAX_VALUE_CHARS:
         raise HTTPException(status_code=422, detail=f"value(정규화 값)는 1~{MAX_VALUE_CHARS}자여야 합니다")
     if not GRAPH_MIN_NODES <= max_nodes <= GRAPH_MAX_NODES:
         raise HTTPException(
@@ -169,8 +169,8 @@ def build_derived_router(store: RunJobStore) -> APIRouter:
         analysis_id?, analysis_kind?}]`` (≤20, spread over the kinds it was seen in). ``value`` missing or too long is a
         Korean 422; a value the table does not have is a 404."""
         require_table(table)
-        text = value.strip()
-        if not text or len(text) > MAX_VALUE_CHARS:
+        text = value
+        if not text.strip() or len(text) > MAX_VALUE_CHARS:
             raise HTTPException(status_code=422, detail=f"value(정규화 값)는 1~{MAX_VALUE_CHARS}자여야 합니다")
         source, run_key = _source(store, run_id)
         index = _index(source, run_key, table)

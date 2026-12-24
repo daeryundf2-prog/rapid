@@ -25,6 +25,7 @@ import binascii
 import json
 import re
 import threading
+import unicodedata
 from array import array
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -45,6 +46,7 @@ from ...core.derived.engine import (
 from ...core.derived.stage import DERIVED_ANALYSIS_KIND
 from .analyses import ANALYSIS_ID_PATTERN, ANALYSIS_RUNNER, analyses_root
 from .helpers import read_json_object
+from .text_filter import nfc_fold
 
 INDEX_CACHE_MAX = 8
 # Rows over all cached table indices (each row costs a few hundred bytes: value, search text, offsets).
@@ -220,7 +222,7 @@ class TableIndex:
 
 def _add(index: TableIndex, normalized: str, value: object, count: object, first: object, last: object, kinds: object) -> None:
     index.normalized.append(normalized)
-    index.search.append(search_text(value, normalized))
+    index.search.append(_composed(search_text(value, normalized)))
     index.kinds.append(frozenset(str(kind) for kind in kinds) if isinstance(kinds, (list, Mapping)) else frozenset())
     index.counts.append(int(count) if isinstance(count, int) and not isinstance(count, bool) else 0)
     index.first.append(str(first) if first else None)
@@ -273,7 +275,7 @@ def _from_sidecar(key: tuple[object, ...], path: Path, sidecar: Path, size: int)
         path,
         payload["normalized"],
         # A sidecar of an older engine may hold uncut search texts.
-        [text if len(text) <= SEARCH_TEXT_CHARS else text[:SEARCH_TEXT_CHARS] for text in payload["search"]],
+        [_composed(text[:SEARCH_TEXT_CHARS]) for text in payload["search"]],
         [frozen[item] for item in kinds],
         payload["count"],
         payload["first"],
@@ -377,7 +379,7 @@ def parse_limit(raw: str | None) -> int:
     text = (raw or "").strip()
     if not text:
         return DEFAULT_LIMIT
-    if not text.isdigit() or len(text) > 6 or not 1 <= int(text) <= MAX_LIMIT:
+    if not (text.isascii() and text.isdigit()) or len(text) > 6 or not 1 <= int(text) <= MAX_LIMIT:
         raise HTTPException(status_code=422, detail=LIMIT_ERROR)
     return int(text)
 
@@ -424,7 +426,7 @@ def parse_query(q: str | None, kind: str | None, sort: str | None, limit: str | 
     if kind_text is not None and not KIND_PATTERN.fullmatch(kind_text):
         raise HTTPException(status_code=422, detail="kind 형식이 아닙니다 (아티팩트 kind, files:candidates, files:inventory, analysis:<id>)")
     return DerivedQuery(
-        q=text.casefold(), kind=kind_text, sort=parse_sort(sort), limit=parse_limit(limit), after=(after or "").strip() or None
+        q=nfc_fold(text), kind=kind_text, sort=parse_sort(sort), limit=parse_limit(limit), after=(after or "").strip() or None
     )
 
 
@@ -509,3 +511,8 @@ def value_rows(index: TableIndex, value: str, analysis_kinds: Mapping[str, objec
     samples = row.get("samples") if isinstance(row.get("samples"), list) else []
     row["samples"] = [{**sample, **locate_sample(sample, analysis_kinds)} for sample in samples if isinstance(sample, Mapping)]
     return row
+
+
+def _composed(text: str) -> str:
+    """NFC spelling of a search text (values of macOS evidence are stored decomposed)."""
+    return text if unicodedata.is_normalized("NFC", text) else unicodedata.normalize("NFC", text)

@@ -82,7 +82,7 @@ def build_flags_router(store: RunJobStore) -> APIRouter:
         ``record_index`` that is not an integer ≥ 0, is a Korean 422."""
         scope = run_scope(store, run_id, require_ready=False)
         index_text = record_index.strip()
-        if not index_text.isdigit() or len(index_text) > 12:
+        if not (index_text.isascii() and index_text.isdigit()) or len(index_text) > 12:
             raise HTTPException(status_code=422, detail="record_index는 0 이상의 정수여야 합니다")
         record_index_value = int(index_text)
         kind = kind.strip()

@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 
 from ....core.link_safe_walk import WalkStats
 from ..analyses import AnalysisContext, AnalysisFailure, RunScope
-from .base import GIB, _Options, iter_evidence_files
+from .base import GIB, _Options, iter_evidence_files, unreadable_summary
 from .ntfs_inputs import raw_mft_record_size
 
 # --- URL carving (R5 L3) ----------------------------------------------------------------
@@ -150,6 +150,7 @@ def run_url_carve(ctx: AnalysisContext) -> None:
     state = UrlCarveState(url_classes, options.max_candidates)
     tally = _UrlCarveTally(ctx)
     scanned_bytes = 0
+    byte_capped = 0
     skipped: list[dict[str, object]] = []
     for path, kind in sources:
         ctx.check_cancel()
@@ -170,6 +171,7 @@ def run_url_carve(ctx: AnalysisContext) -> None:
             ctx.advance()
             continue
         scanned_bytes += scanned
+        byte_capped += scanned < size
         for entry in sorted(entries, key=lambda item: int(item.get("offset") or 0)):
             tally.write(
                 entry,
@@ -199,6 +201,8 @@ def run_url_carve(ctx: AnalysisContext) -> None:
             "url_class_counts": dict(tally.class_counts),
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
+            "byte_capped_source_count": byte_capped,
+            **unreadable_summary(walk_stats),
             **image_summary,
             "limitation": (
                 "URL 카빙 후보는 페이지 파일·미할당 영역·메모리 덤프에 남은 URL 문자열입니다. 방문했다는 증거가 아니며 "

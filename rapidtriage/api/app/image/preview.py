@@ -64,6 +64,7 @@ def _image_payload(source_path: Path, run_id: str | None) -> dict[str, object]:
         "translation_plan": details.get("translation_plan") if isinstance(details.get("translation_plan"), dict) else {},
         "ocr_sidecar": details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {},
         "translation_sidecar": details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), dict) else {},
+        "refused_sidecar_links": details.get("refused_sidecar_links") or [],
         "ocr_queue_profile": ocr_queue_page,
         "korean_ocr_translation_profile": translation_review,
         "korean_ocr_translation_report_grade_validation_plan": details.get(

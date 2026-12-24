@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ....core.search_index.engine import PROGRESS_OPCODES, Budget
+from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
 from ....core.sqlite_snapshot import open_sqlite_snapshot
 
 # WHY: one wall-clock cap for every query of a request, because an evidence SQLite VIEW runs on COUNT/SELECT.
@@ -22,6 +23,13 @@ def _sqlite_interrupted(exc: sqlite3.Error) -> bool:
     if code is None:
         return str(exc) == "interrupted"
     return code == _SQLITE_INTERRUPT
+
+
+def sqlite_column_rows(connection: sqlite3.Connection, table: str) -> list[sqlite3.Row]:
+    """The columns of ``table``, generated ones included; a virtual table's hidden columns (1) are left out."""
+    # WHY: PRAGMA table_info omits generated columns, which hold evidence values (SQLite pragma documentation).
+    rows = connection.execute(f"PRAGMA table_xinfo({quote_sqlite_identifier(table)})").fetchall()
+    return [row for row in rows if row["hidden"] != 1]
 
 
 class SqliteViewerBudget:

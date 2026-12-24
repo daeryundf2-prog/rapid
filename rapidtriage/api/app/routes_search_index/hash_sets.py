@@ -41,7 +41,7 @@ def _parse_multipart(body: bytes, content_type: str) -> dict[str, tuple[bytes, s
 async def _read_upload(request: Request) -> bytes:
     """The request body; 413 as soon as its declared or received size is over the upload limit."""
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 64 * 1024:
+    if declared and declared.isascii() and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 64 * 1024:
         raise HTTPException(status_code=413, detail="해시 세트 파일이 너무 큽니다(최대 50 MB)")
     chunks: list[bytes] = []
     size = 0

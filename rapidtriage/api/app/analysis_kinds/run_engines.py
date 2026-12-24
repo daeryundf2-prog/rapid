@@ -22,7 +22,7 @@ from ..analyses import (
     analyses_root,
 )
 from ..helpers import run_source_filter
-from .base import _Options, iter_evidence_files
+from .base import _Options, iter_evidence_files, unreadable_summary
 
 # --- memory import --------------------------------------------------------------------
 
@@ -67,6 +67,7 @@ def run_memory_import(ctx: AnalysisContext) -> None:
             "volatility_output_dir": str(directory),
             "file_count": len(files),
             "skipped_link_count": walk_stats.skipped_links,
+            **unreadable_summary(walk_stats),
             "imported_file_count": len(seen_sources),
             "artifact_type_counts": dict(type_counts),
         }
@@ -190,14 +191,18 @@ class TriageFlagsOptions(_Options):
 
 
 def _run_row_outputs(scope: RunScope) -> tuple[dict[str, Path], Path | None]:
-    """``({artifact kind: output path}, files output path)`` of the readable outputs of a run."""
+    """``({artifact kind: output path}, files output path)`` of a run's outputs."""
     outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
     artifacts: dict[str, Path] = {}
     files_path: Path | None = None
     for name in sorted(outputs):
         try:
             path = scope.store.output_path(scope.run_id, str(name))
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
+        except FileNotFoundError as exc:
+            # WHY: an evidence output that is gone is handed on, so the engine reports it as an unread source
+            # instead of a result that looks complete.
+            path = Path(str(exc))
+        except (KeyError, RuntimeError, OSError):
             continue
         if str(name).startswith("artifacts_"):
             artifacts[str(name).removeprefix("artifacts_")] = path

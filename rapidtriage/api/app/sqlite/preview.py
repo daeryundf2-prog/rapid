@@ -49,6 +49,7 @@ from .viewer_snapshot import (
     SqliteViewerBudget,
     _sqlite_interrupted,
     open_sqlite_viewer_snapshot,
+    sqlite_column_rows,
 )
 
 # WHY: a preview row count is optional evidence context; a slow COUNT on one table or VIEW must not spend the request budget.
@@ -251,7 +252,7 @@ def _read_sqlite_table(
     ).fetchone()
     if schema_row is not None:
         preview.update(schema_sql=str(schema_row["sql"] or ""), object_type=str(schema_row["type"] or "table"))
-    column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+    column_rows = sqlite_column_rows(connection, table)
     column_details = [
         {
             "cid": optional_int_for_api(row["cid"]),

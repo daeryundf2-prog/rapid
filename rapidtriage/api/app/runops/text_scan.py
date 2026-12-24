@@ -83,15 +83,50 @@ def search_plain_text_file(
     return matches, truncated
 
 
-def _byte_match(data: bytes, offset: int, keyword: str, needle: bytes, *, context: int) -> dict[str, object]:
+# WHY: Windows binaries, registry exports and logs hold evidence text as UTF-16LE or in the Korean ANSI code page (CP949).
+BYTE_SEARCH_ENCODINGS = ("utf-8", "utf-16-le", "cp949")
+# WHY: a two-byte needle (one Hangul syllable) occurs by chance about every 64 KiB of binary evidence.
+BYTE_SEARCH_MIN_ALTERNATE_BYTES = 4
+
+
+class _ByteNeedle(NamedTuple):
+    keyword: str
+    encoding: str
+    raw: bytes
+
+    def find(self, data: bytes, lowered: bytes, start: int) -> int:
+        index = lowered.find(self.raw, start)
+        # WHY: ``bytes.lower`` also folds the A-Z range inside two-byte Hangul codes of the evidence, so such a hit is checked as text.
+        while index >= 0 and self.encoding != "utf-8":
+            if data[index : index + len(self.raw)].decode(self.encoding, "replace").lower() == self.keyword:
+                break
+            index = lowered.find(self.raw, index + 1)
+        return index
+
+
+def _byte_needles(keywords: Sequence[str]) -> list[_ByteNeedle]:
+    needles: list[_ByteNeedle] = []
+    for keyword in keywords:
+        seen: set[bytes] = set()
+        for encoding in BYTE_SEARCH_ENCODINGS:
+            raw = keyword.encode(encoding, errors="ignore").lower()
+            if not raw or raw in seen or (encoding != "utf-8" and len(raw) < BYTE_SEARCH_MIN_ALTERNATE_BYTES):
+                continue
+            seen.add(raw)
+            needles.append(_ByteNeedle(keyword, encoding, raw))
+    return needles
+
+
+def _byte_match(data: bytes, offset: int, needle: _ByteNeedle, *, context: int) -> dict[str, object]:
     """The match of ``needle`` at ``data[offset]``."""
-    snippet = data[max(0, offset - context) : min(len(data), offset + len(needle) + context)]
+    snippet = data[max(0, offset - context) : min(len(data), offset + len(needle.raw) + context)]
     return {
-        "keyword": keyword,
+        "keyword": needle.keyword,
+        "encoding": needle.encoding,
         "line": f"byte:{offset}",
         "offset": offset,
         "offset_hex": f"0x{offset:08x}",
-        "byte_length": len(needle),
+        "byte_length": len(needle.raw),
         "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
         "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
     }
@@ -107,17 +142,14 @@ def search_binary_file(
     data = source_path.read_bytes()
     lowered = data.lower()
     matches: list[dict[str, object]] = []
-    for keyword in keywords:
-        needle = keyword.encode("utf-8", errors="ignore").lower()
-        if not needle:
-            continue
+    for needle in _byte_needles(keywords):
         start = 0
         while len(matches) < limit:
-            index = lowered.find(needle, start)
+            index = needle.find(data, lowered, start)
             if index < 0:
                 break
-            matches.append(_byte_match(data, index, keyword, needle, context=context))
-            start = index + max(len(needle), 1)
+            matches.append(_byte_match(data, index, needle, context=context))
+            start = index + len(needle.raw)
     matches.sort(key=lambda item: int(item["offset"]))
     return matches[:limit], len(matches) >= limit
 
@@ -249,6 +281,24 @@ def text_encoding_diagnostics(source_path: Path) -> dict[str, object]:
     return _encoding_diagnostics(encoding, {encoding.codec}, damaged, encoding.start + first if damaged else None)
 
 
+def _term_hits(patterns: Sequence[re.Pattern[str]], floors: Sequence[int], shown: str, window: _Window) -> list[tuple[int, int, int]]:
+    """``(begin, term index, end)`` in ``shown`` of every term's hits that start in the window, in text order.
+
+    WHY: a keyword can sit inside another one ("비밀" in "비밀번호"), so each evidence text is searched for each term.
+    A term's own hits do not overlap: it goes on at ``floors`` (source offsets), past its last hit.
+    """
+    hits: list[tuple[int, int, int]] = []
+    for index, pattern in enumerate(patterns):
+        begin = window.first
+        while begin < window.last and window.start + _source_length(window.text[window.first : begin], window.codec) < floors[index]:
+            begin += 1
+        for found in pattern.finditer(shown, begin):
+            if found.start() >= window.last:
+                break
+            hits.append((found.start(), index, found.end()))
+    return sorted(hits)
+
+
 def search_large_byte_window_file(
     source_path: Path,
     keywords: Sequence[str],
@@ -270,8 +320,10 @@ def search_large_byte_window_file(
     start_offset = min(max(encoding.start, resume_offset), file_size)
     start_offset -= (start_offset - encoding.start) % encoding.unit
     scan_stop = min(file_size, start_offset + max(4, int(max_scan_bytes)))
-    terms = [keyword for keyword in keywords if keyword]
-    pattern = re.compile("|".join(f"({re.escape(term)})" for term in terms), re.IGNORECASE)
+    terms = list(dict.fromkeys(keyword for keyword in keywords if keyword))
+    patterns = [re.compile(re.escape(term), re.IGNORECASE) for term in terms]
+    saved = (resume_state or {}).get("keyword_next_offsets")
+    floors = [int(item) for item in saved] if isinstance(saved, list) and len(saved) == len(terms) else [0] * len(terms)
     margin = max(SOURCE_TEXT_REDACTION_MARGIN_BYTES, 4 * max(map(len, terms), default=0))
     margin += -margin % 4
     matches: list[dict[str, object]] = []
@@ -287,10 +339,8 @@ def search_large_byte_window_file(
             shown = _LONE_SURROGATE.sub("\ufffd", window.text)
             masked: str | None = None
             measured, offset, last, position = window.first, window.start, window.last, window.end
-            for found in pattern.finditer(shown, window.first):
-                begin, end = found.span()
-                if begin >= window.last:
-                    break
+            hits = _term_hits(patterns, floors, shown, window)
+            for number, (begin, index, end) in enumerate(hits):
                 offset += _source_length(window.text[measured:begin], window.codec)
                 measured = begin
                 byte_length = _source_length(window.text[begin:end], window.codec)
@@ -298,7 +348,7 @@ def search_large_byte_window_file(
                     masked = redact_document_text(source_path, shown)
                 matches.append(
                     {
-                        "keyword": terms[(found.lastindex or 1) - 1],
+                        "keyword": terms[index],
                         "line": f"byte:{offset}",
                         "offset": offset,
                         "offset_hex": f"0x{offset:08x}",
@@ -306,10 +356,14 @@ def search_large_byte_window_file(
                         "snippet": _masked_snippet(source_path, shown, masked, begin, end, context=context),
                     }
                 )
+                floors[index] = offset + byte_length
                 if len(matches) >= limit:
                     last, position = end, offset + byte_length
+                    if number + 1 < len(hits) and hits[number + 1][0] < end:
+                        last = hits[number + 1][0]
+                        position = offset + _source_length(window.text[begin:last], window.codec)
+                        floors[: index + 1] = [max(floor, offset + 1) for floor in floors[: index + 1]]
                     break
-                position = max(window.end, offset + byte_length)
             read = window.text[window.first : last]
             if not read.isascii():
                 codecs_used.add(window.codec)
@@ -333,6 +387,8 @@ def search_large_byte_window_file(
         }
         if limit_reached:
             next_resume_state["last_match_offset"] = matches[-1]["offset"]
+        if max(floors, default=0) > position:
+            next_resume_state["keyword_next_offsets"] = floors
     truncated = next_resume_state is not None
     return matches, truncated, {
         "file_search_mode": "bounded-byte-window",

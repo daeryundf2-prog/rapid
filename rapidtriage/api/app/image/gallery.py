@@ -25,20 +25,31 @@ def build_image_gallery_page(
     limit: int,
     similarity_bucket: str | None,
 ) -> dict[str, object]:
+    folder = anchor_path.resolve().parent
+    # WHY: a linked image in an evidence folder can point outside the run's roots; only files of this folder are read.
     candidates = sorted(
-        [path for path in anchor_path.parent.iterdir() if path.is_file() and is_image_preview_candidate(path)],
-        key=lambda item: item.name.lower(),
+        [
+            path
+            for path in anchor_path.parent.iterdir()
+            if path.is_file() and is_image_preview_candidate(path) and path.resolve().parent == folder
+        ],
+        key=lambda item: (item.name.lower(), item.name),
     )
-    items = []
-    for path in candidates[: max(IMAGE_GALLERY_MAX_ITEMS * 2, limit + offset)]:
-        summary = image_gallery_item_summary(run_id=run_id, path=path, anchor_path=anchor_path)
-        if similarity_bucket and summary.get("similarity_bucket") != similarity_bucket:
-            continue
-        items.append(summary)
-        if len(items) >= IMAGE_GALLERY_MAX_ITEMS:
-            break
-    total = len(items)
-    page_items = items[offset : offset + limit]
+
+    def summarize(path: Path) -> dict[str, object]:
+        return image_gallery_item_summary(run_id=run_id, path=path, anchor_path=anchor_path)
+
+    scanned = candidates[:IMAGE_GALLERY_MAX_ITEMS]
+    if similarity_bucket:
+        scanned = candidates[: IMAGE_GALLERY_MAX_ITEMS * 2]
+        items = [item for item in map(summarize, scanned) if item.get("similarity_bucket") == similarity_bucket]
+        total = len(items)
+        page_items = items[offset : offset + limit]
+    else:
+        items = [summarize(path) for path in scanned]
+        total = len(candidates)
+        beyond = candidates[max(offset, len(scanned)) : offset + limit]
+        page_items = [*items[offset : offset + limit], *map(summarize, beyond)]
     next_offset = offset + len(page_items)
     bucket_counts: dict[str, int] = {}
     for item in items:
@@ -98,6 +109,9 @@ def build_image_gallery_page(
         "items": page_items,
         "large_data_controls": {
             **page_controls,
+            "folder_image_count": len(candidates),
+            "scanned_image_count": max(len(scanned), min(offset + limit, len(candidates))),
+            "scan_truncated": bool(similarity_bucket) and len(candidates) > len(scanned),
             "image_gallery_page_manifest_hash": gallery_manifest["manifest_hash"],
             "image_row_hash_count": gallery_manifest["image_row_hash_count"],
             "image_gallery_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
