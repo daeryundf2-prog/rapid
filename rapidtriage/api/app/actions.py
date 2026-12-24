@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.case_db.run_locator import parse_ordinal
 from ...core.textnorm import normalize_search_text
+from ...core.timeline import event_types
 from .routes_runs import row_conditions_or_422
 from .row_conditions import row_reading
 
@@ -122,7 +123,7 @@ def _timeline_predicate(selection: TimelineSelection) -> Callable[[Mapping[str, 
     types = {item.strip() for item in selection.event_types}
 
     def keep(event: Mapping[str, object]) -> bool:
-        if types and str(event.get("event_type") or "") not in types:
+        if types and types.isdisjoint(event_types(event)):
             return False
         if needle and not any(needle in normalize_search_text(str(event.get(key) or "")) for key in ("summary", "path", "event_type")):
             return False

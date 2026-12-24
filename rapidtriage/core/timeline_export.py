@@ -15,7 +15,7 @@ from .filetime import (
     filetime_to_iso_7,
 )
 from .search import load_run_summary
-from .timeline import event_sort_key, event_utc_ticks
+from .timeline import event_sort_key, event_types, event_utc_ticks
 
 ZONE_UTC_INSTANT = "utc-instant"
 ZONE_UNDETERMINED = "wall-clock-zone-undetermined"
@@ -238,11 +238,16 @@ def matches_filters(event: Mapping[str, object], filters: Mapping[str, object]) 
         return False
     if filters.get("source") and str(event.get("source") or "") != str(filters["source"]):
         return False
-    if filters.get("event_type") and str(event.get("event_type") or "") != str(filters["event_type"]):
+    if filters.get("event_type") and str(filters["event_type"]) not in event_types(_source_event(event)):
         return False
     if filters.get("reviewed_status") and str(event.get("review_status") or "unreviewed") != str(filters["reviewed_status"]):
         return False
     return True
+
+
+def _source_event(event: Mapping[str, object]) -> Mapping[str, object]:
+    raw = event.get("raw")
+    return raw if isinstance(raw, Mapping) else event
 
 
 def _event_ticks(event: Mapping[str, object]) -> int | None:

@@ -21,7 +21,14 @@ from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
 from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
-from rapidtriage.core.timeline import TIMELINE_FIELD_MAP
+from rapidtriage.core.timeline import (
+    TIMELINE_FIELD_MAP,
+    TimelineBuilder,
+    TimelineStats,
+    build_timeline_report,
+    event_types,
+    extract_file_events,
+)
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 from rapidtriage.core.triage_rules import messenger, mobile  # noqa: F401
@@ -187,6 +194,35 @@ class TimelineExportBoundTests(unittest.TestCase):
         self.assertEqual(self.exported("2025-05-30", "2025-05-30"), list(self.STAMPS[1:4]))
         self.assertEqual(self.exported("2025-05-30T09:00", "2025-05-30T09:00"), [self.STAMPS[2]])
         self.assertEqual(self.exported("2025-05-30T00:00:00.000", "2025-05-30T00:00:00.000"), [self.STAMPS[1]])
+
+
+class MergedEventTypeTests(unittest.TestCase):
+    """A file created and last written in one instant has both times, though the timeline lists one event."""
+
+    def setUp(self) -> None:
+        same, later = "2025-05-28T01:00:00+00:00", "2025-05-28T02:00:00+00:00"
+        rows = [
+            {"path": name, "time_origin": "filesystem", "fs_created_at": same, "fs_modified_at": modified}
+            for name, modified in (("a.docx", same), ("b.docx", later))
+        ]
+        builder = TimelineBuilder(TimelineStats())
+        builder.extend(extract_file_events({"candidates": rows}, Path("f.json")))
+        self.events = builder.events()
+
+    def test_a_type_condition_finds_the_merged_time(self) -> None:
+        self.assertEqual([event_types(event) for event in self.events], [("file-created", "file-modified"), ("file-created",), ("file-modified",)])
+        with tempfile.TemporaryDirectory() as folder:
+            timeline = Path(folder) / "timeline.json"
+            timeline.write_text(json.dumps({"command": "timeline", "events": self.events}), encoding="utf-8")
+            run = {"command": "run", "outputs": {"timeline": str(timeline)}}
+            (Path(folder) / "rapidtriage-run-summary.json").write_text(json.dumps(run), encoding="utf-8")
+            exported = build_unified_timeline_export(Path(folder), event_type="file-modified")["events"]
+        self.assertEqual([event["path"] for event in exported], ["a.docx", "b.docx"])
+
+    def test_the_report_states_the_merged_count(self) -> None:
+        summary = {"event_type_counts": {"file-created": 2, "file-modified": 1}, "merged_event_type_counts": {"file-modified": 1}}
+        report = build_timeline_report({"summary": summary, "events": self.events})
+        self.assertIn("- `file-modified`: 1 (같은 시각의 다른 종류 이벤트에 합쳐진 1건 별도)", report)
 
 
 class DateOnlyTests(unittest.TestCase):

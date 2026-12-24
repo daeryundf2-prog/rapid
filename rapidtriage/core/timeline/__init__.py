@@ -29,7 +29,7 @@ timestamps (numbered labels: ``run-1`` ... ``run-8``).
 from __future__ import annotations
 
 from .artifact_events import extract_artifact_events
-from .builder import TimelineBuilder
+from .builder import TimelineBuilder, event_types
 from .detail_events import canonical_label, iter_artifact_detail_events
 from .field_map import TIMELINE_EXCLUDED_TYPES, TIMELINE_FIELD_MAP
 from .file_events import extract_file_events
@@ -49,6 +49,7 @@ __all__ = [
     "build_timeline_report",
     "canonical_label",
     "event_sort_key",
+    "event_types",
     "event_utc_ticks",
     "extract_artifact_events",
     "extract_file_events",

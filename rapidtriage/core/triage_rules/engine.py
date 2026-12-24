@@ -715,7 +715,7 @@ def _write_outputs(
         # WHY: a rule without evidence input has no result; no hit of it is not a negative finding.
         "not_evaluated": [dict(entry) for entry in not_evaluated],
         "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None,
-                            # WHY: times without a recorded zone that may or may not lie in the window; no flag rests on them.
+                            # WHY: timestamps without a recorded zone that may or may not lie in the window; no flag rests on them.
                             "zone_undetermined_times": ctx.incident_undetermined},
         "params_override": dict(params or {}),
         "file_listing_known": ctx.file_paths_known,

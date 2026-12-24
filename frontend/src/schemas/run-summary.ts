@@ -70,6 +70,10 @@ output: string
 skipped?: {
 [k: string]: unknown | undefined
 }[]
+search_coverage?: ("complete" | "partial")
+partly_searched?: {
+[k: string]: unknown | undefined
+}[]
 summary: {
 [k: string]: unknown | undefined
 }

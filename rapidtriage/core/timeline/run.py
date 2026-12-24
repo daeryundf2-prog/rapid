@@ -14,7 +14,7 @@ from ..input_root import resolve_input_root
 from ..provider_progress import stage_cancelled
 from ..rules import RuleSet, annotate_timeline_payload
 from .artifact_events import extract_artifact_events
-from .builder import TimelineBuilder
+from .builder import TimelineBuilder, event_types
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
     extract_docs_events,
@@ -95,6 +95,7 @@ def run_timeline(
     del builder  # Release the deduplication index before the sort allocates its keys.
     events.sort(key=event_sort_key)
     event_type_counts = Counter(str(event["event_type"]) for event in events)
+    merged_type_counts = Counter(name for event in events for name in event_types(event)[1:])
     source_counts = Counter(str(event["source"]) for event in events)
     kind_counts = Counter(str(event.get("timestamp_kind") or "") for event in events)
 
@@ -112,6 +113,7 @@ def run_timeline(
             "event_count": len(events),
             "source_counts": dict(source_counts),
             "event_type_counts": dict(event_type_counts),
+            "merged_event_type_counts": dict(merged_type_counts),
             "timestamp_kind_counts": dict(kind_counts),
             # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
             # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.

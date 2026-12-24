@@ -101,8 +101,10 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
     lines.extend(["## 이벤트 종류별 수", ""])
     event_type_counts = summary.get("event_type_counts", {})
     if isinstance(event_type_counts, dict) and event_type_counts:
-        for name, count in sorted(event_type_counts.items()):
-            lines.append(f"- `{name}`: {count}")
+        merged = as_mapping(summary.get("merged_event_type_counts"))
+        for name in sorted({*event_type_counts, *merged}):
+            note = f" (같은 시각의 다른 종류 이벤트에 합쳐진 {merged[name]}건 별도)" if merged.get(name) else ""
+            lines.append(f"- `{name}`: {event_type_counts.get(name, 0)}{note}")
     else:
         lines.append("- 없음")
 
