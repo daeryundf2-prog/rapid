@@ -7,7 +7,11 @@ copy of such a file holds zeros there. Every MFT record is read, so files no eng
 from __future__ import annotations
 
 import os
+import struct
+from bisect import bisect_left
 from collections.abc import Sequence
+from dataclasses import dataclass, field
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -47,48 +51,139 @@ def _stream_label(attribute: Any) -> str:
     return f"{label}:{name}" if name else label
 
 
-def _clusters_in_use(bitmap: bytes, lcn: int, length: int) -> int:
-    """Clusters of the run that the volume uses; a damaged run can state more clusters than the volume has."""
-    length = min(length, len(bitmap) * 8 - lcn)
+def _used_clusters(bitmap: bytes, lcn: int, length: int, later: Sequence[tuple[int, int]] = ()) -> int:
+    """One bit for each cluster of the run that the volume uses or that lies in one of the ``later`` runs."""
+    length = min(length, len(bitmap) * 8 - lcn)  # WHY: a damaged run can state more clusters than the volume has.
     if lcn < 0 or length <= 0:
         return 0
-    bits = int.from_bytes(bitmap[lcn >> 3 : (lcn + length + 7) >> 3], "little") >> (lcn & 7)
-    return (bits & ((1 << length) - 1)).bit_count()
+    bits = int.from_bytes(bitmap[lcn >> 3 : (lcn + length + 7) >> 3], "little") >> (lcn & 7) & ((1 << length) - 1)
+    for start, count in later:
+        first, end = max(start, lcn), min(start + count, lcn + length)
+        if first < end:
+            bits |= (1 << (end - first)) - 1 << (first - lcn)
+    return bits
+
+
+@dataclass(slots=True)
+class _DeletedCopy:
+    """A recovered deleted file, the clusters it was read from, and what other deleted files stored there after it."""
+
+    name: str
+    segment: int
+    runs: list[tuple[int, int]]
+    last_alive: int
+    later: list[tuple[int, int]] = field(default_factory=list)
+    later_segments: set[int] = field(default_factory=set)
+
+
+def _record_moments(record: bytes) -> tuple[int, int]:
+    """``(created, latest)`` FILETIME of a record: when the file was made, and the last moment it is known to have existed.
+
+    WHY: a copied-back creation time in ``$STANDARD_INFORMATION`` is earlier than the one in ``$FILE_NAME``."""
+    created = latest = 0
+    for attribute in record_attributes(record):
+        if attribute.type_code not in (0x10, 0x30) or not attribute.resident:
+            continue
+        value = attribute.value()[8 if attribute.type_code == 0x30 else 0 :]
+        if len(value) >= 32:
+            times = struct.unpack_from("<4Q", value)
+            created, latest = max(created, times[0]), max(latest, *times)
+    return created, latest
+
+
+def _mark_later_deleted(volume: NtfsMetadataStreams, copies: Sequence[_DeletedCopy]) -> None:
+    """Note on each copy the clusters that a file made after it, and deleted since, had written.
+
+    WHY: ``$Bitmap`` shows those clusters free again, yet they hold the bytes of the later file."""
+    spans = sorted((lcn, lcn + count, index) for index, copy in enumerate(copies) for lcn, count in copy.runs)
+    starts = [start for start, _end, _index in spans]
+    furthest = list(accumulate((end for _start, end, _index in spans), max))
+    size = volume.record_size
+    for number, record in volume.iter_records(deleted=True):
+        created: int | None = None
+        base = int.from_bytes(record[0x20:0x26], "little")
+        for attribute in record_attributes(record):
+            if attribute.resident:
+                continue
+            try:
+                runs = attribute.runs()
+            except NtfsUnallocError:
+                continue
+            position = attribute.first_cluster()
+            # WHY: clusters behind the valid data length were given to the file but still hold what was there before.
+            written = -(-attribute.valid_data_length() // volume.cluster_size) if position == 0 else None
+            for lcn, count in runs:
+                used = count if written is None else min(count, max(written - position, 0))
+                position += count
+                if lcn is None or used <= 0:
+                    continue
+                at = bisect_left(starts, lcn + used) - 1
+                while at >= 0 and furthest[at] > lcn:
+                    _start, end, index = spans[at]
+                    at -= 1
+                    copy = copies[index]
+                    if end <= lcn or copy.segment == (base or number):
+                        continue
+                    if created is None:
+                        owner = record
+                        if base:
+                            owner = apply_fixups(volume.read_mft(base * size, size)) or b""
+                            # WHY: deleting a file raises the sequence number of its base record by one.
+                            if len(owner) < 0x18 or owner[0x16] & 1 or (
+                                int.from_bytes(owner[0x10:0x12], "little") - int.from_bytes(record[0x26:0x28], "little") not in (0, 1)
+                            ):
+                                owner = b""
+                        created = _record_moments(owner)[0] if owner else 0
+                    if created > copy.last_alive:
+                        copy.later.append((lcn, used))
+                        copy.later_segments.add(base or number)
 
 
 def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, stage: Path, *, limit: int = 1000) -> dict[str, object]:
-    """Recovered deleted files whose clusters the volume has given to other files since, by the ``$Bitmap``.
+    """Recovered deleted files whose clusters other files have taken since: files that exist now, by the ``$Bitmap``, or
+    later files that were deleted in turn, by their own MFT records.
 
     WHY: the copy of such a file holds the bytes of whatever was written there later, a Prefetch file under the name of a
-    deleted database for one. The sweep names a copy ``<MFT record>-<name>``.
-    The result holds the first ``limit`` files; ``deleted-reused.json`` in ``stage`` has all of them for the collectors."""
-    (stage / DELETED_REUSED_NAME).unlink(missing_ok=True)
-    files: list[dict[str, object]] = []
-    whole = 0
+    deleted database for one. The sweep names a copy ``<MFT record>-<name>``."""
     try:
         stream = volume.open_stream(BITMAP_RECORD)
         bitmap = b"" if stream is None else volume.cluster_bytes(stream, stream.size)
         names = sorted(os.listdir(deleted_dir))
     except (OSError, NativeImageError, NtfsUnallocError):
-        return {}
+        return write_reused_list(stage, [], 0, limit=limit)
+    copies: list[_DeletedCopy] = []
     for name in names:
-        number = name.partition("-")[0]
         try:
-            stream = volume.open_stream(int(number))
+            number = int(name.partition("-")[0])
+            runs = volume.data_clusters(number)
+            record = apply_fixups(volume.read_mft(number * volume.record_size, volume.record_size))
         except (ValueError, OSError, NativeImageError, NtfsUnallocError):
             continue
-        runs = [(lcn, length) for lcn, length in stream.runs if lcn is not None] if stream else []
-        clusters = sum(length for _lcn, length in runs)
-        reused = sum(_clusters_in_use(bitmap, lcn, length) for lcn, length in runs)
+        if runs and record is not None:
+            copies.append(_DeletedCopy(name, number, runs, _record_moments(record)[1]))
+    if copies:
+        _mark_later_deleted(volume, copies)
+    files: list[dict[str, object]] = []
+    whole = 0
+    for copy in copies:
+        clusters = sum(length for _lcn, length in copy.runs)
+        reused = sum(_used_clusters(bitmap, lcn, length, copy.later).bit_count() for lcn, length in copy.runs)
         if not reused:
             continue
         whole += reused == clusters
         files.append(
             {
-                "name": name, "mft_segment": int(number), "clusters": clusters, "reused_clusters": reused,
-                "start_reused": _clusters_in_use(bitmap, runs[0][0], 1) == 1,
+                "name": copy.name, "mft_segment": copy.segment, "clusters": clusters, "reused_clusters": reused,
+                "start_reused": _used_clusters(bitmap, copy.runs[0][0], 1, copy.later) == 1,
+                **({"later_deleted_segments": sorted(copy.later_segments)[:10]} if copy.later_segments else {}),
             }
         )
+    return write_reused_list(stage, files, whole, limit=limit)
+
+
+def write_reused_list(stage: Path, files: list[dict[str, object]], whole: int | None, *, limit: int = 1000) -> dict[str, object]:
+    """Write ``deleted-reused.json`` in ``stage`` for the collectors; the result holds the first ``limit`` of ``files``."""
+    (stage / DELETED_REUSED_NAME).unlink(missing_ok=True)
     if not files:
         return {}
     _write_json(stage / DELETED_REUSED_NAME, {"files": files})

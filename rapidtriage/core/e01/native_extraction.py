@@ -232,8 +232,9 @@ def native_recovered_manifest(
 def reused_deleted_files_note(reused: Mapping[str, object]) -> str:
     rows = [row for row in reused["files"] if isinstance(row, Mapping)]  # type: ignore[attr-defined]
     named = ", ".join(str(row["name"]) for row in rows[:5])
+    whole = "" if reused["wholly_reused"] is None else f"(전부 {reused['wholly_reused']:,}개)"
     return (
-        f"삭제 파일 {reused['count']:,}개는 저장 자리를 지금 다른 파일이 쓰고 있습니다(전부 {reused['wholly_reused']:,}개). "
+        f"삭제 파일 {reused['count']:,}개는 저장 자리를 다른 파일이 쓰고 있거나, 나중에 만든 다른 파일이 쓴 뒤 삭제됐습니다{whole}. "
         "복구한 사본에는 나중에 쓰인 다른 파일의 내용이 들어 있으니 원래 내용으로 보지 마십시오. 이름과 시각은 삭제 기록 그대로입니다. "
         f"목록은 rapidtriage-e01.json의 deleted_reused에 있습니다: {named}{' 등' if len(rows) > 5 else ''}"
     )

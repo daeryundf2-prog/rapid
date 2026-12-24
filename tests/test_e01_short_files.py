@@ -16,9 +16,15 @@ from rapidtriage.core.e01.native_extraction import (
     native_recovered_manifest,
 )
 from rapidtriage.core.e01_extract_engine import load_extract_extension
-from rapidtriage.core.e01_native.damaged_files import _clusters_in_use
+from rapidtriage.core.e01_native.damaged_files import _used_clusters
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
-from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
+from tests.ntfs_volume_gen import (
+    BASE_TIME,
+    CLUSTER,
+    VolumeBuilder,
+    encode_runs,
+    nonresident_attr,
+)
 
 BODY = bytes(range(256)) * 16
 
@@ -102,9 +108,59 @@ class ReusedClusterTests(unittest.TestCase):
         )
         self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
 
+    def reused(self, volume: VolumeBuilder) -> dict[str, dict[str, object]]:
+        """Rows of the reuse list by file name, on a volume whose $Bitmap has every cluster free."""
+        data = bytearray(volume.build_volume())
+        (bitmap, length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(6).runs
+        data[bitmap * CLUSTER : (bitmap + length) * CLUSTER] = bytes(length * CLUSTER)
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(bytes(data))
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
+        return {str(row["name"]).partition("-")[2]: row for row in result["deleted_reused"].get("files", [])}
+
+    def test_clusters_a_later_deleted_file_had_are_not_the_content(self) -> None:
+        """The $Bitmap calls them free, yet they hold the later file: 68 more deleted files of the NIST "Data Leakage Case"."""
+        volume = VolumeBuilder()
+        order = {"first.png": 0, "second.pf": 60, "alone.bin": 0, "same-time.bin": 0}
+        numbers = {name: volume.add_file(volume.root, name, name[:1].encode() * 9000, deleted=True) for name in order}
+        for name, number in numbers.items():
+            volume.entries[number].times = (BASE_TIME + order[name] * 10_000_000,) * 4
+        shared = {"first.png": 16 + 4, "second.pf": 16 + 5, "same-time.bin": 16 + 2}
+        volume.alloc(40)
+        place = volume._stream_attrs
+
+        def stream_attrs(entry, name, data, layout, instance):  # type: ignore[no-untyped-def]
+            file = entry.links[0].name
+            if name or file not in shared:
+                return place(entry, name, data, layout, instance)
+            return [nonresident_attr(0x80, [(shared[file], 3)], len(data), instance=instance)]
+
+        with patch.object(volume, "_stream_attrs", stream_attrs):
+            rows = self.reused(volume)
+        self.assertEqual(set(rows), {"first.png"})
+        first = rows["first.png"]
+        self.assertEqual((first["clusters"], first["reused_clusters"], first["start_reused"]), (3, 2, False))
+        self.assertEqual(first["later_deleted_segments"], [numbers["second.pf"]])
+
+    def test_a_compressed_deleted_file_is_checked_too(self) -> None:
+        volume = VolumeBuilder()
+        volume.add_file(volume.root, "packed.db", b"packed" * 8000, layout="compressed", deleted=True)
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(volume.build_volume())
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
+        self.assertEqual([row["start_reused"] for row in result["deleted_reused"]["files"]], [True])
+
     def test_a_damaged_run_longer_than_the_volume_counts_only_real_clusters(self) -> None:
-        self.assertEqual(_clusters_in_use(b"\xff\x0f", 4, 1 << 60), 8)
-        self.assertEqual((_clusters_in_use(b"\xff", -3, 2), _clusters_in_use(b"\xff", 1 << 50, 9)), (0, 0))
+        self.assertEqual(_used_clusters(b"\xff\x0f", 4, 1 << 60).bit_count(), 8)
+        self.assertEqual((_used_clusters(b"\xff", -3, 2), _used_clusters(b"\xff", 1 << 50, 9)), (0, 0))
 
 
 if __name__ == "__main__":

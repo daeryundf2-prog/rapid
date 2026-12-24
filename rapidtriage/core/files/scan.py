@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index
+from ..e01_native.output_names import DELETED_SWEEP_DIR
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
     ZERO_BYTE_SOURCE_ID,
@@ -38,9 +39,11 @@ from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
+    apply_deleted_record,
     apply_fat_entry,
     apply_incomplete_copy,
     apply_listing_times,
+    apply_storage_reuse,
     build_fat_lost_candidate,
     build_file_candidate,
     build_sidecar_file_candidate,
@@ -695,6 +698,9 @@ class _CandidateWalk:
         line = self.fat_rows.get(relative_key)
         if line is not None:
             apply_fat_entry(candidate, json.loads(line))
+        elif self.extraction_stage is not None and relative_key.startswith(f"{DELETED_SWEEP_DIR}/"):
+            apply_deleted_record(candidate)
+        apply_storage_reuse(candidate)
         incomplete = self.incomplete_copies.get(relative_key)
         if incomplete is not None:
             apply_incomplete_copy(candidate, incomplete)

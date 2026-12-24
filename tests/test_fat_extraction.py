@@ -15,12 +15,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from rapidtriage.artifacts.media import build_image_record
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import (
     DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import extract_e01_to_directory
+from rapidtriage.core.e01.native_extraction import native_recovered_manifest
 from rapidtriage.core.e01_native import NativeImageError, RawMediaHandle
 from rapidtriage.core.e01_native.fat_volume import SKIP_REASONS, ClusterMap
 from rapidtriage.core.evidence import identify_evidence
@@ -170,6 +172,21 @@ class FatTests(ExtractionCase):
         self.assertIn("확인되지 않았습니다", notes)
         self.extract(image, include_deleted=False)
         self.assertEqual(set(self.files()), {"new.bin", "newer.bin"})
+
+    def test_a_place_that_a_later_deleted_file_took_is_listed_as_taken(self) -> None:
+        volume = FatBuilder(16, 5000)
+        minute = dt.timedelta(minutes=1)
+        first = volume.add(volume.root, "photo.png", content(1500, 1), deleted=True)
+        volume.add(volume.root, "later.db", content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
+        # WHY: renaming leaves a second deleted entry with the same start and times; nothing was overwritten.
+        volume.add(volume.root, "later-old-name.db", content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
+        volume.add(volume.root, "alone.png", content(700, 3), deleted=True)
+        result = self.extract(volume.image())
+        [row] = result["deleted_reused"]["files"]
+        self.assertEqual(row["name"].partition("-")[2], "photo.png")
+        self.assertEqual((row["start_reused"], sorted(name.partition("-")[2] for name in row["later_deleted"])), (True, ["later-old-name.db", "later.db"]))
+        self.assertEqual(json.loads((self.out / "deleted-reused.json").read_text(encoding="utf-8")), {"files": [row]})
+        self.assertIn("삭제 파일 1개", native_recovered_manifest(self.tree, result, [])["extraction_notes_ko"][-1])
 
     def test_a_cluster_an_older_file_holds_is_passed_over(self) -> None:
         volume = FatBuilder(16, 5000)
@@ -572,6 +589,39 @@ class ImageRouteTests(ExtractionCase):
         events = [event for event in extract_file_events(payload, root) if "지운 사진" in event["path"]]
         self.assertEqual({(event["timezone"], event["details"]["is_deleted"]) for event in events}, {("local-unknown", True)})
         self.assertIn("날짜만 기록됨", next(event["summary"] for event in events if event["timestamp_kind"] == "accessed"))
+
+    def test_a_deleted_photo_that_a_later_photo_replaced_does_not_lend_it_its_content(self) -> None:
+        volume = FatBuilder(16, 5000)
+        first = volume.add(volume.root, "지운 사진.jpg", content(900, 2), deleted=True)
+        volume.add(volume.root, "나중 사진.jpg", content(900, 3), clusters=first.clusters, moment=STAMP + dt.timedelta(hours=1), deleted=True)
+        source = self.base / "card.raw"
+        source.write_bytes(volume.image())
+        root = extract_raw_image_to_directory(source, self.base / "stage", tool_resolver=no_tools).extract_dir
+        found = {}
+        for row in run_files_scan(root)["candidates"]:
+            media = build_image_record(Path(row["path"])).details
+            found[row["name"].partition("-")[2]] = (
+                row["recovery"]["confidence"], "나중에 다른 파일이" in row["recovery"]["limitations"][0],
+                "deleted_storage_note" in media, "signature-mismatch-class:storage-reused" in media["risk_flags"],
+            )
+        self.assertEqual(found, {"지운 사진.jpg": ("low", True, True, True), "나중 사진.jpg": ("medium", False, False, False)})
+
+    def test_a_deleted_ntfs_file_is_listed_as_deleted(self) -> None:
+        volume = ntfs_volume_gen.VolumeBuilder()
+        volume.add_file(volume.root, "live.txt", b"live" * 400)
+        gone = volume.add_file(volume.root, "gone.txt", b"gone", deleted=True)
+        other = volume.add_file(volume.root, "gone.xyz", b"gone", deleted=True)
+        source = self.base / "disk.raw"
+        source.write_bytes(volume.build_volume())
+        root = extract_raw_image_to_directory(source, self.base / "stage", tool_resolver=no_tools).extract_dir
+        payload = run_files_scan(root, categories=["documents"], inventory_all_files=True)
+        rows = {row["name"]: row for row in (*payload["candidates"], *payload["inventory"])}
+        for name, record in ((f"{gone}-gone.txt", gone), (f"{other}-gone.xyz", other)):
+            recovery = rows[name]["recovery"]
+            self.assertEqual((rows[name]["is_deleted"], recovery["deletion_state"], recovery["candidate_kind"]), (True, "deleted", "deleted-entry"))
+            self.assertEqual(recovery["mft_ref"], record)
+            self.assertNotIn("Allocated", " ".join(recovery["limitations"]))
+        self.assertIsNot(rows["live.txt"]["is_deleted"], True)
 
     def test_raw_ntfs_runs_without_sleuth_kit(self) -> None:
         if e01_native.ntfs_engine_choice()[0] is None:

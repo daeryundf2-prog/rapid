@@ -67,8 +67,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
         return list(record_attributes(record))
 
-    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
-        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+    def _data_parts(self, number: int, name: str) -> list[_Attribute]:
+        """The ``$DATA`` attributes of the stream ``name`` in MFT record ``number`` and its extension records."""
         attributes = self.record(number)
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
         if listing is not None:
@@ -76,7 +76,16 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
             for extension in sorted(self._extension_records(content, name) - {number}):
                 attributes += self.record(extension)
-        parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+        return [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+
+    def data_clusters(self, number: int) -> list[tuple[int, int]]:
+        """``(first cluster, count)`` the content of MFT record ``number`` is stored on, compressed or not; none when resident."""
+        parts = sorted((a for a in self._data_parts(number, "") if not a.resident), key=lambda part: part.first_cluster())
+        return [(lcn, count) for part in parts for lcn, count in part.runs() if lcn is not None]
+
+    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
+        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+        parts = self._data_parts(number, name)
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
@@ -115,14 +124,14 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             offset += length
         return found
 
-    def iter_records(self) -> Iterator[tuple[int, bytes]]:
-        """``(record number, record)`` of every readable ``FILE`` record in use."""
+    def iter_records(self, *, deleted: bool = False) -> Iterator[tuple[int, bytes]]:
+        """``(record number, record)`` of every readable ``FILE`` record in use, or of every ``deleted`` one."""
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
             for offset in range(0, len(chunk) - self.record_size + 1, self.record_size):
                 raw = chunk[offset : offset + self.record_size]
-                if raw[:4] == b"FILE" and raw[0x16] & 1:
+                if raw[:4] == b"FILE" and (not raw[0x16] & 1) == deleted:
                     record = apply_fixups(raw)
                     if record is not None:
                         yield (start + offset) // self.record_size, record

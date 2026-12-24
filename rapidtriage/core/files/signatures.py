@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from .. import collection_index, hash_cache
 from ..content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
-from ..deleted_storage import storage_reuse
+from ..deleted_storage import STORAGE_REUSED_FLAG, header_of_another_file
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from .categories import (
@@ -25,7 +25,6 @@ from .categories import (
 
 SIGNATURE_MISMATCH_GAP_ID = "visible-file-signature-mismatch"
 MAX_SIGNATURE_HEADER_BYTES = 64
-STORAGE_REUSED_FLAG = "signature-mismatch-class:storage-reused"
 SIGNATURE_RULES: tuple[dict[str, object], ...] = (
     {"id": "windows-pe", "extensions": (".exe", ".dll", ".sys", ".scr", ".com"), "magics": (b"MZ",)},
     {"id": "pdf", "extensions": (".pdf",), "magics": (b"%PDF-",)},
@@ -262,7 +261,7 @@ def apply_file_signature_profile(
             counts["read_error"] += 1
         if outcome.unrecognized:
             counts["unrecognized"] += 1
-        if outcome.mismatch_direction and storage_reuse(Path(path_text)) == "start":
+        if outcome.mismatch_direction and header_of_another_file(Path(path_text), str(outcome.signature["detected"])):
             return {**outcome.signature, "risk_flags": [*outcome.signature["risk_flags"], STORAGE_REUSED_FLAG]}  # type: ignore[misc]
         return outcome.signature
 
@@ -286,7 +285,7 @@ def apply_file_signature_profile(
                 "source_viewer_locator": {"source": "files", "path": path_text, "viewer": "file-header"},
                 "forensic_review": {
                     "status": "needs-review",
-                    "reason": "other files use the storage of this deleted file now; the header is theirs"
+                    "reason": "another file took the storage of this deleted file after it; the header is that file's"
                     if STORAGE_REUSED_FLAG in signature["risk_flags"]  # type: ignore[operator]
                     else "file extension does not match detected header signature",
                     "report_use_warning": "Confirm with a second parser or manual hex review before report-grade use.",

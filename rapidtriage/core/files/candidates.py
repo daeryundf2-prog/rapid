@@ -8,6 +8,7 @@ import stat as stat_module
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..deleted_storage import storage_reuse
 from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
@@ -110,7 +111,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") == FAT_ENTRY_SOURCE_ID or "content_status" in candidate.recovery:
+    if candidate.recovery.get("candidate_kind") != CANDIDATE_KIND_EXISTING or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
@@ -356,6 +357,38 @@ _FAT_DELETED_LIMITATION = (
 _FAT_CONTENT_LOST_LIMITATION = (
     "삭제된 파일입니다. 저장 위치를 다른 파일이 쓰고 있거나 위치 기록이 없어 내용은 복구하지 못했고 이름, 크기, 시각만 있습니다."
 )
+
+
+_MFT_DELETED_LIMITATION = (
+    "삭제된 파일입니다. MFT에 남은 삭제 기록이 가리키는 자리에서 읽은 내용이며, 원래 내용 그대로인지는 확인되지 않았습니다."
+)
+_STORAGE_REUSE_LIMITATIONS = {
+    "start": "저장 자리를 나중에 다른 파일이 썼습니다. 사본의 내용과 해시, 파일 안의 시각은 이 삭제 파일의 것으로 보지 마십시오.",
+    "part": "저장 자리의 일부를 나중에 다른 파일이 썼습니다. 사본의 내용과 해시는 원본의 값이 아닙니다.",
+}
+
+
+def apply_deleted_record(candidate: FileCandidate) -> None:
+    """Mark a file the built-in reader recovered from a deleted MFT record as ``<record>-<name>``."""
+    number = candidate.name.partition("-")[0]
+    candidate.is_deleted = True
+    candidate.recovery = build_recovery_record(
+        CANDIDATE_KIND_DELETED_ENTRY,
+        confidence="medium",
+        deletion_state=deletion_state_for(True),
+        source_path=candidate.path,
+        source_record_id=number,
+        limitation=_MFT_DELETED_LIMITATION,
+        extra={"mft_ref": int(number)} if number.isdecimal() else None,
+    )
+
+
+def apply_storage_reuse(candidate: FileCandidate) -> None:
+    """State on a recovered deleted file that other files have taken its storage since."""
+    limitation = _STORAGE_REUSE_LIMITATIONS.get(storage_reuse(Path(candidate.path)))
+    if limitation:
+        candidate.recovery["confidence"] = "low"
+        candidate.recovery["limitations"] = [limitation, *candidate.recovery.get("limitations", ())]
 
 
 def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None:

@@ -891,6 +891,13 @@
   recovered deleted files whose space other files use now, and names a file system it cannot read instead of
   reporting that `ewfmount` failed. A `$R` file of the Recycle Bin among those files is no longer called its content, and
   a header that belongs to the newer file is not a sign of a disguise.
+  This now also covers space that a later file used and was then deleted from (NTFS and FAT; 68 more deleted files in the
+  NIST "Data Leakage Case"), deleted files that were stored compressed, and a deleted picture or PDF whose start alone was overwritten.
+  The file list and the picture, sound and video rows say so on each such file. Deleted files that the built-in reader recovered
+  from NTFS are now listed as deleted; the list called them allocated files of unknown state.
+- A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
+  a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
+  wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.

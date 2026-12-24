@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from ...core import mediascan_engine
+from ...core.deleted_storage import STORAGE_REUSED_FLAG, storage_reuse
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
@@ -140,6 +141,7 @@ def build_media_av_record(
         ],
     }
     details.update(media_container_timestamp_fields(container_profile))
+    details.update(_storage_reuse_fields(path, ()))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=f"media-{media_kind}",
@@ -154,6 +156,20 @@ def build_media_av_record(
 # TIFF/EXIF IFD walking and ISO-BMFF (MP4/MOV) box parsing. Every offset read
 # from the file is bounds-checked against the buffer before it is followed.
 # ---------------------------------------------------------------------------
+
+
+def _storage_reuse_fields(path: Path, risk_flags: Iterable[str]) -> dict[str, object]:
+    """The warning of a recovered deleted file whose storage other files have taken since; empty for every other file.
+
+    WHY: such a copy is often a whole, later picture, whose capture time and place would pass for those of the deleted one."""
+    if not storage_reuse(path):
+        return {}
+    return {
+        "risk_flags": sorted({*risk_flags, STORAGE_REUSED_FLAG}),
+        "deleted_storage_note": (
+            "복구한 삭제 파일의 저장 자리를 나중에 다른 파일이 썼습니다. 그림이나 소리, 촬영 시각과 위치는 그 다른 파일의 것일 수 있습니다."
+        ),
+    }
 
 
 def iso_utc_from_epoch(value: float) -> str:
@@ -372,6 +388,7 @@ def build_image_record(
         authenticity_profile=authenticity_profile,
         exif_gps_profile=exif_gps_profile,
     )
+    details.update(_storage_reuse_fields(path, details["risk_flags"]))  # type: ignore[arg-type]
     details["image_gallery_manifest"] = build_image_gallery_manifest(details=details, source_path=resolved)
     details["image_gallery_manifest_hash"] = details["image_gallery_manifest"]["manifest_hash"]
     details["core_accuracy_gates"] = media_core_accuracy_gates(details=details, source_path=resolved)

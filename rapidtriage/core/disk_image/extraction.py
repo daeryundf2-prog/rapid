@@ -61,13 +61,13 @@ from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
 from ..e01_native.media import contiguous_raw_parts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_CHECKPOINT_NAME
 from ..failures import missing_tools_error
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
     RAW_IMAGE_NATIVE_CAPABILITIES,
     RAW_IMAGE_REPORT_GRADE_BLOCKERS,
     RAW_IMAGE_REQUIRED_TOOLS,
-    RAW_IMAGE_STAGE_CHECKPOINT_NAME,
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
