@@ -138,6 +138,16 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             self.assertEqual(file_rows[event["source_path"]]["source_hashes"]["sha256"], expected)
         self.assertEqual(next(iter(file_rows.values()))["export_read_status"], "complete")
 
+    def test_a_json_file_without_event_fields_is_no_damaged_event_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "stoppedEvent.i18n.json").write_text('/* Copyright */\n{\n\t"reason.step": "단계",\n}', encoding="utf-8")
+            (root / "events.json").write_text('[{"EventID": 4624, "Channel": "Security"}, {"EventID": 46', encoding="utf-8")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        self.assertEqual([Path(error["path"]).name for error in payload["parser_errors"]], ["events.json"])
+        files = [Path(row["path"]).name for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"]
+        self.assertEqual(files, ["events.json"])
+
     def test_application_resource_xml_is_not_read_as_an_event_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

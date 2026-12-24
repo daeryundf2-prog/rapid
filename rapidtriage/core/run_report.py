@@ -41,6 +41,9 @@ from .run.plan import settled_run_plan, unfinished_tasks
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
+# WHY: evidence of a developer's Windows 10 PC: the first ten of 3,116 documents with a search word were licence texts and
+# class descriptions below Program Files.
+_INSTALLED_FOLDERS = frozenset({"windows", "program files", "program files (x86)", "programdata", "$windows.~bt", "windows.old"})
 INDICATOR_LIMIT = 10
 COMPARE_LIMIT = 10
 PLAN_OUTCOME_TEXT = {
@@ -180,6 +183,18 @@ def _keyword_counts(summary: Mapping[str, object]) -> list[str]:
     return ["### 검색어별 일치 문서", "", *table(("검색어", "문서"), body)] if body else []
 
 
+def _installed_with_windows(shown: str) -> int:
+    """How late a document is worth reading: 0 for a user's own, 1 for application data, 2 for what an installer put there.
+
+    ``shown`` is a place as the report writes it, ``image.E01 › /folder/archive.zip › member``."""
+    parts = shown.replace("\\", "/").lower().split("› ")
+    place = next((part for part in parts if part.startswith("/")), parts[0])
+    folders = place.strip("/").split("/")[:-1]
+    if folders and folders[0] in _INSTALLED_FOLDERS:
+        return 2
+    return int("appdata" in folders[:4])
+
+
 def _first_look(
     summary: Mapping[str, object], display: EvidenceDisplay, documents: Mapping[str, object], indicators: Mapping[str, object]
 ) -> list[str]:
@@ -200,10 +215,10 @@ def _first_look(
             markdown_text(", ".join(map(str, row.get("matched_keywords") or ()))),  # type: ignore[call-overload]
             markdown_lines(row.get("preview") or "") or "-",
         ]
-        for row in rows(documents.get("results"))
+        for row in sorted(rows(documents.get("results")), key=lambda row: _installed_with_windows(display.show(str(row.get("path") or ""))))
     ]
     if matched:
-        lines += ["### 검색어가 나온 문서", "", *table(("문서", "검색어", "앞부분"), matched[:DOCUMENT_LIMIT]), *_more(matched, DOCUMENT_LIMIT)]
+        lines += ["### 검색어가 나온 문서", "", "사용자 폴더와 자료 폴더의 문서를 먼저, Windows와 프로그램이 설치한 문서를 나중에 적었습니다.", "", *table(("문서", "검색어", "앞부분"), matched[:DOCUMENT_LIMIT]), *_more(matched, DOCUMENT_LIMIT)]
     for key, title in (
         ("preferred_location_candidates", "바탕 화면·내려받기 폴더 등에 있는 파일"),
         ("recent_file_candidates", "최근에 수정된 파일"),

@@ -20,8 +20,8 @@ from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
     MAX_ZIP_TEXT_MEMBER_COUNT,
+    DocsIndexBuilder,
     TextExtractionTooLarge,
-    build_docs_index,
     extract_document_text,
     extract_redacted_text,
     extract_text,
@@ -1047,10 +1047,12 @@ class RapidTriageDocsTests(unittest.TestCase):
         capped = "a" * 255 + "s"
         self.assertEqual(tokenize_index_terms(text), ["strasse", "strasse", "café", "i\u0307k", capped, capped])
         candidates = [DocumentCandidate(name, "txt", 0, "") for name in ("mixed.txt", "empty.txt", "short.txt")]
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            index = build_docs_index(Path(tmp_dir), candidates, {"mixed.txt": text, "short.txt": "x"})
+        builder = DocsIndexBuilder()
+        for candidate, content in zip(candidates, (text, "", "x"), strict=True):
+            builder.add(candidate, content)
+        index = builder.payload(Path.cwd())
         self.assertEqual(list(index["terms"]), [capped, "café", "i\u0307k", "strasse"])
-        self.assertEqual(index["terms"][capped], [{"document_id": 0, "count": 2}])
+        self.assertEqual(list(index["terms"][capped]), [{"document_id": 0, "count": 2}])
         self.assertEqual([row["token_count"] for row in index["documents"]], [6, 0, 0])
         self.assertEqual(index["summary"]["indexed_document_count"], 2)
         self.assertEqual(index["summary"]["token_occurrence_count"], 6)
