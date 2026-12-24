@@ -302,8 +302,12 @@ def failure_checks(run_summary: Mapping[str, object]) -> list[Mapping[str, objec
 
 def _add_carving(found: RunDisclosures, carving: Mapping[str, object], display: EvidenceDisplay) -> None:
     skipped, partly, links = rows(carving.get("skipped")), rows(carving.get("partly_searched")), carving.get("skipped_links") or []
+    not_reached = sum(row.get("reason") == "candidate-cap-reached" for row in skipped)
+    if unread := len(skipped) - not_reached:
+        found.add(f"읽지 못한 파일 {unread:,}개는 카빙에서 건너뛰었습니다.", "carve")
+    if not_reached:
+        found.add(f"후보 수가 상한에 닿아 남은 파일 {not_reached:,}개에서는 찾지 않았습니다.", "carve")
     if skipped:
-        found.add(f"읽지 못한 파일 {len(skipped):,}개는 카빙에서 건너뛰었습니다.", "carve")
         found.skipped_paths = [display.show(str(row.get("path") or "")) for row in skipped]
     if partly:
         found.add(f"파일 {len(partly):,}개는 앞부분에서만 찾았고 그 뒤는 확인하지 못했습니다.", "carve")

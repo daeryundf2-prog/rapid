@@ -85,6 +85,20 @@ class RunReportCountTests(unittest.TestCase):
         self.assertEqual(section(report, "### 카빙에서 건너뛴 파일"), ['- `/x/한글 "x"␊## 요약`', "- `/x/two`"])
         self.assertIn("- 카빙: 읽지 못한 파일 2개는 카빙에서 건너뛰었습니다.", report)
 
+    def test_files_behind_the_candidate_cap_are_not_called_unreadable(self) -> None:
+        unread = [{"path": "/x/locked", "reason": "PermissionError", "retry_blocked": "candidate-cap-reached"}]
+        behind = [{"path": f"/x/{n}", "reason": "candidate-cap-reached"} for n in range(3)]
+        for skipped, said in (
+            (unread, ["- 카빙: 읽지 못한 파일 1개는 카빙에서 건너뛰었습니다."]),
+            (behind, ["- 카빙: 후보 수가 상한에 닿아 남은 파일 3개에서는 찾지 않았습니다."]),
+        ):
+            lines = section(run_report(carving={"skipped": skipped}), "## 2. 결과에 영향을 주는 것")
+            self.assertEqual([line for line in lines if line.startswith("- 카빙")], said)
+        report = run_report(carving={"skipped": [*unread, *behind]})
+        self.assertIn("읽지 못한 파일 1개는", report)
+        self.assertIn("남은 파일 3개에서는", report)
+        self.assertEqual(len(section(report, "### 카빙에서 건너뛴 파일")), 4)
+
     def test_a_direction_control_in_a_carving_path_never_reverses_the_byte_counts(self) -> None:
         name = "/e/annual\u202exls.exe"
         report = run_report(carving={
