@@ -123,7 +123,7 @@ def _run_triage_stages(
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
     files_payload, files_profile_reused = _run_files_stage(input_root, scan_input_root, options, state, proof, reuse)
-    carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state, proof) if options.carve else (None, None)
+    carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
     write_result(docs_payload, paths.docs)
     write_result(files_payload, paths.files)
@@ -536,13 +536,9 @@ def _merge_files_delta(
 
 
 def _run_carve_stage(
-    scan_input_root: InputRoot, options: RunOptions, state: StageState, proof: InputProof
+    scan_input_root: InputRoot, options: RunOptions, state: StageState
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-    """``(carve payload, step row)``; the step row only when the plan left carving out.
-
-    A ``--resume`` whose input fingerprint changed still tries the carve checkpoint (it accepts sources found in
-    directories it could not list before); when the checkpoint refuses, the carve starts over instead of failing.
-    """
+    """``(carve payload, step row)``; the step row only when the plan left carving out."""
     paths = state.paths
     planned = state.planned_out("carve")
     if planned is not None:
@@ -552,12 +548,11 @@ def _run_carve_stage(
     # keeps its own checkpoint so --resume continues mid-scan rather
     # than re-running completed sources.
     try:
-        try:
-            payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume)
-        except CarvingError:
-            if not options.resume or proof.resume:
-                raise
-            payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=False)
+        payload = run_bounded_carving(
+            scan_input_root,
+            paths.carve.parent,
+            resume=options.resume,
+        )
     except CarvingError as exc:
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"
