@@ -23,6 +23,7 @@ from ..extraction_failures.stage_files import (
     FLS_LISTING_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
     LONG_PATH_DIR_NAME,
+    extended_length_path,
 )
 from ..extraction_failures.stored_times import FAT_TIMES_NAME
 from ..json_stream import read_member
@@ -134,22 +135,27 @@ def claim_extraction_folder(
 
 
 def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:
-    """Files ``(path, mtime, size)`` and non-empty folders ``(path, mtime, -1)`` at the top of ``extract_dir``,
-    ``stage`` and its ``_system``, without the stage checkpoint: a built-in attempt that wrote anything changes it."""
+    """Path, time and size of every file below ``extract_dir``, in ``stage`` and in its ``_system``, without the stage
+    checkpoint: a built-in attempt that wrote anything, in whatever folder of the evidence, changes it."""
     rows: set[tuple[str, int, int]] = set()
-    for folder in (extract_dir, stage, stage / SYSTEM_DIR_NAME):
+
+    def add(folder: str | Path, *, deep: bool) -> None:
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    if entry.name.startswith(checkpoint_name):
-                        continue
-                    status = entry.stat(follow_symlinks=False)
-                    if not entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False):
+                        if deep:
+                            add(entry.path, deep=True)
+                    elif not entry.name.startswith(checkpoint_name):
+                        status = entry.stat(follow_symlinks=False)
                         rows.add((entry.path, status.st_mtime_ns, status.st_size))
-                    elif next(Path(entry.path).iterdir(), None) is not None:
-                        rows.add((entry.path, status.st_mtime_ns, -1))
         except OSError:
-            continue
+            # WHY: a folder that cannot be listed before and after the attempt says nothing about new evidence copies.
+            return
+
+    add(extended_length_path(extract_dir), deep=True)
+    add(stage, deep=False)
+    add(stage / SYSTEM_DIR_NAME, deep=False)
     return frozenset(rows)
 
 
@@ -184,7 +190,7 @@ def earlier_output(stage: Path, extract_dir: Path, checkpoint: Mapping[str, obje
 def _has_built_in_records(stage: Path) -> bool:
     return (
         any((stage / name).exists() for name in _BUILT_IN_RECORDS)
-        or (stage / SYSTEM_DIR_NAME / FAT_ENTRY_LOG_NAME).exists()
+        or any((stage / SYSTEM_DIR_NAME / name).exists() for name in (FAT_ENTRY_LOG_NAME, "MFT.bin"))
         or _built_in_ads_map(stage / ADS_MAP_NAME)
     )
 

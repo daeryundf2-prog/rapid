@@ -220,6 +220,18 @@ class SearchIndexZoneTests(unittest.TestCase):
                 "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts) VALUES (?, ?, 'timeline', '/events/0', ?)",
                 ((first + n, first, int((start + dt.timedelta(hours=n)).timestamp() * 1000)) for n in range(300)),
             )
+        reads = []
+
+        def counted(text: object, windows: str) -> int | None:
+            reads.append(text)
+            return sql_functions.sx_wall(text, windows)
+
+        register = session.register_functions
+        counting = mock.patch.object(session, "register_functions", lambda connection: (register(connection), connection.create_function("sx_wall", 2, counted)))
+        with counting:
+            run_query(many, self.meta, QueryRequest(q=f"WALLSTICK NOT around:({first}, 5m)", collapse=False), budget=Budget(15))
+        # WHY: each evidence timestamp of unknown zone is read a few times, not once for each of the 256 windows.
+        self.assertLess(len(reads), 100)
         for query, rows in ((f"around:({first}, 5m)", 256), (f"WALLSTICK NOT around:({first}, 5m)", 1)):
             with self.subTest(query=query):
                 result = run_query(many, self.meta, QueryRequest(q=query, collapse=False, limit=500), budget=Budget(15))

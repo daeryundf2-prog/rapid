@@ -341,6 +341,9 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
         }
     }
     payload = context.checkpoint_payload(stages=stages)
+    if not context.earlier_output and holds_extracted_files(context.stage, context.extract_dir):
+        # WHY: the evidence copies in the folder are Sleuth Kit's, and this record replaces the one that says so.
+        payload["tool_inputs"] = {"recovery_tool": "tsk_recover"}
     native_problems = "; ".join(native_e01_status()["problems"])
     native_context = (
         f" In-process decoding is not available either: {native_problems}. {_NATIVE_INSTALL_HINT}." if native_problems else ""

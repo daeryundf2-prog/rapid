@@ -71,17 +71,25 @@ def inside_sql(column: str, windows: Sequence[Window], *, undecided: bool) -> tu
     """Clocks inside one of ``windows`` whatever their zone; with ``undecided`` also those only their zone decides about.
 
     Only the clocks at a limit are read by ``sx_wall``; the index settles all others."""
-    parts: list[str] = []
-    params: list[object] = []
-    for window in windows:
-        for form in _FORMS:
-            outer, sure = _spans(window, form, undecided=undecided)
-            parts.append(
-                f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)} "
-                f"AND (({column} >= ? AND {column} < ?) OR COALESCE(sx_wall({column}, ?), {int(undecided)})))"
-            )
-            params.extend([*outer, *sure, json.dumps([window])])
-    return any_of(parts), params
+    spans = [(window, form, *_spans(window, form, undecided=undecided)) for window in windows for form in _FORMS]
+    if undecided:
+        # WHY: this one stands behind NOT, where SQLite computes both sides of every OR; CASE stops at the first answer, so an
+        # evidence timestamp is read once and not once for every window.
+        ranges = any_of([_range(column, form) for _window, form, _outer, _sure in spans])
+        # WHY: the first limits hold the timestamps that are inside for certain, the second those that can be.
+        params = [bound for index in (3, 2) for span in spans for bound in span[index]]
+        return (
+            f"CASE WHEN {ranges} THEN 1 WHEN {ranges} THEN COALESCE(sx_wall({column}, ?), 1) ELSE 0 END",
+            [*params, json.dumps(windows)],
+        )
+    parts = [
+        f"({_range(column, form)} AND (({column} >= ? AND {column} < ?) OR COALESCE(sx_wall({column}, ?), 0)))" for _window, form, _outer, _sure in spans
+    ]
+    return any_of(parts), [value for window, _form, outer, sure in spans for value in (*outer, *sure, json.dumps([window]))]
+
+
+def _range(column: str, form: _Form) -> str:
+    return f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)})"
 
 
 def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, list[object]]:
@@ -94,7 +102,7 @@ def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, lis
             _, (inside, outside) = _spans(window, form, undecided=False)
             limits = [(first, inside), (outside, behind)] if str(inside) < str(outside) else [(first, behind)]
             for low, high in limits:
-                parts.append(f"(ts_wall > '' AND ts_wall >= ? AND ts_wall < ? AND {form.guard.format(column='ts_wall')})")
+                parts.append(_range("ts_wall", form))
                 params.extend([low, high])
     where = f"{any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
     return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, json.dumps(windows), limit]

@@ -100,6 +100,22 @@ class RunRerunOutputTests(unittest.TestCase):
         self.assertTrue(files["disabled"])
         self.assertEqual([path.name for path in (self.out / "files-extract").iterdir()], [MANIFEST])
 
+    def test_copies_that_cannot_be_moved_keep_their_manifest(self) -> None:
+        build_run_fixture(self.root)
+        self.assertEqual(self.run_cli("--extract"), 0)
+        folder, write = self.out / "docs-extract", run_stages.write_result
+        before = (folder / MANIFEST).read_bytes()
+
+        def disk_full(payload: dict, output: Path, **options: object) -> None:
+            if output.name.endswith(".moved"):
+                raise OSError(28, "synthetic: no space left on device")
+            write(payload, output, **options)
+
+        with patch.object(run_stages, "write_result", disk_full), self.assertRaisesRegex(RunModeError, "옮기지 못해"):
+            run_stages._set_aside_earlier_copies(folder, folder / MANIFEST)
+        self.assertEqual((folder / MANIFEST).read_bytes(), before)
+        self.assertEqual(list(self.out.glob("docs-extract-previous-*")), [])
+
     def test_the_copies_of_a_step_keep_their_digests_when_the_next_step_fails(self) -> None:
         build_run_fixture(self.root)
         self.assertEqual(self.run_cli("--extract"), 0)
