@@ -10,6 +10,7 @@ from typing import Any
 from .. import run_summary_file
 from ..artifact_profiles import iter_artifact_output_rows
 from ..json_stream import JsonStreamError, iter_array_items
+from ..search_budget import SourceScan
 
 
 class SearchError(ValueError):
@@ -45,49 +46,40 @@ def load_run_summary(run_summary: Mapping[str, object] | Path) -> Mapping[str, o
         raise SearchError(f"invalid run summary JSON: {path}") from exc
 
 
-def iter_output_array(
-    outputs: Mapping[str, object], name: str, member: str
-):
+def iter_output_array(outputs: Mapping[str, object], name: str, member: str, *, scan: SourceScan | None = None):
     """Stream items of a top-level array member of a run output file.
 
     Run outputs such as files.json or timeline.json can hold hundreds of
     thousands of rows; iterating them keeps peak RSS bounded to one row
-    instead of materializing the whole payload. Missing files, missing
-    members, and malformed JSON yield an empty iterator rather than
-    raising so a damaged output degrades to zero matches.
+    instead of materializing the whole payload. Nothing is raised for a
+    missing or damaged file: the rows before the damage come, and ``scan``
+    notes the file as unread.
     """
     raw_path = outputs.get(name)
-    if not raw_path:
-        return
-    path = Path(str(raw_path)).expanduser().resolve()
-    if not path.is_file():
-        return
-    try:
-        yield from iter_array_items(path, member)
-    except (JsonStreamError, OSError):
-        return
+    if raw_path:
+        yield from iter_path_array(Path(str(raw_path)), member, scan=scan)
 
 
-def iter_artifact_rows_safe(path: Path):
+def iter_artifact_rows_safe(path: Path, *, scan: SourceScan | None = None):
     """Stream every row of a per-kind artifacts output (JSONL-backed or inline).
 
-    Damaged outputs degrade to zero rows, like ``iter_path_array``.
+    Damaged outputs are handled like in ``iter_path_array``.
     """
     try:
         yield from iter_artifact_output_rows(path)
     except (JsonStreamError, OSError, ValueError):
-        return
+        if scan is not None:
+            scan.unreadable(path)
 
 
-def iter_path_array(path: Path, member: str):
+def iter_path_array(path: Path, member: str, *, scan: SourceScan | None = None):
     """Stream a top-level array member from an explicit JSON path."""
     path = Path(path).expanduser().resolve()
-    if not path.is_file():
-        return
     try:
         yield from iter_array_items(path, member)
     except (JsonStreamError, OSError):
-        return
+        if scan is not None:
+            scan.unreadable(path)
 
 
 def compact_json_preview(value: Any, *, limit: int = 240) -> str:

@@ -34,7 +34,10 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .case_db.run_attribution import attributed_evidence_source_id
+from .case_db.run_attribution import (
+    attributed_evidence_source_id,
+    unread_import_warning,
+)
 from .case_db.run_search_rows import (
     IMPORT_REVISION,
     ROW_FIELDS_MISSED,
@@ -603,14 +606,20 @@ def fts_unified_matches(
 
 
 def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[str]:
-    """What the case DB index of this run cannot find because an older version built it."""
+    """What the case DB index of this run cannot find: an older version built it, or an output could not be read."""
     try:
         with contextlib.closing(sqlite3.connect(sqlite_file_uri(db_path), uri=True)) as connection:
             source_id = attributed_evidence_source_id(connection, summary)
-            warning = outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED) if source_id is not None else ""
+            if source_id is None:
+                return []
+            case_id = str(connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0])
+            warnings = [
+                outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED),
+                unread_import_warning(connection, case_id, source_id),
+            ]
     except sqlite3.Error:
         return []
-    return [warning] if warning else []
+    return [warning for warning in warnings if warning]
 
 
 class _SearchContext:
