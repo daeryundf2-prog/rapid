@@ -80,7 +80,7 @@ const PAIRS = [
   ...SURFACES.map((b) => ["border/line (controls)", "--line", b, "line"]),
   // Input / select / textarea edges (tokens.css --field-edge, F5).
   ...SURFACES.map((b) => ["input edge", "--field-edge", b, "line"]),
-  ...["--ok", "--warn", "--danger", "--info", "--deleted"].flatMap((f) =>
+  ...["--ok", "--warn", "--danger", "--info"].flatMap((f) =>
     ROWS.map((b) => [`status ${f.slice(2)}`, f, b, "text"]),
   ),
   ...STATUSES.flatMap((n) => [

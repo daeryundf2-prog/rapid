@@ -599,8 +599,7 @@ input[type="radio"]:disabled:checked {
 .status-dot.warn {
   --dot: var(--warn);
 }
-.status-dot.danger,
-.status-dot.error {
+.status-dot.danger {
   --dot: var(--danger);
 }
 .status-dot.info {
@@ -847,8 +846,7 @@ input[type="radio"]:disabled:checked {
 .toast.warn {
   --dot: var(--warn);
 }
-.toast.error,
-.toast.danger {
+.toast.error {
   --dot: var(--danger);
 }
 .toast.info {

@@ -3,7 +3,7 @@
    Colour budget: ≤ 40 per mode (here 38): 4 surfaces, 2 lines,
    3 text, 4 accent (accent / hover / active / on-accent), 2 disabled, 1 scrim,
    4 semantic status, 5 review statuses + 5 "on" foregrounds, 8 tags.
-   Aliases (--bg, --bg-panel, --bg-raised, --focus, --deleted) point at those
+   Aliases (--bg, --bg-panel, --bg-raised, --focus) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
    components written before U-V1 keep working.
    Colour modes (state/slices/prefs.ts THEMES, picked in the top bar's 설정,
@@ -487,9 +487,7 @@
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);
-  --bg-popover: var(--surface-3);
   --focus: var(--accent);
-  --deleted: var(--danger);
 }
 
 /* Global focus ring (U-V8): 2px accent, offset 1px, keyboard users only. */
