@@ -898,6 +898,7 @@
 - A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
   a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
   wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
+- A photo recovered without its end has a thumbnail of the part that is there, and a 16-bit grey picture no longer has a white one.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.
