@@ -20,11 +20,13 @@ from .values import filetime_to_iso
 # WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
 # folder for the whole volume; six characters keep an ordinary file such as "$Info.txt" out.
 SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
+# WHY: a removable NTFS source spells the folder "$RECYCLE.BIN"; a case-sensitive glob on macOS/Linux dropped that evidence.
+RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
 
 
 def _index_files(root: Path) -> Iterator[tuple[Path, str, str]]:
     """Every ``$I`` file as (path, name in the bin, SID folder); the SID is empty for one recovered after the bin was emptied."""
-    for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
+    for folder in sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower()):
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
             yield path, path.name, path.parent.name
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):

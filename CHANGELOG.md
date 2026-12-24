@@ -857,6 +857,13 @@
 
 ### Fixed
 
+- Windows parsers: a Recycle Bin folder spelled `$RECYCLE.BIN` (removable or non-system NTFS volumes) is now
+  found on case-sensitive hosts instead of yielding no `recycle-bin-entry` rows. An intact MAM Prefetch left
+  undecoded because the run's 256 MiB decode budget was spent is labelled `mam-not-decoded-run-budget`
+  (`prefetch_parse_status=run-budget-exhausted`) instead of corrupt, without the invalid-content and
+  signature-mismatch flags or the cluster-residue note. ShimCache picks the Windows 8/8.1/10/10-Creators layout
+  from the header-size DWORD (0x80/0x30/0x34), so a Windows 10 cache whose second entry starts at 0x80 is no
+  longer decoded as Windows 8.1 with its first entry dropped.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
