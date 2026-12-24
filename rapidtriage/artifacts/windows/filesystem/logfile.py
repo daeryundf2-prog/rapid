@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_files
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
@@ -32,10 +33,9 @@ NTFS_LOGFILE_OPERATION_KEYWORDS = {
 
 
 def collect_ntfs_logfile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_files(root):
-        if not is_native_logfile_path(path):
-            continue
-        yield build_ntfs_logfile_inventory_record(path)
+    yield from isolated_files(
+        PROVIDER_NAME, filter(is_native_logfile_path, sorted_evidence_files(root)), lambda path: [build_ntfs_logfile_inventory_record(path)]
+    )
 
 
 def is_native_logfile_path(path: Path) -> bool:

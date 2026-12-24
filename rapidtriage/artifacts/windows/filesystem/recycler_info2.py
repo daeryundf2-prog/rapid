@@ -18,9 +18,10 @@ from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
-from ..._coverage import failed_source_record
+from ..._coverage import failed_source_record, isolated_files
 from ..._text_encoding import decode_ansi_text
 from ..._walk import iter_evidence_paths, sorted_evidence_files
+from ..common import PLAUSIBLE_UNIX_SECONDS
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .recycle_bin import (
     original_path_in_evidence,
@@ -40,6 +41,9 @@ ANSI_PATH_BYTES = 260
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 # WHY: the recorded size is rounded up to whole clusters, and the largest cluster of these Windows versions is 64 KiB.
 SIZE_ROUNDING = 64 * 1024
+NETWORK_DRIVE = 26
+FILETIME_UNIX_SECONDS = 11_644_473_600
+PLAUSIBLE_PATH = re.compile(r"(?:[A-Za-z@]:\\|\\\\)[^\x00-\x1f]*\Z")
 SWEPT_NAME = re.compile(r"\d+-(INFO2?)", re.IGNORECASE)
 
 
@@ -57,24 +61,24 @@ def index_files(root: Path) -> Iterator[tuple[Path, bool]]:
 
 
 def collect_recycler_index_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path, live in index_files(root):
-        try:
-            with path.open("rb") as handle:
-                blob = handle.read(MAX_INDEX_BYTES)
-        except OSError as exc:
-            yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})을 읽지 못했습니다: {exc.strerror or exc}")
-            continue
-        size = int.from_bytes(blob[12:16], "little")
-        if len(blob) < HEADER_BYTES or size not in (ANSI_RECORD_BYTES, UNICODE_RECORD_BYTES):
-            # WHY: a file without this header in the deleted-record folder only shares the name.
-            if live:
-                yield failed_source_record(
-                    PROVIDER_NAME, path, f"휴지통 색인({path.name})의 머리글을 해석하지 못해 지운 파일의 원래 경로와 삭제 시각이 빠졌습니다."
-                )
-            continue
-        yield from _index_rows(path, blob, size, live=live)
-        if (len(blob) - HEADER_BYTES) % size:
-            yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})의 마지막 기록이 잘려 있어 읽지 못했습니다.")
+    indexes = dict(index_files(root))
+    yield from isolated_files(PROVIDER_NAME, indexes, lambda path: _file_rows(path, live=indexes[path]), subject_ko="휴지통 색인(INFO2)을")
+
+
+def _file_rows(path: Path, *, live: bool) -> Iterator[ArtifactRecord]:
+    with path.open("rb") as handle:
+        blob = handle.read(MAX_INDEX_BYTES)
+    size = int.from_bytes(blob[12:16], "little")
+    if len(blob) < HEADER_BYTES or size not in (ANSI_RECORD_BYTES, UNICODE_RECORD_BYTES):
+        # WHY: a file without this header in the deleted-record folder only shares the name.
+        if live:
+            yield failed_source_record(
+                PROVIDER_NAME, path, f"휴지통 색인({path.name})의 머리글을 해석하지 못해 지운 파일의 원래 경로와 삭제 시각이 빠졌습니다."
+            )
+        return
+    yield from _index_rows(path, blob, size, live=live)
+    if (len(blob) - HEADER_BYTES) % size:
+        yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})의 마지막 기록이 잘려 있어 읽지 못했습니다.")
 
 
 def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[ArtifactRecord]:
@@ -84,9 +88,14 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
     # WHY: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
     siblings = recycle_bin_sibling_index(path.parent) if live else {}
     volume = path.parent.parent.parent if sid else path.parent.parent
+    unreadable = 0
     for offset in range(HEADER_BYTES, len(blob) - size + 1, size):
-        record = parse_info2_record(blob[offset : offset + size])
+        data = blob[offset : offset + size]
+        if not any(data):
+            continue
+        record = parse_info2_record(data)
         if record is None:
+            unreadable += 1
             continue
         original = str(record["original_path"])
         name = f"D{record['drive_letter'].lower()}{record['record_number']}{Path(original.rpartition(chr(92))[2]).suffix}"
@@ -118,6 +127,7 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
                 "original_path_in_evidence": restored,
                 "original_path": original,
                 "original_path_encoding": record["original_path_encoding"],
+                **({"original_path_ansi": record["original_path_ansi"]} if record["original_path_ansi"] else {}),
                 "deleted_at": filetime_to_iso(record["deleted_at_filetime"]),
                 "deleted_at_100ns": filetime_to_iso_7(record["deleted_at_filetime"]) or "",
                 "deleted_at_filetime": record["deleted_at_filetime"],
@@ -149,31 +159,40 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
                 "commercial_grade_blockers": ["mft-delete-correlation-required"],
             },
         )
+    if unreadable:
+        yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})에 경로나 시각으로 볼 수 없는 기록 {unreadable:,}개가 있어 뺐습니다.")
 
 
 def parse_info2_record(data: bytes) -> dict[str, object] | None:
-    """Fields of one record; ``None`` for one that was never used."""
+    """Fields of one record; ``None`` when neither its path nor its time can be one."""
     number, drive, filetime, size = struct.unpack_from("<IIQI", data, ANSI_PATH_BYTES)
     ansi = data[:ANSI_PATH_BYTES]
     in_bin = ansi[0] != 0
     letter = chr(ord("A") + drive) if drive < 26 else "@"
-    if len(data) == UNICODE_RECORD_BYTES:
-        path, encoding = data[ANSI_RECORD_BYTES:].decode("utf-16-le", errors="replace").partition("\0")[0], "utf-16-le"
+    # WHY: format: only the drive letter is lost when the first byte of the path is set to zero.
+    raw = (ansi if in_bin else letter.encode() + ansi[1:]).partition(b"\0")[0] if any(ansi[1:]) else b""
+    ansi_path, encoding = decode_ansi_text(raw)
+    path = data[ANSI_RECORD_BYTES:].decode("utf-16-le", errors="replace").partition("\0")[0]
+    differs = bool(path and raw) and not any(path.encode(name, errors="replace") == raw for name in ("cp949", "cp1252"))
+    if path:
+        encoding = "utf-16-le"
     else:
-        # WHY: format: only the drive letter is lost when the first byte of the path is set to zero.
-        raw = (ansi if in_bin else letter.encode() + ansi[1:]).partition(b"\0")[0]
-        path, encoding = decode_ansi_text(raw)
-    if not any(data[1:]):
+        path = ansi_path
+    earliest, latest = PLAUSIBLE_UNIX_SECONDS
+    time_known = earliest <= filetime / 10_000_000 - FILETIME_UNIX_SECONDS < latest
+    if not (PLAUSIBLE_PATH.match(path) if path else time_known and drive <= NETWORK_DRIVE):
         return None
     return {
         "original_path": path,
         "original_path_encoding": encoding,
+        # The two copies of the path should be the same; the other one is shown when it is not.
+        "original_path_ansi": ansi_path if differs else "",
         "record_number": number,
         "drive_letter": letter,
-        "deleted_at_filetime": filetime,
+        "deleted_at_filetime": filetime if time_known else 0,
         "deleted_file_size": size,
         "in_bin": in_bin,
-        "metadata_status": "parsed" if path else "partial",
+        "metadata_status": "parsed" if path and time_known and drive <= NETWORK_DRIVE else "partial",
     }
 
 

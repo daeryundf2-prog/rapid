@@ -33,7 +33,7 @@ from typing import NamedTuple
 from ....core.models import ArtifactRecord
 from ..._coverage import (
     failed_source_record,
-    isolated_rows,
+    isolated_files,
     truncated_source_record,
 )
 from ..._text_encoding import decode_ansi_text
@@ -62,6 +62,14 @@ HISTORY_PERIOD = re.compile(r":(\d{16}): ")
 # Records of these files are no visits, cookies or cached pages; they are counted.
 OTHER_LOCATIONS = re.compile(r"(userdata|iecompat|ietld|privacie|feedplat|domstore):", re.IGNORECASE)
 TITLE_ENTRY = (0x10, 0x1F)
+RECORD_KINDS = frozenset({b"URL ", b"REDR", b"LEAK", b"HASH"})
+REDIRECT_HASH_FLAGS = 5
+UNINITIALIZED = bytes.fromhex("efbeadde")
+HASH_TABLE_BLOCKS = 32
+# WHY: WinINet accepts addresses up to 2,083 characters; the rest is room for the user name and for file addresses.
+MAX_ADDRESS_BYTES = 8192
+MAX_DATA_BYTES = 64 * 1024
+MAX_TITLE_CHARS = 1024
 
 
 class _Layout(NamedTuple):
@@ -84,16 +92,17 @@ MIN_RECORD_BYTES = 104
 
 
 def collect_index_dat_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_files(root):
-        if path.name.lower() == "index.dat":
-            yield from isolated_rows(
-                PROVIDER_NAME, path, lambda path=path: _file_rows(path, root), subject_ko="Internet Explorer 기록(index.dat)을"
-            )
+    yield from isolated_files(
+        PROVIDER_NAME,
+        (path for path in sorted_evidence_files(root) if path.name.lower() == "index.dat"),
+        lambda path: _file_rows(path, root),
+        subject_ko="Internet Explorer 기록(index.dat)을",
+    )
 
 
 def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
     with path.open("rb") as handle:
-        # WHY: other programs have an index.dat of their own.
+        # WHY: other programs, Office among them, have an index.dat of their own.
         if handle.read(len(INDEX_DAT_SIGNATURE)) != INDEX_DAT_SIGNATURE:
             return
         version = handle.read(3)
@@ -107,6 +116,7 @@ def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
         blob = handle.read()
     index = _IndexDat(path, blob, layout)
     rows = list(index.rows())
+    problems = index.problems()
     user = str(windows_browser_user_profile(path, root=root)["profile_name"])
     context = BrowserRowContext(provider=PROVIDER_NAME, user=user, browser="ie-edge-legacy", profile="index.dat")
     yield ArtifactRecord(
@@ -117,7 +127,7 @@ def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
         details={
             "parser": INDEX_DAT_PARSER,
             "parser_version": PARSER_VERSION,
-            "coverage_status": "parsed",
+            "coverage_status": "partial" if problems or index.truncated else "parsed",
             "reportability": "triage",
             "user": user,
             "browser": context.browser,
@@ -126,21 +136,31 @@ def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
             "source_hashes": safe_browser_file_hashes(path),
             "size": size,
             "format_version": version.decode("ascii"),
-            "record_counts": dict(sorted(index.counts.items())),
+            "record_counts": {name: count for name, count in sorted(index.counts.items()) if count},
             "url_list": index.redirected,
-            "url_list_note": "리디렉션(REDR) 기록의 주소입니다. 이 기록에는 시각이 없습니다.",
+            "url_list_total": index.counts["redirected"],
+            "url_list_truncated": index.counts["redirected"] > len(index.redirected),
+            "url_list_note": "리디렉션(REDR) 기록의 주소입니다. 이 기록에는 시각이 없습니다."
+            + (f" {index.counts['redirected']:,}개 가운데 처음 {len(index.redirected):,}개만 실었습니다." if index.counts["redirected"] > len(index.redirected) else ""),
             "timestamp": "",
         },
     )
     yield from history_row_records(context, path, rows)
-    if index.counts["damaged"]:
+    if problems:
         yield failed_source_record(
-            PROVIDER_NAME, path, f"Internet Explorer 기록(index.dat)의 손상된 기록 {index.counts['damaged']:,}개를 읽지 못했습니다."
+            PROVIDER_NAME, path, f"Internet Explorer 기록(index.dat)을 모두 읽지 못해 빠진 기록이 있을 수 있습니다: {', '.join(problems)}."
         )
     if index.truncated:
         yield truncated_source_record(
             PROVIDER_NAME, path, f"Internet Explorer 기록(index.dat)에서 처음 {len(rows):,}개까지만 읽었습니다.", rows_read=len(rows)
         )
+
+
+class _Record(NamedTuple):
+    kind: bytes
+    offset: int
+    end: int
+    live: bool
 
 
 class _IndexDat:
@@ -151,31 +171,97 @@ class _IndexDat:
         self.counts: Counter[str] = Counter()
         self.redirected: list[str] = []
         self.truncated = False
-        folders = min(int.from_bytes(blob[72:76], "little"), MAX_DIRECTORIES)
+        folders = min(_dword(blob, 72), MAX_DIRECTORIES)
         self.directories = b"".join(blob[80 + 12 * item : 88 + 12 * item] for item in range(folders)).decode("latin-1")
+        self.listed = self._listed_records()
 
-    def _in_use(self, block: int) -> bool:
+    def problems(self) -> list[str]:
+        """What the file holds, or should hold, and no row shows."""
+        found = []
+        stated = _dword(self.blob, 28)
+        if stated > len(self.blob):
+            found.append(f"머리글의 크기는 {stated:,}바이트인데 {len(self.blob):,}바이트만 있음")
+        if damaged := self.counts["damaged"]:
+            found.append(f"손상된 기록 {damaged:,}개")
+        if unread := self.counts["unread-blocks"]:
+            found.append(f"사용 중이지만 기록으로 읽을 수 없는 128바이트 블록 {unread:,}개")
+        return found
+
+    def _in_use(self, offset: int) -> bool:
+        block = (offset - RECORDS_OFFSET) // BLOCK
         at = BITMAP_OFFSET + block // 8
-        return at < RECORDS_OFFSET and bool(self.blob[at] >> (block % 8) & 1)
+        if at >= RECORDS_OFFSET:
+            # WHY: format: the bitmap ends where the records start, so of a block past its range only the hash table tells.
+            return offset in (self.listed or ())
+        return at < len(self.blob) and bool(self.blob[at] >> (block % 8) & 1)
+
+    def _listed_records(self) -> set[int] | None:
+        """Offsets of the records in the hash table, which has every live address; None when the file has no table."""
+        listed: set[int] = set()
+        seen: set[int] = set()
+        offset = _dword(self.blob, 32)
+        while offset not in seen and self.blob[offset : offset + 4] == b"HASH":
+            seen.add(offset)
+            end = min(offset + _dword(self.blob, offset + 4) * BLOCK, len(self.blob) - 7)
+            for entry in range(offset + 16, end, 8):
+                value, record = struct.unpack_from("<II", self.blob, entry)
+                # WHY: format: bit 0 marks an entry that is not used, and so does an offset equal to the hash.
+                if value != record and (not value & 1 or value & 0x1F == REDIRECT_HASH_FLAGS):
+                    listed.add(record)
+            offset = _dword(self.blob, offset + 8)
+        return listed | seen if seen else None
+
+    def _records(self) -> list[_Record]:
+        """Every record with where it ends: at the length it states, or before a record that starts inside that.
+
+        A record inside a live one is only live itself when the hash table lists it. Else it is what an earlier record left
+        in the unused end of the blocks.
+        """
+        starts = [offset for offset in range(RECORDS_OFFSET, len(self.blob) - 7, BLOCK) if self.blob[offset : offset + 4] in RECORD_KINDS]
+        certain = [self._in_use(offset) and (self.listed is None or offset in self.listed) for offset in starts]
+        following = len(self.blob)
+        next_certain = [0] * len(starts)
+        for index in range(len(starts) - 1, -1, -1):
+            next_certain[index] = following
+            if certain[index]:
+                following = starts[index]
+        records: list[_Record] = []
+        live_end = 0
+        for index, offset in enumerate(starts):
+            live = self._in_use(offset) and (offset >= live_end or certain[index])
+            stated = offset + _dword(self.blob, offset + 4) * BLOCK
+            limit = next_certain[index] if live else starts[index + 1] if index + 1 < len(starts) else len(self.blob)
+            if not live and offset < live_end:
+                limit = min(limit, live_end)
+            end = min(stated, limit)
+            if live:
+                self.counts["damaged"] += stated > limit or stated == offset
+                live_end = end
+            if end > offset:
+                records.append(_Record(self.blob[offset : offset + 4], offset, end, live))
+        return records
+
+    def _count_unread_blocks(self, records: list[_Record]) -> None:
+        """Count the blocks in use that belong to no live record."""
+        offset = RECORDS_OFFSET
+        for start, end in [(record.offset, record.end) for record in records if record.live] + [(len(self.blob), 0)]:
+            while offset < start:
+                if self.blob[offset : offset + 4] == UNINITIALIZED and self._in_use(offset):
+                    # WHY: format: the blocks taken for a hash table that was not written yet.
+                    offset += HASH_TABLE_BLOCKS * BLOCK
+                    continue
+                self.counts["unread-blocks"] += self._in_use(offset)
+                offset += BLOCK
+            offset = max(offset, end)
 
     def rows(self) -> Iterator[MappedRow]:
         """Rows of every record, also of those in blocks that are free again (deleted entries)."""
+        records = self._records()
+        self._count_unread_blocks(records)
         count = 0
-        offset = RECORDS_OFFSET
-        while offset + 8 <= len(self.blob):
-            kind = self.blob[offset : offset + 4]
-            in_use = self._in_use((offset - RECORDS_OFFSET) // BLOCK)
-            length = int.from_bytes(self.blob[offset + 4 : offset + 8], "little") * BLOCK
-            if kind not in (b"URL ", b"REDR", b"LEAK", b"HASH"):
-                offset += BLOCK
-                continue
-            if not length or offset + length > len(self.blob):
-                self.counts["damaged"] += in_use
-                offset += BLOCK
-                continue
-            record = self.blob[offset : offset + length]
+        for kind, offset, end, live in records:
             if kind == b"URL ":
-                row = self._url_row(record, offset, in_use=in_use)
+                row = self._url_row(self.blob[offset:end], offset, in_use=live)
                 if row is not None:
                     if count >= MAX_WEBCACHE_ROWS:
                         self.truncated = True
@@ -185,14 +271,14 @@ class _IndexDat:
             elif kind == b"REDR":
                 self.counts["redirected"] += 1
                 if len(self.redirected) < MAX_LISTED_ADDRESSES:
-                    self.redirected.append(_string(record, 16))
+                    self.redirected.append(_text(self.blob[offset:end], 16).text)
             elif kind == b"LEAK":
                 self.counts["leak"] += 1
-            offset += length
 
     def _url_row(self, record: bytes, offset: int, *, in_use: bool) -> MappedRow | None:
         layout = self.layout
-        location = _string(record, _dword(record, layout.location)) if len(record) >= MIN_RECORD_BYTES else ""
+        address = _text(record, _dword(record, layout.location)) if len(record) >= MIN_RECORD_BYTES else _Text()
+        location = address.text
         if not location:
             self.counts["damaged"] += in_use
             return None
@@ -203,7 +289,7 @@ class _IndexDat:
         container = _container(location)
         modified, accessed = struct.unpack_from("<QQ", record, 8)
         start, size = struct.unpack_from("<II", record, layout.data)
-        data = record[start : start + size] if start else b""
+        data = record[start : start + min(size, MAX_DATA_BYTES)] if start else b""
         values = {
             "EntryId": offset,
             "Url": location,
@@ -214,7 +300,7 @@ class _IndexDat:
             "AccessCount": _dword(record, layout.hits),
             "FileSize": _dword(record, 32),
             "SecureDirectory": record[layout.directory],
-            "Filename": _string(record, _dword(record, layout.file_name)),
+            "Filename": _text(record, _dword(record, layout.file_name)).text,
             "ResponseHeaders": data,
         }
         artifact_type, timestamp, timestamp_kind, fields = map_container_row(
@@ -228,12 +314,17 @@ class _IndexDat:
                 "webcache_container": container,
                 "source_offset": offset,
                 "record_deleted_flag": not in_use,
+                "url_truncated": not address.complete,
+                # WHY: encoding: the file does not name its code page, so letters outside ASCII are a guess.
+                "url_encoding": address.encoding,
+                "url_encoding_guessed": address.encoding != "ascii",
             }
         )
         if fields.get("cache_format"):
             fields.update(cache_format="msiecf-content", method_basis="msiecf-content")
         if artifact_type == "browser-history":
-            fields["title"] = _page_title(data)
+            title = _page_title(data)
+            fields.update(title=title[:MAX_TITLE_CHARS], title_truncated=len(title) > MAX_TITLE_CHARS)
         return artifact_type, timestamp, timestamp_kind, fields, "URL", offset
 
 
@@ -241,8 +332,18 @@ def _dword(data: bytes, offset: int) -> int:
     return int.from_bytes(data[offset : offset + 4], "little")
 
 
-def _string(record: bytes, offset: int) -> str:
-    return decode_ansi_text(record[offset:].partition(b"\0")[0])[0] if offset else ""
+class _Text(NamedTuple):
+    text: str = ""
+    encoding: str = "ascii"
+    complete: bool = True
+
+
+def _text(record: bytes, offset: int) -> _Text:
+    """The string at ``offset``; not complete when it is over the limit or its end is not in the record."""
+    if not 0 < offset < len(record):
+        return _Text()
+    raw, end, _ = record[offset : offset + MAX_ADDRESS_BYTES].partition(b"\0")
+    return _Text(*decode_ansi_text(raw), complete=bool(end))
 
 
 def _container(location: str) -> str:

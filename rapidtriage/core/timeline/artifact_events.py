@@ -130,6 +130,7 @@ def extract_artifact_events(
                 "event_type": event_type,
                 "path": artifact_path,
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
+                + (" (지워진 기록)" if details.get("record_deleted_flag") else "")
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
                 "record_key": f"{artifact_path}|{identity}|{element_identity}",

@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib
+import json
+import os
 import struct
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
+from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
+from rapidtriage.artifacts.windows.browser.webcache import history_row_records
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
 from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
+from rapidtriage.core.silent_failure import inventory_target_files
+from rapidtriage.core.timeline import run_timeline
 from rapidtriage.core.timeline.artifact_events import build_artifact_summary
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+from rapidtriage.core.user_activity import classify_row
 from tests.test_parser_quality_registry import (
     REG_BINARY,
     REG_DWORD,
@@ -75,10 +85,19 @@ def url_record(location: str, primary: dt.datetime, secondary: dt.datetime, *, d
     return bytes(body)
 
 
-def index_dat(*records: bytes, free: tuple[int, ...] = (), version: str = "5.2", folders: tuple[str, ...] = ()) -> bytes:
-    """An index.dat of ``records``; the blocks of those numbered in ``free`` are marked unused."""
+def index_dat(*records: bytes, free: tuple[int, ...] = (), version: str = "5.2", folders: tuple[str, ...] = (), table: bool = True) -> bytes:
+    """An index.dat of ``records`` and the hash table that lists them; the blocks of those numbered in ``free`` are marked unused."""
+    if table:
+        offsets, start = [], 0x4000 + 4096
+        for number, record in enumerate(records):
+            offsets += [] if number in free else [start]
+            start += len(record)
+        entries = b"".join(struct.pack("<II", 64 * (number + 1), offset) for number, offset in enumerate(offsets))
+        records = ((b"HASH" + struct.pack("<III", 32, 0, 0) + entries).ljust(4096, b"\x03"), *records)
+        free = tuple(number + 1 for number in free)
     head = bytearray(0x4000)
     head[0:28] = f"Client UrlCache MMF Ver {version}\0".encode()
+    struct.pack_into("<II", head, 28, 0x4000 + sum(map(len, records)), 0x4000 if table else 0)
     struct.pack_into("<I", head, 72, len(folders))
     for number, name in enumerate(folders):
         struct.pack_into("<I8s", head, 76 + 12 * number, 1, name.encode())
@@ -130,6 +149,28 @@ class UnreadStoreNoteTests(XpTestCase):
         self.assertNotIn("발견되지 않았습니다", mail)
         self.assertIn("chrome", web)
 
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a file that cannot be opened")
+    def test_file_that_cannot_be_opened_is_not_given_a_format(self) -> None:
+        locked = [
+            self.put(f"{PROFILE}/AppData/Local/Packages/App/SystemAppData/Helium/User.dat", b"regf"),
+            self.put(f"{PROFILE}/AppData/Roaming/Dropbox/config.dbx", b"encrypted"),
+        ]
+        for path in locked:
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o600)
+        _, accounts = self.collect(WindowsOsAccountProvider())
+        rows, mail = self.collect(EmailClientsProvider())
+        self.assertEqual([], [row.artifact_type for row in rows])
+        for notes, name in ((accounts, "User.dat"), (mail, "config.dbx")):
+            self.assertIn("확인하지 못한 파일 1개", notes)
+            self.assertIn(name, notes)
+            self.assertNotIn("를 읽지 않았습니다", notes)
+
+    def test_office_index_is_no_browser_store(self) -> None:
+        for relative, count in (("Application Data/Microsoft/Office/Recent/index.dat", 0), ("Local Settings/Temporary Internet Files/Content.IE5/index.dat", 1)):
+            self.put(f"{PROFILE}/{relative}", b"x")
+            self.assertEqual(count, inventory_target_files(self.root)["target_counts"]["browser"])
+
     def test_windows_98_registry_is_named(self) -> None:
         self.put("WINDOWS/SYSTEM.DAT", b"CREG" + bytes(60))
         self.put("Games/system.dat", b"not a registry")
@@ -168,6 +209,31 @@ class RecyclerIndexTests(XpTestCase):
 
     def test_damaged_index_is_reported(self) -> None:
         self.put(f"RECYCLER/{SID}/INFO2", info2((1, "C:\\a.txt", 10), (2, "C:\\b.txt", 10))[:-100])
+        rows = [row for row in WindowsFilesystemProvider().collect(self.root) if "INFO2" in row.path]
+        self.assertEqual(["recycle-bin-entry", "collection-error"], [row.artifact_type for row in rows])
+
+
+    def test_name_that_this_file_system_refuses_keeps_the_record_and_the_other_users(self) -> None:
+        long = bytearray(info2((1, "C:\\x", 10)))
+        long[20 + 280 : 20 + 800] = ("C:\\" + "b" * 256).encode("utf-16-le").ljust(520, b"\0")
+        self.put(f"RECYCLER/{SID}/INFO2", bytes(long))
+        self.put(f"RECYCLER/{SID[:-1]}4/INFO2", info2((1, "C:\\b.txt", 10)))
+        self.assertEqual({"C:\\" + "b" * 256, "C:\\b.txt"}, {row["original_path"] for row in self.bin_rows()})
+
+    def test_path_comes_from_the_other_copy_when_one_is_empty_and_a_difference_is_shown(self) -> None:
+        empty, other = bytearray(info2((1, "C:\\문서.txt", 10))), bytearray(info2((2, "C:\\a.txt", 10)))
+        empty[20 + 280 :] = bytes(520)
+        other[20 : 20 + 8] = b"C:\\z.txt"
+        self.put(f"RECYCLER/{SID}/INFO2", bytes(empty) + bytes(other[20:]))
+        self.put(f"RECYCLER/{SID}/Dc1.txt", b"x" * 10)
+        first, second = self.bin_rows()
+        self.assertEqual(("C:\\문서.txt", "cp949", "present"), (first["original_path"], first["original_path_encoding"], first["recycle_body_status"]))
+        self.assertNotIn("original_path_ansi", first)
+        self.assertEqual(("C:\\a.txt", "C:\\z.txt"), (second["original_path"], second["original_path_ansi"]))
+
+    def test_bytes_that_are_no_record_give_no_row(self) -> None:
+        noise = bytes(range(255, 5, -1)) * 4
+        self.put(f"RECYCLER/{SID}/INFO2", info2((1, "C:\\a.txt", 10)) + noise[:800])
         rows = [row for row in WindowsFilesystemProvider().collect(self.root) if "INFO2" in row.path]
         self.assertEqual(["recycle-bin-entry", "collection-error"], [row.artifact_type for row in rows])
 
@@ -223,7 +289,7 @@ class IndexDatTests(XpTestCase):
         self.put(f"{PROFILE}/Local Settings/History/History.IE5/index.dat", index_dat(kept, gone, bytes(damaged), free=(1,)))
         rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
         history = {row.details["url"]: row.details["record_deleted_flag"] for row in rows if row.artifact_type == "browser-history"}
-        self.assertEqual({"http://kept.kr/": False, "http://gone.kr/": True}, history)
+        self.assertEqual({"http://kept.kr/": False, "http://gone.kr/": True, "http://c.kr/": False}, history)
         self.assertEqual(1, sum(row.artifact_type == "collection-error" for row in rows))
 
     def test_unknown_version_is_reported_and_another_programs_file_is_not(self) -> None:
@@ -232,6 +298,130 @@ class IndexDatTests(XpTestCase):
         [row] = WindowsBrowserArtifactsProvider().collect(self.root)
         self.assertEqual("collection-error", row.artifact_type)
         self.assertIn("9.9", row.details["reason_ko"])
+
+
+class DamagedIndexDatTests(XpTestCase):
+    """A live record that no row shows is reported."""
+
+    NAMES = ("a", "b", "c", "d")
+
+    def read(self, data: bytes) -> tuple[dict[str, bool], list[str], str]:
+        self.put(f"{PROFILE}/Local Settings/History/History.IE5/index.dat", data)
+        rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+        history = {row.details["url"][7:8]: row.details["record_deleted_flag"] for row in rows if row.artifact_type == "browser-history"}
+        errors = [row.details["reason_ko"] for row in rows if row.artifact_type == "collection-error"]
+        [store] = [row for row in rows if row.artifact_type == "msiecf-file"]
+        return history, errors, store.details["coverage_status"]
+
+    def records(self) -> list[bytes]:
+        return [url_record(f"Visited: k@http://{name}.kr/", VISIT, VISIT) for name in self.NAMES]
+
+    def test_whole_file_has_no_error(self) -> None:
+        self.assertEqual((dict.fromkeys(self.NAMES, False), [], "parsed"), self.read(index_dat(*self.records())))
+
+    def test_uninitialized_hash_table_blocks_are_no_damage(self) -> None:
+        reserved = bytes.fromhex("efbeadde").ljust(4096, b"\0")
+        self.assertEqual((dict.fromkeys(self.NAMES, False), [], "parsed"), self.read(index_dat(*self.records(), reserved)))
+
+    def test_cut_file(self) -> None:
+        data = index_dat(*self.records())
+        for size, left in ((len(data) - 512, "ab"), (0x4000, ""), (0x100, "")):
+            with self.subTest(size=size):
+                history, errors, status = self.read(data[:size])
+                self.assertEqual((dict.fromkeys(left, False), 1, "partial"), (history, len(errors), status))
+
+    def test_live_record_without_its_signature(self) -> None:
+        records = self.records()
+        records[1] = bytes(4) + records[1][4:]
+        history, errors, status = self.read(index_dat(*records))
+        self.assertEqual((dict.fromkeys("acd", False), 1, "partial"), (history, len(errors), status))
+
+    def test_wrong_length_does_not_hide_the_records_behind_it(self) -> None:
+        for table in (True, False):
+            for free in ((), (0,)):
+                with self.subTest(table=table, free=free):
+                    records = self.records()
+                    records[0] = records[0][:4] + struct.pack("<I", 6) + records[0][8:]
+                    history, errors, _ = self.read(index_dat(*records, free=free, table=table))
+                    self.assertEqual({"a": bool(free), "b": False, "c": False, "d": False}, history)
+                    # The old length of a deleted record says nothing about the file: its blocks have been used again.
+                    self.assertEqual(0 if free else 1, len(errors))
+
+    def test_remains_of_an_old_record_inside_a_live_one_are_not_live(self) -> None:
+        old = url_record("Visited: k@http://old.kr/", VISIT, VISIT)
+        live = bytearray(url_record("Visited: k@http://new.kr/", VISIT, VISIT) + old)
+        live[4:8] = struct.pack("<I", len(live) // 128)
+        history, errors, _ = self.read(index_dat(bytes(live)))
+        self.assertEqual(({"n": False, "o": True}, []), (history, errors))
+
+    def test_long_values_and_lists_are_cut_and_say_so(self) -> None:
+        redirect = bytearray(b"REDR" + struct.pack("<III", 1, 0, 0) + b"http://r.kr/\0").ljust(128, b"\0")
+        page = url_record("Visited: k@http://long.kr/" + "x" * 100_000, VISIT, VISIT, data=struct.pack("<HBB", 4, 2, 0) * 100_000)
+        umlaut = "Visited: Ärger@http://u.kr/".encode("cp1252").decode("cp949")
+        self.put(f"{PROFILE}/Cookies/index.dat", index_dat(page, url_record(umlaut, VISIT, VISIT), *[bytes(redirect)] * 600, table=False))
+        rows = [row.details for row in WindowsBrowserArtifactsProvider().collect(self.root)]
+        store, long, guessed = rows[0], rows[1], rows[2]
+        self.assertEqual((500, 600, True), (len(store["url_list"]), store["url_list_total"], store["url_list_truncated"]))
+        self.assertIn("600", store["url_list_note"])
+        self.assertTrue(long["url_truncated"])
+        self.assertLess(len(long["url"]), 10_000)
+        self.assertEqual((True, "cp949"), (guessed["url_encoding_guessed"], guessed["url_encoding"]))
+
+
+class DeletedVisitTests(XpTestCase):
+    ADDRESS = "http://www.google.com/search?q=wipe"
+
+    def test_deleted_visit_is_called_deleted_and_does_not_date_the_search(self) -> None:
+        later = VISIT + dt.timedelta(days=3)
+        for free, expected in (((0,), (False, "2004-08-23T15:04:51+00:00")), ((0, 1), (True, "2004-08-23T15:04:51+00:00"))):
+            for order in ((VISIT, later), (later, VISIT)) if len(free) == 2 else ((VISIT, later),):
+                with self.subTest(free=free, order=order):
+                    data = index_dat(*(url_record(f"Visited: k@{self.ADDRESS}", moment, moment) for moment in order), free=free)
+                    self.put(f"{PROFILE}/Local Settings/History/History.IE5/index.dat", data)
+                    rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+                    [search] = [row.details for row in rows if row.artifact_type == "browser-search"]
+                    self.assertEqual(expected, (search["record_deleted_flag"], search["timestamp"]))
+                    first = next(row.details for row in rows if row.artifact_type == "browser-history")
+                    activity = classify_row("browser-history", "browser", {"details": first})
+                    self.assertEqual("웹 방문 (지워진 기록)", activity.action_label)
+
+    def test_webcache_rows_take_the_same_way(self) -> None:
+        def row(day: int, *, deleted: bool) -> tuple:
+            time = f"2024-01-0{day}T00:00:00+00:00"
+            fields = {"url": self.ADDRESS, "domain": "www.google.com", "row_kind": "webcache-history", "record_deleted_flag": deleted, "last_visited_at": time}
+            return "browser-history", time, "last-visited", fields, "Container_1", day
+
+        context = BrowserRowContext(provider="p", user="k", browser="ie-edge-legacy", profile="WebCacheV01")
+        rows = list(history_row_records(context, Path("WebCacheV01.dat"), [row(2, deleted=False), row(3, deleted=True)]))
+        self.assertEqual((False, "2024-01-02T00:00:00+00:00"), (rows[2].details["record_deleted_flag"], rows[2].details["timestamp"]))
+        payload = {"artifacts": [{"artifact_type": row.artifact_type, "path": row.path, "provider": row.provider, "details": row.details} for row in rows]}
+        source = self.put("artifacts_browser.json", json.dumps({"command": "artifacts", "kind": "browser", **payload}).encode())
+        events = run_timeline(root=self.root, input_kind="folder", files_inputs=[], docs_inputs=[], artifacts_inputs=[source])["events"]
+        marked = {event["timestamp"][:10]: "지워진 기록" in event["summary"] for event in events if "browser-history" in event["event_type"]}
+        self.assertEqual({"2024-01-02": False, "2024-01-03": True}, marked)
+
+
+class FileIsolationTests(XpTestCase):
+    def test_a_file_that_fails_does_not_end_the_file_system_collection(self) -> None:
+        for name in ("a", "b"):
+            self.put(f"{name}/$LogFile", b"RCRD" + bytes(5000))
+        for name, sid in (("a", SID), ("b", SID[:-1] + "4")):
+            self.put(f"RECYCLER/{sid}/INFO2", info2((1, f"C:\\{name}.txt", 10)))
+        for target in ("logfile.build_ntfs_logfile_inventory_record", "recycler_info2.file_hashes"):
+            module, name = target.split(".")
+            real = getattr(importlib.import_module(f"rapidtriage.artifacts.windows.filesystem.{module}"), name)
+            failed: list[Path] = []
+
+            def fail_once(path: Path, real=real, failed=failed):
+                if not failed:
+                    failed.append(path)
+                    raise OSError(63, "File name too long")
+                return real(path)
+
+            with self.subTest(target=target), patch(f"rapidtriage.artifacts.windows.filesystem.{target}", fail_once):
+                kinds = Counter(row.artifact_type for row in WindowsFilesystemProvider().collect(self.root))
+                expected = {"collection-error": 1, "ntfs-logfile-transaction-candidate": 1 if module == "logfile" else 2, "recycle-bin-entry": 2 if module == "logfile" else 1}
+                self.assertEqual(expected, {name: kinds[name] for name in expected})
 
 
 class XpRegistryValueTests(XpTestCase):

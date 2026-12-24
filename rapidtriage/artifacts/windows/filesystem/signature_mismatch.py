@@ -14,6 +14,7 @@ from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     report_provider_progress,
 )
+from ..._coverage import isolated_rows
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
@@ -80,9 +81,8 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        pending.append(
-            _signature_mismatch_record(path, file_hashes(path), blob, content, expected_kinds, mismatch_direction)
-        )
+        found = (path, blob, content, expected_kinds, mismatch_direction)
+        pending.extend(isolated_rows(PROVIDER_NAME, path, lambda found=found: [_signature_mismatch_record(found[0], file_hashes(found[0]), *found[1:])]))
     summary = {
         "scan_bytes_per_file": SIGNATURE_SCAN_LIMIT,
         "file_count_cap": None,

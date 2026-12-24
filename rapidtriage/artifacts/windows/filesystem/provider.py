@@ -10,6 +10,7 @@ from ....core.models import ArtifactRecord
 from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
 from ....core.ntfs_volume import volume_folder
 from ....core.provider_progress import report_provider_progress
+from ..._coverage import isolated_files, isolated_rows
 from ..._walk import sorted_evidence_files
 from ..system_extras import collect_ntfs_volume_information
 from ..vss import collect_vss_shadow_copies
@@ -46,36 +47,37 @@ class WindowsFilesystemProvider:
         self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
-        report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
+        # One that fails is one row: the collectors isolate their files, and this keeps the later phases.
+        for message, subject, collect in (
+            ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", self._native_ntfs_rows),
+            ("$LogFile 검사 중", "$LogFile을", collect_ntfs_logfile_artifacts),
+            ("디렉터리 인덱스($I30) 검사 중", "디렉터리 인덱스($I30)를", collect_ntfs_indx_artifacts),
+            ("휴지통 검사 중", "휴지통을", collect_recycle_bin_artifacts),
+            ("휴지통 검사 중", "휴지통을", collect_recycler_index_artifacts),
+            ("대체 데이터 스트림(ADS) 검사 중", "대체 데이터 스트림(ADS)을", collect_ads_stream_artifacts),
+            ("대체 데이터 스트림(ADS) 검사 중", "대체 데이터 스트림(ADS)을", collect_recovered_ads_artifacts),
+            ("파일 서명 검사 준비 중 · 파일 목록 정리", "파일 서명을", collect_signature_mismatch_artifacts),
+            # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
+            ("NTFS 볼륨 정보 확인 중", "NTFS 볼륨 정보를", lambda root: collect_ntfs_volume_information(root, self.name)),
+            # \\System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
+            ("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중", "볼륨 쉐도 복사본(VSS) 카탈로그를", lambda root: collect_vss_shadow_copies(root, self.name, self.collection_notes)),
+            ("MFT·USN 내보내기 파일(CSV/JSON) 검사 중", "MFT·USN 내보내기 파일을", collect_import_artifacts),
+        ):
+            report_provider_progress(message)
+            yield from isolated_rows(self.name, root, lambda collect=collect: collect(root), subject_ko=subject)
+
+    def _native_ntfs_rows(self, root: Path) -> Iterable[ArtifactRecord]:
         yield from collect_native_ntfs_artifacts(root)
         if journal_absent(root):
             self.collection_notes.append(JOURNAL_ABSENT_NOTE)
-        report_provider_progress("$LogFile 검사 중")
-        yield from collect_ntfs_logfile_artifacts(root)
-        report_provider_progress("디렉터리 인덱스($I30) 검사 중")
-        yield from collect_ntfs_indx_artifacts(root)
-        report_provider_progress("휴지통 검사 중")
-        yield from collect_recycle_bin_artifacts(root)
-        yield from collect_recycler_index_artifacts(root)
-        report_provider_progress("대체 데이터 스트림(ADS) 검사 중")
-        yield from collect_ads_stream_artifacts(root)
-        yield from collect_recovered_ads_artifacts(root)
-        report_provider_progress("파일 서명 검사 준비 중 · 파일 목록 정리")
-        yield from collect_signature_mismatch_artifacts(root)
-        report_provider_progress("NTFS 볼륨 정보 확인 중")
-        # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
-        yield from collect_ntfs_volume_information(root, self.name)
-        report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
-        # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
-        yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
-        report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
-        for path in sorted_evidence_files(root):
-            if path.suffix.lower() not in SUPPORTED_SUFFIXES:
-                continue
-            family = artifact_family(path)
-            if not family:
-                continue
-            yield from _collect_import_records(path, family, root)
+
+
+def collect_import_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    yield from isolated_files(
+        PROVIDER_NAME,
+        (path for path in sorted_evidence_files(root) if path.suffix.lower() in SUPPORTED_SUFFIXES and artifact_family(path)),
+        lambda path: _collect_import_records(path, artifact_family(path), root),
+    )
 
 
 # WHY: the evidence folder of an image or a copy never holds the journal: it is the $J stream of a file without other data.
@@ -114,17 +116,13 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     usn_records_by_volume: dict[Path, list[dict[str, object]]] = {}
     for path, scan in usn_scans.items():
         usn_records_by_volume.setdefault(volume_folder(path), []).extend(scan["records"])
-    for path in candidate_paths:
-        # WHY: Only the $MFT/$UsnJrnl NTFS sources can yield rows here and the file name
-        # decides that, so every other path is skipped before its stat and before the
-        # one-realpath-per-component resolution below (previously one of each per file).
-        if not (is_native_mft_path(path) or is_native_usn_path(path)):
-            continue
+
+    def file_rows(path: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():
-            continue
+            return
         resolved = path.resolve()
         if resolved in seen:
-            continue
+            return
         if is_native_mft_path(path):
             mft_source_hashes = file_hashes(path)
             inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
@@ -156,6 +154,10 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
                 )
             seen.add(resolved)
+
+    # WHY: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
+    sources = (path for path in candidate_paths if is_native_mft_path(path) or is_native_usn_path(path))
+    yield from isolated_files(PROVIDER_NAME, sources, file_rows)
 
 
 def scan_journals_of_volumes(paths: Iterable[Path], volumes: Collection[Path]) -> dict[Path, dict[str, object]]:

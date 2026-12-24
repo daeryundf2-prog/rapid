@@ -4,6 +4,9 @@
 
 ### Added
 
+- Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
+  activity and the browser tables; a search is dated by a live record when there is one. Missing or damaged `index.dat`
+  records are reported, and one damaged file no longer ends the file system collection.
 - Image extraction recovers the Recycle Bin, user registries, Internet Explorer history and Outlook Express stores of Windows XP
   before the file limit is spent, as it does for later versions.
 - Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a

@@ -1,5 +1,5 @@
 {
- "version": "d6d2dc190a258029",
+ "version": "b955ad9eaa3c03fa",
  "families": [
   {
    "id": "sam-account",
@@ -1342,6 +1342,14 @@
    ],
    "aux_columns": [
     {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
+    {
      "key": "tab_url",
      "semantic": "url",
      "label": "탭 URL",
@@ -1443,6 +1451,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -1564,6 +1580,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "value_encrypted",
      "label": "값 암호화"
@@ -1713,6 +1737,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -2042,6 +2074,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "content_length",
      "label": "콘텐츠 길이 (Content-Length)",
