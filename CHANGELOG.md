@@ -428,6 +428,10 @@
 
 ### Changed
 
+- A list or search condition that is sent without a usable value (`extension=`, `weekday=,`, `source=,`) is a 422, and so are
+  unknown run ids of `GET /api/ioc/cross-device`. They were dropped before, and every row was shown as if it had matched.
+  Unknown search sources, review statuses and verification statuses are refused; they gave 0 hits. `docs` is accepted
+  for `documents`.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
   (API `docs_index: true`). It was built in memory on every run although only
   `docs-index-search` reads it; console and unified search use the case DB. Scripts that
@@ -906,6 +910,28 @@
   The workbook also keeps every digit of long log IDs, and one control character in a message no longer stops the report:
   `control_char_cells` and `cut_text_cells` on the Summary sheet count the changed cells.
 
+- A run into an output folder that holds the results of another evidence source is refused. Both used one case
+  DB before: the case search and the review board of the second run showed rows and verdicts of the first, and the
+  first run listed the files of the second. A folder another run is writing into is refused too. A case DB that
+  is already mixed is still readable; its search names the evidence sources. With case grants, a run whose folder
+  another evidence source wrote into is not opened.
+- Report, reviewer bundle and submission manifest stop with the reason when the case DB cannot be read. They were
+  written without the marked items before.
+- A run is imported into its case DB as a whole or not at all. An import that stopped was taken for a finished one:
+  searches found nothing in the part that was missing. `case-db/ensure` completes such an import and keeps the
+  verdicts made on it. Requests at the same time import once.
+- `case-search` with a review status, verification status or metadata condition finds rows behind the first 500 hits.
+- Searches name what they could not read: damaged run outputs, outputs an import could not read, and sources
+  that were not searched to the end. The command line prints these warnings.
+- A result file that lost rows no longer looks like a smaller result: pages carry `unreadable_rows` and `truncated`,
+  and `matched` is empty. Analysis rows without their file answer 404.
+- A second `rapidtriage web` on another port does not start while a server uses the same run list. It marked the
+  running runs as interrupted, and the two servers overwrote each other's list.
+- The case catalog keeps cases that are added at the same time, exports the summary of every run, and does not
+  replace a case by an import that lacks some of its runs. Two case numbers that are stored under one id
+  (`2026/1`, `2026-1`) are not joined.
+- A run that could not be recorded in its case is cancelled, and the answer names it.
+- The input inventory of an audit receipt leaves out files that a link reaches outside the evidence, and counts such links.
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of

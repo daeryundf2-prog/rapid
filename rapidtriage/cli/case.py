@@ -350,6 +350,8 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
             print_json(payload)
         else:
             print(f"Case search matches: {payload['summary']['match_count']}")
+            for warning in payload["warnings"]:
+                print(f"주의: {warning}")
             for match in payload["matches"]:
                 print(
                     f"- {match['citation_id']} [{match['source']}] "
@@ -522,6 +524,8 @@ def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParse
                 print(f"Added case: {added_case['case_id']}")
             if exported:
                 print(f"Exported case archive: {exported['archive']}")
+                for missing in exported["missing_run_summaries"]:
+                    print(f"주의: 처리 작업 요약을 찾지 못해 넣지 않았습니다: {missing}")
             if imported:
                 print(f"Imported case: {imported['case_id']}")
             if cases:

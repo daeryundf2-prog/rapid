@@ -65,6 +65,8 @@ def parse_type_values(
         if norm:
             cleaned.append(norm)
     unique = frozenset(cleaned)
+    if values and not unique:
+        raise ValueError(f"{param} 값이 비어 있습니다 — 값을 지정하거나 조건을 빼세요")
     if len(unique) > MAX_TYPE_FILTER_VALUES:
         raise ValueError(f"{param} 값은 최대 {MAX_TYPE_FILTER_VALUES}개까지 지정할 수 있습니다")
     return unique or None

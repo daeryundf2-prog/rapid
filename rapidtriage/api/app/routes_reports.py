@@ -29,6 +29,7 @@ from ...core.case import (
     save_case_payload,
 )
 from ...core.case_db import CaseDatabaseError
+from ...core.case_db.reading import CaseDatabaseUnreadableError
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_report import (
     case_report_export_paths,
@@ -69,6 +70,7 @@ from .runops import (
     build_run_submission_manifest,
     build_run_validation_package,
     load_run_review_payload,
+    unreadable_case_database,
     write_case_report_audit,
     write_run_validation_package_audit,
     write_submission_audit,
@@ -157,7 +159,10 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
 def recorded_source_handling(store: RunJobStore, run_id: str, workspace: CaseWorkspace) -> dict[str, object]:
     """Acquisition records of the run's case and the hash check of the evidence item the run belongs to."""
     job = get_finished_job(store, run_id)
-    handling: dict[str, object] = {"acquisitions": acquisition_records(*canonical_run_case(job.summary, run_id))}
+    try:
+        handling: dict[str, object] = {"acquisitions": acquisition_records(*canonical_run_case(job.summary, run_id))}
+    except CaseDatabaseUnreadableError as exc:
+        raise unreadable_case_database(exc) from exc
     if workspace.path().is_file():
         try:
             snapshot = workspace.intake.get_snapshot(run_id)

@@ -396,7 +396,7 @@ class ReviewMarks:
     def apply_truncation(self, result: dict[str, object], *, uses_review: bool) -> None:
         """Never silently wrong: past ``REVIEW_MARK_LIMIT`` marks, or without a readable case DB, the response says so."""
         if self.error:
-            message = f"케이스 DB를 읽지 못해 리뷰 표시를 결과에 보여 주지 못했습니다: {self.error}"
+            message = f"케이스 DB를 읽지 못해 판정이 있는지 확인할 수 없습니다: {self.error}. 판정 조건의 결과와 행의 판정 표시가 빠졌을 수 있습니다"
         elif self.truncated:
             message = f"리뷰 표시가 {REVIEW_MARK_LIMIT:,}건을 넘어 최근 {REVIEW_MARK_LIMIT:,}건만 반영했습니다"
         else:

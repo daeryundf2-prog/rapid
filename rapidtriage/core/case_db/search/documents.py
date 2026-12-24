@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from ...textnorm import normalize_nfc
 from ..helpers import build_fts_query, matched_keywords, parse_json_object
 from ..schema import DOCUMENT_TRIGRAM_TABLE, document_trigram_available
+from .row_filter import NO_ROW_FILTER, CaseRowFilter
 
 
 def search_indexed_documents(
@@ -16,16 +17,21 @@ def search_indexed_documents(
     case_id: str,
     keywords: list[str],
     limit: int,
+    row_filter: CaseRowFilter = NO_ROW_FILTER,
 ) -> list[dict[str, object]]:
     """Document hits: trigram substring index for 3+ character keywords (Korean
-    particles attached), unicode61 prefix terms for shorter ones."""
+    particles attached), unicode61 prefix terms for shorter ones. A document hit
+    carries no metadata, so a metadata condition matches none."""
+    if row_filter.metadata:
+        return []
+    where, filter_params = row_filter.where("indexed_document")
     if document_trigram_available(connection):
         long_terms = [keyword for keyword in keywords if len(normalize_nfc(keyword.strip())) >= 3]
         short_terms = [keyword for keyword in keywords if keyword not in long_terms]
         results: list[dict[str, object]] = []
         seen: set[str] = set()
         if long_terms:
-            for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit):
+            for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit, row_filter):
                 if row["target_id"] not in seen:
                     seen.add(str(row["target_id"]))
                     results.append(_document_match(connection, row, keywords))
@@ -33,14 +39,14 @@ def search_indexed_documents(
             # Parser-quality r2: trigram cannot match 1-2 character terms and
             # unicode61 prefix terms miss them inside words ("근로계약서" for
             # "계약"): scan the document bodies for the substring (bounded).
-            for match in _document_substring_matches(connection, case_id, short_terms, keywords, limit):
+            for match in _document_substring_matches(connection, case_id, short_terms, keywords, limit, row_filter):
                 if match["target_id"] not in seen:
                     seen.add(str(match["target_id"]))
                     results.append(match)
         return results[:limit] if limit else results
     query = build_fts_query(keywords)
     rows = connection.execute(
-        """
+        f"""
         SELECT
             indexed_document.citation_id,
             indexed_document.id,
@@ -51,11 +57,11 @@ def search_indexed_documents(
         FROM indexed_document_fts
         JOIN indexed_document ON indexed_document_fts.rowid = indexed_document.id
         WHERE indexed_document.case_id = ?
-          AND indexed_document_fts MATCH ?
+          AND indexed_document_fts MATCH ?{where}
         ORDER BY rank
         LIMIT ?
         """,
-        (case_id, query, limit or -1),
+        (case_id, query, *filter_params, limit or -1),
     ).fetchall()
     return [
         {
@@ -94,10 +100,14 @@ def _document_substring_matches(
     terms: list[str],
     keywords: list[str],
     limit: int,
+    row_filter: CaseRowFilter = NO_ROW_FILTER,
     *,
     budget: int = DOCUMENT_SUBSTRING_SCAN_BUDGET,
 ) -> list[dict[str, object]]:
-    total = connection.execute("SELECT count(*) FROM indexed_document WHERE case_id = ?", (case_id,)).fetchone()[0]
+    where, filter_params = row_filter.where("indexed_document")
+    total = connection.execute(
+        f"SELECT count(*) FROM indexed_document WHERE case_id = ?{where}", (case_id, *filter_params)
+    ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
         f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
@@ -118,7 +128,7 @@ def _document_substring_matches(
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
-                WHERE case_id = ?
+                WHERE case_id = ?{where}
                 ORDER BY id
                 LIMIT ?
             )
@@ -126,7 +136,7 @@ def _document_substring_matches(
             ORDER BY id
             LIMIT ?
             """,
-            (*spellings, case_id, budget, *spellings, *spellings, limit or -1),
+            (*spellings, case_id, *filter_params, budget, *spellings, *spellings, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
@@ -157,7 +167,9 @@ def _document_rows(
     fts_table: str,
     query: str,
     limit: int,
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
+    where, filter_params = row_filter.where("indexed_document")
     rows = connection.execute(
         f"""
         SELECT
@@ -170,11 +182,11 @@ def _document_rows(
         FROM {fts_table}
         JOIN indexed_document ON {fts_table}.rowid = indexed_document.id
         WHERE indexed_document.case_id = ?
-          AND {fts_table} MATCH ?
+          AND {fts_table} MATCH ?{where}
         ORDER BY rank
         LIMIT ?
         """,
-        (case_id, query, limit or -1),
+        (case_id, query, *filter_params, limit or -1),
     ).fetchall()
     return [
         {

@@ -33,8 +33,10 @@ def parse_detail_filters(
         ("recovery_method", "복구 방법(recovery_method)", recovery_method, RECOVERY_METHODS),
     ):
         wanted = [item.strip() for value in values for item in value.split(",") if item.strip()]
-        if not wanted:
+        if not values:
             continue
+        if not wanted:
+            raise HTTPException(status_code=422, detail=f"{label} 값이 비어 있습니다. 가능한 값: {', '.join(allowed)}")
         if len(wanted) > DETAIL_FILTER_MAX_VALUES:
             raise HTTPException(status_code=422, detail=f"{label} 값은 한 번에 {DETAIL_FILTER_MAX_VALUES}개까지 지정할 수 있습니다")
         unknown = sorted(set(wanted) - set(allowed))

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.case import CaseBookmarkError, build_empty_case_payload, load_case_payload
 from ....core.case_db.case_memory import case_memory_markdown, case_memory_report
+from ....core.case_db.reading import CaseDatabaseUnreadableError
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
 from ....core.jobs import RunJobStore
@@ -46,11 +47,17 @@ def load_case_payload_or_empty(case_path: Path) -> dict[str, object]:
         raise HTTPException(status_code=409, detail=str(exc))
 
 
+def unreadable_case_database(exc: CaseDatabaseUnreadableError) -> HTTPException:
+    """The refusal of a submission whose marked items cannot be read."""
+    return HTTPException(status_code=409, detail=f"{exc} 표시한 항목이 빠질 수 있어 제출물을 만들지 않았습니다.")
+
+
 def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object]:
     """The run's review decisions as one case payload: the case-JSON bookmarks
     plus every active review mark of the run's canonical case DB (the V2
     review board) — the payload every submission output reads, so the review
-    counts, the manifest, the report and the bundle name the same items."""
+    counts, the manifest, the report and the bundle name the same items.
+    409 when the case DB cannot be read."""
     job = get_finished_job(store, run_id)
     case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
     for bookmark in case_payload.get("bookmarks") or []:
@@ -59,12 +66,15 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
             snapshot["path"] = full_evidence_path(job, snapshot["path"])
     database, case_id = canonical_run_case(job.summary, run_id)
     outputs = job.summary.get("outputs")
-    marks = review_mark_bookmarks(
-        database,
-        case_id,
-        outputs if isinstance(outputs, Mapping) else {},
-        output_dir=served_run_output_dir(job),
-    )
+    try:
+        marks = review_mark_bookmarks(
+            database,
+            case_id,
+            outputs if isinstance(outputs, Mapping) else {},
+            output_dir=served_run_output_dir(job),
+        )
+    except CaseDatabaseUnreadableError as exc:
+        raise unreadable_case_database(exc) from exc
     return with_review_marks(case_payload, marks) if marks else case_payload
 
 

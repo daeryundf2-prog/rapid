@@ -43,7 +43,10 @@ class CarveOptions(_Options):
     @classmethod
     def _split_ext(cls, value: object) -> object:
         if isinstance(value, str):
-            return [item.strip() for item in value.split(",") if item.strip()] or None
+            items = [item.strip() for item in value.split(",") if item.strip()]
+            if value.strip() and not items:
+                raise ValueError("확장자 값이 비어 있습니다")
+            return items or None
         return value
 
     @field_validator("kinds")
@@ -55,7 +58,9 @@ class CarveOptions(_Options):
         unknown = sorted(set(wanted) - set(SIGNATURE_KINDS))
         if unknown:
             raise ValueError(f"알 수 없는 시그니처 종류입니다: {', '.join(unknown)} (가능: {', '.join(SIGNATURE_KINDS)})")
-        return wanted or None
+        if not wanted:
+            raise ValueError(f"시그니처 종류 값이 비어 있습니다 (가능: {', '.join(SIGNATURE_KINDS)})")
+        return wanted
 
 
 def prepare_carve(options: CarveOptions, scope: RunScope) -> dict[str, object]:

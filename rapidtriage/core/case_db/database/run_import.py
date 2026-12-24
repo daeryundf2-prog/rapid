@@ -6,7 +6,7 @@ import contextlib
 import itertools
 import os
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
@@ -55,7 +55,13 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
-from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
+from ..row_links import link_marked_rows
+from ..run_attribution import (
+    RUN_IMPORTED_ACTION,
+    run_import_attribution,
+    run_is_imported,
+    stopped_run_imports,
+)
 from ..run_search_rows import all_or_nothing, index_run_rows
 from ..schema import (
     apply_schema,
@@ -70,12 +76,6 @@ from .run_rows import (
     sync_artifact_fts_nfc,
 )
 
-# Run-output imports commit every N rows so one 280k-row output is not one
-# transaction (bounded journal/page-cache growth; a failure keeps the rows
-# committed so far).
-IMPORT_COMMIT_INTERVAL = 20000
-
-
 # Rows between two ``import_run_output`` progress callbacks of one phase.
 IMPORT_PROGRESS_INTERVAL = 1000
 
@@ -85,6 +85,23 @@ ImportProgress = Callable[[str, int], None]
 
 # Distinct unresolved paths remembered by ``_file_id_for`` per import.
 RESOLVED_PATH_CACHE_LIMIT = 200_000
+
+
+SourceFacts = tuple[int | None, dict[str, str]]
+"""Size and digests of an import's evidence source file."""
+
+
+def _source_facts(
+    summary: Mapping[str, object],
+    *,
+    hash_source: bool = True,
+    source_allowed: Callable[[str], bool] | None = None,
+) -> SourceFacts:
+    source = summary.get("source")
+    path = str((source if isinstance(source, Mapping) else {}).get("source_path") or summary.get("root") or "")
+    if not path or (source_allowed is not None and not source_allowed(path)):
+        return None, {}
+    return path_size(path), hash_existing_file(path) if hash_source else {}
 
 
 def _insert_artifact(
@@ -137,10 +154,14 @@ class RunImports:
         if self._import_progress is not None and (force or count % IMPORT_PROGRESS_INTERVAL == 0):
             self._import_progress(phase, count)
 
-    def _commit_periodically(self, connection: sqlite3.Connection, count: int, citations: CitationAllocator) -> None:
-        if self._import_connection is None and count % IMPORT_COMMIT_INTERVAL == 0:
-            citations.flush()
-            connection.commit()
+    @contextlib.contextmanager
+    def _one_transaction(self) -> Iterator[RunImports]:
+        """The importer of one import: all of its rows with their audit record, or none after a failure."""
+        if self._import_connection is not None:
+            yield self
+            return
+        with self.atomic_run_import() as (importer, _connection):
+            yield importer
 
     def import_run_output(
         self,
@@ -155,8 +176,9 @@ class RunImports:
         api_run_id: str | None = None,
         actor: str = "local-user",
         input_fingerprint: str | None = None,
+        only_once: bool = False,
     ) -> dict[str, object]:
-        """Import a run's outputs (files, docs, artifacts, indicators, timeline).
+        """Import a run's outputs (files, docs, artifacts, indicators, timeline) in one transaction.
 
         ``on_progress(phase, rows)`` is called as each phase starts and every
         ``IMPORT_PROGRESS_INTERVAL`` rows (the run's persist step takes minutes).
@@ -174,11 +196,52 @@ class RunImports:
         ``source_allowed(path)`` (API imports under server roots) gates every
         evidence path the summary names: a refused path is never opened, so it is
         neither hashed (recorded hashes only) nor text-extracted.
+
+        ``only_once`` adds nothing when the case already holds this run (another request
+        may have finished the import meanwhile); the result is then ``{"already_imported": True}``.
         """
         summary = load_run_summary(run_summary)
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
+        # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
+        source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
+        with self._one_transaction() as importer:
+            if only_once:
+                with importer.connect() as connection:
+                    if run_is_imported(connection, case_id, summary, api_run_id=api_run_id):
+                        return {"case_id": case_id, "already_imported": True}
+            return importer._import_run_rows(
+                summary,
+                outputs,
+                source_facts,
+                case_id=case_id,
+                case_name=case_name,
+                document_texts=document_texts,
+                hash_files=hash_files,
+                on_progress=on_progress,
+                source_allowed=source_allowed,
+                api_run_id=api_run_id,
+                actor=actor,
+                input_fingerprint=input_fingerprint,
+            )
+
+    def _import_run_rows(
+        self,
+        summary: Mapping[str, object],
+        outputs: Mapping[str, object],
+        source_facts: SourceFacts,
+        *,
+        case_id: str,
+        case_name: str | None,
+        document_texts: Iterable[tuple[str, str, str | None]] | None,
+        hash_files: bool,
+        on_progress: ImportProgress | None,
+        source_allowed: Callable[[str], bool] | None,
+        api_run_id: str | None,
+        actor: str,
+        input_fingerprint: str | None,
+    ) -> dict[str, object]:
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
@@ -190,9 +253,9 @@ class RunImports:
         if case_row is None:
             self.create_case(case_id=case_id, name=case_name, case_root=case_root)
 
-        evidence_source_id = self._insert_evidence_source(
-            case_id, summary, hash_source=hash_files, source_allowed=source_allowed
-        )
+        with self.connect() as connection:
+            stopped = stopped_run_imports(connection, case_id)
+        evidence_source_id = self._insert_evidence_source(case_id, summary, source_facts)
         # Parser-quality r1: rows link to each other (file_record <- artifact /
         # indexed_document / event, artifact <- event) through these maps.
         self._file_ids = {}
@@ -249,12 +312,33 @@ class RunImports:
                 sort_keys=True,
             ),
         )
+        completed = self._complete_stopped_imports(case_id, stopped, evidence_source_id, actor=actor) if stopped else {}
         return {
             "case_id": case_id,
             "audit_citation_id": audit_id,
             "summary": counts,
             **unread,
+            **completed,
         }
+
+    def _complete_stopped_imports(self, case_id: str, stopped: list[int], current: int, *, actor: str) -> dict[str, object]:
+        """Let the verdicts made on a stopped import of the same evidence name the rows of this whole one."""
+        with self.connect() as connection:
+            path = "SELECT original_path, staged_path FROM evidence_source WHERE id = ?"
+            now = tuple(connection.execute(path, (current,)).fetchone())
+            replaced = [source for source in stopped if tuple(connection.execute(path, (source,)).fetchone()) == now]
+            marks = [
+                link_marked_rows(connection, case_id, source, current, same_evidence=True, linked_at=now_iso()) for source in replaced
+            ]
+        if not replaced:
+            return {}
+        result = {"replaced_stopped_imports": replaced, "review_marks": marks}
+        self.add_audit_event(
+            case_id=case_id, action="run.stopped-import-replaced", target_type="evidence_source", target_id=str(current),
+            actor=actor, params_json=json_text(result, sort_keys=True),
+            result="partial" if any(item["not_linked"] for item in marks) else "ok",
+        )
+        return result
 
     def import_vsc_compare(
         self,
@@ -269,6 +353,9 @@ class RunImports:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         current_root = Path(str(payload.get("current_root") or "")).expanduser()
         case_root = current_root.resolve() if str(current_root) else None
+        if self._import_connection is None:
+            with self._one_transaction() as importer:
+                return importer.import_vsc_compare(vsc_compare_json, case_id=case_id, case_name=case_name)
 
         with self.connect() as connection:
             apply_schema(connection)
@@ -285,7 +372,7 @@ class RunImports:
             "mode": "vsc-compare",
             "root": str(payload.get("current_root") or ""),
         }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload)
+        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload, _source_facts(source_payload))
         artifact_count = self._import_vsc_artifacts(normalized_case_id, evidence_source_id, payload)
         audit_id = self.add_audit_event(
             case_id=normalized_case_id,
@@ -312,6 +399,9 @@ class RunImports:
     ) -> dict[str, object]:
         jsonl_path = worker_jsonl.expanduser().resolve()
         normalized_case_id = normalize_identifier(case_id, fallback="case")
+        if self._import_connection is None:
+            with self._one_transaction() as importer:
+                return importer.import_worker_jsonl(worker_jsonl, case_id=case_id, case_name=case_name)
         with self.connect() as connection:
             apply_schema(connection)
             case_row = connection.execute(
@@ -330,7 +420,7 @@ class RunImports:
             "mode": "worker-jsonl",
             "root": str(jsonl_path.parent),
         }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload)
+        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload, _source_facts(source_payload))
         counts = self._import_worker_jsonl_records(normalized_case_id, evidence_source_id, jsonl_path)
         audit_id = self.add_audit_event(
             case_id=normalized_case_id,
@@ -352,18 +442,14 @@ class RunImports:
         self,
         case_id: str,
         summary: Mapping[str, object],
-        *,
-        hash_source: bool = True,
-        source_allowed: Callable[[str], bool] | None = None,
+        facts: SourceFacts = (None, {}),
     ) -> int:
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         source_path = str(source_payload.get("source_path") or summary.get("root") or "")
         analysis_root = str(source_payload.get("analysis_root") or summary.get("root") or "")
         timestamp = now_iso()
-        readable = bool(source_path) and (source_allowed is None or source_allowed(source_path))
-        size = path_size(source_path) if readable else None
-        hashes = hash_existing_file(source_path) if hash_source and readable else {}
+        size, hashes = facts
         with self.connect() as connection:
             citation_id = next_citation_id_for_connection(connection, case_id, "evidence")
             cursor = connection.execute(
@@ -483,7 +569,6 @@ class RunImports:
                     {"path": path, "extension": str(row.get("extension") or "")},
                 )
                 count += 1
-                self._commit_periodically(connection, count, citations)
                 self._report_import("files", count)
         return count
 
@@ -566,7 +651,6 @@ class RunImports:
                         error=extraction_error,
                     )
                 count += 1
-                self._commit_periodically(connection, count, citations)
                 self._report_import("docs", count)
             if office_text_imported:
                 connection.execute(
@@ -661,7 +745,6 @@ class RunImports:
                     sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
                     self._artifact_ids[(name, int(row_index))] = int(cursor.lastrowid)
                     count += 1
-                    self._commit_periodically(connection, count, citations)
                     self._report_import("artifacts", count)
         return count
 
@@ -770,7 +853,6 @@ class RunImports:
                     },
                 )
                 count += 1
-                self._commit_periodically(connection, count, citations)
                 self._report_import("timeline", count)
         return count
 
@@ -813,7 +895,6 @@ class RunImports:
                         parser_version=str(details.get("parser_version") or "1"),
                     )
                     count += 1
-                    self._commit_periodically(connection, count, citations)
         return count
 
     def _import_vsc_artifacts(self, case_id: str, evidence_source_id: int, payload: Mapping[str, object]) -> int:

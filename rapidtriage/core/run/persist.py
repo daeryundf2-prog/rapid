@@ -23,7 +23,11 @@ from pathlib import Path
 from ..case_db.base import CaseDatabaseError, now_iso
 from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.row_links import link_marked_rows
-from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
+from ..case_db.run_attribution import (
+    RUN_CASE_DB_NAME,
+    RUN_IMPORTED_ACTION,
+    attributed_evidence_source_id,
+)
 from ..case_db.run_search_rows import (
     index_run_rows,
     run_rows_digest,
@@ -33,7 +37,7 @@ from ..docs import extract_document_text
 from ..docs.archive_members import ZipDocuments
 from ..evidence_text import json_text
 
-CASE_DB_FILE_NAME = "rapidtriage-case.db"
+CASE_DB_FILE_NAME = RUN_CASE_DB_NAME
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
 SEARCH_BACKEND_FTS = "fts"
 SEARCH_BACKEND_SCAN = "scan"

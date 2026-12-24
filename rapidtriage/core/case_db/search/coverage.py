@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
 from ..constants import (
@@ -183,6 +183,23 @@ def build_case_search_execution_plan(
     }
 
 
+_SOURCE_LABELS = {"documents": "문서", "files": "파일", "artifacts": "아티팩트·지표", "timeline": "타임라인"}
+
+
+def partial_search_warning(plan: Mapping[str, object], cut_sources: Collection[str]) -> str:
+    """That some requested sources were not searched to the end (empty: all were)."""
+    sources = plan.get("sources")
+    partial = {
+        str(row["source"])
+        for row in (sources if isinstance(sources, list) else [])
+        if row.get("requested") and row.get("partial_coverage_warning")
+    } | set(cut_sources)
+    if not partial:
+        return ""
+    names = ", ".join(_SOURCE_LABELS.get(source, source) for source in sorted(partial))
+    return f"일부 행만 검색했습니다: {names}. 나오지 않은 항목이 없다는 뜻이 아닙니다. 검색어나 조건을 좁혀 다시 검색하세요"
+
+
 def _window_match_row(position: int, match: Mapping[str, object]) -> dict[str, object]:
     source_reference = match.get("source_reference") if isinstance(match.get("source_reference"), Mapping) else {}
     locator = build_review_queue_source_viewer_locator(match, {})
@@ -252,7 +269,7 @@ def build_case_search_result_window_manifest(
         _window_match_row(position, match)
         for position, match in enumerate(returned_matches[:200], start=page_offset + 1)
     ]
-    filter_after_retrieval = bool(metadata_filter or review_status or verification_status)
+    filter_after_retrieval = bool(metadata_filter)
     page_core = {
         "case_id": case_id,
         "query_scope_hash": cursor_scope,
@@ -307,7 +324,7 @@ def build_case_search_result_window_manifest(
             "verification_status": verification_status or "",
             "post_retrieval_filtering": filter_after_retrieval,
             "post_retrieval_filtering_warning": (
-                "metadata/review filters are applied after candidate retrieval; treat absence as validation-required "
+                "metadata filters are checked on each retrieved row before the result limit; treat absence as validation-required "
                 "when bounded sources report partial coverage"
                 if filter_after_retrieval
                 else ""

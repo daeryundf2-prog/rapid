@@ -213,6 +213,7 @@ def filter_artifact_page(
                     has_more=has_more,
                     exhausted=not has_more,
                     scanned=found.ordinals[stop] if has_more else found.scanned,
+                    whole_kind=True,
                     **describe,
                 )
     rows: list[object] = []
@@ -220,6 +221,7 @@ def filter_artifact_page(
     scanned = 0
     has_more = False
     exhausted = True
+    whole_kind = rows_source is None
     if rows_source is None:
         rows_source = iter_artifact_records(payload, payload_path=payload_path, limit=record_limit)
     for record_index, row in rows_source:
@@ -246,6 +248,7 @@ def filter_artifact_page(
         has_more=has_more,
         exhausted=exhausted,
         scanned=scanned,
+        whole_kind=whole_kind,
         **describe,
     )
 
@@ -416,12 +419,15 @@ def _filter_page(
     has_more: bool,
     exhausted: bool,
     scanned: int,
+    whole_kind: bool,
     path_contains: str | None,
     wanted_types: frozenset[str] | None,
     wanted_channels: ChannelFilter | None,
     fields: FieldFilters | None,
 ) -> dict[str, object]:
     end = offset + len(rows)
+    # WHY: a cut JSONL holds fewer rows than its output recorded; what they held is unknown, so no exact total.
+    unreadable = max(0, payload_record_count(payload) - scanned) if exhausted and whole_kind else 0
     page = dict(payload)
     page["artifacts"] = rows
     page["pagination"] = {
@@ -429,7 +435,7 @@ def _filter_page(
         "offset": offset,
         "limit": limit,
         "returned": len(rows),
-        "total": matched if exhausted else None,
+        "total": matched if exhausted and not unreadable else None,
         "next_offset": end if has_more else None,
         "previous_offset": max(0, offset - limit) if offset > 0 else None,
         "has_more": has_more,
@@ -439,7 +445,8 @@ def _filter_page(
         **(wanted_channels.describe() if wanted_channels is not None else {}),
         **({"fields": {key: sorted(values) for key, values in fields.items()}} if fields else {}),
         "scanned": scanned,
-        "truncated": not exhausted and not has_more,
+        "truncated": bool(unreadable) or (not exhausted and not has_more),
+        **({"unreadable_rows": unreadable} if unreadable else {}),
     }
     return page
 
@@ -485,12 +492,20 @@ def annotate_page_counts(page: dict[str, object], payload: Mapping[str, object],
       stopped early (``truncated`` at the scan cap, or ``has_more`` after the
       page's lookahead row); equals ``record_count`` without a filter.
 
-    ``pagination.scanned``/``truncated`` stay as the filter reports them.
+    ``pagination.scanned``/``truncated`` stay as the filter reports them. ``pagination.unreadable_rows``
+    (with ``truncated``) counts recorded rows the file no longer gives: on this page, or in the whole
+    kind after a filter scan that reached its end.
     """
     record_count = payload_record_count(payload)
     pagination = page.get("pagination") if isinstance(page.get("pagination"), dict) else None
     if not filtered:
         matched: int | None = record_count
+        if pagination is not None and "sort" not in page and int(pagination.get("limit") or 0) > 0:
+            expected = min(int(pagination["limit"]), max(0, record_count - int(pagination.get("offset") or 0)))
+            rows = page.get("artifacts")
+            missing = expected - len(rows) if isinstance(rows, list) else 0
+            if missing > 0:
+                pagination.update(unreadable_rows=missing, truncated=True)
     elif pagination is not None and pagination.get("filtered"):
         total = pagination.get("total")
         matched = int(total) if isinstance(total, int) else None
@@ -590,6 +605,7 @@ def filter_across_kinds(
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)
+    unreadable = max(0, record_count - scanned) if exhausted and rows_for is None and resume is None else 0
     return {
         "artifacts": {
             kind: {"artifacts": rows_by_kind[kind], "record_count": payload_record_count(payload)}
@@ -603,7 +619,7 @@ def filter_across_kinds(
             "returned": len(order),
             "order": order,
             "record_count": record_count,
-            "matched": matched if exhausted else None,
+            "matched": matched if exhausted and not unreadable else None,
             "has_more": has_more or not exhausted,
             "next_offset": base + len(order) if not exhausted else None,
             "next_after": next_after,
@@ -612,7 +628,8 @@ def filter_across_kinds(
             **(wanted_channels.describe() if wanted_channels is not None else {}),
             **({"fields": {key: sorted(values) for key, values in fields.items()}} if fields else {}),
             "scanned": scanned,
-            "truncated": not exhausted and not has_more,
+            "truncated": bool(unreadable) or (not exhausted and not has_more),
+            **({"unreadable_rows": unreadable} if unreadable else {}),
             **dict(extra or {}),
         },
     }

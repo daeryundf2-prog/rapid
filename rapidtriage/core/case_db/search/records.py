@@ -22,6 +22,7 @@ from ..schema import (
     artifact_data_select_sql,
     artifact_row_data_json,
 )
+from .row_filter import NO_ROW_FILTER, CaseRowFilter
 
 ARTIFACT_SOURCES = frozenset({"artifacts", "indicators"})
 
@@ -140,6 +141,7 @@ def search_file_records(
     keywords: list[str],
     limit: int,
     scan_candidate_limit: int,
+    row_filter: CaseRowFilter = NO_ROW_FILTER,
 ) -> list[dict[str, object]]:
     return _search_records(
         connection,
@@ -147,8 +149,8 @@ def search_file_records(
         case_id,
         keywords,
         limit,
-        lambda query: search_file_records_fts(connection, case_id, keywords, limit, query),
-        lambda wanted: search_file_records_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted),
+        lambda query: search_file_records_fts(connection, case_id, keywords, limit, query, row_filter),
+        lambda wanted: search_file_records_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted, row_filter),
     )
 
 
@@ -159,17 +161,19 @@ def search_file_records_scan(
     limit: int,
     scan_candidate_limit: int,
     wanted: list[str],
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
     """The first ``scan_candidate_limit`` rows that hold one of ``wanted``."""
+    where, filter_params = row_filter.where("file_record")
     rows = connection.execute(
-        """
+        f"""
         SELECT citation_id, id, path, normalized_path, extension, size_bytes, modified_at, hash_md5, hash_sha1, hash_sha256
         FROM file_record
-        WHERE case_id = ?
+        WHERE case_id = ?{where}
         ORDER BY id ASC
         LIMIT ?
         """,
-        (case_id, scan_candidate_limit),
+        (case_id, *filter_params, scan_candidate_limit),
     ).fetchall()
     matches = []
     for row in rows:
@@ -180,7 +184,10 @@ def search_file_records_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        matches.append(_file_match(row, hits, str(row["path"]), from_fts=False))
+        match = _file_match(row, hits, str(row["path"]), from_fts=False)
+        if not row_filter.accepts(match):
+            continue
+        matches.append(match)
         if limit and len(matches) >= limit:
             break
     return matches
@@ -192,10 +199,12 @@ def search_file_records_fts(
     keywords: list[str],
     limit: int,
     query: str,
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
+    where, filter_params = row_filter.where("file_record")
     try:
         rows = connection.execute(
-            """
+            f"""
             SELECT
                 file_record.citation_id,
                 file_record.id,
@@ -211,20 +220,25 @@ def search_file_records_fts(
             FROM file_record_fts
             JOIN file_record ON file_record_fts.rowid = file_record.id
             WHERE file_record.case_id = ?
-              AND file_record_fts MATCH ?
+              AND file_record_fts MATCH ?{where}
             ORDER BY rank
             """,
-            (case_id, query),
+            (case_id, query, *filter_params),
         )
     except sqlite3.OperationalError:
         return []
     matches: list[dict[str, object]] = []
-    for row in rows:
+    for examined, row in enumerate(rows):
+        if not row_filter.within_budget("files", examined):
+            break
         haystack = " ".join(str(row[key] or "") for key in ("path", "extension", "hash_md5", "hash_sha1", "hash_sha256"))
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        matches.append(_file_match(row, hits, str(row["snippet"] or row["path"]), from_fts=True))
+        match = _file_match(row, hits, str(row["snippet"] or row["path"]), from_fts=True)
+        if not row_filter.accepts(match):
+            continue
+        matches.append(match)
         if limit and len(matches) >= limit:
             break
     return matches
@@ -237,6 +251,7 @@ def search_artifacts(
     limit: int,
     scan_candidate_limit: int,
     sources: frozenset[str] = ARTIFACT_SOURCES,
+    row_filter: CaseRowFilter = NO_ROW_FILTER,
 ) -> list[dict[str, object]]:
     """Artifact and/or indicator rows (``sources``)."""
     return _search_records(
@@ -245,8 +260,8 @@ def search_artifacts(
         case_id,
         keywords,
         limit,
-        lambda query: search_artifacts_fts(connection, case_id, keywords, limit, query, sources),
-        lambda wanted: search_artifacts_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted, sources),
+        lambda query: search_artifacts_fts(connection, case_id, keywords, limit, query, sources, row_filter),
+        lambda wanted: search_artifacts_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted, sources, row_filter),
     )
 
 
@@ -258,17 +273,19 @@ def search_artifacts_scan(
     scan_candidate_limit: int,
     wanted: list[str],
     sources: frozenset[str],
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
     """The first ``scan_candidate_limit`` rows that hold one of ``wanted``."""
+    where, filter_params = row_filter.where("artifact")
     rows = connection.execute(
         f"""
         SELECT citation_id, id, artifact_type, title, summary, {artifact_data_select_sql(connection)}
         FROM artifact
-        WHERE case_id = ?
+        WHERE case_id = ?{where}
         ORDER BY id ASC
         LIMIT ?
         """,
-        (case_id, scan_candidate_limit),
+        (case_id, *filter_params, scan_candidate_limit),
     ).fetchall()
     matches = []
     for row in rows:
@@ -279,7 +296,10 @@ def search_artifacts_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        matches.append(_artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"])))
+        match = _artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"]))
+        if not row_filter.accepts(match):
+            continue
+        matches.append(match)
         if limit and len(matches) >= limit:
             break
     return matches
@@ -292,7 +312,9 @@ def search_artifacts_fts(
     limit: int,
     query: str,
     sources: frozenset[str],
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
+    where, filter_params = row_filter.where("artifact")
     try:
         rows = connection.execute(
             f"""
@@ -307,22 +329,27 @@ def search_artifacts_fts(
             FROM artifact_fts
             JOIN artifact ON artifact_fts.rowid = artifact.id
             WHERE artifact.case_id = ?
-              AND artifact_fts MATCH ?
+              AND artifact_fts MATCH ?{where}
             ORDER BY rank
             """,
-            (case_id, query),
+            (case_id, query, *filter_params),
         )
     except sqlite3.OperationalError:
         return []
     matches: list[dict[str, object]] = []
-    for row in rows:
+    for examined, row in enumerate(rows):
+        if not row_filter.within_budget("artifacts", examined):
+            break
         if artifact_match_source(str(row["artifact_type"])) not in sources:
             continue
         data_json = artifact_row_data_json(row)
         hits = matched_keywords(f"{row['title']} {row['summary']} {json_search_text(data_json)}", keywords)
         if not hits:
             continue
-        matches.append(_artifact_match(row, data_json, hits, str(row["summary"] or row["snippet"] or row["artifact_type"])))
+        match = _artifact_match(row, data_json, hits, str(row["summary"] or row["snippet"] or row["artifact_type"]))
+        if not row_filter.accepts(match):
+            continue
+        matches.append(match)
         if limit and len(matches) >= limit:
             break
     return matches
@@ -334,6 +361,7 @@ def search_events(
     keywords: list[str],
     limit: int,
     scan_candidate_limit: int,
+    row_filter: CaseRowFilter = NO_ROW_FILTER,
 ) -> list[dict[str, object]]:
     return _search_records(
         connection,
@@ -341,8 +369,8 @@ def search_events(
         case_id,
         keywords,
         limit,
-        lambda query: search_events_fts(connection, case_id, keywords, limit, query),
-        lambda wanted: search_events_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted),
+        lambda query: search_events_fts(connection, case_id, keywords, limit, query, row_filter),
+        lambda wanted: search_events_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted, row_filter),
     )
 
 
@@ -353,17 +381,19 @@ def search_events_scan(
     limit: int,
     scan_candidate_limit: int,
     wanted: list[str],
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
     """The first ``scan_candidate_limit`` rows that hold one of ``wanted``."""
+    where, filter_params = row_filter.where("event")
     rows = connection.execute(
         f"""
         SELECT citation_id, id, event_type, timestamp, target, description, source, {EVENT_TARGET_KEY_SQL}
         FROM event
-        WHERE case_id = ?
+        WHERE case_id = ?{where}
         ORDER BY timestamp ASC, id ASC
         LIMIT ?
         """,
-        (case_id, scan_candidate_limit),
+        (case_id, *filter_params, scan_candidate_limit),
     ).fetchall()
     matches = []
     for row in rows:
@@ -371,7 +401,10 @@ def search_events_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        matches.append(_event_match(row, hits, str(row["description"] or row["target"] or row["event_type"])))
+        match = _event_match(row, hits, str(row["description"] or row["target"] or row["event_type"]))
+        if not row_filter.accepts(match):
+            continue
+        matches.append(match)
         if limit and len(matches) >= limit:
             break
     return matches
@@ -383,7 +416,9 @@ def search_events_fts(
     keywords: list[str],
     limit: int,
     query: str,
+    row_filter: CaseRowFilter,
 ) -> list[dict[str, object]]:
+    where, filter_params = row_filter.where("event")
     try:
         rows = connection.execute(
             f"""
@@ -400,15 +435,17 @@ def search_events_fts(
             FROM event_fts
             JOIN event ON event_fts.rowid = event.id
             WHERE event.case_id = ?
-              AND event_fts MATCH ?
+              AND event_fts MATCH ?{where}
             ORDER BY rank
             """,
-            (case_id, query),
+            (case_id, query, *filter_params),
         )
     except sqlite3.OperationalError:
         return []
     matches: list[dict[str, object]] = []
-    for row in rows:
+    for examined, row in enumerate(rows):
+        if not row_filter.within_budget("timeline", examined):
+            break
         haystack = " ".join(str(row[key] or "") for key in ("event_type", "timestamp", "target", "description", "source"))
         hits = matched_keywords(haystack, keywords)
         if not hits:
@@ -422,6 +459,8 @@ def search_events_fts(
             "timeline_source": str(row["source"] or ""),
             "search_backend": "sqlite-fts5",
         }
+        if not row_filter.accepts(match):
+            continue
         matches.append(match)
         if limit and len(matches) >= limit:
             break

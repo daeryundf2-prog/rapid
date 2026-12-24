@@ -74,23 +74,21 @@ def search_docs(
     if not raw_docs_path:
         return [], []
     docs_path = Path(str(raw_docs_path))
-    if not docs_path.is_file():
-        return [], []
     matches = []
     errors: list[dict[str, object]] = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for item in iter_path_array(docs_path, "extraction_errors"):
+    for item in iter_path_array(docs_path, "extraction_errors", scan=scan):
         normalized_error = normalize_document_extraction_error(item)
         if normalized_error:
             errors.append(normalized_error)
     skipped_paths = {str(error.get("path", "")) for error in errors if error.get("path")}
     result_index_by_path = {
         str(item.get("path")): index
-        for index, item in enumerate(iter_path_array(docs_path, "results"))
+        for index, item in enumerate(iter_path_array(docs_path, "results", scan=scan))
         if isinstance(item, Mapping) and item.get("path")
     }
-    for index, candidate in enumerate(iter_path_array(docs_path, "candidates")):
+    for index, candidate in enumerate(iter_path_array(docs_path, "candidates", scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -170,7 +168,7 @@ def search_files(
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
+    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates", scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -220,7 +218,7 @@ def search_artifacts(
         source = "web" if artifact_kind == "browser" else "artifacts"
         if not (include_web if source == "web" else include_other):
             continue
-        for index, artifact in enumerate(iter_artifact_rows_safe(Path(str(raw_path)))):
+        for index, artifact in enumerate(iter_artifact_rows_safe(Path(str(raw_path)), scan=scan)):
             if not isinstance(artifact, Mapping):
                 continue
             if scan is not None and not scan.tick():
@@ -261,7 +259,7 @@ def search_timeline(
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for index, event in enumerate(iter_output_array(outputs, "timeline", "events")):
+    for index, event in enumerate(iter_output_array(outputs, "timeline", "events", scan=scan)):
         if not isinstance(event, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -304,7 +302,7 @@ def search_indicators(
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for index, indicator in enumerate(iter_path_array(indicators_path, "indicators")):
+    for index, indicator in enumerate(iter_path_array(indicators_path, "indicators", scan=scan)):
         if not isinstance(indicator, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -361,7 +359,7 @@ def search_ioc_scanner_hits(
             item for item in payload.get("ioc_scanner_hits", []) if isinstance(item, Mapping)
         )
     else:
-        hits = iter_path_array(Path(str(payload)), "ioc_scanner_hits")
+        hits = iter_path_array(Path(str(payload)), "ioc_scanner_hits", scan=scan)
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
     for index, hit in enumerate(hits):
@@ -412,7 +410,7 @@ def _match_ocr_sidecars(
 ) -> set[int] | None:
     """Append sidecar hits; candidate indices that hit, or ``None`` when the budget or ``limit`` ended the search."""
     matched_indices: set[int] = set()
-    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
+    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates", scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         path = Path(str(candidate.get("path", "")))
@@ -487,7 +485,7 @@ def search_ocr(
 
     from ...artifacts.media import opencv_decode_refusal
 
-    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
+    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates", scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         if index in sidecar_matched_candidate_indices:
