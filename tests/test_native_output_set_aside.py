@@ -416,6 +416,11 @@ class NativeOutputSetAsideTests(unittest.TestCase):
         ads_map.unlink()
         (self.stage / CATALOG).write_text("built-in record", encoding="utf-8")
         self.assertEqual(earlier_output(self.stage, extract_dir, sleuth_kit), "unknown")
+        (self.stage / CATALOG).unlink()
+        (self.stage / "_system").mkdir()
+        (self.stage / "_system" / "MFT.bin").write_bytes(b"FILE0")
+        self.assertEqual(earlier_output(self.stage, extract_dir, sleuth_kit), "unknown")
+        (self.stage / CATALOG).write_text("built-in record", encoding="utf-8")
         ads_map.write_text(json.dumps({"source_id": "native-ads-stream"}), encoding="utf-8")
 
         set_aside_earlier_output(self.stage, extract_dir, "built-in")

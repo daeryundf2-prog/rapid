@@ -230,7 +230,7 @@ def _last_completed_source(
     return latest
 
 
-def _run_before_resume(output_dir: Path) -> dict[str, object]:
+def run_before_resume(output_dir: Path) -> dict[str, object]:
     """What the summary the resumed run has not replaced yet names: the run's case, and the folder it was made in when that was moved."""
     try:
         summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
@@ -320,7 +320,7 @@ def build_run_case_db(
             pass
         database = CaseDatabase(db_path, bulk_load=created)
         with database.atomic_run_import() as (importer, connection):
-            before = {**summary, **_run_before_resume(output_dir)}
+            before = {**summary, **run_before_resume(output_dir)}
             case_id = run_case_in(connection, before, run_id, new_case=run_case_id(output_dir)).case_id
             record["case_id"] = case_id
             previous = _last_completed_source(connection, before, case_id, input_fingerprint) if same_evidence else None

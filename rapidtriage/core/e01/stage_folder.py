@@ -184,7 +184,7 @@ def earlier_output(stage: Path, extract_dir: Path, checkpoint: Mapping[str, obje
 def _has_built_in_records(stage: Path) -> bool:
     return (
         any((stage / name).exists() for name in _BUILT_IN_RECORDS)
-        or (stage / SYSTEM_DIR_NAME / FAT_ENTRY_LOG_NAME).exists()
+        or any((stage / SYSTEM_DIR_NAME / name).exists() for name in (FAT_ENTRY_LOG_NAME, "MFT.bin"))
         or _built_in_ads_map(stage / ADS_MAP_NAME)
     )
 
