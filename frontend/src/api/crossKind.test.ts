@@ -194,7 +194,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
       const found = await page(offset, 1, ["web-server-log"]);
       expect(found.rows).toHaveLength(1);
       expect(found).toMatchObject({ total: null, truncated: true, hasMore: offset === 0 });
-      expect(found.meta).toMatchObject({ matched: null, unreadableRows: 3 });
+      expect(found).toMatchObject({ unreadableRows: 3, meta: { matched: null } });
     }
   });
 
@@ -207,7 +207,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
         }),
     });
     const found = await fetchCrossKindPage("r1", ["browser"], 0, 5, undefined, undefined, ["x"], 0);
-    expect(found).toMatchObject({ total: null, truncated: true, meta: { unreadableRows: 2 } });
+    expect(found).toMatchObject({ total: null, truncated: true, unreadableRows: 2 });
   });
 
   it("a category view sends its kinds (repeated kind=) and pages the same way", async () => {
