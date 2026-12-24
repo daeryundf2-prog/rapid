@@ -861,6 +861,8 @@
 - Search index: 대소문자 구분 with 단어 단위 also returned rows that hold the word only in another case, and
   `near:` ignored the option. An end time with milliseconds could miss the row of exactly that time. A hash
   list that runs out of time answers 503 with the reason instead of an internal error.
+- `/api/ioc/cross-device` with a blank `run_ids` compared every run; it is refused now.
+- The table list of a KakaoTalk memory database counted the rows of another table when a table name holds a quotation mark.
 - `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
   It stops there now and records the reason.
 - `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.

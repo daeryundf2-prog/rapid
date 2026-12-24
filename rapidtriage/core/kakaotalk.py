@@ -4736,6 +4736,7 @@ def inspect_memory_sqlite_tables(
         ).fetchall()
         tables: list[dict[str, object]] = []
         for table_name, schema_sql in rows:
+            quoted_name = quote_identifier(str(table_name))
             table = {
                 "name": str(table_name),
                 "schema_sql": str(schema_sql or ""),
@@ -4750,11 +4751,11 @@ def inspect_memory_sqlite_tables(
                 "errors": [],
             }
             try:
-                table["row_count"] = int(connection.execute(f'select count(*) from "{table_name}"').fetchone()[0])
+                table["row_count"] = int(connection.execute(f"select count(*) from {quoted_name}").fetchone()[0])
                 table["row_status"] = "counted"
                 if include_row_preview and max_rows_per_table > 0:
-                    preview_rows = connection.execute(f'select * from "{table_name}" limit ?', (max_rows_per_table,)).fetchall()
-                    column_names = [item[1] for item in connection.execute(f'pragma table_info("{table_name}")').fetchall()]
+                    preview_rows = connection.execute(f"select * from {quoted_name} limit ?", (max_rows_per_table,)).fetchall()
+                    column_names = [item[1] for item in connection.execute(f"pragma table_info({quoted_name})").fetchall()]
                     table["row_preview"] = [
                         {
                             str(column_names[index] if index < len(column_names) else f"column_{index}"): preview_sqlite_value(value)
