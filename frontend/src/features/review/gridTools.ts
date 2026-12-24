@@ -55,7 +55,7 @@ export function unloadedSelection(): number {
 export function unloadedReason(): string | undefined {
   const unloaded = unloadedSelection();
   return unloaded > 0
-    ? `선택한 ${unloaded.toLocaleString("ko-KR")}행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 다시 실행하세요.`
+    ? `선택한 ${unloaded.toLocaleString("ko-KR")}행이 목록에 보이지 않습니다. 필터를 풀거나 스크롤해 불러온 뒤 다시 실행하세요.`
     : undefined;
 }
 
@@ -153,7 +153,7 @@ export async function runPropagation(
   try {
     text = await propagateTagsByHash(runId, rows, names);
     if (unloaded > 0)
-      text += `. 선택한 행 중 아직 불러오지 않은 ${unloaded.toLocaleString("ko-KR")}행은 포함하지 않았습니다`;
+      text += `. 선택한 행 중 목록에 보이지 않는 ${unloaded.toLocaleString("ko-KR")}행은 포함하지 않았습니다`;
   } catch (error) {
     text = `태그 전파 실패: ${error instanceof Error ? error.message : String(error)}`;
     tone = "error";
@@ -191,7 +191,7 @@ export function csvReason(host: GridCommandHost): string | undefined {
   if (rows.length === 0) {
     const selected = host.getSelectedCount?.() ?? 0;
     return selected > 0
-      ? `선택한 ${selected.toLocaleString("ko-KR")}행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.`
+      ? `선택한 ${selected.toLocaleString("ko-KR")}행이 목록에 보이지 않습니다. 필터를 풀거나 스크롤해 불러온 뒤 내보내세요.`
       : NO_SELECTION_REASON;
   }
   if (rows.length > CSV_MAX_ROWS)
@@ -211,9 +211,9 @@ export function csvFileName(runId: string, collection: string, count: number): s
 export function csvExportNotice(loaded: number, selected: number, name: string): string {
   const n = (value: number) => value.toLocaleString("ko-KR");
   if (selected > loaded) {
-    return `선택 ${n(selected)}행 중 불러온 ${n(loaded)}행만 내보냅니다 (${name}). 나머지 ${n(
+    return `선택 ${n(selected)}행 중 목록에 보이는 ${n(loaded)}행만 내보냅니다 (${name}). 나머지 ${n(
       selected - loaded,
-    )}행은 스크롤해 불러온 뒤 다시 내보내세요.`;
+    )}행은 필터를 풀거나 스크롤해 불러온 뒤 다시 내보내세요.`;
   }
   return `선택한 ${n(loaded)}행을 CSV로 내보냈습니다 (${name})`;
 }

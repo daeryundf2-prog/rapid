@@ -530,12 +530,12 @@ describe("media blur, CSV notice, tag nodes", () => {
     const host = gridHost([loaded], { getSelectedCount: () => 5 });
     expect(csvReason(host)).toBeUndefined();
     expect(csvExportNotice(1, 5, "x.csv")).toBe(
-      "선택 5행 중 불러온 1행만 내보냅니다 (x.csv). 나머지 4행은 스크롤해 불러온 뒤 다시 내보내세요.",
+      "선택 5행 중 목록에 보이는 1행만 내보냅니다 (x.csv). 나머지 4행은 필터를 풀거나 스크롤해 불러온 뒤 다시 내보내세요.",
     );
     expect(csvExportNotice(2, 2, "x.csv")).toBe("선택한 2행을 CSV로 내보냈습니다 (x.csv)");
     const none = gridHost([], { getSelectedRows: () => [], getSelectedCount: () => 3 });
     expect(csvReason(none)).toBe(
-      "선택한 3행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.",
+      "선택한 3행이 목록에 보이지 않습니다. 필터를 풀거나 스크롤해 불러온 뒤 내보내세요.",
     );
     expect(CSV_COMMAND).toBe("grid.exportSelectionCsv");
   });

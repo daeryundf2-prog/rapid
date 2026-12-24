@@ -36,7 +36,7 @@ const RELATIONS: { id: Relation; label: string }[] = [
 
 function leftOutText(unloaded: number, unlocated: number): string | undefined {
   const parts = [
-    unloaded > 0 ? `아직 불러오지 않은 ${unloaded.toLocaleString("ko-KR")}행` : "",
+    unloaded > 0 ? `목록에 보이지 않는 ${unloaded.toLocaleString("ko-KR")}행` : "",
     unlocated > 0 ? `출처 위치가 없는 ${unlocated.toLocaleString("ko-KR")}행` : "",
   ].filter(Boolean);
   return parts.length ? `선택한 행 중 ${parts.join(", ")}은 포함하지 않았습니다.` : undefined;

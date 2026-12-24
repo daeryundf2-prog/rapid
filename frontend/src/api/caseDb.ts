@@ -108,6 +108,7 @@ export interface ReviewMapMark {
   collection: string;
   kind: string;
   locator: string;
+  results_locator?: string;
   /** Source row's display label (analysis rows: the row title), when the server knows it. */
   label?: string;
   title?: string;
@@ -120,7 +121,7 @@ export interface ReviewMapMark {
 /** Where a mark lives and its version token: what the console needs to send `expected_version`. */
 export type MarkVersionEntry = Pick<
   ReviewMapMark,
-  "target_type" | "target_id" | "version" | "collection" | "kind" | "locator"
+  "target_type" | "target_id" | "version" | "collection" | "kind" | "locator" | "results_locator"
 >;
 
 export interface ReviewMapPayload {
@@ -134,6 +135,8 @@ export interface ReviewMapPayload {
    * write advanced them, so a write to such a row still expects the version it saw (audit #6/#8). */
   hidden?: MarkVersionEntry[];
   hidden_truncated?: boolean;
+  /** WHY: names evidence stores that could not be read; an empty `marks` is then no answer. */
+  unreadable?: "case_db"[];
 }
 
 /** Read-only; never creates the case DB. */
@@ -147,7 +150,9 @@ export async function getReviewMap(
     `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
     { signal },
   );
-  if (map.error || (map.run_id && map.run_id !== runId)) throw new Error("검토 목록을 확인할 수 없습니다.");
+  if (map.unreadable?.length || map.error)
+    throw new Error("검토 목록을 확인하지 못했습니다: 케이스 DB(판정)를 읽을 수 없습니다");
+  if (map.run_id && map.run_id !== runId) throw new Error("검토 목록을 확인할 수 없습니다.");
   return map;
 }
 

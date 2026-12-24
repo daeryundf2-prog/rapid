@@ -507,20 +507,21 @@ export function DataGrid(props: DataGridProps = {}) {
 
   useSlashFocus(filterRef);
 
-  const selectedRows = useCallback(
-    () => [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r),
-    [selectedKeys, rowsByKey],
-  );
   // Rows on screen: the filtered/sorted rows (compact mode) or every loaded page.
   const displayKeys = useMemo(
     () => (compactMode ? new Set(displayRows.map((r) => r.rowKey)) : null),
     [compactMode, displayRows],
   );
-  const batch = batchBarState(
-    selectedKeys,
-    (key) => (displayKeys ? displayKeys.has(key) : rowsByKey.has(key)),
-    tagPromptOpen,
+  const isShown = useCallback(
+    (key: string) => (displayKeys ? displayKeys.has(key) : rowsByKey.has(key)),
+    [displayKeys, rowsByKey],
   );
+  // WHY: a note or tag must reach only the evidence rows the examiner sees; a selection survives a filter that hides some of them.
+  const selectedRows = useCallback(
+    () => [...selectedKeys].filter(isShown).flatMap((key) => rowsByKey.get(key) ?? []),
+    [selectedKeys, rowsByKey, isShown],
+  );
+  const batch = batchBarState(selectedKeys, isShown, tagPromptOpen);
 
   const { draft, draftReason, exportDraft } = useDraftExport({
     cq,
@@ -995,6 +996,7 @@ export function DataGrid(props: DataGridProps = {}) {
         {/* The batch bar floats over the bottom of the grid: selecting never moves the rows. */}
         <BatchBar
           selectedCount={batch.count}
+          shownCount={batch.shown}
           visible={batch.visible}
           context={context}
           onDisabled={(reason) => toast.show(reason, "info")}

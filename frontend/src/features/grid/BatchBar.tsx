@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { withdrawPolite } from "../../a11y/announcer";
 import { KeyCap } from "../../commands/CommandButton";
-import { verdictShortcut } from "../../commands/verdict";
+import { hiddenSelectionText, verdictShortcut } from "../../commands/verdict";
 import { isChipStatus } from "../../components/StatusChip";
 import "../../components/status.css";
 import { MenuButton, type MenuItem } from "../../components/MenuButton";
@@ -26,8 +26,8 @@ const BAR_LABELS: Partial<Record<BatchAction, string>> = { relevant: "관련 있
 
 export interface BatchBarState {
   visible: boolean;
-  /** Selected rows (the actions apply to all of them). */
   count: number;
+  shown: number;
 }
 
 /**
@@ -41,20 +41,14 @@ export function batchBarState(
   promptOpen = false,
 ): BatchBarState {
   const count = selected.size;
-  if (count === 0) return { visible: false, count };
-  let onScreen = false;
-  for (const key of selected) {
-    if (present(key)) {
-      onScreen = true;
-      break;
-    }
-  }
-  if (!onScreen) return { visible: false, count };
-  return { visible: count >= BATCH_BAR_MIN || promptOpen, count };
+  let shown = 0;
+  for (const key of selected) if (present(key)) shown += 1;
+  return { visible: shown > 0 && (count >= BATCH_BAR_MIN || promptOpen), count, shown };
 }
 
 export interface BatchBarProps {
   selectedCount: number;
+  shownCount?: number;
   /** batchBarState(): false hides the bar (one row, or the selection is filtered away). */
   visible: boolean;
   context: CommandContext;
@@ -82,6 +76,7 @@ export interface BatchBarProps {
  */
 export function BatchBar({
   selectedCount,
+  shownCount = selectedCount,
   visible,
   context,
   onDisabled,
@@ -94,13 +89,16 @@ export function BatchBar({
 }: BatchBarProps) {
   const [announcementOwner] = useState(() => Symbol("selection count"));
   useEffect(() => () => withdrawPolite(announcementOwner), [announcementOwner]);
+  const countText = [`선택 ${formatCount(shownCount)}건`, hiddenSelectionText(selectedCount - shownCount)]
+    .filter(Boolean)
+    .join(" · ");
   useEffect(() => {
     if (visible && selectedCount > 0) {
-      announce(`선택 ${selectedCount.toLocaleString("ko-KR")}건`, { politeOwner: announcementOwner });
+      announce(countText, { politeOwner: announcementOwner });
     } else {
       withdrawPolite(announcementOwner);
     }
-  }, [visible, selectedCount, announcementOwner]);
+  }, [visible, selectedCount, countText, announcementOwner]);
 
   const [tag, setTag] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
@@ -205,7 +203,7 @@ export function BatchBar({
   return (
     <div ref={barRef} className="grid-batch" role="toolbar" aria-label="선택 항목 일괄 처리">
       <div className="grid-batch-row">
-        <strong className="grid-batch-count">선택 {formatCount(selectedCount)}건</strong>
+        <strong className="grid-batch-count">{countText}</strong>
         <div className="grid-batch-group">{REVIEW_ACTIONS.map(actionButton)}</div>
         <span className="grid-batch-divider" aria-hidden="true" />
         <div className="grid-batch-group grid-batch-tools">

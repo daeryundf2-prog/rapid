@@ -122,6 +122,8 @@ function indexRow(raw: RawRow): GridRow {
   };
   const title = strOrNull(raw.title) ?? (baseName(path) || locator);
   const timestamp = strOrNull(raw.ts);
+  // WHY: a wall clock the evidence names no zone for comes as written with this label, and must not be shown as a UTC instant.
+  const zone = timestamp ? { tsZone: strOrNull(raw.timestamp_timezone) ?? "UTC" } : {};
   const provider = domainLabel(str(raw.domain) || collection);
   const recordIndex = /^\/artifacts\/(\d+)$/.exec(locator)?.[1];
   if (collection === "artifacts" && kind && recordIndex !== undefined) {
@@ -140,7 +142,7 @@ function indexRow(raw: RawRow): GridRow {
       title,
       timestamp: timestamp ?? row.timestamp,
       provider,
-      fields: { ...row.fields, ...hit },
+      fields: { ...row.fields, ...zone, ...hit },
     };
   }
   return makeRow(
@@ -153,7 +155,7 @@ function indexRow(raw: RawRow): GridRow {
       provider,
       sha256: sha256Of(hashes.sha256),
     },
-    hit,
+    { ...zone, ...hit },
   );
 }
 

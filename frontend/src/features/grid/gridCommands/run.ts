@@ -1,4 +1,4 @@
-import { runVerdict } from "../../../commands/verdict";
+import { hiddenSelectionText, runVerdict } from "../../../commands/verdict";
 import type { GridRow } from "../../../contracts/collection";
 import type { CommandContext } from "../../../contracts/command";
 import {
@@ -60,6 +60,12 @@ export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Pr
   }
 }
 
+/** WHY: evidence rows a filter hides keep their old note and tags, so the examiner is told how many were left out. */
+function leftOut(host: GridCommandHost, rows: readonly GridRow[]): string {
+  const text = hiddenSelectionText((host.getSelectedCount?.() ?? rows.length) - rows.length);
+  return text && ` ${text}`;
+}
+
 /** Apply a batch mark with optimistic update + rollback and a Korean error toast. */
 export async function runBatch(host: GridCommandHost, action: BatchAction, tag?: string): Promise<boolean> {
   return runMark(host, host.getSelectedRows(), action, tag);
@@ -83,7 +89,10 @@ async function runMark(
     const result = await applyReviewAction(host.runId, rows, action, { tag });
     if (result.extract) showExtracted(host, result);
     else
-      host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
+      host.toast(
+        `${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${leftOut(host, rows)}${storeNotice(result)}`,
+        "info",
+      );
     return true;
   } catch (error) {
     rollback();
@@ -104,7 +113,10 @@ export async function runNote(host: GridCommandHost, note: string): Promise<bool
   );
   try {
     const result = await applyNote(host.runId, rows, text);
-    host.toast(`메모: ${result.applied}건에 저장했습니다.${storeNotice(result)}`, "info");
+    host.toast(
+      `메모: ${result.applied}건에 저장했습니다.${leftOut(host, rows)}${storeNotice(result)}`,
+      "info",
+    );
     return true;
   } catch (error) {
     rollback();

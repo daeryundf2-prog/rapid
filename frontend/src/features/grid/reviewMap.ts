@@ -9,7 +9,7 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect } from "react";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
-import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
+import { markKeys, markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
 import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
@@ -28,13 +28,11 @@ export function buildReviewMap(
   hidden: readonly MarkVersionEntry[] = [],
 ): ReviewMap {
   const map = new Map<string, ReviewMapMark>();
-  for (const mark of marks) {
-    if (mark.collection && mark.locator) map.set(reviewKey(mark.collection, mark.kind, mark.locator), mark);
-  }
+  for (const mark of marks) for (const key of markKeys(mark)) map.set(key, mark);
   const versions = new Map<string, number>();
   for (const entry of hidden) {
-    if (entry.collection && entry.locator && typeof entry.version === "number")
-      versions.set(reviewKey(entry.collection, entry.kind, entry.locator), entry.version);
+    if (typeof entry.version !== "number") continue;
+    for (const key of markKeys(entry)) versions.set(key, entry.version);
   }
   if (complete) completeMaps.add(map);
   if (versions.size) hiddenVersions.set(map, versions);

@@ -16,21 +16,20 @@ describe("batch bar threshold (review #2)", () => {
   const all = () => true;
   it("needs two selected rows; one row is the viewer's job", () => {
     expect(BATCH_BAR_MIN).toBe(2);
-    expect(batchBarState(keys(), all)).toEqual({ visible: false, count: 0 });
-    expect(batchBarState(keys("a"), all)).toEqual({ visible: false, count: 1 });
-    expect(batchBarState(keys("a", "b"), all)).toEqual({ visible: true, count: 2 });
+    expect(batchBarState(keys(), all)).toEqual({ visible: false, count: 0, shown: 0 });
+    expect(batchBarState(keys("a"), all)).toEqual({ visible: false, count: 1, shown: 1 });
+    expect(batchBarState(keys("a", "b"), all)).toEqual({ visible: true, count: 2, shown: 2 });
   });
 
   it("an open tag prompt keeps a one-row bar up (T on a single row)", () => {
-    expect(batchBarState(keys("a"), all, true)).toEqual({ visible: true, count: 1 });
+    expect(batchBarState(keys("a"), all, true)).toEqual({ visible: true, count: 1, shown: 1 });
     expect(batchBarState(keys(), all, true).visible).toBe(false);
   });
 
   it("hides once the filtered rows no longer contain the selection", () => {
     const onScreen = (k: string) => k === "c";
     expect(batchBarState(keys("a", "b"), onScreen).visible).toBe(false);
-    // Still on screen in part: the bar stays and counts the whole selection it acts on.
-    expect(batchBarState(keys("a", "c"), onScreen)).toEqual({ visible: true, count: 2 });
+    expect(batchBarState(keys("a", "c"), onScreen)).toEqual({ visible: true, count: 2, shown: 1 });
   });
 });
 

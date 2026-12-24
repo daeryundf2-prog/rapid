@@ -48,8 +48,8 @@ describe("a selection on pages that are not loaded", () => {
     });
     expect(propagationRows("selection")).toEqual([]);
     const analyze = actionCommands().find((command) => command.id === ANALYZE_COMMAND);
-    expect(analyze?.disabledReason?.(context)).toContain("아직 불러오지 않은");
-    expect(propagateCommand().disabledReason?.(context)).toContain("아직 불러오지 않은");
+    expect(analyze?.disabledReason?.(context)).toContain("목록에 보이지 않습니다");
+    expect(propagateCommand().disabledReason?.(context)).toContain("목록에 보이지 않습니다");
   });
 
   it("says how many selected rows the analysis leaves out", async () => {
@@ -64,7 +64,7 @@ describe("a selection on pages that are not loaded", () => {
         .find((command) => command.id === ANALYZE_COMMAND)
         ?.run(context);
     });
-    await waitFor(() => expect(screen.getByRole("note").textContent).toContain("불러오지 않은 2행"));
+    await waitFor(() => expect(screen.getByRole("note").textContent).toContain("목록에 보이지 않는 2행"));
   });
 });
 
