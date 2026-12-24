@@ -26,6 +26,7 @@ MISSING_KO: dict[str, str] = {
     "parser-error-corrupt": "손상 복구·전용 도구",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
+    "output-unreadable": "산출물 파일 복구 또는 다시 처리",
 }
 
 # WHY: these reason_id values (run_problems.py schema) all mean a parser read only part of the data.
