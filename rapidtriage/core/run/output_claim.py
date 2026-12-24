@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,7 +30,9 @@ _EVIDENCE_RECORDS = ((RUN_SUMMARY_NAME, "source"), (_FINGERPRINT_NAME, "evidence
 _SYSTEM_FOLDERS = ("system volume information/", "$recycle.bin/")
 # WHY: FAT keeps file times to 2 seconds, exFAT to 10 ms, NTFS to 100 ns.
 _COARSEST_FILE_TIME_NS = 2_000_000_000
-_HASHED_BEFORE_REFUSAL = 8
+# WHY: the check of an output folder answers within 20 s (``CHECK_TIMEOUT_SECONDS``); a slow evidence stick reads 10 MB a second.
+_HASHED_BYTES_MAX = 256 * 1024**2
+_HASHING_SECONDS_MAX = 10.0
 
 
 class OutputFolderBusy(RuntimeError):
@@ -73,12 +76,12 @@ def volume_serial(folder: Path) -> str | None:
         return None
 
 
-def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
+def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> bool:
     """Whether other evidence now lies at the path the results in ``output_dir`` were made from (another stick at ``E:\\``).
 
     Compared with what the earlier run recorded: the volume serial number differs and so does a recorded file. Without a
     serial number, a mounted volume that holds none of the recorded files is another one; a folder with new files is the
-    same evidence, changed."""
+    same evidence, changed. ``notes`` receives a sentence when files with another time could not all be compared."""
     record = output_dir / _FINGERPRINT_NAME
     if not record.is_file() or not source.is_dir():
         return False
@@ -98,6 +101,7 @@ def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
     if serial == recorded_serial if known else not os.path.ismount(source):
         return False
     other_times: list[tuple[int, Path, str]] = []
+    without_hash = 0
     for row in files:
         path = source / str(row.get("relative_path_exact") or row["relative_path"])
         try:
@@ -108,14 +112,44 @@ def _exchanged_evidence(source: Path, output_dir: Path) -> bool:
             return False
         if known and (found is None or found.st_size != row["size_bytes"]):
             return True
-        if known and abs(found.st_mtime_ns - int(row["mtime_ns"])) > _COARSEST_FILE_TIME_NS:
-            if not row.get("sha256"):
+        if known and found.st_mtime_ns != int(row["mtime_ns"]):
+            if row.get("sha256"):
+                other_times.append((found.st_size, path, str(row["sha256"])))
+            elif abs(found.st_mtime_ns - int(row["mtime_ns"])) > _COARSEST_FILE_TIME_NS:
                 return True
-            other_times.append((found.st_size, path, str(row["sha256"])))
-    # WHY: a copy of the same evidence can carry other file times; its smallest files are hashed before it is refused.
-    if known:
-        return any(_sha256(path) != digest for _size, path, digest in sorted(other_times)[:_HASHED_BEFORE_REFUSAL])
-    return True
+            else:
+                without_hash += 1
+    if not known:
+        return True
+    not_compared = _files_not_compared(other_times)
+    if not_compared is None:
+        return True
+    if not_compared or without_hash:
+        notes.append(
+            f"볼륨 번호가 이전 처리 때와 다르고, 수정 시각이 달라진 파일 {len(other_times) + without_hash:,}개 중 "
+            f"{not_compared + without_hash:,}개는 내용을 비교하지 못했습니다. 같은 증거인지 확인하세요."
+        )
+        LOGGER.warning("evidence %s: %s", source, notes[-1])
+    return False
+
+
+def _files_not_compared(files: list[tuple[int, Path, str]]) -> int | None:
+    """``None`` when a file no longer has its recorded hash, else how many files were not read.
+
+    A copy of the same evidence can carry other file times, so the content decides: the largest file that fits the
+    limits, then the others from the smallest."""
+    ordered = sorted(files)
+    fitting = [number for number, (size, _path, _digest) in enumerate(ordered) if size <= _HASHED_BYTES_MAX]
+    if fitting:
+        ordered.insert(0, ordered.pop(fitting[-1]))
+    left, started = _HASHED_BYTES_MAX, time.monotonic()
+    for number, (size, path, digest) in enumerate(ordered):
+        if size > left or time.monotonic() - started > _HASHING_SECONDS_MAX:
+            return len(ordered) - number
+        left -= size
+        if _sha256(path) != digest:
+            return None
+    return 0
 
 
 def _sha256(path: Path) -> str | None:
@@ -128,13 +162,15 @@ def _sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
-def other_evidence_problem(source: Path, output_dir: Path) -> str | None:
-    """Why ``source`` may not be processed into ``output_dir``: the folder holds another evidence source."""
+def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> str | None:
+    """Why ``source`` may not be processed into ``output_dir``: the folder holds another evidence source.
+
+    ``notes`` receives what the comparison left open when it found no other evidence."""
     recorded = recorded_evidence_path(output_dir)
     if recorded is None:
         return None
     if _same_path(recorded, str(source)):
-        if not _exchanged_evidence(source, output_dir):
+        if not _exchanged_evidence(source, output_dir, notes):
             return None
         return (
             f"출력 폴더의 처리 결과는 같은 경로({source})에 있던 다른 증거의 것입니다: {output_dir}. "

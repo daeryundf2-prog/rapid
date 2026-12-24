@@ -17,6 +17,13 @@ from typing import NamedTuple
 
 from ..evidence_text import stored_path
 from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
+from .row_fields import (
+    DERIVED_BLOCKS,
+    DERIVED_LABELS,
+    DERIVED_VALUES,
+    RECORD_NAMES,
+    RECORD_NUMBERS,
+)
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
 ROW_LINK_TABLE = "evidence_row_link"
@@ -202,21 +209,6 @@ def follow_rows(
     return found
 
 
-# WHY: what the program derives, orders or states about a row; a newer parser changes it while the evidence record stays the same.
-_DERIVED_NAME = re.compile(
-    r"(^|_)(parser|schema|profile|rule_set|engine|validator)_version$"
-    r"|(^|_)(profile|manifest|gates?|plan|matrix|assessment|checklist|guidance|review|uplift_evidence|commercial\w*|coverage|limitations?)$"
-    r"|(^|_)(manifest|profile|row|plan|matrix|checklist|citation|bundle|package)(_\w+)?_(hash|sha256|id)$"
-    r"|(^|_)status$|^(cache_order|mru_position|ordinal|rank|sequence|risk_flags|confidence|citation_refs|locator_sha256|next_record_cursor)$"
-    r"|(^|_)(scan_summary|truncated(_\w+)?)$"
-    r"|(^|_)(row|source|entry|item|record|list|output)_(index|order|position|ordinal)$"
-)
-_NAME = re.compile(
-    r"^(name|title|subject|url|uri|target|guid|sid|ssid|serial|command_line|label)$"
-    r"|(^|_)(url|name|path|title|target|guid|serial|serial_number|message_id|device_id|instance_id|entry_id|identifier)$"
-)
-_CONTAINER_NAME = re.compile(r"^(source|hive|database|container|log|profile|browser|user|computer|host|provider|field|parser|rule)(_\w+)?_(name|path)$")
-_RECORD_NUMBER = re.compile(r"^(record_id|event_record_id|usn|mft_record|mft_record_number|record_number|rowid|row_id|visit_id|cell_offset|evtx_record_offset)$")
 _TIME = re.compile(r"(^|_)(timestamp|time|date|at|filetime)(_utc|_100ns)?$")
 # WHY: every row of the evidence file has to be read; above this number the marks are reported, not searched for.
 REREAD_GROUP_ROWS_MAX = 200_000
@@ -232,15 +224,16 @@ class _Record(NamedTuple):
     values: dict[str, object]
 
 
-@lru_cache(maxsize=4096)
-def _is_derived(name: str) -> bool:
-    return _DERIVED_NAME.search(name) is not None
+def _is_derived(name: str, value: object, beside: Mapping[object, object]) -> bool:
+    if name in DERIVED_BLOCKS:
+        return isinstance(value, Mapping) or (isinstance(value, list) and all(isinstance(item, Mapping) for item in value))
+    return name in DERIVED_VALUES or (name in DERIVED_LABELS and name.removesuffix("_label") in beside)
 
 
 def _leaves(value: object, path: str = "") -> Iterator[tuple[str, object]]:
     if isinstance(value, Mapping):
         for key, item in value.items():
-            if not _is_derived(str(key)) and not (str(key).endswith("_label") and str(key).removesuffix("_label") in value):
+            if not _is_derived(str(key), item, value):
                 yield from _leaves(item, f"{path}.{key}" if path else str(key))
     else:
         yield path, value
@@ -276,32 +269,34 @@ def _agree(old: Mapping[str, object], new: Mapping[str, object]) -> bool:
 def _kind(field: str) -> str:
     """``name`` (record numbers too), ``time`` or ``""`` for the last part of a field path."""
     name = field.rsplit(".", 1)[-1]
-    if _RECORD_NUMBER.search(name) or (_NAME.search(name) and not _CONTAINER_NAME.search(name)):
+    if name in RECORD_NAMES or name in RECORD_NUMBERS:
         return "name"
     return "time" if _TIME.search(name) else ""
 
 
 def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
     """The recorded names and numbers, or times, that say which record of its file a row is."""
-    path = record.group[2].casefold()
+    path = record.group[2].replace("\\", "/").casefold()
+    container = (path, path.rsplit("/", 1)[-1])
     return [
         (field, value)
         for field, value in record.values.items()
         if _kind(field) == kind and isinstance(value, (str, int, float)) and not isinstance(value, bool)
-        and value != "" and str(value).casefold() != path and "\ufffd" not in str(value)
+        and value != "" and str(value).replace("\\", "/").casefold() not in container and "\ufffd" not in str(value)
     ]
 
 
 def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
-    """A shared name or number, and a shared time if both record times.
+    """A shared name or number of the record itself, and a shared time if both record times.
 
-    Rows without any name are the same when both are the only row of their type for the file and have the same title."""
+    Rows that share none are the same only when each is the one row of its type for the file and both record the same
+    evidence fields with the same values."""
     times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
     if all(times) and times[0].isdisjoint(times[1]):
         return False
     if any(new.values.get(field) == value for field, value in _named(old, "name")):
         return True
-    return only_rows and old.title == new.title and not _named(old, "name") and not _named(new, "name")
+    return only_rows and old.title == new.title and old.values == new.values
 
 
 def _candidates(

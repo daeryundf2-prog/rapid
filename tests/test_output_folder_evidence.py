@@ -105,6 +105,35 @@ class SecondEvidenceTests(OutputFolderCase):
             os.utime(path, ns=(written + shift, written + shift))
             self.assertEqual(check_run_output(self.first, self.output).level, "block")
 
+    def test_files_with_another_time_are_compared_by_content(self) -> None:
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        for number in range(8):
+            (self.first / f"setting{number}.ini").write_text(f"option={number}", encoding="utf-8")
+        database = self.first / "contacts.db"
+        database.write_bytes(b"first owner" * 100)
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        written = {path: path.stat().st_mtime_ns for path in self.first.iterdir()}
+
+        def level(shift: int, *only: Path, budget: int = 256 * 1024**2) -> tuple[str, bool]:
+            for path, time_ns in written.items():
+                moved = time_ns + (shift if not only or path in only else 0)
+                os.utime(path, ns=(moved, moved))
+            with mock.patch(serial, return_value="BBBB0002"), mock.patch(
+                "rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", budget
+            ):
+                check = check_run_output(self.first, self.output)
+            return check.level, "비교하지 못했습니다" in check.message
+
+        self.assertEqual(level(3_600_000_000_000), ("ok", False))
+        with self.assertLogs("rapidtriage.core.run.output_claim", "WARNING"):
+            self.assertEqual(level(3_600_000_000_000, budget=1_110), ("warn", True))
+        database.write_bytes(b"other owner" * 100)
+        self.assertEqual(level(3_600_000_000_000), ("block", False))
+        self.assertEqual(level(3_600_000_000_000, budget=1_110), ("block", False))
+        # WHY: a time that differs by less than the coarsest file system timestamp is no proof of the same content.
+        self.assertEqual(level(1_000_000_000, database), ("block", False))
+
     def test_the_web_check_names_the_other_evidence(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
         with mock.patch.dict(os.environ, {"RAPIDTRIAGE_DISABLE_AUTH": "1"}):

@@ -41,8 +41,8 @@ class RereadRowTests(unittest.TestCase):
         self.assertEqual(follow(old, new[:2]), {0: 1})
 
     def test_names_decoded_and_then_sorted_do_not_swap_marks(self) -> None:
-        old = [{"entry_name": "\ufffd\ufffd.hwp", "mru_position": 0}, {"entry_name": "\ufffd\ufffd\ufffd.hwp", "mru_position": 1}]
-        new = [{"entry_name": "가격.hwp", "mru_position": 0}, {"entry_name": "계약서.hwp", "mru_position": 1}]
+        old = [{"entry_name": "\ufffd\ufffd.hwp", "cache_order": 0}, {"entry_name": "\ufffd\ufffd\ufffd.hwp", "cache_order": 1}]
+        new = [{"entry_name": "가격.hwp", "cache_order": 0}, {"entry_name": "계약서.hwp", "cache_order": 1}]
         self.assertEqual(follow(old, new), {})
         # WHY: the record number still says which record of the evidence file it is, once its name is decoded.
         for rows in (old, new):
@@ -60,11 +60,39 @@ class RereadRowTests(unittest.TestCase):
         self.assertEqual(follow([entry("wiper.exe", 0)], [renamed]), {})
         self.assertEqual(follow([entry("wiper.exe", 0)], [{**renamed, "run_at": "2024-01-10T00:00:00+00:00"}]), {0: 0})
 
-    def test_a_row_without_a_name_is_followed_only_as_the_one_row_of_its_file(self) -> None:
-        old, new = {"string_samples": ["a"], "size": 5}, {"string_samples": ["a"], "size": 5, "scan_bytes": 5}
-        self.assertEqual(follow([old], [new]), {0: 0})
-        self.assertEqual(follow([old], [{**new, "size": 6}]), {})
-        self.assertEqual(follow([old, {**old, "size": 7}], [new, {**new, "size": 7}]), {})
+    def test_a_row_without_a_name_is_followed_only_with_the_same_evidence_fields(self) -> None:
+        old = {"string_samples": ["a"], "size": 5}
+        self.assertEqual(follow([old], [{**old, "parser_version": "v2"}]), {0: 0})
+        for other in ({**old, "size": 6}, {**old, "scan_bytes": 5}, {"size": 5, "found_text": ["b"]}):
+            self.assertEqual(follow([old], [other]), {}, other)
+        self.assertEqual(follow([old, {**old, "size": 7}], [{**old, "x": 1}, {**old, "size": 7, "x": 1}]), {})
+
+    def test_a_field_the_program_does_not_derive_tells_two_records_apart(self) -> None:
+        times = {"timestamp": "2024-01-01T00:00:00+00:00", "display_name": "First user"}
+        for field, one, other in (
+            ("bundle_id", "com.evil.wiper", "com.apple.Notes"), ("profile", "Default", "Profile 1"), ("source_row_id", 4, 5),
+            ("http_status", 200, 404), ("exit_status", 0, 1), ("password_status", "set", "empty"), ("sequence", 2, 3),
+            ("mru_position", 0, 1), ("field_nobody_knows", "a", "b"),
+        ):
+            with self.subTest(field):
+                self.assertEqual(follow([{**times, field: one}], [{**times, field: other, "added": 1}]), {})
+                self.assertEqual(follow([{**times, field: one}], [{**times, field: one, "added": 1}]), {0: 0})
+
+    def test_only_a_mapping_is_a_statement_of_the_program(self) -> None:
+        row = {"entry_name": "a.exe"}
+        block = [{**row, "validation_plan": {"slots": count}} for count in (1, 2)]
+        self.assertEqual(follow(block[:1], block[1:]), {0: 0})
+        self.assertEqual(follow([{**row, "validation_plan": "A"}], [{**row, "validation_plan": "B"}]), {})
+        self.assertEqual(follow([{**row, "start": 2, "start_label": "a"}], [{**row, "start": 2, "start_label": "b"}]), {0: 0})
+        self.assertEqual(follow([{**row, "start_label": "a"}], [{**row, "start_label": "b"}]), {})
+
+    def test_the_key_or_store_of_a_record_is_not_its_name(self) -> None:
+        for container in ("key_path", "store_path"):
+            shared = {container: "HKU/S-1/RecentDocs", "last_modified_at": "2024-01-01T00:00:00+00:00"}
+            undecoded, decoded = {**shared, "value_name": "\ufffd\ufffd.hwp"}, {**shared, "value_name": "가격.hwp"}
+            self.assertEqual(follow([undecoded], [decoded]), {})
+            self.assertEqual(follow([{**undecoded, "cell_offset": 64}], [{**decoded, "cell_offset": 64}]), {0: 0})
+            self.assertEqual(follow([{**shared, "data_text": "a"}], [{**shared, "decoded_text": "b"}]), {})
 
     def test_reordered_rows_and_copies(self) -> None:
         names = ["a.exe", "bb.exe", "ccc.exe"]

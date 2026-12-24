@@ -193,7 +193,8 @@ def check_run_output(
         problem = _placement_problem(source, output_dir, allow_in_evidence=allow_in_evidence, read_only=read_only)
         if problem is not None:
             return blocked(output_dir, problem)
-        problem = other_evidence_problem(source, output_dir)
+        notes: list[str] = []
+        problem = other_evidence_problem(source, output_dir, notes)
         if problem is not None:
             return blocked(output_dir, problem)
         folder, problem = _existing_folder(output_dir)
@@ -215,11 +216,11 @@ def check_run_output(
             return OutputCheck(
                 str(output_dir), usage.free, usage.total, True, WARN,
                 f"출력 드라이브의 남은 공간이 부족할 수 있습니다: {size_text(usage.free)} 남음, {size_text(wanted)} 이상 권장. "
-                "공간을 비우거나 다른 드라이브를 지정하세요.",
+                + " ".join(["공간을 비우거나 다른 드라이브를 지정하세요.", *notes]),
             )
         return OutputCheck(
-            str(output_dir), usage.free, usage.total, True, OK,
-            f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}.",
+            str(output_dir), usage.free, usage.total, True, WARN if notes else OK,
+            " ".join([*notes, f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}."]),
         )
 
     try:
