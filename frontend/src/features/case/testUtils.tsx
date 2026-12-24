@@ -32,7 +32,7 @@ export function mockFetch(routes: Record<string, Responder>) {
         headers: { "content-type": "application/json" },
       });
     }
-    const payload = typeof hit === "function" ? (hit as (c: RecordedCall) => unknown)(call) : hit;
+    const payload = await (typeof hit === "function" ? (hit as (c: RecordedCall) => unknown)(call) : hit);
     if (payload instanceof Response) return payload;
     return new Response(JSON.stringify(payload), {
       status: 200,

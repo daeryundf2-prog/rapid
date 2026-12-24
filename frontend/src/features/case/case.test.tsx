@@ -236,6 +236,23 @@ describe("DeleteCaseDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ method: "DELETE", url: "/api/runs/r9" });
   });
+
+  it("sends one request when the button is pressed again while it runs", async () => {
+    let answer: (response: Response) => void = () => {};
+    const { calls } = mockFetch({
+      "DELETE /api/runs/r9": () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<DeleteCaseDialog runId="r9" currentRunId={null} onClose={onClose} />);
+    const button = screen.getByRole("button", { name: "삭제" });
+    fireEvent.click(button);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => fireEvent.click(button));
+    expect(calls).toHaveLength(1);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => answer(new Response(null, { status: 204 })));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });
 
 describe("RemoveCaseDialog", () => {

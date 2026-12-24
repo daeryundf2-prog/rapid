@@ -210,7 +210,14 @@ export function DeleteCaseDialog({
         <button type="button" className="button" onClick={onClose}>
           취소
         </button>
-        <button type="button" className="button primary" onClick={() => mutation.mutate()}>
+        <button
+          type="button"
+          className="button primary"
+          aria-disabled={mutation.isPending || undefined}
+          onClick={() => {
+            if (!mutation.isPending) mutation.mutate();
+          }}
+        >
           삭제
         </button>
       </div>
