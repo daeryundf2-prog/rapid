@@ -1,0 +1,69 @@
+"""A damaged export: what can be read stays, and the rest is named."""
+
+from __future__ import annotations
+
+import json
+import unittest
+
+from rapidtriage.artifacts import clear_collect_cache
+from tests.test_damaged_evidence_rows import DamagedEvidenceTest, write
+
+
+class DamagedJsonTests(DamagedEvidenceTest):
+    def messages(self, *numbers: int) -> list[dict[str, object]]:
+        return [{"role": "user", "content": f"question number {number}"} for number in numbers]
+
+    def conversation_texts(self, rows: list[dict]) -> str:
+        return json.dumps([row["details"] for row in rows if row["artifact_type"] == "ai-service-export-conversation"])
+
+    def test_a_cut_ai_export_keeps_the_messages_before_the_break(self) -> None:
+        text = json.dumps([{"title": "t", "messages": self.messages(1, 2, 3)}])
+        write(self.root / "chatgpt/conversations.json", text[: text.index("number 3") + 8])
+
+        kept, summary, rows = self.collect("cloud-export")
+
+        self.assertEqual((kept["ai-service-export-conversation"], summary["collection_status"]), (1, "unreadable-partial"))
+        [notice] = self.unread(rows)
+        self.assertIn("conversations.json", notice)
+        self.assertIn("메시지 2개는 읽었고", notice)
+        found = self.conversation_texts(rows)
+        self.assertEqual([f"question number {number}" in found for number in (1, 2, 3)], [True, True, False])
+
+    def test_a_damaged_line_of_an_ai_export_is_named(self) -> None:
+        lines = [json.dumps({"title": "t", "messages": self.messages(number)}) for number in (1, 2, 3)]
+        lines[1] = lines[1][:20]
+        for name in ("chatgpt/a.jsonl", "chatgpt/a.json"):
+            with self.subTest(name=name):
+                write(self.root / name, "\n".join(lines))
+                clear_collect_cache()
+                _kept, _summary, rows = self.collect("cloud-export")
+                [notice] = self.unread(rows)
+                self.assertIn("2번째 줄", notice)
+                found = self.conversation_texts(rows)
+                self.assertEqual([f"question number {number}" in found for number in (1, 2, 3)], [True, False, True])
+                (self.root / name).unlink()
+
+    def test_a_settings_file_that_is_no_json_is_no_missing_conversation(self) -> None:
+        write(self.root / "claude/settings.json", '{\n  // comment\n  "theme": "dark",\n}\n')
+        kept, summary, _rows = self.collect("cloud-export")
+        self.assertEqual((kept["collection-error"], summary["collection_status"]), (0, "completed"))
+
+    def test_a_cut_filesystem_export_keeps_the_rows_before_the_break(self) -> None:
+        text = json.dumps([{"EntryNumber": number, "FileName": f"{number}.txt"} for number in (50, 51, 52)] + ["note"])
+        for name, content, expected, reason in (
+            ("mft.json", text[: text.index("52.txt")], 2, "끝까지 읽지 못함"),
+            ("mft2.json", text, 3, "4번째 레코드"),
+            ("mft3.jsonl", '{"EntryNumber": 50, "FileName": "a"}\n"note"\n', 1, "2번째 줄"),
+        ):
+            with self.subTest(name=name):
+                write(self.root / name, content)
+                clear_collect_cache()
+                kept, _summary, rows = self.collect("windows-filesystem")
+                self.assertEqual(kept["mft-record"], expected)
+                [notice] = self.unread(rows)
+                self.assertIn(reason, notice)
+                (self.root / name).unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()
