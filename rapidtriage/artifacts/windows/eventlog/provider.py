@@ -221,7 +221,11 @@ class WindowsEventLogProvider:
                         # behind an .xml name): not an event log, and not a
                         # parser error either. It is dropped without a row.
                         continue
-                    if export_stats.get("names_other_fields") and not strong_eventlog_location(path, root):
+                    if (
+                        export_stats.get("names_other_fields")
+                        and not export_stats.get("rows_emitted")
+                        and not strong_eventlog_location(path, root)
+                    ):
                         continue
                     yield emit(build_eventlog_export_file_record(path, stats=export_stats))
                 elif suffix == ".evtx":

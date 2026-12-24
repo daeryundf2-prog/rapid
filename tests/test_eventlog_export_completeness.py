@@ -242,6 +242,20 @@ class EventlogExportCompletenessTests(unittest.TestCase):
         )
         self.assertEqual([row["details"]["record_id"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"], [])
 
+    def test_an_export_damaged_after_its_first_rows_is_still_told(self) -> None:
+        events = [{"EventID": 4624, "RecordNumber": index, "Channel": "Security", "Text": "x" * 900} for index in range(6000)]
+        whole = json.dumps(events)
+        lines = "\n".join(map(json.dumps, events[:3]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "small-event.json").write_text(json.dumps(events[:3])[:-40], encoding="utf-8")
+            (root / "large-event.json").write_text(whole[:-40], encoding="utf-8")
+            (root / "lines-event.jsonl").write_text(lines + '\n{"title": "x", "body": \n', encoding="utf-8")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        files = {Path(str(row["details"].get("source_path"))).name: row["details"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"}
+        self.assertEqual({"small-event.json", "large-event.json", "lines-event.jsonl"}, set(files))
+        self.assertGreaterEqual(len(payload["parser_errors"]), 3, [error.get("error_type") for error in payload["parser_errors"]])
+
     def test_an_export_damaged_at_its_start_is_still_told(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
