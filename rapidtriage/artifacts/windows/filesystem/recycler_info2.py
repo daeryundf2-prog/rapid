@@ -27,9 +27,9 @@ from .recycle_bin import (
     original_path_in_evidence,
     recycle_bin_directory_entry_count,
     recycle_bin_sibling_index,
-    recycle_body_status,
+    recycle_payload,
 )
-from .source_files import file_hashes
+from .source_files import hashes_or_refusal
 from .values import filetime_to_iso
 
 SOURCE_FORMAT = "recycler-info2"
@@ -83,7 +83,7 @@ def _file_rows(path: Path, *, live: bool) -> Iterator[ArtifactRecord]:
 
 def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[ArtifactRecord]:
     sid = path.parent.name if live and path.parent.name.upper().startswith("S-1-") else ""
-    hashes = file_hashes(path)
+    hashes, refusals = hashes_or_refusal(path)
     stat_result = path.stat()
     # WHY: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
     siblings = recycle_bin_sibling_index(path.parent) if live else {}
@@ -102,7 +102,10 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
         payload = next(iter(siblings.get(name.casefold(), [])), None)
         kind = "" if payload is None else "directory" if payload.is_dir() else "file"
         in_bin = bool(record["in_bin"])
-        body = recycle_body_status(payload, kind, record, size_rounding=SIZE_ROUNDING) if live else "unknown"
+        body, payload_hashes, refused = (
+            recycle_payload(payload, kind, record, size_rounding=SIZE_ROUNDING) if live else ("unknown", {}, [])
+        )
+        refusals += refused
         restored = original_path_in_evidence(volume, original)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -139,7 +142,7 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
                 "paired_payload_path": str(payload.resolve()) if payload is not None else "",
                 "recycle_body_status": body,
                 "paired_payload_kind": kind,
-                "paired_payload_hashes": file_hashes(payload) if payload is not None and kind == "file" and body != "empty" else {},
+                "paired_payload_hashes": payload_hashes,
                 **({"paired_payload_entry_count": recycle_bin_directory_entry_count(payload)} if payload is not None and kind == "directory" else {}),
                 "validation_required": True,
                 "validation_guidance": "The path, number and time are those of the INFO2 record; check high-value deletions against the MFT.",
@@ -159,6 +162,7 @@ def _index_rows(path: Path, blob: bytes, size: int, *, live: bool) -> Iterator[A
                 "commercial_grade_blockers": ["mft-delete-correlation-required"],
             },
         )
+    yield from refusals
     if unreadable:
         yield failed_source_record(PROVIDER_NAME, path, f"휴지통 색인({path.name})에 경로나 시각으로 볼 수 없는 기록 {unreadable:,}개가 있어 뺐습니다.")
 

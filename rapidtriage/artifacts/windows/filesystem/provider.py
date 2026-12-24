@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Collection, Iterable
 from pathlib import Path
@@ -26,7 +27,7 @@ from .mft_timestamps import mft_file_key, set_back_mft_records
 from .recycle_bin import collect_recycle_bin_artifacts
 from .recycler_info2 import collect_recycler_index_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
-from .source_files import file_hashes, read_prefix
+from .source_files import hashes_or_refusal, read_prefix
 from .usn_records import scan_usn_journal
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
@@ -109,7 +110,11 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in candidate_paths:
         if is_native_mft_path(path):
             resolved = path.resolve()
-            mft_records = parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
+            try:
+                mft_records = parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
+            except OSError:
+                # WHY: reading its rows below fails the same way and reports it.
+                continue
             mft_records_by_path[resolved] = mft_records
             mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
     usn_scans = scan_journals_of_volumes(candidate_paths, mft_path_caches_by_volume)
@@ -124,7 +129,7 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if resolved in seen:
             return
         if is_native_mft_path(path):
-            mft_source_hashes = file_hashes(path)
+            mft_source_hashes, refusals = hashes_or_refusal(path)
             inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
             inventory.details.update(engine.provenance("mft"))
             yield inventory
@@ -138,10 +143,11 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     set_back=set_back.get(mft_file_key(record)), journal_read=resolved.parent in usn_records_by_volume,
                 )
             seen.add(resolved)
+            yield from refusals
         elif is_native_usn_path(path):
             # WHY: Record format: a file reference is a record number of its own volume, so only the $MFT of the same volume names it.
             bounded_path_cache = mft_path_caches_by_volume.get(volume_folder(resolved), {})
-            usn_source_hashes = file_hashes(path)
+            usn_source_hashes, refusals = hashes_or_refusal(path)
             inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
             inventory.details.update(engine.provenance("usn"))
             yield inventory
@@ -154,6 +160,7 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
                 )
             seen.add(resolved)
+            yield from refusals
 
     # WHY: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
     sources = (path for path in candidate_paths if is_native_mft_path(path) or is_native_usn_path(path))
@@ -162,11 +169,13 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 def scan_journals_of_volumes(paths: Iterable[Path], volumes: Collection[Path]) -> dict[Path, dict[str, object]]:
     """Journal scans of the volumes whose $MFT is in the evidence too; keys: resolved paths."""
-    return {
-        path.resolve(): scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))[1]
-        for path in paths
-        if is_native_usn_path(path) and path.is_file() and volume_folder(path.resolve()) in volumes
-    }
+    scans = {}
+    for path in paths:
+        if is_native_usn_path(path) and path.is_file() and volume_folder(path.resolve()) in volumes:
+            # WHY: reading the rows of a journal that cannot be opened fails the same way and reports it.
+            with contextlib.suppress(OSError):
+                scans[path.resolve()] = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))[1]
+    return scans
 
 
 def is_native_mft_path(path: Path) -> bool:

@@ -25,7 +25,7 @@ from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
-from .source_files import file_hashes, read_prefix
+from .source_files import hashes_or_refusal, read_prefix
 
 # WHY: Stream format: HostUrl and ReferrerUrl hold whole URLs and a signed download link alone can pass 4 KiB, so a
 # Zone.Identifier is decoded up to the read limit and any other stream up to the content limit.
@@ -75,6 +75,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def _ads_export_rows(path: Path) -> Iterable[ArtifactRecord]:
     parsed = parse_ads_export_name(path.name)
     stat_result = path.stat()
+    source_hashes, refusals = hashes_or_refusal(path)
     blob = decoded_part(read_prefix(path, ADS_PREFIX_SCAN_LIMIT), parsed["stream_name"])
     host_path = path.with_name(parsed["host_name"])
     source_path = str(path.resolve())
@@ -82,7 +83,7 @@ def _ads_export_rows(path: Path) -> Iterable[ArtifactRecord]:
         coverage_status="ads-export-file-inventory",
         source_path=source_path,
         source_format="ads-export-file",
-        source_hashes=file_hashes(path),
+        source_hashes=source_hashes,
         source_size=stat_result.st_size,
         modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
         host_path=host_path,
@@ -97,6 +98,7 @@ def _ads_export_rows(path: Path) -> Iterable[ArtifactRecord]:
             "and extraction logs before reporting concealment or download provenance."
         ),
     )
+    yield from refusals
 
 
 def decoded_part(content: bytes, stream_name: str) -> bytes:

@@ -330,6 +330,16 @@ class DamagedIndexDatTests(XpTestCase):
                 history, errors, status = self.read(data[:size])
                 self.assertEqual((dict.fromkeys(left, False), 1, "partial"), (history, len(errors), status))
 
+    def test_no_block_is_read_twice_as_a_hash_table(self) -> None:
+        tables = 200
+        size = 0x4000 + tables * 128
+        blocks = b"".join(b"HASH" + struct.pack("<III", tables, 0x4000 + 128 * (number + 1), 0) + bytes(112) for number in range(tables))
+        head = bytearray(index_dat(table=False))
+        struct.pack_into("<II", head, 28, size, 0x4000)
+        with patch("rapidtriage.artifacts.windows.browser.index_dat.struct.unpack_from", side_effect=struct.unpack_from) as reads:
+            self.read(bytes(head) + blocks)
+        self.assertLessEqual(reads.call_count, size // 8)
+
     def test_live_record_without_its_signature(self) -> None:
         records = self.records()
         records[1] = bytes(4) + records[1][4:]
@@ -407,21 +417,48 @@ class FileIsolationTests(XpTestCase):
             self.put(f"{name}/$LogFile", b"RCRD" + bytes(5000))
         for name, sid in (("a", SID), ("b", SID[:-1] + "4")):
             self.put(f"RECYCLER/{sid}/INFO2", info2((1, f"C:\\{name}.txt", 10)))
-        for target in ("logfile.build_ntfs_logfile_inventory_record", "recycler_info2.file_hashes"):
+        for target in ("logfile.build_ntfs_logfile_inventory_record", "recycler_info2.recycle_bin_sibling_index"):
             module, name = target.split(".")
             real = getattr(importlib.import_module(f"rapidtriage.artifacts.windows.filesystem.{module}"), name)
             failed: list[Path] = []
 
-            def fail_once(path: Path, real=real, failed=failed):
+            def fail_once(path: Path, real=real, failed=failed, **options):
                 if not failed:
                     failed.append(path)
                     raise OSError(63, "File name too long")
-                return real(path)
+                return real(path, **options)
 
             with self.subTest(target=target), patch(f"rapidtriage.artifacts.windows.filesystem.{target}", fail_once):
                 kinds = Counter(row.artifact_type for row in WindowsFilesystemProvider().collect(self.root))
                 expected = {"collection-error": 1, "ntfs-logfile-transaction-candidate": 1 if module == "logfile" else 2, "recycle-bin-entry": 2 if module == "logfile" else 1}
                 self.assertEqual(expected, {name: kinds[name] for name in expected})
+
+
+    def test_source_that_cannot_be_opened_is_an_error_and_keeps_what_is_known_without_it(self) -> None:
+        for name in ("$MFT", "$LogFile", "$J", "folder.$I30", "a.txt.Zone.Identifier", "locked.pdf"):
+            self.put(f"vol/{name}", b"x" * 2000)
+        index = struct.pack("<QQQ", 1, 5, filetime(VISIT)) + "C:\\a.txt".encode("utf-16-le").ljust(520, b"\0")
+        self.put(f"$Recycle.Bin/{SID}/$IAAAAAA.txt", index)
+        self.put(f"$Recycle.Bin/{SID}/$RAAAAAA.txt", b"hello")
+        self.put(f"$Recycle.Bin/{SID}/$IBBBBBB.txt", index)
+        self.put(f"$Recycle.Bin/{SID}/$RBBBBBB.txt", b"hello")
+        locked = {"$MFT", "$LogFile", "$J", "folder.$I30", "a.txt.Zone.Identifier", "locked.pdf", "$IAAAAAA.txt", "$RBBBBBB.txt"}
+        real_open = Path.open
+
+        def refuse(path: Path, *args, **kwargs):
+            if path.name in locked:
+                raise PermissionError(13, "locked", str(path))
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", refuse):
+            rows = list(WindowsFilesystemProvider().collect(self.root))
+        errors = [row for row in rows if row.artifact_type == "collection-error"]
+        self.assertEqual(sorted(locked - {"locked.pdf"}), sorted(Path(row.path).name for row in errors if row.path != str(self.root)))
+        [scan] = [row.details["reason_ko"] for row in errors if row.path == str(self.root)]
+        self.assertIn("locked.pdf", scan)
+        deleted = {row.details["recycle_id"]: row.details for row in rows if row.artifact_type == "recycle-bin-entry"}
+        self.assertEqual(("unreadable", True), (deleted["AAAAAA.txt"]["metadata_status"], bool(deleted["AAAAAA.txt"]["paired_payload_path"])))
+        self.assertEqual(("C:\\a.txt", "unknown"), (deleted["BBBBBB.txt"]["original_path"], deleted["BBBBBB.txt"]["recycle_body_status"]))
 
 
 class XpRegistryValueTests(XpTestCase):

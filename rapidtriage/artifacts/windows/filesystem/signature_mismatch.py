@@ -14,11 +14,13 @@ from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     report_provider_progress,
 )
-from ..._coverage import isolated_rows
+from ..._coverage import failed_source_record
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
-from .source_files import file_hashes, read_prefix
+from .source_files import hashes_or_refusal, read_prefix
+
+SHOWN_UNREADABLE = 5
 
 
 def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -51,6 +53,8 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     }
     by_extension: dict[str, int] = {}
     pending: list[ArtifactRecord] = []
+    refusals: list[ArtifactRecord] = []
+    unreadable: list[Path] = []
     paths = sorted_evidence_files(root)
     for checked, path in enumerate(paths):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
@@ -68,7 +72,11 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         memory_file = path.name.lower() in WINDOWS_MEMORY_FILE_NAMES
         expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
-        blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
+        try:
+            blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
+        except OSError:
+            unreadable.append(path)
+            continue
         if not blob:
             stats["skipped_empty"] += 1
             continue
@@ -81,12 +89,14 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        found = (path, blob, content, expected_kinds, mismatch_direction)
-        pending.extend(isolated_rows(PROVIDER_NAME, path, lambda found=found: [_signature_mismatch_record(found[0], file_hashes(found[0]), *found[1:])]))
+        hashes, refused = hashes_or_refusal(path)
+        pending.append(_signature_mismatch_record(path, hashes, blob, content, expected_kinds, mismatch_direction))
+        refusals += refused
     summary = {
         "scan_bytes_per_file": SIGNATURE_SCAN_LIMIT,
         "file_count_cap": None,
         **stats,
+        "unreadable_files": len(unreadable),
         "mismatch_count_by_extension": dict(sorted(by_extension.items())),
         "checked_extensions": sorted(SIGNATURE_EXPECTED_KINDS_BY_EXTENSION),
         "note": (
@@ -97,6 +107,14 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     for record in pending:
         record.details["signature_scan_summary"] = summary
         yield record
+    yield from refusals
+    if unreadable:
+        # WHY: a running Windows locks many files, so they are one row and not one each.
+        shown = ", ".join(str(path.relative_to(root)) for path in unreadable[:SHOWN_UNREADABLE])
+        more = f" 외 {len(unreadable) - SHOWN_UNREADABLE:,}개" if len(unreadable) > SHOWN_UNREADABLE else ""
+        yield failed_source_record(
+            PROVIDER_NAME, root, f"열 수 없어 확장자와 내용이 맞는지 검사하지 못한 파일 {len(unreadable):,}개가 있습니다: {shown}{more}"
+        )
 
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:

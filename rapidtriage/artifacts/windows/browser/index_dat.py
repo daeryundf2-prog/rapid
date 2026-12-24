@@ -199,10 +199,14 @@ class _IndexDat:
         """Offsets of the records in the hash table, which has every live address; None when the file has no table."""
         listed: set[int] = set()
         seen: set[int] = set()
+        read_blocks: set[int] = set()
         offset = _dword(self.blob, 32)
-        while offset not in seen and self.blob[offset : offset + 4] == b"HASH":
+        while offset // BLOCK not in read_blocks and self.blob[offset : offset + 4] == b"HASH":
             seen.add(offset)
-            end = min(offset + _dword(self.blob, offset + 4) * BLOCK, len(self.blob) - 7)
+            # WHY: format: a table is 32 blocks long and no two overlap; a damaged file must not have its blocks read again and again.
+            blocks = min(_dword(self.blob, offset + 4), HASH_TABLE_BLOCKS)
+            read_blocks.update(range(offset // BLOCK, offset // BLOCK + max(blocks, 1)))
+            end = min(offset + blocks * BLOCK, len(self.blob) - 7)
             for entry in range(offset + 16, end, 8):
                 value, record = struct.unpack_from("<II", self.blob, entry)
                 # WHY: format: bit 0 marks an entry that is not used, and so does an offset equal to the hash.

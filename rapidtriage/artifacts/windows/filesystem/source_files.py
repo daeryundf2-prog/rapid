@@ -12,8 +12,13 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ....core.models import ArtifactRecord
+from ..._coverage import unreadable_path_record
+from .constants import PROVIDER_NAME
 
 IMPORT_MEMORY_LIMIT = 1024 * 1024
+# WHY: the collection index notes a file that was changed or removed during the collection, and the run reports it from there.
+CHANGED_SOURCE_ERRORS = (collection_index.ChangedDuringCollectionError, FileNotFoundError)
 
 
 @dataclasses.dataclass
@@ -91,13 +96,22 @@ def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
         with collection_index.open_content(path) as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
-    except OSError:
+    except CHANGED_SOURCE_ERRORS:
         return {}
     return {"sha256": digest.hexdigest()}
 
 
+def hashes_or_refusal(path: Path) -> tuple[dict[str, str], list[ArtifactRecord]]:
+    """The hashes of ``path``, or none and the error row to yield after the rows that could still be read."""
+    try:
+        return file_hashes(path), []
+    except OSError as exc:
+        return {}, [unreadable_path_record(PROVIDER_NAME, path, exc, subject_ko="해시를 계산할 파일을")]
+
+
 def read_prefix(path: Path, limit: int) -> bytes:
+    """The first ``limit`` bytes; a file that cannot be read raises, so that it is not taken for an empty one."""
     try:
         return collection_index.read_current_head(path, limit)
-    except OSError:
+    except CHANGED_SOURCE_ERRORS:
         return b""

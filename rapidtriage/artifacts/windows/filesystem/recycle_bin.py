@@ -12,10 +12,10 @@ from ....core.e01_native.output_names import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
-from ..._coverage import isolated_files
+from ..._coverage import isolated_files, unreadable_path_record
 from ..._walk import iter_evidence_paths
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .source_files import file_hashes, read_prefix
+from .source_files import hashes_or_refusal, read_prefix
 from .values import filetime_to_iso
 
 # WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
@@ -47,7 +47,13 @@ def _index_file_rows(
 ) -> Iterator[ArtifactRecord]:
     if not metadata_path.is_file():
         return
-    parsed = parse_recycle_bin_i_file(metadata_path)
+    source_hashes, refusals = hashes_or_refusal(metadata_path)
+    try:
+        parsed = parse_recycle_bin_i_file(metadata_path)
+    except OSError as exc:
+        # WHY: the $R file of an index that cannot be opened is still evidence of a deletion.
+        parsed = parse_recycle_bin_i_data(b"")
+        refusals = [unreadable_path_record(PROVIDER_NAME, metadata_path, exc, subject_ko="휴지통 색인($I)을")]
     metadata_status = str(parsed["metadata_status"])
     metadata_complete = metadata_status == "parsed"
     suffix = index_name[2:]
@@ -57,7 +63,7 @@ def _index_file_rows(
     # A recycled folder's $R is a directory: it is the payload (its tree),
     # not a missing file, and it has no file hash of its own.
     payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
-    body_status = recycle_body_status(paired_payload, payload_kind, parsed)
+    body_status, payload_hashes, payload_refusals = recycle_payload(paired_payload, payload_kind, parsed)
     original_present = not sid and original_path_in_evidence(metadata_path.parent.parent, str(parsed["original_path"]))
     stat_result = metadata_path.stat()
     yield ArtifactRecord(
@@ -72,7 +78,7 @@ def _index_file_rows(
             "reportability": "triage",
             "source_path": str(metadata_path.resolve()),
             "source_format": "recycle-bin-i-file",
-            "source_hashes": file_hashes(metadata_path),
+            "source_hashes": source_hashes,
             "source_size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "recycle_id": suffix,
@@ -93,7 +99,7 @@ def _index_file_rows(
             # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
             "recycle_body_status": body_status,
             "paired_payload_kind": payload_kind,
-            "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in ("empty", "reused") else {},
+            "paired_payload_hashes": payload_hashes,
             **(
                 {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
                 if payload_kind == "directory" and paired_payload is not None
@@ -120,6 +126,21 @@ def _index_file_rows(
             ],
         },
     )
+    yield from refusals
+    yield from payload_refusals
+
+
+def recycle_payload(
+    payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0
+) -> tuple[str, dict[str, str], list[ArtifactRecord]]:
+    """``(body status, hashes, error rows)`` of a deleted file; the status is ``unknown`` when it cannot be opened."""
+    try:
+        status = recycle_body_status(payload, kind, index, size_rounding=size_rounding)
+    except OSError as exc:
+        return "unknown", {}, [unreadable_path_record(PROVIDER_NAME, payload, exc, subject_ko="휴지통에 있는 파일을")]
+    if payload is None or kind != "file" or status in ("empty", "reused"):
+        return status, {}, []
+    return status, *hashes_or_refusal(payload)
 
 
 def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0) -> str:
@@ -237,7 +258,10 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
     is present; ``partial`` keeps the fixed header but withholds the path;
     ``unreadable`` keeps nothing.
     """
-    blob = read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2)
+    return parse_recycle_bin_i_data(read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2))
+
+
+def parse_recycle_bin_i_data(blob: bytes) -> dict[str, object]:
     empty: dict[str, object] = {
         "format_version": 0,
         "deleted_file_size": 0,

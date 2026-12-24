@@ -4,6 +4,8 @@
 
 ### Added
 
+- A `$MFT`, `$LogFile`, `$I30`, change journal, Recycle Bin or exported stream file that cannot be opened is an error row, no
+  longer an empty result; files the signature check could not open are counted and named.
 - Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
   activity and the browser tables; a search is dated by a live record when there is one. Missing or damaged `index.dat`
   records are reported, and one damaged file no longer ends the file system collection.
