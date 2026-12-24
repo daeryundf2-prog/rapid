@@ -28,6 +28,7 @@ from rapidtriage.artifacts.media import (
     sniff_image_format,
     steganography_suspicion_profile,
 )
+from rapidtriage.artifacts.media.tiff import parse_tiff_exif
 from rapidtriage.artifacts.synthetic_media import SyntheticMediaProvider
 
 # 8x8 baseline JPEG (APP0 JFIF) generated once with Pillow and frozen here.
@@ -343,6 +344,37 @@ class MediaImageRecordTests(unittest.TestCase):
         self.assertEqual(record.artifact_type, "media-image")
         self.assertEqual(details["decode_status"], "decoder-unsupported-format")
         self.assertTrue(HANGUL_RE.search(details["decode_reason"]))
+
+    def test_the_exif_item_a_heif_file_lists_is_read_wherever_it_lies(self) -> None:
+        """Encoders that store the TIFF block without "Exif\\0\\0", or behind the pixels of a large picture, are valid HEIF."""
+        tiff = camera_tiff(">")
+        ftyp = struct.pack(">I", 0x1C) + b"ftypheic" + b"\x00\x00\x00\x00" + b"mif1heicmiaf"
+        entries = bmff_box(b"infe", b"\x02\x00\x00\x00" + struct.pack(">HH", 1, 0) + b"hvc1\x00") + bmff_box(
+            b"infe", b"\x02\x00\x00\x01" + struct.pack(">HH", 2, 0) + b"Exif\x00"
+        )
+        iinf = bmff_box(b"iinf", b"\x00" * 4 + struct.pack(">H", 2) + entries)
+        for pixels, prefix, item_list in ((100, b"", True), (9 << 20, b"Exif\x00\x00", True), (100, b"", False)):
+            with self.subTest(pixels=pixels, item_list=item_list), tempfile.TemporaryDirectory() as tmp_dir:
+                exif = struct.pack(">I", len(prefix)) + prefix + tiff
+
+                def meta(start: int, items: bytes = iinf if item_list else b"", exif: bytes = exif, pixels: int = pixels) -> bytes:
+                    rows = struct.pack(">HHHII", 1, 0, 1, start, pixels) + struct.pack(">HHHII", 2, 0, 1, start + pixels, len(exif))
+                    return bmff_box(b"meta", b"\x00" * 4 + items + bmff_box(b"iloc", b"\x00" * 4 + b"\x44\x00" + struct.pack(">H", 2) + rows))
+
+                path = Path(tmp_dir) / "photo.heic"
+                path.write_bytes(ftyp + meta(len(ftyp) + len(meta(0)) + 8) + bmff_box(b"mdat", bytes(pixels) + exif))
+                structure = scan_image_structure(path)
+                self.assertEqual(structure["exif_locator"], "heif-exif-item" if item_list else "")
+                if item_list:
+                    self.assertEqual(structure["exif"]["fields"]["datetime_original"], "2024:08:21 22:55:34")
+
+    def test_exif_and_gps_directories_behind_ifd_type_pointers_are_read(self) -> None:
+        """libtiff writes these pointers as type 13 (IFD), not as LONG."""
+        tiff = camera_tiff("<")
+        for tag in (0x8769, 0x8825):
+            tiff = tiff.replace(struct.pack("<HH", tag, 4), struct.pack("<HH", tag, 13))
+        parsed = parse_tiff_exif(tiff, 0, len(tiff))
+        self.assertEqual((parsed["fields"]["datetime_original"], parsed["gps"]["latitude_ref"]), ("2024:08:21 22:55:34", "S"))
 
     def test_non_image_content_is_the_only_unreadable_case(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
