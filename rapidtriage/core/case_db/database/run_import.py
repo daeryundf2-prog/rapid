@@ -55,7 +55,6 @@ from ..helpers import (
     path_size,
     read_json_path,
     read_output,
-    safe_extract_text,
     vsc_artifact_row,
     worker_artifact_row,
     worker_record_index_text,
@@ -75,6 +74,7 @@ from ..schema import (
     document_index_tables,
     insert_document_trigram_row,
 )
+from .evidence_reads import EvidenceReader
 from .run_rows import (
     file_record_mime_type,
     file_record_times,
@@ -204,7 +204,9 @@ class RunImports:
         again. ``hash_files=False`` skips re-hashing the evidence source and
         every file candidate (hashes the run already recorded are kept); the
         run pipeline's persist step uses it so a 100+ GB image is not read
-        again just to build the search index. ``actor`` is recorded on the
+        again just to build the search index. What has to be read from the
+        evidence is read before the write lock on the case is taken
+        (``evidence_reads``). ``actor`` is recorded on the
         ``run.imported`` audit event (the web server passes its actor).
 
         ``source_allowed(path)`` (API imports under server roots) gates every
@@ -223,45 +225,51 @@ class RunImports:
             raise CaseDatabaseError("run summary does not include outputs")
         # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
         source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
-        with self._one_transaction() as importer:
-            if only_once:
-                with importer.connect() as connection:
-                    if run_is_imported(connection, case_id, summary, api_run_id=api_run_id):
-                        return {"case_id": case_id, "already_imported": True}
-            return importer._import_run_rows(
-                summary,
-                outputs,
-                source_facts,
-                case_id=case_id,
-                case_name=case_name,
-                document_texts=document_texts,
-                hash_files=hash_files,
-                on_progress=on_progress,
-                source_allowed=source_allowed,
-                api_run_id=api_run_id,
-                actor=actor,
-                input_fingerprint=input_fingerprint,
-                document_index_workers=document_index_workers,
-            )
+        reader = EvidenceReader(evidence_locator(summary), source_allowed)
+        try:
+            if self._import_connection is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                reader.read_ahead(outputs, self.path, hash_files=hash_files, texts=document_texts is None)
+            with self._one_transaction() as importer:
+                if only_once:
+                    with importer.connect() as connection:
+                        if run_is_imported(connection, case_id, summary, api_run_id=api_run_id):
+                            return {"case_id": case_id, "already_imported": True}
+                return importer._import_run_rows(
+                    summary,
+                    outputs,
+                    source_facts,
+                    reader,
+                    case_id=case_id,
+                    case_name=case_name,
+                    document_texts=document_texts,
+                    hash_files=hash_files,
+                    on_progress=on_progress,
+                    api_run_id=api_run_id,
+                    actor=actor,
+                    input_fingerprint=input_fingerprint,
+                    document_index_workers=document_index_workers,
+                )
+        finally:
+            reader.close()
 
     def _import_run_rows(
         self,
         summary: Mapping[str, object],
         outputs: Mapping[str, object],
         source_facts: SourceFacts,
+        reader: EvidenceReader,
         *,
         case_id: str,
         case_name: str | None,
         document_texts: Iterable[tuple[str, str, str | None]] | None,
         hash_files: bool,
         on_progress: ImportProgress | None,
-        source_allowed: Callable[[str], bool] | None,
         api_run_id: str | None,
         actor: str,
         input_fingerprint: str | None,
         document_index_workers: int,
     ) -> dict[str, object]:
-        self._locate = evidence_locator(summary)
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
@@ -287,10 +295,10 @@ class RunImports:
         counts = {
             "evidence_source_count": 1,
             "file_record_count": self._import_files(
-                case_id, evidence_source_id, outputs, hash_files=hash_files, source_allowed=source_allowed
+                case_id, evidence_source_id, outputs, hash_files=hash_files, reader=reader
             ),
             "indexed_document_count": self._import_docs(
-                case_id, evidence_source_id, outputs, document_texts=document_texts, source_allowed=source_allowed,
+                case_id, evidence_source_id, outputs, document_texts=document_texts, reader=reader,
                 index_workers=document_index_workers,
             ),
             "artifact_count": self._import_artifacts(case_id, evidence_source_id, outputs),
@@ -509,8 +517,9 @@ class RunImports:
         outputs: Mapping[str, object],
         *,
         hash_files: bool = True,
-        source_allowed: Callable[[str], bool] | None = None,
+        reader: EvidenceReader | None = None,
     ) -> int:
+        reader = reader or EvidenceReader(str, None)
         # Candidates first, then the lightweight inventory of every other
         # scanned file (parser-quality r2): events/artifacts link to both;
         # inventory rows are never hashed here (only recorded hashes).
@@ -532,8 +541,8 @@ class RunImports:
                 path = str(row.get("path") or "")
                 if inventory_only and normalize_path_for_db(path) in self._file_ids:
                     continue
-                rehash = hash_files and not inventory_only and (source_allowed is None or source_allowed(path))
-                hashes = hash_existing_file(self._locate(path)) if rehash else recorded_candidate_hashes(row)
+                rehash = hash_files and not inventory_only and reader.allowed(path)
+                hashes = reader.hashes(path) if rehash else recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -614,15 +623,18 @@ class RunImports:
         outputs: Mapping[str, object],
         *,
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
-        source_allowed: Callable[[str], bool] | None = None,
+        reader: EvidenceReader | None = None,
         index_workers: int = 1,
     ) -> int:
+        reader = reader or EvidenceReader(str, None)
         rows = iter_output_member(outputs, "docs", "candidates", on_unread=self._unread_outputs.add)
-        texts = iter(document_texts) if document_texts is not None else None
+        read_ahead = reader.texts() if document_texts is None else None
+        texts = iter(document_texts) if document_texts is not None else read_ahead
         count = 0
         office_text_imported = False
         self._report_import("docs", 0, force=True)
         with (
+            contextlib.closing(read_ahead) if read_ahead is not None else nullcontext(),
             self.connect() as connection,
             CitationAllocator(connection, case_id, "indexed_document") as citations,
             self._parallel_document_index(connection, index_workers) as parallel_index,
@@ -634,15 +646,13 @@ class RunImports:
                 path = Path(source)
                 kind = str(row.get("kind") or "")
                 supplied = next(texts, None) if texts is not None else None
-                if supplied is not None and supplied[0] == source:
+                in_step = supplied is not None and supplied[0] == source
+                if supplied is not None and not in_step:
+                    texts = None  # out of step: extract the rest directly
+                if in_step and reader.text_is_current(source):
                     body, extraction_error = supplied[1], supplied[2]
                 else:
-                    if supplied is not None:
-                        texts = None  # out of step: extract the rest directly
-                    if source_allowed is not None and not source_allowed(source):
-                        body, extraction_error = "", "document outside the run's allowed roots was not read"
-                    else:
-                        body, extraction_error = safe_extract_text(Path(self._locate(source)), kind)
+                    body, extraction_error = reader.extract(source, kind)
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).

@@ -1,0 +1,91 @@
+"""What an import reads from the evidence before it takes the write lock of the case DB.
+
+Hashing files and extracting document texts takes as long as the evidence is large. Done inside the import's
+transaction it would keep every review mark waiting; the transaction itself only writes what was read here.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+
+from ...docs.archive_members import split_member_path
+from ..helpers import hash_existing_file, safe_extract_text
+from .run_rows import iter_output_member
+
+NOT_ALLOWED = "document outside the run's allowed roots was not read"
+
+_Stamp = tuple[int, int] | None
+"""Size and modification time; ``None`` for a file that cannot be read."""
+
+
+class EvidenceReader:
+    """Digests and document texts of a run's evidence files, each used only while its file is unchanged."""
+
+    def __init__(self, locate: Callable[[str], str], allowed: Callable[[str], bool] | None) -> None:
+        self._locate = locate
+        self._allowed = allowed
+        self._hashes: dict[str, tuple[_Stamp, dict[str, str]]] = {}
+        self._documents: dict[str, _Stamp] = {}
+        self._texts: Path | None = None
+
+    def allowed(self, path: str) -> bool:
+        return self._allowed is None or self._allowed(path)
+
+    def _stamp(self, path: str) -> _Stamp:
+        member = split_member_path(path)
+        try:
+            info = Path(self._locate(str(member[0]) if member else path)).stat()
+        except (OSError, ValueError):
+            return None
+        return info.st_size, info.st_mtime_ns
+
+    def read_ahead(self, outputs: Mapping[str, object], database: Path, *, hash_files: bool, texts: bool) -> None:
+        """Read what the import of ``outputs`` will ask for; the texts go to a file next to ``database``."""
+        from ...run.persist import DocumentTextSpool
+
+        if hash_files:
+            for path in _paths(outputs, "files"):
+                if path not in self._hashes and self.allowed(path):
+                    stamp = self._stamp(path)
+                    self._hashes[path] = (stamp, hash_existing_file(self._locate(path)))
+        if texts:
+            self._texts = database.with_name(f".{database.name}.{uuid.uuid4().hex}.texts.tmp")
+            with DocumentTextSpool(self._texts) as spool:
+                for row in _rows(outputs, "docs"):
+                    path = str(row.get("path") or "")
+                    self._documents[path] = self._stamp(path)
+                    spool.write(path, *self.extract(path, str(row.get("kind") or "")))
+
+    def close(self) -> None:
+        if self._texts is not None:
+            self._texts.unlink(missing_ok=True)
+
+    def hashes(self, path: str) -> dict[str, str]:
+        known = self._hashes.get(path)
+        # WHY: the digest of a case row must be the digest of the evidence file as the import finds it.
+        if known is not None and known[0] == self._stamp(path):
+            return known[1]
+        return hash_existing_file(self._locate(path))
+
+    def texts(self) -> Iterator[tuple[str, str, str | None]] | None:
+        """The texts read ahead, in the order of the docs candidates."""
+        from ...run.persist import iter_document_text_spool
+
+        return iter_document_text_spool(self._texts) if self._texts is not None else None
+
+    def text_is_current(self, path: str) -> bool:
+        """Whether a supplied text still belongs to its file (always for a text the caller supplied)."""
+        return path not in self._documents or self._documents[path] == self._stamp(path)
+
+    def extract(self, path: str, kind: str) -> tuple[str, str]:
+        return safe_extract_text(Path(self._locate(path)), kind) if self.allowed(path) else ("", NOT_ALLOWED)
+
+
+def _rows(outputs: Mapping[str, object], name: str) -> Iterator[Mapping[str, object]]:
+    return (row for row in iter_output_member(outputs, name, "candidates") if isinstance(row, Mapping))
+
+
+def _paths(outputs: Mapping[str, object], name: str) -> Iterator[str]:
+    return (str(row.get("path") or "") for row in _rows(outputs, name))
