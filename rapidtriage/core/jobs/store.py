@@ -33,9 +33,9 @@ from ..run.plan import (
 )
 from ..run.progress import load_run_progress_view
 from ..run_summary_file import (
-    confine_imported_output_dir,
     imported_run_id,
     read_run_summary_bytes,
+    relocate_imported_outputs,
 )
 from .execution import (
     RunControlConflict,
@@ -400,7 +400,7 @@ class RunJobStore:
         declared_output_dir = summary.get("output_dir")
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
-        output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
+        output_dir_replaced = relocate_imported_outputs(summary, summary_path.parent)
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)

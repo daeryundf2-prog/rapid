@@ -56,23 +56,29 @@ def build_run_artifact_export(
     from ....core.artifact_profiles import (
         iter_artifact_output_rows,
         read_artifact_output_head,
+        resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
-    from ..helpers import default_artifact_export_path
+    from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
+    output_dir = served_run_output_dir(job)
 
     type_sources: list[ArtifactTypeSource] = []
     unread: list[str] = []
     total_rows = 0
-    for output_name, raw_path in outputs.items():
+    for output_name in outputs:
         if not str(output_name).startswith("artifacts_"):
             continue
-        path = Path(str(raw_path)).expanduser().resolve()
         kind = str(output_name).removeprefix("artifacts_")
-        if not path.is_file():
+        try:
+            path = store.output_path(run_id, str(output_name))
+        except PermissionError:
+            unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 파일이라 읽지 않음")
+            continue
+        except FileNotFoundError:
             unread.append(f"{kind}: 파일 없음")
             continue
         # WHY: legacy inline evidence can lack a row count and only later records may have
@@ -82,6 +88,10 @@ def build_run_artifact_export(
         row_count = 0
         try:
             head = read_artifact_output_head(path)
+            records = resolve_records_path(head, path)
+            if records is not None and not records.resolve().is_relative_to(output_dir):
+                unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
+                continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
                 fields.update(row)
                 if progress is not None and row_count % 5000 == 0:
