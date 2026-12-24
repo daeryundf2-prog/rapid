@@ -855,6 +855,9 @@
 - `review:`, `tag:` and `note:` searches left out marks on timeline rows without a word, and read a case
   database that could not be opened as a case without marks. The search names the number of marks it
   cannot show, and answers 503 when the case database is unreadable. An outdated search index is a 409.
+- A common regular expression (`\w+@\w+`) on a long unbroken run of characters held `/search` far past its time
+  limit. The limit holds now; rows it could not check to the end are counted (`scanned.*.unchecked_rows`)
+  and the result is marked as cut by time. The proximity search of long documents is faster.
 - `cloud-collect` sent the body of a POST request on to another server when the next page's address named one.
   It stops there now and records the reason.
 - `cloud-collect` recorded a redirected response, for example a sign-in page, as data of the requested address.

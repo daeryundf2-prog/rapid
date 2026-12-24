@@ -637,8 +637,8 @@ class _SearchContext:
         self.evidence_source_id = 0
         self.whole_rows = False
 
-    def matched(self, haystack: str) -> list[str]:
-        return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan)
+    def matched(self, haystack: str, scan: SourceScan) -> list[str]:
+        return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan, scan=scan)
 
     def match_metadata(self, haystack: str) -> dict[str, object]:
         return build_search_match_metadata(haystack, self.keywords, search_options=self.search_options)
@@ -687,7 +687,7 @@ def _documents(connection: sqlite3.Connection, context: _SearchContext, scan: So
             continue
         body = str(row["body"] or "")
         haystack = f"{row['title'] or ''}\n{body}"
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         if result_index_by_path is None:
@@ -757,7 +757,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         if candidate is None:
             continue
         haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         path = str(candidate.get("path", ""))
@@ -810,7 +810,7 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
         if not collector.accepts_path(path):
             continue
         haystack = json_search_text(json.dumps(stored, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         output_name = str(locator.get("output_name") or "")
@@ -851,7 +851,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
             continue
         raw = dict(details["raw"])
         haystack = json_search_text(json.dumps(raw, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         sources = raw.get("sources")
@@ -913,7 +913,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
                 "summary": row["description"],
             }
         haystack = json_search_text(json.dumps(event, ensure_ascii=False))
-        matched = context.matched(haystack)
+        matched = context.matched(haystack, scan)
         if not matched:
             continue
         collector.add(

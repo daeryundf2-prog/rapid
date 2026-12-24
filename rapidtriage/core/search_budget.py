@@ -31,15 +31,19 @@ def resolve_scan_budget_seconds(value: float | None = None) -> float:
 
 
 class SourceScan:
-    """Per-source scan slice: counts rows and enforces the slice deadline."""
+    """Per-source scan slice: counts rows and enforces the slice deadline.
 
-    __slots__ = ("deadline", "elapsed", "matches", "rows", "source", "started", "stopped")
+    ``unchecked`` counts the rows that were read but not searched to their end in time.
+    """
+
+    __slots__ = ("deadline", "elapsed", "matches", "rows", "source", "started", "stopped", "unchecked")
 
     def __init__(self, source: str, deadline: float | None) -> None:
         self.source = source
         self.deadline = deadline
         self.rows = 0
         self.matches = 0
+        self.unchecked = 0
         self.stopped = ""
         self.started = time.monotonic()
         self.elapsed = 0.0
@@ -62,7 +66,8 @@ class SourceScan:
         return {
             "rows": self.rows,
             "matches": self.matches,
-            "complete": not self.stopped,
+            "complete": not self.stopped and not self.unchecked,
+            "unchecked_rows": self.unchecked,
             "stopped": self.stopped or None,
             "elapsed_ms": round(self.elapsed * 1000, 1),
         }
@@ -101,7 +106,7 @@ class SearchBudget:
 
     @property
     def truncated(self) -> bool:
-        return any(scan.stopped == "budget" for scan in self.sources.values())
+        return any(scan.stopped == "budget" or scan.unchecked for scan in self.sources.values())
 
     def elapsed_ms(self) -> float:
         return round((time.monotonic() - self.started) * 1000, 1)
