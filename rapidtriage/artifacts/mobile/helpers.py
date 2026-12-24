@@ -295,24 +295,26 @@ def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], pro
     )
 
 
+# WHY: exports write "Kim, Minsu; Lee, Young" and mail clients the format "Kim, Minsu" <address>: a quoted start is one
+# name, and beside another separator a comma followed by a space belongs to the name.
+_PARTICIPANT_IN_LIST_RE = re.compile(r'\s*(?:"[^"\r\n]*")?(?:[^,;|\r\n]|, )*')
+_PARTICIPANT_RE = re.compile(r'\s*(?:"[^"\r\n]*")?[^,]*')
+
+
 def split_participants(value: object) -> list[str]:
-    text = optional_text(value)
-    if not text:
-        return []
-    if text.startswith("[") or text.startswith("{"):
+    parsed = value
+    text = "" if isinstance(value, (list, Mapping)) else optional_text(value).strip()
+    if text.startswith(("[", "{")):
         try:
             parsed = json.loads(text)
         except JSON_READ_ERRORS:
             parsed = None
-        if isinstance(parsed, list):
-            return [optional_text(item) for item in parsed if optional_text(item)]
-        if isinstance(parsed, Mapping):
-            return [optional_text(item) for item in parsed.values() if optional_text(item)]
-    return [
-        item.strip()
-        for item in text.replace(";", ",").replace("|", ",").split(",")
-        if item.strip()
-    ]
+    if isinstance(parsed, (list, Mapping)):
+        members = parsed.values() if isinstance(parsed, Mapping) else parsed
+        return [optional_text(item) for item in members if optional_text(item)]
+    unquoted = re.sub(r'"[^"\r\n]*"', "", text)
+    pattern = _PARTICIPANT_IN_LIST_RE if re.search(r"[;|\r\n]", unquoted) else _PARTICIPANT_RE
+    return [item.strip() for item in pattern.findall(text) if item.strip()]
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:

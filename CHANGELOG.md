@@ -849,6 +849,8 @@
 
 ### Fixed
 
+- Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line
+  break, quoted names, and names a JSON export lists one by one now stay whole.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
   records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with

@@ -145,6 +145,12 @@ class NormalizerTests(unittest.TestCase):
             ('{"a": "one", "b": null, "c": "two"}', ["one", "two"]),
             ("one; two|three,,four", ["one", "two", "three", "four"]),
             ("[broken, list", ["[broken", "list"]),
+            ("a, b", ["a", "b"]),
+            ("Kim, Minsu | Lee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ("Kim, Minsu\r\nLee, Young", ["Kim, Minsu", "Lee, Young"]),
+            ('"Kim, Minsu" <kim@example.test>, "Lee; Young" <lee@example.test>', ['"Kim, Minsu" <kim@example.test>', '"Lee; Young" <lee@example.test>']),
+            ('5" screen, Park', ['5" screen', "Park"]),
+            (["Kim, Minsu", None, "Lee"], ["Kim, Minsu", "Lee"]),
             (None, []),
         ):
             with self.subTest(value=value):
