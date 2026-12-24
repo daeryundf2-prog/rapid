@@ -8,9 +8,11 @@ length of a non-resident attribute as in [MS-FSCC] 2.4.49. Read-only; stdlib onl
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from ..ntfs_volume import apply_fixups, ntfs_name
@@ -60,6 +62,17 @@ def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
 
 class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
+
+    @cached_property
+    def _stored_limit(self) -> int:
+        """Most bytes one stream can store: the volume's stated size, never more than the image holds."""
+        media = self._reader.seek(0, io.SEEK_END)
+        return min(self._volume_bytes or media, media)
+
+    @property
+    def _mft_end(self) -> int:
+        """End of the ``$MFT`` reads: a corrupt record 0 can state a table larger than the volume holds."""
+        return min(self.mft_size, self._stored_limit)
 
     def record(self, number: int) -> list[_Attribute]:
         record = apply_fixups(self.read_mft(number * self.record_size, self.record_size))
@@ -118,7 +131,7 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
     def iter_records(self) -> Iterator[tuple[int, bytes]]:
         """``(record number, record)`` of every readable ``FILE`` record in use."""
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
-        for start in range(0, self.mft_size, step):
+        for start in range(0, self._mft_end, step):
             chunk = self.read_mft(start, step)
             for offset in range(0, len(chunk) - self.record_size + 1, self.record_size):
                 raw = chunk[offset : offset + self.record_size]
@@ -149,7 +162,7 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         """Record number of ``$Extend\\$UsnJrnl``, found by its name so that a damaged index does not hide it."""
         needle = USN_JOURNAL_NAME.encode("utf-16-le")
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
-        for start in range(0, self.mft_size, step):
+        for start in range(0, self._mft_end, step):
             chunk = self.read_mft(start, step)
             position = chunk.find(needle)
             while position >= 0:
@@ -170,6 +183,9 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
         written, leading_hole, incomplete = 0, None, ""
+        # WHY: the sizes in an NTFS record are evidence bytes and can be corrupt or hostile; a volume cannot store
+        # more than its own size, so the copy never grows past it.
+        limit = self._stored_limit
         with out_path.open("wb") as target:
             for offset, piece in self._pieces(stream, skip_holes):
                 if isinstance(piece, str):
@@ -177,9 +193,14 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                     break
                 if leading_hole is None:
                     leading_hole = offset
+                if written + len(piece) > limit:
+                    piece = piece[: limit - written]
+                    incomplete = f"레코드에 적힌 스트림 크기({stream.size:,}바이트)가 볼륨보다 커서 볼륨 크기({limit:,}바이트)까지만 저장했습니다"
                 target.write(piece)
                 digest.update(piece)
                 written += len(piece)
+                if incomplete:
+                    break
         entry: dict[str, object] = {
             "path": str(out_path),
             "size_bytes": written,

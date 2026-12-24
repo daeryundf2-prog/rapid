@@ -17,7 +17,7 @@ import json
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from .e01 import (
@@ -30,6 +30,7 @@ from .e01 import (
 )
 from .e01.workflow_records import sector_offset_arguments
 from .e01_native.media import is_ewf_file
+from .ntfs_volume import parse_ntfs_vbr
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
 
@@ -260,11 +261,26 @@ def _icat_failure(result: subprocess.CompletedProcess[bytes]) -> str:
     return f"icat exit {result.returncode}: {(result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}"
 
 
+def _volume_byte_limit(source: Path, partition_row: Mapping[str, object], sector_size: int, boot_path: Path) -> int | None:
+    """Most bytes one stream of the volume can store: the smaller of its partition (or raw image) and its boot sector's size."""
+    sizes = [int(partition_row.get("sector_count") or 0) * sector_size]  # type: ignore[call-overload]
+    if not is_ewf_file(source):
+        sizes.append(source.stat().st_size - int(partition_row["start_sector"]) * sector_size)  # type: ignore[call-overload]
+    if boot_path.is_file():
+        with boot_path.open("rb") as handle:
+            sizes.append(int(parse_ntfs_vbr(handle.read(BOOT_MIN_BYTES)).get("volume_size_bytes") or 0))  # type: ignore[call-overload]
+    return min((size for size in sizes if size > 0), default=None)
+
+
 def _extract_stream(
-    stream_runner: StreamRunner, command: list[str], output_path: Path
+    stream_runner: StreamRunner, command: list[str], output_path: Path, limit: int | None
 ) -> tuple[dict[str, object] | None, str]:
     """Stream ``command`` into ``output_path``; ``(path/size/hash entry, "")`` or ``(None, skip reason)``."""
-    result = stream_runner(command, output_path)
+    # WHY: icat writes as many bytes as the NTFS record states; a corrupt size filled the examiner's disk.
+    if limit is None:
+        result, capped = stream_runner(command, output_path), False
+    else:
+        result, capped, _size = run_stream_capped(stream_runner, command, output_path, limit)
     if output_path.is_file() and output_path.stat().st_size > 0:
         entry: dict[str, object] = {
             "path": str(output_path),
@@ -274,17 +290,19 @@ def _extract_stream(
         if result.returncode != 0:
             # WHY: icat writes a stream in order and stops at the first byte it cannot read, so what is there is evidence.
             entry["incomplete_reason"] = _icat_failure(result)
+        elif capped:
+            entry["incomplete_reason"] = f"레코드에 적힌 스트림 크기가 볼륨보다 커서 볼륨 크기({limit:,}바이트)까지만 저장했습니다"
         return entry, ""
     output_path.unlink(missing_ok=True)
     return None, _icat_failure(result)
 
 
 def _extract_inode(
-    stream_runner: StreamRunner, location: list[str], inode: int, output_path: Path
+    stream_runner: StreamRunner, location: list[str], inode: int, output_path: Path, limit: int | None
 ) -> tuple[dict[str, object] | None, str]:
     """The whole unnamed stream of metadata file ``inode``; same result as :func:`_extract_stream`."""
     command = ["icat", *location, str(inode)]
-    entry, reason = _extract_stream(stream_runner, command, output_path)
+    entry, reason = _extract_stream(stream_runner, command, output_path, limit)
     if entry is not None:
         entry.update(inode=inode, command=command, extraction_mode="full-stream")
     return entry, reason
@@ -296,6 +314,7 @@ def _extract_usn_journal(
     location: list[str],
     out_dir: Path,
     sparse_journal: bool,
+    limit: int | None,
 ) -> tuple[dict[str, object] | None, str]:
     fls_result = runner(["fls", *location, str(EXTEND_INODE)])
     journal = find_usn_journal_attribute(fls_result.stdout or "") if fls_result.returncode == 0 else None
@@ -307,7 +326,7 @@ def _extract_usn_journal(
         *location,
         str(journal["attribute"]),
     ]
-    entry, reason = _extract_stream(stream_runner, command, out_dir / "UsnJrnl_J.bin")
+    entry, reason = _extract_stream(stream_runner, command, out_dir / "UsnJrnl_J.bin", limit)
     if entry is not None:
         entry.update(
             inode=journal["inode"],
@@ -401,12 +420,14 @@ def extract_ntfs_metadata(
         ],
     }
 
+    boot = _extract_boot(stream_runner, location, out_dir)
+    limit = _volume_byte_limit(source, partition_row, sector_size, out_dir / BOOT_FILE_NAME)
     # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
     for target, (entry, skip_reason) in (
-        ("mft", _extract_inode(stream_runner, location, MFT_INODE, out_dir / "MFT.bin")),
-        ("usn_journal", _extract_usn_journal(runner, stream_runner, location, out_dir, sparse_journal)),
-        ("logfile", _extract_inode(stream_runner, location, LOGFILE_INODE, out_dir / "LogFile.bin")),
-        ("boot", _extract_boot(stream_runner, location, out_dir)),
+        ("mft", _extract_inode(stream_runner, location, MFT_INODE, out_dir / "MFT.bin", limit)),
+        ("usn_journal", _extract_usn_journal(runner, stream_runner, location, out_dir, sparse_journal, limit)),
+        ("logfile", _extract_inode(stream_runner, location, LOGFILE_INODE, out_dir / "LogFile.bin", limit)),
+        ("boot", boot),
     ):
         if entry is not None:
             manifest["outputs"][target] = entry

@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
+from rapidtriage.core.e01_native import EwfSectorReader
+from rapidtriage.core.e01_native.media import RawMediaHandle
+from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams, NtfsStream
+from rapidtriage.core.ntfs_metadata import (
+    extract_ntfs_metadata,
+    extract_ntfs_metadata_native,
+)
 from tests import ntfs_volume_gen as gen
 
 JOURNAL = b"".join(bytes([index]) * gen.CLUSTER for index in range(1, 7))
@@ -107,6 +114,54 @@ class NativeNtfsMetadataTests(unittest.TestCase):
         reasons += [item["reason"] for item in manifest["skipped"]]
         self.assertTrue(reasons)
         self.assertEqual(whole["extraction_status"], "complete")
+
+    def test_a_size_larger_than_the_volume_never_fills_the_disk(self) -> None:
+        image = self.base / "disk.raw"
+        builder = _JournalBuilder(3)
+        builder.split = False
+        gen.build_disk_image(image, bulk_files=5, bulk_dirs=1, builder=builder)
+        forged = 8 << 30
+        volume = NtfsMetadataStreams(EwfSectorReader(RawMediaHandle(image), base=gen.PARTITION_SECTOR * gen.SECTOR))
+        limit = volume._stored_limit
+        hole = NtfsStream(forged, 0, None, ((None, forged // gen.CLUSTER),))
+        repeated = NtfsStream(forged, forged, None, ((1, 4),) * (forged // (4 * gen.CLUSTER)))
+        for name, stream in (("hole", hole), ("repeated", repeated)):
+            with self.subTest(name):
+                entry = volume.copy_stream(stream, self.base / name)
+                self.assertEqual(entry["size_bytes"], limit)
+                self.assertEqual((self.base / name).stat().st_size, limit)
+                self.assertIn("볼륨 크기", entry["incomplete_reason"])
+        volume.mft_size = volume._mft_valid = 1 << 60
+        self.assertLessEqual(sum(1 for _ in volume.iter_records()), limit // volume.record_size)
+        self.assertIsNotNone(volume.find_usn_journal())
+
+    def test_sleuth_kit_copies_stop_at_the_volume_size(self) -> None:
+        image = self.base / "volume.raw"
+        boot = bytearray(512)
+        boot[3:11] = b"NTFS    "
+        struct.pack_into("<HB", boot, 0x0B, 512, 8)
+        struct.pack_into("<Q", boot, 0x28, 255)
+        struct.pack_into("<QQ", boot, 0x30, 4, 8)
+        boot[0x40] = 0xF6
+        image.write_bytes(bytes(boot) + bytes(255 * 512))
+
+        def runner(command):
+            output = "r/r 37-128-3:\t$UsnJrnl:$J\n" if command[0] == "fls" else ""
+            return subprocess.CompletedProcess(command, 0 if command[0] != "mmls" else 1, output, "")
+
+        def stream_runner(command, output_path: Path):
+            output_path.write_bytes(bytes(boot) if command[-1] == "7" else b"FILE" + bytes(1024 * 1024))
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        manifest = extract_ntfs_metadata(
+            image, self.base / "meta", runner=runner, stream_runner=stream_runner, tool_resolver=lambda name: name
+        )
+        for target in ("mft", "usn_journal", "logfile"):
+            with self.subTest(target):
+                entry = manifest["outputs"][target]
+                self.assertLessEqual(entry["size_bytes"], 256 * 512)
+                self.assertIn("볼륨 크기", entry["incomplete_reason"])
+        self.assertEqual(manifest["extraction_status"], "partial")
 
 
 if __name__ == "__main__":

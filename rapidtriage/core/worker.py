@@ -135,7 +135,7 @@ class RustWorkerClient:
         stderr_len = 0
         streamed_record_count = 0
         try:
-            # WHY: binary pipes, decoded here as UTF-8 per line: text=True decoded with the locale (cp949 on a
+            # WHY: the worker's JSONL encoding is UTF-8, decoded here per line: text=True decoded with the locale (cp949 on a
             # Korean Windows host), so a record's non-ASCII values were garbled or the pump thread died on them.
             process = subprocess.Popen(
                 command,
@@ -215,7 +215,7 @@ class RustWorkerClient:
                     stderr_len += min(len(text), remaining)
             return_code = process.wait()
         finally:
-            # WHY: when a record callback raised (a rejected record, a cancel) the worker was left running with
+            # WHY: when a callback refused an artifact record (or a cancel arrived) the worker was left running with
             # full pipes and never reaped; it is killed and waited for on every exit path.
             if process.poll() is None:
                 process.kill()
@@ -331,7 +331,7 @@ def _pump_stream(
         for line in stream:
             events.put((name, line))
     except Exception as exc:
-        # WHY: a reader thread that died used to look like the end of the output, so the run ended "ok"
+        # WHY: a reader thread that died used to look like the end of the JSONL output, so the run ended "ok"
         # with the records read so far (0 on a CP949 host); the failure is passed on as an error event.
         events.put((name, exc))
     finally:

@@ -342,7 +342,7 @@ class RapidTriageWorkerClientTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "the host code page is set by Windows itself, not by LC_ALL")
     def test_cp949_host_reads_every_utf8_record(self) -> None:
-        # A Korean Windows default (CP949) used to decode the worker's UTF-8 output: the reader thread died on
+        # WHY: a Korean Windows default (CP949) used to decode the worker's UTF-8 encoding: the reader thread died on
         # the first Hangul line and the run ended "ok" with 0 records. A CP949 locale reproduces it here.
         probe = subprocess.run(
             [sys.executable, "-X", "utf8=0", "-c", "import locale; print(locale.getencoding())"],
@@ -426,7 +426,7 @@ class RapidTriageWorkerClientTests(unittest.TestCase):
                     kind="noop", source=Path("source.bin"), case_id="CASE", source_id="SRC", extra_args=(), on_record=reject
                 )
             pid = int(pid_file.read_text(encoding="utf-8"))
-        with self.assertRaises(ProcessLookupError):  # killed and reaped, not a zombie left behind
+        with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
 
