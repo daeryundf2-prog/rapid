@@ -165,7 +165,7 @@ def _run_query(
     stale_reasons: Sequence[str],
 ) -> dict[str, object]:
     meta = index.meta
-    qhash = query_hash(request.q, request.options, request.collapse, index.build_id)
+    qhash = query_hash(request.q, request.options, request.collapse, index.revision)
     after: tuple[object, int] | None = None
     direction = "next"
     cursor_sort: str | None = None
@@ -297,7 +297,7 @@ def _run_query(
         },
         "facets": facets,
         "histogram": histogram,
-        "index": {"build_id": index.build_id, "built_at": meta.get("built_at"), "stale": bool(stale_reasons), "stale_reasons": list(stale_reasons), "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
+        "index": {"build_id": index.build_id, "generation": index.generation, "built_at": meta.get("built_at"), "stale": bool(stale_reasons), "stale_reasons": list(stale_reasons), "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
         "elapsed_ms": budget.elapsed_ms(),
         "truncated": truncated_reason is not None,
         "truncated_reason": truncated_reason,
@@ -456,7 +456,7 @@ def run_count(
     truncated = False
     try:
         with SearchIndex(index_path, meta, budget=budget) as index:
-            build_id = index.build_id
+            build_id, generation = index.build_id, index.generation
             tz = index.tz(options.tz)
             for position in range(offset, len(terms)):
                 term = terms[position]
@@ -467,6 +467,7 @@ def run_count(
                     continue
                 try:
                     parsed = parse_query(str(term.get("q") or ""))
+                    index.reset_query_state()
                     prepared = index.prepare(parsed, options, review_provider=review_provider, hashset_resolver=hashset_resolver, row_mode=False)
                     item["warnings"] = prepared.ctx.warnings
                     item["media_missing_hash_counts"] = index.hash_coverage(prepared.ctx.hash_algorithms, prepared.ctx.warnings)
@@ -502,7 +503,7 @@ def run_count(
                 items.append(item)
     except (sqlite3.OperationalError, OverflowError) as exc:
         raise _sql_error(exc) from exc
-    return {"index": {"build_id": build_id}, "items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
+    return {"index": {"build_id": build_id, "generation": generation}, "items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
 
 
 def run_hashes(

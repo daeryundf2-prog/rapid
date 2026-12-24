@@ -94,6 +94,16 @@ def _letter_case_spellings(term: str) -> list[str]:
     return sorted("".join(chars) for chars in itertools.product(*choices))
 
 
+def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
+    """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
+    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+        return False
+    row = connection.execute(
+        "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
+    ).fetchone()
+    return row is not None
+
+
 def _document_substring_matches(
     connection: sqlite3.Connection,
     case_id: str,

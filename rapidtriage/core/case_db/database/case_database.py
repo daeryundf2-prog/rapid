@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -92,6 +93,12 @@ CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
 def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
     """Stripped, non-blank search keywords; a bare string is one keyword, never its characters."""
     return [plain_text(keyword.strip()) for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
+
+
+def _pool_source(match: Mapping[str, object]) -> str:
+    """The source query a match came from: artifact and indicator rows share one per-source limit."""
+    source = str(match.get("source") or "")
+    return "artifacts" if source == "indicators" else source
 
 
 def _search_index_counts(plan: Mapping[str, object]) -> dict[str, object]:
@@ -398,15 +405,19 @@ class CaseDatabase(RunImports):
             review_status=review_status,
             verification_status=verification_status,
         )
-        page_offset = decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else 0
+        page_offset, pinned_scan_limit, pinned_query_limit = (
+            decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else (0, None, None)
+        )
+        if pinned_query_limit is not None and pinned_query_limit > max(CASE_SEARCH_STABLE_WINDOW, page_offset + 1):
+            raise CaseDatabaseError("invalid case-search cursor match limit")
         page_size = max(0, int(limit))
         retrieval_limit = page_offset + page_size + 1 if page_size else 0
         # Matches are re-ranked by review priority across sources, so every
         # page must be cut from the same candidate pool: fetch at least a
         # fixed window per source (a per-page limit made page 2 re-rank a
         # different pool and repeat page 1's row).
-        query_limit = max(retrieval_limit, CASE_SEARCH_STABLE_WINDOW) if retrieval_limit else limit
-        scan_candidate_limit = case_search_scan_candidate_limit(retrieval_limit or limit)
+        query_limit = pinned_query_limit or (max(retrieval_limit, CASE_SEARCH_STABLE_WINDOW) if retrieval_limit else limit)
+        scan_candidate_limit = pinned_scan_limit or case_search_scan_candidate_limit(retrieval_limit or limit)
         with self.connect() as connection:
             apply_schema(connection)
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
@@ -455,9 +466,20 @@ class CaseDatabase(RunImports):
             next_cursor = ""
             if page_size:
                 has_more = total_returnable_count > page_offset + page_size
+                pool_cut = any(count >= query_limit for count in Counter(_pool_source(match) for match in matches).values())
                 matches = matches[page_offset : page_offset + page_size]
                 if has_more:
-                    next_cursor = encode_case_search_cursor(offset=page_offset + page_size, scope=cursor_scope)
+                    next_cursor = encode_case_search_cursor(
+                        offset=page_offset + page_size,
+                        scope=cursor_scope,
+                        scan_candidate_limit=scan_candidate_limit,
+                        query_limit=query_limit,
+                    )
+                elif pool_cut:
+                    warnings.append(
+                        f"이 검색은 출처마다 앞 {query_limit:,}건까지만 페이지로 넘겨 볼 수 있어 그 뒤 결과는 나오지 않았습니다. "
+                        "검색어나 조건을 좁혀 다시 검색하세요"
+                    )
 
         counts = count_case_matches(matches, normalized_keywords)
         review_workflow_summary = build_case_search_review_workflow_summary(

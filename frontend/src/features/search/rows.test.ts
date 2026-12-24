@@ -111,6 +111,43 @@ describe("fetchSearchPage on the index", () => {
     ]);
   });
 
+  it("keeps a refused cursor refused until a new search (no mixed index generations)", async () => {
+    let generation = "g1";
+    const calls = installFetch({
+      "/search/query": (_url, init) => {
+        const body: { page: { limit: number; cursor?: string } } = JSON.parse(String(init?.body));
+        const [cursorGeneration, offset] = (body.page.cursor ?? `${generation}:0`).split(":");
+        if (cursorGeneration !== generation) {
+          return jsonResponse({ detail: "커서가 이 질의에 맞지 않습니다" }, 400);
+        }
+        const start = Number(offset);
+        const count = Math.min(body.page.limit, 300 - start);
+        const rows = Array.from({ length: count }, (_, i) => hit(start + i));
+        const end = start + rows.length;
+        return jsonResponse({
+          rows,
+          page: { next_cursor: end < 300 ? `${generation}:${end}` : null },
+          index: { build_id: "b1", generation },
+        });
+      },
+    });
+    const first = await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
+    expect(first.indexBuild).toBe("b1:g1");
+    generation = "g2";
+    const changed = "검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.";
+    const secondPage = () => fetchSearchPage("r1", { search: SPEC, offset: PAGE, limit: PAGE });
+    await expect(secondPage()).rejects.toThrow(changed);
+    await expect(secondPage()).rejects.toThrow(changed);
+    expect(calls.slice(1).map((call) => call.body)).toMatchObject([
+      { page: { cursor: "g1:250" } },
+      { page: { cursor: "g1:250" } },
+    ]);
+    const again = await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
+    const next = await fetchSearchPage("r1", { search: SPEC, offset: PAGE, limit: PAGE });
+    expect([again.indexBuild, next.indexBuild]).toEqual(["b1:g2", "b1:g2"]);
+    expect(calls.at(-1)?.body).toMatchObject({ page: { cursor: "g2:250" } });
+  });
+
   it("reports the first page as pending on the index, then its warnings", async () => {
     installFetch({ "/search/query": indexOf(3) });
     const request = fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
