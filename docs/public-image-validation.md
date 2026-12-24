@@ -491,8 +491,9 @@ The `$UsnJrnl` check used the separate NTFS analysis on the same image. All 317,
 - `Windows.edb` gave 15 loose strings although the ESE reader could decode its 464 rows. The rows now include masked text summaries. They hold five messages that `pffexport` did not find in the mailbox folders.
 - 60 of 912 recovered deleted files had clusters that other files use now, 28 of them entirely. A deleted Google Drive database came back with the bytes of a Prefetch file. The run now names these copies.
 - The volume label of the USB stick and the files that shadow copies leave out were only names in the registry tree. They are rows now. ReadyBoost has the label twice, with two volume serial numbers: the stick was formatted in between, and the later number is the one on RM#2.
-- `sync_log.log` of the retired Google Drive client was listed but not read. It gives the account, both uploads, both sharing changes and both deletions with the modification times of the files. 23 lines have a known form. The other 2,146 are counted.
+- `sync_log.log` of the retired Google Drive client was listed but not read. It gives the account, both uploads, both sharing changes and both deletions with the modification times of the files. The user's action and its completion by the client are one row. 23 lines have a known form. The other 2,146 are counted.
 - Ten `$R` files came back from the emptied Recycle Bin, nine of them with no content. They were called present and are now called empty.
+- With ten pages of Windows.edb partly zeroed, 233 of its 464 rows were gone and the run did not say so. The page checksum is checked now. It held for all used pages of the seven ESE databases on this image.
 - The Windows row had neither service pack nor version number, and the Internet Explorer version was in no row.
 
 ### Differences that are not defects
