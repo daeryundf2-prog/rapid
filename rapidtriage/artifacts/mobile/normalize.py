@@ -53,7 +53,15 @@ from .messengers import (
     telegram_message_review_profile,
     whatsapp_message_review_profile,
 )
-from .times import ExportTimes
+from .times import (
+    EDIT_KEYS,
+    END_KEYS,
+    INSTALL_KEYS,
+    SERVER_TIMESTAMP_KEYS,
+    START_KEYS,
+    VISIT_KEYS,
+    ExportTimes,
+)
 
 
 def normalize_mobile_row(
@@ -69,9 +77,6 @@ def normalize_mobile_row(
     return normalize(row, times)
 
 
-# WHY: normalized column names of the message schema: WhatsApp receipt_server_timestamp, Signal date_server / server_timestamp.
-# A column of the time the device received the message is no server time.
-SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateserver", "receiptservertimestamp")
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
 
 
@@ -100,7 +105,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
-    edited = first_value(row, ("editedunixtime", "edited", "editedat", "lastedited", "updated"))
+    edited = first_value(row, EDIT_KEYS)
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
@@ -243,7 +248,7 @@ def normalize_app(row: Mapping[str, object], times: ExportTimes) -> dict[str, ob
         "app_name": app_name,
         "package": package,
         "version": optional_text(first_value(row, ("version", "versionname", "bundleversion", "appversion"))),
-        **times.named("installed_at", first_value(row, ("installed", "installedtime", "installdate"))),
+        **times.named("installed_at", first_value(row, INSTALL_KEYS)),
         "risk_flags": app_risk_flags(app_name, package),
         "source_app_identifier": package or app_name,
         "validation_checks": row_validation_checks(row, required=("packagename", "package", "bundleid", "bundleidentifier")),
@@ -317,7 +322,7 @@ def normalize_browser(row: Mapping[str, object], times: ExportTimes) -> dict[str
     title = optional_text(first_value(row, ("title", "pagetitle", "name")))
     return {
         "event_type": "mobile-browser",
-        **times.row(row, ("lastvisited", "visittime")),
+        **times.row(row, VISIT_KEYS),
         "browser": optional_text(first_value(row, ("browser", "app", "appname", "application"))),
         "url": url,
         "url_sha256": sha256_text(url) if url else "",
@@ -372,8 +377,8 @@ def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str,
         "metric_value": metric_value,
         "unit": optional_text(first_value(row, ("unit", "units"))),
         "source_device": optional_text(first_value(row, ("sourcedevice", "device", "devicename", "source"))),
-        **times.named("start_time", first_value(row, ("start", "starttime", "sleepstart"))),
-        **times.named("end_time", first_value(row, ("end", "endtime", "sleepend"))),
+        **times.named("start_time", first_value(row, START_KEYS)),
+        **times.named("end_time", first_value(row, END_KEYS)),
         "health_review_profile": mobile_health_review_profile(metric_type, metric_value),
         "risk_flags": ["mobile-health-fitness-candidate"] + ([f"health-metric:{normalize_key(metric_type)}"] if metric_type else []),
         "validation_checks": {

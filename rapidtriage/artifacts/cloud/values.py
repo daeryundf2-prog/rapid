@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
 import json
-import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
@@ -19,7 +17,6 @@ from .._shared import (
     CSV_EXTRA_FIELDS_KEY,
     mapping_field,
     normalize_key,
-    normalize_timestamp,
     optional_text,
 )
 from .._text_encoding import (
@@ -27,7 +24,7 @@ from .._text_encoding import (
     decode_export_text,
     detect_text_encoding,
 )
-from ..email.message_parts import email_date_to_utc
+from .._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, read_time
 
 CSV_HEAD_BYTES = 64 * 1024
 CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
@@ -211,24 +208,19 @@ def cloud_time_fields(value: object, *, utc_by_format: bool = False) -> dict[str
     raw = optional_text(value).strip()
     if not raw:
         return {"timestamp": ""}
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-        return {"timestamp": raw, "timestamp_status": "date-only", "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE}
-    text = normalize_timestamp(value)
-    try:
-        moment: dt.datetime | None = dt.datetime.fromisoformat(text)
-    except ValueError:
-        text = email_date_to_utc(raw)
-        moment = dt.datetime.fromisoformat(text) if text else None
-    if moment is None:
-        return {"timestamp": raw, "timestamp_status": "unparsed"}
-    if moment.tzinfo is not None:
+    text, status = read_time(raw)
+    if not text:
+        return {"timestamp": raw, "timestamp_status": status}
+    if not status:
         return {"timestamp": text}
-    if utc_by_format:
-        return {"timestamp": moment.replace(tzinfo=dt.timezone.utc).isoformat(), "timestamp_raw": raw}
+    if len(raw) == 8 and status == DATE_ONLY_STATUS:
+        text = f"{text}T00:00:00"  # WHY: format of a compact calendar date in this output; the status says it is no timestamp of a clock.
+    if utc_by_format and status == ZONE_UNRECORDED:
+        return {"timestamp": f"{text}+00:00", "timestamp_raw": raw}
     return {
         "timestamp": text,
         "timestamp_raw": raw,
-        "timestamp_status": "zone-unrecorded",
+        "timestamp_status": status,
         "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE,
     }
 
