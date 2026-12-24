@@ -7,7 +7,7 @@ import datetime as dt
 import mmap
 import os
 import struct
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .constants import (
@@ -128,6 +128,69 @@ def iter_bmff_boxes(buf: bytes, start: int, end: int, *, limit: int) -> list[dic
         )
         offset += size
     return boxes
+
+
+def heif_exif_range(buf: bytes, boxes: Sequence[Mapping[str, object]]) -> tuple[int, int] | None:
+    """``(start, end)`` of the TIFF block of the ``Exif`` item that the ``meta`` box lists (ISO 23008-12, annex A.2.1).
+
+    None when the box names no such item in this file or its place cannot be read."""
+    meta = next((box for box in boxes if box.get("type") == "meta" and box.get("parse_status") == "bounded"), None)
+    if meta is None:
+        return None
+    inner = {
+        str(box["type"]): (int(box["payload_offset"]), int(box["offset"]) + int(box["size"]))  # type: ignore[call-overload]
+        for box in iter_bmff_boxes(buf, int(meta["payload_offset"]) + 4, int(meta["offset"]) + int(meta["size"]), limit=256)  # type: ignore[call-overload]
+        if box.get("parse_status") == "bounded"
+    }
+    if "iinf" not in inner or "iloc" not in inner:
+        return None
+    start, end = inner["iinf"]
+    wanted = set()
+    for entry in iter_bmff_boxes(buf, start + (6 if buf[start : start + 1] == b"\x00" else 8), end, limit=65_536):
+        if entry.get("type") != "infe" or entry.get("parse_status") != "bounded":
+            continue
+        at = int(entry["payload_offset"])  # type: ignore[call-overload]
+        version = int.from_bytes(buf[at : at + 1], "big")
+        wide = 4 if version >= 3 else 2
+        if version >= 2 and buf[at + 6 + wide : at + 10 + wide] == b"Exif":
+            wanted.add(int.from_bytes(buf[at + 4 : at + 4 + wide], "big"))
+    position, end = inner["iloc"]
+
+    def number(size: int) -> int:
+        nonlocal position
+        position += size
+        return int.from_bytes(buf[position - size : position], "big")
+
+    version = number(4) >> 24
+    sizes = number(2)
+    offset_size, length_size, base_size = sizes >> 12, sizes >> 8 & 15, sizes >> 4 & 15
+    index_size = sizes & 15 if version else 0
+    for _ in range(number(4 if version == 2 else 2)):
+        if position >= end:
+            break
+        item = number(4 if version == 2 else 2)
+        method = number(2) & 15 if version else 0
+        number(2)
+        base = number(base_size)
+        extents = []
+        extent_count = number(2)
+        if extent_count > 1 and not index_size + offset_size + length_size:
+            return None  # WHY: extents without fields take no bytes, so a damaged count alone would be walked for hours.
+        for _extent in range(extent_count):
+            if position >= end:
+                break
+            number(index_size)
+            extents.append((base + number(offset_size), number(length_size)))
+        # WHY: an Exif block in several pieces, or built from other items, is not one range of the file.
+        if item not in wanted or len(extents) != 1 or method > 1 or (method and "idat" not in inner):
+            continue
+        first, length = extents[0]
+        first += inner["idat"][0] if method else 0
+        last = first + length if length else len(buf)
+        tiff = first + 4 + int.from_bytes(buf[first : first + 4], "big")
+        if last <= len(buf) and tiff < last and buf[tiff : tiff + 4] in (b"II*\x00", b"MM\x00*"):
+            return tiff, last
+    return None
 
 
 def mp4_time_epoch(seconds: int) -> dt.datetime:

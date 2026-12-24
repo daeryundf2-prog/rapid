@@ -12,6 +12,7 @@ from pathlib import Path
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
 E01_STAGE_STATUS_NAME = "rapidtriage-e01-stage-status.json"
+RAW_IMAGE_STAGE_CHECKPOINT_NAME = "rapidtriage-raw-image-stage-status.json"
 
 TSK_RECOVER_STDERR_LOG_NAME = "tsk_recover-stderr.log"
 EXTRACTION_FAILURES_NAME = "extraction-failures.json"

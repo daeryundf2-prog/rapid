@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
 from .ntfs_compressed import CompressedStream
@@ -61,6 +62,25 @@ def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
                 yield int.from_bytes(value[:6], "little"), name
 
 
+def written_runs(attribute: _Attribute, cluster_size: int, end: int | None = None) -> Iterator[tuple[int, int]]:
+    """``(first cluster, count)`` stored by a non-resident ``attribute``, up to cluster ``end`` of its stream.
+
+    WHY: clusters behind the valid data length were given to the file but still hold what was there before."""
+    try:
+        runs = attribute.runs()
+    except NtfsUnallocError:
+        return
+    position = attribute.first_cluster()
+    if end is None and position == 0:
+        unit = 1 << attribute.raw[0x22]
+        end = -(-attribute.valid_data_length() // (cluster_size * unit)) * unit
+    for lcn, count in runs:
+        used = count if end is None else min(count, end - position)
+        position += count
+        if lcn is not None and used > 0:
+            yield lcn, used
+
+
 class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
 
@@ -70,8 +90,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
         return list(record_attributes(record))
 
-    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
-        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+    def _data_parts(self, number: int, name: str) -> list[_Attribute]:
+        """The ``$DATA`` attributes of the stream ``name`` in MFT record ``number`` and its extension records."""
         attributes = self.record(number)
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
         if listing is not None:
@@ -79,7 +99,24 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
             for extension in sorted(self._extension_records(content, name) - {number}):
                 attributes += self.record(extension)
-        parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+        return [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+
+    def content_clusters(self, number: int) -> tuple[list[tuple[int, int]], bool]:
+        """``(first cluster, count)`` that the content of MFT record ``number`` is read from, none when resident, and
+        whether the first of them holds the first byte of the file (a sparse file can start with a hole)."""
+        parts = sorted((a for a in self._data_parts(number, "") if not a.resident), key=lambda part: part.first_cluster())
+        if not parts:
+            return [], False
+        first = parts[0]
+        unit = 1 << first.raw[0x22]  # WHY: format: a compressed stream is stored in units of this many clusters.
+        end = -(-min(first.data_size(), first.valid_data_length()) // (self.cluster_size * unit)) * unit
+        runs = [run for part in parts for run in written_runs(part, self.cluster_size, end)]
+        pieces = first.runs()
+        return runs, not first.first_cluster() and bool(pieces) and pieces[0][0] is not None
+
+    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
+        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+        parts = self._data_parts(number, name)
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
@@ -117,14 +154,14 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             offset += length
         return found
 
-    def iter_records(self) -> Iterator[tuple[int, bytes]]:
-        """``(record number, record)`` of every readable ``FILE`` record in use."""
+    def iter_records(self, *, deleted: bool = False) -> Iterator[tuple[int, bytes]]:
+        """``(record number, record)`` of every readable ``FILE`` record in use, or of every ``deleted`` one."""
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
             for offset in range(0, len(chunk) - self.record_size + 1, self.record_size):
                 raw = chunk[offset : offset + self.record_size]
-                if raw[:4] == b"FILE" and raw[0x16] & 1:
+                if raw[:4] == b"FILE" and (not raw[0x16] & 1) == deleted:
                     record = apply_fixups(raw)
                     if record is not None:
                         yield (start + offset) // self.record_size, record

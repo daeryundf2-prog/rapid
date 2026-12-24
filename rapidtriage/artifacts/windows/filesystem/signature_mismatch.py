@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
-from ....core.deleted_storage import storage_reuse
+from ....core.deleted_storage import mismatch_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -160,7 +160,7 @@ def strong_magic_contradicts(detected_kind: str, extension: str) -> bool | None:
     if detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
         return extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset())
     if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
-        return True
+        return extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset())
     return None
 
 
@@ -178,9 +178,9 @@ def _signature_mismatch_record(
     # instead, so a catalog-only mismatch no longer aborts the whole scan.
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
-    # WHY: a deleted file recovered from a cluster that another file uses now starts with the bytes of that file.
-    reused = storage_reuse(path) == "start"
-    mismatch_class = "storage-reused" if reused else signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
+    # WHY: a deleted file recovered from a cluster that another file took since starts with the bytes of that file.
+    reuse_flag, reuse_note = mismatch_reuse(path, detected_kind)
+    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="file-signature-mismatch",
@@ -218,7 +218,9 @@ def _signature_mismatch_record(
                 f"signature-mismatch-class:{mismatch_class}",
                 # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
                 *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+                *([reuse_flag] if reuse_flag else []),
             ],
+            **({"deleted_storage_note": reuse_note} if reuse_note else {}),
             "validation_required": True,
             "validation_guidance": (
                 "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
@@ -307,7 +309,6 @@ SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
     "same-category": "같은 갈래(흔한 혼동)",
     "unidentified-content": "내용 미식별",
     "extension-without-expected-signature": "확장자 기준 없음",
-    "storage-reused": "삭제 파일의 저장 자리를 다른 파일이 씀(위장 근거 아님)",
 }
 
 
@@ -321,8 +322,9 @@ def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] 
     detected_category = CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified")
     if detected_category == "unidentified":
         return "unidentified-content"
-    if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
-        return "cross-category"
+    if extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
+        both_images = detected_category == "image" and extension in _PICTURE_EXTENSIONS
+        return "same-category" if both_images else "cross-category"
     expected_categories = {
         CONTENT_KIND_CATEGORIES.get(kind, "unidentified") for kind in (expected_kinds or ())
     }
@@ -371,10 +373,13 @@ for _extension, _kinds in SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.items():
 # Magic kinds strong enough to flag behind an extension that has no rule.
 SIGNATURE_STRICT_MAGIC_KINDS = frozenset({"windows-pe", "jpeg", "png", "gif", "pdf", "windows-shell-link"})
 # WHY: a renamed Office file or archive is evidence of a disguise ("report.docx" kept as "diary.txt").
-SIGNATURE_CONTAINER_KINDS = frozenset({"ole-cfb", "zip-ooxml", "rar", "7zip", "sqlite", "hwp-v3"})
-SIGNATURE_NEVER_CONTAINER_EXTENSIONS = frozenset(
+SIGNATURE_CONTAINER_KINDS = frozenset(
+    {"ole-cfb", "zip-ooxml", "rar", "7zip", "gzip", "sqlite", "hwp-v3", "windows-registry-hive", "windows-evtx", "windows-minidump"}
+)
+_PICTURE_EXTENSIONS = frozenset({".svg", ".bmp", ".tif", ".tiff"})
+SIGNATURE_NEVER_CONTAINER_EXTENSIONS = _PICTURE_EXTENSIONS | frozenset(
     {
-        ".txt", ".csv", ".log", ".svg", ".bmp", ".tif", ".tiff", ".mp3", ".wav", ".wma", ".flac", ".aac", ".m4a", ".amr",
+        ".txt", ".csv", ".log", ".mp3", ".wav", ".wma", ".flac", ".aac", ".m4a", ".amr",
         ".ogg", ".mp4", ".avi", ".wmv", ".mov", ".mkv", ".mpg", ".mpeg", ".flv", ".3gp", ".one",
     }
 )
@@ -391,4 +396,7 @@ SIGNATURE_TOLERATED_EXTENSIONS: dict[str, frozenset[str]] = {
     "gif": frozenset({".tmp", ".bin", ".dat", ".cache"}),
     "pdf": frozenset({".ai", ".tmp", ".bin", ".dat"}),
     "windows-shell-link": frozenset({".tmp", ".bin", ".dat"}),
+    # WHY: format: servers keep rotated logs and compressed SVG under the plain name; a hive's transaction log starts as the hive does.
+    "gzip": frozenset({".log", ".svg"}),
+    "windows-registry-hive": frozenset({".log"}),
 }

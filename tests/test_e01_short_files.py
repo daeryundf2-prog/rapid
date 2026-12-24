@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +19,14 @@ from rapidtriage.core.e01.native_extraction import (
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native.damaged_files import _clusters_in_use
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
-from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
+from tests.ntfs_volume_gen import (
+    BASE_TIME,
+    CLUSTER,
+    VolumeBuilder,
+    apply_usa,
+    encode_runs,
+    nonresident_attr,
+)
 
 BODY = bytes(range(256)) * 16
 
@@ -101,6 +109,115 @@ class ReusedClusterTests(unittest.TestCase):
             [("reused.db", 3, 3), ("partly.db", 3, 1)],
         )
         self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
+
+    def reused(self, volume: VolumeBuilder, *, log_at: int = 1000, log_tail: int = 0) -> dict[str, list[dict[str, object]]]:
+        """The reuse lists, on a volume whose $Bitmap has every cluster free. Its log had its last checkpoint at ``log_at``
+        and goes on to ``log_tail``."""
+        data = bytearray(volume.build_volume())
+        (bitmap, length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(6).runs
+        (log, log_length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(2).runs
+        restart, page = bytearray(4096), bytearray(4096)
+        struct.pack_into("<4sHHQIIH", restart, 0, b"RSTR", 0x1E, 9, 0, 4096, 4096, 0x30)
+        struct.pack_into("<Q8xI", restart, 0x30, log_at, 40)
+        struct.pack_into("<4sHHQ16xQ", page, 0, b"RCRD", 0x28, 9, log_tail, log_tail)
+        apply_usa(restart, 0x1E)
+        data[log * CLUSTER : (log + log_length) * CLUSTER] = bytes(restart) + bytes(restart) + bytes(page) + b"\xff" * (log_length * CLUSTER - 3 * 4096)
+        data[bitmap * CLUSTER : (bitmap + length) * CLUSTER] = bytes(length * CLUSTER)
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(bytes(data))
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
+        return result["deleted_reused"]
+
+    def shared_clusters(self, files: dict[str, tuple[tuple[int, int, int] | None, int, int]], valid: dict[str, int] | None = None, **log: int) -> tuple[dict, dict, dict]:
+        """``(taken, possible, record numbers)`` of deleted files of three clusters each, given as ``name: (minutes of the
+        $STANDARD_INFORMATION and $FILE_NAME creation and of the last change, place in the order of deletions, first cluster)``."""
+        volume = VolumeBuilder()
+        volume.alloc(60)
+        numbers = {name: volume.add_file(volume.root, name, name[:1].encode() * 9000, deleted=True) for name in files}
+        record = volume._file_record
+
+        def attributes(entry, name, data, layout, instance):  # type: ignore[no-untyped-def]
+            raw = bytearray(nonresident_attr(0x80, [(files[entry.links[0].name][2], 3)], len(data), instance=instance))
+            raw[0x38:0x40] = (valid or {}).get(entry.links[0].name, len(data)).to_bytes(8, "little")
+            return [bytes(raw)]
+
+        def file_record(entry):  # type: ignore[no-untyped-def]
+            name = entry.links[0].name
+            raw = bytearray(record(entry))
+            if name in files:
+                times, deleted, _place = files[name]
+                raw[8:16] = deleted.to_bytes(8, "little")
+                at = 0x38
+                while (kind := int.from_bytes(raw[at : at + 4], "little")) in (0x10, 0x30):
+                    value = at + int.from_bytes(raw[at + 0x14 : at + 0x16], "little") + (8 if kind == 0x30 else 0)
+                    made = 0 if times is None else BASE_TIME + times[kind == 0x30] * 600_000_000
+                    changed = 0 if times is None else max(made, BASE_TIME + times[2] * 600_000_000)
+                    raw[value : value + 32] = struct.pack("<4Q", made, changed, changed, changed)
+                    at += int.from_bytes(raw[at + 4 : at + 8], "little")
+            return bytes(raw)
+
+        with patch.object(volume, "_stream_attrs", attributes), patch.object(volume, "_file_record", file_record):
+            result = self.reused(volume, **log)
+        return (*({str(row["name"]).partition("-")[2]: row for row in result.get(key, [])} for key in ("files", "possible_files")), numbers)
+
+    def test_clusters_a_later_deleted_file_had_are_not_the_content(self) -> None:
+        """The $Bitmap calls them free, yet they hold the later file, as in the NIST "Data Leakage Case"."""
+        taken, possible, numbers = self.shared_clusters({"first.png": ((0, 0, 0), 10, 20), "second.pf": ((60, 60, 60), 20, 21), "alone.bin": ((0, 0, 0), 5, 40)})
+        self.assertEqual((set(taken), possible), ({"first.png"}, {}))
+        first = taken["first.png"]
+        self.assertEqual((first["clusters"], first["reused_clusters"], first["start_reused"]), (3, 2, False))
+        self.assertEqual(first["later_deleted_segments"], [numbers["second.pf"]])
+
+    def test_an_order_that_the_traces_do_not_agree_on_is_not_stated(self) -> None:
+        year, both = 525_600, {"a.jpg", "x.jpg"}
+        for case, a, x, expected in (
+            ("creation time of the older file set to the future", ((1, 1, 1), 20, 20), ((year, 0, 0), 10, 20), both),
+            ("an old file moved to the place by defragmentation", ((0, 0, 0), 20, 20), ((60, 60, 60), 10, 20), both),
+            ("no times on one record", ((1, 1, 1), 20, 20), (None, 10, 20), both),
+            ("no order of deletions", ((0, 0, 0), 0, 20), ((60, 60, 60), 0, 20), both),
+            ("one deletion for both", ((0, 0, 0), 7, 20), ((0, 0, 0), 7, 20), both),
+            ("lifetimes that overlap", ((0, 0, 90), 20, 20), ((60, 60, 95), 10, 20), {"x.jpg"}),
+        ):
+            with self.subTest(case):
+                taken, possible, _numbers = self.shared_clusters({"a.jpg": a, "x.jpg": x})
+                self.assertEqual((taken, set(possible)), ({}, expected))
+                self.assertTrue(all(row["start_reused"] and row["possibly_reused_clusters"] == 3 for row in possible.values()))
+
+    def test_no_order_is_stated_on_a_volume_whose_log_was_reset(self) -> None:
+        files = {"first.png": ((0, 0, 0), 10, 20), "second.pf": ((60, 60, 60), 20, 21)}
+        both = {"first.png", "second.pf"}
+        for case, log, taken, possible in (
+            ("in order", {"log_at": 20}, {"first.png"}, set()),
+            ("numbers above the log", {"log_at": 19}, set(), both),
+            ("imaged in use: the log goes on behind its checkpoint", {"log_at": 15, "log_tail": 25}, {"first.png"}, set()),
+            ("pages left from before the reset", {"log_at": 15, "log_tail": 1 << 40}, set(), both),
+            ("no readable restart page", {"log_at": 0}, set(), both),
+        ):
+            with self.subTest(case):
+                found = self.shared_clusters(files, **log)
+                self.assertEqual((set(found[0]), set(found[1])), (taken, possible))
+
+    def test_space_that_was_given_but_never_written_does_not_count(self) -> None:
+        old, new = ((0, 0, 0), 10, 20), ((60, 60, 60), 20, 22)
+        for name, valid in (("the later file wrote nothing", {"new.bin": 0}), ("the end of the old file was never written", {"old.jpg": 5000})):
+            with self.subTest(name):
+                self.assertEqual(self.shared_clusters({"old.jpg": old, "new.bin": new}, valid)[:2], ({}, {}))
+
+    def test_a_compressed_deleted_file_is_checked_too(self) -> None:
+        volume = VolumeBuilder()
+        volume.add_file(volume.root, "packed.db", b"packed" * 8000, layout="compressed", deleted=True)
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(volume.build_volume())
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
+        self.assertEqual([row["start_reused"] for row in result["deleted_reused"]["files"]], [True])
 
     def test_a_damaged_run_longer_than_the_volume_counts_only_real_clusters(self) -> None:
         self.assertEqual(_clusters_in_use(b"\xff\x0f", 4, 1 << 60), 8)

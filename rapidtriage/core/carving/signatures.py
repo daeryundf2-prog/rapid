@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -17,7 +18,7 @@ STATUS_FOOTER_VALIDATED = "footer-validated"
 STATUS_LENGTH_FIELD = "length-field"
 STATUS_LENGTH_FIELD_TRUNCATED = "length-field-truncated"
 STATUS_BOUNDED_NO_FOOTER = "bounded-no-footer"
-STATUS_BOUNDED_HEADER = "bounded-header-candidate"
+STATUS_BOUNDED_HEADER = formats.STATUS_BOUNDED_HEADER
 STATUS_REJECTED = "false-positive-rejected"
 # Boundary found by a text heuristic (eml: first NUL byte / next message separator).
 STATUS_TEXT_BOUNDARY = formats.STATUS_TEXT_BOUNDARY
@@ -128,6 +129,13 @@ def _validate_7z(probe: bytes) -> str | None:
     return None
 
 
+def _7z_size_hint(probe: bytes) -> int | None:
+    """32 header bytes, the packed streams, then the end header, whose place the start header states with a checksum (7zFormat.txt)."""
+    if len(probe) < 32 or zlib.crc32(probe[12:32]) != int.from_bytes(probe[8:12], "little"):
+        return None
+    return 32 + int.from_bytes(probe[12:20], "little") + int.from_bytes(probe[20:28], "little")
+
+
 def _validate_rar(probe: bytes) -> str | None:
     if len(probe) < 8:
         return "truncated-rar-header"
@@ -175,7 +183,8 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", validator=_validate_png),
     CarvingSignature("pdf", ".pdf", b"%PDF-", None, validator=_validate_pdf, walker=formats.walk_pdf),
     CarvingSignature(
-        "zip", ".zip", b"PK\x03\x04", None, validator=_validate_zip, group="zip", claims_range=False, fallback=True
+        "zip", ".zip", b"PK\x03\x04", None, validator=_validate_zip, walker=formats.walk_plain_zip, group="zip",
+        claims_range=False, fallback=True,
     ),
     CarvingSignature(
         "sqlite",
@@ -186,7 +195,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         size_hint=_sqlite_size_hint,
     ),
     CarvingSignature("gif", ".gif", b"GIF8", None, validator=_validate_gif, walker=formats.walk_gif),
-    CarvingSignature("7z", ".7z", b"7z\xbc\xaf\x27\x1c", None, validator=_validate_7z),
+    CarvingSignature("7z", ".7z", b"7z\xbc\xaf\x27\x1c", None, validator=_validate_7z, size_hint=_7z_size_hint),
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).
     CarvingSignature(

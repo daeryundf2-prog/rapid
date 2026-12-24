@@ -7,6 +7,7 @@ original stays the reference for any reportable finding.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -14,12 +15,13 @@ import tempfile
 import threading
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 
+from ...artifacts.media import pillow_8bit_gray
 from ...core.archive_entry import ArchiveEntry, SourceFile, open_source, source_size
 from ...core.image_io import (
     IMAGE_MAX_PIXELS,
@@ -113,10 +115,11 @@ def render_thumbnail_jpeg(source_path: SourceFile, size: int) -> bytes:
                 width, height = image.size
                 if width * height > limit:
                     raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail")
-                if image.format == "JPEG":
-                    image.draft("RGB", (size, size))
-                image.load()
-                frame = ImageOps.exif_transpose(image) or image
+                if image.format in ("JPEG", "MPO"):
+                    with _loaded_jpeg(Image, image, handle, size) as loaded:
+                        frame = ImageOps.exif_transpose(loaded)
+                else:
+                    frame = ImageOps.exif_transpose(pillow_8bit_gray(image))
                 frame.thumbnail((size, size))
                 if frame.mode in ("RGBA", "LA", "P"):
                     rgba = frame.convert("RGBA")
@@ -134,6 +137,25 @@ def render_thumbnail_jpeg(source_path: SourceFile, size: int) -> bytes:
         raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail") from exc
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
         raise HTTPException(status_code=415, detail="source file could not be decoded as an image") from exc
+
+
+@contextlib.contextmanager
+def _loaded_jpeg(image_module: Any, image: Any, handle: Any, size: int) -> Iterator[Any]:
+    """``image`` with its pixels read at a reduced scale.
+
+    WHY: a deleted photo is often recovered without its end. With an end marker put behind it the decoder
+    gives the part that is there and leaves the rest grey, as every browser shows it."""
+    image.draft("RGB", (size, size))
+    try:
+        image.load()
+    except OSError:
+        handle.seek(0)
+        with image_module.open(io.BytesIO(handle.read() + b"\xff\xd9"), formats=("JPEG",)) as closed:
+            closed.draft("RGB", (size, size))
+            closed.load()
+            yield closed
+    else:
+        yield image
 
 
 def render_video_poster_jpeg(source_path: SourceFile, size: int) -> bytes:

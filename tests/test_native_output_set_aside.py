@@ -15,12 +15,14 @@ from rapidtriage.core.disk_image import (
     DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
-from rapidtriage.core.disk_image.contract import RAW_IMAGE_STAGE_CHECKPOINT_NAME
 from rapidtriage.core.e01 import E01ExtractionError, extract_e01_to_directory
 from rapidtriage.core.e01.stage_folder import (
     OtherPartitionError,
     native_output_on_disk,
     set_aside_native_output,
+)
+from rapidtriage.core.extraction_failures.stage_files import (
+    RAW_IMAGE_STAGE_CHECKPOINT_NAME,
 )
 from tests.fat_volume_gen import FatBuilder, mbr
 from tests.test_rapidtriage_stage3_integrity import _fake_e01_runner

@@ -26,6 +26,8 @@ from ..extraction_failures.fat_listing import (
     STATUS_OVERWRITTEN,
     STATUS_RECOVERED,
 )
+from .cluster_owners import TimedFile, possibly_overwritten
+from .damaged_files import write_reused_list
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -134,6 +136,8 @@ class _FatWalk:
         """``_identity`` and path of each existing file and folder by its first cluster."""
         self.deleted: deque[tuple[FatNode, str, bool]] = deque()
         """Deleted entries still to recover: the entry, its folder, and whether that folder is an orphan."""
+        self.writers: list[tuple[FatNode, str, list[tuple[int, int]]]] = []
+        """Deleted entries with the name of the recovered copy (empty for a folder) and the clusters they are taken to have written."""
         self.queued = 0
         self.recovered: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
@@ -300,6 +304,8 @@ class _FatWalk:
                 stats["deleted_moved"] += 1
                 self._record(STATUS_MOVED, node, source, current_path=current, is_folder=node.is_dir)
             elif node.is_dir:
+                if node.first_cluster and not node.first_cluster_doubtful:
+                    self.writers.append((node, "", [(node.first_cluster, 1)]))
                 self._list_deleted_directory(node, source, listed, orphan=orphan)
             elif stats["deleted_files"] + stats["deleted_read_errors"] >= stats["file_limit"]:
                 stats["truncated"] += 1
@@ -392,8 +398,48 @@ class _FatWalk:
             checksum_failed=node.checksum_failed,
             orphan=orphan,
         )
+        if written and not node.first_cluster_doubtful:
+            assert target.path is not None
+            left = self.volume.clusters_for(written)
+            stored = []
+            for start, count in runs:
+                stored.append((start, min(count, left)))
+                left -= count
+                if left <= 0:
+                    break
+            self.writers.append((node, target.path.name, stored))
         if len(self.recovered) < FAT_REPORT_LIMIT:
             self.recovered.append(row)
+
+    def possibly_reused(self) -> list[dict[str, object]]:
+        """Recovered deleted files on whose clusters another deleted file may have written later.
+
+        WHY: a FAT volume keeps no order of deletions and no chain of a deleted file, so nothing here is certain."""
+        writers: dict[tuple[object, ...], tuple[TimedFile, list[str]]] = {}
+        for index, (node, name, runs) in enumerate(self.writers):
+            created = node.created
+            clock = int(created is not None and created.utc_offset_minutes is not None)
+            times = [time for time in (created, node.modified) if time and (time.utc_offset_minutes is not None) == bool(clock)]
+            alive = max((time.seconds() for time in times), default=0.0)
+            # WHY: renaming leaves a second deleted entry that differs in its name only. Equal creation times alone say
+            # nothing: a device without a clock gives every file the same one.
+            key = (node.first_cluster, *self._identity(node)) if created else (index,)
+            _file, names = writers.setdefault(key, (TimedFile(runs, clock, created.seconds() if created else None, alive), []))
+            names += [name] if name else []
+        files = list(writers.values())
+        rows: list[dict[str, object]] = []
+        for index, taken in sorted(possibly_overwritten([file for file, _names in files]).items()):
+            file, names = files[index]
+            shared = [
+                (start, count) for run in file.runs for start, count, (state, _) in taken.pieces(*run) if state
+            ]
+            row = {
+                "clusters": sum(count for _start, count in file.runs),
+                "possibly_reused_clusters": sum(count for _start, count in shared),
+                "start_reused": shared[0][0] == file.runs[0][0],
+            }
+            rows += [{"name": name, **row} for name in names]
+        return rows
 
 
 def extract_fat_partition(
@@ -421,6 +467,7 @@ def extract_fat_partition(
         walk.walk(None, names.root)
         if include_deleted:
             walk.recover_deleted()
+    reused = write_reused_list(extract_dir.parent, [], walk.possibly_reused(), limit=FAT_REPORT_LIMIT)
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,
@@ -446,6 +493,7 @@ def extract_fat_partition(
     }
     return {
         "fat_extraction": facts,
+        "deleted_reused": reused,
         "output_name_collisions": names.report,
         "uninitialized_tails": names.uninitialized,
         "system_artifacts": {} if log_path is None else {"fat_entries": str(log_path)},

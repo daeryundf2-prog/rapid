@@ -6,7 +6,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .._shared import find_bytes
-from .bmff import heif_brand_format, iter_bmff_boxes, mapped_file, parse_ftyp_box
+from .bmff import (
+    heif_brand_format,
+    heif_exif_range,
+    iter_bmff_boxes,
+    mapped_file,
+    parse_ftyp_box,
+)
 from .constants import FORMAT_FAMILIES, HEIF_EXIF_SCAN_BYTES
 from .embedded_dates import (
     PHOTOSHOP_APP13_HEADER,
@@ -194,11 +200,11 @@ def heif_structure(buf: bytes) -> dict[str, object]:
     elif boxes:
         last = boxes[-1]
         end_offset = int(last["offset"]) + int(last["size"])
-    exif_range: tuple[int, int] | None = None
-    # Exif item payloads start with a 4-byte TIFF-header offset followed by
-    # "Exif\0\0" and a TIFF header; locate it by signature inside the meta/mdat.
+    exif_range = heif_exif_range(buf, boxes)
+    strategy = "heif-signature-scan" if exif_range is None else "heif-exif-item"
+    # WHY: a damaged file can have lost its item list; its Exif block mostly starts with "Exif\0\0" and a TIFF header.
     limit = min(size, HEIF_EXIF_SCAN_BYTES)
-    index = find_bytes(buf, b"Exif\x00\x00", 0, limit)
+    index = -1 if exif_range else find_bytes(buf, b"Exif\x00\x00", 0, limit)
     while index >= 0:
         tiff_start = index + 6
         if buf[tiff_start : tiff_start + 4] in (b"II*\x00", b"MM\x00*"):
@@ -209,7 +215,7 @@ def heif_structure(buf: bytes) -> dict[str, object]:
         "status": status,
         "image_end_offset": end_offset,
         "exif_range": exif_range,
-        "exif_locator_strategy": "heif-signature-scan",
+        "exif_locator_strategy": strategy,
     }
     result.update(heif_ispe_dimensions(buf, boxes))
     return result
@@ -313,7 +319,8 @@ def scan_image_structure(path: Path) -> dict[str, object]:
         elif content_format == "gif":
             structure = gif_structure(buf)
         elif content_format in {"heic", "heif", "avif"}:
-            structure, locator = heif_structure(buf), "heif-signature-scan"
+            structure = heif_structure(buf)
+            locator = str(structure["exif_locator_strategy"])
         elif content_format == "tiff":
             structure, locator = {"status": "parsed", "image_end_offset": None, "exif_range": (0, size)}, "tiff-header"
         elif content_format == "psd":

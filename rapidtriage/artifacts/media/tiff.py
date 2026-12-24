@@ -89,7 +89,7 @@ class TiffReader:
             return data if value_type == 7 else list(data)
         if value_type == 3:
             return list(struct.unpack(f"{endian}{count}H", data))
-        if value_type == 4:
+        if value_type in (4, 13):  # WHY: libtiff writes the pointers to the Exif and GPS directories as type 13 (IFD).
             return list(struct.unpack(f"{endian}{count}I", data))
         if value_type == 6:
             return list(struct.unpack(f"{endian}{count}b", data))
