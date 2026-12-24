@@ -379,3 +379,142 @@ All three active walks completed. The empty Security log used different oldest-r
 ### Release evidence after round two
 
 The Windows 10 results cover allocated streams selected on macOS, six event channels and seven registry projections. Positive USBSTOR values, the remaining channels, deleted or slack content, full-volume behavior, a native Windows run, Ex01, scale and independent review remain open. The XP result covers the three active log walks. Release status remains `commercial_claim_allowed=false`.
+
+## Round three — Windows 7 with published answers
+
+The image is the personal computer of the NIST CFReDS "Data Leakage Case": a 20 GB Windows 7 Ultimate SP1 disk, with a USB stick (RM#2) and a CD-R (RM#3). NIST publishes the questions with possible answers, so this round compares results with an answer sheet written by someone else. The scenario is staged. Accounts and messages belong to invented people, and only counts are given here. [Case page](https://cfreds-archive.nist.gov/data_leakage_case/data-leakage-case.html) · [Answers, revision 1.32](https://cfreds-archive.nist.gov/data_leakage_case/leakage-answers.pdf) · [Published SHA-1 values](https://cfreds-archive.nist.gov/data_leakage_case/hash_values.html)
+
+| Image | Bytes | Published SHA-1 of the segments | Stored media MD5, confirmed by `ewfverify` |
+| --- | ---: | --- | --- |
+| PC, E01 to E04 | 7,825,209,454 | `72432916…`, `0caf4261…`, `be836c89…`, `9159bffd…` | `a49d1254c873808c58e6f1bcd60b5bde` |
+| RM#2, E01 | 255,051,328 | `2228554c…` | `b4644902acab4583a1d0f9f1a08faa77` |
+| RM#3 type 3, E01 | 94,594,894 | `75c106fd…` | `df914108fb3d86744eb688eba482fbdf` |
+
+All six segment SHA-1 values equal the published ones.
+
+```bash
+set -eu
+D="$PWD/.rapid-images/nist-2015"
+git check-ignore .rapid-images/probe
+mkdir -p "$D" && base=https://cfreds-archive.nist.gov/data_leakage_case/images
+for n in 1 2 3 4; do curl -fsSL "$base/pc/cfreds_2015_data_leakage_pc.E0$n" -o "$D/pc.E0$n"; done
+curl -fsSL "$base/rm%232/cfreds_2015_data_leakage_rm%232.E01" -o "$D/rm2.E01"
+curl -fsSL "$base/rm%233/cfreds_2015_data_leakage_rm%233_type3.E01" -o "$D/rm3.E01"
+shasum -a 1 "$D"/*.E0?
+for image in pc rm2 rm3; do ewfverify -q "$D/$image.E01"; done
+for image in pc rm2 rm3; do
+  RAPIDTRIAGE_NO_BROWSER=1 TZ=UTC rapidtriage run "$D/$image.E01" --mode fraud --read-only \
+    --skip-task kakaotalk-windows --skip-task kakaotalk-macos --output-dir "$D/run-$image" || true
+done
+```
+
+The first PC run used commit `e0630d4d9` and the second `cd169aebf`. The Python engines ran in both. To keep disk space free on this Mac, the extracted copies were stored with APFS compression and hard-linked files as clones. Each compressed copy was read back and compared before it replaced the original.
+
+### Question by question
+
+*Right* means that the default run has the answer, checked in UTC against the raw source. *Stated* means that the run has no answer and says so, or names the analysis that has it. *Missing* means that all or part of the answer is absent without a word. *Wrong* means that the run says something untrue. A question with parts gets its worst part. Questions 58 to 60 ask for a narrative and are not scored.
+
+| Question | Topic | Before | After |
+| --- | --- | --- | --- |
+| 1 | Image hashes | Stated | Stated |
+| 2 | Partitions | Right | Right |
+| 3 | Operating system and install time | Missing | Right |
+| 4, 5 | Time zone, computer name | Right | Right |
+| 6, 7 | Accounts, logon counts, last logon | Right | Right |
+| 8, 9 | Last shutdown, DHCP interface | Right | Right |
+| 10 | Installed programs | Right | Right |
+| 11 | Execution traces | Right | Right |
+| 12 | Power and logon events | Right | Right |
+| 13 | Browsers and versions | Missing | Right |
+| 14, 15 | Browser history paths, visited pages | Right | Right |
+| 16 | Web search terms | Missing | Right |
+| 17 | Explorer search terms | Right | Right |
+| 18, 19, 20 | Mail program, store, account | Right | Right |
+| 21 | Messages in the OST | Stated | Stated |
+| 22 | USB devices | Missing | Missing |
+| 23 | Renamed files | Missing | Stated |
+| 24, 25, 26, 27 | Network drive, folders and files opened on it and on RM#2 | Right | Right |
+| 28 | Files opened from the network drive | Missing | Right |
+| 29 | Cloud service traces | Right | Right |
+| 30, 31 | Google Drive deletions, account | Stated | Stated |
+| 32, 33 | CD burning method and times | Right | Right |
+| 34 | Files staged for the CD | Missing | Stated |
+| 35 | Files opened from the CD | Right | Right |
+| 36 | Times of one document | Stated | Stated |
+| 37 | Printing to XPS | Right | Right |
+| 38, 39 | Thumbnail cache | Right | Right |
+| 40, 41 | Sticky Notes | Missing | Right |
+| 42 | Windows Search switched on | Right | Right |
+| 43, 44, 45, 46 | Windows Search index content | Missing | Right |
+| 47 | Volume shadow copy and its time | Right | Right |
+| 48, 49 | Files inside the shadow copy | Stated | Stated |
+| 50 | Files excluded from shadow copies | Missing | Missing |
+| 51 | Emptied Recycle Bin | Missing | Right |
+| 52 | Anti-forensic activity | Missing | Stated |
+| 53, 54, 55 | Deleted files on RM#2 | Right | Right |
+| 56, 57 | Deleted files on RM#3 | Wrong | Stated |
+
+### Row comparisons with independent readers
+
+Each reference was read from streams exported with `icat`. The readers were python-registry 1.3.1, python-evtx 0.8.1, libesedb 20260704, libvshadow 20260714, `pffexport` 20231205, SQLite, and short scripts for the change journal, Shimcache and the thumbnail cache.
+
+| Rows | Reference | Before | After |
+| --- | ---: | ---: | ---: |
+| Security and System events, by record ID, event ID and second | 2,833 | 2,833 | 2,833 |
+| Prefetch files named in the answers, by run count and last run | 17 | 17 | 17 |
+| Execution times in answer 11, all sources | 41 | 41 | 41 |
+| Visited pages in answer 15, by address and time | 74 | 74 | 74 |
+| Search terms in answer 16 | 28 | 15 | 28 |
+| Shortcuts in the Office Recent folder | 7 | 0 | 7 |
+| Windows.edb property rows | 464 | 0 | 464 |
+| Messages in answer 45, by time | 16 | 0 | 16 |
+| Emptied Recycle Bin entries | 14 | 0 | 14 |
+| Sticky Notes | 1 | 0 | 1 |
+| Thumbnail cache entries with an image, main profile | 380 | 380 | 380 |
+| Deleted Office files on RM#2 | 17 | 17 | 17 |
+| Those with a text, media or other false extension that got a row | 17 | 5 | 15 |
+
+Of the last 17, one is an Office file named `.zip`, which it also is. The other is an old Excel file named `.db`, and Windows itself writes such files as `Thumbs.db`. Five of the 17 recovered streams were hashed against `icat` and matched.
+
+The `$UsnJrnl` check used the separate NTFS analysis on the same image. All 317,137 records matched the reference by sequence number, time and name. All 48 rename records in answer 23 were among them. Their parent folders were gone, and the rows say so. With `RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1` the email collector read 14 messages from the OST, among them all eleven that answer 21 lists from its folders. The twelfth was in unallocated space of the file. After the changes it comes from the Windows Search index.
+
+### Defects reproduced in round three
+
+- A file system that the built-in reader does not know ended in "ewfmount failed". The message now names the unsupported file system. RM#3 holds UDF.
+- Office files and archives behind a text, sound, video or OneNote extension had no mismatch row. This is how the files in the case were disguised.
+- Emptying the Recycle Bin deletes its `$I` files. They were recovered with the deleted files and never read. The signature check also called nine of them wrong pictures or programs.
+- Office writes its shortcuts as `.LNK`. The search for `*.lnk` told case apart outside Windows.
+- `StickyNotes.snt`, the format before Windows 10 1607, was not read.
+- A run left the change journal out without a word. It now says so and names the analysis that reads it.
+- Only Chromium searches had search rows, so the rule for suspicious searches flagged one search and now flags four. Firefox had the same gap.
+- `Windows.edb` gave 15 loose strings although the ESE reader could decode its 464 rows. The rows now include masked text summaries. They hold five messages that `pffexport` did not find in the mailbox folders.
+- 60 of 912 recovered deleted files had clusters that other files use now, 28 of them entirely. A deleted Google Drive database came back with the bytes of a Prefetch file. The run now names these copies.
+- The Windows row had neither service pack nor version number, and the Internet Explorer version was in no row.
+
+### Differences that are not defects
+
+The answer sheet itself differs from the raw data in places. Answers 6 and 10 leave out daylight saving time, so their times are an hour earlier than the same events in answer 12. Answer 2 marks the second partition as active, but the partition table marks the first. Answer 11 gives one download 15:56:33 where Shimcache holds 15:56:53. Answer 12 has event 4637 for 4634. Answers 32 and 33 name event 113 where the log has 133. Answer 19 names the wrong folder for the OST, answer 38 a `thumbcache_64.db` where the disk has `thumbcache_96.db`, and answer 30 swaps the modification times of two files against its own log extract.
+
+### Not covered
+
+- `sync_log.log` of Google Drive (questions 30, 31 and part of 52) is listed as not interpreted. It needs its own parser.
+- The content of a shadow copy is not rebuilt, so questions 48 and 49 need another tool. The run gives its creation time and store.
+- UDF is not read (56, 57).
+- The volume label of a USB stick (22) and the shadow copy exclusions (50) appear only as key or value names of the registry tree.
+- The default run reads the first 5,000 `$MFT` records and says so. The times in question 36 come from the NTFS analysis, where all eight matched `istat`.
+- Files recovered from deleted records are not passed to the collectors that look in fixed folders, except the Recycle Bin.
+- Items inside a ZIP folder keep a placeholder name in ShellBags. The same folders have their names in the Jump List rows.
+
+### Cost
+
+| Run on this Mac, Python engines | Before | After |
+| --- | ---: | ---: |
+| PC, whole run | 21 min 16 s | 16 min 19 s |
+| PC, extraction alone | 12 min 8 s | 7 min 40 s |
+| Collector rows | 555,450 | 555,928 |
+| Timeline events | 42,106 | 42,979 |
+| Parser errors | 0 | 0 |
+
+Other work ran on the machine, so the shorter time is no measurement of the changes. Peak memory footprint was 3.0 GB before and 3.1 GB after. The downloads take 7.6 GiB. The extracted tree is 21 GiB, or 10 GiB as stored here. The results add 3.5 GiB, of which the case database is 2.3 GiB. RM#2 took 29 seconds.
+
+This round adds one scenario on one Windows version, with staged activity and no acquisition damage. `commercial_claim_allowed=false` stays.

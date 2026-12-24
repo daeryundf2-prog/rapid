@@ -849,6 +849,15 @@
 
 ### Fixed
 
+- Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
+  the rows of `Windows.edb` (indexed files, Internet Explorer pages, and messages that are gone from the
+  mailbox), what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
+  documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
+  files and archives behind a text, sound, video or OneNote extension, and the service pack and Internet
+  Explorer version.
+- A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
+  recovered deleted files whose space other files use now, and names a file system it cannot read instead of
+  reporting that `ewfmount` failed.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.
