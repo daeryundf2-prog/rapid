@@ -253,26 +253,95 @@ def _flush_folder_entry(path: Path) -> None:
             LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
 
 
+_STAGE_NAME = re.compile(r"\.[0-9a-f]{12}\.part")
+_STAGE_LOCK_NAME = ".lock"
+
+
 @contextmanager
 def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
     """Paths to write the files of one deliverable to; they replace ``targets`` (all in one folder) when the block ends.
 
-    Nothing changes when the block raises: the previous files stay whole and belong together. ``targets`` are
-    replaced in their order, so the hash list of the others comes last.
+    The previous files stay, or are put back, when the block raises or one of them cannot be replaced (Windows
+    refuses that while a program holds the file open), so the files always belong together. ``targets`` are replaced
+    in their order: the hash list of the others comes last. Folders a killed process left behind are removed first.
     """
-    folder = targets[0].parent / f".{uuid.uuid4().hex[:12]}.part"
+    parent = targets[0].parent
+    _remove_stale_stages(parent)
+    folder = parent / f".{uuid.uuid4().hex[:12]}.part"
     folder.mkdir(parents=True)
+    lock = _lock_stage(folder)
     try:
         staged = [folder / target.name for target in targets]
         yield staged
         for path in staged:
             with path.open("rb+") as handle:
                 os.fsync(handle.fileno())
-        for path, target in zip(staged, targets, strict=True):
-            _replace_file(path, target)
+        _replace_together(staged, targets, folder)
         _flush_folder_entry(targets[0])
     finally:
+        if lock is not None:
+            os.close(lock)  # WHY: Windows does not delete an open file, and the unfinished evidence report must go.
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: Path) -> None:
+    previous = [_keep_aside(target, folder / f"previous-{number}") for number, target in enumerate(targets)]
+    replaced: list[tuple[Path, Path | None]] = []
+    try:
+        for path, target, kept in zip(staged, targets, previous, strict=True):
+            _replace_file(path, target)
+            replaced.append((target, kept))
+    except BaseException:
+        for target, kept in reversed(replaced):
+            try:
+                if kept is None:
+                    target.unlink()
+                else:
+                    _replace_file(kept, target)
+            except OSError as exc:
+                LOGGER.error("the previous %s could not be put back: %s", target, exc)
+        raise
+
+
+def _keep_aside(path: Path, kept: Path) -> Path | None:
+    """``kept`` as a second name of the file at ``path``, a copy where there are no hard links; ``None`` without a file."""
+    if not os.path.lexists(path):
+        return None
+    try:
+        if path.is_symlink():
+            raise OSError(errno.ENOTSUP, "a link is copied as a link")
+        os.link(path, kept)
+    except OSError:
+        shutil.copy2(path, kept, follow_symlinks=False)
+    return kept
+
+
+def _lock_stage(folder: Path) -> int | None:
+    try:
+        return try_lock_file(folder / _STAGE_LOCK_NAME)
+    except OSError:
+        return None  # WHY: some network mounts have no locks; the evidence report is written there without one.
+
+
+def _remove_stale_stages(parent: Path) -> None:
+    """Best-effort removal of the folders of killed :func:`staged_files` calls: old ones nobody holds the lock of."""
+    cutoff = time.time() - STALE_TEMP_SECONDS
+    try:
+        with os.scandir(parent) as entries:
+            stages = [
+                Path(entry.path)
+                for entry in entries
+                if _STAGE_NAME.fullmatch(entry.name)
+                and entry.is_dir(follow_symlinks=False)
+                and entry.stat(follow_symlinks=False).st_mtime < cutoff
+            ]
+    except OSError:
+        return
+    for stage in stages:
+        lock = _lock_stage(stage)
+        if lock is not None:
+            os.close(lock)
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:

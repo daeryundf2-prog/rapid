@@ -133,6 +133,18 @@ class ReportDownloadTests(unittest.TestCase):
         self.paths["html"].unlink()
         self.assertEqual(self.client.get("/html").content, rendered)
 
+    def test_a_missing_page_is_restored_when_only_a_note_has_windows_line_ends(self) -> None:
+        from rapidtriage.core.case_report import write_case_report_variant
+
+        text = "# 보고서\n\n- 메모: 첫 줄\r\n둘째 줄\n"
+        for variant in ("md", "html"):
+            write_case_report_variant(text, self.paths[variant], variant)
+            self.files[variant] = _record(self.paths[variant].read_bytes())
+        self.write_manifest()
+        rendered = self.paths["html"].read_bytes()
+        self.paths["html"].unlink()
+        self.assertEqual(self.client.get("/html").content, rendered)
+
     def test_missing_variant_is_restored_only_from_the_recorded_markdown(self) -> None:
         from rapidtriage.core.case_report import write_case_report_variant
 
