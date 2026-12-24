@@ -63,7 +63,7 @@ class FileSignatureMismatchTests(unittest.TestCase):
             classes = {Path(row.path).name: row.details["mismatch_class"] for row in collect_signature_mismatch_artifacts(root)}
         self.assertEqual(classes, {**dict.fromkeys(crossed, "cross-category"), "scan.tif": "same-category"})
 
-    def test_the_header_of_a_file_that_took_the_storage_is_no_disguise(self) -> None:
+    def test_an_overwritten_start_is_noted_and_stays_a_disguise_candidate(self) -> None:
         """Only the first cluster decides: a file whose later part was overwritten still starts with its own bytes."""
         with tempfile.TemporaryDirectory() as tmp:
             swept = Path(tmp) / "fs" / "_deleted_mft"
@@ -77,9 +77,10 @@ class FileSignatureMismatchTests(unittest.TestCase):
             payload = run_files_scan(swept.parent)
         self.assertEqual(
             {name: row["mismatch_class"] for name, row in rows.items()},
-            {"100-old.txt": "storage-reused", "101-tail.txt": "cross-category", "102-free.txt": "cross-category"},
+            {"100-old.txt": "cross-category", "101-tail.txt": "cross-category", "102-free.txt": "cross-category"},
         )
-        self.assertNotIn("signature-mismatch-disguise-candidate", rows["100-old.txt"]["risk_flags"])
+        self.assertIn("signature-mismatch-disguise-candidate", rows["100-old.txt"]["risk_flags"])
+        self.assertEqual({name for name, row in rows.items() if "덮임" in str(row.get("deleted_storage_note"))}, {"100-old.txt"})
         flagged = {row["name"] for row in payload["signature_mismatch_candidates"] if "signature-mismatch-class:storage-reused" in row["risk_flags"]}
         self.assertEqual((len(payload["signature_mismatch_candidates"]), flagged), (3, {"100-old.txt"}))
 

@@ -71,6 +71,49 @@ class ClusterValues:
         self._values[first:last] = [piece[1] for piece in pieces]
 
 
+_CUT_EVERY = 256
+
+
+class _SortedClusters:
+    """``ClusterValues`` of a set of runs known beforehand, cut into stretches of ``_CUT_EVERY`` run ends.
+
+    WHY: a change moves the rest of its list; in one list for the volume, that made the time grow with the square of the files."""
+
+    def __init__(self, runs: Sequence[Run], lowest: tuple[float, int]) -> None:
+        ends = sorted({end for start, count in runs for end in (start, start + count)})
+        self._cuts = [0, *(cut for cut in ends[_CUT_EVERY::_CUT_EVERY] if cut)]
+        self._parts = [ClusterValues(lowest) for _cut in self._cuts]
+
+    def _split(self, start: int, count: int) -> Iterator[tuple[ClusterValues, int, int]]:
+        end = start + count
+        at = bisect_right(self._cuts, start) - 1
+        while start < end:
+            stop = min(self._cuts[at + 1], end) if at + 1 < len(self._cuts) else end
+            yield self._parts[at], start, stop - start
+            start = stop
+            at += 1
+
+    def pieces(self, start: int, count: int) -> Iterator[tuple[int, int, tuple[float, int]]]:
+        for part, first, length in self._split(start, count):
+            yield from part.pieces(first, length)
+
+    def raise_to(self, start: int, count: int, value: tuple[float, int]) -> None:
+        for part, first, length in self._split(start, count):
+            part.raise_to(first, length, value)
+
+
+def _shared_runs(owned: Sequence[list[Run]]) -> list[list[Run]]:
+    """The runs of each file without those that no other run touches: most of them on any volume."""
+    spans = sorted((start, start + count, index) for index, runs in enumerate(owned) for start, count in runs)
+    shared: list[list[Run]] = [[] for _runs in owned]
+    reached = -1
+    for at, (start, end, index) in enumerate(spans):
+        if start < reached or (at + 1 < len(spans) and spans[at + 1][0] < end):
+            shared[index].append((start, end - start))
+        reached = max(reached, end)
+    return shared
+
+
 def later_owners(files: Sequence[DeletedFile], wanted: set[int]) -> dict[int, Overlap]:
     """For each ``wanted`` file that shares clusters: where another file wrote after it (``CERTAIN``) or may have (``POSSIBLE``)."""
     places = Counter(file.deleted for file in files)
@@ -83,29 +126,31 @@ def later_owners(files: Sequence[DeletedFile], wanted: set[int]) -> dict[int, Ov
     def note(file: DeletedFile, start: int, count: int, state: int) -> None:
         found.setdefault(file.key, Overlap()).states.raise_to(start, count, (state, 0))
 
-    newest_first = sorted(files, key=order, reverse=True)
-    owners = ClusterValues(_NEVER)
-    for file in newest_first:
+    shared = _shared_runs([file.runs for file in files])
+    every_run = [run for runs in shared for run in runs]
+    newest_first = sorted(((file, runs) for file, runs in zip(files, shared) if runs), key=lambda item: order(item[0]), reverse=True)
+    owners = _SortedClusters(every_run, _NEVER)
+    for file, runs in newest_first:
         if file.key in wanted:
-            for run in file.runs:
+            for run in runs:
                 for start, count, (created, key) in owners.pieces(*run):
                     if created > file.alive > 0 and order(file):
                         note(file, start, count, CERTAIN)
                         found[file.key].later.add(key)
                     elif created >= 0:
                         note(file, start, count, POSSIBLE)
-        for run in file.runs:
+        for run in runs:
             owners.raise_to(*run, (file.created, file.key))
     # The files deleted before: they are no later owners unless their times say so.
-    owners = ClusterValues(_NEVER)
-    for file in reversed(newest_first):
+    owners = _SortedClusters(every_run, _NEVER)
+    for file, runs in reversed(newest_first):
         if file.key in wanted:
-            for run in file.runs:
+            for run in runs:
                 for start, count, (created, _key) in owners.pieces(*run):
                     if created > file.alive:
                         note(file, start, count, POSSIBLE)
         made = file.created if file.created and order(file) else _ANY_TIME
-        for run in file.runs:
+        for run in runs:
             owners.raise_to(*run, (made, file.key))
     return found
 
@@ -125,18 +170,22 @@ def possibly_overwritten(files: Sequence[TimedFile]) -> dict[int, ClusterValues]
     """By index, the files on whose clusters another one may have written later: every sharer that its times do not put
     clearly before the file. The clusters concerned have a value above ``(0, 0)``."""
     found: dict[int, ClusterValues] = {}
+    shared = _shared_runs([file.runs for file in files])
+    every_run = [run for runs in shared for run in runs]
     for indexes in (range(len(files)), range(len(files) - 1, -1, -1)):
-        clocks: dict[int | None, ClusterValues] = {}
+        clocks: dict[int | None, _SortedClusters] = {}
         for index in indexes:
             file = files[index]
             own = None if file.created is None else file.clock
             for clock, writers in clocks.items():
-                for run in file.runs:
+                for run in shared[index]:
                     for start, count, value in writers.pieces(*run):
                         if value == _UNWRITTEN:
                             continue
                         if own is None or clock != own or value[0] >= file.created:  # type: ignore[operator]
                             found.setdefault(index, ClusterValues((0, 0))).raise_to(start, count, (POSSIBLE, 0))
-            for run in file.runs:
-                clocks.setdefault(own, ClusterValues(_UNWRITTEN)).raise_to(*run, (file.alive, 0))
+            if shared[index] and own not in clocks:
+                clocks[own] = _SortedClusters(every_run, _UNWRITTEN)
+            for run in shared[index]:
+                clocks[own].raise_to(*run, (file.alive, 0))
     return found

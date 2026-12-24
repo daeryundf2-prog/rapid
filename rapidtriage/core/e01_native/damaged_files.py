@@ -19,11 +19,13 @@ from ..ewf_chunks import (
     overlap,
 )
 from ..extraction_failures.stage_files import DELETED_REUSED_NAME, _write_json
+from ..ntfs_logfile import last_log_sequence_number
 from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups
 from .cluster_owners import CERTAIN, POSSIBLE, DeletedFile, Overlap, later_owners
 from .media import NativeImageError
 from .ntfs_streams import (
+    LOGFILE_RECORD,
     ROOT_RECORD,
     UNKNOWN_PARENT,
     NtfsMetadataStreams,
@@ -35,6 +37,8 @@ _ATTRIBUTE_NAMES = {0x20: "$ATTRIBUTE_LIST", 0x80: "$DATA", 0xA0: "$INDEX_ALLOCA
 BITMAP_RECORD = 6
 _SEGMENT_MASK = 0xFFFF_FFFF_FFFF
 _READ_RECORDS = 4096
+_RESTART_PAGES_BYTES = 128 << 10
+_MAX_LOG_BYTES = 256 << 20
 
 
 def _path(volume: NtfsMetadataStreams, number: int) -> str | None:
@@ -111,7 +115,34 @@ def _deleted_files(volume: NtfsMetadataStreams, clusters: int) -> list[DeletedFi
             # WHY: format: bytes 8-15 are the $LogFile sequence number of the last change, for a deleted record its deletion.
             files[key] = DeletedFile(key, [], created, latest, int.from_bytes(owner[8:16], "little"))
         files[key].runs += runs
+    if not _log_order_holds(volume):
+        for file in files.values():
+            file.deleted = 0
     return list(files.values())
+
+
+def _log_order_holds(volume: NtfsMetadataStreams) -> bool:
+    """Whether every record's ``$LogFile`` sequence number can have come from the log as it is now.
+
+    WHY: some repair tools and drivers reset the log. Its numbers then start again below those the ``$MFT`` still has, and
+    no longer tell which of two changes was the later one."""
+    highest = max(
+        (int.from_bytes(record[8:16], "little") for deleted in (False, True) for _number, record in volume.iter_records(deleted=deleted)),
+        default=0,
+    )
+    try:
+        stream = volume.open_stream(LOGFILE_RECORD)
+        if stream is None:
+            return False
+        for tail, size in ((False, _RESTART_PAGES_BYTES), (True, _MAX_LOG_BYTES)):
+            newest = last_log_sequence_number(volume.cluster_bytes(stream, size), tail=tail)
+            if newest is None:
+                return False
+            if highest <= newest:
+                return True
+    except (NativeImageError, NtfsUnallocError, OSError):
+        pass
+    return False
 
 
 def reused_deleted_files(volume: NtfsMetadataStreams, deleted_dir: Path, stage: Path, *, limit: int = 1000) -> dict[str, object]:

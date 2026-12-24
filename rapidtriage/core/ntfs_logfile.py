@@ -269,6 +269,36 @@ def parse_restart_page(page: bytes) -> dict[str, int]:
     return values
 
 
+def last_log_sequence_number(log: bytes, *, tail: bool) -> int | None:
+    """The newest sequence number that ``log`` had given out; None when no restart page can be read.
+
+    A restart page has the number of the last checkpoint. With ``tail`` the pages are read as well: a volume imaged while
+    in use has changes behind that checkpoint, at most one pass through the log. A higher number is from before a reset."""
+    newest = None
+    window = 0
+    page_size = 4096
+    for start in (0, int.from_bytes(log[0x10:0x14], "little") if log[:4] == b"RSTR" else page_size):
+        size = int.from_bytes(log[start + 0x10 : start + 0x14], "little")
+        if log[start : start + 4] != b"RSTR" or not _plausible_page_size(size) or start + size > len(log):
+            continue
+        try:
+            values = parse_restart_page(apply_fixups(log[start : start + size]))
+        except (FixupError, struct.error):
+            continue
+        if values.get("current_lsn", 0) > (newest or 0) and 0 < values["seq_number_bits"] < 64:
+            newest, window = values["current_lsn"], 1 << (64 - values["seq_number_bits"])
+            page_size = values["log_page_size"]
+    if newest is None or not tail or not _plausible_page_size(page_size):
+        return newest
+    checkpoint = newest
+    for start in range(0, len(log) - 0x28 + 1, page_size):
+        if log[start : start + 4] == b"RCRD":
+            for value in struct.unpack_from("<Q16xQ", log, start + 8):
+                if newest < value <= checkpoint + window:
+                    newest = value
+    return newest
+
+
 def _plausible_page_size(value: int) -> bool:
     return 512 <= value <= 65536 and not value & (value - 1)
 

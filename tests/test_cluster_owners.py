@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import random
-import time
 import unittest
+from unittest.mock import patch
 
 from rapidtriage.core.e01_native.cluster_owners import (
     CERTAIN,
     POSSIBLE,
+    ClusterValues,
     DeletedFile,
     TimedFile,
     later_owners,
@@ -67,16 +68,37 @@ class ClusterOwnerTests(unittest.TestCase):
                 )
                 self.assertEqual(index in found, expected, (files, index))
 
-    def test_many_files_deleted_in_one_place_take_no_quadratic_time(self) -> None:
-        source = random.Random(6)
-        files = [DeletedFile(key, [(source.randrange(260_000), source.randint(1, 12))], key + 1, key + 1, key + 1) for key in range(30_000)]
-        stacked = [DeletedFile(key, [(key % 7, 50)], key + 1, key + 1, key + 1) for key in range(30_000)]
-        for case, sample in (("one gigabyte", files), ("one place", stacked)):
+    def test_the_work_grows_as_n_log_n(self) -> None:
+        """Counts the list cells that every step can touch; one list for the whole volume gave sixteen times the work for four
+        times the files, 79 seconds for 300,000 files spread over a disk."""
+
+        def work(runs: list[tuple[int, int]]) -> int:
+            cells = 0
+            raise_to = ClusterValues.raise_to
+
+            def counted(self: ClusterValues, start: int, count: int, value: tuple[float, int]) -> None:
+                nonlocal cells
+                cells += len(self._starts)
+                raise_to(self, start, count, value)
+
+            order = random.Random(7).sample(range(1, len(runs) + 1), len(runs))
+            with patch.object(ClusterValues, "raise_to", counted):
+                later_owners([DeletedFile(key, [run], made, made, made) for key, (run, made) in enumerate(zip(runs, order))], set(range(len(runs))))
+                possibly_overwritten([TimedFile([run], 0, made, made) for run, made in zip(runs, order)])
+            return cells
+
+        def crowded(count: int) -> list[tuple[int, int]]:
+            source = random.Random(count)
+            return [(source.randrange(count * 3), source.randint(1, 12)) for _ in range(count)]
+
+        for case, runs in (
+            ("spread in pairs", lambda count: [(index // 2 * 100, 5) for index in range(count)]),
+            ("crowded", crowded),
+            ("one place", lambda count: [(index % 7, 50) for index in range(count)]),
+        ):
             with self.subTest(case):
-                started = time.process_time()
-                self.assertGreater(len(later_owners(sample, {file.key for file in sample})), 10_000)
-                possibly_overwritten([TimedFile(file.runs, 0, file.created, file.alive) for file in sample])
-                self.assertLess(time.process_time() - started, 12)
+                self.assertLess(work(runs(8000)), 6 * work(runs(2000)))
+        self.assertEqual(work([(index * 100, 5) for index in range(2000)]), 0)
 
 
 if __name__ == "__main__":

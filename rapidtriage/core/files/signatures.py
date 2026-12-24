@@ -12,12 +12,7 @@ from typing import NamedTuple
 
 from .. import collection_index, hash_cache
 from ..content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
-from ..deleted_storage import (
-    POSSIBLY_REUSED_FLAG,
-    STORAGE_REUSED_FLAG,
-    mismatch_reuse_note,
-    storage_reuse,
-)
+from ..deleted_storage import STORAGE_REUSED_FLAG, mismatch_reuse
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from .categories import (
@@ -267,13 +262,9 @@ def apply_file_signature_profile(
         if outcome.unrecognized:
             counts["unrecognized"] += 1
         if outcome.mismatch_direction:
-            flags: list[str] = []
-            if storage_reuse(Path(path_text)) == "start":
-                flags = [STORAGE_REUSED_FLAG]
-            elif mismatch_reuse_note(Path(path_text), str(outcome.signature["detected"])):
-                flags = [POSSIBLY_REUSED_FLAG]
-            if flags:
-                return {**outcome.signature, "risk_flags": [*outcome.signature["risk_flags"], *flags]}  # type: ignore[misc]
+            flag, _note = mismatch_reuse(Path(path_text), str(outcome.signature["detected"]))
+            if flag:
+                return {**outcome.signature, "risk_flags": [*outcome.signature["risk_flags"], flag]}  # type: ignore[misc]
         return outcome.signature
 
     def cancelled_signature(extension: str) -> dict[str, object]:

@@ -8,11 +8,7 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
-from ....core.deleted_storage import (
-    POSSIBLY_REUSED_FLAG,
-    mismatch_reuse_note,
-    storage_reuse,
-)
+from ....core.deleted_storage import mismatch_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -165,9 +161,8 @@ def _signature_mismatch_record(
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
     # WHY: a deleted file recovered from a cluster that another file took since starts with the bytes of that file.
-    reused = storage_reuse(path) == "start"
-    reuse_note = "" if reused else mismatch_reuse_note(path, detected_kind)
-    mismatch_class = "storage-reused" if reused else signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
+    reuse_flag, reuse_note = mismatch_reuse(path, detected_kind)
+    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="file-signature-mismatch",
@@ -205,7 +200,7 @@ def _signature_mismatch_record(
                 f"signature-mismatch-class:{mismatch_class}",
                 # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
                 *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
-                *([POSSIBLY_REUSED_FLAG] if reuse_note else []),
+                *([reuse_flag] if reuse_flag else []),
             ],
             **({"deleted_storage_note": reuse_note} if reuse_note else {}),
             "validation_required": True,
@@ -296,7 +291,6 @@ SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
     "same-category": "같은 갈래(흔한 혼동)",
     "unidentified-content": "내용 미식별",
     "extension-without-expected-signature": "확장자 기준 없음",
-    "storage-reused": "삭제 파일의 저장 자리를 다른 파일이 씀(위장 근거 아님)",
 }
 
 

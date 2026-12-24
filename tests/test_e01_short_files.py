@@ -23,6 +23,7 @@ from tests.ntfs_volume_gen import (
     BASE_TIME,
     CLUSTER,
     VolumeBuilder,
+    apply_usa,
     encode_runs,
     nonresident_attr,
 )
@@ -109,10 +110,18 @@ class ReusedClusterTests(unittest.TestCase):
         )
         self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
 
-    def reused(self, volume: VolumeBuilder) -> dict[str, list[dict[str, object]]]:
-        """The reuse lists, on a volume whose $Bitmap has every cluster free."""
+    def reused(self, volume: VolumeBuilder, *, log_at: int = 1000, log_tail: int = 0) -> dict[str, list[dict[str, object]]]:
+        """The reuse lists, on a volume whose $Bitmap has every cluster free. Its log had its last checkpoint at ``log_at``
+        and goes on to ``log_tail``."""
         data = bytearray(volume.build_volume())
         (bitmap, length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(6).runs
+        (log, log_length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(2).runs
+        restart, page = bytearray(4096), bytearray(4096)
+        struct.pack_into("<4sHHQIIH", restart, 0, b"RSTR", 0x1E, 9, 0, 4096, 4096, 0x30)
+        struct.pack_into("<Q8xI", restart, 0x30, log_at, 40)
+        struct.pack_into("<4sHHQ16xQ", page, 0, b"RCRD", 0x28, 9, log_tail, log_tail)
+        apply_usa(restart, 0x1E)
+        data[log * CLUSTER : (log + log_length) * CLUSTER] = bytes(restart) + bytes(restart) + bytes(page) + b"\xff" * (log_length * CLUSTER - 3 * 4096)
         data[bitmap * CLUSTER : (bitmap + length) * CLUSTER] = bytes(length * CLUSTER)
         with (
             tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
@@ -123,7 +132,7 @@ class ReusedClusterTests(unittest.TestCase):
             result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
         return result["deleted_reused"]
 
-    def shared_clusters(self, files: dict[str, tuple[tuple[int, int, int] | None, int, int]], valid: dict[str, int] | None = None) -> tuple[dict, dict, dict]:
+    def shared_clusters(self, files: dict[str, tuple[tuple[int, int, int] | None, int, int]], valid: dict[str, int] | None = None, **log: int) -> tuple[dict, dict, dict]:
         """``(taken, possible, record numbers)`` of deleted files of three clusters each, given as ``name: (minutes of the
         $STANDARD_INFORMATION and $FILE_NAME creation and of the last change, place in the order of deletions, first cluster)``."""
         volume = VolumeBuilder()
@@ -152,7 +161,7 @@ class ReusedClusterTests(unittest.TestCase):
             return bytes(raw)
 
         with patch.object(volume, "_stream_attrs", attributes), patch.object(volume, "_file_record", file_record):
-            result = self.reused(volume)
+            result = self.reused(volume, **log)
         return (*({str(row["name"]).partition("-")[2]: row for row in result.get(key, [])} for key in ("files", "possible_files")), numbers)
 
     def test_clusters_a_later_deleted_file_had_are_not_the_content(self) -> None:
@@ -177,6 +186,20 @@ class ReusedClusterTests(unittest.TestCase):
                 taken, possible, _numbers = self.shared_clusters({"a.jpg": a, "x.jpg": x})
                 self.assertEqual((taken, set(possible)), ({}, expected))
                 self.assertTrue(all(row["start_reused"] and row["possibly_reused_clusters"] == 3 for row in possible.values()))
+
+    def test_no_order_is_stated_on_a_volume_whose_log_was_reset(self) -> None:
+        files = {"first.png": ((0, 0, 0), 10, 20), "second.pf": ((60, 60, 60), 20, 21)}
+        both = {"first.png", "second.pf"}
+        for case, log, taken, possible in (
+            ("in order", {"log_at": 20}, {"first.png"}, set()),
+            ("numbers above the log", {"log_at": 19}, set(), both),
+            ("imaged in use: the log goes on behind its checkpoint", {"log_at": 15, "log_tail": 25}, {"first.png"}, set()),
+            ("pages left from before the reset", {"log_at": 15, "log_tail": 1 << 40}, set(), both),
+            ("no readable restart page", {"log_at": 0}, set(), both),
+        ):
+            with self.subTest(case):
+                found = self.shared_clusters(files, **log)
+                self.assertEqual((set(found[0]), set(found[1])), (taken, possible))
 
     def test_space_that_was_given_but_never_written_does_not_count(self) -> None:
         old, new = ((0, 0, 0), 10, 20), ((60, 60, 60), 20, 22)

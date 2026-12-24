@@ -890,11 +890,11 @@
 - A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
   recovered deleted files whose space other files use now, and names a file system it cannot read instead of
   reporting that `ewfmount` failed. A `$R` file of the Recycle Bin among those files is no longer called its content, and
-  a header that belongs to the newer file is not a sign of a disguise.
+  a header that belongs to the newer file is marked as such.
   This now also covers deleted files that were stored compressed, and space of an NTFS volume that a later file used and was then
   deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
-  Where they do not agree, on FAT and exFAT, and where only the end of a picture or PDF still fits its extension, the file is
-  marked as possibly overwritten and stays a sign of a disguise.
+  Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
+  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of another kind is marked so and stays a sign of a disguise.
   The file list and the picture, sound and video rows say so on each such file. Deleted files that the built-in reader recovered
   from NTFS are now listed as deleted; the list called them allocated files of unknown state.
 - A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of

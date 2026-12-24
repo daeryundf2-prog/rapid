@@ -195,6 +195,12 @@ class FatTests(ExtractionCase):
         volume.add(volume.root, "alone.png", content(700, 3), deleted=True)
         self.assertEqual(self.possibly_reused(volume.image()), {"photo.png": (2, True)})
 
+    def test_files_of_a_device_without_a_clock_are_not_taken_for_one_renamed_file(self) -> None:
+        volume = FatBuilder(16, 5000)
+        first = volume.add(volume.root, "one.jpg", content(1500, 1), deleted=True)
+        volume.add(volume.root, "two.jpg", content(700, 2), clusters=first.clusters[:2], deleted=True)
+        self.assertEqual(self.possibly_reused(volume.image()), {"one.jpg": (2, True), "two.jpg": (2, True)})
+
     def test_a_later_file_that_started_elsewhere_reaches_into_the_first_one(self) -> None:
         minute = dt.timedelta(minutes=1)
         for case, place, expected in (("before it", slice(0, 3), (1, True)), ("in the middle", slice(3, 5), (2, False))):
