@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { focusGridWhenReady } from "../../commands/paneFocus";
+import { registerCommand } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
-import { navigate, registerCommand } from "./adapter";
+import { navigate } from "./adapter";
 import type { TreeModelNode } from "./model/types";
 import { useTreeModel } from "./useTreeModel";
 

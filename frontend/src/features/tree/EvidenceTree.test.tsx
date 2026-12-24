@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerCommand } from "../../commands/registry";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { mockFetch, renderWithQuery } from "../case/testUtils";
-import { getRegisteredCommands, registerCommand } from "./adapter";
 import { buildTreeCommands } from "./commands";
 import { EvidenceTree } from "./EvidenceTree";
 import { buildTreeModel, filterEmptyNodes, flattenVisible } from "./model";
@@ -432,7 +432,6 @@ describe("tree commands", () => {
     expect(window.location.hash).toBe(
       "#/case/r1/explore/artifacts/windows-system?types=webshell-source-candidate",
     );
-    expect(getRegisteredCommands()).toBeDefined();
   });
 });
 
