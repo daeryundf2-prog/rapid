@@ -66,6 +66,7 @@ from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
+from .kakaotalk_windows import KAKAO_FOLDER_NAMES, evidence_folder_names
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -553,16 +554,21 @@ def deleted_state(message: Mapping[str, object], message_type: int | None) -> st
 # --- shared pictures -----------------------------------------------------------------
 
 
-def classify_picture(path: Path) -> str:
-    """``saved-file`` (KakaoTalk_<time>.ext), ``received-folder`` or ``app-cache``; "" = not a KakaoTalk picture."""
+def classify_picture(path: Path, root: Path | None = None) -> str:
+    """``saved-file`` (KakaoTalk_<time>.ext), ``received-folder`` or ``app-cache``; "" = not a KakaoTalk picture.
+
+    Folders are read from the evidence ``root`` folder down; above it only exact folder names count, so a case
+    folder (``kakaotalk_2024``) holding the evidence says nothing about the picture.
+    """
     if path.suffix.lower() not in PICTURE_SUFFIXES:
         return ""
     if SAVED_NAME_RE.match(path.name):
         return "saved-file"
-    parents = [part.lower() for part in path.parent.parts]
-    if any(part in RECEIVED_FOLDER_NAMES for part in parents):
+    below, above = evidence_folder_names(path, root)
+    if not RECEIVED_FOLDER_NAMES.isdisjoint(below) or not RECEIVED_FOLDER_NAMES.isdisjoint(above):
         return "received-folder"
-    if "appdata" in parents and any("kakaotalk" in part or part == "kakao" for part in parents):
+    kakao = any("kakaotalk" in part or part == "kakao" for part in below) or not KAKAO_FOLDER_NAMES.isdisjoint(above)
+    if kakao and ("appdata" in below or "appdata" in above):
         return "app-cache"
     return ""
 
@@ -572,7 +578,7 @@ def find_picture_paths(root: Path) -> Iterable[tuple[Path, str]]:
     matches = (
         (str(path).lower(), path, kind)
         for path in iter_evidence_paths(root, "*")
-        for kind in (classify_picture(path),)
+        for kind in (classify_picture(path, root),)
         if kind and path.is_file()
     )
     for _key, path, kind in heapq.nsmallest(PICTURE_ROW_LIMIT, matches, key=lambda item: item[0]):

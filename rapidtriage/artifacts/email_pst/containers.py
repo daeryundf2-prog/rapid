@@ -186,6 +186,9 @@ def collect_outlook_container(
         counts_out: dict[str, object] = {**counts, "limit_exceeded": limit}
         if status == "blocked":
             reason = f"헤더 불일치 — {payload.get('source', {}).get('header_profile', {}).get('reason', '')}"  # type: ignore[union-attr]
+        elif status == "complete" and not payload.get("exports"):
+            status = "failed"
+            reason = f"도구 실행 실패 — {tool} 종료 코드 {execution.get('returncode')}이지만 내보낸 파일이 없음"  # type: ignore[union-attr]
         elif status != "complete" and not records:
             stderr = str(execution.get("stderr_tail", ""))[-300:]  # type: ignore[union-attr]
             error = str(execution.get("error", ""))[:200]  # type: ignore[union-attr]

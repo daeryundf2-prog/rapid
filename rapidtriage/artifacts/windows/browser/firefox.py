@@ -73,19 +73,24 @@ FIREFOX_BOOKMARK_ROOT_NAMES = {
 }
 FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
 FIREFOX_BOOKMARK_MAX_DEPTH = 64
+# WHY: per-row source record envelope keys; the summary's download rows carry only source_table/source_row_id and fields.
+FIREFOX_DOWNLOAD_ROW_ENVELOPE = frozenset(
+    {"parser", "parser_version", "coverage_status", "user", "browser", "profile", "timestamp", "timestamp_kind", "timestamp_timezone", "source_path"}
+)
 
 
-def extract_firefox_history(
+def extract_firefox_history_and_downloads(
     places_db: Path, *, errors: list[Exception] | None = None, database_copy: DatabaseCopy | None = None
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     # The summary cites the same file set (places.sqlite + WAL) the visit rows
     # name, so a WAL-only visit resolves to the WAL bytes it came from.
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(places_db, provenance=provenance, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "moz_places"):
-                return []
+                return [], []
             history_rows = []
+            places: dict[int, tuple[str, str, str]] = {}
             for row in connection.execute(
                 """
                 SELECT
@@ -102,10 +107,13 @@ def extract_firefox_history(
                 """
             ):
                 numbers, unread = read_numbers(visit_count=row["visit_count"])
+                place_id = row_number(row["source_row_id"])
+                if place_id is not None:
+                    places[place_id] = (str(row["url"] or ""), str(row["title"] or ""), "")
                 history_rows.append(
                     {
                         "source_table": "moz_places",
-                        "source_row_id": row_number(row["source_row_id"]),
+                        "source_row_id": place_id,
                         "url": row["url"],
                         "title": row["title"] or "",
                         **numbers,
@@ -120,11 +128,34 @@ def extract_firefox_history(
                         **unread,
                     }
                 )
-            return history_rows
+            download_rows: list[dict[str, object]] = []
+            try:
+                download_rows = firefox_download_summary_rows(connection, places_db, places)
+            except sqlite3.DatabaseError as exc:
+                # WHY: a damaged moz_annos page must not cost the history source records already read from this file.
+                if errors is not None:
+                    errors.append(exc)
+            for download in download_rows:
+                download["sqlite_snapshot"] = provenance
+            return history_rows, download_rows
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
             errors.append(exc)
-        return []
+        return [], []
+
+
+def firefox_download_summary_rows(
+    connection: sqlite3.Connection, source: Path, places: Mapping[int, tuple[str, str, str]]
+) -> list[dict[str, object]]:
+    """The ``browser-download`` rows of :func:`firefox_download_rows` and :func:`firefox_legacy_download_rows`
+    as profile-summary download rows (the Chromium ``downloads`` shape: ``source_table``, ``source_row_id``, fields)."""
+    context = BrowserRowContext(provider="", user="", browser="firefox", profile="")
+    records = [*firefox_download_rows(context, connection, source, places), *firefox_legacy_download_rows(context, connection, source)]
+    return [
+        {key: value for key, value in record.details.items() if key not in FIREFOX_DOWNLOAD_ROW_ENVELOPE}
+        for record in records
+        if record.artifact_type == "browser-download"
+    ]
 
 
 def firefox_places_reader(context: BrowserRowContext):

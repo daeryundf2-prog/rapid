@@ -32,7 +32,7 @@ from .constants import (
     FIREFOX_PROFILE_ROOT,
     PROVIDER_NAME,
 )
-from .firefox import collect_firefox_profile_rows, extract_firefox_history
+from .firefox import collect_firefox_profile_rows, extract_firefox_history_and_downloads
 from .profile_records import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -187,20 +187,22 @@ class WindowsBrowserArtifactsProvider:
         # WHY: a partial Firefox collection can contain independent SQLite
         # files for cookies, forms and legacy downloads without places.sqlite.
         database_copy = DatabaseCopy()
-        history_rows = (
-            extract_firefox_history(places_path, database_copy=database_copy) if places_path.is_file() else []
+        history_rows, download_rows = (
+            extract_firefox_history_and_downloads(places_path, database_copy=database_copy) if places_path.is_file() else ([], [])
         )
-        if history_rows:
+        if history_rows or download_rows:
             yield from build_browser_artifacts(
                 provider=self.name,
-                artifact_type="browser-history",
+                # WHY: with downloads the summary is the history-downloads aggregate, which the timeline skips
+                # because the per-row source records below already carry every visit and download timestamp.
+                artifact_type="browser-history-downloads" if download_rows else "browser-history",
                 user=user_name,
                 browser="firefox",
                 profile=profile_dir.name,
                 source_path=places_path,
                 database_copy=database_copy,
                 history_rows=history_rows,
-                download_rows=[],
+                download_rows=download_rows,
             )
         yield from collect_firefox_profile_rows(
             provider=self.name, user=user_name, profile=profile_dir.name, places_path=places_path
