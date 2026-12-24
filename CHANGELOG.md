@@ -853,9 +853,11 @@
   Excel showed zeros for its last digits.
 - The preview of the reviewer page shows six cards and now says how many items there are.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
-  named a Google Drive database after OneDrive. Only the evidence side of the path counts now.
+  named a Google Drive database after OneDrive. Only the evidence side of the path counts now,
+  also when the evidence folder is a part of the client's own folder (`DriveFS`, `OneDrive\settings`).
 - Participant names with a comma were split: "Kim, Minsu; Lee, Young" gave four people. Names beside `;`, `|` or a line
-  break, quoted names, and names a JSON export lists one by one now stay whole.
+  break, quoted names, and names a JSON export lists one by one now stay whole. Mail addresses and phone numbers are
+  still split at every comma.
 - An E01 image whose media cannot be decoded is no longer shown as hashed ("계산만 됨"): the evidence says that the
   media hash could not be computed (`hash_status` `media-not-hashed`) and why. Evidence registered earlier is shown the same way.
 - E01 and raw images read with Sleuth Kit: without a named partition the EFI partition is no longer taken when a larger one
@@ -942,13 +944,17 @@
 - The run count of 설치 프로그램 added Prefetch and UserAssist, which count the same runs. Each source has its own
   number now (`run_counts`); `run_count` is `null` when several sources state one.
 - Calls and places of mobile exports were missing from the timeline.
-- Mobile and cloud exports read a time cell the same way. `10:30 PM`, mail dates, day-first dates and a date and clock
-  in two columns are read; a cell with an offset or a Unix time comes before a local clock beside it. A time that is
-  not certain keeps the text of the cell and says why. An evening time (`PM`) in a mail `Date` header is no longer
-  read as the morning.
+- Mobile and cloud exports read a time cell the same way. `10:30 PM` and mail dates are read. `5/1/2024` is read when
+  another time of the same file shows whether the day or the month comes first. A day without a clock stays a day.
+  Mobile exports also join a date and a clock from two columns, and a cell with an offset or a Unix time comes before a
+  local clock beside it. A time that is not certain keeps the text of the cell and says why.
+- A mail `Date` header with a twelve-hour clock (`10:30:00 PM +0900`) lost its zone, and an evening time was read as the
+  morning.
+- AI conversation exports that start with a byte order mark gave no messages.
 - A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
   activity now, and lies in the incident window only when the whole day does.
-- 특이사항 and the run briefing say how many times could not be placed in or out of the incident window.
+- 특이사항 and the run briefing say how many times could not be placed in or out of the incident window. A time that
+  several rules ask about counts once.
 - Time filters of a column header used UTC days beside times shown in KST. They follow the time zone shown, and times
   of undetermined zone are compared as written.
 - The case report no longer calls a bookmarked UTC time undetermined, and Microsoft 365 audit rows exported with few
