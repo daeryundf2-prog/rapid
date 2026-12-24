@@ -76,6 +76,18 @@ class CaseCatalogChangeTests(unittest.TestCase):
         (case,) = self.catalog.list_cases()
         self.assertEqual((case["name"], len(case["runs"])), ("갑", 2))
 
+    def test_the_id_the_list_shows_means_the_case_it_is_shown_for(self) -> None:
+        self.catalog.add_run(run_output=self.summary(0), case_id="사건 2026-1", name="갑")
+        shown = str(self.catalog.list_cases()[0]["case_id"])
+        self.assertEqual(shown, "사건-2026-1")
+        self.catalog.add_run(run_output=self.summary(1), case_id=shown)
+        self.catalog.add_run(run_output=self.summary(2), case_id=shown, name="갑")
+        with self.assertRaisesRegex(CaseCatalogError, "사건 2026-1"):
+            self.catalog.add_run(run_output=self.summary(3), case_id="사건/2026-1")
+        self.catalog.add_run(run_output=self.summary(4), case_id="사건 2026-1")
+        (case,) = self.catalog.list_cases()
+        self.assertEqual((case["name"], len(case["runs"])), ("갑", 4))
+
 
 if __name__ == "__main__":
     unittest.main()

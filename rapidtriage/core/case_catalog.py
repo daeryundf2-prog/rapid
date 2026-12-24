@@ -117,8 +117,10 @@ class CaseCatalog:
             cases.append(case)
         else:
             # WHY: "2026/1" and "2026-1" are stored under one id; joining their runs would mix the evidence of two cases.
+            # The id itself is what the case list shows, so it means this case unless another name comes with it.
             known_as = str(case.get("given_case_id") or given_case_id)
-            if known_as != given_case_id:
+            other_name = bool(name) and name != case.get("name")
+            if known_as != given_case_id and (given_case_id != normalized_case_id or other_name):
                 raise CaseCatalogError(
                     f"사건 번호 '{given_case_id}'는 이미 있는 사건 '{known_as}'({case.get('name')})와 같은 번호 "
                     f"'{normalized_case_id}'로 저장됩니다. 같은 사건이면 '{known_as}'로 쓰고, 다른 사건이면 구분되는 번호를 쓰세요."
