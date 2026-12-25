@@ -5,13 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..evidence_text import json_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..report_grade import validation_slot
 from ..textnorm import normalize_nfc
 from .hit_manifests import (
     SEARCH_TRUSTED_DIFF_BLOCKER_61,
     search_source_verification_summary,
-    stable_search_sha256,
 )
 from .matching import SEARCH_FEATURE_GAP_ID, is_simple_word, normalize_search_mode
 
@@ -268,7 +268,7 @@ def build_advanced_search_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_search_sha256(
+    plan["validation_plan_sha256"] = json_sha256(
         {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
     )
     return plan

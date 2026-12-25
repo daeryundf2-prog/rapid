@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-
 DEFAULT_MAX_SOURCES_PER_INDICATOR = 10
 IOC_TI_GAP_ID = "#63"
 IOC_TI_REPORT_GRADE_BLOCKERS = [
@@ -27,7 +24,3 @@ IOC_TI_REPORT_GRADE_VALIDATION_BLOCKERS = [
 
 class IndicatorSummaryError(ValueError):
     """Raised when indicator summary input cannot be loaded."""
-
-
-def stable_ioc_ti_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()

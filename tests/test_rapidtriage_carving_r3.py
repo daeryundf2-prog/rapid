@@ -14,7 +14,6 @@ from rapidtriage.core.carving import (
     CARVED_FAMILIES,
     SIGNATURE_KINDS,
     STATUS_REJECTED,
-    carve_buffer,
     carved_family,
     run_bounded_carving,
 )
@@ -24,18 +23,7 @@ R3_KINDS = ("wav", "mp3", "m4a", "mp4", "docx", "xlsx", "pptx", "hwp", "hwpx", "
 
 
 def carve(data: bytes, kinds: tuple[str, ...] | None = None) -> list[dict[str, object]]:
-    from rapidtriage.core.carving import SIGNATURES
-
-    signatures = [s for s in SIGNATURES if kinds is None or s.kind in kinds]
-    return carve_buffer(
-        data,
-        source_path=Path("slack.bin"),
-        output_dir=Path("unused"),
-        extract=False,
-        max_carve_bytes=64 * 1024 * 1024,
-        remaining=1000,
-        signatures=signatures,
-    )
+    return scan_entries(data, kinds, max_carve_bytes=64 * 1024 * 1024, remaining=1000, count_rejected=True)[0]
 
 
 def accepted(entries: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -125,7 +113,7 @@ class R3PositiveTests(unittest.TestCase):
             [("mp4", 0, len(first)), ("mp4", len(first), len(second)), ("m4a", len(first + second), len(audio))],
         )
 
-    def test_scan_source_matches_carve_buffer_across_chunks(self) -> None:
+    def test_every_format_is_found_across_chunks(self) -> None:
         from rapidtriage.core import carving
 
         payloads = [fx.wav(), fx.mp3_id3(), fx.m4a(), fx.ooxml("xlsx"), fx.hwp(), fx.hwpx(), fx.pe(), fx.evtx(), fx.EML]
@@ -138,18 +126,6 @@ class R3PositiveTests(unittest.TestCase):
             kinds = sorted(entry["kind"] for entry in payload["entries"] if entry["status"] != STATUS_REJECTED)
             self.assertEqual(kinds, sorted(["wav", "mp3", "m4a", "xlsx", "hwp", "hwpx", "pe", "evtx", "eml"]))
             self.assertEqual(payload["summary"]["rejected_count"], 0)
-            # R3 review B7: the chunked scan reports exactly what carve_buffer reports.
-            from rapidtriage.core.carving import SIGNATURES
-
-            def key(entries: list[dict[str, object]]) -> list[tuple[object, ...]]:
-                return sorted((entry["kind"], entry["offset"], entry["size"], entry["status"]) for entry in entries)
-
-            in_memory = carve_buffer(
-                data, source_path=Path("slack.bin"), output_dir=Path("unused"), extract=False,
-                max_carve_bytes=carving.DEFAULT_MAX_CARVE_BYTES, remaining=100,
-                signatures=[s for s in SIGNATURES if s.kind in R3_KINDS],
-            )
-            self.assertEqual(key(payload["entries"]), key(in_memory))
 
 
 class R3FalsePositiveTests(unittest.TestCase):
@@ -310,10 +286,8 @@ class R3CarvingReviewTests(unittest.TestCase):
 
         signature = next(s for s in carving.SIGNATURES if s.kind == "hwp")
         patched = carving.CarvingSignature(**{**signature.__dict__, "walker": explode})
-        entries = carve_buffer(
-            fx.slack(fx.hwp()), source_path=Path("x"), output_dir=Path("unused"), extract=False,
-            max_carve_bytes=1024 * 1024, remaining=10, signatures=[patched],
-        )
+        with unittest.mock.patch.object(carving, "SIGNATURES", (patched,)):
+            entries = carve(fx.slack(fx.hwp()))
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["status"], STATUS_REJECTED)
         self.assertTrue(str(entries[0]["rejected_reason"]).endswith("memory-exhausted"))
@@ -414,18 +388,14 @@ class R3CarvingReviewTests(unittest.TestCase):
         doc = fx.ole("WordDocument", b"\xec\xa5" + b"\x00" * 30)
         self.assertEqual(carve(doc[:1500], ("hwp",)), [])
 
-    def test_carve_buffer_matches_scan_source(self) -> None:
-        """B7: no per-signature resume point in carve_buffer (an embedded PE is reported by both)."""
+    def test_an_embedded_pe_is_reported(self) -> None:
+        """B7: no per-signature resume point: the PE inside another one is its own candidate."""
         import struct
 
         outer = bytearray(fx.pe())
         struct.pack_into("<I", outer, 0x98 + 240 + 40 + 16, 0x800)
         data = fx.slack(bytes(outer[:0x600]) + fx.pe())
 
-        def key(entries: list[dict[str, object]]) -> list[tuple[object, ...]]:
-            return sorted((entry["kind"], entry["offset"], entry["size"], entry["status"]) for entry in entries)
-
-        self.assertEqual(key(carve(data, ("pe",))), key(scan_entries(data, ("pe",), count_rejected=True)[0]))
         self.assertEqual(len(accepted(carve(data, ("pe",)))), 2)
 
     def test_length_sanity_checks(self) -> None:

@@ -27,14 +27,11 @@ from .constants import (
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from .helpers import (
-    _hex_viewer_diff_key,
-    _hex_viewer_diff_values,
     compute_hashes_for_bytes,
     optional_int_for_api,
     stable_payload_sha256,
 )
 from .viewer_core import (
-    build_viewer_trusted_diff_result,
     source_viewer_component_assessment,
     structured_viewer_metadata,
     validation_slot_totals,
@@ -705,24 +702,3 @@ def hex_viewer_core_accuracy_gates(
             ],
         )
     ]
-
-
-def build_hex_viewer_trusted_diff(
-    rapid_rows: Sequence[Mapping[str, object]],
-    trusted_rows: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "hex-viewer-trusted-offset-manifest",
-) -> dict[str, object]:
-    rapid_index = {_hex_viewer_diff_key(row): _hex_viewer_diff_values(row) for row in rapid_rows}
-    trusted_index = {_hex_viewer_diff_key(row): _hex_viewer_diff_values(row) for row in trusted_rows}
-    return build_viewer_trusted_diff_result(
-        profile_version="hex-viewer-trusted-offset-manifest-v1",
-        comparison_id=comparison_id,
-        rapid_index=rapid_index,
-        trusted_index=trusted_index,
-        trusted_tool=trusted_tool,
-        accepted_tools=HEX_VIEWER_TRUSTED_TOOLS,
-        blocker_id=HEX_VIEWER_TRUSTED_DIFF_BLOCKER,
-        compare_fields=("offset", "offset_hex", "hex", "ascii"),
-    )

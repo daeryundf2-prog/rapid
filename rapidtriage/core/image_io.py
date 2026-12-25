@@ -42,23 +42,14 @@ def pillow_8bit_gray(image: Any) -> Any:
     return image
 
 
-def webp_header_size(path: str | Path) -> tuple[int, int] | None:
-    """(width, height) of a WebP from its RIFF header (``VP8 ``/``VP8L``/``VP8X``), without Pillow.
+def webp_size_from_prefix(head: bytes) -> tuple[int, int] | None:
+    """(width, height) from the first 30 bytes of a WebP file or archive member (``VP8 ``/``VP8L``/``VP8X``).
 
     Pillow's WebP plugin builds its decoder when a file is opened, which can commit the whole
     W×H×4 canvas before any size check (a 3 KB lossless 9000×9000 file held ~650 MB), so the size
     of a WebP is read here and Pillow never opens one above the decode ceiling. None when the file
     is not a WebP or its first chunk is not one of the three.
     """
-    try:
-        with open(path, "rb") as handle:
-            return webp_size_from_prefix(handle.read(30))
-    except OSError:
-        return None
-
-
-def webp_size_from_prefix(head: bytes) -> tuple[int, int] | None:
-    """Read the canvas dimensions from the first 30 bytes of a WebP file or archive member."""
     if len(head) < 30 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
         return None
     chunk, data = head[12:16], head[20:30]

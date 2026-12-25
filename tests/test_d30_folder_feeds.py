@@ -67,7 +67,7 @@ class FolderFeedTests(unittest.TestCase):
     def test_replaced_member_during_run_is_recorded_as_failure(self):
         # Checked by identity (a replaced file is a new inode), not by reading it again
         # (PR #198 review P2): the run classified with the archived bytes it hashed.
-        build_bindings = run.run_stage_reuse_bindings
+        build_bindings = run.stage_reuse.run_stage_reuse_bindings
 
         def replace_member(**kwargs):
             feed = self.feeds[0]
@@ -102,8 +102,8 @@ class FolderFeedTests(unittest.TestCase):
 
         with patch("os.open", side_effect=counting_open):
             observed: dict = {}
-            records = run.archive_known_good_feeds([deep], self.output / "archive", observed=observed)
-            _outputs, notes = run.verified_feed_outputs(records, observed)
+            records = run.feed_archive.archive_known_good_feeds([deep], self.output / "archive", observed=observed)
+            _outputs, notes = run.feed_archive.verified_feed_outputs(records, observed)
         self.assertEqual(notes, [])
         self.assertEqual(len(records), 40)
         member_opens = [name for name in opens if Path(name).name.startswith("member")]
@@ -111,7 +111,7 @@ class FolderFeedTests(unittest.TestCase):
         self.assertLess(len(opens), 40 * 3 + 100)
 
     def test_classification_reads_archives_without_reopening_sources(self):
-        records = run.archive_known_good_feeds([self.folder], self.output / "archive")
+        records = run.feed_archive.archive_known_good_feeds([self.folder], self.output / "archive")
         for feed in self.feeds:
             feed.unlink()
         index = load_known_good_hash_feeds([], archived=records)
@@ -124,13 +124,13 @@ class FolderFeedTests(unittest.TestCase):
         digest = hashlib.sha256(b"zipped").hexdigest()
         with zipfile.ZipFile(self.folder / "bundle.zip", "w") as bundle:
             bundle.writestr("list.sha256", digest + "\n")
-        records = run.archive_known_good_feeds([self.folder], self.output / "archive")
+        records = run.feed_archive.archive_known_good_feeds([self.folder], self.output / "archive")
         with patch("tempfile.SpooledTemporaryFile", side_effect=AssertionError("temp copy")):
             index = load_known_good_hash_feeds([], archived=records)
         self.assertIn(digest, index["hashes"]["sha256"])
 
     def test_revised_archive_refuses_classification(self):
-        bindings = run.run_stage_reuse_bindings
+        bindings = run.stage_reuse.run_stage_reuse_bindings
 
         def change_archive(**kwargs):
             archive = self.output / run.KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
@@ -164,7 +164,7 @@ class FolderFeedTests(unittest.TestCase):
         link = self.base / "kg-link.sha256"
         link.symlink_to(self.feeds[0])
         with self.assertRaisesRegex(OSError, "give the real file"):
-            run.archive_known_good_feeds([link], self.output / "archive")
+            run.feed_archive.archive_known_good_feeds([link], self.output / "archive")
 
     def test_folder_member_link_is_refused(self):
         link = self.folder / "alias.sha256"
@@ -188,7 +188,7 @@ class FolderFeedTests(unittest.TestCase):
 
     def test_feed_change_during_output_inventory_fails_the_run_after_writing_its_receipt(self):
         # PR #198 review P2: a failed run still leaves the audit record naming what changed.
-        inventory = run.audited_run_outputs
+        inventory = run.receipt.audited_run_outputs
 
         def inventory_with_revision(*args, **kwargs):
             result = inventory(*args, **kwargs)
@@ -200,11 +200,11 @@ class FolderFeedTests(unittest.TestCase):
                 self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "failed")
         notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]
-        self.assertIn(f"{run.FEED_CHANGED_NOTE}: {self.feeds[0]}", notes)
+        self.assertIn(f"{run.feed_archive.FEED_CHANGED_NOTE}: {self.feeds[0]}", notes)
 
     def test_an_unrelated_file_in_the_feed_folder_does_not_fail_the_run(self):
         # PR #198 review P2: opening the folder in Finder writes .DS_Store (folder mtime changes).
-        inventory = run.audited_run_outputs
+        inventory = run.receipt.audited_run_outputs
 
         def inventory_with_finder(*args, **kwargs):
             result = inventory(*args, **kwargs)
@@ -216,7 +216,7 @@ class FolderFeedTests(unittest.TestCase):
             self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "completed")
         notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]
-        self.assertFalse([note for note in notes if note.startswith(run.FEED_CHANGED_NOTE)])
+        self.assertFalse([note for note in notes if note.startswith(run.feed_archive.FEED_CHANGED_NOTE)])
 
     def test_retry_after_an_unrelated_file_appears_in_the_feed_folder_is_accepted(self):
         from rapidtriage.api.app.models import RunCreateRequest

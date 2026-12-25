@@ -48,7 +48,6 @@ from rapidtriage.core.search_index.hashsets import (
 from rapidtriage.core.search_index.query import (
     QueryError,
     parse_query,
-    required_literal,
 )
 from rapidtriage.core.search_index.regex_guard import (
     ROW_MAX_CHARS,
@@ -199,9 +198,9 @@ class RegexGuardTests(unittest.TestCase):
         }
         for pattern, literal in cases.items():
             with self.subTest(pattern=pattern):
-                self.assertEqual(required_literal(pattern), literal)
+                self.assertEqual(analyze_regex(pattern).literal, literal)
         # IGNORECASE: LIKE folds ASCII only, and Python also matches K/S/I with KELVIN SIGN / LONG S / dotless i.
-        self.assertEqual(required_literal("anydesk", "i"), "anyde")
+        self.assertEqual(analyze_regex("anydesk", ignorecase=True).literal, "anyde")
         self.assertEqual(analyze_regex("(?i)급여대장").literal, "급여대장")
 
     def test_guarded_matcher_bounds_a_hostile_row(self) -> None:

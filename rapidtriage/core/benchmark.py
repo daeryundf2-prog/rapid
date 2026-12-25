@@ -12,8 +12,9 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .docs import write_result
+from .evidence_text import json_sha256
 from .run import run_triage_mode
-from .search import run_unified_search, stable_search_sha256
+from .search import run_unified_search
 
 DEFAULT_BENCHMARK_FILE_COUNT = 100
 DEFAULT_BENCHMARK_KEYWORD = "password"
@@ -38,12 +39,12 @@ def _measure_searches(
     tracemalloc.stop()
 
     search_latencies = []
-    match_hashes = {stable_search_sha256(search_payload.get("matches", []))}
+    match_hashes = {json_sha256(search_payload.get("matches", []))}
     for _ in range(iterations):
         started = time.perf_counter()
         search_payload = run_unified_search(run_output_dir, [keyword], include_ocr=False, limit=50)
         search_latencies.append(time.perf_counter() - started)
-        match_hashes.add(stable_search_sha256(search_payload.get("matches", [])))
+        match_hashes.add(json_sha256(search_payload.get("matches", [])))
     return search_payload, search_latencies, search_peak_memory, len(match_hashes) == 1
 
 

@@ -11,7 +11,11 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.worker import RustWorkerClient, WorkerError, parse_jsonl_records
+from rapidtriage.core.worker import (
+    RustWorkerClient,
+    WorkerError,
+    parse_jsonl_record_line,
+)
 
 
 class RapidTriageWorkerClientTests(unittest.TestCase):
@@ -22,12 +26,13 @@ class RapidTriageWorkerClientTests(unittest.TestCase):
         self.assertIn("--kind", commands["worker-parse"].format_help())
         self.assertIn("--worker", commands["worker-parse"].format_help())
 
-    def test_parse_jsonl_records_separates_records_and_malformed_lines(self) -> None:
-        records, errors = parse_jsonl_records('{"schema":"ArtifactRecordV1"}\nnot-json\n[]\n')
-
-        self.assertEqual(records, [{"schema": "ArtifactRecordV1"}])
-        self.assertEqual(errors[0]["type"], "malformed-jsonl")
-        self.assertEqual(errors[1]["type"], "non-object-jsonl")
+    def test_a_worker_line_is_a_record_a_named_error_or_blank(self) -> None:
+        self.assertEqual(parse_jsonl_record_line('{"schema":"ArtifactRecordV1"}\n', 1), ({"schema": "ArtifactRecordV1"}, None))
+        self.assertEqual(parse_jsonl_record_line("\n", 2), (None, None))
+        for line, kind in (("not-json", "malformed-jsonl"), ("[]", "non-object-jsonl")):
+            record, error = parse_jsonl_record_line(line, 3)
+            self.assertIsNone(record)
+            self.assertEqual((error["type"], error["line_number"]), (kind, 3))
 
     def test_worker_client_reads_successful_jsonl_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

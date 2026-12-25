@@ -4,20 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from ...forensic_accuracy import build_accuracy_gate
-from ...trusted_diff import missing_trusted_diff, trusted_diff_result
+from ...trusted_diff import missing_trusted_diff
 from ...validation_state import move_unrecorded_slots
 from ..constants import (
-    FORENSIC_INTEGRITY_TRUSTED_TOOLS,
     SOURCE_PROVENANCE_GAP_ID,
     SOURCE_PROVENANCE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
 )
 from ..helpers import stable_payload_sha256
 from ..validation_plans import blocked_slot, external_slot, ready_slot
-from .comparison import normalize_integrity_value
 
 
 def build_report_provenance_row_manifest(row: Mapping[str, object]) -> dict[str, object]:
@@ -409,95 +407,3 @@ def report_item_provenance_core_accuracy_gates(
             ],
         )
     ]
-
-
-def build_report_provenance_trusted_diff(
-    rapid_rows: Sequence[Mapping[str, object]],
-    trusted_rows: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "report-provenance-manifest",
-) -> dict[str, object]:
-    mismatches = compare_indexed_integrity_rows(
-        index_provenance_rows(rapid_rows),
-        index_provenance_rows(trusted_rows),
-        fields=(
-            "source_path",
-            "hashes",
-            "record_hashes",
-            "parser",
-            "parser_version",
-            "review_status",
-            "reportability",
-            "provenance_row_hash",
-            "field_presence_hash",
-            "completeness_score",
-            "manifest_hash",
-        ),
-    )
-    return trusted_diff_result(
-        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
-        gap_id=SOURCE_PROVENANCE_GAP_ID,
-        blocker=SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
-        trusted_tool=trusted_tool,
-        compared_fields=[
-            "target_citation_id",
-            "source_path",
-            "hashes",
-            "parser",
-            "review_status",
-            "reportability",
-            "provenance_row_hash",
-            "field_presence_hash",
-            "completeness_score",
-            "manifest_hash",
-        ],
-        mismatches=mismatches,
-    )
-
-
-def compare_indexed_integrity_rows(
-    rapid_index: Mapping[str, Mapping[str, object]],
-    trusted_index: Mapping[str, Mapping[str, object]],
-    *,
-    fields: Sequence[str],
-) -> list[dict[str, object]]:
-    mismatches: list[dict[str, object]] = []
-    for key, trusted_row in sorted(trusted_index.items()):
-        rapid_row = rapid_index.get(key)
-        if rapid_row is None:
-            mismatches.append({"id": key, "field": "row", "rapid": None, "trusted": "present"})
-            continue
-        for field in fields:
-            rapid_value = normalize_integrity_value(rapid_row.get(field))
-            trusted_value = normalize_integrity_value(trusted_row.get(field))
-            if rapid_value != trusted_value:
-                mismatches.append({"id": key, "field": field, "rapid": rapid_value, "trusted": trusted_value})
-    for key in sorted(set(rapid_index) - set(trusted_index)):
-        mismatches.append({"id": key, "field": "row", "rapid": "present", "trusted": None})
-    return mismatches
-
-
-def index_provenance_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
-    indexed: dict[str, Mapping[str, object]] = {}
-    for row in rows:
-        key = str(row.get("target_citation_id") or row.get("review_citation_id") or row.get("source_path") or "")
-        if not key:
-            continue
-        indexed[key] = {
-            "source_path": row.get("source_path"),
-            "hashes": row.get("hashes"),
-            "record_hashes": row.get("record_hashes"),
-            "parser": row.get("parser"),
-            "parser_version": row.get("parser_version"),
-            "review_status": row.get("review_status"),
-            "reportability": row.get("reportability"),
-            "provenance_row_hash": row.get("provenance_row_hash"),
-            "field_presence_hash": (row.get("provenance_manifest") or {}).get("field_presence_hash")
-            if isinstance(row.get("provenance_manifest"), Mapping)
-            else "",
-            "completeness_score": (row.get("provenance_manifest") or {}).get("completeness_score")
-            if isinstance(row.get("provenance_manifest"), Mapping)
-            else None,
-            "manifest_hash": row.get("provenance_manifest_hash"),
-        }
-    return indexed

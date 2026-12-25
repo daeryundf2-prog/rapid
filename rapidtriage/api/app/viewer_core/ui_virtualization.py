@@ -334,26 +334,3 @@ def missing_ui_virtualization_trusted_diff() -> dict[str, object]:
         "blocker": UI_VIRTUALIZATION_TRUSTED_DIFF_BLOCKER_79,
         "required_trusted_tools": sorted(UI_VIRTUALIZATION_TRUSTED_TOOLS),
     }
-
-
-def build_ui_virtualization_trusted_diff(
-    rapid_metadata: Mapping[str, object],
-    trusted_metadata: Mapping[str, object],
-    *,
-    trusted_tool: str = "ui-virtualization-manifest",
-) -> dict[str, object]:
-    compared_fields = ["label", "total_rows", "visible_rows", "api_pagination", "row_window_id", "manifest_hash"]
-    mismatches = [
-        {"field": field, "rapid": rapid_metadata.get(field), "trusted": trusted_metadata.get(field)}
-        for field in compared_fields
-        if rapid_metadata.get(field) != trusted_metadata.get(field)
-    ]
-    status = "pass" if trusted_metadata and not mismatches and trusted_tool in UI_VIRTUALIZATION_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["ui_virtualization"]],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else UI_VIRTUALIZATION_TRUSTED_DIFF_BLOCKER_79,
-    }

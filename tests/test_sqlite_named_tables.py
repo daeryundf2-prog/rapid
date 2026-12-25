@@ -8,10 +8,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from rapidtriage.api.app.sqlite.database import (
-    first_sqlite_table_name,
-    list_sqlite_tables,
-)
+from rapidtriage.api.app.sqlite.database import list_sqlite_tables
 from rapidtriage.artifacts._shared import sqlite_table_names
 from rapidtriage.core.source_reader import sqlite_tables
 
@@ -31,7 +28,6 @@ class SqliteNamedTableTests(unittest.TestCase):
                 for reader in (list_sqlite_tables, sqlite_table_names, sqlite_tables.list_sqlite_tables):
                     with self.subTest(reader.__module__):
                         self.assertEqual(reader(connection), ["sqlitebackup"])
-            self.assertEqual(first_sqlite_table_name(path), "sqlitebackup")
 
 
 if __name__ == "__main__":

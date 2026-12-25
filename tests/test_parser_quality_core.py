@@ -31,14 +31,11 @@ from rapidtriage.core.docs import extract_document_text, run_docs_search
 from rapidtriage.core.files import classify_file_categories, run_files_scan
 from rapidtriage.core.filetime import (
     datetime_to_filetime,
-    filetime_fields,
     filetime_to_datetime,
     filetime_to_iso,
     filetime_to_iso_7,
-    normalize_iso_utc,
     plausibility,
     unix_to_iso,
-    webkit_to_iso,
 )
 from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.run.checkpoints import refresh_checkpoint_output_state
@@ -241,14 +238,11 @@ class FiletimeTests(unittest.TestCase):
         ticks = 133_000_000_001_234_567
         self.assertEqual(filetime_to_iso(ticks), "2022-06-18T04:26:40.123456+00:00")
         self.assertEqual(filetime_to_iso_7(ticks), "2022-06-18T04:26:40.1234567Z")
-        self.assertEqual(filetime_fields("run_time_1", ticks), {"run_time_1": filetime_to_iso(ticks), "run_time_1_100ns": ticks})
         moment = filetime_to_datetime(ticks)
         assert moment is not None
         self.assertEqual(datetime_to_filetime(moment), ticks - 7)  # datetime keeps microseconds only
         self.assertIsNone(filetime_to_iso(0))
         self.assertEqual(unix_to_iso(-86400), "1969-12-31T00:00:00+00:00")
-        self.assertEqual(webkit_to_iso(13_300_000_000_000_000), "2022-06-18T04:26:40+00:00")
-        self.assertEqual(normalize_iso_utc("2020-01-01T09:00:00.1234567+09:00"), "2020-01-01T00:00:00.123456+00:00")
         self.assertEqual(plausibility(dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)), "before-min")
         self.assertEqual(plausibility(dt.datetime(2104, 1, 1, tzinfo=dt.timezone.utc)), "future")
 

@@ -7,15 +7,9 @@ from .app_activity import (
     build_activity_style_row_records,
     collect_activity_notification_uwp_artifacts,
 )
-from .constants import WMI_SCAN_LIMIT
 from .defender import DEFENDER_SUPPORT_ROOT, collect_defender_support
 from .explorer_cache import collect_explorer_cache_artifacts
-from .network import (
-    HOSTS_MAX_BYTES,
-    collect_hosts_file,
-    hosts_redirect_kind,
-    hosts_risk_flags,
-)
+from .network import collect_hosts_file, hosts_redirect_kind, hosts_risk_flags
 from .profile_attribution import windows_user_profile_attribution
 from .provider import WindowsSystemArtifactsProvider
 from .remote_control import (
@@ -45,16 +39,14 @@ from .strings import (
     unique_strings,
 )
 from .tasks import TASKS_ROOT, collect_task_scheduler
-from .trusted_diff import build_system_trusted_diff
 from .values import decode_text_auto, parse_key_value_file, preview_text
 from .web_logs import web_request_basename_sources
 from .webshell import (
     collect_webshell_and_server_log_artifacts,
     webshell_semantic_profile,
 )
-from .wer import collect_wer_reports, parse_minidump_header, wer_time_to_iso
+from .wer import collect_wer_reports, wer_time_to_iso
 from .wmi import (
-    WMI_PERSISTENCE_CANDIDATE_LIMIT,
     WMI_PERSISTENCE_CLASS_MARKERS,
     collect_wmi_repository,
     wmi_persistence_candidates,
@@ -64,22 +56,18 @@ from .zone_identifier import ZONE_IDENTIFIER_PATTERN, collect_zone_identifier_ad
 
 __all__ = [
     "DEFENDER_SUPPORT_ROOT",
-    "HOSTS_MAX_BYTES",
     "IP_RE",
     "REMOTE_CONTROL_PRODUCTS",
     "REMOTE_CONTROL_SCAN_LIMIT",
     "TASKS_ROOT",
     "URL_RE",
-    "WMI_PERSISTENCE_CANDIDATE_LIMIT",
     "WMI_PERSISTENCE_CLASS_MARKERS",
-    "WMI_SCAN_LIMIT",
     "ZONE_IDENTIFIER_PATTERN",
     "WindowsSystemArtifactsProvider",
     "_extract_ascii_strings_python",
     "_extract_utf16_strings_python",
     "_string_extraction_native",
     "build_activity_style_row_records",
-    "build_system_trusted_diff",
     "collect_activity_notification_uwp_artifacts",
     "collect_defender_support",
     "collect_explorer_cache_artifacts",
@@ -97,7 +85,6 @@ __all__ = [
     "hosts_risk_flags",
     "normalize_sqlite_time_value",
     "parse_key_value_file",
-    "parse_minidump_header",
     "parse_setupapi_usb_entries",
     "preview_text",
     "read_prefix",

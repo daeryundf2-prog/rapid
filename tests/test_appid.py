@@ -19,7 +19,7 @@ from rapidtriage.artifacts.windows.recent_files import (
     build_appid_index,
     prefetch_device_path_to_drive,
 )
-from rapidtriage.core.appid import appid_candidates, appid_for_path, resolve_appid
+from rapidtriage.core.appid import appid_candidates, appid_for_path
 from tests.windows_artifact_fixtures import build_minimal_lnk
 
 #: 공개된 AppID. 알고리즘이 맞는지 이 값들로 확인한다
@@ -57,20 +57,6 @@ class AppIdAlgorithmTests(unittest.TestCase):
         hashed = [form for _appid, form in appid_candidates(r"C:\Program Files\App\app.exe")]
         self.assertIn(r"{6D809377-6AF0-444B-8957-A3773F02200E}\App\app.exe", hashed)
         self.assertIn(r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\App\app.exe", hashed)
-
-    def test_resolve_returns_none_when_the_path_was_never_seen(self) -> None:
-        """증거에서 그 실행 파일을 보지 못했으면 말할 수 있는 것이 없다."""
-        self.assertIsNone(resolve_appid("9b9cdc69c1c24e2b", [r"C:\Windows\System32\cmd.exe"]))
-
-    def test_resolve_reports_what_it_matched_on(self) -> None:
-        matched = resolve_appid("9b9cdc69c1c24e2b", [r"c:\windows\system32\notepad.exe"])
-        assert matched is not None
-        self.assertEqual(matched["application_name"], "notepad.exe")
-        self.assertEqual(matched["appid_match_basis"], "crc64-of-evidence-path")
-        self.assertEqual(
-            matched["appid_hashed_form"],
-            r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe",
-        )
 
     def test_empty_and_quoted_paths_do_not_crash(self) -> None:
         self.assertEqual(appid_candidates(""), [])

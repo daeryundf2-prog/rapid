@@ -50,7 +50,7 @@ RecentApps (``Search\\RecentApps``, Windows 10 1607-1709 only):
 NetworkList dates are SYSTEMTIME in *local* wall-clock time: they are kept
 without an offset (``timestamp_timezone = local-unknown``). Each decoder is
 isolated (one corrupt key never stops the others) and every type is capped at
-:data:`MAX_DEPTH_ROWS_PER_TYPE` rows per source.
+:data:`~.constants.MAX_DEPTH_ROWS_PER_TYPE` rows per source.
 """
 
 from __future__ import annotations
@@ -58,9 +58,6 @@ from __future__ import annotations
 from .constants import (
     DEPTH_ARTIFACT_TYPES,
     EXPLORER,
-    MAX_DEPTH_KEYS_PER_DECODER,
-    MAX_DEPTH_ROWS_PER_TYPE,
-    MAX_EXPORT_VALUE_CHARS,
     NETWORKLIST,
     R5_DEPTH_ARTIFACT_TYPES,
     RECENT_APPS_ARTIFACT_TYPES,
@@ -96,9 +93,6 @@ __all__ = [
     "DECODERS_BY_HIVE",
     "DEPTH_ARTIFACT_TYPES",
     "EXPLORER",
-    "MAX_DEPTH_KEYS_PER_DECODER",
-    "MAX_DEPTH_ROWS_PER_TYPE",
-    "MAX_EXPORT_VALUE_CHARS",
     "NETWORKLIST",
     "R5_DEPTH_ARTIFACT_TYPES",
     "RECENT_APPS_ARTIFACT_TYPES",

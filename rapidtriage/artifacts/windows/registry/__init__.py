@@ -9,7 +9,6 @@ from ..._shared import (
     read_u16,
     read_u32,
     read_u64,
-    sha256_text,
 )
 from ..._shared import stable_json_sha256_lossy as stable_registry_json_sha256
 from ..registry_depth import RegistryValueMap
@@ -46,8 +45,6 @@ from .provider import WindowsRegistryProvider, collect_registry_hive
 from .recovery import (
     _RegistryRecoveryIndex,
     is_secret_value_cell,
-    nearest_preceding_key,
-    registry_allocator_neighbor_context,
     registry_neighbor_cell_summary,
     registry_value_data_preview,
 )
@@ -58,7 +55,6 @@ from .transaction_logs import (
     registry_transaction_disclosure,
     registry_transaction_log_evidence,
 )
-from .trusted_diff import build_registry_deleted_cell_diff, build_registry_key_tree_diff
 from .values import (
     decode_registry_value_data,
     filetime_to_iso_ticks,
@@ -77,8 +73,6 @@ __all__ = [
     "RustRegistryHive",
     "WindowsRegistryProvider",
     "_RegistryRecoveryIndex",
-    "build_registry_deleted_cell_diff",
-    "build_registry_key_tree_diff",
     "build_registry_record",
     "candidate_registry_hive_paths",
     "collect_reg_export",
@@ -94,14 +88,12 @@ __all__ = [
     "is_secret_value_cell",
     "iter_registry_cell_candidates",
     "iter_registry_free_cell_candidates",
-    "nearest_preceding_key",
     "parse_registry_hive_header",
     "parse_registry_nk_cell",
     "parse_registry_vk_cell",
     "read_u16",
     "read_u32",
     "read_u64",
-    "registry_allocator_neighbor_context",
     "registry_analyst_review_profile",
     "registry_hive_mount",
     "registry_native_summary_facts",
@@ -113,6 +105,5 @@ __all__ = [
     "registry_value_text",
     "registry_value_type_name",
     "resolve_current_control_set",
-    "sha256_text",
     "stable_registry_json_sha256",
 ]

@@ -85,7 +85,6 @@ TIME_FIELDS = (
     "fn_accessed_at",
     "fn_mft_modified_at",
 )
-NTFS_ENTRY_KEYS = ("entry_number", *TIME_FIELDS, "in_use", "is_deleted", "attributes")
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
 PREFIX_SAMPLE_ROWS = 200_000

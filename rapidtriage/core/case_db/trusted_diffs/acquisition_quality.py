@@ -5,10 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
-from ...trusted_diff import missing_trusted_diff, trusted_diff_result
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     ACQUISITION_METADATA_TRUSTED_DIFF_BLOCKER_96,
-    ACQUISITION_QUALITY_TRUSTED_TOOLS,
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98,
     CONTAMINATION_WARNING_TRUSTED_DIFF_BLOCKER_99,
@@ -17,7 +16,6 @@ from ..constants import (
     TIMEZONE_VALIDATION_TRUSTED_DIFF_BLOCKER_97,
     WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
-from .comparison import normalized_mismatches
 
 
 def missing_acquisition_metadata_trusted_diff() -> dict[str, object]:
@@ -49,95 +47,6 @@ def missing_contamination_warning_trusted_diff() -> dict[str, object]:
         EVIDENCE_CONTAMINATION_WARNING_GAP_ID,
         CONTAMINATION_WARNING_TRUSTED_DIFF_BLOCKER_99,
         trusted_tool="contamination-checklist",
-    )
-
-
-def build_acquisition_metadata_trusted_diff(
-    rapid_record: Mapping[str, object],
-    trusted_record: Mapping[str, object],
-    *,
-    trusted_tool: str = "signed-acquisition-handoff",
-) -> dict[str, object]:
-    compared_fields = [
-        "records",
-        "missing_required_fields",
-        "acquisition_metadata_handoff_manifest_hash",
-        "acquisition_field_completion_matrix_hash",
-    ]
-    mismatches = normalized_mismatches(rapid_record, trusted_record, compared_fields)
-    return trusted_diff_result(
-        trusted_tools=ACQUISITION_QUALITY_TRUSTED_TOOLS,
-        gap_id=WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
-        blocker=ACQUISITION_METADATA_TRUSTED_DIFF_BLOCKER_96,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=mismatches,
-    )
-
-
-def build_timezone_validation_trusted_diff(
-    rapid_validation: Mapping[str, object],
-    trusted_validation: Mapping[str, object],
-    *,
-    trusted_tool: str = "timezone-normalization-matrix",
-) -> dict[str, object]:
-    compared_fields = [
-        "summary",
-        "samples",
-        "timezone_normalization_manifest_hash",
-        "parser_assumption_matrix_hash",
-        "time_semantics_manifest_hash",
-    ]
-    mismatches = normalized_mismatches(rapid_validation, trusted_validation, compared_fields)
-    return trusted_diff_result(
-        trusted_tools=ACQUISITION_QUALITY_TRUSTED_TOOLS,
-        gap_id=TIMEZONE_NORMALIZATION_GAP_ID,
-        blocker=TIMEZONE_VALIDATION_TRUSTED_DIFF_BLOCKER_97,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=mismatches,
-    )
-
-
-def build_clock_skew_trusted_diff(
-    rapid_analysis: Mapping[str, object],
-    trusted_analysis: Mapping[str, object],
-    *,
-    trusted_tool: str = "clock-skew-baseline",
-) -> dict[str, object]:
-    compared_fields = ["summary", "warnings", "clock_skew_baseline_manifest_hash", "clock_skew_range_matrix_hash"]
-    mismatches = normalized_mismatches(rapid_analysis, trusted_analysis, compared_fields)
-    return trusted_diff_result(
-        trusted_tools=ACQUISITION_QUALITY_TRUSTED_TOOLS,
-        gap_id=CLOCK_SKEW_ANALYSIS_GAP_ID,
-        blocker=CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=mismatches,
-    )
-
-
-def build_contamination_warning_trusted_diff(
-    rapid_warnings: Mapping[str, object],
-    trusted_warnings: Mapping[str, object],
-    *,
-    trusted_tool: str = "contamination-checklist",
-) -> dict[str, object]:
-    compared_fields = [
-        "summary",
-        "warnings",
-        "contamination_checklist_manifest_hash",
-        "warning_review_matrix_hash",
-        "contamination_acquisition_context_manifest_hash",
-    ]
-    mismatches = normalized_mismatches(rapid_warnings, trusted_warnings, compared_fields)
-    return trusted_diff_result(
-        trusted_tools=ACQUISITION_QUALITY_TRUSTED_TOOLS,
-        gap_id=EVIDENCE_CONTAMINATION_WARNING_GAP_ID,
-        blocker=CONTAMINATION_WARNING_TRUSTED_DIFF_BLOCKER_99,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=mismatches,
     )
 
 

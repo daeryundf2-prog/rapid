@@ -18,11 +18,9 @@ from .fingerprint import (
 )
 from .manifests import (
     build_incremental_indexing_manifest,
-    build_incremental_indexing_trusted_diff,
     build_incremental_indexing_validation_plan,
     build_incremental_reuse_decision_manifest,
     incremental_file_records_head_hash,
-    incremental_fingerprint_diff_value,
     incremental_indexing_assessment,
     incremental_indexing_core_accuracy_gates,
 )
@@ -39,7 +37,6 @@ from .stage_json import (
 __all__ = [
     "STAGE_REUSE_PROFILE_VERSION",
     "build_incremental_indexing_manifest",
-    "build_incremental_indexing_trusted_diff",
     "build_incremental_indexing_validation_plan",
     "build_incremental_reuse_decision_manifest",
     "build_incremental_reuse_plan",
@@ -52,7 +49,6 @@ __all__ = [
     "incremental_file_record_index",
     "incremental_file_records_head_hash",
     "incremental_fingerprint_content_hashed",
-    "incremental_fingerprint_diff_value",
     "incremental_fingerprints_equivalent",
     "incremental_indexing_assessment",
     "incremental_indexing_core_accuracy_gates",

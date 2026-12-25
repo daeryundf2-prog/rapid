@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
-from ...core.trusted_diff import compare_trusted_rows
 from .._shared import mapping_field
 from .constants import (
     MEDIA_NATIVE_CAPABILITIES,
@@ -266,61 +264,3 @@ def missing_media_trusted_diffs() -> dict[str, dict[str, object]]:
 
 def trusted_media_diff_passed(trusted_diffs: Mapping[str, object], number: int) -> bool:
     return mapping_field(trusted_diffs, str(number)).get("status") == "pass"
-
-
-def build_media_trusted_diff(
-    number: int,
-    rapid_rows: Sequence[Mapping[str, object]],
-    trusted_rows: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-) -> dict[str, object]:
-    blocker = MEDIA_TRUSTED_DIFF_BLOCKERS.get(number, "media-trusted-diff-required")
-    rapid_index = index_media_trusted_rows(number, rapid_rows)
-    trusted_index = index_media_trusted_rows(number, trusted_rows)
-    return compare_trusted_rows(
-        rapid_index,
-        trusted_index,
-        trusted_tool=trusted_tool,
-        recognized_tools=MEDIA_TRUSTED_TOOLS,
-        mode="media-trusted-diff-v1",
-        key_label="row_key",
-        failed_decision="do-not-use-media-output-as-report-grade-finding",
-        blockers=[blocker],
-        identity=(),
-        gap_id=f"#{number}",
-        every_field=True,
-    )
-
-
-def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    indexed: dict[str, dict[str, str]] = {}
-    for row in rows:
-        path = str(row.get("source_path") or row.get("path") or "")
-        key = hashlib.sha256(path.encode("utf-8", errors="replace")).hexdigest()[:16] if path else str(row.get("entry_name") or row.get("name") or "")
-        if not key:
-            continue
-        if number == 56:
-            hashes = mapping_field(row, "hashes")
-            indexed[key] = {
-                "sha256": str(hashes.get("sha256") or row.get("source_sha256") or ""),
-                "width": str(row.get("width") or ""),
-                "height": str(row.get("height") or ""),
-                "perceptual_hash": str(row.get("perceptual_hash") or ""),
-                "similarity_bucket": str(row.get("similarity_bucket") or ""),
-            }
-        elif number == 58:
-            indexed[key] = {
-                "source_sha256": str(row.get("source_sha256") or row.get("sha256") or ""),
-                "sidecar_sha256": str(row.get("sidecar_sha256") or row.get("sha256") or ""),
-                "text_sha256": str(row.get("text_sha256") or ""),
-                "engine": str(row.get("engine") or ""),
-            }
-        else:
-            indexed[key] = {
-                "language_hint": str(row.get("language_hint") or row.get("source_language") or ""),
-                "text_sha256": str(row.get("text_sha256") or ""),
-                "translation_sha256": str(row.get("translation_sha256") or row.get("sha256") or ""),
-                "review_status": str(row.get("review_status") or row.get("validation_status") or ""),
-            }
-    return indexed

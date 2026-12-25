@@ -8,9 +8,9 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
-from ..trusted_diff import canonical_mismatches, trusted_diff_result
 from ..validation_state import move_unrecorded_slots
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
@@ -18,7 +18,6 @@ from .constants import (
     COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     COURT_EXHIBIT_TRUSTED_TOOLS,
-    stable_payload_sha256,
 )
 
 
@@ -436,25 +435,3 @@ def missing_court_exhibit_trusted_diff() -> dict[str, object]:
         "blocker": COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
         "required_trusted_tools": sorted(COURT_EXHIBIT_TRUSTED_TOOLS),
     }
-
-
-def build_court_exhibit_trusted_diff(
-    rapid_index: Mapping[str, object],
-    trusted_index: Mapping[str, object],
-    *,
-    trusted_tool: str = "court-exhibit-checklist",
-) -> dict[str, object]:
-    compared_fields = (
-        "exhibits",
-        "output_hashes",
-        "court_exhibit_manifest_hash",
-        "court_exhibit_report_grade_validation_plan_hash",
-    )
-    return trusted_diff_result(
-        trusted_tools=COURT_EXHIBIT_TRUSTED_TOOLS,
-        gap_id=COURT_EXHIBIT_EXPORT_GAP_ID,
-        blocker=COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=canonical_mismatches(rapid_index, trusted_index, compared_fields),
-    )

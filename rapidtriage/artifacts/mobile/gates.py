@@ -5,7 +5,6 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.report_grade import as_list, as_mapping
-from ...core.trusted_diff import compare_trusted_rows
 from .._shared import optional_text
 from ..review import build_forensic_review
 from .constants import (
@@ -19,7 +18,6 @@ from .constants import (
     MOBILE_NATIVE_CAPABILITIES,
     MOBILE_REPORT_GRADE_BLOCKERS,
     MOBILE_TRUSTED_DIFF_BLOCKERS,
-    MOBILE_TRUSTED_TOOLS,
     PARSER_VERSION,
 )
 from .helpers import (
@@ -28,9 +26,6 @@ from .helpers import (
     mobile_validation_matrix,
     normalize_keys,
     source_record_id,
-)
-from .manifests import (
-    index_mobile_trusted_rows,
 )
 from .validation_plans import manifest_refs
 from .vendor import (
@@ -98,30 +93,6 @@ def build_mobile_export_source_profile(
         "warnings": warnings,
         "reporting_status": "triage-import-not-commercial-schema-validation",
     }
-
-
-def build_mobile_trusted_diff(
-    number: int,
-    rapid_rows: list[Mapping[str, object]],
-    trusted_rows: list[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-) -> dict[str, object]:
-    blocker = MOBILE_TRUSTED_DIFF_BLOCKERS.get(number, "mobile-trusted-diff-required")
-    rapid_index = index_mobile_trusted_rows(rapid_rows)
-    trusted_index = index_mobile_trusted_rows(trusted_rows)
-    return compare_trusted_rows(
-        rapid_index,
-        trusted_index,
-        trusted_tool=trusted_tool,
-        recognized_tools=MOBILE_TRUSTED_TOOLS,
-        mode="mobile-trusted-diff-v1",
-        key_label="mobile_row_key",
-        failed_decision="do-not-use-mobile-output-as-final",
-        blockers=[blocker],
-        identity={"event_type", "source_record_id", "message_id", "file_id", "table"},
-        gap_id=f"#{number}",
-    )
 
 
 def mobile_native_capabilities(artifact_type: str) -> dict[str, object]:

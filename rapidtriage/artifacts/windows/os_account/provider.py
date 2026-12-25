@@ -14,6 +14,7 @@ from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
 from ..._walk import iter_evidence_paths
 from ..legacy_formats import ACCOUNT, unread_legacy_notes
+from ..registry_depth import decode_export_bytes
 from .account_records import build_account_lifecycle_records
 from .constants import (
     ACCOUNT_HINT_KEYS,
@@ -27,7 +28,6 @@ from .principals import normalized_group_memberships
 from .reg_hints import parse_registry_hints
 from .sam_candidates import collect_sam_hive_candidates
 from .system_security_records import build_system_security_records
-from .values import decode_reg_export
 
 
 class WindowsOsAccountProvider:
@@ -106,7 +106,7 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             yield source
             continue
         raw, source_hashes = source.read(), source.hashes
-        text = decode_reg_export(raw)
+        text = decode_export_bytes(raw)
         if not any(hint.lower() in text.lower() for hint in ACCOUNT_HINT_KEYS):
             continue
         hints = parse_registry_hints(text)

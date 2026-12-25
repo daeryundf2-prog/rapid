@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
-from .accuracy import build_media_trusted_diff, media_core_accuracy_gates
 from .av_sidecars import media_sidecar_candidates
 from .byte_scan import (
     _media_scanner,
@@ -47,11 +46,9 @@ from .pixels import (
     average_hash,
     color_signature,
     cv2,
-    decode_image,
     decode_image_bytes,
     header_pixel_size,
     image_decoder_available,
-    open_evidence_image,
     opencv_decode_refusal,
     pillow_8bit_gray,
     pillow_decode_as_bgr,
@@ -99,12 +96,10 @@ __all__ = [
     "build_image_record",
     "build_korean_ocr_translation_report_grade_validation_plan",
     "build_media_av_record",
-    "build_media_trusted_diff",
     "clear_sibling_stems_cache",
     "color_signature",
     "contains_hangul",
     "cv2",
-    "decode_image",
     "decode_image_bytes",
     "entropy_from_counts",
     "exif_gps_map_review_profile",
@@ -116,11 +111,9 @@ __all__ = [
     "language_hint_for_text",
     "load_ocr_sidecar",
     "media_authenticity_profile",
-    "media_core_accuracy_gates",
     "media_review_risk_flags",
     "media_sidecar_candidates",
     "ocr_quality_metrics",
-    "open_evidence_image",
     "opencv_decode_refusal",
     "parse_psd_xmp",
     "pillow_8bit_gray",

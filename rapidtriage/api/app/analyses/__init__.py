@@ -40,11 +40,10 @@ import time
 from fastapi import HTTPException
 
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV, ANALYSIS_ROOTS_ENV
-from ....core.run.plan import boot_id, owner_record, pid_alive, utc_now
+from ....core.run.plan import boot_id
 from .browse import browse_analysis_scope, browse_server_roots
 from .context import AnalysisContext, AnalysisOwner, AnalysisSpec
 from .path_policy import (
-    _link_target,
     _root_forms,
     _under_any,
     confine_path,
@@ -70,12 +69,10 @@ from .state import (
     ACTIVE_STATUSES,
     ALREADY_RUNNING_MESSAGE,
     ANALYSIS_ID_PATTERN,
-    PROGRESS_WRITE_INTERVAL_SECONDS,
     RESTART_MESSAGE,
     ROWS_FILE_NAME,
     RUN_READY_STATUSES,
     RUNNING_PERCENT_CAP,
-    TERMINAL_REPLACE_ATTEMPTS,
     AnalysisFailure,
     analyses_root,
     analysis_directory,
@@ -92,13 +89,11 @@ __all__ = [
     "ANALYSIS_OUTPUT_ROOTS_ENV",
     "ANALYSIS_ROOTS_ENV",
     "ANALYSIS_RUNNER",
-    "PROGRESS_WRITE_INTERVAL_SECONDS",
     "RESTART_MESSAGE",
     "ROWS_FILE_NAME",
     "RUNNING_PERCENT_CAP",
     "RUN_READY_STATUSES",
     "TERMINAL_HOOKS",
-    "TERMINAL_REPLACE_ATTEMPTS",
     "AnalysisContext",
     "AnalysisFailure",
     "AnalysisOwner",
@@ -108,7 +103,6 @@ __all__ = [
     "DaemonWorkerPool",
     "HTTPException",
     "RunScope",
-    "_link_target",
     "_root_forms",
     "_under_any",
     "analyses_root",
@@ -125,8 +119,6 @@ __all__ = [
     "get_spec",
     "lexical_absolute_path",
     "os",
-    "owner_record",
-    "pid_alive",
     "public_state",
     "read_analysis_row",
     "read_analysis_rows",
@@ -135,7 +127,6 @@ __all__ = [
     "same_folder_spelling",
     "time",
     "under_configured_roots",
-    "utc_now",
     "with_josa",
     "write_terminal_json",
 ]

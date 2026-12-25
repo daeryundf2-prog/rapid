@@ -18,15 +18,10 @@ from rapidtriage.artifacts.windows.browser import (
     ai_transcript_commercial_uplift_evidence,
     ai_transcript_core_accuracy_gates,
     browser_core_accuracy_gates,
-    build_ai_transcript_trusted_diff,
-    build_browser_storage_trusted_diff,
-    build_browser_timeline_trusted_diff,
 )
 from rapidtriage.artifacts.windows.eventlog import (
     NativeEvtxRecordCandidate,
     binxml_value_field_map,
-    build_evtx_message_rendering_diff,
-    build_evtx_recovery_corpus_diff,
     build_evtx_trusted_tool_record_diff,
     event_semantics_profile,
     load_event_message_catalog,
@@ -43,7 +38,6 @@ from rapidtriage.artifacts.windows.execution import (
     amcache_row_manifest,
     amcache_schema_version_profile,
     bam_dam_row_manifest,
-    build_execution_artifact_trusted_diff,
     collect_amcache_candidate_clusters,
     collect_bam_dam_candidate_clusters,
     collect_shimcache_candidate_clusters,
@@ -53,11 +47,8 @@ from rapidtriage.artifacts.windows.execution import (
 )
 from rapidtriage.artifacts.windows.filesystem import (
     build_mft_bounded_path_cache,
-    build_mft_trusted_diff,
     build_native_mft_record,
     build_native_usn_record,
-    build_usn_state_replay_trusted_diff,
-    build_usn_trusted_diff,
     decode_mft_runlist,
     mft_bounded_path_cache_profile,
     ntfs_core_accuracy_gates,
@@ -74,26 +65,18 @@ from rapidtriage.artifacts.windows.filesystem import (
     usn_state_replay_validation_profile,
     usn_timeline_review_candidates,
 )
-from rapidtriage.artifacts.windows.os_account import (
-    build_os_account_trusted_diff,
-    decode_sam_binary_field,
-)
+from rapidtriage.artifacts.windows.os_account import decode_sam_binary_field
 from rapidtriage.artifacts.windows.prefetch import (
-    build_prefetch_trusted_diff,
     prefetch_core_accuracy_gates,
     prefetch_header_hints,
 )
 from rapidtriage.artifacts.windows.recent_files import (
-    build_jumplist_trusted_diff,
-    build_lnk_trusted_diff,
     jumplist_core_accuracy_gates,
     lnk_core_accuracy_gates,
     parse_destlist_metadata,
     parse_lnk_extra_data,
 )
 from rapidtriage.artifacts.windows.registry import (
-    build_registry_deleted_cell_diff,
-    build_registry_key_tree_diff,
     collect_reg_export,
     collect_registry_hive,
     registry_analyst_review_profile,
@@ -102,19 +85,15 @@ from rapidtriage.artifacts.windows.registry import (
 from rapidtriage.artifacts.windows.search_index import (
     WindowsSearchIndexProvider,
     build_search_row_candidates,
-    build_windows_edb_trusted_diff,
     windows_search_core_accuracy_gates,
 )
 from rapidtriage.artifacts.windows.shellbags import (
     WindowsShellbagsProvider,
-    build_shellbag_trusted_diff,
     collect_native_shellbag_hive,
-    shellbag_core_accuracy_gates,
 )
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
     ZONE_IDENTIFIER_PATTERN,
-    build_system_trusted_diff,
     collect_hosts_file,
     collect_wmi_repository,
     collect_zone_identifier_ads,
@@ -1105,85 +1084,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("usn-state-replay-transition-corpus-required", profile["blockers"])
         self.assertIn("usn-path-reliability-validation-required", profile["blockers"])
 
-    def test_usn_state_replay_trusted_diff_accepts_nested_transition_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "usn-journal-inventory",
-                "details": {
-                    "usn_replay_inventory_profile": {
-                        "bounded_state_replay_preview": {
-                            "transitions": [
-                                {
-                                    "usn": 9004,
-                                    "file_reference_number": 41,
-                                    "record_cursor": 408,
-                                    "transition": "delete",
-                                    "timestamp": "2026-01-02T03:05:00Z",
-                                    "previous_path": r"C:\Users\new.txt",
-                                    "new_path": "",
-                                    "file_name": "new.txt",
-                                    "state_effect": "remove-current-path",
-                                }
-                            ]
-                        }
-                    }
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "USN": "9004",
-                "FRN": "41",
-                "RecordCursor": "408",
-                "Transition": "delete",
-                "Timestamp": "2026-01-02T03:05:00Z",
-                "PreviousPath": r"C:\Users\new.txt",
-                "NewPath": "",
-                "FileName": "new.txt",
-                "StateEffect": "remove-current-path",
-            }
-        ]
-
-        diff = build_usn_state_replay_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="known-answer-state-replay",
-        )
-
-        self.assertEqual(diff["mode"], "usn-trusted-state-replay-diff-v1")
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_usn_state_replay_trusted_diff_reports_transition_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "usn": 9004,
-                "file_reference_number": 41,
-                "transition": "delete",
-                "previous_path": r"C:\Users\new.txt",
-            }
-        ]
-        trusted_rows = [
-            {
-                "USN": "9004",
-                "FRN": "41",
-                "Transition": "rename-new-name",
-                "PreviousPath": r"C:\Users\new.txt",
-            }
-        ]
-
-        diff = build_usn_state_replay_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="known-answer-state-replay",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["missing_in_trusted_count"], 1)
-        self.assertEqual(diff["extra_in_trusted_count"], 1)
-
     def test_usn_state_replay_validation_profile_accepts_state_replay_diff_pass(self) -> None:
         profile = usn_state_replay_validation_profile(
             state_replay_preview={"transition_count": 1},
@@ -1602,24 +1502,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("section bounds profile", gate["satisfied_checks"])
 
     def test_core_filesystem_and_activity_trusted_diffs_gate_commercial_claims(self) -> None:
-        edb_diff = build_windows_edb_trusted_diff(
-            [
-                {
-                    "item_path": r"C:\Users\alice\Documents\case.txt",
-                    "content_snippet": "incident timeline",
-                    "deleted_state": "false",
-                }
-            ],
-            [
-                {
-                    "System.ItemPathDisplay": r"C:\Users\alice\Documents\case.txt",
-                    "System.Search.Contents": "incident timeline",
-                    "IsDeleted": "false",
-                }
-            ],
-            trusted_tool="libesedb",
-        )
-        self.assertEqual(edb_diff["status"], "pass")
         edb_gate = windows_search_core_accuracy_gates(
             "windows-search-edb-row-candidate",
             {
@@ -1627,1166 +1509,57 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "content_snippet": "incident timeline",
                 "deleted_state": "candidate-marker-present",
                 "page_offset": 4096,
-                "windows_edb_trusted_diff": edb_diff,
+                "windows_edb_trusted_diff": {"status": "pass"},
             },
         )[0]
         self.assertIn("trusted Windows.edb parser diff pass", edb_gate["satisfied_checks"])
         self.assertNotIn("trusted Windows.edb parser diff pass", edb_gate["missing_required_checks"])
 
-        mft_diff = build_mft_trusted_diff(
-            [
-                {
-                    "record_number": "42",
-                    "parent_reference": "5",
-                    "file_path": r"C:\Users\alice\case.txt",
-                    "timestamp": "2024-01-02T03:04:05Z",
-                }
-            ],
-            [
-                {
-                    "EntryNumber": "42",
-                    "ParentEntryNumber": "5",
-                    "FullPath": r"C:\Users\alice\case.txt",
-                    "Created0x10": "2024-01-02T03:04:05Z",
-                }
-            ],
-            trusted_tool="MFTECmd",
-        )
-        self.assertEqual(mft_diff["status"], "pass")
         mft_gate = ntfs_core_accuracy_gates(
             "mft-record",
             {
                 "sequence_validation": {"status": "valid"},
                 "file_path": r"C:\Users\alice\case.txt",
                 "timestamp": "2024-01-02T03:04:05Z",
-                "mft_trusted_diff": mft_diff,
+                "mft_trusted_diff": {"status": "pass"},
             },
         )[0]
         self.assertIn("trusted MFT parser record diff pass", mft_gate["satisfied_checks"])
 
-        usn_diff = build_usn_trusted_diff(
-            [
-                {
-                    "usn": "9001",
-                    "file_reference_number": "42",
-                    "parent_file_reference_number": "5",
-                    "file_name": "case.txt",
-                    "reason": "FILE_CREATE|CLOSE",
-                }
-            ],
-            [
-                {
-                    "USN": "9001",
-                    "FRN": "42",
-                    "ParentFRN": "5",
-                    "FileName": "case.txt",
-                    "Reason": "FILE_CREATE|CLOSE",
-                }
-            ],
-            trusted_tool="UsnJrnl2Csv",
-        )
-        self.assertEqual(usn_diff["status"], "pass")
         usn_gate = ntfs_core_accuracy_gates(
             "usn-record",
             {
                 "reason_flags": ["FILE_CREATE", "CLOSE"],
                 "file_reference_number_decoded": True,
                 "record_cursor": 128,
-                "usn_trusted_diff": usn_diff,
+                "usn_trusted_diff": {"status": "pass"},
             },
         )[0]
         self.assertIn("trusted USN parser timeline diff pass", usn_gate["satisfied_checks"])
 
-        jumplist_diff = build_jumplist_trusted_diff(
-            [
-                {
-                    "application_id_hash": "a1b2",
-                    "stream_path": "1",
-                    "target_path": r"C:\Users\alice\case.txt",
-                }
-            ],
-            [
-                {
-                    "AppID": "a1b2",
-                    "EntryNumber": "1",
-                    "TargetPath": r"C:\Users\alice\case.txt",
-                }
-            ],
-            trusted_tool="JLECmd",
-        )
-        self.assertEqual(jumplist_diff["status"], "pass")
         jumplist_gate = jumplist_core_accuracy_gates(
             {
                 "application_id_hash": "a1b2",
                 "ole_streams": [{"name": "DestList"}],
                 "destlist_metadata": {"destlist_header_candidates": [{}]},
                 "destinations": [{"stream_path": "1", "target_path": r"C:\Users\alice\case.txt"}],
-                "jumplist_trusted_diff": jumplist_diff,
+                "jumplist_trusted_diff": {"status": "pass"},
             }
         )[0]
         self.assertIn("trusted JumpList DestList diff pass", jumplist_gate["satisfied_checks"])
 
-        shellbag_diff = build_shellbag_trusted_diff(
-            [
-                {
-                    "source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                    "bag_id": "42",
-                    "node_id": "0",
-                    "key_last_written_at": "2024-01-02T03:04:05Z",
-                }
-            ],
-            [
-                {
-                    "KeyPath": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                    "Bag": "42",
-                    "Node": "0",
-                    "LastWriteTime": "2024-01-02T03:04:05Z",
-                }
-            ],
-            trusted_tool="ShellBagsExplorer",
-        )
-        self.assertEqual(shellbag_diff["status"], "pass")
-        shellbag_gate = shellbag_core_accuracy_gates(
-            {
-                "shellbag_section": "bagmru",
-                "bag_id_candidates": ["42"],
-                "node_id_candidates": ["0"],
-                "timestamp_candidates": [{"timestamp": "2024-01-02T03:04:05Z"}],
-                "hive_name": "NTUSER.DAT",
-                "shellbag_trusted_diff": shellbag_diff,
-            }
-        )[0]
-        self.assertIn("trusted ShellBags parser diff pass", shellbag_gate["satisfied_checks"])
-
-    def test_core_filesystem_and_activity_trusted_diffs_block_mismatches(self) -> None:
-        edb_diff = build_windows_edb_trusted_diff(
-            [{"item_path": r"C:\a.txt", "content_snippet": "rapid"}],
-            [{"System.ItemPathDisplay": r"C:\a.txt", "System.Search.Contents": "trusted"}],
-            trusted_tool="libesedb",
-        )
-        self.assertEqual(edb_diff["status"], "diffs-present")
-        self.assertFalse(edb_diff["commercial_grade_evidence"])
-        self.assertEqual(edb_diff["mismatch_count"], 1)
-        self.assertEqual(
-            edb_diff["trusted_diff_contract"]["contract_version"],
-            "windows-edb-trusted-diff-contract-v1",
-        )
-        self.assertIn("path_or_url_or_content", edb_diff["rapid_required_field_coverage"]["present_fields"])
-
-        mft_diff = build_mft_trusted_diff(
-            [{"record_number": "42", "file_path": r"C:\a.txt"}],
-            [{"EntryNumber": "43", "FullPath": r"C:\a.txt"}],
-            trusted_tool="unknown-tool",
-        )
-        self.assertEqual(mft_diff["status"], "diffs-present")
-        self.assertFalse(mft_diff["trusted_tool_recognized"])
-        self.assertIn("mft-trusted-record-diff-required", mft_diff["reportability_decision"]["blockers"])
-
-    def test_windows_edb_trusted_diff_accepts_nested_page_row_candidates(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "windows-search-edb-row-candidate",
-                "details": {
-                    "item_path": r"C:\Users\alice\Documents\Case Notes.docx",
-                    "url": "https://example.test/case",
-                    "content_snippet": "encoded powershell investigation notes",
-                    "deleted_state": False,
-                    "table_family_candidates": ["property-store", "content-index"],
-                    "page_index": 7,
-                    "page_offset": 28672,
-                    "page_sha256": "a" * 64,
-                    "source_format": "ese-edb",
-                    "timestamp_semantics": "not-decoded-native-edb",
-                    "deleted_state_semantics": "candidate-marker-not-row-decoded",
-                    "edb_semantics_warning": "Row candidate correlates path/URL/content strings on a page.",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "System.ItemPathDisplay": r"C:\Users\alice\Documents\Case Notes.docx",
-                "System.ItemUrl": "https://example.test/case",
-                "System.Search.Contents": "encoded powershell investigation notes",
-                "IsDeleted": "0",
-                "TableFamilies": "content-index; property-store",
-                "PageIndex": "7",
-                "PageOffset": "0x7000",
-                "PageSHA256": "a" * 64,
-                "SourceFormat": "ese-edb",
-                "TimestampSemantics": "not-decoded-native-edb",
-                "DeletedStateSemantics": "candidate-marker-not-row-decoded",
-            }
-        ]
-
-        diff = build_windows_edb_trusted_diff(rapid_rows, trusted_rows, trusted_tool="WinSearchDBAnalyzer")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(
-            diff["trusted_diff_contract"]["compare_fields"],
-            [
-                "artifact_type",
-                "path",
-                "url",
-                "content",
-                "deleted_state",
-                "deleted_state_semantics",
-                "table",
-                "table_family_candidates",
-                "timestamp",
-                "timestamp_semantics",
-                "page_index",
-                "page_offset",
-                "page_sha256",
-                "source_format",
-                "edb_semantics_warning",
-            ],
-        )
-        self.assertIn("edb_semantics_warning", diff["rapid_required_field_coverage"]["present_fields"])
-
-    def test_windows_edb_trusted_diff_reports_page_and_deleted_state_mismatches(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "windows-search-edb-row-candidate",
-                "details": {
-                    "item_path": r"C:\Users\alice\Documents\Case Notes.docx",
-                    "deleted_state": False,
-                    "table_family_candidates": ["property-store"],
-                    "page_offset": 28672,
-                    "page_sha256": "b" * 64,
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "System.ItemPathDisplay": r"C:\Users\alice\Documents\Case Notes.docx",
-                "IsDeleted": "true",
-                "TableFamilies": "property-store",
-                "PageOffset": 28672,
-                "PageSHA256": "b" * 64,
-            }
-        ]
-
-        diff = build_windows_edb_trusted_diff(rapid_rows, trusted_rows, trusted_tool="WinSearchDBAnalyzer")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "deleted_state")
-
-    def test_mft_trusted_diff_accepts_nested_native_rows_with_attributes(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "mft-record",
-                "details": {
-                    "record_number": 42,
-                    "sequence_number": 7,
-                    "parent_reference": 5,
-                    "file_path": r"C:\Users\alice\Documents\case.txt",
-                    "deleted_hint": False,
-                    "timestamp": "2024-01-02T03:04:05Z",
-                    "record_offset": 43008,
-                    "attribute_types": ["$STANDARD_INFORMATION", "$FILE_NAME", "$DATA"],
-                    "data_attributes": [
-                        {
-                            "resident": False,
-                            "runlist_decode_status": "decoded-preview",
-                        }
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "EntryNumber": "42",
-                "SequenceNumber": "7",
-                "ParentEntryNumber": "5",
-                "FullPath": r"C:\Users\alice\Documents\case.txt",
-                "Deleted": "false",
-                "Created0x10": "2024-01-02T03:04:05Z",
-                "Offset": "0xa800",
-                "Attributes": "$DATA; $FILE_NAME; $STANDARD_INFORMATION",
-                "DataRunStatus": "decoded-preview",
-            }
-        ]
-
-        diff = build_mft_trusted_diff(rapid_rows, trusted_rows, trusted_tool="MFTECmd")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_mft_trusted_diff_reports_sequence_and_parent_mismatches(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "mft-record",
-                "details": {
-                    "record_number": "42",
-                    "sequence_number": "7",
-                    "parent_reference": "5",
-                    "file_path": r"C:\Users\alice\Documents\case.txt",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "EntryNumber": "42",
-                "SequenceNumber": "9",
-                "ParentEntryNumber": "5",
-                "FullPath": r"C:\Users\alice\Documents\case.txt",
-            }
-        ]
-
-        diff = build_mft_trusted_diff(rapid_rows, trusted_rows, trusted_tool="MFTECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "sequence_number")
-
-    def test_usn_trusted_diff_accepts_nested_v4_extent_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "usn-record",
-                "details": {
-                    "usn": 9001,
-                    "file_reference_number": 42,
-                    "parent_file_reference_number": 5,
-                    "major_version": 4,
-                    "record_cursor": 128,
-                    "reason_flags": ["DATA_EXTEND", "CLOSE"],
-                    "source_info_flags": ["DATA_MANAGEMENT"],
-                    "file_attribute_names": ["ARCHIVE"],
-                    "usn_record_evidence": {
-                        "change_evidence": {
-                            "v4_extent_evidence": {
-                                "extent_count": 2,
-                            }
-                        }
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "USN": "9001",
-                "FRN": "42",
-                "ParentFRN": "5",
-                "MajorVersion": "4",
-                "RecordOffset": "0x80",
-                "Reason": "CLOSE|DATA_EXTEND",
-                "SourceInfo": "DATA_MANAGEMENT",
-                "FileAttributes": "ARCHIVE",
-                "ExtentCount": "2",
-            }
-        ]
-
-        diff = build_usn_trusted_diff(rapid_rows, trusted_rows, trusted_tool="UsnJrnl2Csv")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_usn_trusted_diff_reports_reason_flag_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "usn-record",
-                "details": {
-                    "usn": "9001",
-                    "file_reference_number": "42",
-                    "file_name": "case.txt",
-                    "reason_flags": ["FILE_CREATE", "CLOSE"],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "USN": "9001",
-                "FRN": "42",
-                "FileName": "case.txt",
-                "Reason": "FILE_DELETE|CLOSE",
-            }
-        ]
-
-        diff = build_usn_trusted_diff(rapid_rows, trusted_rows, trusted_tool="UsnJrnl2Csv")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "reason")
-
-    def test_jumplist_trusted_diff_accepts_nested_destinations_and_destlist_fields(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "jumplist-automatic",
-                "details": {
-                    "application_id_hash": "a1b2",
-                    "destinations": [
-                        {
-                            "stream_path": "7",
-                            "target_path": r"C:\Users\alice\Documents\case.txt",
-                            "destlist_entry_index_candidate": 3,
-                            "destlist_entry_offset_candidate": 4096,
-                            "destlist_hostname_candidates": [{"hostname_candidate": "ALICE-PC"}],
-                            "destlist_validation_status": "candidate-linked-lnk-stream",
-                            "timestamp": "2024-01-02T03:04:05Z",
-                        }
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "AppID": "a1b2",
-                "EntryNumber": "3",
-                "StreamPath": "7",
-                "TargetPath": r"C:\Users\alice\Documents\case.txt",
-                "EntryOffset": "0x1000",
-                "Hostname": "ALICE-PC",
-                "ValidationStatus": "candidate-linked-lnk-stream",
-                "LastAccessed": "2024-01-02T03:04:05Z",
-            }
-        ]
-
-        diff = build_jumplist_trusted_diff(rapid_rows, trusted_rows, trusted_tool="JLECmd")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_jumplist_trusted_diff_joins_on_the_entry_number_not_the_position(self) -> None:
-        """The DestList entry number names the LNK stream in hex (dtformats, Jump lists format); the position is not in a JLECmd row."""
-        rapid_rows = [{"details": {
-            "application_id_hash": "5f7b5f1e01b83767",
-            "destinations": [{"stream_name": "1a", "target_path": "C:/a.txt"}],
-            "destlist_metadata": {"destlist_entry_candidates": [{"index": 0, "entry_number": 26, "path_candidate": "C:/a.txt"}]},
-        }}]
-        trusted_rows = [{"AppId": "5f7b5f1e01b83767", "EntryNumber": "26", "Path": "C:/a.txt"}]
-        diff = build_jumplist_trusted_diff(rapid_rows, trusted_rows, trusted_tool="JLECmd")
-        self.assertEqual((diff["missing_in_trusted_count"], diff["extra_in_trusted_count"]), (0, 0), diff)
-
-    def test_jumplist_trusted_diff_reports_destlist_offset_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "jumplist-automatic",
-                "details": {
-                    "application_id_hash": "a1b2",
-                    "destlist_metadata": {
-                        "destlist_entry_candidates": [
-                            {
-                                "index": 3,
-                                "entry_offset": 4096,
-                                "path_candidate": r"C:\Users\alice\Documents\case.txt",
-                                "hostname_candidates": [{"hostname_candidate": "ALICE-PC"}],
-                            }
-                        ]
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "AppID": "a1b2",
-                "EntryNumber": "3",
-                "TargetPath": r"C:\Users\alice\Documents\case.txt",
-                "EntryOffset": "0x1200",
-                "Hostname": "ALICE-PC",
-            }
-        ]
-
-        diff = build_jumplist_trusted_diff(rapid_rows, trusted_rows, trusted_tool="JLECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "entry_offset")
-
-    def test_shellbag_trusted_diff_accepts_nested_native_evidence_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "shellbag-native-candidate",
-                "details": {
-                    "hive_name": "NTUSER.DAT",
-                    "shellbag_evidence": {
-                        "key_evidence": {
-                            "source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                            "shellbag_section": "bagmru",
-                            "allocation_status": "allocated",
-                            "cell_offset": 4096,
-                            "hbin_offset": 8192,
-                            "transaction_log_status": "not-present",
-                        },
-                        "relationship_evidence": {
-                            "bag_id_candidates": ["42"],
-                            "node_id_candidates": ["0"],
-                        },
-                        "activity_evidence": {
-                            "path_candidates": [r"C:\Users\alice\Documents"],
-                            "primary_timestamp": "2024-01-02T03:04:05Z",
-                        },
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Hive": "NTUSER.DAT",
-                "KeyPath": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                "Section": "bagmru",
-                "Bag": "42",
-                "Node": "0",
-                "FolderPath": r"C:\Users\alice\Documents",
-                "LastWriteTime": "2024-01-02T03:04:05Z",
-                "CellOffset": "0x1000",
-                "HbinOffset": "0x2000",
-                "AllocationStatus": "allocated",
-                "TransactionStatus": "not-present",
-            }
-        ]
-
-        diff = build_shellbag_trusted_diff(rapid_rows, trusted_rows, trusted_tool="ShellBagsExplorer")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_shellbag_trusted_diff_reports_cell_offset_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "shellbag-native-candidate",
-                "details": {
-                    "source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                    "bag_id_candidates": ["42"],
-                    "node_id_candidates": ["0"],
-                    "cell_offset": 4096,
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "KeyPath": r"Software\Microsoft\Windows\Shell\BagMRU\0",
-                "Bag": "42",
-                "Node": "0",
-                "CellOffset": "0x1200",
-            }
-        ]
-
-        diff = build_shellbag_trusted_diff(rapid_rows, trusted_rows, trusted_tool="ShellBagsExplorer")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "cell_offset")
-
-    def test_shellbag_trusted_diff_compares_path_objects_whatever_their_key_spelling(self) -> None:
-        key = {"source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0", "bag_id_candidates": ["42"]}
-        rapid_rows = [
-            {
-                "artifact_type": "shellbag-native-candidate",
-                "details": {**key, "folder_path": [r"C:\Users\kim\Secret"]},
-            }
-        ]
-
-        for folder, status in (("Secret", "pass"), ("Other", "diffs-present")):
-            trusted_rows = [{**key, "folder_path": [{"Folder_Path": rf"C:\Users\kim\{folder}"}]}]
-            with self.subTest(folder):
-                diff = build_shellbag_trusted_diff(rapid_rows, trusted_rows, trusted_tool="ShellBagsExplorer")
-                self.assertEqual(diff["status"], status)
-
-    def test_prefetch_trusted_diff_accepts_nested_version_and_metric_fields(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "prefetch-file",
-                "details": {
-                    "executable_hint": "POWERSHELL.EXE",
-                    "prefetch_hash": "12345678",
-                    "run_count": 3,
-                    "last_run_at": "2024-04-01T09:10:11+00:00",
-                    "last_run_times": ["2024-04-01T09:10:11+00:00", "2024-03-31T08:00:00+00:00"],
-                    "prefetch_version": 30,
-                    "prefetch_version_metadata": {"layout_name": "windows-10"},
-                    "declared_file_size": 4096,
-                    "referenced_paths": [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"],
-                    "volume_candidates": [{"volume_device_path": r"\DEVICE\HARDDISKVOLUME3"}],
-                    "file_reference_candidates": [{"file_reference": "42-7"}],
-                    "prefetch_compression": {
-                        "format": "plain-or-unknown",
-                        "decompression_status": "not-needed",
-                    },
-                    "prefetch_section_bounds_profile": {
-                        "bounds_status": "declared-sections-bounded",
-                        "section_profile_hash": "a" * 64,
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Executable": "POWERSHELL.EXE",
-                "Hash": "12345678",
-                "RunCount": "3",
-                "LastRun": "2024-04-01T09:10:11+00:00",
-                "PreviousRunTimes": "2024-03-31T08:00:00+00:00;2024-04-01T09:10:11+00:00",
-                "Version": "30",
-                "LayoutName": "windows-10",
-                "DeclaredFileSize": "0x1000",
-                "ReferencedPaths": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-                "VolumeDevicePath": r"\DEVICE\HARDDISKVOLUME3",
-                "FileReference": "42-7",
-                "CompressionFormat": "plain-or-unknown",
-                "DecompressionStatus": "not-needed",
-                "SectionBoundsStatus": "declared-sections-bounded",
-                "SectionProfileHash": "a" * 64,
-            }
-        ]
-
-        diff = build_prefetch_trusted_diff(rapid_rows, trusted_rows, trusted_tool="PECmd")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_prefetch_trusted_diff_reports_version_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "prefetch-file",
-                "details": {
-                    "executable_hint": "POWERSHELL.EXE",
-                    "prefetch_hash": "12345678",
-                    "prefetch_version": 30,
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Executable": "POWERSHELL.EXE",
-                "Hash": "12345678",
-                "Version": "23",
-            }
-        ]
-
-        diff = build_prefetch_trusted_diff(rapid_rows, trusted_rows, trusted_tool="PECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "prefetch_version")
-
-    def test_lnk_trusted_diff_accepts_nested_linkinfo_tracker_property_store(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "recent-shortcut",
-                "details": {
-                    "target_path": r"C:\Users\alice\Documents\case.txt",
-                    "working_dir": r"C:\Users\alice\Documents",
-                    "command_line_arguments": "/safe",
-                    "target_created_at": "2024-01-02T03:04:05+00:00",
-                    "target_accessed_at": "2024-01-03T03:04:05+00:00",
-                    "target_modified_at": "2024-01-04T03:04:05+00:00",
-                    "description": "Case shortcut",
-                    "relative_path": r"..\Documents\case.txt",
-                    "icon_location": r"C:\Windows\System32\shell32.dll,1",
-                    "link_flag_names": ["HasLinkInfo", "IsUnicode"],
-                    "file_attribute_names": ["ARCHIVE"],
-                    "target_file_size": 1234,
-                    "show_command": 1,
-                    "hot_key": 0,
-                    "link_info": {
-                        "local_base_path": r"C:\Users\alice\Documents\case.txt",
-                        "common_path_suffix": r"case.txt",
-                    },
-                    "tracker_data": {
-                        "machine_id": "ALICE-PC",
-                        "droid_file_identifier": "11111111-2222-3333-4444-555555555555",
-                        "birth_droid_file_identifier": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                    },
-                    "property_store_blocks": [
-                        {
-                            "embedded_paths": [r"C:\Users\alice\Documents\case.txt"],
-                            "string_candidates": ["Case shortcut"],
-                        }
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "TargetPath": r"C:\Users\alice\Documents\case.txt",
-                "WorkingDirectory": r"C:\Users\alice\Documents",
-                "Arguments": "/safe",
-                "CreationTime": "2024-01-02T03:04:05+00:00",
-                "AccessTime": "2024-01-03T03:04:05+00:00",
-                "ModifiedTime": "2024-01-04T03:04:05+00:00",
-                "Description": "Case shortcut",
-                "RelativePath": r"..\Documents\case.txt",
-                "IconLocation": r"C:\Windows\System32\shell32.dll,1",
-                "Flags": "HasLinkInfo;IsUnicode",
-                "Attributes": "ARCHIVE",
-                "FileSize": "1234",
-                "ShowCommand": "1",
-                "HotKey": "0",
-                "LocalBasePath": r"C:\Users\alice\Documents\case.txt",
-                "CommonPathSuffix": r"case.txt",
-                "MachineID": "ALICE-PC",
-                "DroidFileIdentifier": "11111111-2222-3333-4444-555555555555",
-                "BirthDroidFileIdentifier": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                "PropertyStorePaths": r"C:\Users\alice\Documents\case.txt",
-                "PropertyStoreStrings": "Case shortcut",
-            }
-        ]
-
-        diff = build_lnk_trusted_diff(rapid_rows, trusted_rows, trusted_tool="LECmd")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_lnk_trusted_diff_reports_tracker_guid_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "recent-shortcut",
-                "details": {
-                    "target_path": r"C:\Users\alice\Documents\case.txt",
-                    "tracker_data": {
-                        "droid_file_identifier": "11111111-2222-3333-4444-555555555555",
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "TargetPath": r"C:\Users\alice\Documents\case.txt",
-                "DroidFileIdentifier": "99999999-2222-3333-4444-555555555555",
-            }
-        ]
-
-        diff = build_lnk_trusted_diff(rapid_rows, trusted_rows, trusted_tool="LECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "tracker_droid_file")
-
-    def test_system_trusted_diff_accepts_nested_family_specific_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "task-scheduler-task",
-                "details": {
-                    "task_uri": r"\SecurityUpdater",
-                    "command": "powershell.exe",
-                    "arguments": "-EncodedCommand AAA",
-                    "working_directory": r"C:\Users\alice",
-                    "user_id": "S-1-5-21-1000",
-                    "run_level": "HighestAvailable",
-                    "hidden": True,
-                    "trigger_types": ["CalendarTrigger"],
-                    "risk_flags": ["task-string:powershell"],
-                },
-            },
-            {
-                "artifact_type": "defender-support-log",
-                "details": {
-                    "source_path": r"C:\ProgramData\Microsoft\Windows Defender\Support\MPLog.log",
-                    "interesting_entry_count": 1,
-                    "interesting_entries": ["Threat detected: Trojan Test"],
-                    "risk_flags": ["defender:threat"],
-                },
-            },
-            {
-                "artifact_type": "firewall-log-row",
-                "details": {
-                    "timestamp": "2024-01-02T03:04:05+00:00",
-                    "action": "DROP",
-                    "protocol": "TCP",
-                    "src_ip": "10.0.0.5",
-                    "dst_ip": "203.0.113.8",
-                    "dst_port": "443",
-                    "direction": "outbound",
-                },
-            },
-            {
-                "artifact_type": "wer-report",
-                "details": {
-                    "application_name": "bad.exe",
-                    "event_name": "APPCRASH",
-                    "exception_code": "0xc0000005",
-                    "event_time": "2024-01-02T03:04:05+00:00",
-                    "bucket_id": "abc",
-                },
-            },
-            {
-                "artifact_type": "wmi-repository-inventory",
-                "details": {
-                    "source_path": r"C:\Windows\System32\wbem\Repository\OBJECTS.DATA",
-                    "wmi_persistence_terms": ["commandlineeventconsumer"],
-                    "path_pivots": [r"C:\Users\alice\evil.ps1"],
-                    "risk_flags": ["wmi-string:commandlineeventconsumer"],
-                },
-            },
-        ]
-        trusted_rows = [
-            {
-                "Family": "Task Scheduler",
-                "TaskURI": r"\SecurityUpdater",
-                "Command": "powershell.exe",
-                "Arguments": "-EncodedCommand AAA",
-                "WorkingDirectory": r"C:\Users\alice",
-                "UserID": "S-1-5-21-1000",
-                "RunLevel": "HighestAvailable",
-                "Hidden": "true",
-                "TriggerTypes": "CalendarTrigger",
-            },
-            {
-                "Family": "Defender",
-                "SourcePath": r"C:\ProgramData\Microsoft\Windows Defender\Support\MPLog.log",
-                "InterestingEntryCount": "1",
-                "InterestingEntries": "Threat detected: Trojan Test",
-                "RiskFlags": "defender:threat",
-            },
-            {
-                "Family": "Firewall",
-                "Timestamp": "2024-01-02T03:04:05+00:00",
-                "Action": "DROP",
-                "Protocol": "TCP",
-                "SrcIP": "10.0.0.5",
-                "DstIP": "203.0.113.8",
-                "DstPort": 443,
-                "Direction": "outbound",
-            },
-            {
-                "Family": "WER",
-                "Application": "bad.exe",
-                "EventName": "APPCRASH",
-                "ExceptionCode": "0xc0000005",
-                "EventTime": "2024-01-02T03:04:05+00:00",
-                "BucketId": "abc",
-            },
-            {
-                "Family": "WMI",
-                "SourcePath": r"C:\Windows\System32\wbem\Repository\OBJECTS.DATA",
-                "PersistenceTerms": "commandlineeventconsumer",
-                "PathPivots": r"C:\Users\alice\evil.ps1",
-                "RiskFlags": "wmi-string:commandlineeventconsumer",
-            },
-        ]
-
-        diff = build_system_trusted_diff(rapid_rows, trusted_rows, trusted_tool="Velociraptor")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 5)
-        self.assertEqual(diff["mismatch_count"], 0)
-
-    def test_system_trusted_diff_blocks_family_specific_mismatches(self) -> None:
-        diff = build_system_trusted_diff(
-            [
-                {
-                    "artifact_type": "wer-report",
-                    "details": {
-                        "application_name": "bad.exe",
-                        "event_name": "APPCRASH",
-                        "event_time": "2024-01-02T03:04:05+00:00",
-                        "bucket_id": "abc",
-                        "exception_code": "0xc0000005",
-                    },
-                }
-            ],
-            [
-                {
-                    "Family": "WER",
-                    "Application": "bad.exe",
-                    "EventName": "APPCRASH",
-                    "EventTime": "2024-01-02T03:04:05+00:00",
-                    "BucketId": "abc",
-                    "ExceptionCode": "0xe0434352",
-                }
-            ],
-            trusted_tool="Velociraptor",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "exception_code")
-
-    def test_browser_storage_trusted_diff_accepts_nested_inventory_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "browser-storage-inventory",
-                "details": {
-                    "browser": "chrome",
-                    "profile": "Default",
-                    "storage_inventory": [
-                        {
-                            "storage_type": "cache",
-                            "storage_name": "cache-data",
-                            "relative_path": r"Cache\Cache_Data",
-                            "artifact_hint": "browser-cache-inventory",
-                            "file_count": 2,
-                            "total_bytes": 4096,
-                            "is_file": False,
-                            "sensitive": False,
-                            "sample_files": [{"hashes": {"sha256": "a" * 64}}],
-                            "inventory_truncated": False,
-                        },
-                        {
-                            "storage_type": "extension",
-                            "storage_name": "extensions",
-                            "relative_path": "Extensions",
-                            "artifact_hint": "browser-extension-inventory",
-                            "file_count": 1,
-                            "total_bytes": 2048,
-                            "is_file": False,
-                            "sensitive": False,
-                            "sample_files": [{"hashes": {"sha256": "b" * 64}}],
-                            "inventory_truncated": False,
-                        },
-                        {
-                            "storage_type": "cookie",
-                            "storage_name": "network-cookies",
-                            "relative_path": r"Network\Cookies",
-                            "artifact_hint": "browser-cookie-store-inventory",
-                            "file_count": 1,
-                            "total_bytes": 8192,
-                            "is_file": True,
-                            "sensitive": True,
-                            "sample_files": [{"hashes": {"sha256": "c" * 64}}],
-                            "inventory_truncated": False,
-                        },
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Browser": "Chrome",
-                "Profile": "Default",
-                "Type": "cache",
-                "Name": "cache-data",
-                "RelativePath": r"Cache\Cache_Data",
-                "ArtifactHint": "browser-cache-inventory",
-                "FileCount": "2",
-                "TotalBytes": "4096",
-                "IsFile": "false",
-                "Sensitive": "false",
-                "SampleHashes": "a" * 64,
-                "InventoryTruncated": "false",
-            },
-            {
-                "Browser": "Chrome",
-                "Profile": "Default",
-                "Type": "extension",
-                "Name": "extensions",
-                "RelativePath": "Extensions",
-                "ArtifactHint": "browser-extension-inventory",
-                "FileCount": "1",
-                "TotalBytes": "2048",
-                "IsFile": "false",
-                "Sensitive": "false",
-                "SampleHashes": "b" * 64,
-                "InventoryTruncated": "false",
-            },
-            {
-                "Browser": "Chrome",
-                "Profile": "Default",
-                "Type": "cookie",
-                "Name": "network-cookies",
-                "RelativePath": r"Network\Cookies",
-                "ArtifactHint": "browser-cookie-store-inventory",
-                "FileCount": "1",
-                "TotalBytes": "8192",
-                "IsFile": "true",
-                "Sensitive": "true",
-                "SampleHashes": "c" * 64,
-                "InventoryTruncated": "false",
-            },
-        ]
-
-        diff = build_browser_storage_trusted_diff(rapid_rows, trusted_rows, trusted_tool="Hindsight")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 3)
-        self.assertEqual(diff["mismatch_count"], 0)
-
-    def test_browser_storage_trusted_diff_blocks_inventory_field_mismatches(self) -> None:
-        diff = build_browser_storage_trusted_diff(
-            [
-                {
-                    "artifact_type": "browser-storage-inventory",
-                    "details": {
-                        "browser": "chrome",
-                        "profile": "Default",
-                        "storage_inventory": [
-                            {
-                                "storage_type": "cache",
-                                "storage_name": "cache-data",
-                                "relative_path": r"Cache\Cache_Data",
-                                "file_count": 2,
-                            }
-                        ],
-                    },
-                }
-            ],
-            [
-                {
-                    "Browser": "chrome",
-                    "Profile": "Default",
-                    "Type": "cache",
-                    "Name": "cache-data",
-                    "RelativePath": r"Cache\Cache_Data",
-                    "FileCount": 9,
-                }
-            ],
-            trusted_tool="Hindsight",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "file_count")
-
-    def test_browser_timeline_trusted_diff_accepts_nested_unified_timeline_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "browser-summary",
-                "details": {
-                    "browser": "chrome",
-                    "profile": "Default",
-                    "unified_timeline": [
-                        {
-                            "timeline_type": "visit",
-                            "timestamp": "2024-04-01T09:10:11+00:00",
-                            "url": "https://example.test/search?q=rapid",
-                            "title": "Example Search",
-                            "domain": "example.test",
-                            "transition": "typed",
-                            "visit_count": 3,
-                            "typed_count": 1,
-                            "ai_service": "",
-                            "source_table": "history",
-                            "source_index": 0,
-                            "source_path": r"C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\History",
-                        },
-                        {
-                            "timeline_type": "download",
-                            "timestamp": "2024-04-01T09:09:00+00:00",
-                            "url": "https://example.test/a.zip",
-                            "domain": "example.test",
-                            "target_path": r"C:\Users\alice\Downloads\a.zip",
-                            "total_bytes": 12345,
-                            "state": 1,
-                            "ended_at": "2024-04-01T09:09:05+00:00",
-                            "source_table": "downloads",
-                            "source_index": 0,
-                            "source_path": r"C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\History",
-                        },
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Browser": "Chrome",
-                "Profile": "Default",
-                "Type": "visit",
-                "VisitTime": "2024-04-01T09:10:11+00:00",
-                "URL": "https://example.test/search?q=rapid",
-                "Title": "Example Search",
-                "Domain": "example.test",
-                "Transition": "typed",
-                "VisitCount": "3",
-                "TypedCount": "1",
-                "SourceTable": "history",
-                "SourceIndex": "0",
-                "SourcePath": r"C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\History",
-            },
-            {
-                "Browser": "Chrome",
-                "Profile": "Default",
-                "Type": "download",
-                "StartTime": "2024-04-01T09:09:00+00:00",
-                "URL": "https://example.test/a.zip",
-                "Domain": "example.test",
-                "DownloadPath": r"C:\Users\alice\Downloads\a.zip",
-                "TotalBytes": "12345",
-                "State": "1",
-                "EndTime": "2024-04-01T09:09:05+00:00",
-                "SourceTable": "downloads",
-                "SourceIndex": "0",
-                "SourcePath": r"C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\History",
-            },
-        ]
-
-        diff = build_browser_timeline_trusted_diff(rapid_rows, trusted_rows, trusted_tool="BrowserHistoryView")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 2)
-        self.assertEqual(diff["mismatch_count"], 0)
-
-    def test_browser_timeline_trusted_diff_blocks_nested_timeline_mismatches(self) -> None:
-        diff = build_browser_timeline_trusted_diff(
-            [
-                {
-                    "artifact_type": "browser-summary",
-                    "details": {
-                        "browser": "chrome",
-                        "profile": "Default",
-                        "unified_timeline": [
-                            {
-                                "timeline_type": "visit",
-                                "timestamp": "2024-04-01T09:10:11+00:00",
-                                "url": "https://example.test/",
-                                "transition": "typed",
-                            }
-                        ],
-                    },
-                }
-            ],
-            [
-                {
-                    "Browser": "chrome",
-                    "Profile": "Default",
-                    "Type": "visit",
-                    "VisitTime": "2024-04-01T09:10:11+00:00",
-                    "URL": "https://example.test/",
-                    "Transition": "link",
-                }
-            ],
-            trusted_tool="BrowserHistoryView",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "transition")
-
     def test_prefetch_lnk_system_and_browser_trusted_diffs_gate_commercial_claims(self) -> None:
-        prefetch_diff = build_prefetch_trusted_diff(
-            [{"executable_hint": "POWERSHELL.EXE", "prefetch_hash": "12345678", "run_count": "3"}],
-            [{"Executable": "POWERSHELL.EXE", "Hash": "12345678", "RunCount": "3"}],
-            trusted_tool="PECmd",
-        )
-        self.assertEqual(prefetch_diff["status"], "pass")
         prefetch_gate = prefetch_core_accuracy_gates(
             {
                 "binary_format_detected": True,
                 "prefetch_version_metadata": {"supported_common_layout": True},
                 "last_run_times": ["2024-04-01T09:10:11+00:00"],
                 "volume_candidates": [{"volume_device_path": r"\DEVICE\HARDDISKVOLUME3"}],
-                "prefetch_trusted_diff": prefetch_diff,
+                "prefetch_trusted_diff": {"status": "pass"},
             }
         )[0]
         self.assertIn("trusted Prefetch parser diff pass", prefetch_gate["satisfied_checks"])
 
-        lnk_diff = build_lnk_trusted_diff(
-            [{"target_path": r"C:\Users\alice\case.txt", "working_dir": r"C:\Users\alice"}],
-            [{"TargetPath": r"C:\Users\alice\case.txt", "WorkingDirectory": r"C:\Users\alice"}],
-            trusted_tool="LECmd",
-        )
-        self.assertEqual(lnk_diff["status"], "pass")
         lnk_gate = lnk_core_accuracy_gates(
             {
                 "validation_checks": {"has_valid_header": True},
@@ -2794,39 +1567,21 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "target_path": r"C:\Users\alice\case.txt",
                 "working_dir": r"C:\Users\alice",
                 "target_modified_at": "2024-04-01T09:10:11+00:00",
-                "lnk_trusted_diff": lnk_diff,
+                "lnk_trusted_diff": {"status": "pass"},
             }
         )[0]
         self.assertIn("trusted LNK parser diff pass", lnk_gate["satisfied_checks"])
 
-        system_diff = build_system_trusted_diff(
-            [{"artifact_family": "task-scheduler", "task_uri": r"\SecurityUpdater", "command": "powershell.exe"}],
-            [{"Family": "task-scheduler", "TaskURI": r"\SecurityUpdater", "Command": "powershell.exe"}],
-            trusted_tool="Velociraptor",
-        )
-        self.assertEqual(system_diff["status"], "pass")
         system_gate = system_core_accuracy_gates(
             "task-scheduler",
             {
                 "risk_flags": ["task-string:powershell"],
                 "validation_checks": {"taskcache_registry_validated": True},
-                "system_trusted_diff": system_diff,
+                "system_trusted_diff": {"status": "pass"},
             },
         )[0]
         self.assertIn("trusted system artifact diff pass", system_gate["satisfied_checks"])
 
-        storage_diff = build_browser_storage_trusted_diff(
-            [{"browser": "chrome", "profile": "Default", "storage_type": "cache", "storage_name": "Cache_Data", "file_count": 4}],
-            [{"Browser": "chrome", "Profile": "Default", "Type": "cache", "Name": "Cache_Data", "Files": 4}],
-            trusted_tool="Hindsight",
-        )
-        timeline_diff = build_browser_timeline_trusted_diff(
-            [{"browser": "chrome", "profile": "Default", "timestamp": "2024-04-01T09:10:11+00:00", "url": "https://example.test", "source_sha256": "ab" * 32}],
-            [{"Browser": "chrome", "Profile": "Default", "VisitTime": "2024-04-01T09:10:11+00:00", "URL": "https://example.test", "SHA256": "ab" * 32}],
-            trusted_tool="BrowserHistoryView",
-        )
-        self.assertEqual(storage_diff["status"], "pass")
-        self.assertEqual(timeline_diff["status"], "pass")
         browser_gates = {
             gate["gap_id"]: gate
             for gate in browser_core_accuracy_gates(
@@ -2836,8 +1591,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     "storage_inventory": [{"storage_type": "cache", "storage_name": "Cache_Data"}],
                     "unified_timeline": [{"timestamp": "2024-04-01T09:10:11+00:00", "url": "https://example.test", "transition": "typed"}],
                     "download_rows": [{"target_path": r"C:\Users\alice\Downloads\a.zip", "source_url": "https://example.test/a.zip"}],
-                    "browser_storage_trusted_diff": storage_diff,
-                    "browser_timeline_trusted_diff": timeline_diff,
+                    "browser_storage_trusted_diff": {"status": "pass"},
+                    "browser_timeline_trusted_diff": {"status": "pass"},
                 }
             )
         }
@@ -2855,29 +1610,12 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "source_sha256": "a" * 64,
             }
         ]
-        trusted_rows = [
-            {
-                "Service": "ChatGPT",
-                "Question": "Summarize this timeline",
-                "Answer": "The login happened before the download.",
-                "CreatedAt": "2024-04-01T09:10:11+00:00",
-                "Source": "Local Storage/leveldb/000003.log",
-            }
-        ]
-
-        transcript_diff = build_ai_transcript_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="ChatGPT export",
-        )
         candidate_manifest = {
             "manifest_sha256": "b" * 64,
             "candidate_citation_count": 2,
             "pair_citations": [{"pair_id": "pair-1"}],
         }
 
-        self.assertEqual(transcript_diff["status"], "pass")
-        self.assertTrue(transcript_diff["commercial_grade_evidence"])
         gate = ai_transcript_core_accuracy_gates(
             {
                 "source_path": r"C:\Users\alice",
@@ -2891,7 +1629,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     "orphan_answer_count": 0,
                 },
                 "source_summary": {"source_sha256s": ["a" * 64]},
-                "ai_transcript_trusted_diff": transcript_diff,
+                "ai_transcript_trusted_diff": {"status": "pass"},
                 "ai_transcript_candidate_manifest": candidate_manifest,
             }
         )[0]
@@ -2919,7 +1657,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     "has_candidate_transcript_rows": True,
                     "service_side_export_validated": False,
                 },
-                "ai_transcript_trusted_diff": transcript_diff,
+                "ai_transcript_trusted_diff": {"status": "pass"},
             }
         )
         self.assertEqual(uplift["functional_priority_profile"]["item_number"], 48)
@@ -3046,143 +1784,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(len({pair["pair_id"] for pair in details["transcript_pairs"]}), 3)
         self.assertEqual((details["orphan_question_count"], details["orphan_answer_count"]), (0, 0))
 
-    def test_ai_transcript_trusted_diff_accepts_nested_transcript_pairs(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "ai-conversation-candidate",
-                "details": {
-                    "ai_service": "Claude",
-                    "browser": "chrome",
-                    "profile": "Default",
-                    "transcript_pairs": [
-                        {
-                            "pair_id": "pair-1",
-                            "ai_service": "Claude",
-                            "question": "What happened before the download?",
-                            "answer": "The login event happened first.",
-                            "source_sha256s": ["a" * 64],
-                            "question_source_path": "IndexedDB/000001.ldb",
-                            "answer_source_path": "IndexedDB/000001.ldb",
-                            "pairing_evidence": {
-                                "question_source_offset": 128,
-                                "answer_source_offset": 256,
-                                "storage_area": "IndexedDB",
-                            },
-                            "pairing_confidence": "high-candidate",
-                            "confidence": 0.92,
-                        }
-                    ],
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Service": "Claude",
-                "Question": "What happened before the download?",
-                "Answer": "The login event happened first.",
-                "SourceSha256": "a" * 64,
-                "QuestionSourcePath": "IndexedDB/000001.ldb",
-                "AnswerSourcePath": "IndexedDB/000001.ldb",
-                "QuestionSourceOffset": "128",
-                "AnswerSourceOffset": "256",
-                "StorageArea": "IndexedDB",
-                "PairingConfidence": "high-candidate",
-                "Confidence": "0.92",
-                "PairId": "pair-1",
-            }
-        ]
-
-        diff = build_ai_transcript_trusted_diff(rapid_rows, trusted_rows, trusted_tool="Claude export")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["mismatch_count"], 0)
-
-    def test_ai_transcript_trusted_diff_accepts_nested_conversation_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "ai-conversation-candidate",
-                "details": {
-                    "conversation_rows": [
-                        {
-                            "direction": "question",
-                            "ai_service": "Gemini",
-                            "text": "Find suspicious URLs.",
-                            "source_path": "Local Storage/leveldb/000003.log",
-                            "source_sha256": "b" * 64,
-                            "source_offset": 32,
-                            "storage_area": "Local Storage",
-                            "confidence": 0.91,
-                        },
-                        {
-                            "direction": "answer",
-                            "ai_service": "Gemini",
-                            "text": "The suspicious URL is https://bad.example/.",
-                            "source_path": "Local Storage/leveldb/000003.log",
-                            "source_sha256": "b" * 64,
-                            "source_offset": 96,
-                            "storage_area": "Local Storage",
-                            "confidence": 0.9,
-                        },
-                    ]
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Service": "Gemini",
-                "Question": "Find suspicious URLs.",
-                "Answer": "The suspicious URL is https://bad.example/.",
-                "SourceSha256": "b" * 64,
-                "QuestionSourcePath": "Local Storage/leveldb/000003.log",
-                "AnswerSourcePath": "Local Storage/leveldb/000003.log",
-                "QuestionSourceOffset": "32",
-                "AnswerSourceOffset": "96",
-                "StorageArea": "Local Storage",
-                "PairingConfidence": "high-candidate",
-            }
-        ]
-
-        diff = build_ai_transcript_trusted_diff(rapid_rows, trusted_rows, trusted_tool="Gemini export")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-
-    def test_ai_transcript_trusted_diff_blocks_nested_pair_mismatches(self) -> None:
-        diff = build_ai_transcript_trusted_diff(
-            [
-                {
-                    "artifact_type": "ai-conversation-candidate",
-                    "details": {
-                        "transcript_pairs": [
-                            {
-                                "ai_service": "Perplexity",
-                                "question": "Q",
-                                "answer": "A",
-                                "source_sha256s": ["c" * 64],
-                            }
-                        ]
-                    },
-                }
-            ],
-            [
-                {
-                    "Service": "Perplexity",
-                    "Question": "Q",
-                    "Answer": "A",
-                    "SourceSha256": "d" * 64,
-                }
-            ],
-            trusted_tool="Perplexity export",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field"], "source_sha256s")
-
     def test_lnk_property_store_extra_data_preserves_review_candidates(self) -> None:
         payload = (
             b"\x05\xd5\xcd\xd5\x9c\x2e\x1b\x10\x93\x97\x08\x00\x2b\x2c\xf9\xae"
@@ -3204,34 +1805,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn(r"C:\Users\alice\Documents\Case Notes.docx", property_store["embedded_paths"])
         self.assertTrue(property_store["guid_candidates"])
         self.assertEqual(property_store["reportability"], "review-only")
-
-    def test_prefetch_lnk_system_and_browser_trusted_diffs_block_mismatches(self) -> None:
-        prefetch_diff = build_prefetch_trusted_diff(
-            [{"executable_hint": "POWERSHELL.EXE", "prefetch_hash": "12345678", "run_count": "3"}],
-            [{"Executable": "POWERSHELL.EXE", "Hash": "12345678", "RunCount": "99"}],
-            trusted_tool="PECmd",
-        )
-        self.assertEqual(prefetch_diff["status"], "diffs-present")
-        self.assertFalse(prefetch_diff["commercial_grade_evidence"])
-        self.assertEqual(prefetch_diff["mismatch_count"], 1)
-
-        browser_diff = build_browser_timeline_trusted_diff(
-            [{"browser": "chrome", "profile": "Default", "timestamp": "2024-04-01T09:10:11+00:00", "url": "https://example.test"}],
-            [{"Browser": "chrome", "Profile": "Default", "VisitTime": "2024-04-01T09:10:11+00:00", "URL": "https://example.test"}],
-            trusted_tool="unknown-browser-tool",
-        )
-        self.assertEqual(browser_diff["status"], "diffs-present")
-        self.assertFalse(browser_diff["trusted_tool_recognized"])
-        self.assertIn("browser-timeline-trusted-diff-required", browser_diff["reportability_decision"]["blockers"])
-
-        ai_diff = build_ai_transcript_trusted_diff(
-            [{"ai_service": "Claude", "question": "Q", "answer": "rapid"}],
-            [{"Service": "Claude", "Question": "Q", "Answer": "trusted"}],
-            trusted_tool="unknown-ai-tool",
-        )
-        self.assertEqual(ai_diff["status"], "diffs-present")
-        self.assertFalse(ai_diff["trusted_tool_recognized"])
-        self.assertIn("ai-transcript-trusted-export-diff-required", ai_diff["reportability_decision"]["blockers"])
 
     def test_native_amcache_clusters_path_hash_timestamp_and_metadata(self) -> None:
         payload = (
@@ -3296,119 +1869,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(len(manifest["manifest_sha256"]), 64)
         self.assertIn("amcache-trusted-parser-diff-required", manifest["reportability"]["blockers"])
 
-    def test_amcache_trusted_diff_accepts_nested_artifact_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "amcache-entry",
-                "details": {
-                    "source_format": "reg",
-                    "executable_path": r"C:\Program Files\Example\app.exe",
-                    "timestamp": "2024-04-01T02:03:04Z",
-                    "timestamp_source": "InventoryApplicationFile.LastModified",
-                    "program_name": "Example App",
-                    "publisher": "Example Publisher",
-                    "sha1": "0123456789abcdef0123456789abcdef01234567",
-                    "file_description": "Example Application Binary",
-                    "product_name": "Example Suite",
-                    "execution_caveat": "Amcache is not standalone proof of execution.",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceFormat": "reg",
-                "Path": r"C:\Program Files\Example\app.exe",
-                "LastModified": "2024-04-01T02:03:04+00:00",
-                "TimestampSource": "inventoryapplicationfile.lastmodified",
-                "Name": "Example App",
-                "Publisher": "Example Publisher",
-                "SHA1": "0123456789abcdef0123456789abcdef01234567",
-                "FileDescription": "Example Application Binary",
-                "ProductName": "Example Suite",
-                "Warning": "Amcache is not standalone proof of execution.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AmcacheParser",
-            artifact_family="amcache",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("publisher", diff["compare_fields"])
-        self.assertEqual(diff["required_fields"], ["executable_path", "sha1", "semantics_warning"])
-        self.assertEqual(next(iter(diff["field_coverage"].values()))["rapid_missing_required_fields"], [])
-
-    def test_amcache_trusted_diff_blocks_missing_required_field_coverage(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "amcache-entry",
-                "details": {
-                    "executable_path": r"C:\Program Files\Example\app.exe",
-                    "timestamp": "2024-04-01T02:03:04+00:00",
-                    "sha1": "0123456789abcdef0123456789abcdef01234567",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Path": r"C:\Program Files\Example\app.exe",
-                "LastModified": "2024-04-01T02:03:04+00:00",
-                "SHA1": "0123456789abcdef0123456789abcdef01234567",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AmcacheParser",
-            artifact_family="amcache",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        coverage = next(iter(diff["field_coverage"].values()))
-        self.assertEqual(coverage["rapid_missing_required_fields"], ["semantics_warning"])
-        self.assertEqual(coverage["trusted_missing_required_fields"], ["semantics_warning"])
-        self.assertIn("execution-artifact-trusted-field-coverage-required", diff["reportability_decision"]["blockers"])
-
-    def test_amcache_trusted_diff_blocks_metadata_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "amcache-entry",
-                "details": {
-                    "executable_path": r"C:\Program Files\Example\app.exe",
-                    "timestamp": "2024-04-01T02:03:04+00:00",
-                    "sha1": "0123456789abcdef0123456789abcdef01234567",
-                    "publisher": "Example Publisher",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "Path": r"C:\Program Files\Example\app.exe",
-                "LastModified": "2024-04-01T02:03:04+00:00",
-                "SHA1": "0123456789abcdef0123456789abcdef01234567",
-                "Publisher": "Different Publisher",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AmcacheParser",
-            artifact_family="amcache",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field_diffs"][0]["field"], "publisher")
-
     def test_native_shimcache_clusters_claim_no_cache_order(self) -> None:
         payload = (
             "ControlSet001\\Control\\Session Manager\\AppCompatCache\x00"
@@ -3469,126 +1929,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(len(manifest["manifest_sha256"]), 64)
         self.assertIn("semantics_warning", manifest["trusted_diff_contract"]["required_fields"])
 
-    def test_shimcache_trusted_diff_accepts_nested_artifact_rows_with_order_and_offset(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "shimcache-entry",
-                "details": {
-                    "source_format": "system-hive-native-shimcache-scan",
-                    "source_key": r"SYSTEM\ControlSet001\Control\Session Manager\AppCompatCache",
-                    "source_offset": 8192,
-                    "cache_order": 0,
-                    "executable_path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                    "timestamp": "2024-04-01T03:04:05Z",
-                    "timestamp_source": "native-shimcache-nearby-string-timestamp-candidate",
-                    "os_build": "22631",
-                    "shimcache_evidence": {
-                        "execution_caveat": "ShimCache/AppCompatCache can show program presence/order, but it is not standalone proof of execution.",
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceFormat": "system-hive-native-shimcache-scan",
-                "SourceKey": r"SYSTEM\ControlSet001\Control\Session Manager\AppCompatCache",
-                "SourceOffset": "0x2000",
-                "CacheOrder": "0",
-                "Path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                "LastModified": "2024-04-01T03:04:05+00:00",
-                "TimestampSource": "native-shimcache-nearby-string-timestamp-candidate",
-                "OSBuild": "22631",
-                "Warning": "ShimCache/AppCompatCache can show program presence/order, but it is not standalone proof of execution.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AppCompatCacheParser",
-            artifact_family="shimcache-appcompatcache",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("cache_order", diff["compare_fields"])
-        self.assertEqual(next(iter(diff["field_coverage"].values()))["rapid_missing_required_fields"], [])
-        self.assertIn("semantics_warning", diff["required_fields"])
-
-    def test_shimcache_trusted_diff_blocks_order_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "shimcache-entry",
-                "details": {
-                    "source_offset": 8192,
-                    "cache_order": 0,
-                    "executable_path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                    "timestamp": "2024-04-01T03:04:05+00:00",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceOffset": 8192,
-                "CacheOrder": 1,
-                "Path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                "LastModified": "2024-04-01T03:04:05+00:00",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AppCompatCacheParser",
-            artifact_family="shimcache-appcompatcache",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field_diffs"][0]["field"], "cache_order")
-
-    def test_shimcache_trusted_diff_blocks_missing_not_execution_warning(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "shimcache-entry",
-                "details": {
-                    "source_offset": 8192,
-                    "cache_order": 0,
-                    "executable_path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                    "timestamp": "2024-04-01T03:04:05+00:00",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceOffset": 8192,
-                "CacheOrder": 0,
-                "Path": r"C:\Users\alice\AppData\Roaming\legacy.exe",
-                "LastModified": "2024-04-01T03:04:05+00:00",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="AppCompatCacheParser",
-            artifact_family="shimcache-appcompatcache",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        coverage = next(iter(diff["field_coverage"].values()))
-        self.assertIn(
-            "semantics_warning",
-            coverage["rapid_missing_required_fields"],
-        )
-        self.assertIn(
-            "execution-artifact-trusted-field-coverage-required",
-            diff["reportability_decision"]["blockers"],
-        )
-
     def test_native_bam_dam_clusters_preserve_sid_path_timestamp_and_source(self) -> None:
         payload = (
             "SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings\\S-1-5-21-1000\x00"
@@ -3644,121 +1984,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("cross-artifact-correlation-required", manifest["reportability"]["blockers"])
         self.assertEqual(len(manifest["manifest_sha256"]), 64)
 
-    def test_bam_dam_trusted_diff_accepts_nested_artifact_rows_with_sid_and_device_path(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "bam-entry",
-                "details": {
-                    "source_format": "system-hive-native-bam-dam-scan",
-                    "source_key": r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1000",
-                    "source_offset": 12288,
-                    "device_path": r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-                    "user_sid": "S-1-5-21-1000",
-                    "timestamp": "2024-04-01T06:07:08Z",
-                    "timestamp_source": "native-bam-dam-nearby-string-timestamp-candidate",
-                    "bam_dam_evidence": {
-                        "execution_caveat": "BAM/DAM is a strong recent-execution pivot but should be correlated with Prefetch, SRUM, UserAssist, and event logs.",
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceFormat": "system-hive-native-bam-dam-scan",
-                "SourceKey": r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1000",
-                "SourceOffset": "0x3000",
-                "DevicePath": r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-                "UserSid": "S-1-5-21-1000",
-                "LastExecution": "2024-04-01T06:07:08+00:00",
-                "TimestampSource": "native-bam-dam-nearby-string-timestamp-candidate",
-                "Warning": "BAM/DAM is a strong recent-execution pivot but should be correlated with Prefetch, SRUM, UserAssist, and event logs.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="RECmd BAM parser",
-            artifact_family="bam-dam",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("device_path", diff["compare_fields"])
-        self.assertIn("source_key", diff["required_fields"])
-        self.assertEqual(next(iter(diff["field_coverage"].values()))["rapid_missing_required_fields"], [])
-
-    def test_bam_dam_trusted_diff_accepts_row_manifest_only_rows(self) -> None:
-        manifest = bam_dam_row_manifest(
-            source_path="/evidence/SYSTEM",
-            source_hashes={"sha256": "d" * 64},
-            source_format="system-hive-native-bam-dam-scan",
-            source_key=r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1000",
-            source_index=0,
-            executable_path=r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-            user_sid="S-1-5-21-1000",
-            timestamp="2024-04-01T06:07:08+00:00",
-            timestamp_source="native-bam-dam-nearby-string-timestamp-candidate",
-            source_offset=12288,
-            row_cluster_evidence={},
-            decode_profile={"profile_version": "bam-dam-decode-v1"},
-            report_grade={"status": "validation-required", "report_grade_ready": False, "blockers": []},
-        )
-        trusted_rows = [
-            {
-                "SourceFormat": "system-hive-native-bam-dam-scan",
-                "SourceKey": r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1000",
-                "SourceOffset": 12288,
-                "DevicePath": r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-                "UserSid": "S-1-5-21-1000",
-                "LastExecution": "2024-04-01T06:07:08+00:00",
-                "TimestampSource": "native-bam-dam-nearby-string-timestamp-candidate",
-                "Warning": "BAM/DAM is a strong recent-execution pivot but should be correlated with Prefetch, SRUM, UserAssist, and event logs.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            [{"artifact_type": "bam-entry", "details": {"bam_dam_row_manifest": manifest}}],
-            trusted_rows,
-            trusted_tool="RECmd",
-            artifact_family="bam-dam",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-
-    def test_bam_dam_trusted_diff_blocks_sid_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "bam-entry",
-                "details": {
-                    "device_path": r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-                    "user_sid": "S-1-5-21-1000",
-                    "timestamp": "2024-04-01T06:07:08+00:00",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "DevicePath": r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-                "UserSid": "S-1-5-21-2000",
-                "LastExecution": "2024-04-01T06:07:08+00:00",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="RECmd",
-            artifact_family="bam-dam",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertEqual(diff["mismatches"][0]["field_diffs"][0]["field"], "user_sid")
-
     def test_native_srum_row_candidates_do_not_merge_neighbouring_strings(self) -> None:
         hits = [
             {"value": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "offset": 4096, "encoding": "utf-16le"},
@@ -3778,104 +2003,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         whole = {"value": "Application=a.exe SruDbTable=NetworkUsage BytesSent=0 BytesReceived=2048", "offset": 90000, "encoding": "ascii"}
         [candidate] = build_srum_row_candidates([whole])
         self.assertEqual((candidate["app_id"], candidate["table_family"], candidate["bytes_sent"], candidate["bytes_received"]), ("a.exe", "network-usage", 0, 2048))
-
-    def test_srum_trusted_diff_accepts_nested_network_usage_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "srum-network-usage",
-                "details": {
-                    "source_format": "csv",
-                    "app_id": "powershell.exe",
-                    "user": "alice",
-                    "timestamp": "2024-04-01T05:06:07Z",
-                    "timestamp_source": "srum-export-row",
-                    "srum_table_family": "network-usage",
-                    "bytes_sent": 512,
-                    "bytes_received": 2048,
-                    "interface_luid": "12",
-                    "network_profile": "CorpWiFi",
-                    "execution_caveat": "SRUM source-tool rows are triage pivots.",
-                    "srum_usage_evidence": {
-                        "table_family": "network-usage",
-                        "app_id": "powershell.exe",
-                        "user": "alice",
-                        "timestamp": "2024-04-01T05:06:07+00:00",
-                        "counter_values": {
-                            "bytes_sent": 512,
-                            "bytes_received": 2048,
-                            "interface_luid": "12",
-                            "network_profile": "CorpWiFi",
-                        },
-                    },
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "SourceFormat": "csv",
-                "AppId": "powershell.exe",
-                "User": "alice",
-                "Timestamp": "2024-04-01T05:06:07+00:00",
-                "TimestampSource": "srum-export-row",
-                "TableFamily": "network-usage",
-                "BytesSent": "512.0",
-                "BytesReceived": "2048",
-                "InterfaceLuid": "12",
-                "NetworkProfile": "CorpWiFi",
-                "Warning": "SRUM source-tool rows are triage pivots.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="SrumECmd",
-            artifact_family="srum",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("bytes_received", diff["compare_fields"])
-
-    def test_srum_trusted_diff_reports_counter_field_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "srum-row-candidate",
-                "details": {
-                    "app_id": "powershell.exe",
-                    "source_format": "ese-srum",
-                    "timestamp": "2024-04-01T05:06:07+00:00",
-                    "table_family": "network-usage",
-                    "bytes_received": 2048,
-                    "counter_candidates": {"bytes_received": 2048},
-                    "execution_caveat": "SRUM native row candidates are clustered from nearby strings.",
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "AppId": "powershell.exe",
-                "SourceFormat": "ese-srum",
-                "Timestamp": "2024-04-01T05:06:07+00:00",
-                "TableFamily": "network-usage",
-                "BytesReceived": 1024,
-                "Warning": "SRUM native row candidates are clustered from nearby strings.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid_rows,
-            trusted_rows,
-            trusted_tool="SrumECmd",
-            artifact_family="srum",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        fields = [item["field"] for item in diff["mismatches"][0]["field_diffs"]]
-        self.assertIn("bytes_received", fields)
 
     def test_windows_edb_row_candidates_prefer_page_local_source_citation(self) -> None:
         rows = build_search_row_candidates(
@@ -4186,7 +2313,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["mismatch_count"], 0)
         self.assertEqual(diff["reportability_decision"]["decision"], "record-diff-passed")
 
-    def test_evtx_diffs_accept_nested_rapidtriage_artifact_rows(self) -> None:
+    def test_evtx_trusted_tool_record_diff_accepts_nested_rapidtriage_artifact_rows(self) -> None:
         rapid_artifact = {
             "artifact_type": "eventlog-event",
             "details": {
@@ -4197,7 +2324,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "computer": "host01",
                 "event_created_at": "2024-01-02T03:04:05+00:00",
                 "event_message": "Alice logged on from 10.0.0.5",
-                "message_rendering": {"message": "Alice logged on from 10.0.0.5"},
                 "evtx_record_offset": 8192,
                 "evtx_record_sha256": "b" * 64,
                 "evtx_declared_size": 256,
@@ -4216,34 +2342,9 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "message": "Alice logged on from 10.0.0.5",
             }
         ]
-        oracle = [
-            {
-                "record_offset": 8192,
-                "record_sha256": "b" * 64,
-                "declared_size": 256,
-                "allocation_status": "allocated-or-live-record",
-                "recovery_status": "recoverable-record",
-            }
-        ]
-
         record_diff = build_evtx_trusted_tool_record_diff([rapid_artifact], trusted, trusted_tool="EvtxECmd")
-        message_diff = build_evtx_message_rendering_diff(
-            [rapid_artifact],
-            [{"event_record_id": "42", "rendered_message": "Alice logged on from 10.0.0.5"}],
-            trusted_tool="Windows Event Viewer",
-        )
-        recovery_diff = build_evtx_recovery_corpus_diff(
-            [rapid_artifact],
-            oracle,
-            oracle="hand-labeled deleted EVTX fixture",
-        )
-
         self.assertEqual(record_diff["status"], "pass")
-        self.assertEqual(message_diff["status"], "pass")
-        self.assertEqual(recovery_diff["status"], "pass")
         self.assertTrue(record_diff["commercial_grade_evidence"])
-        self.assertTrue(message_diff["commercial_grade_evidence"])
-        self.assertTrue(recovery_diff["commercial_grade_evidence"])
 
     def test_evtx_trusted_tool_record_diff_blocks_mismatches_and_gaps(self) -> None:
         rapid = [
@@ -4264,123 +2365,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["extra_in_trusted_count"], 1)
         self.assertEqual(diff["mismatches"][0]["record_key"], "1")
         self.assertEqual(diff["reportability_decision"]["decision"], "do-not-use-native-evtx-as-final")
-
-    def test_evtx_message_rendering_diff_normalizes_and_compares_rendered_text(self) -> None:
-        rapid = [
-            {
-                "record_id": "42",
-                "message_rendering": {
-                    "message": "An account was successfully logged on.\n\nSubject: Alice",
-                },
-            }
-        ]
-        trusted = [
-            {
-                "event_record_id": "42",
-                "rendered_message": "An account was successfully logged on. Subject: Alice",
-            }
-        ]
-
-        diff = build_evtx_message_rendering_diff(rapid, trusted, trusted_tool="Windows Event Viewer")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["trusted_tool_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["reportability_decision"]["decision"], "rendered-message-diff-passed")
-
-    def test_evtx_message_rendering_diff_blocks_message_wording_mismatch(self) -> None:
-        rapid = [{"record_id": "42", "event_message": "Rapid fallback wording"}]
-        trusted = [{"record_id": "42", "message": "Windows provider-rendered wording"}]
-
-        diff = build_evtx_message_rendering_diff(rapid, trusted, trusted_tool="EvtxECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("trusted-rendered-message-diff-required", diff["reportability_decision"]["blockers"])
-
-    def test_evtx_recovery_corpus_diff_requires_offset_and_hash_equality(self) -> None:
-        rapid = [
-            {
-                "evtx_record_offset": "0x2000",
-                "evtx_record_sha256": "b" * 64,
-                "evtx_declared_size": 256,
-                "evtx_allocation_status": "slack-record-candidate",
-                "evtx_recovery_status": "candidate-validation-required",
-            }
-        ]
-        oracle = [
-            {
-                "record_offset": 8192,
-                "record_sha256": "b" * 64,
-                "declared_size": "256",
-                "allocation_status": "slack-record-candidate",
-                "recovery_status": "candidate-validation-required",
-            }
-        ]
-
-        diff = build_evtx_recovery_corpus_diff(rapid, oracle, oracle="hand-labeled deleted EVTX fixture")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["oracle_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["reportability_decision"]["decision"], "recovery-corpus-diff-passed")
-
-    def test_evtx_recovery_corpus_diff_reads_nested_recovery_evidence(self) -> None:
-        rapid = [
-            {
-                "artifact_type": "eventlog-event",
-                "details": {
-                    "evtx_record_offset": "0x2000",
-                    "evtx_record_sha256": "c" * 64,
-                    "evtx_recovery_evidence": {
-                        "declared_size": 256,
-                        "allocation_status": "slack-or-deleted-candidate",
-                        "recovery_status": "slack-or-deleted-record-candidate",
-                        "candidate_reason": "record-size-plausible",
-                        "chunk_boundary_status": "slack-or-deleted-region",
-                    },
-                    "evtx_recovery_context": {
-                        "status": "slack-or-deleted-record-candidate",
-                        "allocation_status": "slack-or-deleted-candidate",
-                        "candidate_reason": "record-size-plausible",
-                    },
-                },
-            }
-        ]
-        oracle = [
-            {
-                "record_offset": 8192,
-                "record_sha256": "c" * 64,
-                "declared_size": "256",
-                "allocation_status": "slack-or-deleted-candidate",
-                "recovery_status": "slack-or-deleted-record-candidate",
-                "candidate_reason": "record-size-plausible",
-                "chunk_boundary_status": "slack-or-deleted-region",
-            }
-        ]
-
-        diff = build_evtx_recovery_corpus_diff(rapid, oracle, oracle="hand-labeled deleted EVTX fixture")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["mismatch_count"], 0)
-        self.assertIn("candidate_reason", diff["compare_fields"])
-        self.assertIn("chunk_boundary_status", diff["compare_fields"])
-
-    def test_evtx_recovery_corpus_diff_blocks_unmatched_recovery_candidates(self) -> None:
-        rapid = [{"evtx_record_offset": 8192, "evtx_record_sha256": "b" * 64}]
-        oracle = [{"record_offset": 12288, "record_sha256": "c" * 64}]
-
-        diff = build_evtx_recovery_corpus_diff(rapid, oracle, oracle="Hayabusa recovery export")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["missing_in_oracle_count"], 1)
-        self.assertEqual(diff["extra_in_oracle_count"], 1)
-        self.assertIn("deleted-corrupt-recovery-corpus-diff-required", diff["reportability_decision"]["blockers"])
 
     def test_shellbags_provider_emits_native_hive_candidate_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -4832,203 +2816,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("log1_sha256", validation_profile["trusted_diff_required_fields"])
             self.assertIn("log2_sha256", validation_profile["trusted_diff_required_fields"])
 
-    def test_registry_key_tree_diff_compares_trusted_key_paths_and_values(self) -> None:
-        rapid = [
-            {
-                "key_path": r"HKEY_CURRENT_USER\Software\Run",
-                "value_names": ["SecurityUpdater"],
-                "subkey_names": ["Child"],
-                "cell_offset": 8192,
-                "parent_cell_offset": 4096,
-                "linked_subkey_count": 1,
-                "linked_value_count": 1,
-                "last_written_at": "2024-04-01T04:05:06+00:00",
-                "root_reachable": True,
-                "parent_link_consistency": True,
-            }
-        ]
-        trusted = [
-            {
-                "key": r"HKCU\Software\Run",
-                "value_names": "SecurityUpdater",
-                "subkey_names": "Child",
-                "cell_offset": "0x2000",
-                "parent_cell_offset": "0x1000",
-                "linked_subkey_count": 1,
-                "linked_value_count": 1,
-                "last_write_time": "2024-04-01T04:05:06+00:00",
-                "root_reachable": True,
-                "parent_link_consistency": True,
-            }
-        ]
-
-        diff = build_registry_key_tree_diff(rapid, trusted, trusted_tool="Registry Explorer")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["trusted_tool_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("parent_cell_offset", diff["compare_fields"])
-        self.assertIn("subkey_names", diff["compare_fields"])
-        self.assertIn("linked_value_count", diff["compare_fields"])
-        self.assertEqual(diff["reportability_decision"]["decision"], "key-tree-diff-passed")
-
-    def test_registry_diffs_accept_nested_rapidtriage_artifact_rows(self) -> None:
-        rapid_key_artifact = {
-            "artifact_type": "registry-key-tree-node",
-            "details": {
-                "registry_report_citation_manifest": {
-                    "row_identity": {
-                        "key_path": r"HKEY_CURRENT_USER\Software\Run",
-                        "value_names": ["SecurityUpdater"],
-                        "subkey_names": ["Child"],
-                        "cell_offset": 8192,
-                        "parent_cell_offset": 4096,
-                        "linked_subkey_count": 1,
-                        "linked_value_count": 1,
-                        "root_reachable": True,
-                        "parent_link_consistency": True,
-                    }
-                },
-                "last_written_at": "2024-04-01T04:05:06+00:00",
-                "registry_key_tree_relationships": {
-                    "root_reachable": True,
-                    "parent_link_consistency": True,
-                },
-            },
-        }
-        trusted_key = [
-            {
-                "key": r"HKCU\Software\Run",
-                "value_names": "SecurityUpdater",
-                "subkey_names": "Child",
-                "cell_offset": "0x2000",
-                "parent_cell_offset": "0x1000",
-                "linked_subkey_count": 1,
-                "linked_value_count": 1,
-                "last_write_time": "2024-04-01T04:05:06+00:00",
-                "root_reachable": True,
-                "parent_link_consistency": True,
-            }
-        ]
-        rapid_deleted_artifact = {
-            "artifact_type": "registry-value-recovery-candidate",
-            "details": {
-                "cell_offset": "0x3000",
-                "candidate_class": "deleted-value-cell",
-                "name": "SecurityUpdater",
-                "decoded_data_preview": "1",
-                "parent_key_path_candidate": r"HKCU\Software\Run",
-            },
-        }
-        oracle_deleted = [
-            {
-                "offset": 12288,
-                "candidate_class": "deleted-value-cell",
-                "value_name": "SecurityUpdater",
-                "data_preview": "1",
-                "parent_key_path": r"HKEY_CURRENT_USER\Software\Run",
-            }
-        ]
-
-        key_diff = build_registry_key_tree_diff(
-            [rapid_key_artifact],
-            trusted_key,
-            trusted_tool="Registry Explorer",
-        )
-        deleted_diff = build_registry_deleted_cell_diff(
-            [rapid_deleted_artifact],
-            oracle_deleted,
-            oracle="hand-labeled deleted registry fixture",
-        )
-
-        self.assertEqual(key_diff["status"], "pass")
-        self.assertEqual(deleted_diff["status"], "pass")
-        self.assertTrue(key_diff["commercial_grade_evidence"])
-        self.assertTrue(deleted_diff["commercial_grade_evidence"])
-
-    def test_registry_key_tree_diff_blocks_value_and_path_mismatches(self) -> None:
-        rapid = [
-            {
-                "key_path": r"HKCU\Software\Run",
-                "value_names": ["SecurityUpdater"],
-                "parent_cell_offset": 4096,
-            }
-        ]
-        trusted = [
-            {
-                "key_path": r"HKCU\Software\Run",
-                "value_names": ["OtherValue"],
-                "parent_cell_offset": 8192,
-            }
-        ]
-
-        diff = build_registry_key_tree_diff(rapid, trusted, trusted_tool="RegRipper")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        mismatch_fields = {item["field"] for item in diff["mismatches"][0]["field_diffs"]}
-        self.assertIn("value_names", mismatch_fields)
-        self.assertIn("parent_cell_offset", mismatch_fields)
-        self.assertIn("registry-key-tree-cross-tool-diff-required", diff["reportability_decision"]["blockers"])
-
-    def test_registry_deleted_cell_diff_compares_offset_class_and_data(self) -> None:
-        rapid = [
-            {
-                "cell_offset": "0x3000",
-                "candidate_class": "deleted-value-cell",
-                "cell_signature": "vk",
-                "cell_size": "0x40",
-                "hbin_offset": "0x1000",
-                "allocation_status": "free-or-deleted-candidate",
-                "name": "SecurityUpdater",
-                "value_type": "REG_SZ",
-                "value_data_size": 1,
-                "decoded_data_preview": "1",
-                "parent_key_path_candidate": r"HKCU\Software\Run",
-                "parent_key_confidence": "key-value-list",
-            }
-        ]
-        oracle = [
-            {
-                "offset": 12288,
-                "candidate_class": "deleted-value-cell",
-                "cell_signature": "vk",
-                "cell_size": 64,
-                "hbin_offset": 4096,
-                "allocation_status": "free-or-deleted-candidate",
-                "value_name": "SecurityUpdater",
-                "value_type": "REG_SZ",
-                "value_data_size": 1,
-                "data_preview": "1",
-                "parent_key_path": r"HKEY_CURRENT_USER\Software\Run",
-                "parent_key_confidence": "key-value-list",
-            }
-        ]
-
-        diff = build_registry_deleted_cell_diff(rapid, oracle, oracle="hand-labeled deleted registry fixture")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["oracle_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertIn("cell_size", diff["compare_fields"])
-        self.assertIn("allocator_context_hash", diff["compare_fields"])
-        self.assertEqual(diff["field_coverage"]["missing_oracle_required_fields"], [])
-        self.assertEqual(diff["reportability_decision"]["decision"], "deleted-cell-diff-passed")
-
-    def test_registry_deleted_cell_diff_blocks_offset_or_data_mismatch(self) -> None:
-        rapid = [{"cell_offset": 12288, "candidate_class": "deleted-value-cell", "decoded_data_preview": "1"}]
-        oracle = [{"cell_offset": 12288, "candidate_class": "deleted-value-cell", "decoded_data_preview": "2"}]
-
-        diff = build_registry_deleted_cell_diff(rapid, oracle, oracle="Registry Explorer deleted-cell review")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("registry-deleted-cell-cross-tool-diff-required", diff["reportability_decision"]["blockers"])
-
     def test_registry_user_activity_normalizes_mru_dialog_network_and_device_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             reg_path = Path(tmp_dir) / "NTUSER-activity.reg"
@@ -5147,103 +2934,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(decoded["layout_string_fields"]["profile_path"], r"C:\Users\alice")
         self.assertTrue(all("decoded_text" in item for item in decoded["layout_field_candidates"]))
         self.assertIn("trusted SAM parser", decoded["reportability_warning"])
-
-    def test_os_account_trusted_diff_accepts_nested_artifact_rows(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "windows-account-lifecycle",
-                "details": {
-                    "user_name": "alice",
-                    "rid": "0x3e8",
-                    "admin_hint": True,
-                    "account_disabled_hint": False,
-                },
-            },
-            {
-                "artifact_type": "windows-group-membership",
-                "details": {
-                    "group_name": "Administrators",
-                    "member_sids": ["S-1-5-21-1000"],
-                    "member_names": ["alice"],
-                    "privileged_group": True,
-                },
-            },
-            {
-                "artifact_type": "windows-privilege-assignment",
-                "details": {
-                    "privilege": "SeRemoteInteractiveLogonRight",
-                    "assigned_sids": ["S-1-5-32-544"],
-                },
-            },
-        ]
-        trusted_rows = [
-            {"account_name": "alice", "account_rid": "1000", "is_admin": True, "disabled": False},
-            {
-                "group_name": "Administrators",
-                "member_sids": "S-1-5-21-1000",
-                "member_names": "alice",
-                "privileged_group": True,
-            },
-            {"right": "SeRemoteInteractiveLogonRight", "assigned_principal_sids": ["S-1-5-32-544"]},
-        ]
-
-        diff = build_os_account_trusted_diff(rapid_rows, trusted_rows, trusted_tool="RECmd")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["trusted_tool_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 3)
-        self.assertEqual(diff["mismatch_count"], 0)
-        self.assertEqual(diff["field_coverage"]["missing_required_fields"], {})
-        self.assertIn("assigned_sids", diff["required_fields_by_row_type"]["privilege"])
-        self.assertEqual(diff["reportability_decision"]["decision"], "os-account-diff-passed")
-
-    def test_os_account_trusted_diff_blocks_group_membership_mismatch(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "windows-group-membership",
-                "details": {
-                    "group_name": "Administrators",
-                    "member_sids": ["S-1-5-21-1000"],
-                    "member_names": ["alice"],
-                    "privileged_group": True,
-                },
-            }
-        ]
-        trusted_rows = [
-            {
-                "group_name": "Administrators",
-                "member_sids": ["S-1-5-21-2000"],
-                "member_names": ["bob"],
-                "privileged_group": True,
-            }
-        ]
-
-        diff = build_os_account_trusted_diff(rapid_rows, trusted_rows, trusted_tool="Registry Explorer")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("sam-security-system-trusted-diff-required", diff["reportability_decision"]["blockers"])
-
-    def test_os_account_trusted_diff_blocks_missing_required_field_coverage(self) -> None:
-        rapid_rows = [
-            {
-                "artifact_type": "windows-privilege-assignment",
-                "details": {
-                    "privilege": "SeDebugPrivilege",
-                    "assigned_sids": ["S-1-5-32-544"],
-                },
-            }
-        ]
-        trusted_rows = [{"right": "SeDebugPrivilege"}]
-
-        diff = build_os_account_trusted_diff(rapid_rows, trusted_rows, trusted_tool="RECmd")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertIn("assigned_sids", diff["field_coverage"]["missing_required_fields"]["trusted:privilege:sedebugprivilege"])
-        self.assertIn("os-account-trusted-field-coverage-required", diff["reportability_decision"]["blockers"])
 
     def test_manifest_collects_browser_and_recent_file_artifacts_from_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

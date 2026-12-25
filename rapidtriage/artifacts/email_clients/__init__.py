@@ -40,13 +40,7 @@ Live Mail roots and extensionless mbox files under Thunderbird profiles
 
 from __future__ import annotations
 
-from .constants import (
-    LIVECOMM_PARTS,
-    MAX_MESSAGES_PER_ROOT,
-    THUNDERBIRD,
-    WINDOWS_LIVE_MAIL,
-    WINDOWS_MAIL,
-)
+from .constants import LIVECOMM_PARTS, THUNDERBIRD, WINDOWS_LIVE_MAIL, WINDOWS_MAIL
 from .mail_stores import (
     client_consumed_eml_paths,
     client_mail_path_filter,
@@ -60,7 +54,6 @@ from .readers import is_extensionless_mbox
 
 __all__ = [
     "LIVECOMM_PARTS",
-    "MAX_MESSAGES_PER_ROOT",
     "THUNDERBIRD",
     "WINDOWS_LIVE_MAIL",
     "WINDOWS_MAIL",

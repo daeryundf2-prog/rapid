@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Collection, Mapping, Sequence
 
 
@@ -14,69 +13,6 @@ def missing_trusted_diff(gap_id: str, blocker: str, *, trusted_tool: str) -> dic
         "blocker": blocker,
         "required_trusted_tool": trusted_tool,
     }
-
-
-def trusted_diff_result(
-    *,
-    trusted_tools: Collection[str],
-    gap_id: str,
-    blocker: str,
-    trusted_tool: str,
-    compared_fields: Sequence[str],
-    mismatches: Sequence[Mapping[str, object]],
-) -> dict[str, object]:
-    """``pass`` only without mismatches and with a tool in ``trusted_tools``."""
-    status = "pass" if not mismatches and trusted_tool in trusted_tools else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_id],
-        "compared_fields": list(compared_fields),
-        "mismatches": [dict(item) for item in mismatches],
-        "blocker": None if status == "pass" else blocker,
-    }
-
-
-def exact_mismatches(
-    rapid: Mapping[str, object],
-    trusted: Mapping[str, object],
-    fields: Sequence[str],
-) -> list[dict[str, object]]:
-    return _nothing_to_compare(trusted, fields) or [
-        {"field": field, "rapid": rapid.get(field), "trusted": trusted.get(field)}
-        for field in fields
-        if rapid.get(field) != trusted.get(field)
-    ]
-
-
-def _nothing_to_compare(trusted: Mapping[str, object], fields: Sequence[str]) -> list[dict[str, object]]:
-    """One mismatch when the trusted payload has none of the fields: two empty payloads do not agree on anything."""
-    if any(trusted.get(field) not in (None, "", [], {}) for field in fields):
-        return []
-    return [{"field": "*", "rapid": None, "trusted": None, "reason": "trusted-payload-has-no-compared-field"}]
-
-
-def canonical_mismatches(
-    rapid: Mapping[str, object],
-    trusted: Mapping[str, object],
-    fields: Sequence[str],
-) -> list[dict[str, object]]:
-    """Fields whose values differ once lists are order-free and mappings are canonical JSON; tuples compare as they are."""
-    mismatches = _nothing_to_compare(trusted, fields)
-    for field in fields:
-        rapid_value = _canonical_value(rapid.get(field))
-        trusted_value = _canonical_value(trusted.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    return mismatches
-
-
-def _canonical_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value
 
 
 def compare_trusted_rows(
@@ -91,13 +27,12 @@ def compare_trusted_rows(
     blockers: Sequence[str],
     identity: Collection[str],
     gap_id: str | None = None,
-    every_field: bool = False,
 ) -> dict[str, object]:
     """The comparison result of two indexes ``{row key: {field: text}}``, blank text for a value a side does not have.
 
     ``pass`` needs a recognised tool, the same rows on both sides, no different value and, in every row, at least one
     field that both sides state besides ``identity``: the fields that only say which record the rows are about and pair
-    them, so their being equal confirms no value. A row reports its first difference, or all of them with ``every_field``.
+    them, so their being equal confirms no value. A row reports its first difference.
     """
     recognized = _tool_name(trusted_tool) in {_tool_name(item) for item in recognized_tools}
     common = sorted(set(rapid_index) & set(trusted_index))
@@ -121,7 +56,7 @@ def compare_trusted_rows(
             counts[outcome] = counts.get(outcome, 0) + 1
             if outcome == "different":
                 different.append({key_label: key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
-        mismatches.extend(different if every_field else different[:1])
+        mismatches.extend(different[:1])
         if different:
             different_rows += 1
         elif not compared:

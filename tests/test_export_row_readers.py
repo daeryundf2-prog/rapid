@@ -29,7 +29,6 @@ from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
 )
 from rapidtriage.core.frametrace_import import read_video_index
-from rapidtriage.core.worker import parse_jsonl_records
 
 CSV_HEADER = "TimeCreated,EventID,Channel,Computer,EventRecordID,TargetUserName"
 
@@ -129,19 +128,14 @@ class JsonLinesSeparatorTests(TemporaryRoot):
         text = self.LINES.decode()
         readers = {
             "search index and srum": lambda: ExportRows(io.BytesIO(self.LINES), ".jsonl"),
-            "filesystem": lambda: filesystem_imports.iter_json_rows(path),
+            "filesystem": lambda: filesystem_imports._import_rows(path, io.BytesIO(self.LINES)),
             "ai export": lambda: parse_ai_export_payloads(text, suffix=".jsonl"),
             "volatility": lambda: load_rows(path, io.BytesIO(self.LINES)),
             "frametrace": lambda: read_video_index(self.root),
-            "worker": lambda: parse_jsonl_records(text)[0],
         }
         for name, read in readers.items():
             with self.subTest(reader=name):
                 self.assertEqual([row["id"] for row in read()], [self.TEXT, "second"])
-
-    def test_worker_error_names_the_physical_line(self) -> None:
-        _records, errors = parse_jsonl_records(self.LINES.decode() + "cut\n")
-        self.assertEqual([error["line_number"] for error in errors], [3])
 
     def test_local_llm_messages_and_offsets(self) -> None:
         first = json.dumps({"role": "user", "content": self.TEXT}, ensure_ascii=False) + "\r\n"
@@ -158,7 +152,7 @@ class RowsWrapperTests(TemporaryRoot):
             path = self.write("rows.json", data)
             with self.subTest(value=value):
                 self.assertEqual(list(ExportRows(io.BytesIO(data), ".json")), [])
-                self.assertEqual(list(filesystem_imports.iter_json_rows(path)), [])
+                self.assertEqual(list(filesystem_imports._import_rows(path, io.BytesIO(data))), [])
 
     def test_event_with_a_scalar_field_named_like_a_wrapper(self) -> None:
         path = self.write("security.json", b'{"EventID": 4624, "records": 5}')

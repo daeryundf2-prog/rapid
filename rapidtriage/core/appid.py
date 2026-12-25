@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 
 #: Hexacorn appid_calc.pl v0.3 의 ``$POLY64``.
 APPID_CRC64_POLYNOMIAL = 0x92C64265D32139A4
@@ -164,27 +164,3 @@ def appid_folder_matches(path: str, hashed_form: str) -> bool:
         if cleaned.startswith(variable):
             cleaned = default + cleaned.removeprefix(variable)
     return folder is None or cleaned.startswith(f"{folder}\\")
-
-
-def resolve_appid(
-    application_id_hash: str,
-    executable_paths: Iterable[str],
-) -> Mapping[str, object] | None:
-    """증거 안의 실행 파일 경로들 중 이 AppID 와 해시가 맞는 것.
-
-    맞는 게 없으면 ``None`` — **이름을 지어내지 않는다.** 점프리스트는 윈도우 설치본마다
-    다른 앱을 가질 수 있고, 증거에서 그 실행 파일을 보지 못했으면 말할 수 있는 게 없다.
-    """
-    wanted = application_id_hash.strip().lower()
-    if len(wanted) != 16:
-        return None
-    for path in executable_paths:
-        for candidate, hashed in appid_candidates(path):
-            if candidate == wanted:
-                return {
-                    "application_path": path,
-                    "application_name": path.replace("/", "\\").rsplit("\\", 1)[-1],
-                    "appid_hashed_form": hashed,
-                    "appid_match_basis": "crc64-of-evidence-path",
-                }
-    return None

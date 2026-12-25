@@ -47,7 +47,7 @@ class CollectionVersionTests(unittest.TestCase):
                 if not edit_before_scan:
                     # Populate the independent global hash cache before modifying the source.
                     hash_cache.compute_hashes_cached(edited)
-                    retained = next(path for path in files.sorted_evidence_paths(root, files_only=True) if path == removed)
+                    retained = next(path for path in files.iter_evidence_paths(root) if path == removed)
                     mutate()
                     self.assertFalse(retained.exists())
                 result = files.run_files_scan(root, categories=files.ALL_FILE_CATEGORIES)
@@ -70,7 +70,6 @@ class CollectionVersionTests(unittest.TestCase):
                 self.assertEqual(entry["hash_status"], "error")
                 self.assertIsNone(entry["sha256"])
                 self.assertNotIn(removed, files.iter_evidence_paths(root))
-                self.assertNotIn(removed, files.sorted_evidence_paths(root, files_only=True))
                 self.assertNotIn(removed.name, next(collection_index.document_walk(root))[2])
             finally:
                 files.disable_evidence_path_cache(root)

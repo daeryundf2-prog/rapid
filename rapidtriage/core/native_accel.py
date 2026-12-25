@@ -1,27 +1,14 @@
-"""Native acceleration bridge for Rapid (R4-1).
+"""Loader of ``rapidcore_native`` (``engines/rust/crates/rapidcore``) and its row kernels.
 
-Resolution order for :func:`scan_evtx`:
-
-1. ``rapidcore_native`` — the PyO3 extension built from
-   ``engines/rust/crates/rapidcore`` (fastest, in-process).
-2. ``rapid-worker`` — the workspace Rust binary invoked with
-   ``evtx-scan`` (bounded subprocess).
-3. Pure-Python scanner — always available, ~20-40x slower than PyO3 but
-   still streaming/bounded.
-
-The scan output is a structural index only: chunk offsets, record offsets,
-record ids, FILETIME timestamps, and allocation status. It does not decode
-BinXML payloads — full record decoding stays in the existing Python provider
-(or rapid-worker's richer mode).
+:func:`_scan_evtx_python` is the Python reference for ``rapidcore::evtx::scan_evtx``, which the
+parity tests and ``tools/perf/stage_diff.py`` compare it with. A scan is a structural index only:
+chunk offsets, record offsets, record ids, FILETIME timestamps and allocation status, no BinXML.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
 import struct
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -46,9 +33,6 @@ RECORD_HEADER_SIZE = 24
 MAX_RECORD_SIZE = 16 * 1024 * 1024
 
 _NATIVE_DIR = Path(__file__).resolve().parent.parent / "native"
-_WORKSPACE_WORKER = (
-    Path(__file__).resolve().parents[2] / "engines" / "rust" / "target" / "release" / "rapid-worker"
-)
 
 
 def _load_extension():
@@ -98,28 +82,6 @@ def selected_row_kernels():
     if module is None:
         warn_auto_fallback("행 인코딩·프로필", reason)
     return module
-
-
-def engine() -> str:
-    """Return the active acceleration engine name."""
-    if _EXTENSION is not None:
-        return "pyo3-rapidcore"
-    if _worker_binary() is not None:
-        return "rapid-worker-subprocess"
-    return "python-fallback"
-
-
-def available() -> bool:
-    return engine() != "python-fallback"
-
-
-def _worker_binary() -> Path | None:
-    for suffix in ("", ".exe"):
-        candidate = _WORKSPACE_WORKER.with_suffix(suffix) if suffix else _WORKSPACE_WORKER
-        if candidate.exists():
-            return candidate
-    found = shutil.which("rapid-worker")
-    return Path(found) if found else None
 
 
 def _read_u32(blob: bytes, offset: int) -> int:
@@ -226,46 +188,3 @@ def _scan_records_in_chunk(blob: bytes, chunk: dict[str, Any], budget: int) -> l
             continue
         offset += 1
     return records
-
-
-def scan_evtx(path: str | Path, max_records: int = 100_000) -> dict[str, Any]:
-    """Scan an EVTX file for chunk/record structure.
-
-    Returns a dict with ``file_header``, ``chunks``, ``records``, and
-    ``truncated`` keys. Records include ``offset``, ``record_id``,
-    ``timestamp_filetime``, ``trailing_size_valid``, and
-    ``allocation_status`` (``allocated`` vs ``slack`` for carve candidates).
-    """
-    path = Path(path)
-    if _EXTENSION is not None:
-        return json.loads(_EXTENSION.scan_evtx(str(path), max_records))
-    worker = _worker_binary()
-    if worker is not None:
-        try:
-            completed = subprocess.run(
-                [str(worker), "evtx-scan", str(path), "--max-records", str(max_records)],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=True,
-            )
-            return json.loads(completed.stdout)
-        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-            # Worker exists but failed (non-zero exit, timeout, malformed
-            # output) — the documented chain is a *fallback*, so degraded
-            # worker lanes must not take the whole scan down with them.
-            pass
-    return _scan_evtx_python(path, max_records)
-
-
-def engine_info() -> dict[str, Any]:
-    """Describe the active acceleration path for capability reporting."""
-    info: dict[str, Any] = {"engine": engine(), "available": available()}
-    if _EXTENSION is not None:
-        info["version"] = _EXTENSION.engine_version()
-        info["path"] = str(getattr(_EXTENSION, "__file__", "") or _NATIVE_DIR)
-    else:
-        worker = _worker_binary()
-        if worker is not None:
-            info["path"] = str(worker)
-    return info

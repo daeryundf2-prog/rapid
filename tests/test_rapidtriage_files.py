@@ -11,17 +11,13 @@ from pathlib import Path
 from rapidtriage.cli import main
 from rapidtriage.core.files import (
     build_duplicate_content_manifest,
-    build_duplicate_content_trusted_diff,
     duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
 )
 from rapidtriage.core.hash_cache import (
     build_hash_cache_manifest,
-    build_hash_cache_trusted_diff,
     compute_hashes_cached,
-    export_hash_cache_snapshot,
     hash_cache_assessment,
-    import_hash_cache_snapshot,
     reset_hash_cache,
 )
 
@@ -342,18 +338,6 @@ class RapidTriageFilesTests(unittest.TestCase):
                 hash_manifest["persistence_manifest"]["rows"][0]["content_address_key"],
                 first["sha256"],
             )
-            snapshot = Path(tmp_dir) / "hash-cache-snapshot.json"
-            export_report = export_hash_cache_snapshot(snapshot)
-            self.assertTrue(snapshot.is_file())
-            self.assertEqual(export_report["entry_count"], 1)
-            self.assertRegex(export_report["snapshot_hash"], r"^[0-9a-f]{64}$")
-            reset_hash_cache()
-            import_report = import_hash_cache_snapshot(snapshot)
-            self.assertEqual(import_report["imported_count"], 1)
-            third = compute_hashes_cached(path)
-            self.assertEqual(third, first)
-            restored_manifest = build_hash_cache_manifest()
-            self.assertEqual(restored_manifest["stats"]["hits"], 1)
 
         hash_assessment = hash_cache_assessment(cache_manifest=hash_manifest)
         hash_plan = hash_assessment["hash_cache_report_grade_validation_plan"]
@@ -361,10 +345,8 @@ class RapidTriageFilesTests(unittest.TestCase):
         self.assertEqual(hash_plan["miss_count"], 1)
         self.assertEqual(hash_plan["ready_slot_count"], 5)
         self.assertIn("same-path-invalidation-proof", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
-        hash_diff = build_hash_cache_trusted_diff(hash_assessment, hash_assessment)
-        promoted_hash = hash_cache_assessment(trusted_diff=hash_diff)
+        promoted_hash = hash_cache_assessment(trusted_diff={"status": "pass"})
 
-        self.assertEqual(hash_diff["status"], "pass")
         self.assertIn(
             "trusted hash-cache manifest diff pass",
             promoted_hash["core_accuracy_gates"][0]["satisfied_checks"],
@@ -401,19 +383,17 @@ class RapidTriageFilesTests(unittest.TestCase):
             }
         ]
         duplicate_manifest = build_duplicate_content_manifest(groups)
-        duplicate_diff = build_duplicate_content_trusted_diff(groups, groups)
         promoted_duplicate = duplicate_detection_assessment(
             groups,
             duplicate_manifest=duplicate_manifest,
-            trusted_diff=duplicate_diff,
+            trusted_diff={"status": "pass"},
         )
         promoted_gates = duplicate_content_core_accuracy_gates(
             groups,
             duplicate_manifest=duplicate_manifest,
-            trusted_diff=duplicate_diff,
+            trusted_diff={"status": "pass"},
         )
 
-        self.assertEqual(duplicate_diff["status"], "pass")
         self.assertEqual(duplicate_manifest["profile"], "duplicate-content-manifest-v1")
         duplicate_plan = promoted_duplicate["duplicate_content_report_grade_validation_plan"]
         self.assertEqual(duplicate_plan["trusted_duplicate_manifest_diff_status"], "pass")

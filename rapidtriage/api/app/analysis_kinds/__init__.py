@@ -35,15 +35,10 @@ from __future__ import annotations
 
 from ....core.carving import _scan_source
 from ..jsonl_records import iter_jsonl_records
-from .base import CANCEL_CHECK_EVERY, run_output_pruner
+from .base import run_output_pruner
 from .cross_case import cross_case_eligibility
 from .ntfs_inputs import _sibling_boot_check, raw_mft_record_size
-from .ntfs_meta import (
-    MFT_MAX_PARSE_RECORDS,
-    NTFS_EXTRACTOR,
-    _ntfs_source_in_use_counts,
-    mismatch_reference_time,
-)
+from .ntfs_meta import _ntfs_source_in_use_counts, mismatch_reference_time
 from .ntfs_parse import (
     MFT_CHUNK_RECORDS,
     USN_WINDOW_BYTES,
@@ -54,7 +49,6 @@ from .ntfs_parse import (
     parse_usn_file,
 )
 from .ocr import (
-    OCR_ENGINE_LOADER,
     OCR_ENGINE_MISSING_MESSAGE,
     OCR_ROW_FAILED_PREFIX,
     OCR_ROW_REASONS,
@@ -69,12 +63,8 @@ from .vsc import reject_output_in_evidence
 
 __all__ = [
     "ARTIFACT_EXPORT_KIND",
-    "CANCEL_CHECK_EVERY",
     "KIND_RUNNERS",
     "MFT_CHUNK_RECORDS",
-    "MFT_MAX_PARSE_RECORDS",
-    "NTFS_EXTRACTOR",
-    "OCR_ENGINE_LOADER",
     "OCR_ENGINE_MISSING_MESSAGE",
     "OCR_ROW_FAILED_PREFIX",
     "OCR_ROW_REASONS",

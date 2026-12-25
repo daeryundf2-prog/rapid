@@ -31,6 +31,22 @@ def _row(index: int, details: dict[str, object], path: str = "C:/logs/a.evtx") -
     return {"artifact_type": "eventlog-event", "path": path, "details": {"source_index": index, **details}}
 
 
+def order_indices(values: list[tuple[object, int]], missing: array, *, chronological: bool = False) -> tuple[array, array]:
+    """Ascending and descending orders of ``(value, record_index)`` pairs (missing last)."""
+    mode = "chronological" if chronological else "numeric"
+    while True:
+        collector = artifact_sort.SortKeyCollector(mode)
+        try:
+            for value, index in values:
+                collector.add(value, index)
+        except artifact_sort._NeedsText:
+            mode = "text"
+            continue
+        for index in missing:
+            collector.add_missing(index)
+        return collector.finish()
+
+
 ROWS = [
     _row(0, {"timestamp": "2024-01-02T00:00:00Z", "run_count": 5, "name": "beta"}),
     _row(1, {"time": "2024-01-05T00:00:00Z", "run_count": 12, "name": "Alpha"}, "C:/user/b.evtx"),
@@ -171,20 +187,20 @@ class ArtifactSortApiTests(unittest.TestCase):
 
     def test_mixed_values_compare_as_strings(self) -> None:
         values: list[tuple[object, int]] = [(10, 0), ("9", 1), (2, 2), ("abc", 3)]
-        ascending, descending = artifact_sort.order_indices(values, array("q", [4]))
+        ascending, descending = order_indices(values, array("q", [4]))
         self.assertEqual(list(ascending), [0, 2, 1, 3, 4])
         self.assertEqual(list(descending), [3, 1, 2, 0, 4])
 
     def test_numeric_strings_compare_numerically(self) -> None:
         values: list[tuple[object, int]] = [("1531", 0), ("9", 1), ("0x1F", 2), (" 4.5 ", 3), (100, 4)]
-        ascending, descending = artifact_sort.order_indices(values, array("q", [5]))
+        ascending, descending = order_indices(values, array("q", [5]))
         self.assertEqual(list(ascending), [3, 1, 2, 4, 0, 5])
         self.assertEqual(list(descending), [0, 4, 2, 1, 3, 5])
         mixed: list[tuple[object, int]] = [("1531", 0), ("9", 1), ("abc", 2), (True, 3)]
-        ascending, _ = artifact_sort.order_indices(mixed, array("q"))
+        ascending, _ = order_indices(mixed, array("q"))
         self.assertEqual(list(ascending), [0, 1, 2, 3])  # text: "1531" < "9" < "abc" < "true"
         booleans: list[tuple[object, int]] = [(True, 0), (False, 1)]
-        ascending, _ = artifact_sort.order_indices(booleans, array("q"))
+        ascending, _ = order_indices(booleans, array("q"))
         self.assertEqual(list(ascending), [1, 0])
 
     def test_timestamps_compare_chronologically(self) -> None:
@@ -196,7 +212,7 @@ class ArtifactSortApiTests(unittest.TestCase):
             ("2024-01-01T00:10:00Z", 4),
             ("garbage", 5),
         ]
-        ascending, descending = artifact_sort.order_indices(values, array("q", [6]), chronological=True)
+        ascending, descending = order_indices(values, array("q", [6]), chronological=True)
         self.assertEqual(list(ascending), [4, 0, 3, 1, 2, 5, 6])
         self.assertEqual(list(descending), [1, 3, 0, 4, 2, 5, 6])
 
@@ -206,21 +222,21 @@ class ArtifactSortApiTests(unittest.TestCase):
             ([(nan, 0), (1, 1), (float("inf"), 2), ("1e999", 3), (0, 4)], [4, 1, 0, 2, 3], [1, 4, 0, 2, 3]),
             ([(nan, 0), ("b", 1), ("a", 2)], [2, 1, 0], [1, 2, 0]),
         ):
-            ascending, descending = artifact_sort.order_indices(values, array("q"))
+            ascending, descending = order_indices(values, array("q"))
             self.assertEqual(list(ascending), expected_asc)
             self.assertEqual(list(descending), expected_desc)
-        ascending, _ = artifact_sort.order_indices([(nan, 0), ("2024-01-01", 1)], array("q"), chronological=True)
+        ascending, _ = order_indices([(nan, 0), ("2024-01-01", 1)], array("q"), chronological=True)
         self.assertEqual(list(ascending), [1, 0])
 
     def test_integers_stay_exact_and_huge_hex_falls_back_to_text(self) -> None:
         big = 2**53
-        ascending, descending = artifact_sort.order_indices([(big + 1, 0), (big, 1), (str(big + 1), 2)], array("q"))
+        ascending, descending = order_indices([(big + 1, 0), (big, 1), (str(big + 1), 2)], array("q"))
         self.assertEqual(list(ascending), [1, 0, 2])
         self.assertEqual(list(descending), [0, 2, 1])
-        ascending, _ = artifact_sort.order_indices([(big + 1, 0), (float(big), 1)], array("q"))
+        ascending, _ = order_indices([(big + 1, 0), (float(big), 1)], array("q"))
         self.assertEqual(list(ascending), [1, 0])
         huge = "0x" + "f" * 300
-        ascending, _ = artifact_sort.order_indices([("5", 0), (huge, 1), ("3", 2)], array("q"))
+        ascending, _ = order_indices([("5", 0), (huge, 1), ("3", 2)], array("q"))
         self.assertEqual(list(ascending), [1, 2, 0])  # text: "0xfff…" < "3" < "5"
         self.assertIs(artifact_sort.as_number("9" * 5000), artifact_sort.NOT_NUMERIC)
 
@@ -464,7 +480,7 @@ class SortIndexCacheTests(unittest.TestCase):
     def test_text_keys_are_truncated_and_tie_in_record_order(self) -> None:
         prefix = "x" * artifact_sort.SORT_TEXT_KEY_CHARS
         values: list[tuple[object, int]] = [(prefix + "b", 0), (prefix + "a", 1), ("w", 2)]
-        ascending, descending = artifact_sort.order_indices(values, array("q"))
+        ascending, descending = order_indices(values, array("q"))
         self.assertEqual(list(ascending), [2, 0, 1])
         self.assertEqual(list(descending), [0, 1, 2])
 
