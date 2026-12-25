@@ -4,6 +4,8 @@
 
 ### Added
 
+- The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
+  it was read, search the open run for its files or hide them from the search results.
 - A browser or other SQLite database that was copied while a write was unfinished is read instead of
   being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
   is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제

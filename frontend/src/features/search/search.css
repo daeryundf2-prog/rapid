@@ -127,6 +127,10 @@
   white-space: nowrap;
 }
 
+.search-chip-hidden {
+  padding: 0 var(--space-1) 0 var(--space-2);
+}
+
 .search-chip-count {
   flex: none;
   color: var(--text-muted);

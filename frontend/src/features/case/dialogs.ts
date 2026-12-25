@@ -15,7 +15,8 @@ export type CaseDialogName =
   | "case-remove"
   | "evidence-add"
   | "run-add"
-  | "problems";
+  | "problems"
+  | "hash-lists";
 
 /** What a case-intake dialog acts on (case / evidence / run problems reason). */
 export interface CaseDialogTarget {

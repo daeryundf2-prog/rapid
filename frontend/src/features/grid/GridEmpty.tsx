@@ -9,6 +9,7 @@ import { useAppStore } from "../../state/store";
 import { formatSearchQuery } from "../case/searchState";
 import { activeChips, removeChip } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
+import { useHashListNames, usesHashList } from "../search/hashLists";
 import { combineSearches, parseSearchInput } from "../search/queryModel";
 import { useRoute } from "./adapter";
 import { REVIEW_LABELS } from "./columns/common";
@@ -50,6 +51,9 @@ export function GridEmptyFilters(props: {
     columnLabel: props.columnLabel,
     channelGroupLabels: props.channelGroupLabels,
   });
+  const search = props.collection.id === "search" ? route.search : undefined;
+  const terms = search?.mode === "regex" ? search.keywords : parseSearchInput(routedQuery).searches;
+  const { searchText } = useHashListNames(Boolean(search) && terms.some(usesHashList));
   const actions: FilterAction[] = chips.map((chip) => ({
     id: `${chip.key}:${chip.value ?? ""}`,
     label: chip.label,
@@ -59,13 +63,11 @@ export function GridEmptyFilters(props: {
     actions.unshift({ id: "query", label: `검색어 ${route.q.trim()}`, remove: () => route.setQuery("") });
   }
   const scope = props.collection;
-  const search = scope.id === "search" ? route.search : undefined;
   if (search) {
-    const terms = search.mode === "regex" ? search.keywords : parseSearchInput(routedQuery).searches;
     for (const keyword of new Set(terms)) {
       actions.push({
         id: `keyword:${keyword}`,
-        label: `검색 ${keyword}`,
+        label: `검색 ${searchText(keyword)}`,
         remove: () => {
           const remaining = terms.filter((item) => item !== keyword);
           const q =

@@ -21,6 +21,7 @@ const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWi
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
 const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.ReportDialog));
+const HashListsDialog = lazyFeature(() => import("../search/HashListsDialog").then((m) => m.HashListsDialog));
 
 /**
  * Mount ONCE inside the shell (S1 Layout): registers every case.* / search.* /
@@ -83,6 +84,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
           onClose={close}
         />
       )}
+      {open === "hash-lists" && <HashListsDialog runId={runId} onClose={close} />}
       {open === "delete" && deleteRunId && (
         <DeleteCaseDialog runId={deleteRunId} currentRunId={runId} onClose={close} onNotice={setNotice} />
       )}
