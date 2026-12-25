@@ -696,7 +696,7 @@ The same partition, extracted on 2026-12-23 with the built-in engine, against th
 | File rows of the file stage, by exact path | 80,081 of 80,081 | The 349 above count as equal; 8 more rows differ from `fls` in the case of the path only |
 | `$UsnJrnl:$J`, stored part | 36,737,024 bytes | Same SHA-256 as the reference copy |
 
-Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key.
+Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key. A run of 2026-12-25 lists 1,199 creations and deletions (of 59,277 and 50,173) and 1,091 renames of the rest, with the folder names of that moment.
 
 ## Deleted NTFS files (NIST data leakage PC)
 
@@ -766,12 +766,28 @@ Another part of the product answers these questions now. Each has its own compar
 - **21:** the built-in reader reads the messages of the OST file. See "Outlook mailboxes".
 - **23:** a normal run reads the change journal and lists the 48 renames. See "Existing NTFS files and the change journal".
 - **30, 31 and 43 to 46:** the reader of that branch for `sync_log.log` and its row reader for `Windows.edb` were not kept. The published answers were checked with the readers that are in the product. See "Mail copies in the Windows Search index and the Google Drive log" and "Files, pages and notes in the Windows Search index".
-- **36:** a normal run now lists the recorded times of existing and deleted files. The document of this question was not checked again.
 - **56, 57:** the disc is read. See "USB sticks, camera cards and discs".
+
+- **1:** the MD5 and SHA-1 calculated from the image equal the values stored in it. A run compares them with `--verify-image-hash`, or by itself for images up to 128 MiB. Checked with the function of the run, not in a full run of this image.
+- **34:** the run lists creation and deletion of the files in the folder for discs to be burned, with their paths, for example `Burn\Burn\de\winter_storm.amr`.
+- **36:** the file rows also have the four `$FILE_NAME` times. For the resignation letter they are 2015-03-24 18:48:40 UTC (created) and 18:59:30 UTC (the other three), equal to the times in `$STANDARD_INFORMATION`.
+- **52:** the run lists the deletion of `ccsetup504.exe` and `Eraser 6.2.0.2962.exe` (2015-03-25 15:15:45 UTC) and the renames with which Eraser wiped the Internet Explorer installer (15:13:48 UTC).
+
+The rows for 34, 36 and 52 come from a run of the PC image with the file system and web groups on. Programs and libraries were listed but not written out.
 
 Questions 48 and 49 still need another tool: the run gives the creation time and the store of a shadow copy, not its content.
 
-Further facts from the same measurement at `ec3bd008e`:
+## Hash, malware and network capture (NIST Hacking Case)
+
+A run of `4Dell Latitude CPi.E01` on 2026-12-25 with `--mode hacking --verify-image-hash`, without the messaging, cloud, memory, mobile, media, cross-platform and derived groups:
+
+- **Question 1:** the calculated MD5 is `aee4fcd9301c03b3b054623ca261959a`, the value stored in the image.
+- **Questions 23 to 25:** `interception` in the folder of Mr. Evil, a file without an extension, is recognized as a pcap capture: 459 packets (the same number as tcpdump), 37 conversations and 40 HTTP requests. The User-Agent names Windows CE on a Pocket PC, and the servers include `mobile.msn.com`.
+- **Question 31:** the report says that no malware scan was made. It does not name the virus in this image.
+
+## Further facts (NIST data leakage PC)
+
+From the measurement at `ec3bd008e`:
 
 - Of the ten `$R` files that came back from the emptied Recycle Bin, nine had no content. The run calls them empty, not present.
 - Of 17 deleted Office files on medium 2 with a text, media or other false extension, 15 got a row for the mismatch. The other two are an Office file named `.zip`, which it also is, and an old Excel file named `.db`, as Windows names its own `Thumbs.db`.
