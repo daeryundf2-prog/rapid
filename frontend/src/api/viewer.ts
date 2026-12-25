@@ -1,6 +1,6 @@
-// WHY: evidence views read these shapes from the FastAPI route builders in rapidtriage/api/app (routes_media.py, runops.py,
-// hex.py, sqlite.py, image.py, email.py, media.py, previews.py), core/sqlite_wal.py and the review routes (models.py
-// `CaseDbReviewBatchRequest`, routes_reports.py `BookmarkCreateRequest`); only fields the viewer reads are typed.
+/* WHY: evidence views read these shapes from the FastAPI route builders in rapidtriage/api/app (routes_media.py, runops.py,
+hex.py, sqlite.py, image.py, email.py, media.py, previews.py), core/sqlite_wal.py and the review routes (models.py
+`CaseDbReviewBatchRequest`, routes_reports.py `BookmarkCreateRequest`); only fields the viewer reads are typed. */
 
 import { pathArgument } from "../contracts/evidenceText";
 import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
