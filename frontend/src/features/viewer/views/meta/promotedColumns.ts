@@ -20,9 +20,5 @@ export function usePromotedColumns(row: GridRow | null): ColumnToggle | undefine
     () => defaultFieldHeaders(artifactKind, visibleIds, filterTypes),
     [artifactKind, visibleIds, filterTypes],
   );
-  const columns = useMemo(
-    () => ({ ...promotedFields, defaults: defaultHeaders }),
-    [promotedFields, defaultHeaders],
-  );
-  return artifactKind ? columns : undefined;
+  return artifactKind ? { ...promotedFields, defaults: defaultHeaders } : undefined;
 }
