@@ -299,7 +299,7 @@ class SourceTests(NativeCase):
         self.file("report/case.ufd", b"")
         self.file("report/SMS Messages.csv", "Service,Timestamp,From,Body\nSMS,2023-11-14T22:13:21+00:00,01011112222,다른 글\n".encode())
         provider, rows = self.collect()
-        first, second, copy = [row.details for row in rows if row.artifact_type == "mobile-message"]
+        copy, first, second = [row.details for row in rows if row.artifact_type == "mobile-message"]
         self.assertNotIn("is_duplicate", first)
         self.assertTrue(copy["is_duplicate"])
         self.assertEqual((copy["duplicate_of"]["source_table"], copy["duplicate_of"]["source_row_id"]), ("sms", 1))
@@ -426,7 +426,7 @@ class AndroidSystemTests(NativeCase):
             INSERT INTO messages VALUES (1, 3, 10, 102, '01011112222', {T0}000, 'content://sms/44', 0), (2, 3, 13, 100, '01011112222', {T0 + 5}000, 'content://im/chat/1', 1);
             INSERT INTO parts VALUES (1, 1, '같은 글', 'text/plain', NULL), (2, 2, '채팅 글', 'text/plain', NULL);
         """)
-        _original, copy, chat = self.rows("mobile-message")
+        copy, chat, _original = self.rows("mobile-message")
         self.assertTrue(copy["is_duplicate"])
         self.assertEqual((copy["service"], copy["direction"], copy["provider_uri"]), ("SMS", "outgoing", "content://sms/44"))
         self.assertEqual((chat["service"], chat["direction"], chat["deleted_state"]), ("삼성 메시지(종류 미확인)", "incoming", "recently-deleted"))

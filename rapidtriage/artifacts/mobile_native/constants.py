@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 PARSER = "mobile-native-artifacts"
-PARSER_VERSION = "mobile-native-v2"
+PARSER_VERSION = "mobile-native-v3"
 KIND = "mobile-native"
 
 MAX_ROWS_PER_TABLE = 500_000

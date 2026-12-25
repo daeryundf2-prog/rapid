@@ -67,6 +67,41 @@ class DuplicateTests(NativeCase):
         self.assertEqual(rows[12]["duplicate_of"]["source_row_id"], 3)
         self.assertNotIn("is_duplicate", rows[13])
 
+    def linked(self, *rows: tuple[int, str, int, int, str]) -> tuple[dict, dict]:
+        """The telephony rows and the row of Google Messages that names ``sms/1``: 김영희, +0 s, incoming, '네'."""
+        self.sms("", *rows)
+        self.database(BUGLE, BUGLE_SCHEMA + f"""
+            INSERT INTO messages VALUES (11, 4, 2, 0, {T0}123, 0, 100, 1, 'content://sms/1', NULL, 1);
+            INSERT INTO parts VALUES (1, 11, '네', NULL, 'text/plain', NULL, NULL, NULL);
+        """)
+        found = self.rows("mobile-message")
+        (copy,) = [row for row in found if row["source_path"].endswith("bugle_db")]
+        return {row["source_row_id"]: row for row in found if row is not copy}, copy
+
+    def test_a_linked_row_with_another_text_or_person_differs_on_both_sides(self) -> None:
+        for number, (row, field) in enumerate((((1, "01011112222", 0, 1, "아니요"), "본문"), ((1, "01033334444", 0, 1, "네"), "상대"), ((1, "01011112222", 900, 1, "네"), "시각"))):
+            with self.subTest(field):
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+                first, copy = self.linked(row)
+                self.assertNotIn("is_duplicate", copy, number)
+                self.assertEqual([item["fields_ko"] for item in copy["content_differs"]], [[field]])
+                self.assertEqual((copy["content_differs"][0]["source_table"], copy["content_differs"][0]["source_row_id"]), ("sms", 1))
+                self.assertEqual((first[1]["content_differs"][0]["source_table"], first[1]["content_differs"][0]["source_row_id"]), ("messages", 11))
+                self.assertIn("단정할 수 없습니다", first[1]["content_differs_note_ko"])
+
+    def test_a_linked_row_that_is_gone_is_said_only_when_the_whole_store_was_read(self) -> None:
+        _first, copy = self.linked((2, "01099998888", 5, 1, "다른 글"))
+        self.assertEqual(copy["provider_row_status"], "absent")
+        self.assertIn("지워졌을 수 있습니다", copy["provider_row_note_ko"])
+        (self.root / TELEPHONY).unlink()
+        self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
+        self.file(TELEPHONY, b"\x99" * 4096)
+        self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
+        # An empty store of the same user beside the unreadable one proves nothing either.
+        self.database("data/user_de/0/com.android.providers.telephony/databases/telephony/mmssms.db", ANDROID_SMS)
+        self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
+
     def test_a_copy_without_a_link_needs_side_and_person_and_repeats_a_row_once(self) -> None:
         self.sms("", (1, "01011112222", 0, 1, "네"), (2, "01011112222", 1, 2, "네"))
         columns = ", logtype INTEGER, m_content TEXT"

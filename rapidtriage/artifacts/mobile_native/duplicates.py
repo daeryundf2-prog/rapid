@@ -34,6 +34,9 @@ _RAW_ROOTS = {ANDROID_TREE, IOS_TREE, "ios-backup", "android-adb-backup"}
 _TELEPHONY = frozenset({
     "android-telephony", "android-calls", "android-contacts", "android-google-messages", "android-samsung-messages", "android-samsung-logs",
 })  # fmt: skip
+# Databases whose rows can name the row of the telephony provider they were copied from.
+LINKING_ROLES = _TELEPHONY - {"android-telephony", "android-contacts"}
+LINK_SECONDS = 2
 _PROVIDER_URI = re.compile(r"content://(sms|mms)/(\d+)")
 _SERVICES = (
     ("imessage", ("imessage",)), ("whatsapp", ("whatsapp",)), ("facebook", ("facebook",)), ("telegram", ("telegram",)), ("signal", ("signal",)),
@@ -73,7 +76,7 @@ def _service_class(value: object) -> str:
     return next((name for name, words in _SERVICES if any(re.search(rf"(?<![a-z]){word}(?![a-z])", text) for word in words)), "")
 
 
-def _store(source: NativeSource) -> tuple[object, ...]:
+def store_of(source: NativeSource) -> tuple[object, ...]:
     """The phone, the Android user and the group of databases within which a repeated record is a copy."""
     if source.role in _TELEPHONY:
         family = "telephony"
@@ -108,7 +111,8 @@ class _Original:
     citation: Citation
     second: int | None
     direction: object
-    text: str
+    # The fields of the row itself, which gets a note when a copy says something else; emptied once no copy can follow.
+    details: dict[str, object]
     # WHY: two equal messages in one database are two records; each copy database may repeat each of them once.
     repeated_in: set[str] = field(default_factory=set)
 
@@ -137,6 +141,26 @@ class _ExportRow:
         return person == stated or bool(self.direction) and person == self.counterpart
 
 
+def _differences(first: _Original, copy: _Original) -> list[str]:
+    """What two linked rows say differently, in Korean. A person or a text that one of them lacks is no contradiction."""
+    fields = []
+    if first.second is not None and copy.second is not None and abs(first.second - copy.second) > LINK_SECONDS:
+        fields.append("시각")
+    if first.direction != copy.direction:
+        fields.append("방향")
+    people = _people(first.details.get("counterpart")), _people(copy.details.get("counterpart"))
+    if all(people) and people[0] != people[1]:
+        fields.append("상대")
+    said, copied = _text(first.details), _text(copy.details)
+    # WHY: format: the call log keeps the beginning of a long message only.
+    shortened = copy.details.get("message_kind") == "samsung-message-log" and said.startswith(copied)
+    # An MMS may miss its text in either store until it is downloaded; an SMS has one from the start.
+    comparable = bool(said and copied) or first.details.get("message_kind") == "sms"
+    if comparable and said != copied and not shortened:
+        fields.append("본문")
+    return fields
+
+
 class DuplicateIndex:
     def __init__(self) -> None:
         self.rows: dict[tuple[object, ...], list[_Original]] = defaultdict(list)
@@ -146,6 +170,12 @@ class DuplicateIndex:
         self.unmatched_export_rows = 0
         self.export_files: list[str] = []
         self.marked_exports = 0
+        # Tables (sms, mms) of the telephony provider that were read, and its databases that were not read to the end.
+        self.provider_tables: set[tuple[object, ...]] = set()
+        self.unread_providers: dict[tuple[object, ...], set[Path]] = defaultdict(set)
+        self.differing_rows = 0
+        # Whether a database that can name rows of the telephony provider follows the one being read.
+        self.links_expected = False
 
     def mark(self, source: NativeSource, artifact_type: str, details: dict[str, object]) -> bool:
         """Adds the duplicate fields to ``details``; True when an earlier database of the phone already holds the record."""
@@ -154,10 +184,13 @@ class DuplicateIndex:
         if artifact_type != "mobile-account":
             self.devices.add(source.shared_root)
             self._mark_export(artifact_type, details)
-        store = _store(source)
+        store = store_of(source)
         here = (str(details["source_path"]), str(details["source_table"]), details["source_row_id"])
-        original = _Original(here, _second(details), details.get("direction"), _text(details))
-        first, basis = self._provider_row(store, source, details, original), "provider-row-id"
+        original = _Original(here, _second(details), details.get("direction"), details)
+        basis = "provider-row-id"
+        first, differs = self._provider_row(store, source, original)
+        if differs:
+            return False
         if first is None:
             key = record_key(artifact_type, details)
             if key is None:
@@ -166,6 +199,8 @@ class DuplicateIndex:
             first, basis = next((item for item in known if item.citation[0] != here[0] and here[0] not in item.repeated_in), None), "same-record-fields"
             if first is None:
                 known.append(original)
+                if not self.links_expected or source.role != "android-telephony":
+                    original.details = {}
                 return False
         first.repeated_in.add(here[0])
         details["is_duplicate"] = True
@@ -174,19 +209,46 @@ class DuplicateIndex:
         details["duplicate_note_ko"] = "같은 휴대폰의 다른 DB에 있는 같은 기록의 사본입니다. 두 행을 한 건으로 세어야 합니다."
         return True
 
-    def _provider_row(self, store: tuple[object, ...], source: NativeSource, details: Mapping[str, object], row: _Original) -> _Original | None:
-        """The row of the telephony provider this one names as its origin, when it still says the same."""
-        match = _PROVIDER_URI.fullmatch(str(details.get("provider_uri") or ""))
+    def _provider_row(self, store: tuple[object, ...], source: NativeSource, row: _Original) -> tuple[_Original | None, bool]:
+        """The row of the telephony provider this one names as its origin and repeats, and whether the two contradict each other."""
+        match = _PROVIDER_URI.fullmatch(str(row.details.get("provider_uri") or ""))
         if match is None:
-            return None
+            return None, False
         key = (*store, match[1], match[2])
         if source.role == "android-telephony":
-            self.provider_rows.setdefault(key, row)
-            return None
+            if self.links_expected:
+                self.provider_rows.setdefault(key, row)
+            return None, False
         first = self.provider_rows.get(key)
-        # WHY: the provider gives a number again after the last message is deleted; the time tells such a row apart.
-        same = first is not None and first.citation[0] != row.citation[0] and first.second == row.second and first.direction == row.direction
-        return first if same else None
+        if first is None:
+            # WHY: only Google Messages was checked against the provider on a phone; absence says nothing after a partial read.
+            if source.role == "android-google-messages" and (*store, match[1]) in self.provider_tables and not self.unread_providers.get(store):
+                row.details["provider_row_status"] = "absent"
+                row.details["provider_row_note_ko"] = (
+                    f"기본 문자 DB(mmssms.db)에는 이 행이 가리키는 {match[1]}/{match[2]}이(가) 없습니다. 지워졌을 수 있습니다. 추출할 때 최근 변경(-wal)이 빠져도 이렇게 보입니다."
+                )
+            return None, False
+        if first.citation[0] == row.citation[0] or None in (first.second, row.second) or "unknown" in (first.direction, row.direction):
+            return None, False
+        fields = _differences(first, row)
+        # WHY: what Samsung's numbers point to was not checked on a phone; without the same time they prove no link.
+        if "시각" in fields and source.role != "android-google-messages":
+            return None, False
+        if not fields:
+            return first, False
+        for own, other in ((first, row), (row, first)):
+            entry = {"source_path": other.citation[0], "source_table": other.citation[1], "source_row_id": other.citation[2], "fields_ko": fields}
+            own.details.setdefault("content_differs", []).append(entry)  # type: ignore[attr-defined]
+            own.details["content_differs_note_ko"] = (
+                "행 번호로 이어진 다른 DB의 행과 내용이 다릅니다. 한쪽을 고쳤거나, 지운 뒤 같은 번호를 다시 썼을 수 있으나 단정할 수 없습니다. 두 행을 함께 확인하세요."
+            )
+        self.differing_rows += 1
+        return None, True
+
+    def forget_provider_rows(self, store: tuple[object, ...]) -> None:
+        """Lets go of the rows of a store after its last copy was read."""
+        for key in [key for key in self.provider_rows if key[: len(store)] == store]:
+            self.provider_rows.pop(key).details = {}
 
     def _mark_export(self, artifact_type: str, details: dict[str, object]) -> None:
         key = _export_key(artifact_type, details)

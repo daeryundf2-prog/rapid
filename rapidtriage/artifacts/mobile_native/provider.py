@@ -36,7 +36,7 @@ from .constants import (
     NO_SOURCE_NOTICE,
     PARSER,
 )
-from .duplicates import DuplicateIndex
+from .duplicates import LINKING_ROLES, DuplicateIndex, store_of
 from .facebook import messenger_msys, messenger_threads
 from .google_messages import google_messages
 from .ios_calls import ios_calls
@@ -168,10 +168,25 @@ class MobileNativeProvider:
         duplicates.add_exports(root, files)
         run = _Run(duplicates, found.sources)
         repeated = 0
-        for source in found.sources:
+        # WHY: a copy read later can contradict a row of the telephony provider, which then needs a note itself; its rows wait.
+        last_link = {store_of(source): index for index, source in enumerate(found.sources) if source.role in LINKING_ROLES}
+        held: dict[tuple[object, ...], list[ArtifactRecord]] = {}
+        for index, source in enumerate(found.sources):
+            store = store_of(source)
+            if source.role == "android-telephony":
+                duplicates.unread_providers[store].add(source.path)
+            duplicates.links_expected = index < last_link.get(store, -1)
+            if source.role == "android-telephony" and duplicates.links_expected:
+                held.setdefault(store, []).extend(self._read(root, source, run))
+                continue
             for record in self._read(root, source, run):
                 repeated += record.details.get("is_duplicate") is True
                 yield record
+            if index == last_link.get(store):
+                duplicates.forget_provider_rows(store)
+                for record in held.pop(store, ()):
+                    repeated += record.details.get("is_duplicate") is True
+                    yield record
         self._duplicate_notes(duplicates, repeated)
 
     def _backup_problems(self, root: Path, found: SourceList) -> Iterator[ArtifactRecord]:
@@ -226,9 +241,15 @@ class MobileNativeProvider:
         source = db.source
         with db.opened():
             if (first := run.first_copy(db)) is not None:
+                if store_of(first) == store_of(source):
+                    run.duplicates.unread_providers[store_of(source)].discard(source.path)
                 yield self._source_row(db, "duplicate-file", duplicate_of_source=str(first.path))
                 return
             yield from self._counted(db, run.new_rows(db, DATABASE_READERS[source.role](db)), run.duplicates)
+            if source.role == "android-telephony" and not (db.truncated or db.missing_columns or db.wal_problem):
+                store = store_of(source)
+                run.duplicates.unread_providers[store].discard(source.path)
+                run.duplicates.provider_tables.update((*store, name) for name, table in (("sms", "sms"), ("mms", "pdu")) if db.has(table))
             for table, total in db.truncated.items():
                 yield truncated_source_record(
                     PARSER, source.path, f"{source.logical_path}의 {table} 표가 {total:,}행이라 최근 {MAX_ROWS_PER_TABLE:,}행만 읽었습니다.",
@@ -289,6 +310,10 @@ class MobileNativeProvider:
     def _duplicate_notes(self, duplicates: DuplicateIndex, repeated: int) -> None:
         if repeated:
             self.collection_notes.append(f"문자·통화·계정 {repeated:,}행은 같은 휴대폰의 다른 DB가 복사해 둔 같은 기록입니다(is_duplicate). 건수를 셀 때 빼야 합니다.")
+        if duplicates.differing_rows:
+            self.collection_notes.append(
+                f"행 번호로 이어진 두 DB의 메시지 가운데 {duplicates.differing_rows:,}건은 내용이 서로 다릅니다(content_differs). 고친 흔적일 수 있으나 단정할 수 없으니 두 행을 함께 확인하세요."
+            )
         if len(duplicates.devices) > 1:
             self.collection_notes.append(
                 f"문자·통화가 든 휴대폰(또는 추출본) {len(duplicates.devices):,}개가 한 증거에 있습니다. 서로 다른 기기의 기록에는 중복 표시를 붙이지 않습니다. "

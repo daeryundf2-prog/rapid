@@ -12,7 +12,10 @@
   rows that are only in the WAL are read from a private copy. An unknown direction or other side
   stays marked unknown. A message or call that a second database of the same phone copied is marked
   (`is_duplicate`), and one that a vendor export of the evidence holds too (`also_in_export`), so it is
-  not counted twice; records of two phones are never marked as copies of each other.
+  not counted twice; records of two phones are never marked as copies of each other. Rows linked by
+  their row number that say something else are no copies: both name the other row and the fields that
+  differ (`content_differs`). A row of Google Messages whose number is not in `mmssms.db` says that it
+  may have been deleted there (`provider_row_status: absent`).
   iMessage: an unsent message is shown as withdrawn, and the texts before an edit are listed.
   A password-protected backup, a database that cannot be read, one without a column every known version
   has and one whose write-ahead log is damaged are named in the run report.
