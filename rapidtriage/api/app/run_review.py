@@ -146,6 +146,7 @@ def review_map_entries(
     limit: int,
     output_dir: Path | None = None,
     report: bool = False,
+    index: RunLocatorIndex | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
     """Every review mark of the case with its run-output locator (when known).
 
@@ -154,7 +155,7 @@ def review_map_entries(
     (``change_count``, its ``review_mark_history`` versions; F13) and its version token
     (``version``: a write sends it back as ``expected_version``; F14).
     """
-    index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+    index = index or RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
         f"reviewer, created_at, {verdict_select_sql(connection)}, "
@@ -221,12 +222,7 @@ def review_map_entries(
 
 
 def hidden_mark_versions(
-    connection: sqlite3.Connection,
-    case_id: str,
-    outputs: Mapping[str, object],
-    *,
-    limit: int,
-    output_dir: Path | None = None,
+    connection: sqlite3.Connection, case_id: str, *, limit: int, index: RunLocatorIndex
 ) -> tuple[list[dict[str, object]], bool]:
     """Version tokens of the marks the review map leaves out (cleared, or only an assignment).
 
@@ -234,7 +230,6 @@ def hidden_mark_versions(
     2026-11-29 #6/#8): the console needs the token to undo a clear or to change an assignment
     without overwriting a write it never saw.
     """
-    index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     rows = connection.execute(
         "SELECT target_type, target_id, "
         "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "

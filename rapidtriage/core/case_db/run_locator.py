@@ -34,14 +34,17 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
+from .database.run_rows import file_record_times, recorded_candidate_hashes
 from .helpers import normalize_path_for_db
 from .row_links import RowLinks
+from .run_attribution import import_of_present_outputs
 from .run_case import find_run_case
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
@@ -235,6 +238,37 @@ class RunOutputRows:
         return False
 
 
+class ShownFile(NamedTuple):
+    """What an output row says about a file, compared with its case DB record."""
+
+    path: str
+    size: int | None
+    times: dict[str, str | None] | None
+    hashes: dict[str, str]
+
+    @classmethod
+    def of(cls, row: Mapping[str, object]) -> ShownFile:
+        size = row.get("size")
+        # WHY: provenance: a document row repeats the time of the copy; only a file row says which times are the evidence's.
+        # The access time is left out: reading evidence that is a folder of this computer moves it.
+        times = {name: value for name, value in file_record_times(row).items() if name in ("created_at", "modified_at")} if "name" in row else None
+        return cls(normalize_path_for_db(str(row.get("path") or "")), size if isinstance(size, int) else None, times, recorded_candidate_hashes(row))
+
+    def differs_from(self, record: Mapping[str, object]) -> bool:
+        return (
+            record["normalized_path"] != self.path
+            or record["size_bytes"] not in (None, self.size)
+            or (self.times is not None and any(record[name] != value for name, value in self.times.items()))
+            or any(record[f"hash_{name}"] not in (None, value) for name, value in self.hashes.items())
+        )
+
+    def is_record(self, record: Mapping[str, object]) -> bool:
+        """The same path and size with a time or a digest that both hold; path and size alone do not tell two contents apart."""
+        times = [value for value in (self.times or {}).values() if value]
+        digests = [name for name in self.hashes if record[f"hash_{name}"]]
+        return bool(times or digests) and not self.differs_from(record)
+
+
 class RunLocatorIndex:
     """Resolves locators for one evidence source of one case (one request)."""
 
@@ -245,17 +279,23 @@ class RunLocatorIndex:
         outputs: Mapping[str, object],
         *,
         output_dir: Path | None = None,
+        compares_rows: bool = False,
     ) -> None:
+        """``compares_rows``: the caller compares each row with its output itself, so replaced output files are its to report."""
         self.connection = connection
         self.case_id = case_id
         self.outputs = outputs
         self.output_dir = output_dir
-        row = connection.execute(
-            "SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC LIMIT 1", (case_id,)
-        ).fetchone()
-        self.evidence_source_id = int(row[0]) if row is not None else None
+        # WHY: provenance: a folder processed again holds other rows at the same places, so the position names a row of the
+        # import that read these files. ``confirmed``: that import recorded what it read, or the run's records prove it.
+        self.evidence_source_id, self.confirmed, replaced = import_of_present_outputs(
+            connection, case_id, outputs, None if compares_rows else output_dir
+        )
+        self._replaced = frozenset() if compares_rows else replaced
+        self._shown_files: dict[tuple[str, str], list[ShownFile]] = {}
+        self._files_by_path: dict[str, ShownFile] | None = None
         previous_db = outputs.get("previous_case_db")
-        if previous_db and not outputs.get("case_db"):
+        if previous_db and not outputs.get("case_db") and not self.confirmed:
             # WHY: A retained review DB describes the previous evidence rows. Its ordinals can now name different files.
             main_path = connection.execute("SELECT file FROM pragma_database_list WHERE name = 'main'").fetchone()[0]
             if Path(main_path).resolve() == Path(str(previous_db)).resolve():
@@ -392,7 +432,47 @@ class RunLocatorIndex:
     def resolve(self, collection: str, locator: str, kind: str = "") -> tuple[str, str] | None:
         """Run-output locator -> (target_type, target_id), or None. The id is the one marks of an earlier import use."""
         found = self._resolve(collection, locator, kind)
-        return found and (found[0], self.links.named(*found))
+        if found is None or not self._same_row(*found, {**dict(zip(("collection", "kind"), normalize_collection(collection, kind))), "locator": locator}):
+            return None
+        return found[0], self.links.named(*found)
+
+    def _same_row(self, target_type: str, row_id: str, location: Mapping[str, object]) -> bool:
+        """Whether the place still shows the evidence of the case DB row: always, unless its output file was replaced."""
+        source = location_source(location) if self._replaced else None
+        if source is None or source[0] not in self._replaced:
+            return True
+        # WHY: evidence: a place of a new list names the file of the verdict when path, size, times and digests agree.
+        shown = self._file_at(str(location["locator"]), source[0])
+        if target_type == "file_record":
+            record = "SELECT * FROM file_record WHERE id = ?"
+        elif target_type == "indexed_document":
+            record = "SELECT f.* FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id WHERE d.id = ?"
+        else:
+            return False
+        cursor = self.connection.execute(record, (row_id,))
+        stored = cursor.fetchone()
+        return shown is not None and stored is not None and shown.is_record(dict(zip((column[0] for column in cursor.description), stored)))
+
+    def _file_at(self, locator: str, output: str) -> ShownFile | None:
+        """The file the present file list or document list names at ``locator``."""
+        member = locator.strip("/").partition("/")[0]
+        ordinal = _ordinal(locator, f"/{member}/")
+        if ordinal is None or member not in ("candidates", "inventory"):
+            return None
+        files = self._shown("files", member if output == "files" else "candidates")
+        if output == "files":
+            return files[ordinal] if ordinal < len(files) else None
+        documents = self._shown("docs", member)
+        if ordinal >= len(documents):
+            return None
+        if self._files_by_path is None:
+            self._files_by_path = {file.path: file for file in reversed(files)}
+        return self._files_by_path.get(documents[ordinal].path, documents[ordinal])
+
+    def _shown(self, output: str, member: str) -> list[ShownFile]:
+        if (output, member) not in self._shown_files:
+            self._shown_files[output, member] = [ShownFile.of(row) for row in _stream_rows(_output_path(self.outputs, output), member)]
+        return self._shown_files[output, member]
 
     def _resolve(self, collection: str, locator: str, kind: str) -> tuple[str, str] | None:
         if collection.strip() == "analysis":
@@ -456,6 +536,18 @@ class RunLocatorIndex:
 
     def locate(self, target_type: str, target_id: str) -> dict[str, str] | None:
         """(target_type, target_id) -> {collection, kind, locator}, or None."""
+        location = self._locate(target_type, target_id)
+        if location is None or target_type == ANALYSIS_ROW_TARGET:
+            return location
+        return location if self._same_row(target_type, str(self._row_id(target_type, target_id)), location) else None
+
+    def _row_id(self, target_type: str, target_id: str) -> int:
+        """The row a mark names in the import these places belong to: the linked one, or its own when that import is older."""
+        current = int(self.links.current(target_type, target_id))
+        table = target_type if target_type in ("file_record", "indexed_document", "artifact", "event") else ""
+        return current if not table or self._exists(table, current) or not self._exists(table, int(target_id)) else int(target_id)
+
+    def _locate(self, target_type: str, target_id: str) -> dict[str, str] | None:
         if target_type == ANALYSIS_ROW_TARGET:
             analysis_id, _, index = target_id.partition("/")
             if not index.isdigit() or not ANALYSIS_ID_RE.fullmatch(analysis_id):
@@ -463,7 +555,7 @@ class RunLocatorIndex:
             return {"collection": "analysis", "kind": analysis_id, "locator": f"/rows/{index}"}
         if self.evidence_source_id is None or not target_id.isdigit():
             return None
-        row_id = int(self.links.current(target_type, target_id))
+        row_id = self._row_id(target_type, target_id)
         if target_type == "file_record":
             first = self._first_id("file_record")
             if first is None or not self._exists("file_record", row_id):
