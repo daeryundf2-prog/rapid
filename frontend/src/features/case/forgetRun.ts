@@ -5,6 +5,8 @@ import { useVerdictUndo } from "../../commands/verdict";
 import { resetEvidenceView } from "../../state/evidenceView";
 import { artifactRunRevision } from "../../state/slices/runs";
 import { useAppStore } from "../../state/store";
+import { useDerivedStore } from "../derived/store";
+import { useGridLocalStore } from "../grid/adapter";
 import { resetCaseDbHandles } from "../grid/reviewActions";
 import { forgetSessionNotes } from "../grid/sessionNotes";
 import { resetMarkVersions } from "../review/markVersions";
@@ -12,10 +14,28 @@ import { useReviewConflict } from "../review/reviewConflict";
 import { reloadReplacedTags } from "../review/tagStore";
 import { useReviewToolsUi } from "../review/uiStore";
 import { resetSearchCursors } from "../search/rows";
+import { forgetStageRoutes } from "../stages/stages";
+import { getViewerTarget, setViewerTarget } from "../viewer/adapter";
 import { resetArtifactRecords } from "../viewer/artifactRecordCache";
 import { resetPivotCounts } from "../viewer/pivotCounts";
 import { forgetViewedRecords } from "../viewer/session";
 import { resetSidNames } from "../viewer/sidNames";
+import { useCaseLinks } from "./caseLink";
+
+/** Rows are selected and opened by their position, where another record can sit now. */
+function closeRows(runId: string): void {
+  const app = useAppStore.getState();
+  if (app.route.runId === runId) app.clearSelection();
+  if (app.route.runId === runId || app.viewerTarget?.runId === runId) app.setViewerTarget(null);
+  const grid = useGridLocalStore.getState();
+  if (grid.route.runId === runId) {
+    grid.select([]);
+    grid.publishFocusedRow(null, null);
+  }
+  if (getViewerTarget()?.runId === runId) setViewerTarget(null);
+  useDerivedStore.getState().dropRun(runId);
+  forgetStageRoutes(runId);
+}
 
 /** An import replaced the result of `runId`: nothing of the earlier one is shown or written to any more. */
 export function forgetRun(queryClient: QueryClient, runId: string): void {
@@ -33,6 +53,8 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   useReviewToolsUi.getState().dropRun(runId);
   useVerdictUndo.getState().dropRun(runId);
   reloadReplacedTags(runId);
+  closeRows(runId);
+  useCaseLinks.getState().dropRun(runId);
   resetSearchCursors();
   void queryClient.resetQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }

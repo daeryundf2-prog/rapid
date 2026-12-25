@@ -2,15 +2,22 @@ import { useQuery } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTHING_TO_UNDO_REASON, undoDisabledReason, useVerdictUndo } from "../../commands/verdict";
-import { resetAppStore } from "../../state/store";
+import type { Route } from "../../router";
+import { resetAppStore, useAppStore } from "../../state/store";
+import { derivedOriginOf, useDerivedStore } from "../derived/store";
+import { useGridLocalStore } from "../grid/adapter";
 import { artifactsCollection } from "../grid/columns/artifacts";
+import { buildViewerTarget } from "../grid/gridCommands";
 import { applyReviewAction, resetCaseDbHandles } from "../grid/reviewActions";
 import { getSessionNote, noteKey, setSessionNote, useSessionNote } from "../grid/sessionNotes";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { currentVersion, rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { useReviewToolsUi } from "../review/uiStore";
 import { fetchSearchPage, resetSearchCursors } from "../search/rows";
+import { rememberRoute, stageRoute } from "../stages/stages";
+import { getViewerTarget, setViewerTarget } from "../viewer/adapter";
 import { importedJob, REIMPORTS, replaceRun } from "../viewer/reimport.testSupport";
+import { caseLinkOf, useCaseLinks } from "./caseLink";
 import { useReplacedRuns } from "./forgetRun";
 
 const RUN = "run-1";
@@ -135,5 +142,33 @@ describe.each(REIMPORTS)("after a %s", (change) => {
     expect(client.getQueryData(["run-tree", "run-2"])).toBe("before");
     expect((await page(100)).rows[0]).toEqual({ pointer: "after/100" });
     expect(calls.filter((call) => call.url.includes("/search?"))).toHaveLength(2);
+  });
+
+  it("no row stays selected or open, and no stage returns to one", async () => {
+    installFetch({ "/runs/import": () => jsonResponse(importedJob("first")) });
+    const { wrapper } = mountApp();
+    const target = buildViewerTarget(RUN, row);
+    const route: Route = { runId: RUN, collection: "artifacts", kind: "browser", row: row.ref };
+    useAppStore.setState({ route, viewerTarget: target, viewerRow: row, selectedRowKeys: [row.rowKey] });
+    useGridLocalStore.getState().setRoute({ runId: RUN });
+    useGridLocalStore.getState().select([row.rowKey]);
+    useGridLocalStore.getState().publishFocusedRow(row, target);
+    setViewerTarget(target, row);
+    rememberRoute(route);
+    useCaseLinks.getState().setLink(RUN, null);
+    useDerivedStore.getState().rememberOrigin(RUN, row.ref, { table: "paths", normalized: "a" });
+    await replaceRun(change, wrapper);
+    expect(useAppStore.getState()).toMatchObject({
+      viewerTarget: null,
+      viewerRow: null,
+      selectedRowKeys: [],
+    });
+    expect(useAppStore.getState().route.row).toBeUndefined();
+    const grid = useGridLocalStore.getState();
+    expect([grid.selectedKeys.size, grid.focusedRow, grid.target]).toEqual([0, null, null]);
+    expect(getViewerTarget()).toBeNull();
+    expect(stageRoute("explore", { runId: RUN, collection: "intake" })?.row).toBeUndefined();
+    expect(caseLinkOf(RUN)).toBeUndefined();
+    expect(derivedOriginOf(RUN, row.ref)).toBeUndefined();
   });
 });
