@@ -244,7 +244,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -300,7 +300,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -354,7 +354,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -390,7 +390,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -426,7 +426,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -461,1109 +461,8 @@
           "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
           "supported": true,
           "details": {
-            "parser": "browser-history",
-            "parser_version": "windows-browser-v10",
-            "coverage_status": "parsed",
-            "reportability": "triage",
-            "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-            "source_hashes": {
-              "md5": "220306cae6f1c00bb9852539e0738ac6",
-              "sha1": "fa1f60b336407af7b82b7501738d607a80a2236f",
-              "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
-            },
-            "source_profile": {
-              "user": "alice",
-              "browser": "firefox",
-              "profile": "default-release",
-              "source_database": "places.sqlite",
-              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
-              "source_platform": "windows"
-            },
-            "user": "alice",
-            "browser": "firefox",
-            "profile": "default-release",
-            "history_count": 1,
-            "download_count": 0,
-            "internet_usage_count": 1,
-            "ai_usage_count": 0,
-            "ai_conversation_candidate_count": 0,
-            "browser_storage_inventory_count": 0,
-            "browser_sensitive_inventory_count": 0,
-            "unified_timeline_count": 1,
-            "internet_category_counts": [
-              {
-                "value": "download",
-                "count": 1
-              }
-            ],
-            "top_domains": [
-              {
-                "value": "support.mozilla.org",
-                "count": 1
-              }
-            ],
-            "history": [
-              {
-                "source_table": "moz_places",
-                "source_row_id": 1,
-                "url": "https://support.mozilla.org/kb/download-firefox",
-                "title": "Firefox Support",
-                "visit_count": 3,
-                "last_visited_at": "2026-04-06T08:00:00+00:00",
-                "last_visit_time_source": "moz_historyvisits.visit_date",
-                "typed_count": null,
-                "transition": "",
-                "visit_duration_micros": null,
-                "query_hint": "",
-                "sqlite_snapshot": {
-                  "profile_version": "sqlite-working-snapshot-v1",
-                  "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                  "files": [
-                    {
-                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                      "exists": true,
-                      "sha256": "<DYNAMIC_FILE_META>",
-                      "st_dev": "<DYNAMIC_FILE_META>",
-                      "st_ino": "<DYNAMIC_FILE_META>",
-                      "st_size": "<DYNAMIC_FILE_META>",
-                      "st_mtime_ns": "<DYNAMIC_FILE_META>",
-                      "st_ctime_ns": "<DYNAMIC_FILE_META>",
-                      "st_mode": "<DYNAMIC_FILE_META>",
-                      "copied": true
-                    },
-                    {
-                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-wal",
-                      "exists": false,
-                      "copied": false
-                    },
-                    {
-                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-shm",
-                      "exists": false,
-                      "copied": false
-                    },
-                    {
-                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-journal",
-                      "exists": false,
-                      "copied": false
-                    }
-                  ],
-                  "hash_scope": "individual-source-files; database hash excludes WAL",
-                  "wal_included": false,
-                  "stability_check": "before-after fingerprints and copy hashes; not atomic live acquisition",
-                  "shm_policy": "rebuilt only in private working directory",
-                  "journal_status": "absent",
-                  "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
-                }
-              }
-            ],
-            "downloads": [],
-            "internet_usage": [
-              {
-                "source_index": 0,
-                "url": "https://support.mozilla.org/kb/download-firefox",
-                "title": "Firefox Support",
-                "domain": "support.mozilla.org",
-                "category": "download",
-                "visit_count": 3,
-                "last_visited_at": "2026-04-06T08:00:00+00:00",
-                "ai_service": "",
-                "query_hint": ""
-              }
-            ],
-            "ai_usage": [],
-            "ai_conversation_candidates": [],
-            "browser_storage_inventory": [],
-            "browser_storage_review_profile": {
-              "profile_version": "browser-storage-review-profile-v1",
-              "inventory_count": 0,
-              "sensitive_inventory_count": 0,
-              "storage_type_counts": [],
-              "total_bytes": 0,
-              "sample_hash_file_count": 0,
-              "source_context_profile_count": 0,
-              "extension_manifest_candidate_count": 0,
-              "cache_signature_candidate_count": 0,
-              "sqlite_schema_inventory_count": 0,
-              "session_structure_candidate_count": 0,
-              "truncated_inventory_count": 0,
-              "review_priority": "normal",
-              "recommended_view": "group-by-storage-type-then-review-source-context",
-              "secret_values_redacted_by_default": true
-            },
-            "browser_storage_citation_manifest": {
-              "manifest_version": "browser-storage-citation-manifest-v1",
-              "item_number": 47,
-              "batch_id": "commercial-uplift-046-050",
-              "gap_id": "#47",
-              "commercial_gap_ids": [
-                "#19",
-                "#42",
-                "#47"
-              ],
-              "browser": "firefox",
-              "profile": "default-release",
-              "user": "alice",
-              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
-              "inventory_count": 0,
-              "citation_row_count": 0,
-              "sensitive_citation_count": 0,
-              "sample_file_hash_count": 0,
-              "source_context_profile_count": 0,
-              "source_context_profile_hash_count": 0,
-              "extension_manifest_candidate_count": 0,
-              "cache_signature_candidate_count": 0,
-              "sqlite_schema_inventory_count": 0,
-              "session_structure_candidate_count": 0,
-              "storage_type_counts": [],
-              "citations": [],
-              "large_data_controls": {
-                "max_browser_inventory_files": 5000,
-                "max_browser_storage_context_files_per_store": 16,
-                "max_browser_storage_context_bytes_per_file": 262144,
-                "inventory_bounded": false,
-                "source_context_profiles_bounded": false,
-                "secret_values_redacted_by_default": true,
-                "raw_store_open_requires_authority": true
-              },
-              "review_workflow": {
-                "default_view": "storage-grouped-by-type-with-source-context",
-                "source_viewer": "file-or-sqlite-as-applicable",
-                "metadata_collapsed_by_default": true,
-                "recommended_grouping": [
-                  "storage_type",
-                  "sensitive",
-                  "storage_name"
-                ],
-                "required_before_report": [
-                  "verify raw store scope and legal authority before opening sensitive stores",
-                  "do not report password/cookie/session values from inventory rows",
-                  "attach trusted browser storage diff for cache/session/extension/cookie semantic claims"
-                ]
-              },
-              "validation_status": "inventory-implemented-validation-required",
-              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
-            },
-            "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-            "browser_storage_depth_manifest": {
-              "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
-              "commercial_batch_id": "commercial-uplift-016-020",
-              "item_number": 19,
-              "gap_id": "#19",
-              "qc_prep_item_numbers": [
-                33,
-                34
-              ],
-              "qc_prep_contracts": [
-                {
-                  "item_number": 33,
-                  "goal": "Reconstruct browser cache objects with request/response metadata and validation warnings.",
-                  "implemented_outputs": [
-                    "cache store inventory by browser/profile/user with source path and hash samples",
-                    "cache presence and truncation metadata in browser-storage-depth manifests",
-                    "explicit validation warnings that request/response body/header reconstruction is not complete"
-                  ],
-                  "commercial_blockers": [
-                    "full Chromium/Firefox cache entry schema decoding",
-                    "request/response header/body reconstruction",
-                    "deleted cache recovery and trusted Hindsight/Velociraptor diffs"
-                  ]
-                },
-                {
-                  "item_number": 34,
-                  "goal": "Decode browser session, local storage, extension, sync, and IndexedDB stores with profile attribution.",
-                  "implemented_outputs": [
-                    "session, local storage, extension, sync, cookie, credential, and IndexedDB inventory",
-                    "profile attribution for browser, user, profile directory, storage type, relative path, and source locators",
-                    "storage-depth manifest with type counts, sensitive counts, and reportability blockers"
-                  ],
-                  "commercial_blockers": [
-                    "browser-version session restore schema decoding",
-                    "extension-specific schema validation",
-                    "sync engine account/scope semantics",
-                    "deleted session recovery known-answer evidence"
-                  ]
-                }
-              ],
-              "browser": "firefox",
-              "profile": "default-release",
-              "user": "alice",
-              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
-              "storage_scope": {
-                "inventory_count": 0,
-                "storage_type_counts": [],
-                "storage_name_counts": [],
-                "cache_present": false,
-                "session_present": false,
-                "extension_present": false,
-                "sync_present": false,
-                "cookie_present": false,
-                "credential_present": false,
-                "local_storage_or_indexeddb_present": false,
-                "sensitive_inventory_count": 0,
-                "total_bytes": 0,
-                "truncated_inventory_count": 0
-              },
-              "native_depth": {
-                "browser_storage_inventory": true,
-                "full_cache_entry_decode": false,
-                "extension_schema_specific_decode": false,
-                "sync_engine_state_decode": false,
-                "cross_browser_deleted_session_recovery": false,
-                "cookie_value_decryption": false,
-                "password_cookie_session_secret_extraction": false,
-                "legal_scope_gate": true
-              },
-              "review_controls": {
-                "review_priority": "normal",
-                "recommended_view": "group-by-storage-type-then-review-source-context",
-                "secret_values_redacted_by_default": true,
-                "raw_values_extracted": false,
-                "metadata_collapsed_by_default": true,
-                "sample_hash_file_count": 0,
-                "source_context_profile_count": 0,
-                "extension_manifest_candidate_count": 0,
-                "cache_signature_candidate_count": 0,
-                "sqlite_schema_inventory_count": 0,
-                "session_structure_candidate_count": 0
-              },
-              "citation_refs": [
-                {
-                  "kind": "browser-profile-directory",
-                  "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
-                  "browser": "firefox",
-                  "profile": "default-release"
-                },
-                {
-                  "kind": "browser-storage-citation-manifest",
-                  "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>",
-                  "citation_row_count": 0,
-                  "sample_file_hash_count": 0,
-                  "source_context_profile_hash_count": 0,
-                  "extension_manifest_candidate_count": 0,
-                  "cache_signature_candidate_count": 0,
-                  "sqlite_schema_inventory_count": 0,
-                  "session_structure_candidate_count": 0
-                },
-                {
-                  "kind": "browser-storage-type-inventory",
-                  "storage_type_counts": [],
-                  "storage_name_counts": []
-                }
-              ],
-              "reportability": {
-                "allowed_use": "browser-storage-inventory-triage-pivot",
-                "decision": "do-not-report-browser-cache-session-extension-sync-as-fully-decoded",
-                "commercial_grade_ready": false,
-                "secret_values_redacted_by_default": true,
-                "blockers": [
-                  "full-browser-cache-entry-decoding-not-implemented",
-                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                  "extension-schema-and-sync-engine-validation-required",
-                  "sync-engine-state-validation-required",
-                  "cross-browser-session-restore-decoding-incomplete",
-                  "cross-browser-timeline-known-answer-corpus-required",
-                  "browser-storage-trusted-diff-required",
-                  "browser-timeline-trusted-diff-required"
-                ]
-              },
-              "required_before_commercial_grade": [
-                "decode Chrome/Edge/Firefox cache entries and session restore schemas for target browser versions",
-                "decode extension-specific state only with extension ID/name provenance and schema validation",
-                "decode sync engine state with account/scope handling and legal review",
-                "validate deleted/session recovery and cache semantics against known-answer profiles",
-                "attach Hindsight/BrowserHistoryView/Velociraptor or browser-native trusted diff for critical rows"
-              ],
-              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
-            },
-            "browser_storage_depth_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-            "unified_timeline": [
-              {
-                "timeline_type": "visit",
-                "timestamp": "2026-04-06T08:00:00+00:00",
-                "browser": "firefox",
-                "profile": "default-release",
-                "user": "alice",
-                "url": "https://support.mozilla.org/kb/download-firefox",
-                "title": "Firefox Support",
-                "domain": "support.mozilla.org",
-                "visit_count": 3,
-                "typed_count": null,
-                "transition": "",
-                "transition_core": "",
-                "visit_duration_micros": null,
-                "ai_service": "",
-                "query_hint": "",
-                "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                "source_table": "moz_places",
-                "source_index": 0,
-                "source_row_id": 1,
-                "validation_status": "normalized-candidate"
-              }
-            ],
-            "browser_history_download_citation_manifest": {
-              "manifest_version": "browser-history-download-citation-manifest-v1",
-              "item_number": 46,
-              "batch_id": "commercial-uplift-046-050",
-              "gap_id": "#46",
-              "commercial_gap_ids": [
-                "#20",
-                "#46"
-              ],
-              "browser": "firefox",
-              "profile": "default-release",
-              "user": "alice",
-              "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-              "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-              "history_row_count": 1,
-              "download_row_count": 0,
-              "timeline_row_count": 1,
-              "citation_row_count": 1,
-              "row_locator_count": 1,
-              "history_citations": [
-                {
-                  "row_type": "visit",
-                  "browser": "firefox",
-                  "profile": "default-release",
-                  "user": "alice",
-                  "timestamp": "2026-04-06T08:00:00+00:00",
-                  "url": "https://support.mozilla.org/kb/download-firefox",
-                  "target_path": "",
-                  "source_table": "moz_places",
-                  "source_index": 0,
-                  "source_row_id": 1,
-                  "source_database": "places.sqlite",
-                  "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                  "source_snapshot_id": "6e8c577c2ab203378f409c1ff221eacec561f03cdbbf1d6f0114a621923e0b7c",
-                  "source_snapshot_files": [
-                    {
-                      "name": "places.sqlite",
-                      "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                      "size": 12288
-                    }
-                  ],
-                  "row_hash": "5414479992372c537d15632ecbb724c9ab44f65225165c842086ad0a80efe415",
-                  "source_viewer_locator": {
-                    "viewer": "sqlite",
-                    "source_table": "moz_places",
-                    "source_index": 0,
-                    "source_row_id": 1,
-                    "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite"
-                  },
-                  "review_citation": "firefox/default-release/visit[moz_places:1]",
-                  "validation_status": "source-row-citation-candidate"
-                }
-              ],
-              "download_citations": [],
-              "timeline_row_hashes": [
-                "88ce7200efa58a952e8da8fa6619644ee9d07bc831bd03dfb27181349d77c9c2"
-              ],
-              "source_snapshots": [
-                {
-                  "snapshot_id": "6e8c577c2ab203378f409c1ff221eacec561f03cdbbf1d6f0114a621923e0b7c",
-                  "files": [
-                    {
-                      "name": "places.sqlite",
-                      "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                      "size": 12288
-                    }
-                  ],
-                  "wal_included": false,
-                  "hash_scope": "individual-source-files; database hash excludes WAL"
-                }
-              ],
-              "large_data_controls": {
-                "max_browser_timeline_rows": 1000,
-                "citation_rows_bounded": false,
-                "source_values_are_triage_pivots": true,
-                "open_raw_sqlite_for_report_grade_review": true
-              },
-              "review_workflow": {
-                "default_view": "timeline-with-source-citation",
-                "source_viewer": "sqlite",
-                "current_file_search_supported": true,
-                "add_to_evidence_tray_supported": true,
-                "required_before_report": [
-                  "open source SQLite row or trusted export row before final report citation",
-                  "compare browser timestamp/transition semantics against a known-answer fixture",
-                  "attach trusted browser timeline diff when claiming complete browser chronology"
-                ]
-              },
-              "validation_status": "implemented-validation-required",
-              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
-            },
-            "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-            "browser_timeline_depth_manifest": {
-              "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
-              "commercial_batch_id": "commercial-uplift-016-020",
-              "item_number": 20,
-              "gap_id": "#20",
-              "browser": "firefox",
-              "profile": "default-release",
-              "user": "alice",
-              "source": {
-                "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                "source_database": "places.sqlite"
-              },
-              "timeline_scope": {
-                "history_row_count": 1,
-                "download_row_count": 0,
-                "timeline_row_count": 1,
-                "timeline_type_counts": [
-                  {
-                    "value": "visit",
-                    "count": 1
-                  }
-                ],
-                "source_table_counts": [
-                  {
-                    "value": "moz_places",
-                    "count": 1
-                  }
-                ],
-                "transition_metadata_count": 0,
-                "timestamp_source_count": 1,
-                "bounded_to_max_rows": false,
-                "unified_timeline_truncated": false
-              },
-              "integrity": {
-                "sorted_descending": true,
-                "source_index_complete": true,
-                "timestamp_count": 0,
-                "missing_timestamp_count": 0,
-                "integrity_profile_version": "browser-timeline-integrity-profile-v1"
-              },
-              "native_depth": {
-                "chromium_history_downloads_sqlite": true,
-                "firefox_places_history": true,
-                "macos_safari_quarantine_downloads": true,
-                "bounded_unified_visit_download_timeline": true,
-                "safari_windows_profile_support": false,
-                "cross_browser_deleted_session_recovery": false
-              },
-              "citation_refs": [
-                {
-                  "kind": "browser-history-download-citation-manifest",
-                  "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>",
-                  "citation_row_count": 1,
-                  "row_locator_count": 1
-                },
-                {
-                  "kind": "browser-unified-timeline-preview",
-                  "timeline_row_hashes": [
-                    "88ce7200efa58a952e8da8fa6619644ee9d07bc831bd03dfb27181349d77c9c2"
-                  ]
-                }
-              ],
-              "reportability": {
-                "allowed_use": "browser-history-download-timeline-triage-pivot",
-                "decision": "do-not-report-browser-timeline-as-complete-cross-browser-history",
-                "commercial_grade_ready": false,
-                "blockers": [
-                  "full-browser-cache-entry-decoding-not-implemented",
-                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                  "extension-schema-and-sync-engine-validation-required",
-                  "sync-engine-state-validation-required",
-                  "cross-browser-session-restore-decoding-incomplete",
-                  "cross-browser-timeline-known-answer-corpus-required",
-                  "browser-storage-trusted-diff-required",
-                  "browser-timeline-trusted-diff-required"
-                ]
-              },
-              "required_before_commercial_grade": [
-                "validate browser-version timestamp and transition semantics against known-answer profiles",
-                "attach trusted Hindsight/BrowserHistoryView/Velociraptor or native browser query diff",
-                "validate deleted history/session/cache recovery or explicitly scope it out",
-                "prove Safari/macOS parity separately; Windows Safari support is not claimed here",
-                "correlate downloads with filesystem hashes, Zone.Identifier, MFT/USN, and cloud/app exports before final chronology claims"
-              ],
-              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
-            },
-            "browser_timeline_depth_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-            "browser_timeline_integrity_profile": {
-              "profile_version": "browser-timeline-integrity-profile-v1",
-              "timeline_count": 1,
-              "timestamped_count": 1,
-              "visit_count": 1,
-              "download_count": 0,
-              "sorted_descending": true,
-              "source_index_complete": true,
-              "missing_timestamp_count": 0,
-              "validation_status": "normalized-candidate",
-              "reportability_warning": "Browser timeline order is normalized for review; browser-version semantics and deleted/session state require known-answer validation."
-            },
-            "browser_validation_checks": {
-              "history_rows_present": true,
-              "download_rows_present": false,
-              "typed_url_metadata_present": true,
-              "visit_transition_metadata_present": true,
-              "storage_inventory_present": false,
-              "sensitive_storage_inventory_present": false,
-              "ai_conversation_candidates_present": false,
-              "unified_timeline_present": true,
-              "timeline_has_visit_rows": true,
-              "timeline_has_download_rows": false,
-              "timeline_source_indices_present": true,
-              "timeline_sorted_descending": true,
-              "timeline_integrity_profile_present": true,
-              "row_level_citation_manifest_present": true,
-              "row_level_source_locators_present": true,
-              "storage_review_profile_present": false,
-              "full_cache_entry_decode": false,
-              "cookie_values_decrypted": false,
-              "extension_schema_validated": false,
-              "sync_state_validated": false,
-              "commercial_validation_required": true
-            },
-            "core_accuracy_gates": [
-              {
-                "profile_version": "core-forensics-accuracy-v1",
-                "gap_id": "#19",
-                "title": "Browser cache/session/extension/sync artifacts",
-                "status": "validation-required",
-                "required_checks": [
-                  "profile/source attribution",
-                  "cache/session schema validation",
-                  "extension ID/source mapping",
-                  "secret/cookie opt-in legal gate",
-                  "deleted/synced content warning",
-                  "trusted browser storage diff pass"
-                ],
-                "satisfied_checks": [
-                  "profile/source attribution",
-                  "storage review prioritization",
-                  "storage citation manifest",
-                  "secret/cookie opt-in legal gate",
-                  "deleted/synced content warning"
-                ],
-                "missing_required_checks": [
-                  "cache/session schema validation",
-                  "extension ID/source mapping",
-                  "trusted browser storage diff pass"
-                ],
-                "minimum_evidence": [
-                  "source file or export hash",
-                  "tool/parser version and command",
-                  "expected-answer manifest",
-                  "observed RapidTriage output",
-                  "record-level or row-level diff",
-                  "reviewer sign-off and limitation note"
-                ],
-                "accuracy_controls": {
-                  "source_provenance_required": true,
-                  "offset_or_record_id_required": true,
-                  "hash_required": true,
-                  "timezone_or_timestamp_semantics_required": false,
-                  "secret_redaction_required": true,
-                  "legal_or_authority_gate_required": true,
-                  "cross_tool_diff_required": true,
-                  "known_answer_required": true
-                },
-                "evidence_refs": [
-                  "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                  "browser:firefox",
-                  "profile:default-release",
-                  "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
-                ],
-                "default_reportability": "validation-required",
-                "commercial_grade_ready": false,
-                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
-              },
-              {
-                "profile_version": "core-forensics-accuracy-v1",
-                "gap_id": "#20",
-                "title": "Chrome/Edge/Firefox/Safari unified browser timeline",
-                "status": "validation-required",
-                "required_checks": [
-                  "timestamp normalization",
-                  "transition semantics",
-                  "download target/source URL linkage",
-                  "multi-profile deduplication",
-                  "Safari scope limitation disclosure",
-                  "trusted browser timeline diff pass"
-                ],
-                "satisfied_checks": [
-                  "timestamp normalization",
-                  "timeline integrity profile",
-                  "transition semantics",
-                  "row-level source citation manifest",
-                  "sqlite source viewer locators",
-                  "Safari scope limitation disclosure"
-                ],
-                "missing_required_checks": [
-                  "download target/source URL linkage",
-                  "multi-profile deduplication",
-                  "trusted browser timeline diff pass"
-                ],
-                "minimum_evidence": [
-                  "source file or export hash",
-                  "tool/parser version and command",
-                  "expected-answer manifest",
-                  "observed RapidTriage output",
-                  "record-level or row-level diff",
-                  "reviewer sign-off and limitation note"
-                ],
-                "accuracy_controls": {
-                  "source_provenance_required": true,
-                  "offset_or_record_id_required": true,
-                  "hash_required": true,
-                  "timezone_or_timestamp_semantics_required": true,
-                  "secret_redaction_required": false,
-                  "legal_or_authority_gate_required": false,
-                  "cross_tool_diff_required": true,
-                  "known_answer_required": true
-                },
-                "evidence_refs": [
-                  "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                  "browser:firefox",
-                  "profile:default-release",
-                  "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
-                ],
-                "default_reportability": "validation-required",
-                "commercial_grade_ready": false,
-                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
-              }
-            ],
-            "browser_validation_matrix": [
-              {
-                "id": "history-or-download-source",
-                "label": "History or download database rows are present",
-                "passed": true,
-                "severity": "medium"
-              },
-              {
-                "id": "storage-inventory",
-                "label": "Browser cache/session/extension/sync/cookie inventory is present when profile stores exist",
-                "passed": false,
-                "severity": "high"
-              },
-              {
-                "id": "unified-timeline",
-                "label": "Visit/download rows are normalized into a source-indexed unified timeline",
-                "passed": true,
-                "severity": "high"
-              },
-              {
-                "id": "timeline-integrity-profile",
-                "label": "Timeline sort/source-index integrity profile is emitted",
-                "passed": true,
-                "severity": "medium"
-              },
-              {
-                "id": "storage-report-grade",
-                "label": "Cache entries, cookies, extensions, session restore, and sync state decoded with schema validation",
-                "passed": false,
-                "severity": "critical"
-              },
-              {
-                "id": "cross-browser-known-answer",
-                "label": "Chrome/Edge/Firefox/Safari timeline behavior validated against known-answer corpora",
-                "passed": false,
-                "severity": "critical"
-              }
-            ],
-            "browser_report_grade_assessment": {
-              "status": "validation-required",
-              "commercial_gap_ids": [
-                "#19",
-                "#20"
-              ],
-              "failed_check_ids": [
-                "storage-inventory",
-                "storage-report-grade",
-                "cross-browser-known-answer"
-              ],
-              "blockers": [
-                "full-browser-cache-entry-decoding-not-implemented",
-                "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                "extension-schema-and-sync-engine-validation-required",
-                "sync-engine-state-validation-required",
-                "cross-browser-session-restore-decoding-incomplete",
-                "cross-browser-timeline-known-answer-corpus-required",
-                "browser-storage-trusted-diff-required",
-                "browser-timeline-trusted-diff-required"
-              ],
-              "ready_for_court_report": false,
-              "recommended_validation": [
-                "Validate cache/session/cookie/extension findings with browser-specific parsers and legal scope review.",
-                "Correlate unified browser timeline rows with filesystem, downloads, Zone.Identifier, EVTX, and cloud/app exports."
-              ]
-            },
-            "browser_native_capabilities": {
-              "chromium_history_downloads_sqlite": true,
-              "firefox_places_history": true,
-              "macos_safari_quarantine_downloads": true,
-              "bounded_unified_visit_download_timeline": true,
-              "browser_storage_inventory": true,
-              "ai_service_visit_detection": true,
-              "password_cookie_session_inventory": true,
-              "full_cache_entry_decode": false,
-              "cookie_value_decryption": false,
-              "password_cookie_session_secret_extraction": false,
-              "legal_scope_gate": true,
-              "extension_schema_specific_decode": false,
-              "sync_engine_state_decode": false,
-              "cross_browser_deleted_session_recovery": false,
-              "safari_windows_profile_support": false
-            },
-            "commercial_uplift_evidence": {
-              "batch_id": "commercial-uplift-016-020",
-              "item_numbers": [
-                19,
-                20
-              ],
-              "qc_prep_item_numbers": [
-                33,
-                34
-              ],
-              "qc_prep_contracts": [
-                {
-                  "item_number": 33,
-                  "goal": "Reconstruct browser cache objects with request/response metadata and validation warnings.",
-                  "implemented_outputs": [
-                    "cache store inventory by browser/profile/user with source path and hash samples",
-                    "cache presence and truncation metadata in browser-storage-depth manifests",
-                    "explicit validation warnings that request/response body/header reconstruction is not complete"
-                  ],
-                  "commercial_blockers": [
-                    "full Chromium/Firefox cache entry schema decoding",
-                    "request/response header/body reconstruction",
-                    "deleted cache recovery and trusted Hindsight/Velociraptor diffs"
-                  ]
-                },
-                {
-                  "item_number": 34,
-                  "goal": "Decode browser session, local storage, extension, sync, and IndexedDB stores with profile attribution.",
-                  "implemented_outputs": [
-                    "session, local storage, extension, sync, cookie, credential, and IndexedDB inventory",
-                    "profile attribution for browser, user, profile directory, storage type, relative path, and source locators",
-                    "storage-depth manifest with type counts, sensitive counts, and reportability blockers"
-                  ],
-                  "commercial_blockers": [
-                    "browser-version session restore schema decoding",
-                    "extension-specific schema validation",
-                    "sync engine account/scope semantics",
-                    "deleted session recovery known-answer evidence"
-                  ]
-                }
-              ],
-              "functional_priority_profiles": [
-                {
-                  "item_number": 46,
-                  "batch_id": "commercial-uplift-046-050",
-                  "status": "partial",
-                  "implemented_controls": {
-                    "browser": "firefox",
-                    "profile": "default-release",
-                    "supported_browser_families": [
-                      "chrome",
-                      "edge",
-                      "brave",
-                      "firefox",
-                      "safari"
-                    ],
-                    "detected_browser_supported": true,
-                    "safari_support_note": "Safari history and macOS QuarantineEventsV2 download correlation are handled on macOS collection paths; Windows Safari profiles and Safari cache/session parity are not claimed.",
-                    "history_count": 1,
-                    "download_count": 0,
-                    "unified_timeline_count": 1,
-                    "row_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-                    "row_citation_count": 1,
-                    "row_locator_count": 1,
-                    "top_domain_count": 1
-                  },
-                  "passed_validation_check_ids": [
-                    "chromium-history-download-sqlite-normalized",
-                    "firefox-places-history-normalized",
-                    "browser-profile-and-source-hash-preserved",
-                    "bounded-unified-browser-timeline-emitted",
-                    "browser-row-citation-manifest-emitted",
-                    "sqlite-source-viewer-locators-emitted"
-                  ],
-                  "failed_validation_check_ids": [
-                    "browser-transition-semantics-known-answer-not-attached",
-                    "deleted-browser-history-validation-not-attached",
-                    "trusted-browser-timeline-diff-required"
-                  ],
-                  "reportability_decision": {
-                    "allowed_use": "browser-history-download-timeline-triage-pivot",
-                    "commercial_claim_allowed": false,
-                    "operator_warning": "Validate browser version, transition semantics, deleted-state, and trusted export diff before final reporting."
-                  }
-                },
-                {
-                  "item_number": 47,
-                  "batch_id": "commercial-uplift-046-050",
-                  "status": "partial",
-                  "implemented_controls": {
-                    "browser": "firefox",
-                    "profile": "default-release",
-                    "inventory_count": 0,
-                    "sensitive_inventory_count": 0,
-                    "cache_session_extension_sync_cookie_credential_inventory": true,
-                    "secret_values_redacted_by_default": true,
-                    "trusted_diff_status": "not-attached",
-                    "storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-                    "storage_citation_count": 0,
-                    "sensitive_citation_count": 0,
-                    "sample_file_hash_count": 0,
-                    "source_context_profile_count": 0,
-                    "source_context_profile_hash_count": 0,
-                    "extension_manifest_candidate_count": 0,
-                    "cache_signature_candidate_count": 0,
-                    "sqlite_schema_inventory_count": 0,
-                    "session_structure_candidate_count": 0
-                  },
-                  "passed_validation_check_ids": [
-                    "browser-storage-path-inventory-emitted",
-                    "sensitive-store-count-emitted",
-                    "secret-values-not-exposed-by-default",
-                    "legal-scope-warning-emitted",
-                    "browser-storage-citation-manifest-emitted"
-                  ],
-                  "failed_validation_check_ids": [
-                    "browser-storage-inventory-not-present",
-                    "full-cache-session-extension-schema-decode-not-complete",
-                    "browser-secret-values-redacted-authority-gate-required",
-                    "browser-storage-trusted-diff-required"
-                  ],
-                  "reportability_decision": {
-                    "allowed_use": "browser-storage-inventory-triage-pivot",
-                    "commercial_claim_allowed": false,
-                    "operator_warning": "Storage inventory is not cache/cookie/session semantic decoding; keep secrets hidden unless authority and audit are attached."
-                  }
-                }
-              ],
-              "implementation_track": "ux-and-parser-depth",
-              "objective": "Expose browser cache/session inventory and unified timeline validation evidence without overclaiming secret/deleted-state support.",
-              "source_refs": [
-                "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-                "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
-                "artifact_type:browser-history",
-                "browser:firefox",
-                "profile:default-release"
-              ],
-              "passed_validation_matrix_ids": [
-                "history-or-download-source",
-                "unified-timeline",
-                "timeline-integrity-profile"
-              ],
-              "failed_validation_matrix_ids": [
-                "storage-inventory",
-                "storage-report-grade",
-                "cross-browser-known-answer"
-              ],
-              "report_grade_status": "validation-required",
-              "reportability_decision": {
-                "profile_version": "browser-reportability-decision-v1",
-                "commercial_gap_ids": [
-                  "#19",
-                  "#20"
-                ],
-                "qc_prep_item_numbers": [
-                  33,
-                  34,
-                  35
-                ],
-                "decision": "do-not-report-browser-storage-or-timeline-as-complete",
-                "allowed_use": "browser-storage-and-timeline-triage-pivot",
-                "blockers": [
-                  "browser-deleted-history-and-cache-schema-validation-required",
-                  "browser-secret-legal-opt-in-and-audit-required",
-                  "browser-storage-trusted-diff-required",
-                  "browser-timeline-trusted-diff-required",
-                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                  "cross-browser-session-restore-decoding-incomplete",
-                  "cross-browser-timeline-known-answer-corpus-required",
-                  "extension-schema-and-sync-engine-validation-required",
-                  "full-browser-cache-entry-decoding-not-implemented",
-                  "sync-engine-state-validation-required"
-                ],
-                "secret_values_redacted_by_default": true,
-                "required_before_report": [
-                  "browser-version transition and timestamp semantics validated",
-                  "cache/session/extension/sync schemas decoded for the target browser version",
-                  "deleted history/session recovery validated or explicitly limited",
-                  "secret/cookie/password handling performed only through audited opt-in authority gate"
-                ]
-              },
-              "commercial_blockers": [
-                "full-browser-cache-entry-decoding-not-implemented",
-                "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                "extension-schema-and-sync-engine-validation-required",
-                "sync-engine-state-validation-required",
-                "cross-browser-session-restore-decoding-incomplete",
-                "cross-browser-timeline-known-answer-corpus-required",
-                "browser-storage-trusted-diff-required",
-                "browser-timeline-trusted-diff-required"
-              ],
-              "browser_storage_trusted_diff": {
-                "status": "not-attached"
-              },
-              "browser_timeline_trusted_diff": {
-                "status": "not-attached"
-              },
-              "large_data_controls": {
-                "max_browser_timeline_rows": 1000,
-                "max_storage_inventory_files": 5000,
-                "storage_inventory_count": 0,
-                "unified_timeline_count": 1,
-                "row_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-                "row_citation_count": 1,
-                "storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
-                "storage_citation_count": 0,
-                "storage_source_context_profile_count": 0,
-                "storage_source_context_hash_count": 0,
-                "extension_manifest_candidate_count": 0,
-                "cache_signature_candidate_count": 0,
-                "sqlite_schema_inventory_count": 0,
-                "session_structure_candidate_count": 0,
-                "max_browser_storage_context_files_per_store": 16,
-                "max_browser_storage_context_bytes_per_file": 262144,
-                "secret_values_redacted_by_default": true,
-                "browser_version_corpus_required_for_commercial_claims": true
-              },
-              "next_internal_step": "Finish cache/session schema decoding, deleted-history recovery, Safari parity, and browser-version known-answer validation.",
-              "external_evidence_required": true
-            },
-            "forensic_review": {
-              "gap_id": "#20",
-              "artifact_goal": "Unified browser history/download timeline with cache/session/extension/sync inventory context",
-              "review_status": "triage-review",
-              "report_grade_ready": false,
-              "validation_required": true,
-              "primary_evidence": [
-                "browser=firefox",
-                "profile=default-release",
-                "history_rows=1",
-                "download_rows=0",
-                "timeline_rows=1",
-                "storage_inventory=0"
-              ],
-              "blockers": [
-                "browser-storage-trusted-diff-required",
-                "browser-timeline-trusted-diff-required",
-                "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                "cross-browser-session-restore-decoding-incomplete",
-                "cross-browser-timeline-known-answer-corpus-required",
-                "extension-schema-and-sync-engine-validation-required",
-                "full-browser-cache-entry-decoding-not-implemented",
-                "sync-engine-state-validation-required"
-              ],
-              "caveats": [
-                "Timeline rows are normalized candidates; browser-specific transition and deletion semantics require validation.",
-                "Cache/session/extension/sync stores are inventoried, not fully schema-decoded."
-              ],
-              "next_validation_step": ""
-            },
-            "privacy_legal_warning": "Browser cache, session, sync, cookie, and credential stores can contain private communications, tokens, identifiers, and regulated personal data. Treat this inventory as legally sensitive, review authority/scope before opening raw files, and do not report secrets from this parser alone.",
-            "commercial_grade_ready": false,
-            "commercial_grade_blockers": [
-              "full-browser-cache-entry-decoding-not-implemented",
-              "cookie-value-decryption-and-legal-opt-in-not-implemented",
-              "extension-schema-and-sync-engine-validation-required",
-              "sync-engine-state-validation-required",
-              "cross-browser-session-restore-decoding-incomplete",
-              "cross-browser-timeline-known-answer-corpus-required",
-              "browser-storage-trusted-diff-required",
-              "browser-timeline-trusted-diff-required"
-            ],
-            "browser_analyst_review_profile": {
-              "profile_version": "browser-analyst-review-profile-v1",
-              "artifact_type": "browser-history",
-              "browser": "firefox",
-              "profile": "default-release",
-              "severity": "medium",
-              "summary": "Browser history, download, storage, and unified timeline review profile.",
-              "evidence_interpretation": "browser activity/storage triage row with normalized timestamps and sensitive-store warnings",
-              "not_proof_of": [
-                "complete deleted browsing history",
-                "decrypted cookies/passwords/session tokens",
-                "browser-version-perfect transition semantics"
-              ],
-              "analyst_questions": [
-                "Does a trusted browser parser or native SQLite query confirm the same URL/download/storage rows?",
-                "Which storage stores require legal-scope review before opening raw files?",
-                "Do MFT/USN, Windows Search, cloud sync, or app artifacts corroborate the browser timeline?"
-              ],
-              "primary_pivots": [
-                "browser",
-                "profile",
-                "history_count",
-                "download_count",
-                "unified_timeline_count",
-                "browser_storage_inventory_count",
-                "sensitive_inventory_count",
-                "top_domains"
-              ],
-              "source_field_values": {
-                "history_count": 1,
-                "download_count": 0,
-                "unified_timeline_count": 1,
-                "browser_storage_inventory_count": 0,
-                "browser_sensitive_inventory_count": 0,
-                "top_domains": [
-                  {
-                    "value": "support.mozilla.org",
-                    "count": 1
-                  }
-                ],
-                "storage_review_priority": "normal",
-                "sensitive_inventory_count": 0,
-                "timeline_sorted_descending": true,
-                "timeline_source_index_complete": true
-              },
-              "correlation_targets": [
-                "MFT",
-                "USN",
-                "Windows Search",
-                "Cloud sync",
-                "Email",
-                "AI transcript candidates"
-              ],
-              "risk_tags": [
-                "browser-review"
-              ],
-              "validation_required": true,
-              "failed_validation_checks": [
-                "ai_conversation_candidates_present",
-                "cookie_values_decrypted",
-                "download_rows_present",
-                "extension_schema_validated",
-                "full_cache_entry_decode",
-                "sensitive_storage_inventory_present",
-                "storage_inventory_present",
-                "storage_review_profile_present",
-                "sync_state_validated",
-                "timeline_has_download_rows"
-              ],
-              "report_grade_ready": false,
-              "commercial_blockers": [
-                "browser-storage-trusted-diff-required",
-                "browser-timeline-trusted-diff-required",
-                "cookie-value-decryption-and-legal-opt-in-not-implemented",
-                "cross-browser-session-restore-decoding-incomplete",
-                "cross-browser-timeline-known-answer-corpus-required",
-                "extension-schema-and-sync-engine-validation-required",
-                "full-browser-cache-entry-decoding-not-implemented",
-                "sync-engine-state-validation-required"
-              ],
-              "report_guidance": "Use browser rows as activity and storage review pivots. Final URL/download/storage conclusions require source citation, trusted parser diff, and scope-controlled handling for sensitive stores."
-            }
-          }
-        },
-        {
-          "provider": "windows-browser-artifacts",
-          "artifact_type": "browser-history",
-          "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
-          "supported": true,
-          "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -1599,7 +498,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -1931,7 +830,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
+              "parser_version": "windows-browser-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -2295,7 +1194,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
+              "parser_version": "windows-browser-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -2973,7 +1872,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
@@ -3230,7 +2129,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
+              "parser_version": "windows-browser-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -3538,7 +2437,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v10",
+              "parser_version": "windows-browser-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -4206,12 +3105,1113 @@
         },
         {
           "provider": "windows-browser-artifacts",
+          "artifact_type": "browser-history-downloads",
+          "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+          "supported": true,
+          "details": {
+            "parser": "browser-history",
+            "parser_version": "windows-browser-v11",
+            "coverage_status": "parsed",
+            "reportability": "triage",
+            "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+            "source_hashes": {
+              "md5": "220306cae6f1c00bb9852539e0738ac6",
+              "sha1": "fa1f60b336407af7b82b7501738d607a80a2236f",
+              "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
+            },
+            "source_profile": {
+              "user": "alice",
+              "browser": "firefox",
+              "profile": "default-release",
+              "source_database": "places.sqlite",
+              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
+              "source_platform": "windows"
+            },
+            "user": "alice",
+            "browser": "firefox",
+            "profile": "default-release",
+            "history_count": 1,
+            "download_count": 0,
+            "internet_usage_count": 1,
+            "ai_usage_count": 0,
+            "ai_conversation_candidate_count": 0,
+            "browser_storage_inventory_count": 0,
+            "browser_sensitive_inventory_count": 0,
+            "unified_timeline_count": 1,
+            "internet_category_counts": [
+              {
+                "value": "download",
+                "count": 1
+              }
+            ],
+            "top_domains": [
+              {
+                "value": "support.mozilla.org",
+                "count": 1
+              }
+            ],
+            "history": [
+              {
+                "source_table": "moz_places",
+                "source_row_id": 1,
+                "url": "https://support.mozilla.org/kb/download-firefox",
+                "title": "Firefox Support",
+                "visit_count": 3,
+                "last_visited_at": "2026-04-06T08:00:00+00:00",
+                "last_visit_time_source": "moz_historyvisits.visit_date",
+                "typed_count": null,
+                "transition": "",
+                "visit_duration_micros": null,
+                "query_hint": "",
+                "sqlite_snapshot": {
+                  "profile_version": "sqlite-working-snapshot-v1",
+                  "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                  "files": [
+                    {
+                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                      "exists": true,
+                      "sha256": "<DYNAMIC_FILE_META>",
+                      "st_dev": "<DYNAMIC_FILE_META>",
+                      "st_ino": "<DYNAMIC_FILE_META>",
+                      "st_size": "<DYNAMIC_FILE_META>",
+                      "st_mtime_ns": "<DYNAMIC_FILE_META>",
+                      "st_ctime_ns": "<DYNAMIC_FILE_META>",
+                      "st_mode": "<DYNAMIC_FILE_META>",
+                      "copied": true
+                    },
+                    {
+                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-wal",
+                      "exists": false,
+                      "copied": false
+                    },
+                    {
+                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-shm",
+                      "exists": false,
+                      "copied": false
+                    },
+                    {
+                      "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite-journal",
+                      "exists": false,
+                      "copied": false
+                    }
+                  ],
+                  "hash_scope": "individual-source-files; database hash excludes WAL",
+                  "wal_included": false,
+                  "stability_check": "before-after fingerprints and copy hashes; not atomic live acquisition",
+                  "shm_policy": "rebuilt only in private working directory",
+                  "journal_status": "absent",
+                  "journal_reason": "",
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
+                }
+              }
+            ],
+            "downloads": [],
+            "internet_usage": [
+              {
+                "source_index": 0,
+                "url": "https://support.mozilla.org/kb/download-firefox",
+                "title": "Firefox Support",
+                "domain": "support.mozilla.org",
+                "category": "download",
+                "visit_count": 3,
+                "last_visited_at": "2026-04-06T08:00:00+00:00",
+                "ai_service": "",
+                "query_hint": ""
+              }
+            ],
+            "ai_usage": [],
+            "ai_conversation_candidates": [],
+            "browser_storage_inventory": [],
+            "browser_storage_review_profile": {
+              "profile_version": "browser-storage-review-profile-v1",
+              "inventory_count": 0,
+              "sensitive_inventory_count": 0,
+              "storage_type_counts": [],
+              "total_bytes": 0,
+              "sample_hash_file_count": 0,
+              "source_context_profile_count": 0,
+              "extension_manifest_candidate_count": 0,
+              "cache_signature_candidate_count": 0,
+              "sqlite_schema_inventory_count": 0,
+              "session_structure_candidate_count": 0,
+              "truncated_inventory_count": 0,
+              "review_priority": "normal",
+              "recommended_view": "group-by-storage-type-then-review-source-context",
+              "secret_values_redacted_by_default": true
+            },
+            "browser_storage_citation_manifest": {
+              "manifest_version": "browser-storage-citation-manifest-v1",
+              "item_number": 47,
+              "batch_id": "commercial-uplift-046-050",
+              "gap_id": "#47",
+              "commercial_gap_ids": [
+                "#19",
+                "#42",
+                "#47"
+              ],
+              "browser": "firefox",
+              "profile": "default-release",
+              "user": "alice",
+              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
+              "inventory_count": 0,
+              "citation_row_count": 0,
+              "sensitive_citation_count": 0,
+              "sample_file_hash_count": 0,
+              "source_context_profile_count": 0,
+              "source_context_profile_hash_count": 0,
+              "extension_manifest_candidate_count": 0,
+              "cache_signature_candidate_count": 0,
+              "sqlite_schema_inventory_count": 0,
+              "session_structure_candidate_count": 0,
+              "storage_type_counts": [],
+              "citations": [],
+              "large_data_controls": {
+                "max_browser_inventory_files": 5000,
+                "max_browser_storage_context_files_per_store": 16,
+                "max_browser_storage_context_bytes_per_file": 262144,
+                "inventory_bounded": false,
+                "source_context_profiles_bounded": false,
+                "secret_values_redacted_by_default": true,
+                "raw_store_open_requires_authority": true
+              },
+              "review_workflow": {
+                "default_view": "storage-grouped-by-type-with-source-context",
+                "source_viewer": "file-or-sqlite-as-applicable",
+                "metadata_collapsed_by_default": true,
+                "recommended_grouping": [
+                  "storage_type",
+                  "sensitive",
+                  "storage_name"
+                ],
+                "required_before_report": [
+                  "verify raw store scope and legal authority before opening sensitive stores",
+                  "do not report password/cookie/session values from inventory rows",
+                  "attach trusted browser storage diff for cache/session/extension/cookie semantic claims"
+                ]
+              },
+              "validation_status": "inventory-implemented-validation-required",
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "browser_storage_depth_manifest": {
+              "manifest_version": "browser-storage-depth-manifest-v1",
+              "parser_version": "windows-browser-v11",
+              "commercial_batch_id": "commercial-uplift-016-020",
+              "item_number": 19,
+              "gap_id": "#19",
+              "qc_prep_item_numbers": [
+                33,
+                34
+              ],
+              "qc_prep_contracts": [
+                {
+                  "item_number": 33,
+                  "goal": "Reconstruct browser cache objects with request/response metadata and validation warnings.",
+                  "implemented_outputs": [
+                    "cache store inventory by browser/profile/user with source path and hash samples",
+                    "cache presence and truncation metadata in browser-storage-depth manifests",
+                    "explicit validation warnings that request/response body/header reconstruction is not complete"
+                  ],
+                  "commercial_blockers": [
+                    "full Chromium/Firefox cache entry schema decoding",
+                    "request/response header/body reconstruction",
+                    "deleted cache recovery and trusted Hindsight/Velociraptor diffs"
+                  ]
+                },
+                {
+                  "item_number": 34,
+                  "goal": "Decode browser session, local storage, extension, sync, and IndexedDB stores with profile attribution.",
+                  "implemented_outputs": [
+                    "session, local storage, extension, sync, cookie, credential, and IndexedDB inventory",
+                    "profile attribution for browser, user, profile directory, storage type, relative path, and source locators",
+                    "storage-depth manifest with type counts, sensitive counts, and reportability blockers"
+                  ],
+                  "commercial_blockers": [
+                    "browser-version session restore schema decoding",
+                    "extension-specific schema validation",
+                    "sync engine account/scope semantics",
+                    "deleted session recovery known-answer evidence"
+                  ]
+                }
+              ],
+              "browser": "firefox",
+              "profile": "default-release",
+              "user": "alice",
+              "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
+              "storage_scope": {
+                "inventory_count": 0,
+                "storage_type_counts": [],
+                "storage_name_counts": [],
+                "cache_present": false,
+                "session_present": false,
+                "extension_present": false,
+                "sync_present": false,
+                "cookie_present": false,
+                "credential_present": false,
+                "local_storage_or_indexeddb_present": false,
+                "sensitive_inventory_count": 0,
+                "total_bytes": 0,
+                "truncated_inventory_count": 0
+              },
+              "native_depth": {
+                "browser_storage_inventory": true,
+                "full_cache_entry_decode": false,
+                "extension_schema_specific_decode": false,
+                "sync_engine_state_decode": false,
+                "cross_browser_deleted_session_recovery": false,
+                "cookie_value_decryption": false,
+                "password_cookie_session_secret_extraction": false,
+                "legal_scope_gate": true
+              },
+              "review_controls": {
+                "review_priority": "normal",
+                "recommended_view": "group-by-storage-type-then-review-source-context",
+                "secret_values_redacted_by_default": true,
+                "raw_values_extracted": false,
+                "metadata_collapsed_by_default": true,
+                "sample_hash_file_count": 0,
+                "source_context_profile_count": 0,
+                "extension_manifest_candidate_count": 0,
+                "cache_signature_candidate_count": 0,
+                "sqlite_schema_inventory_count": 0,
+                "session_structure_candidate_count": 0
+              },
+              "citation_refs": [
+                {
+                  "kind": "browser-profile-directory",
+                  "profile_dir": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release",
+                  "browser": "firefox",
+                  "profile": "default-release"
+                },
+                {
+                  "kind": "browser-storage-citation-manifest",
+                  "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>",
+                  "citation_row_count": 0,
+                  "sample_file_hash_count": 0,
+                  "source_context_profile_hash_count": 0,
+                  "extension_manifest_candidate_count": 0,
+                  "cache_signature_candidate_count": 0,
+                  "sqlite_schema_inventory_count": 0,
+                  "session_structure_candidate_count": 0
+                },
+                {
+                  "kind": "browser-storage-type-inventory",
+                  "storage_type_counts": [],
+                  "storage_name_counts": []
+                }
+              ],
+              "reportability": {
+                "allowed_use": "browser-storage-inventory-triage-pivot",
+                "decision": "do-not-report-browser-cache-session-extension-sync-as-fully-decoded",
+                "commercial_grade_ready": false,
+                "secret_values_redacted_by_default": true,
+                "blockers": [
+                  "full-browser-cache-entry-decoding-not-implemented",
+                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                  "extension-schema-and-sync-engine-validation-required",
+                  "sync-engine-state-validation-required",
+                  "cross-browser-session-restore-decoding-incomplete",
+                  "cross-browser-timeline-known-answer-corpus-required",
+                  "browser-storage-trusted-diff-required",
+                  "browser-timeline-trusted-diff-required"
+                ]
+              },
+              "required_before_commercial_grade": [
+                "decode Chrome/Edge/Firefox cache entries and session restore schemas for target browser versions",
+                "decode extension-specific state only with extension ID/name provenance and schema validation",
+                "decode sync engine state with account/scope handling and legal review",
+                "validate deleted/session recovery and cache semantics against known-answer profiles",
+                "attach Hindsight/BrowserHistoryView/Velociraptor or browser-native trusted diff for critical rows"
+              ],
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "browser_storage_depth_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "unified_timeline": [
+              {
+                "timeline_type": "visit",
+                "timestamp": "2026-04-06T08:00:00+00:00",
+                "browser": "firefox",
+                "profile": "default-release",
+                "user": "alice",
+                "url": "https://support.mozilla.org/kb/download-firefox",
+                "title": "Firefox Support",
+                "domain": "support.mozilla.org",
+                "visit_count": 3,
+                "typed_count": null,
+                "transition": "",
+                "transition_core": "",
+                "visit_duration_micros": null,
+                "ai_service": "",
+                "query_hint": "",
+                "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                "source_table": "moz_places",
+                "source_index": 0,
+                "source_row_id": 1,
+                "validation_status": "normalized-candidate"
+              }
+            ],
+            "browser_history_download_citation_manifest": {
+              "manifest_version": "browser-history-download-citation-manifest-v1",
+              "item_number": 46,
+              "batch_id": "commercial-uplift-046-050",
+              "gap_id": "#46",
+              "commercial_gap_ids": [
+                "#20",
+                "#46"
+              ],
+              "browser": "firefox",
+              "profile": "default-release",
+              "user": "alice",
+              "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+              "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+              "history_row_count": 1,
+              "download_row_count": 0,
+              "timeline_row_count": 1,
+              "citation_row_count": 1,
+              "row_locator_count": 1,
+              "history_citations": [
+                {
+                  "row_type": "visit",
+                  "browser": "firefox",
+                  "profile": "default-release",
+                  "user": "alice",
+                  "timestamp": "2026-04-06T08:00:00+00:00",
+                  "url": "https://support.mozilla.org/kb/download-firefox",
+                  "target_path": "",
+                  "source_table": "moz_places",
+                  "source_index": 0,
+                  "source_row_id": 1,
+                  "source_database": "places.sqlite",
+                  "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                  "source_snapshot_id": "6e8c577c2ab203378f409c1ff221eacec561f03cdbbf1d6f0114a621923e0b7c",
+                  "source_snapshot_files": [
+                    {
+                      "name": "places.sqlite",
+                      "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                      "size": 12288
+                    }
+                  ],
+                  "row_hash": "5414479992372c537d15632ecbb724c9ab44f65225165c842086ad0a80efe415",
+                  "source_viewer_locator": {
+                    "viewer": "sqlite",
+                    "source_table": "moz_places",
+                    "source_index": 0,
+                    "source_row_id": 1,
+                    "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite"
+                  },
+                  "review_citation": "firefox/default-release/visit[moz_places:1]",
+                  "validation_status": "source-row-citation-candidate"
+                }
+              ],
+              "download_citations": [],
+              "timeline_row_hashes": [
+                "88ce7200efa58a952e8da8fa6619644ee9d07bc831bd03dfb27181349d77c9c2"
+              ],
+              "source_snapshots": [
+                {
+                  "snapshot_id": "6e8c577c2ab203378f409c1ff221eacec561f03cdbbf1d6f0114a621923e0b7c",
+                  "files": [
+                    {
+                      "name": "places.sqlite",
+                      "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                      "size": 12288
+                    }
+                  ],
+                  "wal_included": false,
+                  "hash_scope": "individual-source-files; database hash excludes WAL"
+                }
+              ],
+              "large_data_controls": {
+                "max_browser_timeline_rows": 1000,
+                "citation_rows_bounded": false,
+                "source_values_are_triage_pivots": true,
+                "open_raw_sqlite_for_report_grade_review": true
+              },
+              "review_workflow": {
+                "default_view": "timeline-with-source-citation",
+                "source_viewer": "sqlite",
+                "current_file_search_supported": true,
+                "add_to_evidence_tray_supported": true,
+                "required_before_report": [
+                  "open source SQLite row or trusted export row before final report citation",
+                  "compare browser timestamp/transition semantics against a known-answer fixture",
+                  "attach trusted browser timeline diff when claiming complete browser chronology"
+                ]
+              },
+              "validation_status": "implemented-validation-required",
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "browser_timeline_depth_manifest": {
+              "manifest_version": "browser-timeline-depth-manifest-v1",
+              "parser_version": "windows-browser-v11",
+              "commercial_batch_id": "commercial-uplift-016-020",
+              "item_number": 20,
+              "gap_id": "#20",
+              "browser": "firefox",
+              "profile": "default-release",
+              "user": "alice",
+              "source": {
+                "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                "source_sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                "source_database": "places.sqlite"
+              },
+              "timeline_scope": {
+                "history_row_count": 1,
+                "download_row_count": 0,
+                "timeline_row_count": 1,
+                "timeline_type_counts": [
+                  {
+                    "value": "visit",
+                    "count": 1
+                  }
+                ],
+                "source_table_counts": [
+                  {
+                    "value": "moz_places",
+                    "count": 1
+                  }
+                ],
+                "transition_metadata_count": 0,
+                "timestamp_source_count": 1,
+                "bounded_to_max_rows": false,
+                "unified_timeline_truncated": false
+              },
+              "integrity": {
+                "sorted_descending": true,
+                "source_index_complete": true,
+                "timestamp_count": 0,
+                "missing_timestamp_count": 0,
+                "integrity_profile_version": "browser-timeline-integrity-profile-v1"
+              },
+              "native_depth": {
+                "chromium_history_downloads_sqlite": true,
+                "firefox_places_history": true,
+                "macos_safari_quarantine_downloads": true,
+                "bounded_unified_visit_download_timeline": true,
+                "safari_windows_profile_support": false,
+                "cross_browser_deleted_session_recovery": false
+              },
+              "citation_refs": [
+                {
+                  "kind": "browser-history-download-citation-manifest",
+                  "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>",
+                  "citation_row_count": 1,
+                  "row_locator_count": 1
+                },
+                {
+                  "kind": "browser-unified-timeline-preview",
+                  "timeline_row_hashes": [
+                    "88ce7200efa58a952e8da8fa6619644ee9d07bc831bd03dfb27181349d77c9c2"
+                  ]
+                }
+              ],
+              "reportability": {
+                "allowed_use": "browser-history-download-timeline-triage-pivot",
+                "decision": "do-not-report-browser-timeline-as-complete-cross-browser-history",
+                "commercial_grade_ready": false,
+                "blockers": [
+                  "full-browser-cache-entry-decoding-not-implemented",
+                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                  "extension-schema-and-sync-engine-validation-required",
+                  "sync-engine-state-validation-required",
+                  "cross-browser-session-restore-decoding-incomplete",
+                  "cross-browser-timeline-known-answer-corpus-required",
+                  "browser-storage-trusted-diff-required",
+                  "browser-timeline-trusted-diff-required"
+                ]
+              },
+              "required_before_commercial_grade": [
+                "validate browser-version timestamp and transition semantics against known-answer profiles",
+                "attach trusted Hindsight/BrowserHistoryView/Velociraptor or native browser query diff",
+                "validate deleted history/session/cache recovery or explicitly scope it out",
+                "prove Safari/macOS parity separately; Windows Safari support is not claimed here",
+                "correlate downloads with filesystem hashes, Zone.Identifier, MFT/USN, and cloud/app exports before final chronology claims"
+              ],
+              "manifest_sha256": "<DYNAMIC_MANIFEST_HASH>"
+            },
+            "browser_timeline_depth_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+            "browser_timeline_integrity_profile": {
+              "profile_version": "browser-timeline-integrity-profile-v1",
+              "timeline_count": 1,
+              "timestamped_count": 1,
+              "visit_count": 1,
+              "download_count": 0,
+              "sorted_descending": true,
+              "source_index_complete": true,
+              "missing_timestamp_count": 0,
+              "validation_status": "normalized-candidate",
+              "reportability_warning": "Browser timeline order is normalized for review; browser-version semantics and deleted/session state require known-answer validation."
+            },
+            "browser_validation_checks": {
+              "history_rows_present": true,
+              "download_rows_present": false,
+              "typed_url_metadata_present": true,
+              "visit_transition_metadata_present": true,
+              "storage_inventory_present": false,
+              "sensitive_storage_inventory_present": false,
+              "ai_conversation_candidates_present": false,
+              "unified_timeline_present": true,
+              "timeline_has_visit_rows": true,
+              "timeline_has_download_rows": false,
+              "timeline_source_indices_present": true,
+              "timeline_sorted_descending": true,
+              "timeline_integrity_profile_present": true,
+              "row_level_citation_manifest_present": true,
+              "row_level_source_locators_present": true,
+              "storage_review_profile_present": false,
+              "full_cache_entry_decode": false,
+              "cookie_values_decrypted": false,
+              "extension_schema_validated": false,
+              "sync_state_validated": false,
+              "commercial_validation_required": true
+            },
+            "core_accuracy_gates": [
+              {
+                "profile_version": "core-forensics-accuracy-v1",
+                "gap_id": "#19",
+                "title": "Browser cache/session/extension/sync artifacts",
+                "status": "validation-required",
+                "required_checks": [
+                  "profile/source attribution",
+                  "cache/session schema validation",
+                  "extension ID/source mapping",
+                  "secret/cookie opt-in legal gate",
+                  "deleted/synced content warning",
+                  "trusted browser storage diff pass"
+                ],
+                "satisfied_checks": [
+                  "profile/source attribution",
+                  "storage review prioritization",
+                  "storage citation manifest",
+                  "secret/cookie opt-in legal gate",
+                  "deleted/synced content warning"
+                ],
+                "missing_required_checks": [
+                  "cache/session schema validation",
+                  "extension ID/source mapping",
+                  "trusted browser storage diff pass"
+                ],
+                "minimum_evidence": [
+                  "source file or export hash",
+                  "tool/parser version and command",
+                  "expected-answer manifest",
+                  "observed RapidTriage output",
+                  "record-level or row-level diff",
+                  "reviewer sign-off and limitation note"
+                ],
+                "accuracy_controls": {
+                  "source_provenance_required": true,
+                  "offset_or_record_id_required": true,
+                  "hash_required": true,
+                  "timezone_or_timestamp_semantics_required": false,
+                  "secret_redaction_required": true,
+                  "legal_or_authority_gate_required": true,
+                  "cross_tool_diff_required": true,
+                  "known_answer_required": true
+                },
+                "evidence_refs": [
+                  "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                  "browser:firefox",
+                  "profile:default-release",
+                  "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
+                ],
+                "default_reportability": "validation-required",
+                "commercial_grade_ready": false,
+                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
+              },
+              {
+                "profile_version": "core-forensics-accuracy-v1",
+                "gap_id": "#20",
+                "title": "Chrome/Edge/Firefox/Safari unified browser timeline",
+                "status": "validation-required",
+                "required_checks": [
+                  "timestamp normalization",
+                  "transition semantics",
+                  "download target/source URL linkage",
+                  "multi-profile deduplication",
+                  "Safari scope limitation disclosure",
+                  "trusted browser timeline diff pass"
+                ],
+                "satisfied_checks": [
+                  "timestamp normalization",
+                  "timeline integrity profile",
+                  "transition semantics",
+                  "row-level source citation manifest",
+                  "sqlite source viewer locators",
+                  "Safari scope limitation disclosure"
+                ],
+                "missing_required_checks": [
+                  "download target/source URL linkage",
+                  "multi-profile deduplication",
+                  "trusted browser timeline diff pass"
+                ],
+                "minimum_evidence": [
+                  "source file or export hash",
+                  "tool/parser version and command",
+                  "expected-answer manifest",
+                  "observed RapidTriage output",
+                  "record-level or row-level diff",
+                  "reviewer sign-off and limitation note"
+                ],
+                "accuracy_controls": {
+                  "source_provenance_required": true,
+                  "offset_or_record_id_required": true,
+                  "hash_required": true,
+                  "timezone_or_timestamp_semantics_required": true,
+                  "secret_redaction_required": false,
+                  "legal_or_authority_gate_required": false,
+                  "cross_tool_diff_required": true,
+                  "known_answer_required": true
+                },
+                "evidence_refs": [
+                  "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                  "browser:firefox",
+                  "profile:default-release",
+                  "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
+                ],
+                "default_reportability": "validation-required",
+                "commercial_grade_ready": false,
+                "next_validation_step": "Attach known-answer corpus output, cross-tool diff, and reviewer sign-off before report-grade claims."
+              }
+            ],
+            "browser_validation_matrix": [
+              {
+                "id": "history-or-download-source",
+                "label": "History or download database rows are present",
+                "passed": true,
+                "severity": "medium"
+              },
+              {
+                "id": "storage-inventory",
+                "label": "Browser cache/session/extension/sync/cookie inventory is present when profile stores exist",
+                "passed": false,
+                "severity": "high"
+              },
+              {
+                "id": "unified-timeline",
+                "label": "Visit/download rows are normalized into a source-indexed unified timeline",
+                "passed": true,
+                "severity": "high"
+              },
+              {
+                "id": "timeline-integrity-profile",
+                "label": "Timeline sort/source-index integrity profile is emitted",
+                "passed": true,
+                "severity": "medium"
+              },
+              {
+                "id": "storage-report-grade",
+                "label": "Cache entries, cookies, extensions, session restore, and sync state decoded with schema validation",
+                "passed": false,
+                "severity": "critical"
+              },
+              {
+                "id": "cross-browser-known-answer",
+                "label": "Chrome/Edge/Firefox/Safari timeline behavior validated against known-answer corpora",
+                "passed": false,
+                "severity": "critical"
+              }
+            ],
+            "browser_report_grade_assessment": {
+              "status": "validation-required",
+              "commercial_gap_ids": [
+                "#19",
+                "#20"
+              ],
+              "failed_check_ids": [
+                "storage-inventory",
+                "storage-report-grade",
+                "cross-browser-known-answer"
+              ],
+              "blockers": [
+                "full-browser-cache-entry-decoding-not-implemented",
+                "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                "extension-schema-and-sync-engine-validation-required",
+                "sync-engine-state-validation-required",
+                "cross-browser-session-restore-decoding-incomplete",
+                "cross-browser-timeline-known-answer-corpus-required",
+                "browser-storage-trusted-diff-required",
+                "browser-timeline-trusted-diff-required"
+              ],
+              "ready_for_court_report": false,
+              "recommended_validation": [
+                "Validate cache/session/cookie/extension findings with browser-specific parsers and legal scope review.",
+                "Correlate unified browser timeline rows with filesystem, downloads, Zone.Identifier, EVTX, and cloud/app exports."
+              ]
+            },
+            "browser_native_capabilities": {
+              "chromium_history_downloads_sqlite": true,
+              "firefox_places_history": true,
+              "macos_safari_quarantine_downloads": true,
+              "bounded_unified_visit_download_timeline": true,
+              "browser_storage_inventory": true,
+              "ai_service_visit_detection": true,
+              "password_cookie_session_inventory": true,
+              "full_cache_entry_decode": false,
+              "cookie_value_decryption": false,
+              "password_cookie_session_secret_extraction": false,
+              "legal_scope_gate": true,
+              "extension_schema_specific_decode": false,
+              "sync_engine_state_decode": false,
+              "cross_browser_deleted_session_recovery": false,
+              "safari_windows_profile_support": false
+            },
+            "commercial_uplift_evidence": {
+              "batch_id": "commercial-uplift-016-020",
+              "item_numbers": [
+                19,
+                20
+              ],
+              "qc_prep_item_numbers": [
+                33,
+                34
+              ],
+              "qc_prep_contracts": [
+                {
+                  "item_number": 33,
+                  "goal": "Reconstruct browser cache objects with request/response metadata and validation warnings.",
+                  "implemented_outputs": [
+                    "cache store inventory by browser/profile/user with source path and hash samples",
+                    "cache presence and truncation metadata in browser-storage-depth manifests",
+                    "explicit validation warnings that request/response body/header reconstruction is not complete"
+                  ],
+                  "commercial_blockers": [
+                    "full Chromium/Firefox cache entry schema decoding",
+                    "request/response header/body reconstruction",
+                    "deleted cache recovery and trusted Hindsight/Velociraptor diffs"
+                  ]
+                },
+                {
+                  "item_number": 34,
+                  "goal": "Decode browser session, local storage, extension, sync, and IndexedDB stores with profile attribution.",
+                  "implemented_outputs": [
+                    "session, local storage, extension, sync, cookie, credential, and IndexedDB inventory",
+                    "profile attribution for browser, user, profile directory, storage type, relative path, and source locators",
+                    "storage-depth manifest with type counts, sensitive counts, and reportability blockers"
+                  ],
+                  "commercial_blockers": [
+                    "browser-version session restore schema decoding",
+                    "extension-specific schema validation",
+                    "sync engine account/scope semantics",
+                    "deleted session recovery known-answer evidence"
+                  ]
+                }
+              ],
+              "functional_priority_profiles": [
+                {
+                  "item_number": 46,
+                  "batch_id": "commercial-uplift-046-050",
+                  "status": "partial",
+                  "implemented_controls": {
+                    "browser": "firefox",
+                    "profile": "default-release",
+                    "supported_browser_families": [
+                      "chrome",
+                      "edge",
+                      "brave",
+                      "firefox",
+                      "safari"
+                    ],
+                    "detected_browser_supported": true,
+                    "safari_support_note": "Safari history and macOS QuarantineEventsV2 download correlation are handled on macOS collection paths; Windows Safari profiles and Safari cache/session parity are not claimed.",
+                    "history_count": 1,
+                    "download_count": 0,
+                    "unified_timeline_count": 1,
+                    "row_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+                    "row_citation_count": 1,
+                    "row_locator_count": 1,
+                    "top_domain_count": 1
+                  },
+                  "passed_validation_check_ids": [
+                    "chromium-history-download-sqlite-normalized",
+                    "firefox-places-history-normalized",
+                    "browser-profile-and-source-hash-preserved",
+                    "bounded-unified-browser-timeline-emitted",
+                    "browser-row-citation-manifest-emitted",
+                    "sqlite-source-viewer-locators-emitted"
+                  ],
+                  "failed_validation_check_ids": [
+                    "browser-transition-semantics-known-answer-not-attached",
+                    "deleted-browser-history-validation-not-attached",
+                    "trusted-browser-timeline-diff-required"
+                  ],
+                  "reportability_decision": {
+                    "allowed_use": "browser-history-download-timeline-triage-pivot",
+                    "commercial_claim_allowed": false,
+                    "operator_warning": "Validate browser version, transition semantics, deleted-state, and trusted export diff before final reporting."
+                  }
+                },
+                {
+                  "item_number": 47,
+                  "batch_id": "commercial-uplift-046-050",
+                  "status": "partial",
+                  "implemented_controls": {
+                    "browser": "firefox",
+                    "profile": "default-release",
+                    "inventory_count": 0,
+                    "sensitive_inventory_count": 0,
+                    "cache_session_extension_sync_cookie_credential_inventory": true,
+                    "secret_values_redacted_by_default": true,
+                    "trusted_diff_status": "not-attached",
+                    "storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+                    "storage_citation_count": 0,
+                    "sensitive_citation_count": 0,
+                    "sample_file_hash_count": 0,
+                    "source_context_profile_count": 0,
+                    "source_context_profile_hash_count": 0,
+                    "extension_manifest_candidate_count": 0,
+                    "cache_signature_candidate_count": 0,
+                    "sqlite_schema_inventory_count": 0,
+                    "session_structure_candidate_count": 0
+                  },
+                  "passed_validation_check_ids": [
+                    "browser-storage-path-inventory-emitted",
+                    "sensitive-store-count-emitted",
+                    "secret-values-not-exposed-by-default",
+                    "legal-scope-warning-emitted",
+                    "browser-storage-citation-manifest-emitted"
+                  ],
+                  "failed_validation_check_ids": [
+                    "browser-storage-inventory-not-present",
+                    "full-cache-session-extension-schema-decode-not-complete",
+                    "browser-secret-values-redacted-authority-gate-required",
+                    "browser-storage-trusted-diff-required"
+                  ],
+                  "reportability_decision": {
+                    "allowed_use": "browser-storage-inventory-triage-pivot",
+                    "commercial_claim_allowed": false,
+                    "operator_warning": "Storage inventory is not cache/cookie/session semantic decoding; keep secrets hidden unless authority and audit are attached."
+                  }
+                }
+              ],
+              "implementation_track": "ux-and-parser-depth",
+              "objective": "Expose browser cache/session inventory and unified timeline validation evidence without overclaiming secret/deleted-state support.",
+              "source_refs": [
+                "source_path:<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
+                "source_sha256:a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a",
+                "artifact_type:browser-history-downloads",
+                "browser:firefox",
+                "profile:default-release"
+              ],
+              "passed_validation_matrix_ids": [
+                "history-or-download-source",
+                "unified-timeline",
+                "timeline-integrity-profile"
+              ],
+              "failed_validation_matrix_ids": [
+                "storage-inventory",
+                "storage-report-grade",
+                "cross-browser-known-answer"
+              ],
+              "report_grade_status": "validation-required",
+              "reportability_decision": {
+                "profile_version": "browser-reportability-decision-v1",
+                "commercial_gap_ids": [
+                  "#19",
+                  "#20"
+                ],
+                "qc_prep_item_numbers": [
+                  33,
+                  34,
+                  35
+                ],
+                "decision": "do-not-report-browser-storage-or-timeline-as-complete",
+                "allowed_use": "browser-storage-and-timeline-triage-pivot",
+                "blockers": [
+                  "browser-deleted-history-and-cache-schema-validation-required",
+                  "browser-secret-legal-opt-in-and-audit-required",
+                  "browser-storage-trusted-diff-required",
+                  "browser-timeline-trusted-diff-required",
+                  "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                  "cross-browser-session-restore-decoding-incomplete",
+                  "cross-browser-timeline-known-answer-corpus-required",
+                  "extension-schema-and-sync-engine-validation-required",
+                  "full-browser-cache-entry-decoding-not-implemented",
+                  "sync-engine-state-validation-required"
+                ],
+                "secret_values_redacted_by_default": true,
+                "required_before_report": [
+                  "browser-version transition and timestamp semantics validated",
+                  "cache/session/extension/sync schemas decoded for the target browser version",
+                  "deleted history/session recovery validated or explicitly limited",
+                  "secret/cookie/password handling performed only through audited opt-in authority gate"
+                ]
+              },
+              "commercial_blockers": [
+                "full-browser-cache-entry-decoding-not-implemented",
+                "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                "extension-schema-and-sync-engine-validation-required",
+                "sync-engine-state-validation-required",
+                "cross-browser-session-restore-decoding-incomplete",
+                "cross-browser-timeline-known-answer-corpus-required",
+                "browser-storage-trusted-diff-required",
+                "browser-timeline-trusted-diff-required"
+              ],
+              "browser_storage_trusted_diff": {
+                "status": "not-attached"
+              },
+              "browser_timeline_trusted_diff": {
+                "status": "not-attached"
+              },
+              "large_data_controls": {
+                "max_browser_timeline_rows": 1000,
+                "max_storage_inventory_files": 5000,
+                "storage_inventory_count": 0,
+                "unified_timeline_count": 1,
+                "row_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+                "row_citation_count": 1,
+                "storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
+                "storage_citation_count": 0,
+                "storage_source_context_profile_count": 0,
+                "storage_source_context_hash_count": 0,
+                "extension_manifest_candidate_count": 0,
+                "cache_signature_candidate_count": 0,
+                "sqlite_schema_inventory_count": 0,
+                "session_structure_candidate_count": 0,
+                "max_browser_storage_context_files_per_store": 16,
+                "max_browser_storage_context_bytes_per_file": 262144,
+                "secret_values_redacted_by_default": true,
+                "browser_version_corpus_required_for_commercial_claims": true
+              },
+              "next_internal_step": "Finish cache/session schema decoding, deleted-history recovery, Safari parity, and browser-version known-answer validation.",
+              "external_evidence_required": true
+            },
+            "forensic_review": {
+              "gap_id": "#20",
+              "artifact_goal": "Unified browser history/download timeline with cache/session/extension/sync inventory context",
+              "review_status": "triage-review",
+              "report_grade_ready": false,
+              "validation_required": true,
+              "primary_evidence": [
+                "browser=firefox",
+                "profile=default-release",
+                "history_rows=1",
+                "download_rows=0",
+                "timeline_rows=1",
+                "storage_inventory=0"
+              ],
+              "blockers": [
+                "browser-storage-trusted-diff-required",
+                "browser-timeline-trusted-diff-required",
+                "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                "cross-browser-session-restore-decoding-incomplete",
+                "cross-browser-timeline-known-answer-corpus-required",
+                "extension-schema-and-sync-engine-validation-required",
+                "full-browser-cache-entry-decoding-not-implemented",
+                "sync-engine-state-validation-required"
+              ],
+              "caveats": [
+                "Timeline rows are normalized candidates; browser-specific transition and deletion semantics require validation.",
+                "Cache/session/extension/sync stores are inventoried, not fully schema-decoded."
+              ],
+              "next_validation_step": ""
+            },
+            "privacy_legal_warning": "Browser cache, session, sync, cookie, and credential stores can contain private communications, tokens, identifiers, and regulated personal data. Treat this inventory as legally sensitive, review authority/scope before opening raw files, and do not report secrets from this parser alone.",
+            "commercial_grade_ready": false,
+            "commercial_grade_blockers": [
+              "full-browser-cache-entry-decoding-not-implemented",
+              "cookie-value-decryption-and-legal-opt-in-not-implemented",
+              "extension-schema-and-sync-engine-validation-required",
+              "sync-engine-state-validation-required",
+              "cross-browser-session-restore-decoding-incomplete",
+              "cross-browser-timeline-known-answer-corpus-required",
+              "browser-storage-trusted-diff-required",
+              "browser-timeline-trusted-diff-required"
+            ],
+            "browser_analyst_review_profile": {
+              "profile_version": "browser-analyst-review-profile-v1",
+              "artifact_type": "browser-history-downloads",
+              "browser": "firefox",
+              "profile": "default-release",
+              "severity": "medium",
+              "summary": "Browser history, download, storage, and unified timeline review profile.",
+              "evidence_interpretation": "browser activity/storage triage row with normalized timestamps and sensitive-store warnings",
+              "not_proof_of": [
+                "complete deleted browsing history",
+                "decrypted cookies/passwords/session tokens",
+                "browser-version-perfect transition semantics"
+              ],
+              "analyst_questions": [
+                "Does a trusted browser parser or native SQLite query confirm the same URL/download/storage rows?",
+                "Which storage stores require legal-scope review before opening raw files?",
+                "Do MFT/USN, Windows Search, cloud sync, or app artifacts corroborate the browser timeline?"
+              ],
+              "primary_pivots": [
+                "browser",
+                "profile",
+                "history_count",
+                "download_count",
+                "unified_timeline_count",
+                "browser_storage_inventory_count",
+                "sensitive_inventory_count",
+                "top_domains"
+              ],
+              "source_field_values": {
+                "history_count": 1,
+                "download_count": 0,
+                "unified_timeline_count": 1,
+                "browser_storage_inventory_count": 0,
+                "browser_sensitive_inventory_count": 0,
+                "top_domains": [
+                  {
+                    "value": "support.mozilla.org",
+                    "count": 1
+                  }
+                ],
+                "storage_review_priority": "normal",
+                "sensitive_inventory_count": 0,
+                "timeline_sorted_descending": true,
+                "timeline_source_index_complete": true
+              },
+              "correlation_targets": [
+                "MFT",
+                "USN",
+                "Windows Search",
+                "Cloud sync",
+                "Email",
+                "AI transcript candidates"
+              ],
+              "risk_tags": [
+                "browser-review"
+              ],
+              "validation_required": true,
+              "failed_validation_checks": [
+                "ai_conversation_candidates_present",
+                "cookie_values_decrypted",
+                "download_rows_present",
+                "extension_schema_validated",
+                "full_cache_entry_decode",
+                "sensitive_storage_inventory_present",
+                "storage_inventory_present",
+                "storage_review_profile_present",
+                "sync_state_validated",
+                "timeline_has_download_rows"
+              ],
+              "report_grade_ready": false,
+              "commercial_blockers": [
+                "browser-storage-trusted-diff-required",
+                "browser-timeline-trusted-diff-required",
+                "cookie-value-decryption-and-legal-opt-in-not-implemented",
+                "cross-browser-session-restore-decoding-incomplete",
+                "cross-browser-timeline-known-answer-corpus-required",
+                "extension-schema-and-sync-engine-validation-required",
+                "full-browser-cache-entry-decoding-not-implemented",
+                "sync-engine-state-validation-required"
+              ],
+              "report_guidance": "Use browser rows as activity and storage review pivots. Final URL/download/storage conclusions require source citation, trusted parser diff, and scope-controlled handling for sensitive stores."
+            }
+          }
+        },
+        {
+          "provider": "windows-browser-artifacts",
           "artifact_type": "browser-visit",
           "path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v10",
+            "parser_version": "windows-browser-v11",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -6649,7 +6649,7 @@
           "supported": false,
           "details": {
             "parser": "windows-srum-ese-inventory",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7070,7 +7070,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-database-file",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7805,7 +7805,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7996,7 +7996,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8545,7 +8545,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8736,7 +8736,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9285,7 +9285,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9476,7 +9476,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10022,7 +10022,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10213,7 +10213,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10759,7 +10759,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11017,7 +11017,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11630,7 +11630,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11886,7 +11886,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12512,7 +12512,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12701,7 +12701,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13224,7 +13224,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13404,7 +13404,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13926,7 +13926,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14108,7 +14108,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v16",
+              "parser_version": "windows-execution-v17",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14630,7 +14630,7 @@
           "supported": true,
           "details": {
             "parser": "windows-execution-summary",
-            "parser_version": "windows-execution-v16",
+            "parser_version": "windows-execution-v17",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -14996,7 +14996,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v10",
+            "parser_version": "windows-filesystem-v11",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
@@ -16873,7 +16873,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v4",
+            "parser_version": "windows-remote-access-v5",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Terminal Server Client/Cache/Cache0000.bin",
@@ -16900,7 +16900,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v4",
+            "parser_version": "windows-remote-access-v5",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Documents/Default.rdp",
@@ -16930,7 +16930,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v4",
+            "parser_version": "windows-remote-access-v5",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -28199,7 +28199,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-inventory",
-            "parser_version": "prefetch-inventory-v11",
+            "parser_version": "prefetch-inventory-v12",
             "artifact_type": "prefetch-file",
             "coverage_status": "detected",
             "reportability": "triage",
@@ -28300,7 +28300,7 @@
             },
             "prefetch_section_bounds_profile": {
               "profile_version": "prefetch-section-bounds-profile-v1",
-              "parser_version": "prefetch-inventory-v11",
+              "parser_version": "prefetch-inventory-v12",
               "prefetch_version": 30,
               "layout_name": "windows-10",
               "actual_file_size": 512,
@@ -28365,7 +28365,7 @@
                 }
               ],
               "decode_boundary": "file metrics, filename strings and volume records are decoded natively (not corpus-validated); trace chains are counted only",
-              "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
+              "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
             },
             "prefetch_validation_checks": {
               "has_scca_signature": true,
@@ -28626,7 +28626,7 @@
                 "source_index:",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-file",
-                "section_profile_hash:24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
+                "section_profile_hash:4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -28691,7 +28691,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
+                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
@@ -28760,7 +28760,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
+                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
                 "run_count": 3,
                 "last_run_at": "2024-04-01T09:10:11+00:00",
                 "referenced_path_count": 1
@@ -28798,7 +28798,7 @@
             },
             "prefetch_execution_depth_manifest": {
               "manifest_version": "prefetch-execution-depth-manifest-v1",
-              "parser_version": "prefetch-inventory-v11",
+              "parser_version": "prefetch-inventory-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 16,
               "gap_id": "#16",
@@ -28844,7 +28844,7 @@
                 "declared_file_size": 512,
                 "actual_file_size": 512,
                 "file_size_matches_declared": true,
-                "section_bounds_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
+                "section_bounds_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false
@@ -28902,7 +28902,7 @@
                 "bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false,
-                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
+                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
                 "sections": [
                   {
                     "section": "file_metrics_array",
@@ -28990,7 +28990,7 @@
                 {
                   "kind": "prefetch-section-bounds",
                   "bounds_status": "section-locators-recorded",
-                  "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
+                  "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
                 },
                 {
                   "kind": "prefetch-compression-state",
@@ -29030,7 +29030,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-reference",
-            "parser_version": "prefetch-inventory-v11",
+            "parser_version": "prefetch-inventory-v12",
             "artifact_type": "prefetch-reference",
             "coverage_status": "native-reference-string",
             "reportability": "triage",
@@ -29233,7 +29233,7 @@
                 "source_index:0",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-reference",
-                "section_profile_hash:24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d"
+                "section_profile_hash:4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -29298,7 +29298,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "24e04b6bd0d2727c8227b01f49a8b73c767a7bd27463dc4e0af5a407c8be801d",
+                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",

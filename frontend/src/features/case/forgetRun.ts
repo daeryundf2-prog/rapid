@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { resetArtifactCountsCache } from "../../api/collections";
+import { forgetOutputsId } from "../../api/outputsId";
 import { useVerdictUndo } from "../../commands/verdict";
 import { resetEvidenceView } from "../../state/evidenceView";
 import { artifactRunRevision } from "../../state/slices/runs";
@@ -47,6 +48,7 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   resetEvidenceView(runId);
   forgetViewedRecords(runId);
   resetCaseDbHandles(runId);
+  forgetOutputsId(runId);
   resetMarkVersions(runId);
   forgetSessionNotes(runId);
   useReviewConflict.getState().dropRun(runId);

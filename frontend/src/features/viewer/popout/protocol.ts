@@ -60,6 +60,7 @@ export interface PopoutState {
   /** Route `q=` (document / source highlight). */
   q?: string;
   runId: string | null;
+  outputs?: { outputs_id?: string };
 }
 
 export type MainToPopout = PopoutState | { type: "main-closed" } | { type: "run-replaced"; runId: string };

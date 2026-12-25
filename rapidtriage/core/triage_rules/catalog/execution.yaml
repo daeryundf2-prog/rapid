@@ -84,6 +84,8 @@ families:
     format: number
   - key: exec_flag
     label: 실행 플래그
+  - key: cache_header_note_ko
+    label: 캐시 헤더 확인
   - key: sequence_number
     label: 시퀀스
     format: number

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
@@ -27,7 +27,7 @@ from .email import (
     unknown_body_charsets,
 )
 
-EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v2"
+EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v3"
 EMAIL_EXTERNAL_EVIDENCE_MANIFEST_VERSION = "email-external-parser-evidence-manifest-v1"
 EMAIL_EXTERNAL_EXPORT_REVIEW_PROFILE_VERSION = "email-external-export-review-profile-v1"
 EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES = 2 * 1024 * 1024
@@ -110,6 +110,10 @@ def run_email_external_parse(
                 command, command_runner, export_dir=export_dir, export_cap=export_cap, timeout_seconds=timeout_seconds
             )
     exports = inventory_email_external_exports(export_dir)
+    if status == "complete" and not exports:
+        # WHY: evidence: readpst.c ``main`` returns 0 whatever it wrote, so exit code 0 without a file is no exported mailbox.
+        status = "failed"
+        error = "tool exited with code 0 but wrote no export file"
     export_review_profile = email_external_export_review_profile(
         source_path=source_path,
         source_hashes=source_hashes,
@@ -383,8 +387,13 @@ def email_external_tool_availability_matrix(
     return rows
 
 
+def email_external_tool_name(tool: str) -> str:
+    # WHY: evidence: shutil.which gives ``...\\pffexport.EXE`` on Windows; a name with its suffix got no -t/-o and exported to the working folder.
+    return PureWindowsPath(tool).stem.lower()
+
+
 def email_external_tool_family(tool: str) -> str:
-    name = Path(tool).name.lower()
+    name = email_external_tool_name(tool)
     if name in {"pffexport", "pffinfo"}:
         return "libpff"
     if name == "readpst":
@@ -421,7 +430,7 @@ def email_source_header_profile(suffix: str, header: bytes) -> dict[str, object]
 
 
 def build_email_external_command(tool: str, source_path: Path, export_dir: Path, suffix: str) -> list[str]:
-    tool_name = Path(tool).name
+    tool_name = email_external_tool_name(tool)
     if tool_name == "pffexport":
         return [tool, "-f", "all", "-t", str(export_dir / source_path.stem), str(source_path)]
     if tool_name == "readpst":

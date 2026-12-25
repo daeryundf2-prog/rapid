@@ -1,5 +1,6 @@
 import { getReviewMap } from "../caseDb";
 import { api } from "../client";
+import { outputsIdField } from "../outputsId";
 import { asRows, enc, now, type RawPage, type RawRow } from "./page";
 
 /**
@@ -75,14 +76,6 @@ export interface CaseDbHandle {
   case_id: string;
 }
 
-/** POST /api/runs/{id}/case-db/ensure — the run's canonical case DB (created/imported once). */
-export function ensureCaseDb(runId: string): Promise<CaseDbHandle> {
-  return api<CaseDbHandle>(`/api/runs/${enc(runId)}/case-db/ensure`, {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
-}
-
 export interface ReviewMarkBody {
   status?: string;
   verification_status?: string;
@@ -128,7 +121,7 @@ export function postReviewBatch(
     body: JSON.stringify({
       database: handle.database,
       case_id: handle.case_id,
-      ...(runId ? { run_id: runId } : {}),
+      ...(runId ? { run_id: runId, ...outputsIdField(runId) } : {}),
       targets,
       reviewer: "web-ui",
       ...mark,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PARSER = "email-clients"
-PARSER_VERSION = "email-clients-v2"
+PARSER_VERSION = "email-clients-v3"
 SQLITE_HEADER = b"SQLite format 3\x00"
 ESE_SIGNATURE = bytes.fromhex("efcdab89")
 
