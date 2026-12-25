@@ -16,8 +16,10 @@ import type { RunWithProgress } from "../../api/runsProgress";
 import { resetCommandRegistry } from "../../commands/registry";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
-import { installFetch, jsonResponse } from "../grid/testSupport";
-import { disambiguatedRunNames, ProcessPage, ProcessPanel, stepStatusLabel } from "../stages/ProcessStage";
+import { deferred, installFetch, jsonResponse } from "../grid/testSupport";
+import { disambiguatedRunNames, ProcessPanel } from "../stages/ProcessPanel";
+import { ProcessPage } from "../stages/ProcessStage";
+import { stepStatusLabel } from "../stages/stepLabels";
 import { AnalysisDialog } from "./AnalysisDialog";
 import { lastStateText } from "./AnalysisPane";
 import { buildAnalysisOptions, defaultForm } from "./analysisForm";
@@ -169,10 +171,7 @@ describe("ntfs-meta image picker selects files; $MFT input (Q-P1-6)", () => {
 
 describe("vsc-compare snapshot list loading (13)", () => {
   it("says it is loading and keeps 실행 disabled until the discover rows arrive", async () => {
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     installFetch({
       "/rows": async (url) => {
         await gate;

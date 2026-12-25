@@ -1,6 +1,7 @@
 import { runSampleCase } from "../../api/runs";
+import { registerCommand } from "../../commands/registry";
 import type { Command, CommandContext } from "../../contracts/command";
-import { navigate, registerCommand } from "../tree/adapter";
+import { navigate } from "../tree/adapter";
 import { caseLinkOf } from "./caseLink";
 import { useCaseDialogs } from "./dialogs";
 import {

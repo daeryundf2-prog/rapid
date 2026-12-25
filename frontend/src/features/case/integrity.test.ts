@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { CaseEvidence } from "../../api/cases";
 import {
   associationSentence,
   canRehash,
@@ -16,27 +15,7 @@ import {
   sealState,
   unhashableSentence,
 } from "./integrity";
-
-function evidence(overrides: Partial<CaseEvidence> = {}): CaseEvidence {
-  return {
-    citation_id: "C-EVID-000001",
-    case_id: "case-1",
-    evidence_number: "E-01",
-    display_name: "disk.E01",
-    source_type: "e01",
-    path: "/ev/disk.E01",
-    size_bytes: 1024,
-    hash_verify: true,
-    hash_expected: "",
-    hash_status: "not-requested",
-    hash_status_label: "해시 검증 안 함",
-    hash_message: "",
-    hashes: {},
-    added_at: null,
-    runs: [],
-    ...overrides,
-  };
-}
+import { caseEvidence as evidence } from "./testUtils";
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 

@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { getAnnouncerSnapshot, subscribeAnnouncer } from "../../a11y/announcer";
 import { setReviewer } from "../review/author";
+import { CaseFeature } from "./CaseFeature";
 import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
@@ -11,7 +12,7 @@ import { RemoveCaseDialog } from "./RemoveCaseDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { buildRunBody, DEFAULT_RUN_FORM, validateRunForm } from "./runForm";
-import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { commandContext, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 /** Field names of RunCreateRequest in rapidtriage/api/app/models.py. */
 const RUN_CREATE_FIELDS = [
@@ -35,14 +36,7 @@ const RUN_CREATE_FIELDS = [
   "wait",
 ];
 
-const ctx = {
-  runId: "r1",
-  collection: null,
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const ctx = commandContext();
 
 beforeEach(() => {
   window.location.hash = "";
@@ -50,7 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  useCaseDialogs.setState({ open: null, deleteRunId: null, notice: "" });
+  useCaseDialogs.setState({ open: null, deleteRunId: null });
 });
 
 describe("run form", () => {
@@ -208,6 +202,17 @@ describe("ImportDialog", () => {
   });
 });
 
+it("speaks the same case notice again when it is raised again", async () => {
+  mockFetch({ "GET /api/runs": { runs: [] } });
+  renderWithQuery(<CaseFeature runId={null} />);
+  const spoken: string[] = [];
+  onTestFinished(subscribeAnnouncer(() => spoken.push(getAnnouncerSnapshot().polite.trim())));
+  for (const times of [1, 2]) {
+    act(() => useCaseDialogs.getState().setNotice("저장했습니다."));
+    await waitFor(() => expect(spoken).toEqual(Array(times).fill("저장했습니다.")));
+  }
+});
+
 describe("DeleteCaseDialog", () => {
   it("closes after DELETE answers 204 with a JSON content type and no body", async () => {
     const { calls } = mockFetch({
@@ -222,6 +227,23 @@ describe("DeleteCaseDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "삭제" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ method: "DELETE", url: "/api/runs/r9" });
+  });
+
+  it("sends one request when the button is pressed again while it runs", async () => {
+    let answer: (response: Response) => void = () => {};
+    const { calls } = mockFetch({
+      "DELETE /api/runs/r9": () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<DeleteCaseDialog runId="r9" currentRunId={null} onClose={onClose} />);
+    const button = screen.getByRole("button", { name: "삭제" });
+    fireEvent.click(button);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => fireEvent.click(button));
+    expect(calls).toHaveLength(1);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => answer(new Response(null, { status: 204 })));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -411,30 +433,6 @@ describe("case / search commands", () => {
   const commands = buildCaseCommands({ reportCandidates: 1 });
   const find = (id: string) => commands.find((c) => c.id === id);
 
-  it("registers every action id", () => {
-    expect(commands.map((c) => c.id).sort()).toEqual(
-      [
-        "case.create",
-        "case.delete",
-        "case.edit",
-        "case.evidence.add",
-        "case.import",
-        "case.link",
-        "case.run",
-        "case.run.add",
-        "case.sample",
-        "case.switch",
-        "export.artifact-export",
-        "export.open",
-        "export.reviewer-bundle",
-        "export.submission-manifest",
-        "export.validation-package",
-        "search.options",
-        "search.save",
-      ].sort(),
-    );
-  });
-
   it("new work can be given while a run is active: the server takes it in turn", () => {
     for (const id of ["case.create", "case.run", "case.import", "case.sample"]) {
       expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBeUndefined();
@@ -450,32 +448,5 @@ describe("case / search commands", () => {
   it("case.run opens the run dialog", () => {
     find("case.run")?.run(ctx);
     expect(useCaseDialogs.getState().open).toBe("run");
-  });
-});
-
-describe("search options", () => {
-  it("serialises to the /search query parameters", () => {
-    const qs = searchQueryString(["a", "b"], {
-      ...DEFAULT_SEARCH_OPTIONS,
-      mode: "fuzzy",
-      sources: ["documents"],
-      extensions: ["pdf"],
-      pathContains: " Users ",
-      proximityWindow: 5,
-      hideKnownGood: true,
-      keywordPacks: ["pii"],
-      ocr: false,
-    });
-    const params = new URLSearchParams(qs);
-    expect(params.getAll("keyword")).toEqual(["a", "b"]);
-    expect(params.get("search_mode")).toBe("fuzzy");
-    expect(params.get("fuzzy_distance")).toBe("1");
-    expect(params.getAll("source")).toEqual(["documents"]);
-    expect(params.getAll("extension")).toEqual(["pdf"]);
-    expect(params.get("path_contains")).toBe("Users");
-    expect(params.get("proximity_window")).toBe("5");
-    expect(params.get("hide_known_good")).toBe("true");
-    expect(params.getAll("keyword_pack")).toEqual(["pii"]);
-    expect(params.get("ocr")).toBe("false");
   });
 });

@@ -7,32 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseEvidence } from "../../api/cases";
 import { resetAppStore } from "../../state/store";
 import { IntegritySeal } from "./IntegritySeal";
-import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { caseEvidence, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 configure({ asyncUtilTimeout: 5000 });
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
-function item(overrides: Partial<CaseEvidence>): CaseEvidence {
-  return {
-    citation_id: "C-EVID-000001",
-    case_id: "case-1",
-    evidence_number: "E-01",
+const item = (overrides: Partial<CaseEvidence>) =>
+  caseEvidence({
     display_name: "disk.dd",
     source_type: "raw",
     path: "/ev/disk.dd",
     size_bytes: 2048,
-    hash_verify: true,
-    hash_expected: "",
-    hash_status: "not-requested",
-    hash_status_label: "해시 검증 안 함",
-    hash_message: "",
-    hashes: {},
-    added_at: null,
-    runs: [],
     ...overrides,
-  };
-}
+  });
 
 // The run's snapshot names its own evidence item (C-EVID-000001) unless a test says otherwise.
 function routes(

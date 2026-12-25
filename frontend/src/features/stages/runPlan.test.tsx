@@ -16,7 +16,7 @@ import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage } from "./ProcessStage";
 import { RunPlanTable } from "./RunPlanTable";
-import { groupAriaLabel, groupedTasks, planSummaryText } from "./runPlanModel";
+import { groupAriaLabel, groupedTasks } from "./runPlanModel";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -388,10 +388,6 @@ describe("처리 계획표 (RunPlanTable)", () => {
       </QueryClientProvider>,
     );
     expect(announceMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("summary text helper lists every count", () => {
-    expect(planSummaryText(fixture())).toBe("완료 1/7 · 부분 1 · 건너뜀 1");
   });
 });
 

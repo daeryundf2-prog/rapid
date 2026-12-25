@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { GridRow } from "../../contracts/collection";
+import { makeRow } from "../grid/columns/common";
 import { getViewerTarget, resetViewerAdapter, setViewerTarget } from "./adapter";
 import { hexRangeHandler, installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
@@ -24,19 +24,11 @@ function openMeta(gate?: Promise<void>) {
     "source-hex-range": hexRangeHandler(9000),
   });
   const selected = target();
-  const row: GridRow = {
-    rowKey: "files:/candidates/7",
-    ref: selected.ref,
-    title: "file.bin",
-    sourcePath: selected.sourcePath,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { sourceOffset: 8229 },
-  };
+  const row = makeRow(
+    selected.ref,
+    { title: "file.bin", sourcePath: selected.sourcePath },
+    { sourceOffset: 8229 },
+  );
   render(<Viewer />);
   act(() => setViewerTarget(selected, row));
   fireEvent.click(tab("메타"));

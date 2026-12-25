@@ -22,7 +22,7 @@ import {
   flagsSectionNode,
   flagsUnavailableReason,
   treeFlagsSection,
-} from "../tree/model";
+} from "../tree/model/flags";
 import { EvidenceTail, TAIL_REASONS } from "../viewer/views/meta/EvidenceTail";
 import { artifactColumnsForKind, isMixedGrid } from "./columns/artifacts";
 import { rowMark } from "./columns/common";
@@ -135,6 +135,19 @@ describe("evidence tail (Q-F15)", () => {
     expect(text).toContain("windows-eventlog v2.1");
     expect(text).toContain(TAIL_REASONS.origin);
     for (const dd of within(block).getAllByRole("definition")) expect(dd.textContent?.trim()).not.toBe("—");
+
+    cleanup();
+    const unversioned = artifactRow("eventlog-event", {});
+    render(
+      <EvidenceTail
+        target={{ runId: "r1", ref: unversioned.ref, sourcePath: "C:/e/Security.evtx" }}
+        row={unversioned}
+        onOpenHex={() => {}}
+      />,
+    );
+    const missing = screen.getByTestId("evidence-info-empty");
+    expect(missing.querySelector("summary")?.textContent).toBe("값 없음 5/7");
+    expect(Array.from(missing.querySelectorAll("dt")).map((dt) => dt.textContent)).toContain("파서 버전");
   });
 
   it("a timeline row links to its source artifact row", () => {
@@ -169,7 +182,7 @@ describe("condition line (U-F8)", () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "상태 필터: 재검토" }));
     expect(trigger.querySelector("strong")).toBeNull();
-    expect(trigger.querySelector(".sr-only")?.textContent).toContain("상태 재검토");
+    expect(trigger.querySelector(".visually-hidden")?.textContent).toContain("상태 재검토");
     expect(trigger.getAttribute("aria-label") ?? trigger.textContent).toMatch(/^조건/);
     fireEvent.click(screen.getByTestId("filter-save"));
     expect(savedConditions().map((s) => s.name)).toEqual(["상태 재검토"]);

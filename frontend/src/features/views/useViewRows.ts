@@ -3,7 +3,7 @@
  * as the DataGrid, narrowed by a view predicate and the S8 filter bar.
  */
 
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { clientOnlyFilters, partitionFilters, rowMatchesFilters } from "../filters/filterModel";
@@ -77,11 +77,9 @@ export function useAutoLoad(cq: CollectionQueryResult, wanted: boolean, maxRows:
   return capped && cq.canLoadMore;
 }
 
-/** Content width of an element (ResizeObserver), `fallback` before the first measure / in jsdom. */
-export function useElementWidth(ref: RefObject<HTMLElement | null>, fallback: number): number {
+export function useElementWidth(element: HTMLElement | null, fallback: number): number {
   const [width, setWidth] = useState(fallback);
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const measure = () => {
       const next = element.clientWidth;
@@ -92,6 +90,6 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>, fallback: nu
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [element]);
   return width;
 }

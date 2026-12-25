@@ -276,7 +276,6 @@ function gridHost(
     refetch: vi.fn(),
     showExtract: vi.fn(),
     openTagPrompt: vi.fn(),
-    runIsActive: false,
     ...partial,
   };
 }
@@ -686,12 +685,5 @@ describe("selection CSV", () => {
     expect(csvCell("-42")).toBe("-42");
     expect(csvCell("  normal text")).toBe("  normal text");
     expect(csvCell("line1\nline2")).toBe(`"line1\nline2"`);
-  });
-});
-
-describe("act wrapper sanity", () => {
-  it("store updates outside React do not warn", () => {
-    act(() => useViewPrefs.getState().setMediaBlur(true));
-    expect(useViewPrefs.getState().mediaBlur).toBe(true);
   });
 });

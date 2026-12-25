@@ -153,13 +153,6 @@
   filter: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .thumb-view[data-media-blur] .thumb-img,
-  [data-media-blur="on"] .viewer-media-blurrable {
-    transition: none;
-  }
-}
-
 .related-media {
   display: inline-flex;
   align-items: center;

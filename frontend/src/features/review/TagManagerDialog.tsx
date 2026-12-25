@@ -86,7 +86,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               <th scope="col">설명</th>
               <th scope="col">작성자</th>
               <th scope="col">
-                <span className="sr-only">동작</span>
+                <span className="visually-hidden">동작</span>
               </th>
             </tr>
           </thead>
@@ -97,7 +97,9 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                   <span className="tag-name">
                     <Swatch token={tag.color_token} />
                     <span>{tag.name}</span>
-                    <span className="sr-only">, {TAG_COLOR_LABELS[tag.color_token] ?? tag.color_token}</span>
+                    <span className="visually-hidden">
+                      , {TAG_COLOR_LABELS[tag.color_token] ?? tag.color_token}
+                    </span>
                     {tag.kind === "system" ? <span className="badge muted">기본</span> : null}
                   </span>
                 </th>
@@ -131,7 +133,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
         </table>
         {confirmDelete ? (
           <fieldset className="tag-confirm">
-            <legend className="sr-only">태그 삭제 확인</legend>
+            <legend className="visually-hidden">태그 삭제 확인</legend>
             <p>
               '{confirmDelete.name}' 태그를 삭제할까요? 이 태그가 붙은{" "}
               {confirmDelete.count.toLocaleString("ko-KR")}개 행에서 빠집니다. 태그 기록은 삭제 표시로

@@ -8,14 +8,6 @@
   margin: 0;
 }
 
-.pane-empty-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  padding-bottom: var(--space-4);
-}
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -27,18 +19,6 @@
   white-space: nowrap;
 }
 
-.badge.ok {
-  color: var(--ok);
-  background: var(--badge-ok-bg);
-}
-.badge.warn {
-  color: var(--warn);
-  background: var(--badge-warn-bg);
-}
-.badge.danger {
-  color: var(--danger);
-  background: var(--badge-danger-bg);
-}
 .badge.info {
   color: var(--info);
   background: var(--badge-info-bg);

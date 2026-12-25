@@ -38,8 +38,6 @@ export function useGridWindow({
     follow.index = clampedFocus;
     setFocusIdx(clampedFocus);
   }, [clampedFocus, focusIdx, setFocusIdx]);
-  const focusIdxRef = useRef(clampedFocus);
-  focusIdxRef.current = clampedFocus;
 
   // The extractor identity changes with the focused row so the virtualizer recomputes and keeps it mounted.
   const rangeExtractor = useCallback(
@@ -84,5 +82,5 @@ export function useGridWindow({
       loadMore();
     }
   }, [compactMode, lastVisible, displayCount, cq.canLoadMore, loadMore, scrollRef]);
-  return { followRef, clampedFocus, focusIdxRef, virtualizer, virtualItems, firstVisible, lastVisible };
+  return { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible };
 }

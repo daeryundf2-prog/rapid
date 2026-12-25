@@ -13,7 +13,8 @@ import { COLLECTIONS } from "../grid/columns/index";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { useCollectionQuery } from "../grid/useCollectionQuery";
 import { resetViewerAdapter, setViewerTarget, useViewerRowContext } from "./adapter";
-import { PARTIAL_COPY_REASON, resetFullRecordCache, useFullRecordStatus } from "./fullRecord";
+import { resetArtifactRecords } from "./artifactRecordCache";
+import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 
 const FULL_DETAILS = {
   file_name: "a.txt",
@@ -150,7 +151,7 @@ describe("viewer full record", () => {
     show(listRow(["raw"]));
     const { result } = renderHook(() => useViewerRowContext());
     await waitFor(() => expect(pending).toHaveLength(1));
-    act(() => resetFullRecordCache());
+    act(() => resetArtifactRecords());
     await waitFor(() => expect(pending).toHaveLength(2));
     const respond = async (request: number, value: number) => {
       await act(async () =>

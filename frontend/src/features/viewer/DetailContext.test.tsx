@@ -19,7 +19,7 @@ import {
   renderWithClient,
   resetGridStore,
 } from "../grid/testSupport";
-import { DetailContext, positionText, verdictLine } from "./DetailContext";
+import { DetailContext, verdictLine } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 
 const KST = "Asia/Seoul";
@@ -160,11 +160,6 @@ describe("verdictLine", () => {
     const row = marked();
     expect(row.fields.reviewMark).toMatchObject({ status_by: "kim" });
     expect(Object.keys(layoutFields(row))).not.toContain("reviewMark");
-  });
-
-  it("positionText: 1-based, a lower bound marked +", () => {
-    expect(positionText({ runId: "run-1", rowKey: "k", index: 2, count: 720, more: false })).toBe("3 / 720");
-    expect(positionText({ runId: "run-1", rowKey: "k", index: 0, count: 250, more: true })).toBe("1 / 250+");
   });
 });
 

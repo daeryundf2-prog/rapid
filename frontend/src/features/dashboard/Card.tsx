@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { readStoredJson, writeStored } from "../../state/storage";
@@ -23,13 +23,13 @@ export function useCardLayout(defaultCollapsed: readonly string[] = []): CardLay
   const [collapsed, setLayout] = useState<string[]>(
     () => readStoredJson(LAYOUT_KEY, isLayout)?.collapsed ?? [...defaultCollapsed],
   );
-  const setCollapsed = useCallback((id: string, on: boolean) => {
+  const setCollapsed = (id: string, on: boolean) => {
     setLayout((prev) => {
       const next = on ? [...new Set([...prev, id])] : prev.filter((x) => x !== id);
       writeStored(LAYOUT_KEY, JSON.stringify({ collapsed: next }));
       return next;
     });
-  }, []);
+  };
   return { collapsed, setCollapsed };
 }
 

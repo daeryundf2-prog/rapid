@@ -3,7 +3,7 @@
    Colour budget: ≤ 40 per mode (here 38): 4 surfaces, 2 lines,
    3 text, 4 accent (accent / hover / active / on-accent), 2 disabled, 1 scrim,
    4 semantic status, 5 review statuses + 5 "on" foregrounds, 8 tags.
-   Aliases (--bg, --bg-panel, --bg-raised, --focus, --deleted) point at those
+   Aliases (--bg, --bg-panel, --bg-raised, --focus) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
    components written before U-V1 keep working.
    Colour modes (state/slices/prefs.ts THEMES, picked in the top bar's 설정,
@@ -478,21 +478,16 @@
   --hl-row-bg: color-mix(in srgb, var(--accent) 22%, transparent);
   /* Text selection (::selection) under body text (저조도: 20%). */
   --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
-  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint,
+  /* Info badge (.badge.info): the semantic colour as text on its own 12% tint,
      mixed over the panel surface so the chip is opaque: on a hovered (surface-2), selected or
      surface-0/3 background it keeps the contrast it has on a panel (review #109 + follow-up: a
-     transparent tint fell under the text minimum on hovered rows in light, 저조도 and both high
-     contrast modes). */
-  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, var(--surface-1));
-  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
-  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, var(--surface-1));
+     transparent tint fell under the text minimum on hovered rows in light, 저조도 and dark high
+     contrast). */
   --badge-info-bg: color-mix(in srgb, var(--info) 12%, var(--surface-1));
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);
-  --bg-popover: var(--surface-3);
   --focus: var(--accent);
-  --deleted: var(--danger);
 }
 
 /* Global focus ring (U-V8): 2px accent, offset 1px, keyboard users only. */

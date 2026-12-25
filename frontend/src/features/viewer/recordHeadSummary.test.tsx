@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { makeRow } from "../grid/columns/common";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
 import { RecordHead, resetRecordHeadFold } from "./RecordHead";
 import { recordHeadModel } from "./recordHeadModel";
@@ -24,18 +24,16 @@ afterEach(() => {
 
 describe("detail panel head cleanup (console gap #3)", () => {
   it("shows human one-line summary -> key time -> source in order and folds locator parts with hidden count", () => {
-    const row: GridRow = {
-      rowKey: "artifacts:browser:/artifacts/2",
-      ref: { collection: "artifacts", kind: "browser", locator: "/artifacts/2" },
-      title: "https://example.invalid/page",
-      sourcePath: "C:/Users/synth/History",
-      timestamp: "2026-04-01T12:34:56Z",
-      artifactType: "browser-history",
-      provider: "browser",
-      sha256: null,
-      reviewStatus: null,
-      tags: [],
-      fields: {
+    const row = makeRow(
+      { collection: "artifacts", kind: "browser", locator: "/artifacts/2" },
+      {
+        title: "https://example.invalid/page",
+        sourcePath: "C:/Users/synth/History",
+        timestamp: "2026-04-01T12:34:56Z",
+        artifactType: "browser-history",
+        provider: "browser",
+      },
+      {
         details: {
           url: "https://example.invalid/page",
           source_table: "urls",
@@ -43,7 +41,7 @@ describe("detail panel head cleanup (console gap #3)", () => {
           record_offset: 4096,
         },
       },
-    };
+    );
     const target: ViewerTarget = {
       runId: "r1",
       ref: row.ref,
@@ -51,7 +49,7 @@ describe("detail panel head cleanup (console gap #3)", () => {
     };
 
     const model = recordHeadModel(row, row, target, "utc", true);
-    render(<RecordHead model={model} target={target} row={row} onOpen={() => {}} />);
+    render(<RecordHead model={model} target={target} onOpen={() => {}} />);
 
     const head = screen.getByTestId("record-head");
     const openDl = head.querySelector(":scope > .record-head-lines") as HTMLElement;
@@ -69,19 +67,16 @@ describe("detail panel head cleanup (console gap #3)", () => {
   });
 
   it("renders RecordHead for non-artifact file rows inside Viewer too", async () => {
-    const fileRow: GridRow = {
-      rowKey: "files:/candidates/0",
-      ref: { collection: "files", locator: "/candidates/0" },
-      title: "report-synth.pdf",
-      sourcePath: "C:/Users/synth/Documents/report-synth.pdf",
-      timestamp: "2026-05-01T08:00:00Z",
-      artifactType: ".pdf",
-      provider: null,
-      sha256: null,
-      reviewStatus: null,
-      tags: [],
-      fields: { size: 4096 },
-    };
+    const fileRow = makeRow(
+      { collection: "files", locator: "/candidates/0" },
+      {
+        title: "report-synth.pdf",
+        sourcePath: "C:/Users/synth/Documents/report-synth.pdf",
+        timestamp: "2026-05-01T08:00:00Z",
+        artifactType: ".pdf",
+      },
+      { size: 4096 },
+    );
     const target: ViewerTarget = {
       runId: "r1",
       ref: fileRow.ref,

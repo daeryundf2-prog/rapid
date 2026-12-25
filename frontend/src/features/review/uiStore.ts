@@ -18,13 +18,17 @@ interface ReviewToolsUi {
   closeTagManager: () => void;
   openNotePanel: (target: NotePanelTarget) => void;
   closeNotePanel: () => void;
+  dropRun: (runId: string) => void;
 }
 
-export const useReviewToolsUi = create<ReviewToolsUi>((set) => ({
+export const useReviewToolsUi = create<ReviewToolsUi>((set, get) => ({
   tagManagerRunId: null,
   noteTarget: null,
   openTagManager: (runId) => set({ tagManagerRunId: runId }),
   closeTagManager: () => set({ tagManagerRunId: null }),
   openNotePanel: (target) => set({ noteTarget: target }),
   closeNotePanel: () => set({ noteTarget: null }),
+  dropRun: (runId) => {
+    if (get().noteTarget?.runId === runId) set({ noteTarget: null });
+  },
 }));

@@ -8,6 +8,7 @@
  */
 
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { cycleTab } from "../../a11y/focus";
 import type { ReviewConflict } from "../../api/caseDb";
 import { useTimezone } from "../../state/hooks";
 import type { TimezoneChoice } from "../../utils/time";
@@ -22,8 +23,6 @@ import {
 } from "./reviewConflict";
 import "../case/case.css";
 import "./review.css";
-
-const FOCUSABLE = "button:not([disabled])";
 
 /** The one conflicting mark as stored now, and the examiner's own note beside the stored one. */
 function CurrentMark({
@@ -120,18 +119,7 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
       void choose("keep");
       return;
     }
-    if (event.key !== "Tab" || !ref.current) return;
-    const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (ref.current) cycleTab(event, ref.current);
   };
 
   return (

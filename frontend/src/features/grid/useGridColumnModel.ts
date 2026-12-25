@@ -31,10 +31,7 @@ export function useGridColumnModel({
     ref.id === "analysis" && ref.analysisId
       ? [...new Set(loadedRows.map((row) => row.artifactType ?? ""))].sort().join(",")
       : "";
-  const analysisRowTypes = useMemo(
-    () => (analysisRowTypesSig ? analysisRowTypesSig.split(",") : []),
-    [analysisRowTypesSig],
-  );
+  const analysisRowTypes = analysisRowTypesSig ? analysisRowTypesSig.split(",") : [];
   const family =
     ref.id === "artifacts"
       ? resolveArtifactFamily(ref.kind, columnTypes)

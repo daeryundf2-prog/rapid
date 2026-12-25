@@ -9,7 +9,7 @@
  * conflicting or non-canonical shortcut throws.
  */
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { announce } from "../a11y";
 import { type Command, type CommandContext, type CommandGroup, KEY_MAP } from "../contracts/command";
@@ -277,10 +277,8 @@ export function useCommandContext(): CommandContext {
   return useAppStore(useShallow(commandContextFrom));
 }
 
-/** All registered commands, optionally of one group (re-renders on (un)registration). */
-export function useCommands(group?: CommandGroup): Command[] {
-  const all = useSyncExternalStore(subscribeCommands, getCommandsSnapshot, getCommandsSnapshot);
-  return useMemo(() => (group ? all.filter((c) => c.group === group) : [...all]), [all, group]);
+export function useCommands(): readonly Command[] {
+  return useSyncExternalStore(subscribeCommands, getCommandsSnapshot, getCommandsSnapshot);
 }
 
 export interface CommandState {

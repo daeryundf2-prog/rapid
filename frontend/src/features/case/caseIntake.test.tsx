@@ -10,7 +10,7 @@ import { caseCitationParts, linkFromSnapshot, useCaseLinks } from "./caseLink";
 import { buildCaseCommands } from "./commands";
 import { caseRunBody, DEFAULT_RUN_FORM } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
-import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { commandContext, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 import {
   EMPTY_CASE_INFO,
   evidenceBody,
@@ -25,14 +25,7 @@ import {
 // The full suite runs many files in parallel: give async queries room beyond the 1 s default.
 configure({ asyncUtilTimeout: 5000 });
 
-const ctx = {
-  runId: "r1",
-  collection: null,
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const ctx = commandContext();
 
 beforeEach(() => {
   window.location.hash = "";

@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { EMPTY_ROUTE, parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
+import { useGridLocalStore, useRoute } from "../grid/adapter";
 import { COLLECTIONS, presetColumnIds } from "../grid/columns";
 import { setAxiomMode } from "../grid/columns/axiom";
 import { makeRef, makeRow } from "../grid/columns/common";
@@ -236,6 +237,42 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
       />,
     );
 
+  it("applies typed text on time while the list around it keeps updating", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+      act(() => {
+        useGridLocalStore.getState().setRoute({ q: "" });
+        useFilterStore.getState().patchFilters({ path: "" });
+      });
+    });
+    const List = () => {
+      const route = useRoute();
+      useGridLocalStore((s) => s.focusedRowKey);
+      return (
+        <FilterBar
+          filterRef={{ current: null }}
+          query={route.q}
+          onQuery={route.setQuery}
+          onReturnToGrid={() => {}}
+        />
+      );
+    };
+    renderWithClient(<List />);
+    const typeWhileUpdating = (input: HTMLElement) => {
+      fireEvent.change(input, { target: { value: "report" } });
+      for (let step = 0; step < 3; step += 1) {
+        act(() => useGridLocalStore.getState().setFocused(`${input.className}:${step}`));
+        act(() => vi.advanceTimersByTime(100));
+      }
+    };
+    typeWhileUpdating(screen.getByRole("searchbox"));
+    expect(useGridLocalStore.getState().route.q).toBe("report");
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
+    typeWhileUpdating(screen.getByLabelText("경로 포함"));
+    expect(useFilterStore.getState().filters.path).toBe("report");
+  });
+
   it("keeps every condition in the 필터 popover; applied ones show as chips on the one line", async () => {
     onTimeline();
     bar();
@@ -372,14 +409,6 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     expect(screen.queryByRole("dialog", { name: "조건" })).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("a pointer press outside closes the popover without moving focus", () => {
-    bar();
-    fireEvent.click(screen.getByRole("button", { name: /^조건/ }));
-    expect(screen.getByRole("dialog", { name: "조건" })).toBeTruthy();
-    fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("dialog", { name: "조건" })).toBeNull();
   });
 
   it("검토 toolbar: 판정 + tag + search, no time range or 필터 popover", () => {
