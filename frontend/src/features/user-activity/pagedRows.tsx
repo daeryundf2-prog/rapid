@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { kindLabel } from "../derived/tables";
-import { EmptyState } from "../views/ViewState";
+import { EmptyNote } from "../views/ViewState";
 
 /** WHY: an artifact output of the run that is gone or damaged; its rows are unknown, not absent. */
 export interface UnreadableOutput {
@@ -54,7 +54,7 @@ export function usePagedRows<Row>(
 export function EmptyRowsNote({ paged, text }: { paged: PagedRows; text: string }) {
   const { query, rows, unreadable } = paged;
   if (query.isPending || query.isError || rows.length || unreadable.length) return null;
-  return <EmptyState title={text} />;
+  return <EmptyNote text={text} />;
 }
 
 export function UnreadableOutputsNote({ paged }: { paged: PagedRows }) {

@@ -18,7 +18,7 @@ import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, zoneShort } from "../../utils/time";
 import { errorText } from "../viewer/useAsync";
-import { EmptyState, ErrorState } from "../views/ViewState";
+import { EmptyNote, ErrorState } from "../views/ViewState";
 import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
@@ -398,7 +398,7 @@ function DerivedTablePane() {
             <ErrorState banner message={errorText(pages.error)} onRetry={() => void pages.refetch()} />
           ) : null}
           {!pages.isPending && !pages.isError && rows.length === 0 ? (
-            <EmptyState title={q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."} />
+            <EmptyNote text={q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."} />
           ) : null}
           <div ref={sentinelRef} className="derived-sentinel" aria-hidden="true" />
           {pages.hasNextPage ? (

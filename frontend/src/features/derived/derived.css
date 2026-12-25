@@ -297,8 +297,10 @@
 }
 
 /* 연결 그래프 라이트 (r4 §2.3): wider value panel, plain SVG nodes / edges. Tokens only. */
-.derived-body[data-graph] {
-  grid-template-columns: minmax(0, 0.9fr) minmax(360px, 1.1fr);
+@media (min-width: 900.02px) {
+  .derived-body[data-graph] {
+    grid-template-columns: minmax(0, 1fr) minmax(min(584px, 65%), 1.1fr);
+  }
 }
 
 .segmented.derived-mode {

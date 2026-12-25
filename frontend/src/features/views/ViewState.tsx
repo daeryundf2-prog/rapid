@@ -38,6 +38,14 @@ export function EmptyState({
   );
 }
 
+export function EmptyNote({ text }: { text: string }) {
+  return (
+    <div className="view-state">
+      <p className="view-state-title">{text}</p>
+    </div>
+  );
+}
+
 export function ErrorState({
   message,
   onRetry,
