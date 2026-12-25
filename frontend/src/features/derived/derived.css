@@ -80,7 +80,7 @@
   gap: var(--space-1);
   min-height: 24px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--bg-raised);
   color: var(--text);
@@ -163,7 +163,16 @@
 
 .derived-grid {
   display: grid;
-  font-size: var(--fs-body);
+  font-size: var(--fs-table);
+}
+
+.derived-grid-wrap > .derived-hint {
+  padding: var(--space-2);
+}
+
+.derived-pane > .button {
+  align-self: flex-start;
+  margin: var(--space-2) var(--space-3);
 }
 
 .derived-grid-body {
@@ -208,11 +217,10 @@
 }
 
 .derived-cell {
-  display: flex;
-  align-items: center;
   min-width: 0;
   padding: 0 var(--space-2);
   overflow: hidden;
+  line-height: var(--row-h);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -228,7 +236,7 @@
 }
 
 .derived-num {
-  justify-content: flex-end;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 
@@ -338,7 +346,7 @@
   display: block;
   min-width: 560px;
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--fs-aux);
 }
 
 .derived-graph-head {

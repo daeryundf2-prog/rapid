@@ -6,7 +6,20 @@ import { observeScrollRect } from "../features/derived/virtualRect";
 
 const ROW_HEIGHT = 28;
 
-export function ReadOnlyGrid<Row, Column extends { id: string; header: string; mono?: boolean }>({
+interface ReadOnlyColumn {
+  id: string;
+  header: string;
+  /** Share of the width; a time column never gets less than its whole time. */
+  width: number;
+  zoneInHeader?: boolean;
+  mono?: boolean;
+}
+
+/** WHY: "2026-04-24 09:11:00 현지(미확정)" is read whole; a cut mark would leave a time without its zone. */
+const TIME_WIDTH = 224;
+const MIN_WIDTH = 84;
+
+export function ReadOnlyGrid<Row, Column extends ReadOnlyColumn>({
   "aria-label": label,
   testId,
   columns,
@@ -38,7 +51,9 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
     observeElementRect: observeScrollRect,
     initialRect: { width: 1000, height: 600 },
   });
-  const gridTemplateColumns = columns.map(() => "1fr").join(" ");
+  const gridTemplateColumns = columns
+    .map((col) => `minmax(${col.zoneInHeader ? TIME_WIDTH : MIN_WIDTH}px, ${col.width}fr)`)
+    .join(" ");
   return (
     <div ref={scrollRef} className="derived-grid-wrap">
       <div
