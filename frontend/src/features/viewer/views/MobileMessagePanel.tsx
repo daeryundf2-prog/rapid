@@ -44,7 +44,13 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
   const stated = explicitRole ? "필드" : fromDatabase ? "" : null;
   const unsent = fields.deleted_state === "retracted";
   const earlier = earlierTexts(fields.previous_versions);
-  const notes = [fields.limitation_ko, fields.duplicate_note_ko, fields.schema_basis_ko]
+  const notes = [
+    fields.limitation_ko,
+    fields.duplicate_note_ko,
+    fields.content_differs_note_ko,
+    fields.provider_row_note_ko,
+    fields.schema_basis_ko,
+  ]
     .map(text)
     .filter(Boolean);
   const facts = [
