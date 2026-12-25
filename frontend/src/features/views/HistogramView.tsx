@@ -311,7 +311,7 @@ function CategoryBars({ bars, basis }: { bars: CategoryBar[]; basis: string }) {
   const { openCollection } = useAppRoute();
   const filters = useFilterStore((s) => s.filters);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const roving = useRovingTabindex(listRef, { orientation: "vertical", itemSelector: "button.hist-cat" });
+  const roving = useRovingTabindex(listRef, { itemSelector: "button.hist-cat" });
   const total = bars.reduce((sum, bar) => sum + bar.count, 0);
   const max = Math.max(1, ...bars.map((b) => b.count));
 

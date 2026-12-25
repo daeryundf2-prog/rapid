@@ -18,7 +18,7 @@ const LABELS = ["Alpha", "Beta", "Bravo", "Charlie", "Delta"];
 function List(props: Partial<RovingOptions> & { count?: number }) {
   const ref = useRef<HTMLUListElement>(null);
   const { count = LABELS.length, ...rest } = props;
-  const r = useRovingTabindex(ref, { orientation: "vertical", itemSelector: "[role=option]", ...rest });
+  const r = useRovingTabindex(ref, { itemSelector: "[role=option]", ...rest });
   return (
     <ul ref={ref} role="listbox" {...r.containerProps}>
       {Array.from({ length: count }, (_, i) => (
@@ -40,7 +40,7 @@ describe("useRovingTabindex", () => {
     expect(opts().map((o) => o.tabIndex)).toEqual([0, -1, -1, -1, -1]);
   });
 
-  it("ArrowDown/ArrowUp move focus and the tab stop, clamped without loop", () => {
+  it("ArrowDown/ArrowUp move focus and the tab stop, clamped at the ends", () => {
     render(<List />);
     opts()[0]?.focus();
     press("ArrowDown");
@@ -51,41 +51,10 @@ describe("useRovingTabindex", () => {
     expect(document.activeElement).toBe(opts()[0]);
   });
 
-  it("wraps with loop", () => {
-    render(<List loop />);
-    opts()[0]?.focus();
-    press("ArrowUp");
-    expect(document.activeElement).toBe(opts()[4]);
-    press("ArrowDown");
-    expect(document.activeElement).toBe(opts()[0]);
-  });
-
-  it("horizontal orientation uses Left/Right and ignores Up/Down", () => {
-    render(<List orientation="horizontal" />);
-    opts()[0]?.focus();
-    press("ArrowDown");
-    expect(document.activeElement).toBe(opts()[0]);
-    press("ArrowRight");
-    expect(document.activeElement).toBe(opts()[1]);
-    press("ArrowLeft");
-    expect(document.activeElement).toBe(opts()[0]);
-  });
-
-  it("vertical orientation ignores Left/Right", () => {
+  it("ignores Left/Right", () => {
     render(<List />);
     opts()[0]?.focus();
     press("ArrowRight");
-    expect(document.activeElement).toBe(opts()[0]);
-  });
-
-  it("both orientation accepts all four arrows", () => {
-    render(<List orientation="both" />);
-    opts()[0]?.focus();
-    press("ArrowRight");
-    press("ArrowDown");
-    expect(document.activeElement).toBe(opts()[2]);
-    press("ArrowLeft");
-    press("ArrowUp");
     expect(document.activeElement).toBe(opts()[0]);
   });
 
@@ -98,16 +67,16 @@ describe("useRovingTabindex", () => {
     expect(document.activeElement).toBe(opts()[0]);
   });
 
-  it("PageDown/PageUp move by pageSize and clamp", () => {
-    render(<List pageSize={2} />);
+  it("PageDown/PageUp move ten items and clamp", () => {
+    render(<List count={25} />);
     opts()[0]?.focus();
     press("PageDown");
-    expect(document.activeElement).toBe(opts()[2]);
+    expect(document.activeElement).toBe(opts()[10]);
     press("PageDown");
     press("PageDown");
-    expect(document.activeElement).toBe(opts()[4]);
+    expect(document.activeElement).toBe(opts()[24]);
     press("PageUp");
-    expect(document.activeElement).toBe(opts()[2]);
+    expect(document.activeElement).toBe(opts()[14]);
     press("PageUp");
     press("PageUp");
     expect(document.activeElement).toBe(opts()[0]);
@@ -151,7 +120,7 @@ describe("useRovingTabindex", () => {
   it("leaves keys alone inside nested text inputs", () => {
     function Row() {
       const ref = useRef<HTMLDivElement>(null);
-      const r = useRovingTabindex(ref, { orientation: "vertical", itemSelector: "[role=row]" });
+      const r = useRovingTabindex(ref, { itemSelector: "[role=row]" });
       return (
         <div ref={ref} {...r.containerProps}>
           <div role="row" {...r.getItemProps(0)}>

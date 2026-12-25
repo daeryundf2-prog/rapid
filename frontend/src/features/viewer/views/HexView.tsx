@@ -222,7 +222,6 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
   // first rendered row while the cursor is scrolled out of the window). Keys stay with the
   // grid's byte-level handler above; focusing a row (click, Tab) moves the cursor onto it.
   const roving = useRovingTabindex(gridRef, {
-    orientation: "vertical",
     itemSelector: ".hex-row",
     onActiveChange: (_index, element) => {
       const row = Number(element?.dataset.row);
