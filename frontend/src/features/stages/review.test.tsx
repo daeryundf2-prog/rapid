@@ -201,7 +201,7 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
     }
     expect(buildAnalysisOptions("vsc-discover", defaultForm("vsc-discover"))).toEqual({});
     const helps = Object.values(ANALYSIS_FIELDS).flatMap((fields) => fields.map((f) => f.help));
-    expect(helps.some((h) => h.includes("0이면 제한하지 않습니다"))).toBe(false);
+    expect(helps.some((h) => h?.includes("0이면 제한하지 않습니다"))).toBe(false);
   });
 
   it("list fields mirror min_length / max_length (status, languages ≥1; case_ids 1~20 others)", () => {

@@ -24,7 +24,7 @@ import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRang
 import { useElementWidth } from "./useViewRows";
 
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
-const AXIS_LABEL_PX = 64;
+const AXIS_LABEL_PX = 88;
 
 export function TimelineStrip({ runId }: { runId: string }) {
   const { conditions, basis, clientFilters, timezone: tz, zone, openRows } = useTimelineHistogramScope();
@@ -77,7 +77,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const axisWidth = useElementWidth(axis, 960);
   // A label too close to the right edge would be cut: it stays off (the header names the end).
   const ticks = axisTicks(buckets, tz, Math.max(2, Math.floor(axisWidth / AXIS_LABEL_PX))).filter(
-    (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX * 0.75 <= axisWidth,
+    (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX <= axisWidth,
   );
   // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
   // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,

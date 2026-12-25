@@ -38,6 +38,7 @@ import {
   storeNotice,
 } from "../features/grid/reviewActions";
 import { reviewerLabel } from "../features/review/author";
+import { trackReviewWrite } from "../features/review/markVersions";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
@@ -387,7 +388,7 @@ function queued<T>(runId: string, seen: number, write: () => Promise<T>): Promis
   };
   const next = writeChain.then(guarded, guarded);
   writeChain = next.catch(() => undefined);
-  return next;
+  return trackReviewWrite(runId, next);
 }
 
 function tell(text: string): void {

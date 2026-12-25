@@ -155,3 +155,7 @@ dd:focus-within .meta-colbtn.icon-btn {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+.viewer .button.mono {
+  font-size: var(--fs-body);
+}

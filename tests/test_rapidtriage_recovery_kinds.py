@@ -25,7 +25,12 @@ from rapidtriage.core.extraction_failures.existing_listing import (
     EXISTING_FILE_LOG_VERSION,
     existing_log_path,
 )
-from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.files import (
+    disable_evidence_path_cache,
+    enable_evidence_path_cache,
+    evidence_paths,
+    run_files_scan,
+)
 from rapidtriage.core.recovery import (
     CANDIDATE_KINDS,
     build_recovery_record,
@@ -233,6 +238,23 @@ class FilesystemRecoveryTests(unittest.TestCase):
             self.assertEqual(recovery["deletion_state"], "recycled")
             self.assertEqual(recovery["confidence"], "high")
             self.assertEqual(recovery["source_record_id"], "ABCDEF.txt")
+
+    def test_a_bin_folder_in_capitals_is_read_where_names_are_case_sensitive(self) -> None:
+        """Windows names the bin of a removable or second volume "$RECYCLE.BIN"; the matcher of a Linux or macOS host is used here."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "evidence"
+            self._write_recycle_bin(root / "volume", with_payload=True)
+            (root / "volume" / "$Recycle.Bin").rename(root / "volume" / "bin")
+            (root / "volume" / "bin").rename(root / "volume" / "$RECYCLE.BIN")
+            enable_evidence_path_cache(root)
+            try:
+                with mock.patch.object(evidence_paths, "_EVIDENCE_PATH_CASE_SENSITIVE", True):
+                    rows = [record.details for record in collect_recycle_bin_artifacts(root)]
+            finally:
+                disable_evidence_path_cache(root)
+        [row] = rows
+        self.assertEqual((row["sid_hint"], row["recycle_id"], row["paired_payload_kind"]), ("S-1-5-21-test", "ABCDEF.txt", "file"))
+        self.assertIn("$RECYCLE.BIN", row["source_path"])
 
     def test_recycle_bin_without_payload_notes_limitation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -468,7 +468,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(preview.textContent).toContain("송금 직전");
     // ONE primary export; the other formats say who they are for.
     expect(screen.getAllByRole("button", { name: /^보고서 내보내기/ })).toHaveLength(1);
-    expect(screen.getByText(/다른 검수자용/)).toBeTruthy();
+    const formats = screen.getByRole("table", { name: "다른 형식" });
+    expect(within(formats).getByRole("button", { name: "리뷰어 번들 내보내기" })).toBeTruthy();
+    expect(screen.getByText(/만든 사람은 증명하지 않습니다/)).toBeTruthy();
     const history = await screen.findByRole("table", { name: "내보내기 이력" });
     expect(within(history).getAllByRole("row")).toHaveLength(3);
     expect(history.textContent).toContain("zip 미생성 · 3건");

@@ -180,7 +180,9 @@ function RecentCases() {
                     {when ? <span>마지막 활동 {when}</span> : null}
                     {row.mode ? <span>{row.mode}</span> : null}
                     {run.direct_read ? <span data-testid="landing-direct-read">직접 읽기</span> : null}
-                    <span className="mono">처리 ID {run.run_id.slice(0, 8)}</span>
+                    <span>
+                      처리 ID <span className="mono">{run.run_id.slice(0, 8)}</span>
+                    </span>
                   </span>
                   {/* The evidence (number + root) last, the path cut in the middle (review #21). */}
                   {run.request?.root ? (

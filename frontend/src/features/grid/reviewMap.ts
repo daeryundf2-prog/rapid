@@ -7,13 +7,25 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { announce } from "../../a11y";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
+import { onOutputsNews } from "../../api/outputsId";
 import type { GridRow } from "../../contracts/collection";
-import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
+import { useAppStore } from "../../state/store";
+import {
+  betweenReviewWrites,
+  markWriteSeq,
+  rememberReviewMarks,
+  reviewKey,
+  reviewWritesSettled,
+} from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
-import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
+import { confirmRunCaseDb, onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
 export type ReviewMap = ReadonlyMap<string, ReviewMapMark>;
+
+export const OUTPUTS_CHANGED_NOTICE =
+  "이 화면을 연 뒤 처리 결과 파일이 바뀌었습니다. 화면을 새로 고친 뒤 판정하세요.";
 
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
@@ -21,6 +33,16 @@ export const reviewMapKey = (runId: string | null) => ["review-map", runId] as c
 const completeMaps = new WeakSet<ReviewMap>();
 /** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
 const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
+
+/** WHY: the first list of a run is shown even when a verdict was being stored while it loaded; it may not hold that verdict. */
+const overtakenMaps = new WeakSet<ReviewMap>();
+/** WHY: of those, the lists that still have to be read again for the verdict they may miss. */
+const unreadVerdicts = new WeakSet<ReviewMap>();
+
+/** WHY: a verdict given before any list was loaded still stands over such a `map`. */
+export function mayMissFirstVerdicts(map: ReviewMap | undefined): boolean {
+  return map !== undefined && overtakenMaps.has(map);
+}
 
 export function buildReviewMap(
   marks: readonly ReviewMapMark[],
@@ -81,6 +103,17 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
   };
 }
 
+async function readAgainOnceConfirmed(queryClient: QueryClient, runId: string): Promise<void> {
+  try {
+    if (!(await confirmRunCaseDb(runId))) return;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    useAppStore.getState().showNotice(`저장된 판정을 결과 파일과 맞춰 보지 못했습니다: ${reason}`);
+    return;
+  }
+  await queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
+}
+
 export interface ReviewMapState {
   map: ReviewMap | undefined;
   error: Error | null;
@@ -90,25 +123,44 @@ export interface ReviewMapState {
 /** The run's review map (cached; invalidated after every applied mark). Each load also records the
  * marks' versions, which the next write sends back (F14). */
 export function useReviewMap(runId: string | null, enabled = true): ReviewMapState {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
-      const since = markWriteSeq();
-      const payload = await getReviewMap(runId as string, signal);
+      const first = queryClient.getQueryData(reviewMapKey(runId)) === undefined;
+      const { answer, overtaken } = await betweenReviewWrites(runId as string, first, async () => ({
+        since: markWriteSeq(),
+        payload: await getReviewMap(runId as string, signal),
+      }));
+      const { since, payload } = answer;
+      if (payload.outputs_confirmed === false) void readAgainOnceConfirmed(queryClient, runId as string);
       const marks = payload.marks ?? [];
       const hidden = payload.hidden ?? [];
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
-      return buildReviewMap(marks, complete, hidden);
+      const map = buildReviewMap(marks, complete, hidden);
+      if (overtaken) {
+        overtakenMaps.add(map);
+        unreadVerdicts.add(map);
+      }
+      return map;
     },
     enabled: enabled && runId !== null,
     staleTime: 30_000,
     retry: false,
   });
+  const map = query.data;
+  useEffect(() => {
+    // WHY: the reload each stored verdict asks for is lost while the first list still loads.
+    if (runId === null || !map || !unreadVerdicts.delete(map)) return;
+    void reviewWritesSettled(runId).then(() =>
+      queryClient.invalidateQueries({ queryKey: reviewMapKey(runId) }),
+    );
+  }, [queryClient, runId, map]);
   const error =
     query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
   return {
-    map: query.data,
+    map,
     error,
     refetch: () => {
       void query.refetch();
@@ -134,6 +186,25 @@ export function invalidateReviewQueries(queryClient: QueryClient, runId: string)
 /** Mounted once by the app: every applied mark refreshes review counts, the map and the review board. */
 export function useReviewInvalidation(): void {
   const queryClient = useQueryClient();
+  useEffect(
+    () =>
+      onOutputsNews((runId, news, askedAt) => {
+        if (news === "changed") {
+          announce(OUTPUTS_CHANGED_NOTICE, { politeness: "assertive" });
+          useAppStore.getState().showNotice(OUTPUTS_CHANGED_NOTICE);
+          return;
+        }
+        // WHY: rows read before the id was asked for can show evidence of earlier result files.
+        void queryClient.invalidateQueries({
+          predicate: ({ queryKey, state }) =>
+            queryKey.includes(runId) &&
+            queryKey[0] !== "review-map" &&
+            state.dataUpdatedAt > 0 &&
+            state.dataUpdatedAt < askedAt,
+        });
+      }),
+    [queryClient],
+  );
   useEffect(
     () =>
       onReviewApplied((runId) => {

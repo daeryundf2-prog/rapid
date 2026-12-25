@@ -12,8 +12,7 @@ export function WizardEvidenceStep({
   titleId: string;
   wizard: CaseWizardState;
 }) {
-  const { drafts, setDrafts, freshChecks, savedEvidence, evidenceAttempted, evidenceReason, checking } =
-    wizard;
+  const { drafts, setDrafts, freshChecks, savedEvidence, evidenceAttempted, checking } = wizard;
   return (
     <section aria-labelledby={titleId} className="wizard-panel" data-testid="wizard-step-evidence">
       <p className="case-reason">증거마다 처리 작업을 하나씩 시작합니다.</p>
@@ -60,13 +59,12 @@ export function WizardEvidenceStep({
       })}
       <button
         type="button"
-        className="button"
+        className="button case-more"
         data-testid="wizard-add-evidence"
         onClick={() => setDrafts((list) => [...list, newEvidenceDraft(list)])}
       >
         증거 추가
       </button>
-      {evidenceAttempted && evidenceReason ? <p className="case-error">{evidenceReason}</p> : null}
       {checking ? <p aria-busy="true">증거 경로를 확인하는 중…</p> : null}
     </section>
   );

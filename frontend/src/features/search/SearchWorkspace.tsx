@@ -149,7 +149,11 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
                   title={searchText(chip)}
                   onClick={() => onChip(chip)}
                 >
-                  <Icon name="check" size={12} className="search-chip-check" />
+                  <Icon
+                    name={shown.includes(chip) ? "check" : "search"}
+                    size={12}
+                    className="search-chip-check"
+                  />
                   <span className="search-chip-text">{searchText(chip)}</span>{" "}
                   <ChipCount state={countOf(chip)} />
                 </button>

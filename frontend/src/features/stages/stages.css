@@ -144,7 +144,7 @@
   margin-left: auto;
 }
 
-.stage-link .badge ~ .badge {
+.stage-link :is(.badge, .status-chip) ~ .badge {
   margin-left: 0;
 }
 
@@ -268,6 +268,10 @@ summary.process-plan-head {
   letter-spacing: var(--tracking-heading);
 }
 
+.stage-page.is-report h2 {
+  font-size: var(--fs-panel-title);
+}
+
 .stage-page h3 {
   margin: 0 0 var(--space-2);
   font-size: var(--fs-panel-title);
@@ -276,6 +280,8 @@ summary.process-plan-head {
 
 /* Sections are told apart by space; the page's one framed block is the run / the next step. */
 .stage-section.is-lead {
+  display: grid;
+  gap: var(--space-2);
   padding: var(--space-4);
   border: 1px solid var(--quiet-edge);
   border-radius: var(--radius-lg);
@@ -419,7 +425,7 @@ summary.process-plan-head {
   font-size: var(--fs-body);
 }
 
-.report-checklist > li:first-child {
+.report-checklist:first-of-type > li:first-child {
   border-top: 0;
 }
 
@@ -428,6 +434,7 @@ summary.process-plan-head {
 }
 
 .report-check-count {
+  min-width: 3em;
   font-size: var(--fs-panel-title);
   font-variant-numeric: tabular-nums;
 }
@@ -442,13 +449,15 @@ summary.process-plan-head {
 }
 
 .report-check-help {
-  flex-basis: 100%;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }
 
+.report-checklist > li > :is(.report-check-actions, .report-check-link) {
+  margin-inline-start: auto;
+}
+
 .report-check-actions {
-  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -521,7 +530,7 @@ summary.process-plan-head {
   gap: var(--space-1);
 }
 
-.report-export-audience {
+.report-export-note {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
@@ -552,19 +561,13 @@ summary.process-plan-head {
   font-weight: 600;
 }
 
-.report-export-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-2);
+.report-formats td:last-child {
+  width: 1%;
+  text-align: end;
 }
 
-.report-export-list > li {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+.report-formats + .report-export-note {
+  margin-top: var(--space-2);
 }
 
 .stage-page .report-outputs > summary {
@@ -667,6 +670,16 @@ summary.process-plan-head {
 .run-plan-table tr[data-status="queued"] > td:first-child,
 .run-plan-table tr[data-status="skipped"] > td:first-child {
   color: var(--text-muted);
+}
+
+@media (max-width: 1100px) {
+  .run-plan-table .run-plan-task-label {
+    white-space: normal;
+  }
+
+  .run-plan-progress progress {
+    display: none;
+  }
 }
 
 /* A finished step's full bar is not the news of the table; the running one is. */

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.email_external import (
+    build_email_external_command,
+    email_external_tool_family,
     run_email_external_parse,
     select_email_external_tool,
 )
@@ -230,6 +232,18 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
 
         self.assertEqual(selected["tool"], "readpst")
         self.assertTrue(selected["available"])
+
+    def test_windows_executables_get_the_arguments_of_their_tool(self) -> None:
+        """libpff pffexport(1): ``-f format -t target source``; libpst readpst(1): ``-r -o output-directory pstfile``."""
+        source, export = Path("alice.pst"), Path("out")
+        for tool, family, arguments in (
+            (r"C:\Program Files\libpff\pffexport.EXE", "libpff", ["-f", "all", "-t", str(export / "alice"), "alice.pst"]),
+            (r"C:\Tools\ReadPST.exe", "libpst", ["-r", "-o", "out", "alice.pst"]),
+            ("/usr/bin/readpst", "libpst", ["-r", "-o", "out", "alice.pst"]),
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(build_email_external_command(tool, source, export, "pst"), [tool, *arguments])
+                self.assertEqual(email_external_tool_family(tool), family)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ import { clipToPlot } from "./timelineRange";
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-const CHART_HEIGHT = 160;
+const CHART_HEIGHT = "min(45vh, 420px)";
 
 function ShowInColumns() {
   const { patchRoute } = useAppRoute();

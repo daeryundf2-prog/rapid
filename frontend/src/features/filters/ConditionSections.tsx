@@ -114,7 +114,9 @@ export function ClockSection() {
         />
         <span className="filter-type-text">
           <span className="filter-type-label">업무 외 시간</span>
-          <span className="filter-type-id">시간대 또는 요일 중 하나라도 맞으면 (기본 18–09시·토·일)</span>
+          <span className="filter-type-id is-note">
+            시간대 또는 요일 중 하나라도 맞으면 (기본 18–09시·토·일)
+          </span>
         </span>
       </label>
       <div className="segmented filter-weekdays" role="group" aria-label="요일">
@@ -212,7 +214,7 @@ export function ResultSection() {
         />
         <span className="filter-type-text">
           <span className="filter-type-label">부분 결과만</span>
-          <span className="filter-type-id">파서 오류·잘림·복호 실패·부분 범위 행</span>
+          <span className="filter-type-id is-note">파서 오류·잘림·복호 실패·부분 범위 행</span>
         </span>
       </label>
     </fieldset>

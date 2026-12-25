@@ -166,6 +166,18 @@ describe("search collection columns", () => {
     expect(container.textContent).not.toContain("{");
   });
 
+  it("marks the hit of an index snippet, counted in code points", () => {
+    const raw = {
+      doc_id: 1,
+      locator: "/candidates/1",
+      collection: "files",
+      snippet: { text: "…😀 메모 invoice wire", marks: [[6, 13]] },
+    };
+    const { container } = render(matchContextCell(searchCollection.mapRow(raw, 0, ctx)));
+    expect(container.querySelector("mark")?.textContent).toBe("invoice");
+    expect(container.textContent).toBe("…😀 메모\u00a0invoice wire");
+  });
+
   it("an artifact hit without a readable context falls back to text, never JSON", () => {
     const row = searchCollection.mapRow({ ...artifactHit, matched_keywords: ["zzz"] }, 0, ctx);
     expect(String(row.fields.preview)).not.toContain("{");

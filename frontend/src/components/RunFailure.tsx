@@ -5,21 +5,18 @@ import "./runFailure.css";
 
 type FailedRun = Pick<RunListItem, "run_id" | "failure" | "error" | "problem_counts">;
 
-export function RunFailureNote({ run, inList = false }: { run: FailedRun; inList?: boolean }) {
+export function RunFailureNote({ run }: { run: FailedRun }) {
   const { failure } = run;
   if (!failure) return null;
   return (
-    <div className={`run-failure${inList ? " is-row" : ""}`} data-testid="run-failure">
-      <p className="run-failure-cause" title={inList ? failure.cause : undefined}>
-        {failure.cause}
-      </p>
+    <div className="run-failure" data-testid="run-failure">
+      <p className="run-failure-cause">{failure.cause}</p>
       <p className="run-failure-action">{failure.action}</p>
-      {inList ? null : <SupportFile runId={run.run_id} />}
+      <SupportFile runId={run.run_id} />
       <details>
         <summary>오류 코드</summary>
         <p className="mono">{failure.code}</p>
         {run.error ? <p className="run-failure-raw">프로그램이 남긴 문장: {run.error}</p> : null}
-        {inList ? <SupportFile runId={run.run_id} /> : null}
       </details>
     </div>
   );
@@ -38,7 +35,11 @@ export function RunIssues({ run, name }: { run: FailedRun; name: string }) {
   if (!run.failure && !problems) return null;
   return (
     <div className="run-issues">
-      <RunFailureNote run={run} inList />
+      {run.failure ? (
+        <p className="run-issue-cause" title={`${run.failure.cause}\n${run.failure.action}`}>
+          {run.failure.cause}
+        </p>
+      ) : null}
       {problems ? (
         <a
           className="run-problem-link"

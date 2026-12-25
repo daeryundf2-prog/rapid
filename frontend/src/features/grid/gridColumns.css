@@ -22,21 +22,6 @@
   white-space: nowrap;
 }
 
-/* 유형: colour dot + text (visual-polish S4). */
-.grid-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.grid-type-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
 .grid-type-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -139,8 +124,9 @@
 }
 
 .search-before {
-  flex: 0 3 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
@@ -150,7 +136,7 @@
 }
 
 .search-after {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
