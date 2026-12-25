@@ -10,7 +10,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { announce } from "../../a11y";
 import { FILES_INVENTORY } from "../../api/collections";
 import {
@@ -96,14 +96,15 @@ export function FsExplorerPane() {
   const dir = route.dir;
   const specials = root.data?.special_nodes ?? [];
 
-  const loadChildren = useCallback(
-    async (id: string, after: string | null, signal: AbortSignal): Promise<ExplorerChildPage> => {
-      const path = id.slice(ROOT_ID.length);
-      const page = await fetchFsTree(runId as string, { path, scope, limit: FS_TREE_PAGE, after }, signal);
-      return { items: page.children.map(folderItem), nextAfter: page.next_after, total: page.child_total };
-    },
-    [runId, scope],
-  );
+  const loadChildren = async (
+    id: string,
+    after: string | null,
+    signal: AbortSignal,
+  ): Promise<ExplorerChildPage> => {
+    const path = id.slice(ROOT_ID.length);
+    const page = await fetchFsTree(runId as string, { path, scope, limit: FS_TREE_PAGE, after }, signal);
+    return { items: page.children.map(folderItem), nextAfter: page.next_after, total: page.child_total };
+  };
 
   const roots = useMemo<ExplorerTreeItem[]>(() => {
     const data = root.data;
@@ -190,12 +191,12 @@ export function FsExplorerPane() {
         </p>
         {specialRoots.length ? (
           <ExplorerTree
+            key={`${runId}|${scope}`}
             label="파일 시스템 특수 노드"
             roots={specialRoots}
             loadChildren={loadChildren}
             selectedId={selectedId}
             onOpen={onOpen}
-            resetKey={`${runId}|${scope}`}
             testId="fs-explorer-tree"
           />
         ) : null}
@@ -204,13 +205,13 @@ export function FsExplorerPane() {
   } else {
     body = (
       <ExplorerTree
+        key={`${runId}|${scope}`}
         label="파일 시스템 폴더 트리"
         roots={roots}
         loadChildren={loadChildren}
         selectedId={selectedId}
         onOpen={onOpen}
         expandIds={expandIds}
-        resetKey={`${runId}|${scope}`}
         testId="fs-explorer-tree"
       />
     );

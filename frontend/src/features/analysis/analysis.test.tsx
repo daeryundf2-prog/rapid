@@ -9,6 +9,7 @@ import type { RunWithProgress } from "../../api/runsProgress";
 import { getCommand, resetCommandRegistry, runCommand } from "../../commands/registry";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { useGridLocalStore } from "../grid/adapter";
 import { analysisCollection } from "../grid/columns/analysis";
 import { buildViewerTarget } from "../grid/gridCommands";
@@ -378,14 +379,7 @@ describe("analysis commands: run / cancel / openLast", () => {
   });
 });
 
-const baseCtx = {
-  runId: null,
-  collection: null,
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const baseCtx = commandContext({ runId: null });
 
 // ---------------------------------------------------------------------------
 

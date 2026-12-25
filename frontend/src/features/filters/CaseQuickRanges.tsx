@@ -10,13 +10,12 @@ import { api } from "../../api/client";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { emit, filterApplied } from "../../telemetry/telemetry";
 import { exactEvidenceTime, parseInstant } from "../../utils/time";
 import { useGridLocalStore } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { CURSOR_SPANS, caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
-import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
+import { emitFilterApplied, useFilterStore } from "./filterStore";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
@@ -47,7 +46,6 @@ export function CaseQuickRanges() {
   const to = useFilterStore((s) => s.filters.to);
   const familyFiltered = useFilterStore((s) => Boolean(s.filters.family?.length));
   const patch = useFilterStore((s) => s.patchFilters);
-  const report = useFilterStore((s) => s.report);
   // WHY: An empty grid clears row identity but may retain a row object from a different case.
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
@@ -81,7 +79,7 @@ export function CaseQuickRanges() {
       return;
     }
     patch({ from: range.from, to: range.to });
-    emit(filterApplied("quick_range", filterReportScope(report), filterReportCount(report)));
+    emitFilterApplied("quick_range");
   };
   const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
@@ -165,7 +163,7 @@ export function CaseQuickRanges() {
                   } else if (cursor.ms !== null) {
                     appliedCursorMs = cursor.ms;
                     patch(cursorRange(cursor.ms, span.ms));
-                    emit(filterApplied("quick_range", filterReportScope(report), filterReportCount(report)));
+                    emitFilterApplied("quick_range");
                   }
                 }}
               >

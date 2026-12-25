@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GridRow } from "../../contracts/collection";
+import { makeRow } from "../grid/columns/common";
 import { parseHighlightTerms } from "./adapter";
 import { buildCitation } from "./citation";
 import { bytesFromHexRows, formatOffset, parseOffsetInput, scanSignatures } from "./hex";
@@ -7,7 +7,6 @@ import { TargetHistory } from "./history";
 import { makeRecordField, recordByteRange } from "./record";
 import { bookmarkPointer, bookmarkSource, markDisabledReason } from "./reviewTarget";
 import { target } from "./testSupport";
-import { parseCueTime } from "./views/MediaView";
 
 describe("hex helpers", () => {
   it("parses hex and decimal offsets", () => {
@@ -101,29 +100,10 @@ describe("misc", () => {
     ]);
     expect(parseHighlightTerms("#/case/r1/explore/files")).toEqual([]);
   });
-
-  it("parses cue timestamps", () => {
-    expect(parseCueTime("00:01:02.500")).toBe(62.5);
-    expect(parseCueTime("01:02,5")).toBe(62.5);
-    expect(parseCueTime("x")).toBeNull();
-  });
 });
 
-function row(details: Record<string, unknown>): GridRow {
-  return {
-    rowKey: "artifacts:/artifacts/0",
-    ref: { collection: "artifacts", kind: "x", locator: "/artifacts/0" },
-    title: "",
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details },
-  };
-}
+const row = (details: Record<string, unknown>) =>
+  makeRow({ collection: "artifacts", kind: "x", locator: "/artifacts/0" }, { title: "" }, { details });
 
 describe("decoded record", () => {
   it("finds the record byte range from artifact detail fields", () => {

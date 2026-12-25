@@ -21,6 +21,9 @@ from ..e01_native import (
 from ..extraction_failures import StreamRunner
 from ..failures import missing_tools_error
 from .checkpoint import (
+    BUILT_IN_READER,
+    EARLIER_OUTPUT_PENDING,
+    TOOL_UNKNOWN,
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
     e01_checkpoint_resume_ready,
@@ -64,9 +67,11 @@ from .segments import (
 from .stage_folder import (
     OtherPartitionError,
     claim_extraction_folder,
+    earlier_output,
     holds_extracted_files,
     refuse_former_default,
     refuse_other_partition,
+    stage_listing,
 )
 from .tools import collect_tool_preflight, default_runner, missing_e01_tools
 from .workflow_records import table_sector_size
@@ -169,6 +174,13 @@ def extract_e01_to_directory(
         if native_choice is not None:
             refuse_other_partition(extract_dir, context.earlier_start_sector, native_choice)
 
+    # WHY: evidence copies of the built-in readers, or of an unknown tool, are moved aside before Sleuth Kit writes into the
+    # same folder, after its partition check; the checkpoints written until then name the tool, so a retry still finds them.
+    earlier = earlier_output(stage, extract_dir, checkpoint)
+    # WHY: the built-in readers write beside the evidence copies of an earlier Sleuth Kit run, and no record tells them apart.
+    attempted = (
+        BUILT_IN_READER if earlier == BUILT_IN_READER or not holds_extracted_files(stage, extract_dir) else TOOL_UNKNOWN
+    )
     if resolved_engine == "native":
         if not native_enabled:
             missing_modules = "; ".join(native_e01_status()["problems"])
@@ -178,14 +190,23 @@ def extract_e01_to_directory(
                 f"or unset {E01_ENGINE_ENV_VAR}."
             )
             raise missing_tools_error(error, ["native-e01"])
-        return _extract_e01_native_fallback(context, engine_note="requested", on_progress=on_progress)
+        return _extract_e01_native_fallback(
+            replace(context, earlier_output=attempted), engine_note="requested", on_progress=on_progress
+        )
 
     native_failure: E01ExtractionError | None = None
     if resolved_engine == "auto" and native_enabled:
+        before = stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME)
         try:
-            return _extract_e01_native_fallback(context, engine_note="preferred", on_progress=on_progress)
+            return _extract_e01_native_fallback(
+                replace(context, earlier_output=attempted), engine_note="preferred", on_progress=on_progress
+            )
         except E01ExtractionError as exc:
             native_failure = exc
+            if stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME) != before:
+                earlier = attempted
+            elif checkpoint:
+                write_e01_stage_checkpoint(checkpoint_path, checkpoint)
             if context.earlier_start_sector is None and holds_extracted_files(stage, extract_dir):
                 context = replace(context, earlier_start_sector=_native_start_sector(source_path, partition_start_sector))
             context.command_history.append(
@@ -199,6 +220,7 @@ def extract_e01_to_directory(
                 }
             )
 
+    context = replace(context, earlier_output=earlier)
     partition_probe = volume_probe = None
     if missing:
         if missing == ["ewfmount"]:
@@ -219,7 +241,9 @@ def extract_e01_to_directory(
         )
     except OtherPartitionError:
         if checkpoint:
-            write_e01_stage_checkpoint(checkpoint_path, checkpoint)
+            write_e01_stage_checkpoint(
+                checkpoint_path, {**checkpoint, EARLIER_OUTPUT_PENDING: earlier} if earlier else checkpoint
+            )
         raise
     except E01ExtractionError as exc:
         if native_failure is None:
@@ -317,6 +341,9 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
         }
     }
     payload = context.checkpoint_payload(stages=stages)
+    if not context.earlier_output and holds_extracted_files(context.stage, context.extract_dir):
+        # WHY: the evidence copies in the folder are Sleuth Kit's, and this record replaces the one that says so.
+        payload["tool_inputs"] = {"recovery_tool": "tsk_recover"}
     native_problems = "; ".join(native_e01_status()["problems"])
     native_context = (
         f" In-process decoding is not available either: {native_problems}. {_NATIVE_INSTALL_HINT}." if native_problems else ""

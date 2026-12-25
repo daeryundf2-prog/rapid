@@ -199,7 +199,7 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar" data-testid="statusbar">
-      {currentRun ? <RunProgress run={currentRun} /> : null}
+      {currentRun ? <RunProgress key={currentRun.run_id} run={currentRun} /> : null}
       {activeCount > 0 && (!currentRun || !isRunActive(currentRun)) ? (
         <span>실행 중 처리 작업 {activeCount}건</span>
       ) : null}

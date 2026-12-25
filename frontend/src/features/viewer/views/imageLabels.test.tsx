@@ -1,8 +1,8 @@
 // 메이린 adversarial review of the image viewer (2026-11-29): each reading below was misleading.
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GridRow } from "../../../contracts/collection";
-import { installFetch, preview } from "../testSupport";
+import { makeRow } from "../../grid/columns/common";
+import { EMPTY_META, installFetch, preview } from "../testSupport";
 import { ImageView } from "./ImageView";
 import { classificationText, ocrEmptyNote, similarityLabel } from "./imageLabels";
 import { MetaView } from "./MetaView";
@@ -122,29 +122,16 @@ describe("④ an equal pHash is not a duplicate", () => {
 
 describe("⑤ the file-system time names its kind and zone", () => {
   it("shows source_file_mtime as 수정 time with the zone, not the raw UTC text", () => {
-    const row: GridRow = {
-      rowKey: "artifacts:media-image:/artifacts/0",
-      ref: { collection: "artifacts", kind: "media-image", locator: "/artifacts/0" },
-      title: "blue.png",
-      sourcePath: "C:/e/blue.png",
-      timestamp: null,
-      artifactType: "media-image",
-      provider: null,
-      sha256: null,
-      reviewStatus: null,
-      tags: [],
-      fields: { details: { entry_name: "blue.png", source_file_mtime: "2026-11-29T03:17:41.781792+00:00" } },
-    };
+    const row = makeRow(
+      { collection: "artifacts", kind: "media-image", locator: "/artifacts/0" },
+      { title: "blue.png", sourcePath: "C:/e/blue.png", artifactType: "media-image" },
+      { details: { entry_name: "blue.png", source_file_mtime: "2026-11-29T03:17:41.781792+00:00" } },
+    );
     render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: row.ref, runId: "r1", sourcePath: "C:/e/blue.png" }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={row}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";

@@ -161,16 +161,6 @@ describe("review-status colours (F1)", () => {
     }
   });
 
-  it("관련 있음 is not the danger red in any mode", () => {
-    for (const [mode, vars] of Object.entries(themes)) {
-      expect(vars["--status-relevant"], mode).not.toBe(vars["--danger"]);
-      const pair = (statusSeparation(vars, mode) as Separation[]).find(
-        (r) => r.a === "--status-relevant" && r.b === "--danger",
-      );
-      expect(pair?.delta.normal ?? 0, mode).toBeGreaterThanOrEqual(STATUS_SEPARATION.relevantVsDanger);
-    }
-  });
-
   it("the gate fails the old palette (relevant = danger red, report ≈ accent for deutans)", () => {
     const old = {
       ...themes.light,

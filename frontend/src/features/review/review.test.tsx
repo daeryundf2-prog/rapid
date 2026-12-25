@@ -31,6 +31,7 @@ import {
   PROPAGATE_COMMAND,
   propagateReason,
   propagateTagsByHash,
+  propagationRows,
 } from "./gridTools";
 import { visibleTagNodes } from "./ReviewTagNodes";
 import { registerRowSource, resetRowSources } from "./rowSource";
@@ -289,7 +290,6 @@ function gridHost(
     refetch: vi.fn(),
     showExtract: vi.fn(),
     openTagPrompt: vi.fn(),
-    runIsActive: false,
     ...partial,
   };
 }
@@ -544,6 +544,19 @@ describe("media blur, CSV notice, tag nodes", () => {
     expect(CSV_COMMAND).toBe("grid.exportSelectionCsv");
   });
 
+  it("leaves selected rows the filter hides out of the CSV and the tag propagation", () => {
+    const [shown, hidden] = [0, 1].map((n) =>
+      makeRow(makeRef("files", `/candidates/${n}`), { title: `f${n}` }),
+    );
+    if (!shown || !hidden) throw new Error("two rows expected");
+    const isShown = (key: string) => key === shown.rowKey;
+    registerRowSource({ getSelectedRows: () => [shown, hidden], isShown });
+    expect(propagationRows("selection")).toEqual([shown]);
+    const none = gridHost([hidden], { getSelectedRows: () => [hidden], isShown });
+    expect(csvReason(none)).toContain("지금 목록에 보이지 않습니다");
+    expect(csvReason(gridHost([shown], { getSelectedRows: () => [shown, hidden], isShown }))).toBeUndefined();
+  });
+
   it("검토 tag nodes fall back to the review map's tags until the case tags are known", () => {
     expect(showCaseTagNodes({ exists: false, status: "loading", tags: [] })).toBe(false);
     expect(showCaseTagNodes({ exists: true, status: "loading", tags: [] })).toBe(false);
@@ -664,12 +677,5 @@ describe("selection CSV", () => {
     expect(csvCell("-42")).toBe("-42");
     expect(csvCell("  normal text")).toBe("  normal text");
     expect(csvCell("line1\nline2")).toBe(`"line1\nline2"`);
-  });
-});
-
-describe("act wrapper sanity", () => {
-  it("store updates outside React do not warn", () => {
-    act(() => useViewPrefs.getState().setMediaBlur(true));
-    expect(useViewPrefs.getState().mediaBlur).toBe(true);
   });
 });

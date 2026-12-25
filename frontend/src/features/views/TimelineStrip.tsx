@@ -65,7 +65,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
     const bars = stripBars(source, range, extent, tz);
     return { granularity: bars.granularity, buckets: clipToPlot(bars.buckets, source) };
   }, [source, range, extent, tz]);
-  const changeNote = useMemo(() => clockChangeNote(buckets, tz), [buckets, tz]);
+  const changeNote = clockChangeNote(buckets, tz);
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const [drag, setDrag] = useState<{ anchor: number; focus: number } | null>(null);
   const [active, setActive] = useState(0);
@@ -76,12 +76,8 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const [axis, setAxis] = useState<HTMLDivElement | null>(null);
   const axisWidth = useElementWidth(axis, 960);
   // A label too close to the right edge would be cut: it stays off (the header names the end).
-  const ticks = useMemo(
-    () =>
-      axisTicks(buckets, tz, Math.max(2, Math.floor(axisWidth / AXIS_LABEL_PX))).filter(
-        (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX * 0.75 <= axisWidth,
-      ),
-    [buckets, tz, axisWidth],
+  const ticks = axisTicks(buckets, tz, Math.max(2, Math.floor(axisWidth / AXIS_LABEL_PX))).filter(
+    (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX * 0.75 <= axisWidth,
   );
   // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
   // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,

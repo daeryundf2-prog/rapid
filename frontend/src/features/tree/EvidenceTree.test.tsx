@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCommand } from "../../commands/registry";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
-import { mockFetch, renderWithQuery } from "../case/testUtils";
+import { commandContext, mockFetch, renderWithQuery } from "../case/testUtils";
+import { deferred } from "../grid/testSupport";
 import { buildTreeCommands } from "./commands";
 import { EvidenceTree } from "./EvidenceTree";
 import { buildTreeModel, filterEmptyNodes, flattenVisible } from "./model";
@@ -445,14 +446,7 @@ describe("tree commands", () => {
     expect(ids).toContain("tree.goto.timeline");
     expect(ids).toContain("tree.goto.domain.incident.ir-webshell");
     expect(ids).toContain("tree.focus");
-    const ctx = {
-      runId: "r1",
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext();
     expect(commands.find((c) => c.id === "tree.goto.docs")?.disabledReason?.(ctx)).toBe(
       "이 처리 작업에는 문서 목록이 없습니다",
     );
@@ -463,6 +457,50 @@ describe("tree commands", () => {
     expect(window.location.hash).toBe(
       "#/case/r1/explore/artifacts/windows-system?types=webshell-source-candidate",
     );
+  });
+});
+
+describe("EvidenceTree sibling aria-posinset and aria-setsize", () => {
+  it("computes aria-posinset and aria-setsize per sibling group rather than total flattened visible nodes", async () => {
+    renderWithQuery(<EvidenceTree runId="r1" />);
+    await screen.findByText("case1.E01");
+
+    const allItemsBefore = screen.getAllByRole("treeitem");
+    const rootItemsBefore = allItemsBefore.filter((el) => el.getAttribute("aria-level") === "1");
+    expect(rootItemsBefore.length).toBeGreaterThan(3);
+
+    fireEvent.click(item("전체 보기"));
+    fireEvent.click(item("출처별로 보기"));
+    await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
+    fireEvent.click(item("이벤트 로그").querySelector(".case-tree-twisty") as Element);
+
+    const allItems = screen.getAllByRole("treeitem");
+    const rootItems = allItems.filter((el) => el.getAttribute("aria-level") === "1");
+    expect(allItems.length).toBeGreaterThan(rootItems.length);
+
+    expect(rootItems[0]?.getAttribute("aria-posinset")).toBe("1");
+    expect(rootItems[0]?.getAttribute("aria-setsize")).toBe(String(rootItems.length));
+    expect(rootItems.at(-1)?.getAttribute("aria-posinset")).toBe(String(rootItems.length));
+    expect(rootItems.at(-1)?.getAttribute("aria-setsize")).toBe(String(rootItems.length));
+
+    const allFiles = item("전체 파일");
+    expect(allFiles.getAttribute("aria-level")).toBe("2");
+    expect(allFiles.getAttribute("aria-posinset")).toBe("1");
+    expect(Number(allFiles.getAttribute("aria-setsize"))).toBeLessThan(allItems.length);
+
+    const allEvtx = item("전체 이벤트 로그(EVTX·ETL)");
+    expect(allEvtx.getAttribute("aria-level")).toBe("3");
+    expect(allEvtx.getAttribute("aria-posinset")).toBe("1");
+    expect(Number(allEvtx.getAttribute("aria-setsize"))).toBeLessThan(allItems.length);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }), {
+      target: { value: "웹 서버 로그" },
+    });
+    for (const label of ["출처별로 보기", "침해사고", "웹 서버 로그"]) {
+      const node = item(label);
+      expect(node.getAttribute("aria-posinset"), label).toBe("1");
+      expect(node.getAttribute("aria-setsize"), label).toBe("1");
+    }
   });
 });
 
@@ -551,14 +589,7 @@ describe("결과 없는 계열 숨김 (viewer-families U-F7)", () => {
   it("T (tree.toggle-empty) flips the preference only while a tree is mounted", async () => {
     const { treeEmptyCommand, NO_TREE_REASON } = await import("./treePrefs");
     const command = treeEmptyCommand();
-    const ctx = {
-      runId: "r1",
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext();
     expect(command.shortcut).toBe("T");
     expect(command.disabledReason?.(ctx)).toBe(NO_TREE_REASON);
     renderWithQuery(<EvidenceTree runId="r1" />);
@@ -574,10 +605,7 @@ describe("hidden-family count is final (review #7)", () => {
     window.localStorage.removeItem(SHOW_EMPTY_KEY);
     resetTreePrefs();
     const { fetchMock } = mockFetch(routes());
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     const inner = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes("/summary")) await gate;
@@ -599,10 +627,7 @@ describe("hidden-family count is final (review #7)", () => {
 describe("tree wait panel", () => {
   it("says the tree is loading for as long as /tree has not answered", async () => {
     const { fetchMock } = mockFetch(routes());
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).split("?")[0]?.endsWith("/tree")) await gate;
       return fetchMock(input, init);

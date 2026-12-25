@@ -140,10 +140,10 @@ export function useTreeFold(size: string): TreeFold {
   }, [size]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-sync whenever the fold changes
   useEffect(() => sync(), [hidden, sync]);
-  const onUserLayout = useCallback(() => {
+  const onUserLayout = () => {
     const shut = ref.current?.isCollapsed() ?? false;
     if (shut !== hiddenRef.current) useAppStore.getState().setTreePanelHidden(shut);
-  }, []);
+  };
   return { ref, hidden, initiallyHidden, sync, onUserLayout };
 }
 

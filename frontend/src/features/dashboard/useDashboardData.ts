@@ -15,11 +15,15 @@ export type RunDetail = RunJob & { progress?: RunProgressFull | null };
 
 const enc = encodeURIComponent;
 
+function getRunDetail(runId: string) {
+  return api<RunDetail>(`/api/runs/${enc(runId)}`);
+}
+
 /** Every query behind the dashboard; keys are shared with the tree (summary/tree/review/dashboard). */
 export function useDashboardData(runId: string) {
   const detail = useQuery({
     queryKey: ["run-detail", runId],
-    queryFn: () => api<RunDetail>(`/api/runs/${enc(runId)}`),
+    queryFn: () => getRunDetail(runId),
     refetchInterval: (q) => (isRunActive(q.state.data) ? ACTIVE_POLL_MS : false),
   });
   const status = normalizeRunStatus(detail.data?.status);

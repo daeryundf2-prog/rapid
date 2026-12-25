@@ -87,7 +87,6 @@ function ConversationList({
     conversations.findIndex((c) => c.id === selectedId),
   );
   const roving = useRovingTabindex(listRef, {
-    orientation: "vertical",
     itemSelector: '[role="option"]',
     initialIndex: selectedIndex,
     typeAhead: true,

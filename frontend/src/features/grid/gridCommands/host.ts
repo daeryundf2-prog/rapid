@@ -23,7 +23,6 @@ export interface GridCommandHost {
   /** Show the extract manifest summary + download button. */
   showExtract: (result: RunExtractResult) => void;
   openTagPrompt: () => void;
-  runIsActive: boolean;
   /** Visible column specs in display order (CSV export of the selection, AXIOM E3). */
   getExportColumns?: () => ColumnSpec[];
   /** Selected keys, loaded or not (getSelectedRows only returns loaded rows). */
@@ -41,10 +40,15 @@ export const NO_SELECTION = "선택된 행이 없습니다.";
 
 export const NO_PATH = "원본 경로가 없는 행입니다.";
 
+export function shownSelectedRows(host: GridCommandHost): GridRow[] {
+  const rows = host.getSelectedRows();
+  return host.isShown ? rows.filter((row) => host.isShown?.(row.rowKey)) : rows;
+}
+
 export function rowMenuTargets(host: GridCommandHost): GridRow[] {
   const row = host.getFocusedRow();
   if (!row) return [];
-  const ticked = host.getSelectedRows();
+  const ticked = shownSelectedRows(host);
   return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
 }
 

@@ -27,6 +27,8 @@ export {
   notifyReviewApplied,
   onReviewApplied,
   type ReviewStore,
+  refuseReplacedRun,
+  replacementsOf,
   resetCaseDbHandles,
 } from "./store";
 export {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCommittedText } from "./useCommittedText";
 
 const COMMIT_DEBOUNCE_MS = 250;
 
@@ -15,26 +15,13 @@ export function CommitInput(props: {
   /** Label shown above the input (popover) instead of beside it (toolbar). */
   stacked?: boolean;
 }) {
-  const [text, setText] = useState(props.value);
-  const committed = useRef(props.value);
   const { onCommit, clearOnEnter } = props;
-  // Latest commit callback without restarting the debounce on every parent render.
-  const commitRef = useRef(onCommit);
-  commitRef.current = onCommit;
-  useEffect(() => {
-    if (props.value !== committed.current) {
-      committed.current = props.value;
-      setText(props.value);
-    }
-  }, [props.value]);
-  useEffect(() => {
-    if (clearOnEnter || text === committed.current) return;
-    const timer = setTimeout(() => {
-      committed.current = text;
-      commitRef.current(text);
-    }, COMMIT_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [text, clearOnEnter]);
+  const { text, setText, committed } = useCommittedText(
+    props.value,
+    onCommit,
+    COMMIT_DEBOUNCE_MS,
+    clearOnEnter,
+  );
   return (
     <label className={`filter-field${props.stacked ? " is-stacked" : ""} ${props.className ?? ""}`}>
       <span className={props.stacked ? "popover-title" : "visually-hidden"}>{props.label}</span>

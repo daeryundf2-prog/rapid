@@ -33,22 +33,28 @@ def collect_case_matches(
     verification_status: str | None,
     query_limit: int,
     scan_candidate_limit: int,
+    window: int,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """``(matches, document extraction errors)`` of the requested sources, in review-priority order.
+    """``(matches, document extraction errors)`` of the requested sources, in review-priority order within
+    each ``window`` matches of a source: the order of the first windows does not depend on how many follow.
 
     ``row_filter`` drops rows before ``query_limit`` cuts them; the verdict checks below use the shown mark."""
     matches: list[dict[str, object]] = []
     document_errors: list[dict[str, object]] = []
+
+    def add(found: list[dict[str, object]]) -> None:
+        matches.extend({**match, "_window": place // window} for place, match in enumerate(found))
+
     if case_search_source_requested(source_filter, "documents"):
-        matches.extend(search_indexed_documents(connection, case_id, keywords, query_limit, row_filter))
+        add(search_indexed_documents(connection, case_id, keywords, query_limit, row_filter))
         document_errors = case_document_extraction_errors(connection, case_id)
     if case_search_source_requested(source_filter, "files"):
-        matches.extend(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
+        add(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
     if case_search_source_requested(source_filter, "artifacts", "indicators"):
         wanted = ARTIFACT_SOURCES & source_filter or ARTIFACT_SOURCES
-        matches.extend(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit, wanted, row_filter))
+        add(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit, wanted, row_filter))
     if case_search_source_requested(source_filter, "timeline"):
-        matches.extend(search_events(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
+        add(search_events(connection, case_id, keywords, query_limit, scan_candidate_limit, row_filter))
     matches = attach_review_marks(connection, case_id, matches)
     if source_filter:
         matches = [match for match in matches if str(match.get("source") or "") in source_filter]
@@ -65,7 +71,9 @@ def collect_case_matches(
             if str((match.get("review") or {}).get("verification_status") or "unverified") == verification_status
         ]
     matches = enrich_case_search_matches(matches, keywords)
+    matches.sort(key=lambda match: match["_window"])
     for match in matches:
+        del match["_window"]
         # One record can hit as its raw row, a detection, a summary and a timeline event.
         match["hit_type"] = case_search_hit_type(match)
         match["hit_type_label"] = CASE_SEARCH_HIT_TYPE_LABELS[match["hit_type"]]

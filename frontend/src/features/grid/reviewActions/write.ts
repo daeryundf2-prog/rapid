@@ -25,7 +25,13 @@ import { type ConflictChoice, conflictSentence, useReviewConflict } from "../../
 import { currentTimezone } from "../columns/common";
 import type { MarkPayload } from "./marks";
 import { bookmarkTarget, markAddress, reviewTargetOf } from "./rowTargets";
-import { ensureRunCaseDb, notifyReviewApplied, type ReviewStore } from "./store";
+import {
+  ensureRunCaseDb,
+  notifyReviewApplied,
+  type ReviewStore,
+  refuseReplacedRun,
+  replacementsOf,
+} from "./store";
 
 async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<unknown>): Promise<void> {
   for (let i = 0; i < items.length; i += size) {
@@ -132,6 +138,7 @@ async function postChecked(
   mark: ReviewMarkBody,
   label: string,
 ): Promise<Array<number | undefined>> {
+  const seen = replacementsOf(runId);
   let answer: ReviewBatchAnswer;
   try {
     answer = await postReviewBatch(handle, targets, mark, runId);
@@ -139,6 +146,7 @@ async function postChecked(
     const conflicts =
       error instanceof ApiError && error.status === 409 ? reviewConflictsOf(error.detail) : null;
     if (!conflicts || conflicts.length === 0) throw error;
+    refuseReplacedRun(runId, seen);
     const choice = openConflictPrompt(runId, handle, targets, rows, mark, label, conflicts);
     throw new ReviewConflictError(conflicts, currentTimezone(), choice);
   }
@@ -146,6 +154,7 @@ async function postChecked(
    * WHY: The batch response lists case-DB targets before resolved locators. Row identity restores the
    * request order.
    */
+  if (replacementsOf(runId) !== seen) return [];
   const written = rememberWrite(runId, answer);
   return targets.map((target) => {
     const address = markAddress(target);
@@ -256,6 +265,7 @@ export async function applyBody(
   const targets = rows.map(reviewTargetOf);
   const unresolved = targets.filter((t) => t === null).length;
   if (unresolved > 0) throw new Error(`출처 위치를 알 수 없는 행이 ${unresolved}건 있습니다.`);
+  const seen = replacementsOf(runId);
   // WHY: A verdict entered during case import still belongs in that run’s database once it becomes available.
   const handle = await ensureRunCaseDb(runId);
   let store: ReviewStore;
@@ -267,6 +277,7 @@ export async function applyBody(
      */
     const pins = expected ?? pinExpected(runId, rows);
     await nameReviewerOnce();
+    refuseReplacedRun(runId, seen);
     /*
      * WHY: Each verdict needs reviewer attribution (E3), including the web-ui default when no author was
      * configured.
@@ -281,6 +292,7 @@ export async function applyBody(
     versions = await postChecked(runId, handle, checked, rows, authored, label);
     store = "case-db";
   } else {
+    refuseReplacedRun(runId, seen);
     const bookmarkRows = rows.filter((r) => bookmarkTarget(r) !== null);
     if (bookmarkRows.length !== rows.length) {
       throw new Error("케이스 DB를 만들 수 없고 이 행은 북마크 위치 정보도 없습니다.");

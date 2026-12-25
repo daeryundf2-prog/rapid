@@ -32,20 +32,12 @@ export interface HexRow {
   ascii: string;
 }
 
-export interface SqliteColumnDetail {
-  name?: string;
-  type?: string;
-  notnull?: boolean | number;
-  pk?: boolean | number;
-}
-
 export interface SqlitePreviewTable {
   name: string;
   row_count?: number | null;
   rows_status?: "read" | "time-budget-exceeded" | "error";
   column_count?: number;
   columns?: string[];
-  column_details?: SqliteColumnDetail[];
   primary_key_columns?: string[];
 }
 
@@ -54,7 +46,6 @@ export interface SqliteSidecarInfo {
   size_bytes?: number;
   header?: {
     status?: string;
-    magic_hex?: string;
     page_size?: number | string;
     estimated_frame_count?: number;
   };
@@ -113,7 +104,6 @@ export interface ImagePreviewPayload {
   translation_sidecar?: ImageSidecar;
   refused_sidecar_links?: string[];
   korean_ocr_translation_profile?: { has_ocr_sidecar?: boolean; has_translation_sidecar?: boolean };
-  gallery_review?: { tag_suggestions?: string[] };
   error?: string;
 }
 
@@ -154,7 +144,6 @@ export interface EmailMessage {
   date_iso?: string;
   message_id?: string;
   in_reply_to?: string;
-  references?: string;
   share_links?: EmailShareLink[];
   attachments?: EmailAttachment[];
   attachment_count?: number;
@@ -225,7 +214,6 @@ export interface MediaPreviewPayload {
 export interface JsonPreviewPayload {
   summary?: unknown;
   item_count?: number;
-  item_limit?: number;
   truncated?: boolean;
   line_info?: {
     records?: Array<{ line: number; keys: string[] }>;
@@ -270,7 +258,6 @@ export interface SourcePreview {
   viewer_limitations?: string[];
   viewer_metadata?: { source_format?: string; strategy?: string; preview_status?: string; parser?: string };
   hex?: { rows?: HexRow[]; bytes_read?: number; truncated?: boolean };
-  image_url?: string;
   image?: ImagePreviewPayload;
   sqlite?: SqlitePreviewPayload;
   email?: EmailPreviewPayload;
@@ -298,11 +285,8 @@ export interface SourceMetadata {
 export interface HexRange {
   offset: number;
   offset_hex: string;
-  end_offset_exclusive: number;
-  length_returned: number;
   size: number;
   rows: HexRow[];
-  range_hashes?: { sha256?: string };
   citation?: string;
 }
 
@@ -320,7 +304,6 @@ export interface SqliteTablePage {
     total: number | null;
     has_next: boolean;
     next_offset: number | null;
-    max_page_rows: number;
   };
 }
 
@@ -375,17 +358,14 @@ export interface OcrQueue {
 export interface OcrTranslation {
   summary?: {
     ocr_sidecar_present?: boolean;
-    translation_sidecar_present?: boolean;
     translation_required?: boolean;
   };
   side_by_side_review?: Array<{
     role: string;
     label: string;
     language_hint?: string;
-    sidecar_name?: string;
     text?: string;
     truncated?: boolean;
-    character_count?: number;
   }>;
 }
 

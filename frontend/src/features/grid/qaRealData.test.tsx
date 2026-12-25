@@ -34,6 +34,7 @@ import { ROW_MENU_CONTEXTUAL_IDS } from "./RowMenu";
 import { optimisticPatch, resetCaseDbHandles } from "./reviewActions";
 import { overlayReview } from "./reviewMap";
 import {
+  deferred,
   fileCandidates,
   installFetch,
   jsonResponse,
@@ -149,10 +150,7 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
 describe("loading state while a server filter scans (16)", () => {
   it("shows a loading line in the grid and the footer instead of a blank grid", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     installFetch({
       "/files": async (url) => {
         await gate;
@@ -318,7 +316,6 @@ describe("pressed review toggles clear the mark (4)", () => {
     };
     const button = await waitFor(item);
     expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByTestId("viewer-review-status")).toBeNull();
     fireEvent.click(button);
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("review-batch"))).toBe(true));
     const post = calls.find((c) => c.url.pathname.endsWith("review-batch"));

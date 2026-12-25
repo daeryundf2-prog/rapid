@@ -195,8 +195,6 @@ export function shiftIso(value: string | number | Date | null | undefined, ms: n
 
 /** Zone abbreviations by IANA name: [standard, daylight] (offset decides which). */
 const ZONE_ABBR: Record<string, [string, string?]> = {
-  UTC: ["UTC"],
-  "Etc/UTC": ["UTC"],
   "Asia/Seoul": ["KST"],
   "Asia/Tokyo": ["JST"],
   "Asia/Shanghai": ["CST"],
@@ -229,8 +227,8 @@ function offsetText(minutes: number): string {
 export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
   const name = zoneName(tz);
   const minutes = tzOffsetMinutes(tz === "local" ? "local" : name, date);
-  const abbr = ZONE_ABBR[name];
   if (name === "UTC" || name === "Etc/UTC") return "UTC";
+  const abbr = ZONE_ABBR[name];
   if (!abbr) return `UTC${offsetText(minutes)}`;
   // Daylight only when the instant's offset is past the zone's standard offset, read from the
   // runtime's IANA zone data as the smaller of that year's January and July offsets: January is
@@ -560,11 +558,6 @@ export function formatGridTime(
   const date = parseInstant(value);
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
   return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
-}
-
-/** Zone name a time column header carries ("시각 (KST)"): the display zone's short name now. */
-export function headerZone(tz: TimezoneChoice, now: Date = new Date()): string {
-  return zoneShort(tz, now);
 }
 
 const headerZonePatterns = new Map<string, RegExp>();

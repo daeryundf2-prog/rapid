@@ -11,9 +11,10 @@ import { useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
 import { DRAWER_QUERY, TREE_DRAWER_QUERY, useMediaQuery } from "./layoutQueries";
-import { GridPane, NarrowPanes, TwoPanes, WidePanes } from "./panes";
+import { GridPane, NarrowPanes, TreeAndGrid, WidePanes } from "./panes";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
+import { TREE_DEFAULT } from "./treePanel";
 
 /** No case open (visual-polish S10): the landing card is the page's main content. */
 function LandingPane() {
@@ -63,7 +64,11 @@ export function Layout() {
           ) : columns === "one" ? (
             <GridPane />
           ) : columns === "two" ? (
-            <TwoPanes narrow={drawer} treeDrawer={treeDrawer} />
+            <TreeAndGrid
+              id="rapidtriage-console-2col"
+              treeSize={drawer ? "28%" : TREE_DEFAULT}
+              drawer={treeDrawer}
+            />
           ) : drawer ? (
             <NarrowPanes treeDrawer={treeDrawer} />
           ) : (

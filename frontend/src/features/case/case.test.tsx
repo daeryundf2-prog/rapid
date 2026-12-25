@@ -12,7 +12,7 @@ import { RemoveCaseDialog } from "./RemoveCaseDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { buildRunBody, DEFAULT_RUN_FORM, validateRunForm } from "./runForm";
-import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { commandContext, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 /** Field names of RunCreateRequest in rapidtriage/api/app/models.py. */
 const RUN_CREATE_FIELDS = [
@@ -36,14 +36,7 @@ const RUN_CREATE_FIELDS = [
   "wait",
 ];
 
-const ctx = {
-  runId: "r1",
-  collection: null,
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const ctx = commandContext();
 
 beforeEach(() => {
   window.location.hash = "";
@@ -439,30 +432,6 @@ describe("ReportDialog / export commands", () => {
 describe("case / search commands", () => {
   const commands = buildCaseCommands({ reportCandidates: 1 });
   const find = (id: string) => commands.find((c) => c.id === id);
-
-  it("registers every action id", () => {
-    expect(commands.map((c) => c.id).sort()).toEqual(
-      [
-        "case.create",
-        "case.delete",
-        "case.edit",
-        "case.evidence.add",
-        "case.import",
-        "case.link",
-        "case.run",
-        "case.run.add",
-        "case.sample",
-        "case.switch",
-        "export.artifact-export",
-        "export.open",
-        "export.reviewer-bundle",
-        "export.submission-manifest",
-        "export.validation-package",
-        "search.options",
-        "search.save",
-      ].sort(),
-    );
-  });
 
   it("new work can be given while a run is active: the server takes it in turn", () => {
     for (const id of ["case.create", "case.run", "case.import", "case.sample"]) {

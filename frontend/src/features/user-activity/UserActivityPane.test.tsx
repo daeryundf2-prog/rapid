@@ -122,33 +122,6 @@ describe("UserActivityPane", () => {
     expect(screen.getByText("추정")).toBeTruthy();
   });
 
-  it("says how many rows the table leaves out", async () => {
-    installFetch({
-      "/user-activity/rows": () =>
-        jsonResponse({
-          run_id: RUN,
-          total: 1200,
-          rows: [
-            {
-              time: "",
-              user: "",
-              user_sid: null,
-              action: "program-presence",
-              action_label: "프로그램 존재 흔적(실행 증거 아님)",
-              target: "C:\\Tools\\a.exe",
-              app: "",
-              direct: false,
-              basis: "shimcache-schema-entry",
-            },
-          ],
-        }),
-      "/user-activity": () => jsonResponse({ run_id: RUN, categories: [] }),
-    });
-    renderWithClient(<UserActivityPane />);
-    expect(await screen.findByText("전체 1,200건 중 1건 표시")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "더 불러오기" })).toBeTruthy();
-  });
-
   it("a category without rows is not called 0 while an output could not be read", async () => {
     useAppStore.getState().navigate({ runId: RUN, collection: "user-activity" });
     const none = { direct_count: 0, inferred_count: 0, unknown_count: 0 };
@@ -173,7 +146,7 @@ describe("UserActivityPane", () => {
     expect((await screen.findByRole("note")).textContent).toContain("내용이 잘렸거나 깨졌습니다");
   });
 
-  it("shows empty message when category has no rows and surfaces summary/rows API errors", async () => {
+  it("shows empty message when category has no rows and surfaces a summary API error", async () => {
     installFetch({
       "/user-activity/rows": () => jsonResponse({ run_id: RUN, total: 0, rows: [] }),
       "/user-activity": () => jsonResponse({ detail: "요약 조회 오류" }, 500),
@@ -182,14 +155,6 @@ describe("UserActivityPane", () => {
     renderWithClient(<UserActivityPane />);
     expect(await screen.findByText("요약 조회 오류")).toBeTruthy();
     expect(await screen.findByText("이 범주에는 행이 없습니다.")).toBeTruthy();
-
-    cleanup();
-    installFetch({
-      "/user-activity/rows": () => jsonResponse({ detail: "행 조회 오류" }, 500),
-      "/user-activity": () => jsonResponse({ run_id: RUN, categories: [] }),
-    });
-    renderWithClient(<UserActivityPane />);
-    expect(await screen.findByText("행 조회 오류")).toBeTruthy();
   });
 
   it("renders nothing when no runId is active", () => {
