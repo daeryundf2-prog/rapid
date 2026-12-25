@@ -14,7 +14,8 @@ import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
-import { headerZone, zoneName } from "../../utils/time";
+import { readStored, writeStored } from "../../state/storage";
+import { zoneName, zoneShort } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
 import { hasActiveFilters } from "../filters/filterModel";
@@ -78,6 +79,7 @@ import "./gridStates.css";
 import "./gridColumns.css";
 
 const EMPTY_ROWS: GridRow[] = [];
+const PRESET_KEY = "rapidtriage.grid.preset";
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
 
 export interface DataGridProps {
@@ -90,13 +92,7 @@ export interface DataGridProps {
 }
 
 function readPreset(fallback: GridPreset): GridPreset {
-  try {
-    const stored = window.localStorage.getItem("rapidtriage.grid.preset");
-    if (stored && (PRESETS as readonly string[]).includes(stored)) return stored as GridPreset;
-  } catch {
-    // Storage may be unavailable; the default preset applies.
-  }
-  return fallback;
+  return PRESETS.find((preset) => preset === readStored(PRESET_KEY)) ?? fallback;
 }
 
 function visibilityFor(columns: ColumnSpec[], preset: GridPreset): VisibilityState {
@@ -110,7 +106,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const runId = props.runId !== undefined ? props.runId : route.runId;
   // Time headers name the display zone once ("시각 (KST)"); a zone change renames them.
   const { timezone } = useTimezone();
-  const timeHeaderZone = headerZone(timezone);
+  const timeHeaderZone = zoneShort(timezone, new Date());
   const ref = props.collection ?? route.collection;
   const def = collectionDef(ref.id);
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
@@ -154,7 +150,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
-  const routeColumnFilters = useFilterStore((s) => s.filters.columns);
+  const columnFilters = useFilterStore((s) => s.filters.columns);
   // Artifacts (and analysis job rows) are sorted by the server (whole kind / whole job), never
   // client-side over the loaded pages.
   const isAnalysis = ref.id === "analysis";
@@ -205,7 +201,7 @@ export function DataGrid(props: DataGridProps = {}) {
     typeFamily,
     catalogVersion: catalog.version,
     kindCountsRev,
-    routeColumnFilters,
+    routeColumnFilters: columnFilters,
     loadedRows,
     promotedKeys,
   });
@@ -216,8 +212,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const [preset, setPreset] = useState<GridPreset>(() => readPreset(props.initialPreset ?? "analysis"));
   const [visibility, setVisibility] = useState<VisibilityState>(() => visibilityFor(baseColumns, preset));
   const [sorting, setSorting] = useState<SortingState>([]);
-  const columnFilters = useFilterStore((s) => s.filters.columns);
-  const storeTypes = useFilterStore((s) => s.filters.types);
   const storePath = useFilterStore((s) => s.filters.path);
   const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
@@ -234,7 +228,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
-  /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -400,7 +393,6 @@ export function DataGrid(props: DataGridProps = {}) {
     rowHeight,
     scrollRef,
   });
-  const { loadMore } = cq;
 
   const focusedRow = clampedFocus >= 0 ? getDisplayRow(clampedFocus) : undefined;
   const selectedKeys = selection.selectedKeys;
@@ -541,7 +533,6 @@ export function DataGrid(props: DataGridProps = {}) {
     refetch: cq.refetch,
     showExtract: setExtractResult,
     openTagPrompt: () => setTagPromptOpen(true),
-    runIsActive: false,
     // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
     getExportColumns: () =>
       exportColumnSpecs(
@@ -686,7 +677,7 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const serverFiltering =
-    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
+    cq.serverColumnFilters || filterTypes.length > 0 || Boolean(storePath) || serverTextFilter;
   const loadingMessage = serverFiltering
     ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
     : "목록을 불러오는 중입니다 …";
@@ -765,11 +756,7 @@ export function DataGrid(props: DataGridProps = {}) {
   );
   const choosePreset = (next: GridPreset) => {
     setPreset(next);
-    try {
-      window.localStorage.setItem("rapidtriage.grid.preset", next);
-    } catch {
-      // Preset simply does not persist.
-    }
+    writeStored(PRESET_KEY, next);
   };
 
   return (
@@ -997,7 +984,7 @@ export function DataGrid(props: DataGridProps = {}) {
         loadedCount={cq.loadedCount}
         canLoadMore={compactMode && cq.canLoadMore}
         scanned={cq.scanned}
-        onLoadMore={loadMore}
+        onLoadMore={cq.loadMore}
         loading={cq.isFetching}
         loadingText={displayCount === 0 && cq.isLoading ? loadingMessage : undefined}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}

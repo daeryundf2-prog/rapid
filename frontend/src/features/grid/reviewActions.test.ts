@@ -290,7 +290,6 @@ describe("row-menu review commands", () => {
       refetch: () => {},
       showExtract: () => {},
       openTagPrompt: () => {},
-      runIsActive: false,
       ...over,
     },
   });

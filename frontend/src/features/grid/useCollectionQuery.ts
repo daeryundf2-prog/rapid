@@ -86,8 +86,6 @@ export interface CollectionQueryResult {
   artifactKindStarts: ReadonlyMap<string, number> | undefined;
   /** Every loaded row in collection order (client filter/sort run over this). */
   loadedRows: GridRow[];
-  // WHY: rows before client column filters, so a default-hidden group of evidence rows can still be counted.
-  unfilteredRows: GridRow[];
   /** Ask for the pages covering [start, end] (+ the next page, prefetched). */
   ensureRange: (start: number, end: number) => void;
   /** Ask for the first not-yet-loaded page after the loaded ones (compact/filter mode scrolling). */
@@ -515,7 +513,6 @@ export function useCollectionQuery(
     loadedCount: unfilteredRows.length,
     getRow,
     loadedRows,
-    unfilteredRows,
     ensureRange,
     loadMore,
     isLoading: results[0]?.isLoading ?? false,

@@ -10,7 +10,7 @@
  *                        from S1 useRoute(): route.{runId,collection,kind,status,q,row};
  *                        setQuery = patchRoute({q}, {replace}), setRow = patchRoute({row}),
  *                        navigate = openCollection(id, {kind,status,q}).
- *   useSelection()    -> { selectedKeys: ReadonlySet<string>, focusedRowKey, select(keys), setFocused(key) }
+ *   useSelection()    -> { selectedKeys: ReadonlySet<string>, select(keys), setFocused(key) }
  *                        from S1 useSelection(): selectedRowKeys / setSelectedRows / focusRow.
  *   useViewerTarget() -> { target, publish(t), requestFocus() }
  *                        from S1 useViewerTarget().setTarget; requestFocus = S1/S2 viewer-focus action.
@@ -159,10 +159,9 @@ export function useRoute() {
 
 export function useSelection() {
   const selectedKeys = useGridLocalStore((s) => s.selectedKeys);
-  const focusedRowKey = useGridLocalStore((s) => s.focusedRowKey);
   const select = useGridLocalStore((s) => s.select);
   const setFocused = useGridLocalStore((s) => s.setFocused);
-  return { selectedKeys, focusedRowKey, select, setFocused };
+  return { selectedKeys, select, setFocused };
 }
 
 export function useViewerTarget() {

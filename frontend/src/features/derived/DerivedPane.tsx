@@ -15,7 +15,7 @@ import { CommandButton } from "../../commands/CommandButton";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { formatGridTime, headerZone } from "../../utils/time";
+import { formatGridTime, zoneShort } from "../../utils/time";
 import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, errorText, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
@@ -339,7 +339,9 @@ function DerivedTablePane() {
             <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
               {columns.map((column) => (
                 <div key={column.id} role="columnheader" className="derived-cell derived-head-cell">
-                  {column.zoneInHeader ? `${column.header} (${headerZone(timezone)})` : column.header}
+                  {column.zoneInHeader
+                    ? `${column.header} (${zoneShort(timezone, new Date())})`
+                    : column.header}
                 </div>
               ))}
             </div>
@@ -378,7 +380,7 @@ function DerivedTablePane() {
                         >
                           {text ? (
                             column.zoneInHeader ? (
-                              <ZoneTime text={text} zone={headerZone(timezone)} />
+                              <ZoneTime text={text} zone={zoneShort(timezone, new Date())} />
                             ) : (
                               text
                             )

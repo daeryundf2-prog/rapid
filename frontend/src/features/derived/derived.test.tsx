@@ -12,7 +12,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
-import { formatGridTime, headerZone } from "../../utils/time";
+import { formatGridTime, zoneShort } from "../../utils/time";
 import { familyById, setCatalog } from "../flags/catalog";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { catalogColumn } from "../grid/columns/families";
@@ -861,8 +861,8 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       "건수",
       "출처 계열",
       // Time headers name the display zone once; the cells leave it out.
-      `처음 본 시각 (${headerZone("local")})`,
-      `마지막 본 시각 (${headerZone("local")})`,
+      `처음 본 시각 (${zoneShort("local", new Date())})`,
+      `마지막 본 시각 (${zoneShort("local", new Date())})`,
     ]);
   });
 });

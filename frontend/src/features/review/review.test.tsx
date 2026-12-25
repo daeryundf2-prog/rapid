@@ -274,7 +274,6 @@ function gridHost(
     refetch: vi.fn(),
     showExtract: vi.fn(),
     openTagPrompt: vi.fn(),
-    runIsActive: false,
     ...partial,
   };
 }
