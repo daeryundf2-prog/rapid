@@ -90,6 +90,9 @@ def _parse_csv(data: bytes, filename: str, label: str) -> tuple[list[tuple[str, 
         path.write_bytes(data)
         parsed = parse_known_good_hash_feed(path)
     records = parsed.get("records") if isinstance(parsed.get("records"), list) else []
+    if not parsed.get("hash_column_fields"):
+        # WHY: a CSV format without a hash column gives hashes without row numbers; read by line, each line without a hash is counted.
+        return (*_parse_text_lines(data.decode("utf-8-sig", errors="replace")), str(parsed.get("format") or "csv"))
     hashes: list[tuple[str, str]] = []
     rows_with_hash: set[int] = set()
     malicious = nsrl_malicious_hashes(records) if label == "known-good" else set()

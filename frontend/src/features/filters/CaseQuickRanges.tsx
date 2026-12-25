@@ -10,13 +10,12 @@ import { api } from "../../api/client";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { emit, filterApplied } from "../../telemetry/telemetry";
 import { exactEvidenceTime, parseInstant } from "../../utils/time";
 import { useGridLocalStore } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { CURSOR_SPANS, caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
-import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
+import { emitFilterApplied, useFilterStore } from "./filterStore";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
@@ -47,7 +46,6 @@ export function CaseQuickRanges() {
   const to = useFilterStore((s) => s.filters.to);
   const familyFiltered = useFilterStore((s) => Boolean(s.filters.family?.length));
   const patch = useFilterStore((s) => s.patchFilters);
-  const report = useFilterStore((s) => s.report);
   // WHY: An empty grid clears row identity but may retain a row object from a different case.
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
@@ -81,7 +79,7 @@ export function CaseQuickRanges() {
       return;
     }
     patch({ from: range.from, to: range.to });
-    emit(filterApplied("quick_range", filterReportScope(report), filterReportCount(report)));
+    emitFilterApplied("quick_range");
   };
   const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
@@ -89,10 +87,7 @@ export function CaseQuickRanges() {
   let rangeBody: ReactNode;
   if (!onTimeline)
     rangeBody = (
-      <span className="filter-empty">
-        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다. 타임라인 이벤트의 시각으로 센 범위라
-        이 목록의 행 시각과 맞지 않습니다.
-      </span>
+      <span className="filter-empty">사건 기간 범위는 시각 기준이 달라 타임라인 목록에서 씁니다.</span>
     );
   else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
   else if (histogram.isError) rangeBody = <span className="filter-empty">사건 기간을 읽지 못했습니다.</span>;
@@ -165,7 +160,7 @@ export function CaseQuickRanges() {
                   } else if (cursor.ms !== null) {
                     appliedCursorMs = cursor.ms;
                     patch(cursorRange(cursor.ms, span.ms));
-                    emit(filterApplied("quick_range", filterReportScope(report), filterReportCount(report)));
+                    emitFilterApplied("quick_range");
                   }
                 }}
               >

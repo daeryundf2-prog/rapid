@@ -172,6 +172,7 @@ export function searchSpecOf(selection: SearchSelection, options: SearchOptions)
     ocr: options.ocr,
     keywordPacks: options.keywordPacks.length ? [...options.keywordPacks] : undefined,
     hideKnownGood: options.hideKnownGood,
+    hideHashLists: options.hideHashLists.length ? [...options.hideHashLists] : undefined,
   };
 }
 
@@ -186,8 +187,9 @@ function usesGrammar(query: string): boolean {
 
 export function scanLimitation(spec: RoutedSpec): string | null {
   const all = spec.combine === "all" && spec.keywords.length > 1;
-  if (!all && (spec.mode === "regex" || !searchQueries(spec).some(usesGrammar))) return null;
-  return `원본 스캔에서는 ${all ? "'모두 일치'를" : "검색 연산자와 필드 조건을"} 적용할 수 없습니다. 검색 색인을 만들고, 색인에 없는 검색 옵션은 끄세요.`;
+  const hides = Boolean(spec.hideHashLists?.length);
+  if (!all && !hides && (spec.mode === "regex" || !searchQueries(spec).some(usesGrammar))) return null;
+  return `원본 스캔에서는 ${all ? "'모두 일치'를" : hides ? "해시 목록으로 숨기기를" : "검색 연산자와 필드 조건을"} 적용할 수 없습니다. 검색 색인을 만들고, 색인에 없는 검색 옵션은 끄세요.`;
 }
 
 /** Scan-search sources the index can scope to (`in:`), by their index collection. */
@@ -200,7 +202,7 @@ const INDEX_COLLECTIONS: Readonly<Record<string, string>> = {
 
 /** Where a search runs: the run's index, or the bounded scan when an option only the scan has is on. */
 export type SearchPlan =
-  | { readonly kind: "index"; readonly q: string }
+  | { readonly kind: "index"; readonly q: string; readonly hideHashLists?: readonly string[] }
   | { readonly kind: "scan"; readonly reason: string };
 
 export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = []): SearchPlan {
@@ -208,7 +210,7 @@ export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = [])
     return { kind: "scan", reason: "유사 일치·정규식 방식은 색인 대신 원본을 스캔합니다." };
   }
   if (spec.hideKnownGood) {
-    return { kind: "scan", reason: "known-good 숨기기는 원본 스캔에서만 적용됩니다." };
+    return { kind: "scan", reason: "알려진 정상 항목 숨기기는 원본 스캔에서만 적용됩니다." };
   }
   if (spec.pathContains || spec.proximityWindow || spec.ocr === false || spec.keywordPacks?.length) {
     return {
@@ -232,5 +234,9 @@ export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = [])
     ...extScope(spec.extensions),
   ];
   const q = combineSearches(searchQueries(spec), spec.combine ?? "any");
-  return { kind: "index", q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q };
+  return {
+    kind: "index",
+    q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q,
+    ...(spec.hideHashLists?.length ? { hideHashLists: spec.hideHashLists } : {}),
+  };
 }

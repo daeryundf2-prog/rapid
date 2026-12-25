@@ -23,6 +23,9 @@ MAILDIR_REQUIRED_HEADERS = (
 )
 CONTAINER_SCAN_LIMIT = 16 * 1024 * 1024
 MAX_CONTAINER_CANDIDATES = 200
+SIGNATURE_LIMITATION = (
+    "DKIM, ARC, SPF, S/MIME and OpenPGP results are quoted from the message as written; no signature was verified here."
+)
 EMAIL_ATTACHMENT_PREVIEW_BYTES = 64
 # RFC 2046 5.2.1: an enclosed message (forward-as-attachment, bounce original) is its own message.
 # Its text and attachments are attributed to that attachment entry, never to the enclosing message.

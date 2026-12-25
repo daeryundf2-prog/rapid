@@ -1,0 +1,1 @@
+function e(e){return e instanceof Error?e.message:`알 수 없는 오류`}export{e as t};

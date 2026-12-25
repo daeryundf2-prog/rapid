@@ -125,6 +125,7 @@ describe("searchSpecOf", () => {
     proximityWindow: 5,
     ocr: false,
     hideKnownGood: true,
+    hideHashLists: ["hs-000000000001"],
     keywordPacks: ["금융"],
     limit: 500,
   };
@@ -143,6 +144,7 @@ describe("searchSpecOf", () => {
       ocr: false,
       keywordPacks: ["금융"],
       hideKnownGood: true,
+      hideHashLists: ["hs-000000000001"],
     });
   });
 
@@ -158,6 +160,7 @@ describe("searchSpecOf", () => {
       "ocr",
       "keywordPacks",
       "hideKnownGood",
+      "hideHashLists",
     ]);
     const missing = Object.keys(DEFAULT_SEARCH_OPTIONS).filter((key) => key !== "limit" && !carried.has(key));
     expect(missing).toEqual([]);

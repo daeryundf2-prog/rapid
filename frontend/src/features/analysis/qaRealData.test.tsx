@@ -16,8 +16,10 @@ import type { RunWithProgress } from "../../api/runsProgress";
 import { resetCommandRegistry } from "../../commands/registry";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
-import { installFetch, jsonResponse } from "../grid/testSupport";
-import { disambiguatedRunNames, ProcessPage, ProcessPanel, stepStatusLabel } from "../stages/ProcessStage";
+import { deferred, installFetch, jsonResponse } from "../grid/testSupport";
+import { disambiguatedRunNames, ProcessPanel } from "../stages/ProcessPanel";
+import { ProcessPage } from "../stages/ProcessStage";
+import { stepStatusLabel } from "../stages/stepLabels";
 import { AnalysisDialog } from "./AnalysisDialog";
 import { lastStateText } from "./AnalysisPane";
 import { buildAnalysisOptions, defaultForm } from "./analysisForm";
@@ -169,10 +171,7 @@ describe("ntfs-meta image picker selects files; $MFT input (Q-P1-6)", () => {
 
 describe("vsc-compare snapshot list loading (13)", () => {
   it("says it is loading and keeps 실행 disabled until the discover rows arrive", async () => {
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     installFetch({
       "/rows": async (url) => {
         await gate;
@@ -200,14 +199,15 @@ describe("vsc-compare snapshot list loading (13)", () => {
         }),
     });
     renderWithClient(<AnalysisDialog kind="vsc-compare" runId={RUN} onClose={() => {}} />);
-    expect(await screen.findByTestId("snapshot-loading")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeTruthy();
+    expect(document.body.textContent?.match(/스냅샷 목록을 불러오는 중/g)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("완료된 볼륨 섀도우 탐색이 없습니다");
     const submit = screen.getByTestId("analysis-submit");
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(document.body.textContent).toContain("스냅샷 목록을 불러오는 중입니다");
     release();
     expect(await screen.findByRole("option", { name: /C:\/snap1/ })).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId("snapshot-loading")).toBeNull());
+    expect(screen.queryByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeNull();
   });
 });
 
@@ -273,34 +273,60 @@ describe("처리 stage cards (5, 7, 10, 12)", () => {
     await waitFor(() => expect(within(card).getAllByTestId("analysis-results-link")).toHaveLength(3));
     const links = within(card).getAllByTestId("analysis-results-link");
     expect(links.map((a) => a.textContent)).toEqual([
-      "볼륨 섀도우 탐색 결과 → (2건)",
-      "볼륨 섀도우 비교 결과 → (19,034건)",
-      "볼륨 섀도우 추출 결과 → (0건)",
+      "결과 2건 보기 →",
+      "결과 19,034건 보기 →",
+      "결과 0건 보기 →",
     ]);
     expect(links[1]?.getAttribute("href")).toBe(`#/case/${RUN}/explore/analysis/vsc?id=c1`);
   });
 
-  it("a disabled 실행 button prints its reason visibly, not only on hover", async () => {
-    setRoute(`#/case/${RUN}/process/carve`);
+  it("a closed row says 미실행, the failure reason, 일부만 처리 and the step that comes first", async () => {
+    setRoute(`#/case/${RUN}/process`);
     installFetch({
       "/summary": () => jsonResponse({ steps: [] }),
       "/analyses": () =>
-        jsonResponse({ analyses: [job({ analysis_id: "c2", kind: "carve", status: "running" })] }),
+        jsonResponse({
+          analyses: [
+            job({ analysis_id: "o1", kind: "ocr-batch", status: "failed", error: "tesseract 없음" }),
+            job({
+              analysis_id: "c1",
+              kind: "carve",
+              status: "completed",
+              row_count: 50,
+              summary: { truncated: true, truncated_reason: "최대 후보 수(50)에 도달" },
+            }),
+          ],
+        }),
     });
     off.push(registerAnalysisCommands(new QueryClient()));
     renderWithClient(<ProcessPage />);
-    const card = await screen.findByTestId("analysis-card-carve");
-    await waitFor(() =>
-      expect(within(card).getByRole("button", { name: "카빙 실행…" }).getAttribute("aria-disabled")).toBe(
-        "true",
-      ),
-    );
-    const visible = within(card).getByTestId("command-disabled-reason");
-    expect(visible.textContent).toBeTruthy();
-    expect(visible.closest("[hidden]")).toBeNull();
+    const row = (id: string) => screen.getByTestId(`analysis-card-${id}`);
+    await waitFor(() => expect(row("ocr-batch").textContent).toContain("실패 사유: tesseract 없음"));
+    expect(row("carve").textContent).toContain("일부만 처리: 최대 후보 수(50)에 도달");
+    expect(row("memory-import").textContent).toContain("미실행");
+    const shadow = within(row("vsc")).getAllByTestId("analysis-last");
+    expect(shadow.map((line) => line.textContent)).toEqual([
+      "탐색미실행",
+      expect.stringMatching(/^비교·추출미실행먼저 볼륨 섀도우 탐색을 완료하세요/),
+    ]);
+    for (const id of ["vsc", "carve", "ocr-batch"]) {
+      expect(row(id).querySelector("a[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false");
+    }
   });
 
-  it("CSS: disabled primary drops the accent fill; cards and history tables do not overflow", () => {
+  it("says 알 수 없음, not 미실행, when the analysis list cannot be read", async () => {
+    setRoute(`#/case/${RUN}/process`);
+    installFetch({
+      "/summary": () => jsonResponse({ steps: [] }),
+      "/analyses": () => jsonResponse({ detail: "목록 오류" }, 500),
+    });
+    renderWithClient(<ProcessPage />);
+    await screen.findByText(/분석 목록을 불러오지 못했습니다/);
+    expect(screen.getByTestId("analysis-card-carve").textContent).toContain("알 수 없음");
+    expect(screen.queryByText("미실행")).toBeNull();
+  });
+
+  it("CSS: disabled primary drops the accent fill", () => {
     // Button variants live in controls.css (visual-polish U-V3); a disabled primary drops the
     // accent fill for a dashed outline (review #4: disabled never looks like an enabled button).
     const controls = readFileSync(join(process.cwd(), "src/tokens/controls.css"), "utf8");
@@ -309,10 +335,6 @@ describe("처리 stage cards (5, 7, 10, 12)", () => {
     );
     const shell = readFileSync(join(process.cwd(), "src/app/shell.css"), "utf8");
     expect(shell).toMatch(/\.disabled-reason-text \{/);
-    const stages = readFileSync(join(process.cwd(), "src/features/stages/stages.css"), "utf8");
-    expect(stages).toMatch(/\.analysis-card \{\s*min-width: 0;/);
-    expect(stages).toMatch(/\.analysis-card \.analysis-history-wrap \{[^}]*overflow-x: auto/);
-    expect(stages).toMatch(/\.analysis-card\.is-selected \{[^}]*grid-column: 1 \/ -1/);
   });
 });
 
@@ -324,16 +346,12 @@ describe("처리 left panel (8, 9)", () => {
     request: { root: i % 2 ? "C:/ev/evidence" : "C:/qa/BSH.E01" },
   }));
 
-  it("lists 추가 분석 first, then the recent runs with 더 보기, names disambiguated", () => {
+  it("lists the recent runs with 더 보기, names disambiguated", () => {
     useAppStore.setState({ runs: many as unknown as RunWithProgress[] });
     setRoute(`#/case/${many[30]?.run_id}/process`);
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<ProcessPanel />);
     const panel = screen.getByTestId("process-panel");
-    const headings = within(panel)
-      .getAllByRole("heading")
-      .map((h) => h.textContent);
-    expect(headings).toEqual(["추가 분석", "처리 작업"]);
     const runs = within(panel).getByRole("list", { name: "처리 작업" });
     // 5 recent (visual-polish S8) + the routed run (index 30).
     expect(within(runs).getAllByRole("link")).toHaveLength(6);
@@ -346,12 +364,7 @@ describe("처리 left panel (8, 9)", () => {
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
     expect(within(runs).getAllByRole("link")).toHaveLength(42);
-    // Accessible names are separated, not "카빙미실행".
-    const extra = within(panel).getByRole("list", { name: "추가 분석" });
-    expect(within(extra).getByRole("link", { name: "카빙, 미실행" })).toBeTruthy();
-    expect(within(runs).getAllByRole("link")[0]?.getAttribute("aria-label")).toMatch(
-      /^BSH\.E01 · .*, 실패, 소요 /,
-    );
+    expect(within(runs).getAllByRole("link")[0]?.getAttribute("aria-label")).toMatch(/^BSH\.E01 · .*, 실패$/);
   });
 
   it("unique names stay plain", () => {

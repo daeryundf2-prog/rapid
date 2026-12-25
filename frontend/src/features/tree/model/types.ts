@@ -71,7 +71,6 @@ export interface TreeModelInput {
   tree?: RunTree;
   review?: ReviewCounts;
   saved?: SavedSearch[];
-  live?: { active: boolean; completed: number | null; total: number | null };
   onOpenSavedSearch?: (search: SavedSearch) => void;
   /** `GET /api/runs/{id}/dashboard` evidence_source (X2/X17). */
   evidence?: EvidenceSource;

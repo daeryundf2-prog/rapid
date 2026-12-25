@@ -7,7 +7,12 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from .classification import cloud_family
-from .constants import CLOUD_PROVIDER_EXPORTS, PARSER_VERSION, PROVIDER_NAME
+from .constants import (
+    CLOUD_PROVIDER_EXPORTS,
+    EXPORT_NOT_CHECKED,
+    PARSER_VERSION,
+    PROVIDER_NAME,
+)
 from .google_takeout import (
     build_google_takeout_parser_manifest,
     google_takeout_review_profile,
@@ -135,6 +140,7 @@ def build_record(
             "source_index": source_index,
             "source_hashes": dict(source_hashes),
             "cloud_family": family,
+            "legal_limitations": [EXPORT_NOT_CHECKED],
             **detail_payload,
         },
     )

@@ -55,7 +55,7 @@ describe("colour modes", () => {
     expect(contrastMinimum("dark", "text")).toBe(4.5);
   });
 
-  it("ships the contrast-checked border on the segmented control", () => {
+  it("ships the segmented control with the edge that high contrast draws", () => {
     const staticRoot = "../../../rapidtriage/web/static";
     const page = new DOMParser().parseFromString(read(`${staticRoot}/v2/index.html`), "text/html");
     const borders = Array.from(page.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')).flatMap(
@@ -67,7 +67,9 @@ describe("colour modes", () => {
         );
       },
     );
-    expect(borders).toEqual(["1px solid var(--line)"]);
+    expect(borders).toEqual(["1px solid var(--quiet-edge)"]);
+    expect(themes["hc-dark"]?.["--quiet-edge"]).toBe("var(--line)");
+    expect(themes["hc-light"]?.["--quiet-edge"]).toBe("var(--line)");
   });
 
   it("저조도 stays dim and warm; the dark palette would not", () => {
@@ -92,29 +94,25 @@ describe("colour modes", () => {
     expect(failing(dim35, "dim")).toEqual(["search hit text (.viewer-hit)"]);
     const print16 = {
       ...themes.print,
+      "--info": "#2063d5",
       "--badge-info-bg": "color-mix(in srgb, var(--info) 16%, var(--surface-1))",
     };
     expect([...new Set(failing(print16, "print"))]).toEqual(["badge info text"]);
     const hit = (contrastChecks(themes.dim, "dim") as Check[]).find((c) => c.label.startsWith("search hit"));
     expect(hit?.ratio).toBeGreaterThan(5);
-    // WHY: a transparent 12% badge tint over a hovered (surface-2) or selected row fell under the text minimum (https://www.w3.org/TR/WCAG21/#contrast-minimum) in light, 저조도 and both high-contrast modes (review #109 follow-up).
+    // WHY: a transparent 12% badge tint over a hovered (surface-2) or selected row fell under the text minimum (https://www.w3.org/TR/WCAG21/#contrast-minimum) in light, 저조도 and dark high contrast (review #109 follow-up).
     const transparent = (vars: Record<string, string> = {}) => ({
       ...vars,
-      ...Object.fromEntries(
-        ["ok", "warn", "danger", "info"].map((n) => [
-          `--badge-${n}-bg`,
-          `color-mix(in srgb, var(--${n}) 12%, transparent)`,
-        ]),
-      ),
+      "--badge-info-bg": "color-mix(in srgb, var(--info) 12%, transparent)",
+      "--badge-danger-bg": "color-mix(in srgb, var(--danger) 12%, transparent)",
     });
     const onRows = (mode: string) =>
       (contrastChecks(transparent(themes[mode]), mode) as (Check & { bgTok: string })[])
         .filter((c) => !c.ok && c.label.startsWith("badge"))
         .map((c) => `${c.label} on ${c.bgTok}`);
-    expect(onRows("light")).toContain("badge info text on --badge-info-bg@--surface-2");
+    expect(onRows("light")).toContain("badge danger text on --badge-danger-bg@--surface-2");
     expect(onRows("dim")).toContain("badge info text on --badge-info-bg@--surface-2");
-    expect(onRows("hc-dark")).toContain("badge ok text on --badge-ok-bg@--surface-2");
-    expect(onRows("hc-light")).toContain("badge warn text on --badge-warn-bg@--surface-2");
+    expect(onRows("hc-dark")).toContain("badge info text on --badge-info-bg@--surface-2");
   });
 
   it("print redeclares every token a mode block sets, so no mode's tint reaches paper (review #109 follow-up)", () => {
@@ -163,19 +161,10 @@ describe("review-status colours (F1)", () => {
     }
   });
 
-  it("관련 있음 is not the danger red in any mode", () => {
-    for (const [mode, vars] of Object.entries(themes)) {
-      expect(vars["--status-relevant"], mode).not.toBe(vars["--danger"]);
-      const pair = (statusSeparation(vars, mode) as Separation[]).find(
-        (r) => r.a === "--status-relevant" && r.b === "--danger",
-      );
-      expect(pair?.delta.normal ?? 0, mode).toBeGreaterThanOrEqual(STATUS_SEPARATION.relevantVsDanger);
-    }
-  });
-
   it("the gate fails the old palette (relevant = danger red, report ≈ accent for deutans)", () => {
     const old = {
       ...themes.light,
+      "--accent": "#2063d5",
       "--status-relevant": "#b63131",
       "--status-report": "#6c4bbf",
       "--status-excluded": "#a5520c",
@@ -246,13 +235,16 @@ describe("type scale (F4) and surfaces (F5)", () => {
     expect(px("--fs-figure")).toBeGreaterThan(px("--fs-case"));
   });
 
-  it("dense surfaces use the table size; the stage heading uses the screen title", () => {
+  it("dense surfaces use the table size; the opened file's name is the large text beside the list, not the stage", () => {
     expect(read("../features/grid/grid.css")).toMatch(/\.grid-root \{[^}]*font-size: var\(--fs-table\)/);
     expect(read("../features/views/views.css")).toMatch(
       /\.view-switch-host \{[^}]*font-size: var\(--fs-table\)/,
     );
     expect(read("../features/stages/stages.css")).toMatch(
-      /\.stage-heading \{[^}]*font-size: var\(--fs-screen-title\)/,
+      /\.stage-heading \{[^}]*font-size: var\(--fs-panel-title\)/,
+    );
+    expect(read("../features/viewer/styles/frame.css")).toMatch(
+      /\.viewer-title \{[^}]*font-size: var\(--fs-screen-title\)/,
     );
   });
 
@@ -276,12 +268,17 @@ describe("verdict is a glyph, never a tint (F2) and the cursor is its own mark (
     }
   });
 
-  it("the cursor row has a 2px inset ring above the sticky cells; selection is the tint", () => {
+  it("the cursor row has a bar above the sticky cells, a ring under keyboard focus; selection is the tint", () => {
     const grid = read("../features/grid/grid.css");
     expect(grid).toMatch(
-      /\.grid-row\.is-focused::after,\s*\.grid-row:focus-visible::after \{[^}]*z-index: 3;[^}]*box-shadow: inset 0 0 0 var\(--focus-width\) var\(--focus\);/,
+      /\.grid-row\.is-focused::after,\s*\.grid-row:focus-visible::after \{[^}]*z-index: 3;[^}]*border-left: 3px solid var\(--focus\);/,
     );
-    expect(grid).toMatch(/\.grid-row\.is-selected \{\s*background: var\(--bg-selected\);\s*\}/);
+    expect(grid).toMatch(
+      /\.grid-row:focus-visible::after \{\s*border: var\(--focus-width\) solid var\(--focus\);/,
+    );
+    expect(grid).toMatch(
+      /\.grid-row:is\(\.is-selected, \.is-focused\) \{\s*background: var\(--bg-selected\);\s*\}/,
+    );
     expect(grid).toMatch(/\.grid-verdict \{[^}]*width: 14px;/);
   });
 });

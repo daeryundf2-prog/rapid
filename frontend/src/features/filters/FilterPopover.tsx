@@ -6,7 +6,6 @@ import { Icon } from "../../icons";
 import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { emit, filterApplied } from "../../telemetry/telemetry";
 import { zoneName } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
@@ -23,7 +22,7 @@ import {
 } from "./conditionMemory";
 import { FilterDateTime } from "./FilterDateTime";
 import { timeRangeText } from "./filterModel";
-import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
+import { emitFilterApplied, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import { typeOptionsFor } from "./typeLabels";
 
@@ -44,9 +43,6 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const tagOptions = useFilterStore((s) => s.tagOptions);
   const patch = useFilterStore((s) => s.patchFilters);
   const typeCounts = useFilterStore((s) => s.typeCounts);
-  const report = useFilterStore((s) => s.report);
-  const onConditionApplied = () =>
-    emit(filterApplied("condition", filterReportScope(report), filterReportCount(report)));
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
   const { reversed } = orderedRange(filters.from, filters.to);
@@ -115,7 +111,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
                 checked={filters.types.includes(type.id)}
                 onChange={() => {
                   patch({ types: toggle(filters.types, type.id) });
-                  onConditionApplied();
+                  emitFilterApplied("condition");
                 }}
               />
               <span className="filter-type-text">
@@ -164,7 +160,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           onCommit={(value) => {
             if (value && !filters.tags.includes(value)) {
               patch({ tags: [...filters.tags, value] });
-              onConditionApplied();
+              emitFilterApplied("condition");
             }
           }}
         />
@@ -183,7 +179,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
             const ext = value.trim().replace(/^\.+/, "").toLowerCase();
             if (ext && !filters.ext.includes(ext)) {
               patch({ ext: [...filters.ext, ext] });
-              onConditionApplied();
+              emitFilterApplied("condition");
             }
           }}
         />
@@ -195,7 +191,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           placeholder="경로 일부"
           onCommit={(value) => {
             patch({ path: value.trim() });
-            onConditionApplied();
+            emitFilterApplied("condition");
           }}
         />
       </div>
@@ -222,9 +218,6 @@ const GRADE_CHOICES: Array<{ value: Grade | undefined; label: string }> = [
 export function FlagConditions() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
-  const report = useFilterStore((s) => s.report);
-  const onFlagApplied = () =>
-    emit(filterApplied("flag", filterReportScope(report), filterReportCount(report)));
   const catalog = useCatalog();
   const [query, setQuery] = useState("");
   const selected = filters.flags ?? [];
@@ -247,7 +240,7 @@ export function FlagConditions() {
             aria-pressed={filters.flagGrade === choice.value}
             onClick={() => {
               patch({ flagGrade: choice.value });
-              onFlagApplied();
+              emitFilterApplied("flag");
             }}
           >
             {choice.label}
@@ -277,7 +270,7 @@ export function FlagConditions() {
                     ? selected.filter((id) => id !== rule.id)
                     : [...selected, rule.id],
                 });
-                onFlagApplied();
+                emitFilterApplied("flag");
               }}
             />
             <span className="filter-type-text">
@@ -313,7 +306,7 @@ function RecentRanges({ onPick }: { onPick: (range: TimeRange) => void }) {
           <button
             key={`${range.from ?? ""}|${range.to ?? ""}`}
             type="button"
-            className="grid-btn grid-btn-quiet"
+            className="button ghost push-end"
             aria-label={`최근 시간 범위 적용: ${text}`}
             onClick={() => onPick(range)}
           >
@@ -346,7 +339,7 @@ export function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) 
             <li key={saved.name} className="filter-saved-item">
               <button
                 type="button"
-                className="grid-btn grid-btn-quiet"
+                className="button ghost push-end"
                 aria-describedby={familyOff ? `${noteId}-${index}` : undefined}
                 onClick={() => onApply(saved)}
               >
@@ -374,9 +367,6 @@ export function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) 
 }
 
 export function DisplaySection({ display }: { display: DisplaySettings }) {
-  const report = useFilterStore((s) => s.report);
-  const onDisplayApplied = () =>
-    emit(filterApplied("display", filterReportScope(report), filterReportCount(report)));
   return (
     <fieldset className="popover-section filter-display" aria-label="표시">
       <legend className="popover-title">표시</legend>
@@ -387,7 +377,7 @@ export function DisplaySection({ display }: { display: DisplaySettings }) {
             value={display.preset}
             onChange={(event) => {
               display.onPreset(event.target.value as GridPreset);
-              onDisplayApplied();
+              emitFilterApplied("display");
             }}
           >
             {(Object.keys(PRESET_LABELS) as GridPreset[]).map((id) => (
@@ -403,7 +393,7 @@ export function DisplaySection({ display }: { display: DisplaySettings }) {
             value={display.density}
             onChange={(event) => {
               display.onDensity(event.target.value as Density);
-              onDisplayApplied();
+              emitFilterApplied("display");
             }}
           >
             {(Object.keys(DENSITY_LABELS) as Density[]).map((id) => (

@@ -29,20 +29,12 @@ export interface HexRow {
   ascii: string;
 }
 
-export interface SqliteColumnDetail {
-  name?: string;
-  type?: string;
-  notnull?: boolean | number;
-  pk?: boolean | number;
-}
-
 export interface SqlitePreviewTable {
   name: string;
   row_count?: number | null;
   rows_status?: "read" | "time-budget-exceeded" | "error";
   column_count?: number;
   columns?: string[];
-  column_details?: SqliteColumnDetail[];
   primary_key_columns?: string[];
 }
 
@@ -51,7 +43,6 @@ export interface SqliteSidecarInfo {
   size_bytes?: number;
   header?: {
     status?: string;
-    magic_hex?: string;
     page_size?: number | string;
     estimated_frame_count?: number;
   };
@@ -150,7 +141,6 @@ export interface EmailMessage {
   date_iso?: string;
   message_id?: string;
   in_reply_to?: string;
-  references?: string;
   share_links?: EmailShareLink[];
   attachments?: EmailAttachment[];
   attachment_count?: number;
@@ -221,7 +211,6 @@ export interface MediaPreviewPayload {
 export interface JsonPreviewPayload {
   summary?: unknown;
   item_count?: number;
-  item_limit?: number;
   truncated?: boolean;
   line_info?: {
     records?: Array<{ line: number; keys: string[] }>;
@@ -266,7 +255,6 @@ export interface SourcePreview {
   viewer_limitations?: string[];
   viewer_metadata?: { source_format?: string; strategy?: string; preview_status?: string; parser?: string };
   hex?: { rows?: HexRow[]; bytes_read?: number; truncated?: boolean };
-  image_url?: string;
   image?: ImagePreviewPayload;
   sqlite?: SqlitePreviewPayload;
   email?: EmailPreviewPayload;
@@ -294,11 +282,8 @@ export interface SourceMetadata {
 export interface HexRange {
   offset: number;
   offset_hex: string;
-  end_offset_exclusive: number;
-  length_returned: number;
   size: number;
   rows: HexRow[];
-  range_hashes?: { sha256?: string };
   citation?: string;
 }
 
@@ -316,7 +301,6 @@ export interface SqliteTablePage {
     total: number | null;
     has_next: boolean;
     next_offset: number | null;
-    max_page_rows: number;
   };
 }
 
@@ -371,17 +355,14 @@ export interface OcrQueue {
 export interface OcrTranslation {
   summary?: {
     ocr_sidecar_present?: boolean;
-    translation_sidecar_present?: boolean;
     translation_required?: boolean;
   };
   side_by_side_review?: Array<{
     role: string;
     label: string;
     language_hint?: string;
-    sidecar_name?: string;
     text?: string;
     truncated?: boolean;
-    character_count?: number;
   }>;
 }
 
@@ -474,11 +455,7 @@ export interface SourceText {
   redacted: boolean;
 }
 
-/**
- * At most `maxBytes` (server cap 2 MiB, SOURCE_TEXT_MAX_BYTES) of the original as text, decoded
- * and redacted by the server exactly as its text preview is. The console's text views read this;
- * only 원본 열기 hands out raw bytes.
- */
+/** WHY: the server caps the text of an evidence file at 2 MiB (SOURCE_TEXT_MAX_BYTES) and redacts it like the preview; only 원본 받기 hands out raw bytes. */
 export function fetchSourceText(
   runId: string,
   path: string,
@@ -751,7 +728,7 @@ export async function fetchSourceImage(
     return type.startsWith("image/") ? blob : blob.slice(0, blob.size, "application/octet-stream");
   }
   if (blob.size > SVG_INLINE_MAX_BYTES) {
-    throw new Error("SVG가 8 MB를 넘어 화면에 표시하지 않습니다. 원본 열기로 내려받아 확인하세요.");
+    throw new Error("SVG가 8 MB를 넘어 화면에 표시하지 않습니다. 원본 받기로 내려받아 확인하세요.");
   }
   const svg = blob.slice(0, blob.size, "image/svg+xml");
   return new Promise<string>((resolve, reject) => {

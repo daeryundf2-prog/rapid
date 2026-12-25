@@ -154,6 +154,10 @@ def run_cloud_api_collection(
         "cloud_api_provider_scope_profile": provider_scope_profile,
         "requests": collected,
         "skipped": skipped,
+        "limitations": [
+            "The responses cover the listed requests only; that every page, change (delta), deleted or retained object "
+            "of the account was returned is not shown.",
+        ],
         "import_guidance": "Run `rapidtriage artifacts OUTPUT_DIR/responses --kind cloud-export` to normalize supported JSON responses.",
     }
     output_path = output_dir / (

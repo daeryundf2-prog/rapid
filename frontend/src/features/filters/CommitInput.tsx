@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCommittedText } from "./useCommittedText";
 
 const COMMIT_DEBOUNCE_MS = 250;
 
@@ -15,26 +15,16 @@ export function CommitInput(props: {
   /** Label shown above the input (popover) instead of beside it (toolbar). */
   stacked?: boolean;
 }) {
-  const [text, setText] = useState(props.value);
-  const committed = useRef(props.value);
   const { onCommit, clearOnEnter } = props;
-  useEffect(() => {
-    const own = committed.current;
-    if (props.value === own || props.value === own.trim()) return;
-    committed.current = props.value;
-    setText(props.value);
-  }, [props.value]);
-  useEffect(() => {
-    if (clearOnEnter || text === committed.current) return;
-    const timer = setTimeout(() => {
-      committed.current = text;
-      onCommit(text);
-    }, COMMIT_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [text, onCommit, clearOnEnter]);
+  const { text, setText, committed } = useCommittedText(
+    props.value,
+    onCommit,
+    COMMIT_DEBOUNCE_MS,
+    clearOnEnter,
+  );
   return (
     <label className={`filter-field${props.stacked ? " is-stacked" : ""} ${props.className ?? ""}`}>
-      <span className={props.stacked ? "popover-title" : "sr-only"}>{props.label}</span>
+      <span className={props.stacked ? "popover-title" : "visually-hidden"}>{props.label}</span>
       <input
         type="text"
         value={text}

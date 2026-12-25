@@ -1,8 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { caseCommands } from "../commands/builtin";
 import { registerCommands, resetCommandRegistry, runCommand } from "../commands/registry";
+import { renderWithClient } from "../features/grid/testSupport";
 import { TREE_DRAWER_KEY } from "../state/slices/overlays";
 import { treePanelHidden, treePanelKind } from "../state/slices/prefs";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -88,7 +89,7 @@ describe("tree drawer state", () => {
 describe("Layout below 900px", () => {
   it("gives the page the whole width and opens the panel from the stage rail", async () => {
     stubWindowWidth(500);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     const drawer = screen.getByTestId("tree-drawer");
     const toggle = screen.getByTestId("tree-drawer-toggle");
     expect(screen.getByTestId("workbench-shell").dataset.tree).toBe("drawer");
@@ -113,7 +114,7 @@ describe("Layout below 900px", () => {
 
   it("closes on a destination picked inside it, not on a stage switch", () => {
     stubWindowWidth(720);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     const focusHeading = () => (screen.getByTestId("tree-drawer").querySelector("h1") as HTMLElement).focus();
     act(() => s().setOverlay("treeDrawer", true));
     focusHeading();
@@ -128,7 +129,7 @@ describe("Layout below 900px", () => {
 
   it("keeps a navigation made elsewhere from closing it", () => {
     stubWindowWidth(720);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     act(() => s().setOverlay("treeDrawer", true));
     screen.getByTestId("tree-drawer-toggle").focus();
     act(() => s().navigate({ runId: "r1", collection: "timeline" }));
@@ -141,7 +142,7 @@ describe("Layout from 900px: the foldable panel (F24)", () => {
 
   it("keeps the panel beside a browsing view; Alt+0's command folds it to the strip and back", async () => {
     stubWindowWidth(1024);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     expect(screen.queryByTestId("tree-drawer")).toBeNull();
     expect(screen.queryByTestId("tree-drawer-toggle")).toBeNull();
     expect(region().hidden).toBe(false);
@@ -170,7 +171,7 @@ describe("Layout from 900px: the foldable panel (F24)", () => {
 
   it("starts folded on timeline and search, open on the review board; each kind keeps its own pin", async () => {
     stubWindowWidth(1280);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     act(() => s().navigate({ runId: "r1", collection: "timeline" }));
     expect(region().hidden).toBe(true);
     // No tree mounted in this test: the strip names the view.
@@ -222,7 +223,7 @@ describe("Layout below 600px: list ↔ detail (F23)", () => {
 
   it("a tap on the row text opens the full-width detail; 목록으로 closes it, checkbox taps stay in the list", async () => {
     stubWindowWidth(390);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     act(() => {
       useAppStore.setState({ viewerTarget: target as never });
     });
@@ -247,7 +248,7 @@ describe("Layout below 600px: list ↔ detail (F23)", () => {
 
   it("from 600px a row tap keeps the side drawer closed (keyboard J/K browsing stays in the list)", async () => {
     stubWindowWidth(1024);
-    render(<Layout />);
+    renderWithClient(<Layout />);
     act(() => {
       useAppStore.setState({ viewerTarget: target as never });
     });

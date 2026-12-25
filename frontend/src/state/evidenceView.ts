@@ -11,35 +11,47 @@ import {
   storedPathText,
 } from "../utils/evidencePath";
 import { flatValue } from "../utils/flatValue";
+import { useArtifactRunRevision } from "./hooks";
+import { artifactRunRevision } from "./slices/runs";
 import { useAppStore } from "./store";
 
 export const useEvidenceViews = create<Record<string, EvidenceView>>(() => ({}));
 
-const loads = new Map<string, Promise<void>>();
+const loads = new Map<string, { revision: string | null; done: Promise<void> }>();
 
-async function load(runId: string): Promise<void> {
-  try {
-    const paths = await api<EvidencePaths & { final: boolean }>(
-      `/api/runs/${encodeURIComponent(runId)}/evidence-paths`,
-    );
-    useEvidenceViews.setState({ [runId]: evidenceView(paths) });
-    // WHY: a run that is still extracting its evidence does not know yet which files were deleted.
-    if (!paths.final) loads.delete(runId);
-  } catch {
-    loads.delete(runId);
-  }
+export function resetEvidenceView(runId: string): void {
+  loads.delete(runId);
+  useEvidenceViews.setState(({ [runId]: _replaced, ...views }) => views, true);
 }
 
 export function loadEvidenceView(runId: string): Promise<void> {
-  const pending = loads.get(runId) ?? load(runId);
-  loads.set(runId, pending);
-  return pending;
+  const revision = artifactRunRevision(useAppStore.getState(), runId);
+  const known = loads.get(runId);
+  if (known?.revision === revision) return known.done;
+  if (known) resetEvidenceView(runId);
+  const load = {
+    revision,
+    done: api<EvidencePaths & { final: boolean }>(`/api/runs/${encodeURIComponent(runId)}/evidence-paths`)
+      .then((paths) => {
+        if (loads.get(runId) !== load) return;
+        useEvidenceViews.setState({ [runId]: evidenceView(paths) });
+        // WHY: a run that is still extracting its evidence does not know yet which files were deleted.
+        if (!paths.final) loads.delete(runId);
+      })
+      .catch(() => {
+        if (loads.get(runId) === load) loads.delete(runId);
+      }),
+  };
+  loads.set(runId, load);
+  return load.done;
 }
 
 export function useEvidenceView(runId: string | null | undefined): EvidenceView | undefined {
+  const revision = useArtifactRunRevision(runId ?? null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a replaced result has its own names
   useEffect(() => {
     if (runId) void loadEvidenceView(runId);
-  }, [runId]);
+  }, [runId, revision]);
   return useEvidenceViews((views) => (runId ? views[runId] : undefined));
 }
 

@@ -10,7 +10,7 @@ import { formatElapsed, progressText, staleText } from "./runProgressText";
 import "../components/status.css";
 import { Icon } from "../icons";
 import { serializeRoute } from "../router";
-import { useRuns, useTimezone } from "../state/hooks";
+import { useRoute, useRuns, useTimezone } from "../state/hooks";
 import { isRunActive } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
 import { tzOffsetLabel } from "../utils/time";
@@ -31,6 +31,7 @@ function useNow(active: boolean): number {
 }
 
 function RunProgress({ run }: { run: RunWithProgress }) {
+  const onProcess = useRoute().route.collection === "process";
   const active = isRunActive(run);
   const now = useNow(active);
   const started = run.created_at ? Date.parse(run.created_at) : Number.NaN;
@@ -121,13 +122,15 @@ function RunProgress({ run }: { run: RunWithProgress }) {
         <span className="status-group status-actions">
           {active ? (
             <>
-              <a
-                className="button ghost"
-                href={serializeRoute({ runId: run.run_id, collection: "process" })}
-                data-testid="run-plan-open"
-              >
-                진행 상세…
-              </a>
+              {onProcess ? null : (
+                <a
+                  className="button ghost"
+                  href={serializeRoute({ runId: run.run_id, collection: "process" })}
+                  data-testid="run-plan-open"
+                >
+                  진행 상세…
+                </a>
+              )}
               <CommandButton command="case.cancel" label="취소" variant="ghost" testId="run-cancel" />
             </>
           ) : null}
@@ -156,29 +159,6 @@ const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
   ["Europe/London", "런던"],
 ];
 
-/** "시간대 UTC+09:00" with a select that changes the global display timezone (X4). */
-export function TimezoneControl() {
-  const { timezone, setTimezone } = useTimezone();
-  const known = TZ_OPTIONS.some(([value]) => value === timezone);
-  return (
-    <label className="status-tz" data-testid="status-tz">
-      <span>시간대 {tzOffsetLabel(timezone)}</span>
-      <select aria-label="표시 시간대" value={timezone} onChange={(event) => setTimezone(event.target.value)}>
-        {known ? null : <option value={timezone}>{timezone}</option>}
-        {TZ_OPTIONS.map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-/**
- * Narrow windows (F22): the timezone moves behind one small menu so the run status and the
- * error count keep their room; the trigger still names the zone ("UTC+09:00").
- */
 export function TimezoneMenu() {
   const { timezone, setTimezone } = useTimezone();
   const known = TZ_OPTIONS.some(([value]) => value === timezone);
@@ -197,7 +177,7 @@ export function TimezoneMenu() {
         }))}
       >
         <Icon name="clock" />
-        <span>{tzOffsetLabel(timezone).replace(/^UTC/, "")}</span>
+        <span>{tzOffsetLabel(timezone)}</span>
       </MenuButton>
     </span>
   );
@@ -218,11 +198,7 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar" data-testid="statusbar">
-      {currentRun ? (
-        <RunProgress key={currentRun.run_id} run={currentRun} />
-      ) : (
-        <span data-testid="status-run-count">케이스 {runs.length}건</span>
-      )}
+      {currentRun ? <RunProgress key={currentRun.run_id} run={currentRun} /> : null}
       {activeCount > 0 && (!currentRun || !isRunActive(currentRun)) ? (
         <span>실행 중 처리 작업 {activeCount}건</span>
       ) : null}
@@ -231,7 +207,6 @@ export function StatusBar() {
       <ContextHint />
       <span className="statusbar-spacer" />
       <ServerActor />
-      <TimezoneControl />
       <TimezoneMenu />
       <StatusSep />
       <span className="status-connection-wrap">

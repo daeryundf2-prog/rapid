@@ -7,15 +7,16 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
+import { WaitPanel } from "../../components/WaitPanel";
 import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
-import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
+import { BUNDLE_LIMIT, OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
+import { useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
 import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
@@ -32,12 +33,7 @@ const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.Data
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
-  const caseQuery = useQuery({
-    queryKey: ["case", caseId],
-    queryFn: () => getCase(caseId as string),
-    enabled: Boolean(caseId),
-    retry: false,
-  });
+  const caseQuery = useCaseDetail(caseId);
   const hashes = caseQuery.data ? hashCheck(caseQuery.data.evidence) : null;
   return (
     <ul className="report-checklist" aria-label="증거 해시 점검">
@@ -113,7 +109,7 @@ export function ReportPage() {
         <h2 id="report-check-title">보고 전 점검</h2>
         <ReportEvidenceHashCheck runId={runId} />
         {reloadingBoard ? (
-          <p className="analysis-desc">판정 목록을 불러오는 중…</p>
+          <WaitPanel label="판정 목록을 불러오는 중…" />
         ) : !check ? (
           <ErrorState
             message={`판정 목록을 불러오지 못했습니다. ${errorText(board.error)}`}
@@ -189,7 +185,7 @@ export function ReportPage() {
           </ul>
         )}
         {message ? (
-          <p className={`report-check-message${message.tone === "error" ? " is-error" : ""}`}>
+          <p className={`report-check-message${message.tone === "error" ? " error-text" : ""}`}>
             {message.text}
           </p>
         ) : null}
@@ -231,26 +227,51 @@ export function ReportPage() {
           >
             보고서 내보내기…
           </ReasonButton>
-          <p className="report-export-audience">{REPORT_ACTION.audience}</p>
+          <p className="report-export-note">
+            {REPORT_ACTION.audience}용: {REPORT_ACTION.contents} ({REPORT_ACTION.file})
+          </p>
         </div>
-        <h3 className="report-export-more">다른 형식</h3>
-        <ul className="report-export-list">
-          {OTHER_EXPORT_ACTIONS.map((action) => (
-            <li key={action.commandId}>
-              <CommandButton command={action.commandId} label={`${action.label} 내보내기`} />
-              <p className="report-export-audience">{action.audience}</p>
-              {action.kind === "reviewer-bundle" ? <BundleHash runId={runId} /> : null}
-            </li>
-          ))}
-        </ul>
+        <h3 className="report-export-more" id="report-formats-title">
+          다른 형식
+        </h3>
+        <table className="data-table is-dense report-formats" aria-labelledby="report-formats-title">
+          <thead>
+            <tr>
+              <th scope="col">형식</th>
+              <th scope="col">들어 있는 것</th>
+              <th scope="col">받는 사람</th>
+              <th scope="col">파일</th>
+              <th scope="col">
+                <span className="visually-hidden">내보내기</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {OTHER_EXPORT_ACTIONS.map((action) => (
+              <tr key={action.commandId}>
+                <th scope="row">{action.label}</th>
+                <td>{action.contents}</td>
+                <td>{action.audience}</td>
+                <td>{action.file}</td>
+                <td>
+                  <CommandButton
+                    command={action.commandId}
+                    label="내보내기"
+                    accessibleName={`${action.label} 내보내기`}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="report-export-note">{BUNDLE_LIMIT}</p>
+        <BundleHash runId={runId} />
         <h3 className="report-export-more">내보내기 이력</h3>
         <ExportHistory runId={runId} />
       </section>
 
       <details
         className="stage-section report-outputs"
-        id="report-outputs"
-        tabIndex={-1}
         open={outputsOpen}
         onToggle={(event) => setOutputsOpen(event.currentTarget.open)}
       >

@@ -1,9 +1,11 @@
 import { Component, type ReactNode } from "react";
+import { LiveRegion } from "../a11y";
 import { ErrorState } from "../features/views/ViewState";
 
 export interface ErrorBoundaryProps {
   label?: string;
   resetKey?: unknown;
+  outermost?: boolean;
   children: ReactNode;
 }
 
@@ -38,6 +40,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const label = this.props.label ?? "화면";
     return (
       <div className="error-boundary">
+        {this.props.outermost ? <LiveRegion /> : null}
         <ErrorState message={errorMessage(label, this.state.error)} onRetry={this.reset} />
       </div>
     );

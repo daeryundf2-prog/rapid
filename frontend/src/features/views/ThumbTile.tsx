@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y/useSemanticElements: virtualized ARIA grid of tiles; cells are positioned divs, not a <table>
 
-import { type KeyboardEvent, type MouseEvent, memo, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useState } from "react";
 import { isArchiveEntryPath } from "../../api/viewer";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
@@ -36,7 +36,7 @@ function Thumb({ runId, path, size, video }: { runId: string; path: string; size
   return <span className="thumb-placeholder">{failed ? "미리 보기 없음" : "불러오는 중…"}</span>;
 }
 
-export const Tile = memo(function Tile({
+export function Tile({
   row,
   index,
   column,
@@ -110,4 +110,4 @@ export const Tile = memo(function Tile({
       </span>
     </div>
   );
-});
+}

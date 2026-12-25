@@ -82,12 +82,11 @@ export function useAutoHiddenColumns({
   // A column the user filters or sorts by stays (review P2-2), like one shown explicitly.
   const autoKeep = useMemo(
     () =>
-      autoHideKeep(
-        pinnedColumns,
-        columnFilters,
-        sorting.map((item) => item.id),
-      ),
-    [pinnedColumns, columnFilters, sorting],
+      autoHideKeep(pinnedColumns, columnFilters, [
+        ...sorting.map((item) => item.id),
+        ...orderedColumns.filter((c) => c.keepUniform).map((c) => c.id),
+      ]),
+    [pinnedColumns, columnFilters, sorting, orderedColumns],
   );
   const emptyIds = useMemo(
     () => emptyColumnIds(orderedColumns, loadedRows, { candidates: autoCandidates, keep: autoKeep }),

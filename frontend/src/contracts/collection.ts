@@ -182,6 +182,7 @@ export interface CollectionQuery {
     ocr?: boolean;
     keywordPacks?: string[];
     hideKnownGood?: boolean;
+    hideHashLists?: string[];
   };
 }
 

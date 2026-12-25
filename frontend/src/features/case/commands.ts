@@ -1,6 +1,7 @@
 import { runSampleCase } from "../../api/runs";
+import { registerCommand } from "../../commands/registry";
 import type { Command, CommandContext } from "../../contracts/command";
-import { navigate, registerCommand } from "../tree/adapter";
+import { navigate } from "../tree/adapter";
 import { caseLinkOf } from "./caseLink";
 import { useCaseDialogs } from "./dialogs";
 import {
@@ -158,6 +159,12 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
         const state = useSearchState.getState();
         state.setPopoverOpen(!state.popoverOpen);
       },
+    },
+    {
+      id: "search.hash-lists",
+      label: "해시 목록…",
+      group: "search",
+      run: () => dialogs().openDialog("hash-lists"),
     },
     {
       id: "search.save",

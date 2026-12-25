@@ -26,7 +26,7 @@ export function ReportStrip({
   return (
     <section className="report-strip" aria-label="보고서 초안">
       <div className="report-actions">
-        <button className="grid-btn" type="button" data-testid="report-toggle" onClick={toggle}>
+        <button className="button" type="button" data-testid="report-toggle" onClick={toggle}>
           원래 열로 돌아가기
         </button>
         <button

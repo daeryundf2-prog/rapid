@@ -23,22 +23,16 @@ describe("조건 줄 layout", () => {
     expect(rule(".filter-bar")).not.toMatch(/(^|[^-])height:/);
   });
 
-  it("lets the 조건 button shrink and ellipsise its applied summary before anything wraps away", () => {
+  it("lets the 조건 button shrink before anything wraps away", () => {
     expect(rule(".filter-row > .popover-anchor")).toMatch(/min-width:\s*0/);
     const trigger = rule(".filter-row .filter-trigger");
     expect(trigger).toMatch(/flex-shrink:\s*1/);
     expect(trigger).toMatch(/min-width:\s*0/);
-    const applied = rule(".filter-trigger-applied");
-    expect(applied).toMatch(/min-width:\s*0/);
-    expect(applied).toMatch(/text-overflow:\s*ellipsis/);
   });
 
   it("keeps the row end (count, 열 설정) whole and 조건 저장 · 조건 지우기 · count together", () => {
     expect(rule(".filter-row-end")).toMatch(/flex:\s*none/);
-    // Each has margin-left: auto (.grid-btn-quiet, .filter-row-end): on a wrapped line they spread apart.
-    const grouped = rule(
-      ".filter-row > .grid-btn-quiet + .grid-btn-quiet,\n.filter-row > .grid-btn-quiet + .filter-row-end",
-    );
+    const grouped = rule(".filter-row > .push-end + :is(.push-end, .filter-row-end)");
     expect(grouped).toMatch(/margin-left:\s*0/);
   });
 });

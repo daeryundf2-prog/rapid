@@ -1,10 +1,3 @@
-/**
- * First screen (visual-polish S10 / U-V6, F29): the brand, one primary start (케이스 만들기) with
- * the other ways to start grouped beside it as quieter buttons, then the recent cases — each row
- * leads with the case number and name (never cut), the last activity under it and the evidence
- * path last. Without an API token the same panel asks for the token instead.
- */
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
@@ -180,7 +173,9 @@ function RecentCases() {
                     {when ? <span>마지막 활동 {when}</span> : null}
                     {row.mode ? <span>{row.mode}</span> : null}
                     {run.direct_read ? <span data-testid="landing-direct-read">직접 읽기</span> : null}
-                    <span className="mono">처리 ID {run.run_id.slice(0, 8)}</span>
+                    <span>
+                      처리 ID <span className="mono">{run.run_id.slice(0, 8)}</span>
+                    </span>
                   </span>
                   {/* The evidence (number + root) last, the path cut in the middle (review #21). */}
                   {run.request?.root ? (
@@ -232,19 +227,24 @@ export function Landing({
   return (
     <div className="landing" data-testid="landing">
       <section className="landing-panel" aria-labelledby="landing-title">
-        <div className="landing-head">
-          <BrandMark size={40} />
-          <div>
-            <h1 id="landing-title" className="landing-title">
-              Rapid
-            </h1>
-            <p className="landing-sub">디지털 증거 선별·분석 콘솔</p>
-          </div>
-        </div>
         {tokenRequired ? (
-          <TokenForm onSaved={() => onTokenSaved?.()} />
+          <>
+            <div className="landing-head">
+              <BrandMark size={40} />
+              <div>
+                <h1 id="landing-title" className="landing-title">
+                  Rapid
+                </h1>
+                <p className="landing-sub">디지털 증거 선별·분석 콘솔</p>
+              </div>
+            </div>
+            <TokenForm onSaved={() => onTokenSaved?.()} />
+          </>
         ) : (
           <>
+            <h1 id="landing-title" className="visually-hidden">
+              Rapid
+            </h1>
             {/* One primary start; the other ways to start are grouped, quieter (F29). */}
             <div className="landing-actions">
               <CommandButton

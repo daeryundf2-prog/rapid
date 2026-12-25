@@ -13,7 +13,14 @@ import { useGridLocalStore } from "./adapter";
 import { artifactColumnsForKind, artifactWidthPriority } from "./columns/artifacts";
 import { familyColumnId } from "./columns/families";
 import { DataGrid } from "./DataGrid";
-import { installFetch, jsonResponse, mockLayout, renderWithClient, resetGridStore } from "./testSupport";
+import {
+  installFetch,
+  jsonResponse,
+  mockGridWidth,
+  mockLayout,
+  renderWithClient,
+  resetGridStore,
+} from "./testSupport";
 
 vi.mock("../../a11y", () => ({ announce: vi.fn() }));
 
@@ -81,23 +88,6 @@ const EVENTS = [
     },
   },
 ];
-
-/** The grid measures its scroll area through ResizeObserver + clientWidth (both absent in jsdom). */
-function mockGridWidth(width: number): () => void {
-  const proto = HTMLElement.prototype;
-  const original = Object.getOwnPropertyDescriptor(proto, "clientWidth");
-  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => width });
-  class RO {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-  vi.stubGlobal("ResizeObserver", RO);
-  return () => {
-    if (original) Object.defineProperty(proto, "clientWidth", original);
-    else delete (proto as unknown as Record<string, unknown>).clientWidth;
-  };
-}
 
 const headers = () =>
   screen

@@ -68,7 +68,7 @@ export function EntryList({
                 <DisabledReason reason={`기본 열 '${columns.defaults.get(entry.key)}'에 이미 표시됩니다`}>
                   <button
                     type="button"
-                    className="meta-colbtn"
+                    className="icon-btn meta-colbtn"
                     aria-pressed={true}
                     aria-label={`${columns.defaults.get(entry.key)} 열로 표시 중`}
                   >
@@ -78,7 +78,7 @@ export function EntryList({
               ) : columns && promotable(fieldLike) ? (
                 <button
                   type="button"
-                  className="meta-colbtn"
+                  className="icon-btn meta-colbtn"
                   aria-pressed={shown}
                   aria-label={shown ? `${name} 열에서 제거` : `${name} 열로 표시`}
                   title={shown ? "열에서 제거" : "열로 표시"}

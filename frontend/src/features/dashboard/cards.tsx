@@ -23,25 +23,18 @@ import { evidenceItemCount, type KeywordRow } from "./model";
 export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNotes | undefined }) {
   const { timezone } = useTimezone();
   const client = useQueryClient();
-  const [examiner, setExaminer] = useState("");
-  const [summary, setSummary] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<{ examiner: string; summary: string } | null>(null);
+  const { examiner, summary } = draft ?? notes ?? { examiner: "", summary: "" };
+  const dirty = draft !== null;
   const examinerId = useId();
   const summaryId = useId();
   const noteStateId = useId();
-
-  useEffect(() => {
-    if (notes && !dirty) {
-      setExaminer(notes.examiner);
-      setSummary(notes.summary);
-    }
-  }, [notes, dirty]);
 
   const save = useMutation<CaseNotes, Error>({
     mutationFn: () => saveCaseNotes(runId, { examiner, summary }),
     onSuccess: (saved) => {
       client.setQueryData(["case-notes", runId], saved);
-      setDirty(false);
+      setDraft(null);
       announce("케이스 요약 노트를 저장했습니다");
     },
     onError: (error: unknown) =>
@@ -64,10 +57,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         value={examiner}
         maxLength={200}
         placeholder="예: 홍길동 (디지털포렌식팀)"
-        onChange={(event) => {
-          setExaminer(event.target.value);
-          setDirty(true);
-        }}
+        onChange={(event) => setDraft({ examiner: event.target.value, summary })}
       />
       <label htmlFor={summaryId}>케이스 요약</label>
       <textarea
@@ -77,15 +67,12 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         maxLength={20000}
         value={summary}
         placeholder="사건 개요, 분석 목적, 주의할 점을 적어 두면 보고서의 분석 범위에 들어갑니다."
-        onChange={(event) => {
-          setSummary(event.target.value);
-          setDirty(true);
-        }}
+        onChange={(event) => setDraft({ examiner, summary: event.target.value })}
       />
       <div className="dash-notes-foot">
         <button
           type="submit"
-          className="button primary"
+          className="button"
           aria-disabled={save.isPending || !dirty || undefined}
           aria-describedby={save.isPending || !dirty ? noteStateId : undefined}
         >
@@ -101,7 +88,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         </span>
       </div>
       {save.isError ? (
-        <p className="error-banner">
+        <p className="error-text">
           저장하지 못했습니다: {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       ) : null}
@@ -125,9 +112,6 @@ export function EvidenceCard({
   const selected = source.partitions.find((partition) => partition.selected);
   return (
     <div className="dash-evidence">
-      <p className="dash-evidence-name">
-        <span className="mono break-all">{source.name}</span>
-      </p>
       <dl className="detail-grid">
         <dt>유형</dt>
         <dd>{source.kind === "image" ? "디스크 이미지" : source.kind === "file" ? "파일" : "폴더"}</dd>
@@ -139,13 +123,13 @@ export function EvidenceCard({
         <dd>
           {items !== undefined
             ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
-            : "처리 작업이 완료되면 표시됩니다"}
+            : "끝까지 처리된 작업에서만 셉니다"}
         </dd>
         <dt>선택 파티션</dt>
         <dd>{selected ? partitionLabel(selected) : source.partitions.length ? "선택 기록 없음" : "—"}</dd>
       </dl>
       {source.partitions.length ? (
-        <table className="data-table dash-table" aria-label="파티션">
+        <table className="data-table" aria-label="파티션">
           <thead>
             <tr>
               <th scope="col">번호</th>
@@ -237,7 +221,7 @@ export function KeywordCard({
     );
   }
   return (
-    <table className="data-table dash-table" aria-label="키워드별 일치 건수">
+    <table className="data-table" aria-label="키워드별 일치 건수">
       <thead>
         <tr>
           <th scope="col">키워드</th>
@@ -274,7 +258,7 @@ export function KeywordCard({
                 {count ?? (
                   <span className="dash-pending" title="불러오는 중">
                     <Icon name="spinner" className="dash-spin" />
-                    <span className="sr-only">불러오는 중</span>
+                    <span className="visually-hidden">불러오는 중</span>
                   </span>
                 )}
               </td>

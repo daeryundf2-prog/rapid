@@ -12,13 +12,13 @@
 import { useMemo, useState } from "react";
 import { announce } from "../../a11y";
 import type { GridRow } from "../../contracts/collection";
-import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { formatGridTime } from "../../utils/time";
 import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useViewerTarget } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
+import { pathCell } from "../grid/columns/PathCell";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
@@ -163,12 +163,12 @@ export function MapView() {
             ))}
           </ul>
         </section>
-        <section className="map-table-wrap" aria-labelledby="map-table-title">
+        <section className="table-scroll map-table-wrap" aria-labelledby="map-table-title">
           <h3 id="map-table-title" className="map-title">
             좌표 표{located.length > MAP_TABLE_MAX ? ` (처음 ${MAP_TABLE_MAX}건)` : ""}
           </h3>
-          <table className="map-table">
-            <caption className="sr-only">
+          <table className="data-table is-dense">
+            <caption className="visually-hidden">
               위치가 있는 행: 위도, 경도, 시각, 경로. 행을 고르면 뷰어로 엽니다.
             </caption>
             <thead>
@@ -180,7 +180,7 @@ export function MapView() {
                 </th>
                 <th scope="col">경로</th>
                 <th scope="col">
-                  <span className="sr-only">열기</span>
+                  <span className="visually-hidden">열기</span>
                 </th>
               </tr>
             </thead>
@@ -190,12 +190,7 @@ export function MapView() {
                   <td className="mono num">{item.lat.toFixed(6)}</td>
                   <td className="mono num">{item.lon.toFixed(6)}</td>
                   <td>{time(item.time, item.zone)}</td>
-                  <td
-                    className="mono map-path"
-                    title={item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
-                  >
-                    {item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
-                  </td>
+                  <td className="map-path">{pathCell(item.row.sourcePath) ?? item.row.title}</td>
                   <td>
                     <button
                       type="button"

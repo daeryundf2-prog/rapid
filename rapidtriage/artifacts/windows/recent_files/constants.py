@@ -13,6 +13,7 @@ MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
 # in memory); 64 MiB covers far more entries than Windows keeps. A DestList
 # beyond this cap is reported as a partial parse with its unparsed entries.
 MAX_DESTLIST_STREAM_BYTES = 64 * 1024 * 1024
+LINK_USER_LIMITATION = "A link does not show which person opened the target file; that needs a second artifact such as logon records."
 MAX_LNK_EXTRA_DATA_BLOCKS = 64
 MAX_LNK_SHELL_ITEMS = 128
 MAX_LNK_PROPERTY_STORE_STRING_CANDIDATES = 12

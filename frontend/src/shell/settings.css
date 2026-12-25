@@ -42,6 +42,10 @@
   gap: var(--space-1) var(--space-3);
 }
 
+.settings-popover .support-file p {
+  flex-basis: 100%;
+}
+
 .settings-version a {
   color: var(--accent);
 }

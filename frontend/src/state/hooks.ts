@@ -3,7 +3,6 @@
  * These signatures are the S1 contract; prefer them over `useAppStore`.
  */
 
-import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { normalizeRunStatus } from "../api/runs";
 import type { CollectionId } from "../contracts/collection";
@@ -92,10 +91,10 @@ export function runEvidenceTimezone(run: unknown): string | null {
 export function useTimezone(): TimezoneApi {
   const choice = useAppStore((s) => s.route.tz ?? s.timezone);
   const evidence = useAppStore((s) => runEvidenceTimezone(currentRun(s)));
-  const setTimezone = useCallback((tz: string | null) => {
+  const setTimezone = (tz: string | null) => {
     const s = useAppStore.getState();
     s.setTimezone(tz);
     if (s.route.runId) s.patchRoute({ tz: tz ?? undefined }, { replace: true });
-  }, []);
+  };
   return { timezone: choice ?? evidence ?? "local", choice, setTimezone };
 }

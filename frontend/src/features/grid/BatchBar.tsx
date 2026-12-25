@@ -109,21 +109,19 @@ export function BatchBar({
   }, [promptOpen]);
 
   const barRef = useRef<HTMLDivElement>(null);
-  const heightRef = useRef(onHeight);
-  heightRef.current = onHeight;
   useEffect(() => {
     const el = barRef.current;
     if (!visible || !el) {
-      heightRef.current?.(0);
+      onHeight?.(0);
       return;
     }
-    const report = () => heightRef.current?.(el.offsetHeight);
+    const report = () => onHeight?.(el.offsetHeight);
     report();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, [visible, onHeight]);
 
   if (!visible) return null;
 
@@ -152,7 +150,7 @@ export function BatchBar({
         data-testid="batch-bar.button.run-command"
         key={action}
         type="button"
-        className={action === "relevant" ? "button primary" : "button ghost"}
+        className={isChipStatus(action) ? "button" : "button ghost"}
         data-command={id}
         data-status-button={isChipStatus(action) ? action : undefined}
         aria-disabled={reason ? true : undefined}
@@ -251,7 +249,7 @@ export function BatchBar({
           }}
         >
           <label>
-            <span className="sr-only">태그</span>
+            <span className="visually-hidden">태그</span>
             <input
               ref={inputRef}
               value={tag}
@@ -284,7 +282,7 @@ export function BatchBar({
           }}
         >
           <label>
-            <span className="sr-only">메모 (선택 {selectedCount}건에 동일 적용)</span>
+            <span className="visually-hidden">메모 (선택 {selectedCount}건에 동일 적용)</span>
             <textarea
               ref={noteRef}
               value={note}

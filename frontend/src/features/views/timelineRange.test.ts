@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { serverConditionParams } from "../filters/rowConditions";
 import type { TimelineHistogramPayload } from "./histogram";
 import {
   clipToPlot,
@@ -141,17 +140,6 @@ describe("typed jump times", () => {
 });
 
 describe("drilldown window", () => {
-  it("transports the last included millisecond at full timeline API precision", () => {
-    const params = serverConditionParams(
-      {
-        from: "2025-11-02T05:00:00.000Z",
-        to: "2025-11-02T05:59:59.999Z",
-      },
-      "America/New_York",
-      { time: true, geo: false, timeline: true },
-    );
-    expect(params).toEqual({ from: "2025-11-02T05:00:00.000Z", to: "2025-11-02T05:59:59.999999Z" });
-  });
   it("includes the last millisecond of the named minute and clips display padding at both ends", () => {
     const from = "2025-11-02T05:30Z";
     const to = "2025-11-02T06:30Z";

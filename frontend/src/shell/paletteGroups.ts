@@ -19,9 +19,9 @@ export const GROUP_LABEL: Record<CommandGroup, string> = {
   navigate: "이동",
   search: "검색",
   case: "케이스",
-  grid: "그리드",
+  grid: "목록",
   viewer: "뷰어",
-  review: "리뷰",
+  review: "검토",
   export: "내보내기",
   app: "앱",
 };

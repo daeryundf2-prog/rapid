@@ -92,6 +92,7 @@ def register_analysis_row_routes(router: APIRouter, store: RunJobStore) -> None:
         source: list[str] = Query(default=[]),
         signature_kind: list[str] = Query(default=[]),
         recovery_method: list[str] = Query(default=[]),
+        indicator_kind: list[str] = Query(default=[]),
         in_use: str | None = Query(default=None),
         artifact_type: list[str] = Query(default=[]),
         q: str | None = Query(default=None),
@@ -103,7 +104,9 @@ def register_analysis_row_routes(router: APIRouter, store: RunJobStore) -> None:
         unknown values are a 422 in Korean): ``source`` (ntfs-meta row source:
         mft / usn / timestamp-mismatch / timestamp-mismatch-system (the same rows of
         operating system and program folders) / logfile-transaction), ``signature_kind``
-        (carve) and ``recovery_method`` (carved / parsed / rejected). They compose
+        (carve), ``recovery_method`` (carved / parsed / rejected) and ``indicator_kind``
+        (cross-case ``details.kind``: md5 / sha1 / sha256 / path / artifact / phone /
+        mail / address). They compose
         with ``path_contains``, ``flag`` and ``sort`` (a sorted page collects the
         matching record indices first, at most ``DETAIL_FILTER_SCAN_CAP`` rows).
         ``in_use`` (``true`` / ``false``; anything else is a Korean 422) keeps
@@ -140,7 +143,7 @@ def register_analysis_row_routes(router: APIRouter, store: RunJobStore) -> None:
             sort_order=sort_order or "asc",
             locate=locate,
             flag_query=flag_query,
-            detail_filters=parse_detail_filters(source, signature_kind, recovery_method),
+            detail_filters=parse_detail_filters(source, signature_kind, recovery_method, indicator_kind),
             in_use=parse_in_use_filter(in_use),
             artifact_types=parse_type_values_or_422(artifact_type, param="artifact_type"),
             text_tokens=parse_text_query_or_422(q),

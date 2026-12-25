@@ -15,6 +15,7 @@ from rapidtriage.artifacts.cloud import (
     values,
 )
 from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_json
+from rapidtriage.artifacts.cloud.records import build_record
 from rapidtriage.artifacts.cloud.scope import CloudExportScope
 from rapidtriage.artifacts.cloud.values import CsvExportRows
 from rapidtriage.cli import main
@@ -61,6 +62,15 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(details["ip_address"], "198.51.100.10")
             self.assertIn("identity-privilege-action", details["risk_flags"])
             self.assertEqual(details["cloud_family"], "iaas-cloud")
+
+    def test_every_cloud_row_says_that_deletion_and_completeness_were_not_checked(self) -> None:
+        for artifact_type in ("mail", "file", "message", "audit", "location", "activity", "iaas-audit"):
+            with self.subTest(artifact_type=artifact_type):
+                row = build_record(
+                    Path("export.json"), artifact_type=f"cloud-{artifact_type}", source_index=0, source_hashes={},
+                    details={"service": "aws-cloudtrail" if artifact_type == "iaas-audit" else "microsoft-365"},
+                )
+                self.assertIn("completeness of the provider's export were not checked", row.details["legal_limitations"][0])
 
     def test_takeout_zero_coordinates_are_distinct_from_missing_coordinates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

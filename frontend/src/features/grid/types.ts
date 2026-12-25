@@ -41,6 +41,8 @@ export interface ColumnSpec {
   mono?: boolean;
   /** Presets in which the column is visible by default. */
   presets: GridPreset[];
+  /** WHY: stays when every row has the same value, because the column says which case the evidence is from. */
+  keepUniform?: boolean;
   /** Raw value used for sorting and the client text filter. */
   value: (row: GridRow) => CellValue;
   /**

@@ -14,6 +14,7 @@ from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
 from .constants import (
     BROWSER_PRIVACY_WARNING,
+    BROWSER_STORAGE_HEADER_BYTES,
     BROWSER_STORAGE_LOCATIONS,
     MAX_BROWSER_INVENTORY_FILES,
     MAX_BROWSER_INVENTORY_HASH_BYTES,
@@ -232,7 +233,7 @@ def browser_storage_source_entry(
         stat = file_path.stat()
     except OSError:
         stat = None
-    header = read_prefix(file_path, min(MAX_BROWSER_STORAGE_CONTEXT_BYTES, 4096))
+    header = read_prefix(file_path, BROWSER_STORAGE_HEADER_BYTES)
     entry: dict[str, object] = {
         "relative_path": relative_profile_path(profile_dir, file_path),
         "source_path": str(file_path.resolve()),
@@ -390,7 +391,7 @@ def browser_structured_preview_context(path: Path, header: bytes) -> dict[str, o
     lowered = path.name.lower()
     if lowered == "manifest.json" or suffix not in {".json", ".log", ".ldb", ".plist"}:
         return {}
-    text = header[:MAX_BROWSER_STORAGE_CONTEXT_BYTES].decode("utf-8", errors="replace")
+    text = header.decode("utf-8", errors="replace")
     if "{" not in text and suffix != ".plist":
         return {}
     keys = sorted(set(re.findall(r'"([A-Za-z0-9_.:-]{2,64})"\s*:', text)))[:20]

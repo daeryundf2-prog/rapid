@@ -33,6 +33,7 @@ def service_parser_manifest(
     sections: Mapping[str, object],
     commercial_blockers: list[str],
     table_inventory_count: int,
+    cites_title: bool,
 ) -> dict[str, object]:
     """Hashed manifest: shared header and row citation, the service's own ``sections``, then the shared controls."""
     row_payload = {
@@ -44,7 +45,7 @@ def service_parser_manifest(
         "service": service,
         "timestamp": optional_text(details.get("timestamp")),
         "conversation_id": optional_text(details.get("conversation_id")),
-        "conversation_title": optional_text(details.get("conversation_title")),
+        **({"conversation_title": optional_text(details.get("conversation_title"))} if cites_title else {}),
         "message_id": optional_text(details.get("message_id")),
         "message_text_sha256": optional_text(details.get("message_text_sha256")),
         "media_reference_sha256": optional_text(details.get("media_reference_sha256")),

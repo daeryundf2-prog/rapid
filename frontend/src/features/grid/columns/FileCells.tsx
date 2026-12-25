@@ -32,7 +32,7 @@ export function modifiedCell(row: GridRow, text: string): ReactNode {
         <span className="grid-copy-mark" aria-hidden="true">
           {COPY_TIME_MARK}
         </span>
-        <span className="sr-only"> ({COPY_TIME_TITLE})</span>
+        <span className="visually-hidden"> ({COPY_TIME_TITLE})</span>
       </span>
     );
   }

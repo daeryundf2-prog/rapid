@@ -22,9 +22,11 @@ export function WizardInfoStep({
   const { info, infoErrors, infoTouched, touchInfo, setField, caseLocked } = wizard;
   const caseNumberError = infoTouched ? infoErrors.caseNumber : undefined;
   return (
-    <section aria-labelledby={titleId} className="wizard-panel" data-testid="wizard-step-info">
+    <section aria-labelledby={titleId} className="case-pairs" data-testid="wizard-step-info">
       {caseLocked ? (
-        <p className="case-reason">케이스가 이미 만들어졌습니다. 사건 정보는 접수 대시보드에서 편집하세요.</p>
+        <p className="case-reason is-wide">
+          케이스가 이미 만들어졌습니다. 사건 정보는 접수 대시보드에서 편집하세요.
+        </p>
       ) : null}
       <div className="case-field">
         <label htmlFor={`${baseId}-number`}>
@@ -46,7 +48,7 @@ export function WizardInfoStep({
           onChange={(e) => setField("caseNumber", e.target.value)}
         />
         {caseNumberError ? (
-          <p id={`${baseId}-number-error`} className="case-error">
+          <p id={`${baseId}-number-error`} className="error-text">
             {caseNumberError}
           </p>
         ) : null}
@@ -77,19 +79,19 @@ export function WizardInfoStep({
           <option key={type} value={type} />
         ))}
       </datalist>
-      <div className="case-field">
+      <div className="case-field is-wide">
         <label htmlFor={`${baseId}-description`}>설명</label>
         <textarea
           id={`${baseId}-description`}
           data-testid="case-wizard.textbox.info-description"
-          rows={3}
+          rows={2}
           maxLength={4000}
           value={info.description}
           disabled={caseLocked}
           onChange={(e) => setField("description", e.target.value)}
         />
       </div>
-      <div className="case-field">
+      <div className="case-field is-wide">
         <label htmlFor={`${baseId}-root`}>케이스 폴더 (선택)</label>
         <FolderInput
           name="케이스 폴더"
@@ -102,7 +104,7 @@ export function WizardInfoStep({
           aria-describedby={`${baseId}-root-hint`}
           onChange={(path) => setField("caseRoot", path)}
         />
-        <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
+        <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "error-text" : "case-reason"}>
           {infoErrors.caseRoot ??
             "처리 결과를 저장할 폴더입니다. 비우면 증거 옆에 rapidtriage-case-<사건 번호> 폴더를 만듭니다."}
         </p>

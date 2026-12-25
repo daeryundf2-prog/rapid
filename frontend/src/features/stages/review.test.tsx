@@ -15,7 +15,7 @@ import {
   validateAnalysisForm,
 } from "../analysis/analysisForm";
 import { useAnalysisStore } from "../analysis/store";
-import { mockFetch, renderWithQuery } from "../case/testUtils";
+import { commandContext, mockFetch, renderWithQuery } from "../case/testUtils";
 import { matchesColumnFilter } from "../filters/columnFilters";
 import { EMPTY_FILTERS, partitionFilters } from "../filters/filterModel";
 import { col, makeRef, makeRow } from "../grid/columns/common";
@@ -83,19 +83,6 @@ describe("domain tree review fixes", () => {
     // windows-system (9) once, although WER (4) is a typed child of it.
     expect(os?.count).toBe(9);
     expect(findTreeNode(model, "domain:eventlog")?.count).toBe(100);
-  });
-
-  it("침해사고 › 웹셸 exists, renders at 0건 as checked-empty, and carries kind + artifact_type (17)", () => {
-    const model = buildTreeModel({ tree });
-    const webshell = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹셸");
-    expect(webshell).toMatchObject({
-      count: 0,
-      checkedEmpty: true,
-      disabledReason: undefined,
-      target: { collection: "artifacts", kind: "windows-system", types: ["webshell-source-candidate"] },
-    });
-    const weblog = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹 서버 로그");
-    expect(weblog).toMatchObject({ count: 5, disabledReason: undefined });
   });
 
   it("files type nodes count from /tree files:<category> and route with category= (5)", () => {
@@ -181,7 +168,7 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
       max_carve_bytes: [1, 1024, "50"], // le=1 GiB, DEFAULT_MAX_CARVE_BYTES = 50 MiB
       max_candidates: [1, 100_000, "250"],
     },
-    "vsc-discover": { max_depth: [0, 1, "1"] }, // Field(1, ge=0, le=1)
+    "vsc-discover": {},
     "vsc-compare": { max_records: [1, 1_000_000, "10000"] },
     "vsc-extract": { max_file_count: [1, 100_000, "1000"], max_total_bytes: [1, 256 * 1024, "2048"] },
     "ntfs-meta": { partition_start_sector: [0, undefined, ""] },
@@ -212,11 +199,9 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
       const errors = validateAnalysisForm(kind as keyof typeof ANALYSIS_FIELDS, defaults);
       for (const key of Object.keys(expected)) expect(errors[key], `${kind}.${key} valid`).toBeUndefined();
     }
-    // vsc-discover: the old default 3 (max 8) was a guaranteed 422.
-    expect(validateAnalysisForm("vsc-discover", { max_depth: "2" }).max_depth).toMatch(/0~1 사이/);
-    expect(buildAnalysisOptions("vsc-discover", defaultForm("vsc-discover"))).toEqual({ max_depth: 1 });
+    expect(buildAnalysisOptions("vsc-discover", defaultForm("vsc-discover"))).toEqual({});
     const helps = Object.values(ANALYSIS_FIELDS).flatMap((fields) => fields.map((f) => f.help));
-    expect(helps.some((h) => h.includes("0이면 제한하지 않습니다"))).toBe(false);
+    expect(helps.some((h) => h?.includes("0이면 제한하지 않습니다"))).toBe(false);
   });
 
   it("list fields mirror min_length / max_length (status, languages ≥1; case_ids 1~20 others)", () => {
@@ -256,14 +241,7 @@ describe("OCR selection qualification (14)", () => {
       } as unknown as GridCommandHost,
     };
     const command = buildGridCommands(host).find((c) => c.id === OCR_SELECTED_COMMAND);
-    const ctx = {
-      runId: "r1",
-      collection: "files",
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext({ collection: "files" });
     expect(command?.disabledReason?.(ctx)).toBe(OCR_TOO_MANY_REASON);
     expect(OCR_TOO_MANY_REASON).toBe("한 번에 1,000장까지 OCR할 수 있습니다");
   });

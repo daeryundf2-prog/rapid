@@ -60,7 +60,7 @@ export function ChoiceListField({
   runs: ReturnType<typeof useRuns>["runs"];
   runId: string;
   id: string;
-  describedBy: string;
+  describedBy: string | undefined;
   invalid: boolean;
   help: ReactNode;
   errorLine: ReactNode;

@@ -39,7 +39,6 @@ export type { RawPage, RawRow, TimelineHistogramRow } from "./page";
 export {
   type BookmarkBody,
   type CaseDbHandle,
-  ensureCaseDb,
   fetchReviewRows,
   isClearedReviewMark,
   postBookmark,

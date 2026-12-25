@@ -1,13 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { Route } from "../../router";
-import {
-  type DerivedRow,
-  type DerivedSample,
-  type DerivedTableId,
-  errorText,
-  fetchDerivedValueRows,
-} from "./api";
+import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
+import { type DerivedRow, type DerivedSample, type DerivedTableId, fetchDerivedValueRows } from "./api";
 import { DerivedGraph } from "./DerivedGraph";
 import { useDerivedStore } from "./store";
 import { sampleLabel } from "./tables";
@@ -99,9 +96,6 @@ export function OriginalRows({
           {`건수 ${row.count.toLocaleString("ko-KR")} · 출처 ${Object.keys(row.families).length}개 계열 · 표본 최대 20행(계열마다 고르게)`}
         </p>
       ) : null}
-      {row && table === "credentials" ? (
-        <p className="derived-hint">원문은 저장하지 않습니다. 가린 값·길이·SHA-256으로만 대조하세요.</p>
-      ) : null}
       {row && table === "urls" && row.examples?.length ? (
         <ul className="derived-examples" aria-label="URL 예">
           {row.examples.map((example) => (
@@ -111,11 +105,9 @@ export function OriginalRows({
           ))}
         </ul>
       ) : null}
-      {detail.isPending && row && !graphMode ? <p className="derived-hint">원본 행을 불러오는 중…</p> : null}
+      {detail.isPending && row && !graphMode ? <WaitPanel label="원본 행을 불러오는 중…" /> : null}
       {detail.isError && !graphMode ? (
-        <p className="derived-notice" role="alert">
-          {errorText(detail.error)}
-        </p>
+        <ErrorState message={errorText(detail.error)} onRetry={() => void detail.refetch()} />
       ) : null}
       {samples.length && !graphMode ? (
         <ul className="derived-samples" aria-label="원본 행 목록 (선택하면 해당 계열 표로 이동)">

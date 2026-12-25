@@ -12,21 +12,20 @@ import { getCommand, registerCommands, resetCommandRegistry, runCommand } from "
 import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { explorerCommands } from "../explorers/commands";
-import { ancestorIds, FsExplorerLayout, fsExplorerOpen, fsScopeOf } from "../explorers/FsExplorer";
+import { ancestorIds, FsExplorerLayout, fsScopeOf } from "../explorers/FsExplorer";
+import { fsExplorerOpen } from "../explorers/fsRoute";
 import { MediaExplorerPanel, mediaPathKey } from "../explorers/MediaExplorerPanel";
 import { keyAncestorIds, RegistryExplorer } from "../explorers/RegistryExplorer";
 import { MAX_AUTO_PAGES } from "../explorers/useExplorerBranches";
 import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { installFetch, jsonResponse, renderWithClient, resetGridStore } from "../grid/testSupport";
 import { targetKey } from "../tree/domains";
-import {
-  buildTreeModel,
-  domainNodeCount,
-  domainRoute,
-  findTreeNode,
-  NO_REGISTRY_TREE_REASON,
-} from "../tree/model";
+import { buildTreeModel } from "../tree/model";
+import { domainNodeCount, NO_REGISTRY_TREE_REASON } from "../tree/model/domainCounts";
+import { domainRoute } from "../tree/model/domainNodes";
+import { findTreeNode } from "../tree/model/questions";
 import { narrowedActiveIndex } from "./mediaRows";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -144,14 +143,7 @@ describe("explorer routes", () => {
     expect(regDomain?.children?.[0]).toMatchObject({ label: "레지스트리 탐색기(키·값)", count: 4 });
 
     registerCommands(explorerCommands());
-    const noCase = {
-      runId: null,
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const noCase = commandContext({ runId: null });
     expect(getCommand("explorer.fs")?.disabledReason?.(noCase)).toBeTruthy();
     useAppStore.getState().navigate({ runId: RUN, collection: "artifacts" });
     void runCommand("explorer.registry");
@@ -341,7 +333,7 @@ describe("파일 시스템 탐색기", () => {
     expect(await screen.findByText(/폴더에 놓을 파일이 없습니다/)).toBeTruthy();
     cleanup();
     setup({ "": () => jsonResponse({ detail: "완료된 처리 작업이 아닙니다" }, 409) });
-    expect((await screen.findByRole("alert")).textContent).toContain("완료된 처리 작업이 아닙니다");
+    expect((await screen.findByTestId("error-state")).textContent).toContain("완료된 처리 작업이 아닙니다");
   });
 
   it("switches to the inventory list", async () => {

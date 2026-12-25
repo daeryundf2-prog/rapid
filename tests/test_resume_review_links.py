@@ -70,14 +70,16 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
 
-    def make_old_import(self) -> None:
-        """The case DB as a version before import revisions wrote it."""
+    def make_old_import(self, *, row_digests: bool = True) -> None:
+        """The case DB as a version before import revisions wrote it; still older ones kept no digest of a whole row."""
         with self.database.connect() as connection:
             connection.execute("DELETE FROM schema_info WHERE key LIKE 'import_revision:%' OR key LIKE 'run_rows_sha256:%'")
             for table in ("file_row_index_1", "event_row_index_1", "event_row_chunk_1"):
                 connection.execute(f"DROP TABLE {table}")
             for row_id, stored, _compressed in list(run_search_rows._stored_artifacts(connection, 1)):
                 self.assertTrue(stored.pop(SHARED_DETAILS_KEY))
+                if not row_digests:
+                    self.assertTrue(stored.pop("indexed_row_sha256"))
                 stub, blob, codec = encode_artifact_data(json_text(stored, sort_keys=True), locator=stored["source_locator"])
                 connection.execute("UPDATE artifact SET data_json = ?, data_blob = ?, data_codec = ? WHERE id = ?", (stub, blob, codec, row_id))
 
@@ -322,6 +324,39 @@ class ResumeReviewLinkTests(unittest.TestCase):
                     self.assertEqual([entry.get("reason") for entry in carried["case_db_marks"]], [None] * 3)
                     found = [entry["replay_locator"] for entry in carried["case_db_marks"]]
                 self.assertEqual(found, ["/candidates/3", "/candidates/2", "/events/2"])
+
+    def test_a_mark_in_an_older_import_follows_a_row_that_records_no_name(self) -> None:
+        for number, visit in enumerate(self.visits):
+            visit["details"] = {"title": "공유제목단어", "bytes_sent": number, "core_accuracy_gates": [{"gap_id": "#1", "row": number}]}
+        self.persist()
+        self.make_old_import()
+        targets = [self.mark("artifacts", f"/artifacts/{number}", "browser") for number in (0, 2)]
+        self.visits = self.written_now(self.visits)
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], [self.visits[0], self.visits[2]])
+
+    def test_a_bookmark_follows_from_an_import_without_row_digests(self) -> None:
+        places = ["/artifacts/1", "/artifacts/1/details", "/artifacts/1/details/visit"]
+        for how in ("saved after the import", "saved before the import", "shows another row"):
+            with self.subTest(how):
+                self.setUp()
+                self.use_earlier_result()
+                self.make_old_import(row_digests=False)
+                self.bookmark(*(("artifacts_browser", place) for place in places))
+                case_json = self.output_dir / "rapidtriage-case.json"
+                payload = read_json(case_json)
+                for bookmark in payload["bookmarks"]:  # type: ignore[union-attr]
+                    if how == "saved before the import":
+                        bookmark["updated_at"] = "2024-01-01T00:00:00+00:00"
+                    elif how == "shows another row":
+                        bookmark["snapshot"]["path"] = "C:/Other"
+                case_json.write_text(json.dumps(payload), encoding="utf-8")
+                self.visits = self.written_now([self.visits[2], self.visits[0], self.visits[1]])
+                # WHY: the last one is on an unchanged object, whose own digest the new row still has.
+                stay = {"saved after the import": 0, "saved before the import": 3, "shows another row": 2}[how]
+                pointers, reasons = self.resumed_bookmarks()
+                self.assertEqual(pointers, [*places[:stay], *(place.replace("/1", "/2", 1) for place in places[stay:])])
+                self.assertEqual(set(reasons), set(places[:stay]))
 
     def test_a_mark_never_moves_to_the_row_that_took_the_place_of_its_own(self) -> None:
         self.persist()

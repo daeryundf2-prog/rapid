@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { focusGridWhenReady } from "../../commands/paneFocus";
+import { registerCommand } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
-import { navigate, registerCommand } from "./adapter";
+import { navigate } from "./adapter";
 import type { TreeModelNode } from "./model/types";
-import { useTreeModel } from "./useTreeModel";
+import { useTreeState } from "./useTreeModel";
 
 const NO_CASE = "열린 케이스가 없습니다";
 
@@ -61,7 +62,7 @@ export function buildTreeCommands(runId: string | null, model: TreeModelNode[]):
 
 /** Registers the tree.* commands for the open case; remount-safe (unregisters on change). */
 export function useTreeCommands(runId: string | null): void {
-  const model = useTreeModel(runId);
+  const { model } = useTreeState(runId);
   useEffect(() => {
     const unregister = buildTreeCommands(runId, model).map((command) => registerCommand(command));
     return () => {

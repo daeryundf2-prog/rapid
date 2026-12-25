@@ -19,29 +19,28 @@
   flex: none;
   gap: 0;
   padding: 1px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--surface-2);
 }
 
 .view-switch-row {
   display: flex;
   align-items: center;
-  padding: 6px var(--space-3);
+  padding: var(--space-1) var(--space-3);
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--line-subtle);
 }
 
 .view-switch-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 28px;
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: calc(var(--radius) - 1px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -54,31 +53,14 @@
   white-space: nowrap;
 }
 
-.view-switch-button:hover:not([aria-disabled="true"]) {
+.view-switch-button:hover {
   color: var(--text);
-}
-
-.view-pane button:not(.view-link):not(.hist-bar):not(.hist-cat) {
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  color: var(--text);
-  background: var(--bg-raised);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-  padding: 2px var(--space-2);
-  cursor: pointer;
 }
 
 .view-switch-button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-}
-
-.view-switch-button[aria-disabled="true"],
-.view-pane button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .view-switch-body {
@@ -109,10 +91,6 @@
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-subtle);
   background: var(--bg-panel);
-}
-
-.view-selection-bar {
-  background: var(--bg-selected);
 }
 
 .view-count,
@@ -151,6 +129,11 @@
   text-decoration: underline;
 }
 
+.view-link:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
 .view-message {
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
@@ -161,38 +144,8 @@
   outline-offset: -2px;
 }
 
-/* Loading / empty cards (X18) ------------------------------------------ */
-
-.view-state {
-  margin: var(--space-6) auto;
-  max-width: 440px;
-  padding: var(--space-5);
-  text-align: center;
-  background: var(--bg-panel);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-}
-
-.view-state-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--fs-panel-title);
-}
-
-.view-message-error,
-.view-state-error .view-state-title {
-  color: var(--danger);
-}
-
-.view-state-hint {
-  margin: 0;
-  color: var(--text-muted);
-}
-
-/* Loading card: the wait panel (controls.css) centred in the card. */
-.view-state.wait-panel {
-  flex-wrap: wrap;
-  justify-content: center;
-  margin: var(--space-6) auto;
+.view-switch-host .thumb-tile:focus-visible {
+  outline-offset: 1px;
 }
 
 /* Thumbnails (X16) ------------------------------------------------------ */
@@ -222,7 +175,7 @@
    8px narrower than the virtualizer's column width (4px margin on each side). */
 .thumb-tile {
   width: calc(var(--thumb-tile, 152px) - 8px);
-  margin: 4px;
+  margin: var(--space-1);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -261,11 +214,11 @@
   right: 4px;
   bottom: 4px;
   padding: 0 var(--space-1);
-  font-size: 11px;
+  font-size: var(--fs-aux);
   line-height: 16px;
   color: #fff;
-  background: rgb(0 0 0 / 65%);
-  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--scrim) 65%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 /* The caption row: the verdict shape (F2, never a frame tint) before the file name. */
@@ -397,7 +350,7 @@
   padding: var(--space-2) var(--space-3);
   background: var(--bg-raised);
   border: 1px solid var(--line-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 .chat-row.is-out .chat-bubble {
@@ -424,7 +377,7 @@
 .chat-hit {
   background: var(--warn);
   color: var(--on-accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .chat-attachments {
@@ -475,8 +428,7 @@
 .hist-bar-fill {
   display: block;
   width: 100%;
-  background: var(--accent);
-  border-radius: 1px 1px 0 0;
+  background: var(--text-subtle);
 }
 
 .hist-bar[data-selected] .hist-bar-fill {
@@ -546,14 +498,14 @@
 .hist-cat-track {
   height: 10px;
   background: var(--bg-panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
 .hist-cat-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--text-subtle);
 }
 
 .hist-cat-count {
@@ -583,7 +535,6 @@
 
 .tl-strip-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -592,6 +543,8 @@
 
 .tl-strip-range {
   display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-3);
@@ -607,12 +560,13 @@
 }
 
 /* Folding is a phone-width control (below): the strip is always open when wider. */
-.tl-strip-fold {
+.tl-strip .tl-strip-fold {
   display: none;
 }
 
 .tl-strip-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
@@ -633,32 +587,16 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-}
-
-.tl-strip-error {
-  font-size: var(--fs-table-aux);
-  color: var(--danger);
 }
 
 /* The strip's own error row (the histogram request failed): the message plus a retry. */
 .tl-strip.tl-strip-error {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.tl-strip-retry {
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  color: var(--text);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 2px 8px;
-  cursor: pointer;
+  gap: var(--space-2);
 }
 
 /* The bar waiting for its second end (keyboard range selection). */
@@ -687,7 +625,7 @@
   align-items: flex-end;
   background: transparent;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   cursor: zoom-in;
 }
 
@@ -699,8 +637,7 @@
 .tl-strip-fill {
   display: block;
   width: 100%;
-  background: var(--accent);
-  border-radius: 1px 1px 0 0;
+  background: var(--text-subtle);
 }
 
 /* Day / hour labels, each at the start of its bar (left = index / bars), tick line above. */
@@ -734,12 +671,12 @@
   .tl-strip-range {
     flex: 1 1 auto;
     min-width: 0;
-    padding-top: 10px;
+    padding-top: var(--space-3);
     white-space: normal;
     word-break: keep-all;
   }
 
-  .tl-strip-fold {
+  .tl-strip .tl-strip-fold {
     display: inline-flex;
     flex: none;
     width: 40px;
@@ -752,11 +689,12 @@
   }
 
   .tl-strip-actions {
+    flex: 0 1 auto;
     order: 1;
     width: 100%;
   }
 
-  .tl-strip-actions > .grid-btn {
+  .tl-strip-actions > :is(.button, .icon-btn) {
     flex: none;
     height: 40px;
   }

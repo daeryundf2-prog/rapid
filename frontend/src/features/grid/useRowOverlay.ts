@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CollectionId, GridRow } from "../../contracts/collection";
 import { mayMissFirstVerdicts, type ReviewMap } from "./reviewMap";
 
@@ -35,8 +35,6 @@ export function useRowOverlay(
   signature: string,
 ) {
   const [overlayEntries, setOverlayEntries] = useState<OverlayEntry[]>([]);
-  const overlayContextRef = useRef({ runId, reviewMap, signature });
-  overlayContextRef.current = { runId, reviewMap, signature };
   const overlay = useMemo(() => {
     const active = overlayEntries.filter((entry) =>
       stillApplies(entry, runId, reviewMap, collectionId, signature),
@@ -73,20 +71,19 @@ export function useRowOverlay(
     [overlay, patched],
   );
 
-  const patchRows = useCallback((keys: string[], patch: (row: GridRow) => GridRow) => {
+  const patchRows = (keys: string[], patch: (row: GridRow) => GridRow) => {
     const id = Symbol("overlay");
-    const ctx = overlayContextRef.current;
     const entry: OverlayEntry = {
       id,
-      runId: ctx.runId,
+      runId,
       keys: new Set(keys),
       patch,
-      baseReviewMap: ctx.reviewMap,
-      baseSignature: ctx.signature,
+      baseReviewMap: reviewMap,
+      baseSignature: signature,
     };
     setOverlayEntries((prev) => [...prev, entry]);
     return () => setOverlayEntries((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  };
   const clearOverlay = () => setOverlayEntries([]);
   return { overlay, applyOverlay, patchRows, clearOverlay };
 }

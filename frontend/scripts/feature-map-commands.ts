@@ -74,7 +74,7 @@ export function commandFeatures() {
   const client = new QueryClient();
   const unregister = registerBuiltinCommands(client);
   const timeline = renderHook(() =>
-    useTimelineCommands({ current: { range: null, extent: null, tz: "utc" } }),
+    useTimelineCommands({ current: { range: null, extent: null, tz: "utc" } }, false),
   );
   try {
     const grid = {

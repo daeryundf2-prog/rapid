@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fetchSearchRows } from "../api/collections";
 import { DEFAULT_SEARCH_OPTIONS } from "../api/keywordPacks";
@@ -79,8 +79,12 @@ it("keeps the same regex terms in the submitted draft, grid request and viewer h
   fireEvent.change(input, { target: { value: query } });
   fireEvent.submit(input.form as HTMLFormElement);
   expect(useSearchState.getState().keywords).toEqual(terms);
-  const { result } = renderHook(() => useHighlightTerms());
+  const { result, rerender } = renderHook(() => useHighlightTerms());
   expect(result.current).toEqual(terms);
+  const before = result.current;
+  rerender();
+  // WHY: the text views count every hit in up to 2 MB of evidence text again when this array changes.
+  expect(result.current).toBe(before);
   await fetchSearchRows("a", { search: gridRouteFromShell().search }, 100);
   const request = calls.find((call) => call.url.startsWith("/api/runs/a/search"));
   expect(new URLSearchParams(request?.url.split("?")[1]).getAll("keyword")).toEqual(terms);
@@ -142,4 +146,20 @@ it("the save guard holds even when the draft was not reset for the new case", as
   fireEvent.click(save);
   expect(calls.some((call) => call.url === "/api/case-db/saved-searches")).toBe(false);
   off = () => {};
+});
+
+it("a search opened from a link, and the one 뒤로 returns to, can be saved as the field shows it", async () => {
+  open("b", '"wire transfer"');
+  const calls = mount();
+  open("b", "invoice");
+  open("b", '"wire transfer"');
+  fireEvent.click(screen.getByRole("button", { name: "검색 옵션" }));
+  fireEvent.change(await screen.findByLabelText("현재 검색 저장"), { target: { value: "B search" } });
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.url === "/api/case-db/saved-searches")?.body).toMatchObject({
+      case_id: "case-b",
+      keywords: ["wire transfer"],
+    }),
+  );
 });

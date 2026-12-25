@@ -41,7 +41,7 @@ test("S2 timeline: 사건 전체's count is the list it opens", async ({ page })
   const count = /([\d,]+)건$/.exec(label)?.[1] ?? "";
   expect(count).not.toBe("");
   await whole.click();
-  await expect(page.getByTestId("grid-footer-total")).toHaveText(`총 ${count}건`);
+  await expect(page.getByTestId("filter-result-count")).toHaveText(`${count}건`);
 });
 
 test("S2 day chip includes the final minute in both the grid and the zoomed strip", async ({
@@ -79,7 +79,7 @@ test("S2 day chip includes the final minute in both the grid and the zoomed stri
     await day.click();
     const result = await zoom;
     expect(result.ok()).toBe(true);
-    await expect(page.getByTestId("grid-footer-total")).toHaveText("총 2건");
+    await expect(page.getByTestId("filter-result-count")).toHaveText("2건");
     const { parsed_events: zoomCount }: { parsed_events: number } = await result.json();
     expect(zoomCount).toBe(2);
     await expect(page.getByTestId("timeline-strip").locator(".tl-strip-count")).toHaveText(

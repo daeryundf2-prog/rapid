@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { CaseEvidence } from "../../api/cases";
 import { runSeal, sealSentence, sealState } from "./integrity";
+import { caseEvidence } from "./testUtils";
 
 function* samples() {
   let seed = Number(process.env.RAPIDTRIAGE_PROPERTY_SEED ?? 126);
@@ -15,12 +15,8 @@ function* samples() {
   }
 }
 
-function evidence(
-  id: string,
-  hashes: Record<"md5" | "sha1" | "sha256", string>,
-  expected: string,
-): CaseEvidence {
-  return {
+function evidence(id: string, hashes: Record<"md5" | "sha1" | "sha256", string>, expected: string) {
+  return caseEvidence({
     citation_id: id,
     case_id: "case",
     evidence_number: id,
@@ -28,15 +24,11 @@ function evidence(
     source_type: "file",
     path: `/samples/${id}.bin`,
     size_bytes: 4,
-    hash_verify: true,
     hash_expected: expected,
     hash_status: "matched",
     hash_status_label: "",
-    hash_message: "",
     hashes,
-    added_at: null,
-    runs: [],
-  };
+  });
 }
 
 it("a SHA-256 match always names the digest of the first evidence number regardless of input order", () => {

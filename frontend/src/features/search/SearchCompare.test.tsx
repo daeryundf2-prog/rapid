@@ -16,6 +16,8 @@ function row(totals: Array<SearchCountState | undefined>, search: string): Array
       searches={searches}
       totals={totals}
       indexQuery={(list) => list.join(" ")}
+      hideHashLists={[]}
+      searchText={(search) => search}
       onShow={() => {}}
     />,
   );

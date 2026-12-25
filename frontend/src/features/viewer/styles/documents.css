@@ -10,11 +10,11 @@
 }
 
 .viewer-line {
-  display: block;
+  display: flex;
 }
 
 .viewer-ln {
-  display: inline-block;
+  flex: none;
   margin-right: var(--space-3);
   color: var(--text-muted);
   user-select: none;
@@ -22,6 +22,8 @@
 }
 
 .viewer-lt {
+  flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -74,12 +76,12 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg);
 }
 
-/* A view that cannot show the file here: the reason, then 원본 열기 beside it (under it when narrow). */
+/* A view that cannot show the file here: the reason, then 원본 받기 beside it (under it when narrow). */
 .viewer-unavailable {
   display: flex;
   flex-wrap: wrap;

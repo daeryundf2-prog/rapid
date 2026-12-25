@@ -106,7 +106,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         </span>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="text-find-prev"
           disabled={!found.total}
           onClick={() => step(-1)}
@@ -115,7 +115,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         </button>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="text-find-next"
           disabled={!found.total}
           onClick={() => step(1)}
@@ -146,7 +146,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         ))}
       </pre>
       {lines.length > limit ? (
-        <button type="button" className="viewer-button" onClick={() => setShown(limit + LINE_WINDOW)}>
+        <button type="button" className="button" onClick={() => setShown(limit + LINE_WINDOW)}>
           더 보기 ({Math.min(LINE_WINDOW, lines.length - limit).toLocaleString("ko-KR")}줄 더 · 전체{" "}
           {lines.length.toLocaleString("ko-KR")}줄)
         </button>
@@ -242,14 +242,14 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       {head && !head.complete ? (
         <p className="viewer-note" data-testid="source-prefix-note">
           {bytesLabel(preview.size)} 파일의 처음 2 MB만 읽어 표시합니다. 그 뒤의 내용은 '파일 전체에서 찾기'로
-          찾거나 원본 열기로 확인하세요.
+          찾거나 원본 받기로 확인하세요.
         </p>
       ) : null}
       {redacted ? <RedactionNote /> : null}
       {prefix.status === "loading" ? (
         <ViewerSkeleton label="텍스트 불러오는 중…" />
       ) : prefix.status === "error" ? (
-        <p className="viewer-error">텍스트를 불러오지 못했습니다: {prefix.error}</p>
+        <p className="error-text">텍스트를 불러오지 못했습니다: {prefix.error}</p>
       ) : text ? (
         <TextLines
           text={text}
@@ -263,7 +263,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       )}
       {preview.truncated && (plist || jsonl) ? (
         <p className="viewer-note">
-          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.
+          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 받기로 확인하세요.
         </p>
       ) : null}
       {preview.truncated && !full && !plist && !jsonl ? (
@@ -271,16 +271,16 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
           <p className="viewer-note">
             미리보기는 처음 {(preview.text ?? "").length.toLocaleString("ko-KR")}자만 표시합니다.
           </p>
-          <button type="button" className="viewer-button" onClick={loadMore} disabled={loadState.busy}>
+          <button type="button" className="button" onClick={loadMore} disabled={loadState.busy}>
             {loadState.busy ? "불러오는 중…" : "더 보기 (최대 2 MB)"}
           </button>
         </div>
       ) : null}
       {full && !full.complete ? (
-        <p className="viewer-note">처음 2 MB만 표시합니다. 전체 내용은 원본 열기로 확인하세요.</p>
+        <p className="viewer-note">처음 2 MB만 표시합니다. 전체 내용은 원본 받기로 확인하세요.</p>
       ) : null}
       {loadState.error ? (
-        <p className="viewer-error">전체 텍스트를 불러오지 못했습니다: {loadState.error}</p>
+        <p className="error-text">전체 텍스트를 불러오지 못했습니다: {loadState.error}</p>
       ) : null}
     </div>
   );

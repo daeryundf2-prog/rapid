@@ -6,7 +6,7 @@
   container: dash / inline-size;
   height: 100%;
   overflow: auto;
-  padding: var(--space-3) var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
 /* Opening a case: the wait pill (components/WaitPanel) floats over the card shells. */
@@ -55,7 +55,6 @@
   font-weight: 600;
 }
 
-.dash-status .num,
 .dash-figure-breakdown .num {
   font-variant-numeric: tabular-nums;
 }
@@ -68,18 +67,19 @@
 }
 
 .dash-briefing-list {
-  display: grid;
-  gap: var(--space-2);
+  columns: 2 18rem;
+  column-gap: var(--space-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .dash-briefing-item {
+  break-inside: avoid;
+  padding-block-end: var(--space-2);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
 }
 
 .dash-briefing-chip {
@@ -133,19 +133,23 @@ button.dash-briefing-text {
 .dash-todo h2,
 .dash-overview h2 {
   margin: 0 0 var(--space-2);
-  font-size: var(--fs-screen-title);
+  font-size: var(--fs-panel-title);
   font-weight: 600;
   text-wrap: balance;
 }
 
-/* The one framed block of the screen: what to do next. */
+/* The one filled block of the screen: what to do next. */
 .dash-todo {
   min-width: 0;
   margin-block-end: var(--space-5);
   padding: var(--space-4);
-  background: var(--bg-panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid var(--quiet-edge);
+  background: var(--surface-0);
+  border-radius: var(--radius-lg);
+}
+
+.dash-todo .button:not(.primary) {
+  background: var(--surface-1);
 }
 
 .dash-todo-list {
@@ -192,7 +196,7 @@ button.dash-briefing-text {
   display: grid;
   grid-template-columns: repeat(var(--middle), minmax(0, 14rem));
   gap: var(--space-2);
-  margin: 0;
+  margin: 0 calc(-1 * var(--space-2));
   padding: 0;
   list-style: none;
 }
@@ -243,14 +247,10 @@ button.dash-figure:disabled {
 }
 
 .dash-figure-value {
-  font-size: var(--fs-case);
+  font-size: var(--fs-screen-title);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
-}
-
-.dash-figure-value.is-time {
-  font-size: var(--fs-panel-title);
 }
 
 .dash-figure-label {
@@ -289,12 +289,6 @@ button.dash-figure:disabled {
 .dash-link:focus-visible {
   outline: var(--focus-width) solid var(--focus);
   outline-offset: var(--focus-offset);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  button.dash-figure {
-    transition: none;
-  }
 }
 
 /* --- detail cards: balanced columns, no empty cell under a short card (F6) ------------- */
@@ -341,18 +335,13 @@ button.dash-figure:disabled {
   cursor: pointer;
 }
 
-.dash-card-toggle h2,
-.dash-card-title-static {
+.dash-card-toggle h2 {
   margin: 0;
   overflow: hidden;
   font-size: var(--fs-panel-title);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dash-card-title-static {
-  padding: var(--space-1) 0;
 }
 
 .dash-card-meta {
@@ -370,12 +359,9 @@ button.dash-figure:disabled {
   margin-block-start: var(--space-2);
 }
 
-/* Loading shells (review #11): skeleton lines (.skeleton, controls.css) in the final card. */
-.dash-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-2) 0;
+.dash-card-body .detail-grid {
+  margin: 0 0 var(--space-2);
+  padding: 0;
 }
 
 .dash-empty-title {
@@ -390,7 +376,7 @@ button.dash-figure:disabled {
   font-size: var(--fs-table-aux);
 }
 
-.dash-table .seal-item {
+.data-table .seal-item {
   white-space: normal;
 }
 
@@ -463,19 +449,6 @@ textarea.dash-input {
   gap: var(--space-2);
 }
 
-.dash-row .dash-input {
-  inline-size: auto;
-  flex: 1;
-}
-
-.dash-evidence-name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-weight: 600;
-}
-
 .dash-link {
   display: inline-flex;
   align-items: center;
@@ -491,7 +464,6 @@ textarea.dash-input {
 
 .dash-name-line {
   margin: var(--space-2) 0 0;
-  padding-inline: var(--space-2);
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }
@@ -526,8 +498,13 @@ textarea.dash-input {
   font-size: var(--fs-table-aux);
 }
 
+.dash-case-evidence tbody th {
+  white-space: nowrap;
+}
+
 .dash-run-list,
 .dash-problems,
+.dash-unanalyzed,
 .dash-memo-list,
 .dash-memo-history {
   display: grid;
@@ -559,7 +536,7 @@ textarea.dash-input {
   grid-template-columns: 1fr auto;
   gap: 0 var(--space-2);
   padding-block-end: var(--space-1);
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--line-subtle);
 }
 
 .dash-memo-meta {

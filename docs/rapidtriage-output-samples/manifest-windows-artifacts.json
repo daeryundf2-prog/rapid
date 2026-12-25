@@ -1555,6 +1555,9 @@
             "destlist_validation_checks": {
               "has_destlist_stream": false
             },
+            "legal_limitations": [
+              "A link does not show which person opened the target file; that needs a second artifact such as logon records."
+            ],
             "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search."
           }
         },
@@ -1697,6 +1700,9 @@
             "destlist_validation_checks": {
               "has_destlist_stream": false
             },
+            "legal_limitations": [
+              "A link does not show which person opened the target file; that needs a second artifact such as logon records."
+            ],
             "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search."
           }
         },
@@ -1992,6 +1998,7 @@
               }
             ],
             "legal_limitations": [
+              "A link does not show which person opened the target file; that needs a second artifact such as logon records.",
               "Target times are link metadata; they do not show that the target file still exists.",
               "Property stores of shell items and of the PropertyStoreDataBlock are not fully decoded.",
               "At most 64 ExtraData blocks and 128 shell items are read."
@@ -6217,6 +6224,10 @@
             "size": "2048",
             "store": "",
             "edb_semantics_warning": "Source-tool export fields are accepted as imported rows; validate the exporter version and original Windows.edb hash before report-grade use.",
+            "legal_limitations": [
+              "An index entry does not show that the file existed when the evidence was acquired; that needs the file system.",
+              "Whether an entry is deleted is stated by the exporting tool and needs a check against the index itself."
+            ],
             "validation_required": false,
             "validation_checks": {
               "has_item_path": true,
@@ -6884,6 +6895,10 @@
             ],
             "interesting_entries_limit": 25,
             "interesting_entries_truncated": false,
+            "legal_limitations": [
+              "A line of the log is not a final verdict that a file is malicious.",
+              "Whether a file is still in quarantine needs the Defender events and policy; the log alone does not show it."
+            ],
             "coverage_status": "defender-mplog-triage",
             "reportability": "triage",
             "parser_confidence": "medium",
@@ -6961,6 +6976,10 @@
                 "dst-port": "443",
                 "size": "120"
               }
+            ],
+            "legal_limitations": [
+              "The log does not show which firewall rule applied or what the rule was meant to do.",
+              "An entry does not name the program or the person behind a connection, and the log need not hold the whole connection."
             ],
             "coverage_status": "firewall-w3c-log-normalized",
             "reportability": "triage",

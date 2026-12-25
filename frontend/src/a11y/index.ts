@@ -5,7 +5,6 @@ export { DisabledReason, LiveRegion, SkipLink, visuallyHiddenStyle } from "./pri
 export {
   type RovingItemProps,
   type RovingOptions,
-  type RovingOrientation,
   type RovingResult,
   useRovingTabindex,
 } from "./useRovingTabindex";

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteCase, listCases } from "../../api/cases";
+import { WaitPanel } from "../../components/WaitPanel";
 import { currentReviewer } from "../review/author";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
@@ -29,7 +30,7 @@ export function RemoveCaseDialog({
     return (
       <Modal title="케이스 지우기" onClose={onClose}>
         {cases.isPending ? (
-          <p aria-busy="true">케이스를 불러오는 중…</p>
+          <WaitPanel label="케이스를 불러오는 중…" />
         ) : (
           <ErrorText>케이스를 찾을 수 없습니다.</ErrorText>
         )}
@@ -40,7 +41,29 @@ export function RemoveCaseDialog({
     evidence.runs.flatMap((run) => (run.output_dir ? [run.output_dir] : [])),
   );
   return (
-    <Modal title={`케이스 ${item.case_number} 지우기`} onClose={onClose} wide>
+    <Modal
+      title={`케이스 ${item.case_number} 지우기`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            취소
+          </button>
+          <button
+            type="button"
+            className="button danger roomy"
+            data-testid="case-remove-confirm"
+            aria-disabled={mutation.isPending || undefined}
+            onClick={() => {
+              if (!mutation.isPending) mutation.mutate();
+            }}
+          >
+            목록에서 지우기
+          </button>
+        </>
+      }
+    >
       <p>
         케이스 기록과 처리 작업 연결만 지웁니다. 처리 작업은 ‘케이스 없는 처리 작업’으로 남고, 남긴 판정과
         메모도 처리 작업에 그대로 있습니다.
@@ -68,7 +91,7 @@ export function RemoveCaseDialog({
           <dd>연결된 처리 결과 폴더가 없습니다.</dd>
         )}
       </dl>
-      <p className="case-reason">
+      <p>
         케이스 메모 {item.note_count}건과 지운 기록은 케이스 DB의 감사 기록에 남지만 화면에서는 다시 열 수
         없습니다.
       </p>
@@ -77,22 +100,6 @@ export function RemoveCaseDialog({
           {mutation.error instanceof Error ? mutation.error.message : "지우지 못했습니다."}
         </ErrorText>
       )}
-      <div className="case-actions">
-        <button type="button" className="button" onClick={onClose}>
-          취소
-        </button>
-        <button
-          type="button"
-          className="button danger"
-          data-testid="case-remove-confirm"
-          aria-disabled={mutation.isPending || undefined}
-          onClick={() => {
-            if (!mutation.isPending) mutation.mutate();
-          }}
-        >
-          목록에서 지우기
-        </button>
-      </div>
     </Modal>
   );
 }

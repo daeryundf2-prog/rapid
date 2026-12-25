@@ -35,9 +35,10 @@
   background: var(--bg-hover);
 }
 
-/* Selected: the tonal wash, the accent icon (below) and a heavier label; no side stripe. */
+/* Selected: a sheet on the ground, the accent icon (below) and a heavier label; no side stripe. */
 .case-tree-item.selected {
-  background: var(--bg-selected);
+  box-shadow: inset 0 0 0 1px var(--quiet-edge);
+  background: var(--surface-1);
   font-weight: 600;
 }
 
@@ -112,18 +113,17 @@
 .case-tree-marker {
   flex: none;
   padding-inline: var(--space-1);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
   font-size: var(--fs-aux);
 }
 
 /* Counts: one plain style (review #7) — no padding, tabular figures, 0 dimmer than the rest.
-   `.badge.muted` keeps its fill (panes.css); restated here so it holds in either load order. */
+   `.badge.muted` drops its fill (panes.css); stated here so it holds in either load order. */
 .case-tree-item .badge {
   height: auto;
   padding: 0;
-  border-radius: 0;
   background: none;
   color: var(--text-muted);
   font-size: var(--fs-aux);
@@ -136,7 +136,7 @@
 }
 
 .case-tree-item .badge.muted {
-  background: var(--bg-raised);
+  background: none;
 }
 
 .case-tree-item .badge.is-checked-empty {
@@ -156,17 +156,10 @@
   margin: var(--space-2);
   height: var(--control-h);
   padding: 0 var(--space-2);
+  border-color: var(--quiet-edge);
+  background: var(--surface-1);
   font: inherit;
   font-size: var(--fs-body);
-}
-
-.case-tree-error {
-  margin: 0 var(--space-2) var(--space-2);
-}
-
-.case-tree-error .view-state {
-  min-height: auto;
-  padding: var(--space-2);
 }
 
 /* U-F7: "결과 없는 계열 n개 표시/숨김" at the foot of the tree. */
@@ -176,7 +169,7 @@
   gap: var(--space-1);
   margin: var(--space-2) var(--space-2) 0;
   padding: 2px var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-subtle);

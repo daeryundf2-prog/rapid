@@ -17,7 +17,8 @@ import {
 } from "../grid/columns/analysis";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { DOMAINS, flattenDomainNodes } from "../tree/domains";
-import { analysisEmptyReason, domainNodeCount, emptyNodeReason } from "../tree/model";
+import { analysisEmptyReason } from "../tree/model/analysisCounts";
+import { domainNodeCount, emptyNodeReason } from "../tree/model/domainCounts";
 import { metaLabel, metaValueLabel } from "../viewer/views/metaLabels";
 import { summaryNotes } from "./kinds";
 

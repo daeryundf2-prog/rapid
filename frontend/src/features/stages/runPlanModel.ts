@@ -1,5 +1,5 @@
 import type { PlanGroup, PlanTask, RunPlan } from "../../api/runPlan";
-import { FINISHED_TASK_REASON, NOT_RUNNING_REASON } from "../../commands/builtin";
+import { FINISHED_TASK_REASON } from "../../commands/builtin";
 import { statusLabel } from "../../components/Badge";
 import { formatElapsed } from "../../shell/runProgressText";
 import { formatCount } from "../grid/gridUtils";
@@ -80,13 +80,10 @@ export function taskAction(task: PlanTask): "cancel" | "skip" | null {
   return null;
 }
 
-/** Disabled reason of a row's × (undefined = it can run). */
 export function rowActionReason(
-  runActive: boolean,
   action: "cancel" | "skip" | null,
   skippable: boolean | undefined,
 ): string | undefined {
-  if (!runActive) return NOT_RUNNING_REASON;
   if (!action) return FINISHED_TASK_REASON;
   if (skippable === false) return REQUIRED_TASK_REASON;
   return undefined;

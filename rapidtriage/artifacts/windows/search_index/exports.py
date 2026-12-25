@@ -84,6 +84,10 @@ def build_search_index_entry(
         "size": str(first_value(lowered, "System.Size", "Size", "FileSize") or ""),
         "store": str(store or ""),
         "edb_semantics_warning": EDB_SEMANTICS_WARNINGS["source-tool-export"],
+        "legal_limitations": [
+            "An index entry does not show that the file existed when the evidence was acquired; that needs the file system.",
+            "Whether an entry is deleted is stated by the exporting tool and needs a check against the index itself.",
+        ],
         "validation_required": False,
         "validation_checks": validation_checks,
         "raw": dict(row),
