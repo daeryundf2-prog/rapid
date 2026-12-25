@@ -17,6 +17,7 @@ from pathlib import Path
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+from .sqlite_journal import JOURNAL_MAGIC, JournalOutcome, read_with_journal
 from .sqlite_salvage import (
     DamageSink,
     current_damage_sink,
@@ -52,11 +53,10 @@ class DatabaseCopy:
     wal_reference: dict[str, object] = field(default_factory=dict)
 
     def citation(self) -> dict[str, object]:
-        """``source_snapshot`` naming database and WAL when a WAL was read (the database hash excludes it), else empty."""
+        """``source_snapshot`` naming every file that was read when a WAL or a journal was one of them, else empty."""
         return {"source_snapshot": self.wal_reference} if self.wal_reference else {}
 
 
-JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
 _JOURNAL_HEADER_BYTES = 28
 _MAX_JOURNAL_HEADER_SCAN = 64
 
@@ -312,10 +312,6 @@ def open_sqlite_snapshot(
             if not before["database"]["exists"]:
                 raise SqliteSnapshotError(f"SQLite source database is missing: {path}")
             journal = classify_rollback_journal(paths["journal"])
-            if journal["hot"]:
-                raise SqliteSnapshotError(
-                    f"SQLite hot journal (rollback pending, {journal['reason']}) is unsupported: {paths['journal']}"
-                )
             working = Path(directory) / "snapshot.sqlite"
             hashes: dict[str, str] = {}
             for kind, destination in (("database", working), ("wal", working.with_name(working.name + "-wal"))):
@@ -330,6 +326,14 @@ def open_sqlite_snapshot(
                     if digest != before[kind]["sha256"]:
                         raise SqliteSourceChangedError(f"SQLite working copy hash mismatch: {paths[kind]}")
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
+            outcome: JournalOutcome | None = None
+            if journal["hot"]:
+                outcome = read_with_journal(
+                    working, paths["journal"], wal_present=bool(before["wal"]["exists"] and before["wal"]["st_size"]),
+                    open_copy=lambda copy, options: _open_copy(copy, options, recursive_views=False),
+                )
+                working = outcome.database
+                after["journal"] = _fingerprint(paths["journal"])
             if before != after:
                 raise SqliteSourceChangedError("SQLite source set changed during snapshot copying")
             if provenance is None:
@@ -344,20 +348,25 @@ def open_sqlite_snapshot(
                 "shm_policy": "rebuilt only in private working directory",
                 "journal_status": journal["status"],
                 "journal_reason": journal.get("reason", ""),
-                "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound",
             })
+            if outcome is not None:
+                provenance["journal_outcome"] = outcome.state
+                provenance["journal_note_ko"] = outcome.note_ko
             if database_copy is not None:
                 database_copy.path = working
                 database_copy.size = int(before["database"]["st_size"])
                 database_copy.hashes = hashes
                 wal_read = before["wal"]["exists"] and before["wal"]["st_size"]
-                database_copy.wal_reference = sqlite_snapshot_reference(provenance) if wal_read else {}
+                database_copy.wal_reference = sqlite_snapshot_reference(provenance) if wal_read or outcome is not None else {}
             # The working copy is private: with a WAL the copy needs a rebuilt
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.
             options = "mode=ro" if before["wal"]["exists"] else "mode=ro&immutable=1"
             connection = _open_copy(working, options, recursive_views=recursive_views)
             sink = current_damage_sink()
+            if sink is not None and outcome is not None and outcome.note_ko:
+                sink(path, outcome.note_ko)
             computed = _ComputedColumns(connection, recursive_views=recursive_views) if sink is not None else None
             try:
                 connection = _without_damage(connection, path, working, options, provenance, recursive_views=recursive_views)
@@ -408,5 +417,6 @@ def sqlite_snapshot_reference(provenance: object) -> dict[str, object]:
         "snapshot_id": hashlib.sha256(identity.encode("utf-8", "backslashreplace")).hexdigest(),
         "files": files,
         "wal_included": bool(provenance.get("wal_included")),
+        **({"rollback_journal": provenance["journal_outcome"]} if provenance.get("journal_outcome") else {}),
         "hash_scope": str(provenance.get("hash_scope") or ""),
     }

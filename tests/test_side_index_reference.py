@@ -16,7 +16,7 @@ from rapidtriage.core.columnar_store import (
     write_parquet_artifacts,
 )
 from rapidtriage.core.docs.inverted_index import (
-    build_docs_index,
+    DocsIndexBuilder,
     search_docs_index_payload,
 )
 from rapidtriage.core.models import DocumentCandidate
@@ -64,8 +64,12 @@ class ColumnarSidecarTests(unittest.TestCase):
 
 class DocsIndexTests(unittest.TestCase):
     def search(self, texts: dict[str, str], *keywords: str, limit: int = 500) -> dict[str, object]:
-        candidates = [DocumentCandidate(path=path, kind="txt", size=1, modified_at="") for path in texts]
-        return search_docs_index_payload(build_docs_index(Path.cwd(), candidates, texts), keywords, limit=limit)["summary"]
+        builder = DocsIndexBuilder()
+        for path, text in texts.items():
+            builder.add(DocumentCandidate(path=path, kind="txt", size=1, modified_at=""), text)
+        index = builder.payload(Path.cwd())
+        index["terms"] = {term: list(postings) for term, postings in builder.terms.items()}
+        return search_docs_index_payload(index, keywords, limit=limit)["summary"]
 
     def test_a_term_outside_the_returned_rows_is_not_missing(self) -> None:
         summary = self.search({"a.txt": "alpha alpha", "b.txt": "beta"}, "alpha", "beta", "gamma", limit=1)

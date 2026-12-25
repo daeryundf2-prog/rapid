@@ -4,6 +4,18 @@
 
 ### Added
 
+- A browser or other SQLite database that was copied while a write was unfinished is read instead of
+  being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
+  is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제
+  and the report say which, with the row counts that differ. The evidence is not changed.
+- Network and application usage of `SRUDB.dat` (sent and received bytes per program and user) reaches
+  the timeline, the rule for large uploads and the tree. The check for unread evidence covers the whole
+  disk, not its first 20,000 files.
+- `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
+  power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
+  collector processes, and `--docs-index` no longer holds the text of all documents in memory.
+- An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
+  exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items

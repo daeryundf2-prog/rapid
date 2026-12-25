@@ -17,11 +17,19 @@ from rapidtriage.artifacts.windows.execution import (
     collect_srum_dat_inventory,
     srum_schema_rows,
 )
+from rapidtriage.artifacts.windows.execution.summary import (
+    execution_group_correlation_status,
+)
 from rapidtriage.artifacts.windows.srum_ese import srum_id_map
+from rapidtriage.core.silent_failure import (
+    build_artifact_gap_checks,
+    inventory_target_files,
+)
 from tests.test_d19_formats import ESE_PAGE, ese_catalog_entry, ese_page, id_map_row
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
 NETWORK_USAGE = "{973F5D5C-1D90-4944-BE8E-24B94231A174}"
+RESOURCE_USAGE = "{D10CA2FE-6FCF-4F6D-848E-B2E99266FA89}"
 ENERGY_USAGE_LONG_TERM = "{FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT"
 
 
@@ -44,20 +52,30 @@ ID_MAP_COLUMNS = [("IdType", 2, 1), ("IdIndex", 4, 4)]
 USAGE_COLUMNS = [("AutoIncId", 4, 4), ("TimeStamp", 8, 8), ("AppId", 4, 4), ("UserId", 4, 4)]
 
 
+def row_of(layout: str, *values: object) -> bytes:
+    fixed = struct.pack(layout, *values)
+    return bytes(2) + struct.pack("<BBH", layout.count("i") + layout.count("d") + layout.count("q"), 127, 4 + len(fixed) + 1) + fixed + bytes(1)
+
+
 def usage_row(number: int, ole_date: float, app_id: int, user_id: int) -> bytes:
     fixed = struct.pack("<idii", number, ole_date, app_id, user_id)
     return bytes(2) + struct.pack("<BBH", 4, 127, 4 + len(fixed) + 1) + fixed + bytes(1)
 
 
 def collect(tables: list[tuple[str, list[tuple[str, int, int]], list[bytes]]]) -> tuple[dict, list[dict]]:
-    """``(inventory details, srum-schema-row details)`` of a SRUDB.dat holding ``tables``."""
+    """``(inventory details, table row details)`` of a SRUDB.dat holding ``tables``."""
+    inventory, records = collect_records(tables)
+    return inventory, [record.details for record in records if "row_fields" in record.details]
+
+
+def collect_records(tables: list[tuple[str, list[tuple[str, int, int]], list[bytes]]]) -> tuple[dict, list]:
     data = _minimal_ese_database_with_catalog()[: 5 * ESE_PAGE] + catalog([(name, columns) for name, columns, _rows in tables])
     data += b"".join(ese_page(0x802, rows) for _name, _columns, rows in tables)
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "SRUDB.dat").write_bytes(data)
         records = list(collect_srum_dat_inventory(Path(tmp)))
     inventory = next(record.details for record in records if record.artifact_type == "srum-database-file")
-    return inventory, [record.details for record in records if record.artifact_type == "srum-schema-row"]
+    return inventory, records
 
 
 def id_map(*rows: bytes) -> tuple[str, list[tuple[str, int, int]], list[bytes]]:
@@ -88,6 +106,43 @@ class SrumUsageRowTests(unittest.TestCase):
         self.assertEqual(row["app_id_text"], "!!cmd.exe!2024/01/01:10:00:00!1a2b!svc")
         self.assertEqual((row["app_id_status"], row["user_id_status"]), ("resolved", "resolved"))
         self.assertTrue(row["validation_checks"]["has_user_sid"])
+
+    def test_network_usage_rows_have_the_fields_of_an_imported_export(self) -> None:
+        """esedb-kb: {973F5D5C-...} is network data usage, {D10CA2FE-...89} application resource usage."""
+        columns = [*USAGE_COLUMNS, ("InterfaceLuid", 15, 8), ("BytesSent", 15, 8), ("BytesRecvd", 15, 8)]
+        network = (NETWORK_USAGE, columns, [row_of("<idiiqqq", 1, 45292.75, 7, 9, 11, 5_000_000_000, 0)])
+        resource = (RESOURCE_USAGE, [*USAGE_COLUMNS, ("FaceTime", 15, 8)], [row_of("<idiiq", 1, 45292.75, 7, 9, 42)])
+        energy = (ENERGY_USAGE_LONG_TERM, USAGE_COLUMNS, [usage_row(1, 45292.75, 7, 9)])
+        _inventory, records = collect_records([self.MAP, network, resource, energy])
+        found = {record.details["table_name"]: record for record in records if "row_fields" in record.details}
+        sent = found[NETWORK_USAGE]
+        self.assertEqual(sent.artifact_type, "srum-network-usage")
+        self.assertEqual(
+            [sent.details[key] for key in ("app_id", "user", "bytes_sent", "bytes_received", "bytes_total", "interface_luid")],
+            ["cmd.exe", "S-1-5-18", 5_000_000_000, 0, 5_000_000_000, "11"],
+        )
+        used = found[RESOURCE_USAGE]
+        self.assertEqual(used.artifact_type, "srum-app-resource-usage")
+        self.assertEqual(used.details["srum_app_resource_counters"]["face_time"]["value"], 42)
+        self.assertEqual(found[ENERGY_USAGE_LONG_TERM].artifact_type, "srum-schema-row")
+
+    def test_a_collected_database_is_not_reported_as_unread(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "SRUDB.dat").write_bytes(b"")
+            targets = inventory_target_files(Path(tmp))
+        read = {"windows-execution": {"summary": {"artifact_count": 3}}, "windows-search-index": {"summary": {"artifact_count": 0}}}
+        self.assertEqual([check["level"] for check in build_artifact_gap_checks(targets, read) if check["level"] != "pass"], [])
+        unread = {**read, "windows-execution": {"summary": {"artifact_count": 0}}}
+        self.assertEqual([check["level"] for check in build_artifact_gap_checks(targets, unread) if check["level"] != "pass"], ["warning"])
+
+    def test_two_tables_of_one_database_are_one_signal(self) -> None:
+        both = ["srum-app-resource-usage", "srum-network-usage"]
+        self.assertEqual(execution_group_correlation_status(both), "single-signal-correlation-required")
+        self.assertEqual(execution_group_correlation_status([*both, "prefetch-file"]), "multi-signal-corroborated")
+
+    def test_a_table_without_byte_columns_has_unknown_totals(self) -> None:
+        row = self.usage(7, 9)
+        self.assertEqual((row["bytes_sent"], row["bytes_total"]), (None, ""))
 
     def test_a_number_that_leads_nowhere_is_not_an_identity(self) -> None:
         row = self.usage(1, 55)

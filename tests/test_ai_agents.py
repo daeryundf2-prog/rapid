@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from rapidtriage.artifacts import get_artifact_collector
+from rapidtriage.artifacts import collect_rows, get_artifact_collector
 from rapidtriage.artifacts.ai_agent_records import utc
 from rapidtriage.artifacts.ai_agents import LINE_BYTES
 from rapidtriage.core.ai_agent_kinds import AI_AGENT_LABELS
@@ -531,14 +532,19 @@ class AdversarialAgentTests(AgentFixture):
         self.assertEqual(note.details["reason"], "source-unreadable")
         self.assertTrue(note.details["parser_error"])
 
-    def test_hot_rollback_journal_is_refused_without_modifying_evidence(self):
+    def test_unfit_journal_is_left_out_and_told_without_modifying_evidence(self):
         path, db = self._editor_db("home/p/.config/Cursor", [("bubbleId:s:1", json.dumps({"type": 1, "text": "x"}))])
         db.close()
+        records, checksum, pages, sector, page = 1, 0, 1, 512, 4096
+        header = bytes.fromhex("d9d505f920a163d7") + struct.pack(">5I", records, checksum, pages, sector, page)
         journal = path.with_name(path.name + "-journal")
-        journal.write_bytes(bytes.fromhex("d9d505f920a163d7") + (1).to_bytes(4, "big") + bytes(16) + b"\0" * 512)
+        journal.write_bytes(header.ljust(512, b"\0") + (1).to_bytes(4, "big") + bytes(4096 + 4))
         before = {p.name: p.read_bytes() for p in path.parent.iterdir()}
-        note, = self.rows("editor-chat")
-        self.assertEqual(note.details["reason"], "source-unreadable")
+        message, note = collect_rows(get_artifact_collector("editor-chat"), self.root)
+        self.assertEqual(message.details["text"], "x")
+        self.assertEqual((note.artifact_type, note.details["reason"]), ("collection-error", "sqlite-read-in-part"))
+        self.assertIn("저널을 적용하지 않고", note.details["reason_ko"])
+        self.assertEqual(note.path, str(path))
         self.assertEqual({p.name: p.read_bytes() for p in path.parent.iterdir()}, before)
 
     def test_profile_discovery_across_platform_layouts_inside_evidence_only(self):

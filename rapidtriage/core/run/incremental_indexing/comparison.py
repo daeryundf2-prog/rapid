@@ -30,6 +30,14 @@ def incremental_fingerprint_content_hashed(payload: Mapping[str, object]) -> boo
     return not policy or int(policy.get("max_content_hash_bytes") or 0) > 0
 
 
+def _image_copy_listed(payload: Mapping[str, object]) -> bool:
+    summary, identity = payload.get("summary"), payload.get("evidence_identity")
+    return (
+        isinstance(summary, Mapping) and summary.get("image_copy_listing_complete") is True
+        and isinstance(identity, Mapping) and bool(identity.get("source_parts"))
+    )
+
+
 def fingerprint_reuse_blockers(
     previous: Mapping[str, object],
     current: Mapping[str, object],
@@ -40,6 +48,9 @@ def fingerprint_reuse_blockers(
     image file) and a content hash for every fingerprinted file on both
     sides; a metadata-only fingerprint, a truncated scan or a file above the
     hash cap cannot prove identity, so the outputs are collected again.
+
+    The copy extracted from an image needs no content hash of each file: this tool makes it, in every run or
+    once, from the image files that the identity names. A complete listing on both sides stands for the hashes.
     """
     blockers: list[str] = []
     previous_identity = previous.get("evidence_identity")
@@ -48,16 +59,21 @@ def fingerprint_reuse_blockers(
         blockers.append("previous fingerprint records no evidence identity")
     elif not isinstance(current_identity, Mapping) or dict(previous_identity) != dict(current_identity):
         blockers.append("evidence identity changed (input path, input kind, scan root or image file)")
+    copy_listed = all(_image_copy_listed(payload) for payload in (previous, current))
     for label, payload in (("previous", previous), ("current", current)):
         if not incremental_fingerprint_content_hashed(payload):
             blockers.append(f"{label} fingerprint has no content hashes")
             continue
         summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
-        if summary.get("truncated"):
+        if summary.get("truncated") and not copy_listed:
             blockers.append(f"{label} fingerprint scan was truncated")
         records = payload.get("files") if isinstance(payload.get("files"), list) else []
         unverified = sum(
-            1 for record in records if isinstance(record, Mapping) and not str(record.get("sha256") or "")
+            1
+            for record in records
+            if isinstance(record, Mapping)
+            and not str(record.get("sha256") or "")
+            and not (copy_listed and record.get("hash_status") == "size-excluded")
         )
         if unverified:
             blockers.append(
@@ -219,7 +235,8 @@ def build_incremental_reuse_plan(
             "rebuild-all-stages-identity-unproven"
             if identity_blockers
             else "rebuild-affected-stages"
-            if added or removed or changed
+            # WHY: an image over the file limit lists only its first evidence files; the digest covers all of them.
+            if added or removed or changed or previous_fingerprint.get("fingerprint") != current_fingerprint.get("fingerprint")
             else "safe-to-reuse-stage-outputs"
         ),
         "ready_for_commercial_claim": False,

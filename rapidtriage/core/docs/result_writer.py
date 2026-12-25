@@ -9,6 +9,7 @@ from typing import TextIO
 from ..json_safe import json_default
 from ..json_stream import ARRAY_TYPES, RowSpool, StoredArray
 from ..provider_progress import raise_if_stage_cancelled
+from .inverted_index import Postings
 
 
 def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> None:
@@ -17,6 +18,8 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
 
     def write_rows(rows: object) -> None:
         batch_size = 1024
+        if isinstance(rows, Postings):
+            rows = list(rows)
         if not isinstance(rows, list) or len(rows) <= batch_size:
             handle.write(encode(rows))
             return
