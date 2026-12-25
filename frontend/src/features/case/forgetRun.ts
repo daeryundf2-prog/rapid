@@ -18,6 +18,7 @@ import { forgetStageRoutes } from "../stages/stages";
 import { getViewerTarget, setViewerTarget } from "../viewer/adapter";
 import { resetArtifactRecords } from "../viewer/artifactRecordCache";
 import { resetPivotCounts } from "../viewer/pivotCounts";
+import { sendRunReplaced } from "../viewer/popout/host";
 import { forgetViewedRecords } from "../viewer/session";
 import { resetSidNames } from "../viewer/sidNames";
 import { useCaseLinks } from "./caseLink";
@@ -56,6 +57,7 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   closeRows(runId);
   useCaseLinks.getState().dropRun(runId);
   resetSearchCursors();
+  sendRunReplaced(runId);
   void queryClient.resetQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 

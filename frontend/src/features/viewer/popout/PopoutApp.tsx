@@ -7,6 +7,7 @@
  * main window's grid.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { announce, LiveRegion } from "../../../a11y";
 import { authToken, setAuthToken } from "../../../api/client";
@@ -21,6 +22,7 @@ import { EMPTY_ROUTE } from "../../../router";
 import { useShortcuts } from "../../../shortcuts";
 import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
+import { forgetRun } from "../../case/forgetRun";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
 import {
   getViewerRouteMode,
@@ -141,6 +143,7 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
 }
 
 export function PopoutApp() {
+  const queryClient = useQueryClient();
   const [phase, setPhase] = useState<PopoutPhase>(() =>
     typeof window !== "undefined" && window.opener ? "connecting" : "orphan",
   );
@@ -209,6 +212,19 @@ export function PopoutApp() {
       setPhase("ready");
     };
 
+    const forget = (runId: string) => {
+      if (pending?.runId === runId) pending = { ...pending, target: null, row: null };
+      applying = true;
+      try {
+        forgetRun(queryClient, runId);
+        lastTargetKey = viewerTargetKeyOf(getViewerTarget());
+        setTitle(popoutTitle(getViewerTarget(), getViewerRow()));
+        setLocator(getViewerTarget()?.ref.locator ?? "");
+      } finally {
+        applying = false;
+      }
+    };
+
     const acceptToken = () => {
       tokenReady = true;
       if (!pending) return;
@@ -233,6 +249,10 @@ export function PopoutApp() {
         if (!fromHost(data, hostRef.current) || !isMainToPopout(data)) return;
         if (data.type === "main-closed") {
           window.close();
+          return;
+        }
+        if (data.type === "run-replaced") {
+          forget(data.runId);
           return;
         }
         if (tokenReady) apply(data);

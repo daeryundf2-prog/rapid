@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authToken, clearAuthToken, setAuthToken } from "../../../api/client";
@@ -6,7 +7,9 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
 import { useAppStore } from "../../../state/store";
+import { forgetRun } from "../../case/forgetRun";
 import { renderWithQuery } from "../../case/testUtils";
+import { getSessionNote, noteKey, setSessionNote } from "../../grid/sessionNotes";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
 import { installFetch, preview } from "../testSupport";
 import {
@@ -287,6 +290,22 @@ describe("main window host (U-F2)", () => {
   });
 });
 
+it("the viewer window hears that a run was imported again", () => {
+  const bus = makeBus();
+  setChannelFactory(bus.factory);
+  vi.stubGlobal("BroadcastChannel", class {});
+  vi.stubGlobal(
+    "open",
+    vi.fn(() => ({ closed: false, focus: vi.fn(), close: vi.fn(), postMessage: vi.fn() })),
+  );
+  const popout = bus.peer();
+  const heard: unknown[] = [];
+  popout.onmessage = (event) => heard.push(event.data);
+  expect(openViewerPopout()).toBe("opened");
+  forgetRun(new QueryClient(), "r1");
+  expect(heard).toContainEqual({ type: "run-replaced", runId: "r1", host: popoutHostId() });
+});
+
 describe("viewer window (PopoutApp)", () => {
   it("waits for the opener's token, then shows the main window's row; title names the row", async () => {
     installFetch({
@@ -369,6 +388,30 @@ describe("viewer window (PopoutApp)", () => {
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/2"));
     act(() => screen.getByRole("button", { name: "이전 대상 (Alt+←)" }).click());
     expect(fromPopout).toContainEqual(expect.objectContaining({ type: "history", target, row }));
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("forgets the earlier result of a run imported again, without answering the main window", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+    });
+    setAuthToken("t");
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    const fromPopout: Array<{ type: string }> = [];
+    main.onmessage = (event) => fromPopout.push(event.data);
+    renderWithQuery(<PopoutApp />);
+    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1" }));
+    await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
+    setSessionNote(noteKey("r1", target.ref), "earlier record");
+    act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
+    expect(getViewerTarget()).toBeNull();
+    expect(getSessionNote(noteKey("r1", target.ref))).toBeUndefined();
+    expect(fromPopout.map((message) => message.type)).not.toContain("history");
     window.history.replaceState(null, "", "/");
   });
 

@@ -62,7 +62,11 @@ export interface PopoutState {
   runId: string | null;
 }
 
-export type MainToPopout = PopoutState | { type: "main-closed" };
+export type MainToPopout =
+  | PopoutState
+  | { type: "main-closed" }
+  /** The run was imported again: the window keeps nothing of its earlier result. */
+  | { type: "run-replaced"; runId: string };
 
 export interface WindowBounds {
   left: number;
@@ -96,6 +100,7 @@ function isTarget(value: unknown): value is ViewerTarget | null {
 export function isMainToPopout(value: unknown): value is MainToPopout {
   if (!isRecord(value)) return false;
   if (value.type === "main-closed") return true;
+  if (value.type === "run-replaced") return typeof value.runId === "string";
   return value.type === "state" && isTarget(value.target) && typeof value.tz === "string";
 }
 

@@ -24,6 +24,7 @@ import {
   createChannel,
   fromHost,
   isPopoutToMain,
+  type MainToPopout,
   NO_CHANNEL_REASON,
   newHostId,
   POPOUT_WINDOW_NAME,
@@ -98,6 +99,14 @@ function stateKey(message: PopoutState): string {
   ]);
 }
 
+function post(message: MainToPopout): void {
+  try {
+    channel?.postMessage({ ...cloneable(message), host: HOST_ID });
+  } catch {
+    // A closed channel: the closed-poll brings the pane back.
+  }
+}
+
 /** Send the viewer state (deduplicated unless forced). */
 export function sendState(force = false): void {
   if (!channel || usePopoutHost.getState().status !== "open") return;
@@ -105,11 +114,12 @@ export function sendState(force = false): void {
   const key = stateKey(message);
   if (!force && key === lastSentKey) return;
   lastSentKey = key;
-  try {
-    channel.postMessage({ ...cloneable(message), host: HOST_ID });
-  } catch {
-    // A closed channel: the closed-poll brings the pane back.
-  }
+  post(message);
+}
+
+/** The run was imported again: the window forgets its earlier result, as this one does. */
+export function sendRunReplaced(runId: string): void {
+  if (usePopoutHost.getState().status === "open") post({ type: "run-replaced", runId });
 }
 
 function sendToken(): void {
