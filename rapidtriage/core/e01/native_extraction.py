@@ -32,6 +32,7 @@ from ..e01_native import (
 )
 from ..e01_native.partitions import select_native_partition
 from .checkpoint import (
+    NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
     set_checkpoint_stage,
@@ -212,6 +213,12 @@ def native_recovered_manifest(
     else:
         missing, reading = native_coverage_notes(stats)
         notes.extend(missing)
+    possible = dict(result.get("deleted_possibly_reused") or {})
+    if possible:
+        notes.append(possibly_reused_note(possible))
+    undecoded = [dict(row) for row in result.get("undecoded_compressed") or ()]
+    if stats.get("undecoded_compressed_files"):
+        notes.append(undecoded_compressed_note(int(stats["undecoded_compressed_files"]), undecoded))
     deleted_files = dict(result.get("deleted_files") or {})
     existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
     notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])
@@ -227,6 +234,8 @@ def native_recovered_manifest(
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
         **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
+        "native_undecoded_compressed": undecoded,
+        **({"deleted_possibly_reused": possible} if possible else {}),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),
         **({"existing_files": existing_files} if existing_files else {}),
@@ -234,6 +243,28 @@ def native_recovered_manifest(
         "extraction_notes_ko": notes,
         "extraction_reading_notes_ko": reading,
     }
+
+
+def possibly_reused_note(possible: Mapping[str, object]) -> str:
+    rows = [row for row in possible["files"] if isinstance(row, Mapping)]  # type: ignore[attr-defined]
+    named = ", ".join(str(row["name"]) for row in rows[:5])
+    return (
+        f"삭제 파일 {possible['count']:,}개는 다른 삭제 파일과 저장 자리가 겹치는데 어느 쪽이 나중에 썼는지 확인되지 않습니다. "
+        f"내용이 다른 파일의 것일 수 있습니다. 목록은 deleted_possibly_reused에 있습니다: {named}{' 등' if len(rows) > 5 else ''}"
+    )
+
+
+def undecoded_compressed_note(count: int, rows: Sequence[Mapping[str, object]]) -> str:
+    named = ", ".join(str(row["source_path"] or f"(삭제됨) {row['source_name']}") for row in rows[:5])
+    where = (
+        f"파일별 바이트 수와 첫 위치는 rapidtriage-e01.json의 native_undecoded_compressed에 있습니다(앞 1,000개): {named}{' 등' if count > 5 else ''}"
+        if rows
+        else f"{E01_CATALOG_FILE_NAME}의 undecoded_compressed_bytes가 있는 행이 그 파일입니다."
+    )
+    return (
+        f"NTFS 압축 파일 {count:,}개는 일부를 풀지 못했습니다(압축 자료 손상, 이미지에 없는 자리, 또는 삭제 뒤 덮어쓴 자리). "
+        f"못 푼 부분은 사본에 0으로 채웠으므로 그 부분의 내용과 파일 해시는 원본의 값이 아닙니다. {where}"
+    )
 
 
 def native_recovery_counts(stats: Mapping[str, object]) -> dict[str, object]:
@@ -341,7 +372,7 @@ def _native_tool_inputs(
 ) -> dict[str, object]:
     return {
         "mount_tool": "pyewf",
-        "partition_tool": "native-mbr-gpt",
+        "partition_tool": NATIVE_PARTITION_TOOL,
         "recovery_tool": _native_recovery_tool(engine_label),
         "recovery_scope": recovery_scope,
         "requested_start_sector": context.requested_start_sector,

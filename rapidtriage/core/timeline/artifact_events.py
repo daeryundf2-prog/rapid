@@ -32,8 +32,9 @@ _RECYCLE_BODY_TEXTS = {
     "empty": "대응 $R 파일이 비어 있음",
     "zero-filled": "대응 $R 파일의 내용이 전부 0",
     "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
-    "reused": "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)",
-    "partly-reused": "대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)",
+    "reused": "대응 $R 파일의 저장 자리를 나중에 다른 파일이 씀(원래 내용 아님)",
+    "partly-reused": "대응 $R 파일의 저장 자리 일부를 나중에 다른 파일이 씀(그 부분은 원래 내용 아님)",
+    "possibly-reused": "대응 $R 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)",
     "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
     "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
     "unreadable": "대응 $R 파일을 읽지 못함",
@@ -106,6 +107,8 @@ def iter_artifact_events(
                 event_type=event_type,
                 field_path=f"{artifact_type}.{detail_event['field_path']}",
                 timezone=declared_timezone,
+                # WHY: format: Amcache writes InstallDate as MM/DD/YYYY HH:MM:SS on every Windows language.
+                month_first=artifact_type.startswith("amcache-"),
             )
             if normalized is None:
                 continue
@@ -161,6 +164,7 @@ def iter_artifact_events(
                 "event_type": event_type,
                 "path": artifact_path,
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
+                + (" (지워진 기록)" if details.get("record_deleted_flag") else "")
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
                 "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
@@ -237,6 +241,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         payload = str(context.get("paired_payload_path") or "")
         status = str(context.get("recycle_body_status") or "")
         body = _RECYCLE_BODY_TEXTS.get(status, "")
+        if "$I" not in name.upper():
+            body = body.replace("$R", "휴지통").replace("$I", "INFO2")
         if body and payload:
             body = f"{body}: {Path(payload).name or payload}"
         if status == "folder-files":

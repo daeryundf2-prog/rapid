@@ -153,11 +153,13 @@ def apply_gps_fields(profile: dict[str, object], gps: Mapping[str, object], *, l
     gps_time_text = gps_timestamp_to_text(gps.get("timestamp"))
     gps_date_text = exif_text(gps.get("datestamp"))
     gps_datetime_utc = f"{gps_date_text} {gps_time_text}Z" if gps_date_text and gps_time_text else ""
-    has_gps = latitude is not None and longitude is not None
+    # WHY: cameras without a position fix write zeros; that is no place in the sea off Africa.
+    no_fix = latitude == 0 and longitude == 0
+    has_gps = latitude is not None and longitude is not None and not no_fix
     datetime_present = bool(profile.get("image_datetime_original") or profile.get("image_datetime_digitized") or profile.get("image_datetime"))
     profile.update(
         {
-            "status": "parsed" if has_gps else "gps-ifd-without-complete-coordinate",
+            "status": "parsed" if has_gps else "gps-coordinates-zero-no-fix" if no_fix else "gps-ifd-without-complete-coordinate",
             "has_gps": has_gps,
             "latitude": latitude,
             "longitude": longitude,

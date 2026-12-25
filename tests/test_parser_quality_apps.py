@@ -24,7 +24,6 @@ from rapidtriage.artifacts.windows.browser import (
 )
 from rapidtriage.core import sqlite_snapshot
 from rapidtriage.core.sqlite_snapshot import (
-    SqliteSnapshotError,
     classify_rollback_journal,
     open_sqlite_snapshot,
 )
@@ -84,12 +83,13 @@ class SqliteJournalSnapshotTests(unittest.TestCase):
         self.assertEqual("zeroed-header", provenance["journal_reason"])
         self.assertEqual(before, inventory(self.evidence))
 
-    def test_real_hot_journal_is_rejected(self) -> None:
+    def test_unfinished_write_is_undone_on_a_copy(self) -> None:
         producer = self.root / "producer.db"
         connection = self.make_db(producer, rows=400)
-        connection.execute("PRAGMA cache_size=1")
+        connection.execute("PRAGMA cache_size=10")
         connection.execute("BEGIN")
-        connection.execute("UPDATE t SET body = 'uncommitted'")
+        connection.executemany("INSERT INTO t VALUES (?, ?)", [(index, "새 행" * 200) for index in range(400, 500)])
+        connection.execute("UPDATE t SET body = 'uncommitted' WHERE id < 400")
         journal = Path(str(producer) + "-journal")
         target = self.evidence / "History"
         # Copy while the write transaction is open: the journal is hot.
@@ -100,11 +100,11 @@ class SqliteJournalSnapshotTests(unittest.TestCase):
         status = classify_rollback_journal(Path(str(target) + "-journal"))
         self.assertTrue(status["hot"], status)
         before = inventory(self.evidence)
-        with mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
-            with self.assertRaisesRegex(SqliteSnapshotError, "hot journal"):
-                with open_sqlite_snapshot(target):
-                    self.fail("snapshot yielded")
-            connect.assert_not_called()
+        provenance: dict[str, object] = {}
+        with open_sqlite_snapshot(target, provenance=provenance) as snapshot:
+            rows = snapshot.execute("SELECT count(*), sum(body = 'uncommitted') FROM t").fetchone()
+        self.assertEqual((400, 0), tuple(rows))
+        self.assertEqual("applied", sqlite_snapshot.sqlite_snapshot_reference(provenance)["rollback_journal"])
         self.assertEqual(before, inventory(self.evidence))
 
     def test_magic_with_zero_records_is_not_hot(self) -> None:

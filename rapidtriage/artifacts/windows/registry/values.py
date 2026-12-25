@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from ..._shared import decode_utf16le_string
-from ..registry_depth import unescape_reg_string
+from ..registry_depth import decode_export_value, unescape_reg_string
 from .constants import MAX_HIVE_STRINGS
 
+# WHY: format: an export writes only REG_SZ in quotes; REG_EXPAND_SZ and REG_MULTI_SZ strings are octets.
+REG_EXPORT_STRING_OCTETS = re.compile(r"hex\([127]\):", re.IGNORECASE)
 
-def clean_reg_value(value: object) -> str:
-    """A ``.reg`` value literal as text: the content of a quoted string, any other literal as written."""
+
+def clean_reg_value(value: object, *, ansi: bool = False) -> str:
+    """A ``.reg`` value literal as text: the content of a string, any other literal as written (``ansi``: ``REGEDIT4``)."""
     text = str(value or "").strip()
+    if REG_EXPORT_STRING_OCTETS.match(text):
+        return registry_text(decode_export_value(text, ansi=ansi))
     if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
         return unescape_reg_string(text[1:-1])
     return text

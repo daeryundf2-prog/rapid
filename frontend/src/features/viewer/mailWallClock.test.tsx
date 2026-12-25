@@ -22,7 +22,9 @@ function texts(row: GridRow) {
   const target = { ref: row.ref, runId: "r1", sourcePath: row.sourcePath ?? "" };
   const fields = layoutFields(row);
   const sheet = recordLayout(row).core.map((entry) => {
-    const { container } = render(<EntryValue entry={entry} fields={fields} runId="r1" />);
+    const { container } = render(
+      <EntryValue entry={entry} fields={fields} artifactType={row.artifactType} runId="r1" />,
+    );
     return [entry.label, container.textContent];
   });
   return {

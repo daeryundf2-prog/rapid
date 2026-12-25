@@ -71,8 +71,11 @@ class NTFSMetadataExtractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "case.raw"
             image.write_bytes(b"img")
-            with self.assertRaises(NTFSMetadataError):
-                extract_ntfs_metadata(image, Path(tmp) / "out", tool_resolver=lambda name: None)
+            with self.assertRaisesRegex(NTFSMetadataError, "missing Sleuth Kit tools: mmls, fls, icat"):
+                extract_ntfs_metadata(
+                    image, Path(tmp) / "out", tool_resolver=lambda name: None, runner=lambda command: self.fail(f"ran {command}")
+                )
+            self.assertFalse((Path(tmp) / "out").exists())
 
     def test_extracts_mft_and_journal_with_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -43,6 +43,7 @@ export const RISK_FLAG_LABELS: Readonly<Record<string, string>> = {
   "signature-extension-mismatch": "확장자와 내용 불일치",
   "extension-signature-mismatch": "확장자와 내용 불일치",
   "signature-mismatch-class:storage-reused": "삭제 파일의 저장 자리를 다른 파일이 씀",
+  "deleted-storage-possibly-reused": "삭제 파일이 덮였을 가능성",
   // 다운로드 출처 (system.py collect_zone_identifier_ads)
   "ads-zone-identifier-download-provenance": "다운로드 출처 표식",
   "ads-suspicious-stream-extension": "의심스러운 대체 스트림 확장자",

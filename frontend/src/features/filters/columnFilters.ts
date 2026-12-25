@@ -13,6 +13,7 @@
 
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
 import {
+  DAY_MS,
   dateOnlyOf,
   parseInstant,
   type TimezoneChoice,
@@ -128,13 +129,14 @@ export function matchesColumnFilter(
   }
   if (kind === "time" && filter.op === ":" && filter.value.includes("..")) {
     const raw = spec.value(row);
-    const written = dateOnlyOf(raw) !== null || wallClockOf(raw, spec.sourceZone?.(row)) !== null;
+    const day = dateOnlyOf(raw) !== null;
+    const written = day || wallClockOf(raw, spec.sourceZone?.(row)) !== null;
     const bounds = zonedBounds(filter, written ? "utc" : tz);
     if (!bounds.valid) return true;
     if (written && !digitsMeet(filter)) return false;
     const at = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null)?.getTime();
     if (at === undefined) return false;
-    if (bounds.from !== null && at < bounds.from) return false;
+    if (bounds.from !== null && (day ? at + DAY_MS - 1 : at) < bounds.from) return false;
     if (bounds.to !== null && at > bounds.to) return false;
     return true;
   }

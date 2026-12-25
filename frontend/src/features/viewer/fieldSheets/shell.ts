@@ -20,7 +20,8 @@ export const LNK_CORE: FieldDef[] = [
     derive: fromNested("link_info.volume_serial_number"),
   },
   { key: ["drive_type_name", "drive_type"], label: "드라이브 종류" },
-  { key: ["net_name", "device_name", "common_path_suffix"], label: "네트워크 공유", format: "path" },
+  { key: ["net_name", "device_name"], label: "네트워크 공유", format: "path" },
+  { key: ["common_path_suffix"], label: "공통 경로 뒷부분", format: "path" },
   {
     key: ["tracker_machine_id", "machine_id"],
     label: "머신 ID(NetBIOS)",
@@ -159,6 +160,6 @@ export const RECYCLE_CORE: FieldDef[] = [
   { key: ["sid_hint", "user_sid"], label: "사용자 SID", format: "sid" },
   { key: ["recycle_id"], label: "휴지통 ID", format: "mono" },
   { key: ["paired_payload_path"], label: "$R 파일", format: "path" },
-  { key: ["recycle_body_status"], label: "$R 파일 상태" },
+  { key: ["recycle_body_status"], label: "본문 상태" },
   { key: ["format_version"], label: "형식 버전" },
 ];

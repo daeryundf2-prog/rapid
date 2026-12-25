@@ -8,6 +8,7 @@ import {
   registerRowSource,
   resetRowSources,
 } from "../features/review/rowSource";
+import { NOTHING_TO_UNDO_REASON, resetUndoLog, undoEntries } from "../features/review/undoLog";
 import { hexCursorSentence } from "../features/viewer/hex";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
@@ -15,11 +16,9 @@ import { reviewCommands } from "./review";
 import {
   ADVANCE_STORAGE_KEY,
   ALL_SELECTED_HIDDEN_REASON,
-  NOTHING_TO_UNDO_REASON,
   reviewScope,
   rowScopeLabel,
   useVerdictPrefs,
-  useVerdictUndo,
 } from "./verdict";
 
 const row = (n: number, patch: Partial<GridRow> = {}): GridRow => ({
@@ -52,7 +51,7 @@ beforeEach(() => {
   resetCommandRegistry();
   resetRowSources();
   resetCaseDbHandles();
-  useVerdictUndo.getState().clear();
+  resetUndoLog();
   useVerdictPrefs.getState().setAdvance("next");
   resetAppStore({ route: { runId: "r1", collection: "timeline", tz: "utc" } });
   posts = [];
@@ -280,7 +279,7 @@ describe("Z undo", () => {
       ["needs-review", [{ collection: "timeline", locator: "/events/2" }]],
     ]);
     expect(rows[1]?.reviewStatus).toBe("needs-review");
-    expect(useVerdictUndo.getState().entries).toHaveLength(0);
+    expect(undoEntries()).toHaveLength(0);
     expect(moves.at(-1)).toMatchObject({ key: "timeline:/events/1" });
   });
 

@@ -196,6 +196,28 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
             render_thumbnail_jpeg(renamed, 64)
         self.assertEqual(raised.exception.status_code, 415)
 
+    def test_a_photo_recovered_without_its_end_still_has_a_thumbnail(self) -> None:
+        buffer = io.BytesIO()
+        Image.linear_gradient("L").resize((800, 600)).convert("RGB").save(buffer, "JPEG", quality=95)
+        path = self.photo.parent / "cut.jpg"
+        path.write_bytes(buffer.getvalue()[: len(buffer.getvalue()) // 2])
+        with Image.open(io.BytesIO(render_thumbnail_jpeg(path, 160))) as thumb:
+            self.assertEqual(thumb.size, (160, 120))
+            self.assertLess(thumb.getpixel((80, 2))[0], 20)
+        path.write_bytes(buffer.getvalue()[:20])
+        with self.assertRaises(HTTPException) as raised:
+            render_thumbnail_jpeg(path, 160)
+        self.assertEqual(raised.exception.status_code, 415)
+
+    def test_a_16_bit_grey_picture_is_not_a_white_thumbnail(self) -> None:
+        samples = b"".join((x * 257).to_bytes(2, "little") for _y in range(64) for x in range(256))
+        path = self.photo.parent / "scan.png"
+        Image.frombytes("I;16", (256, 64), samples).save(path)
+        with Image.open(io.BytesIO(render_thumbnail_jpeg(path, 256))) as thumb:
+            shades = [thumb.getpixel((x, 32))[0] for x in (16, 128, 240)]
+        for shade, expected in zip(shades, (16, 128, 240)):
+            self.assertAlmostEqual(shade, expected, delta=4)
+
     def test_archived_webp_size_and_thumbnail_check_the_header_before_open(self) -> None:
         payload = io.BytesIO()
         Image.new("RGB", (40, 20)).save(payload, format="WEBP", lossless=True)

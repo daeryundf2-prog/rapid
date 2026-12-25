@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import case_access, create_app
 from rapidtriage.api.app.case_workspace import build_processing_snapshot, path_keys
+from rapidtriage.api.app.routes_cases.case_runs import case_link_of
 from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run import RunModeError
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+from tests.free_port import unused_port
 
 ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
 OWN = "case-synthetic-a"
@@ -196,6 +198,16 @@ def test_a_retry_of_a_case_run_is_a_run_of_the_same_case(fixture):
     assert app.state.case_workspace._store.get(run_id).status == "completed" and _listed_for_reader(app, run_id)
 
 
+def test_the_retry_after_one_whose_link_was_not_saved_is_in_the_case_too(fixture):
+    _, raw, _, local, app, _ = fixture
+    workspace = app.state.case_workspace
+    first, evidence = _retry_case_run(app, local, RunRequest(root=str(raw[OWN].parent), mode="fraud"))
+    unlinked = RunJob(run_id="unlinked", request=RunRequest(root=str(raw[OWN].parent), mode="fraud"), status="cancelled", retry_of_run_id=first)
+    workspace._store._jobs[unlinked.run_id] = unlinked
+    assert workspace.intake.get_snapshot(unlinked.run_id) is None
+    assert case_link_of(workspace._store, workspace, unlinked.run_id)["evidence_citation_id"] == evidence["citation_id"]
+
+
 def test_a_retry_of_a_force_linked_run_stays_force_linked(fixture):
     _, raw, _, local, app, _ = fixture
     forced = {"reason": "synthetic copy of the evidence", "run_root": str(raw[OWN].parent), "evidence_path": "elsewhere"}
@@ -255,15 +267,15 @@ def test_remote_per_user_server_requires_case_policy_before_start(tmp_path, monk
     starts = []
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: starts.append(k)))
     with pytest.raises(RuntimeError, match=ENV):
-        run_web_server("0.0.0.0", 8899, remote=True)
+        run_web_server("0.0.0.0", unused_port(), remote=True)
     grants = tmp_path / "case-grants.json"
     grants.write_text('{"cases":[]}', encoding="utf-8")
     monkeypatch.setenv(ENV, str(grants))
     with pytest.raises(RuntimeError, match=ENV):
-        run_web_server("0.0.0.0", 8899, remote=True)
+        run_web_server("0.0.0.0", unused_port(), remote=True)
     assert starts == []
     grants.write_text('{"cases":{}}', encoding="utf-8")
-    assert run_web_server("0.0.0.0", 8899, remote=True) == 0
+    assert run_web_server("0.0.0.0", unused_port(), remote=True) == 0
     assert len(starts) == 1
 
 def test_historic_link_without_source_binding_cannot_deliver_run_outputs(fixture):

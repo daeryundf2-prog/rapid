@@ -117,6 +117,7 @@ class _OutputNames:
         self._live: dict[tuple[int, int], _OutputEntry] = {}
         self.report: list[dict[str, object]] = []
         self.uninitialized: list[dict[str, object]] = []
+        self.undecoded: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
         self.deleted_dir = _OutputEntry(self, self.root, DELETED_SWEEP_DIR, None, DELETED_SWEEP_DIR, None)
         if reserve_deleted_dir:
@@ -177,6 +178,20 @@ class _OutputNames:
                     **self._identity(entry),
                     "size": size,
                     "valid_data_length": valid_data_length,
+                }
+            )
+
+    def undecoded_compressed(self, entry: _OutputEntry, size: int, undecoded: int, first_offset: int | None) -> None:
+        """``entry`` (a compressed file) was written with zeros for ``undecoded`` bytes that cannot be decoded."""
+        if len(self.undecoded) < OUTPUT_NAME_COLLISION_REPORT_LIMIT:
+            self.undecoded.append(
+                {
+                    "source_name": entry.source_name,
+                    "source_path": entry.source_path,
+                    **self._identity(entry),
+                    "size": size,
+                    "undecoded_bytes": undecoded,
+                    "first_undecoded_offset": first_offset,
                 }
             )
 

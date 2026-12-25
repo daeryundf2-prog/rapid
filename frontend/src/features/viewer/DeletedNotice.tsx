@@ -2,7 +2,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { isRecovered } from "../../state/evidenceView";
 
-const REUSED_CONTENT = "저장 위치를 지금 다른 파일이 쓰고 있어 아래 내용이 이 파일의 것이 아닐 수 있습니다.";
+const REUSED_CONTENT = "저장 위치를 나중에 다른 파일이 써서 아래 내용이 이 파일의 것이 아닐 수 있습니다.";
 
 const RECOVERED_COPY = "삭제된 파일에서 복구한 사본입니다.";
 

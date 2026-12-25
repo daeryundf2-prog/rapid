@@ -394,7 +394,7 @@ class SrumLimitTests(EvidenceCase):
 
     def test_rows_past_the_limit_are_flagged_with_the_total(self) -> None:
         records = self.collect(50, 20)
-        self.assertEqual(sum(record.artifact_type == "srum-schema-row" for record in records), 20)
+        self.assertEqual(sum("row_fields" in record.details for record in records), 20)
         (cut,) = errors_of(records)
         self.assertEqual((cut["truncated"], cut["rows_read"], cut["rows_total"]), (True, 20, 50))
         self.assertIn("50행 중 20행", cut["reason_ko"])

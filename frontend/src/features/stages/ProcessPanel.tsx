@@ -76,7 +76,8 @@ export function ProcessPanel() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const { analyses } = useAnalyses(runId);
+  const { analyses, loading, error } = useAnalyses(runId);
+  const unread = analyses.length > 0 ? null : loading ? "확인 중" : error ? "확인 못 함" : null;
   const now = useNow(runs.some(isRunActive));
   const [showAll, setShowAll] = useState(false);
   const names = runNameParts(runs, timezone);
@@ -92,7 +93,7 @@ export function ProcessPanel() {
           ? ANALYSIS_NODES.map((node) => {
               const last = latestForNode(analyses, node);
               const current = route.collection === "process" && route.kind === node.id;
-              const state = nodeStateLabel(last?.status ?? null);
+              const state = unread ?? nodeStateLabel(last?.status ?? null);
               const failed = last ? isAllFailed(last) : false;
               return (
                 <li

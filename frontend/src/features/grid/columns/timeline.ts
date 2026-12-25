@@ -1,20 +1,11 @@
 import { fetchTimelinePage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { rowTimeZone } from "../../../utils/evidenceZone";
 import { exactEvidenceTime } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import type { CollectionDef } from "../types";
-import {
-  col,
-  currentTimezone,
-  isRecord,
-  makeRef,
-  makeRow,
-  rowSourceTicks,
-  rowTimeZone,
-  str,
-  strOrNull,
-} from "./common";
+import { col, currentTimezone, isRecord, makeRef, makeRow, rowSourceTicks, str, strOrNull } from "./common";
 import { targetCell } from "./TargetCell";
 import { TIME_KINDS_SEPARATOR, timeKindsCell } from "./TimelineCells";
 import { timelineTarget } from "./timelineTarget";

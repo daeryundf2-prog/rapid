@@ -34,6 +34,7 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    created_at_zone,
     database_citation,
     first_matching_column,
     first_regex_match,
@@ -44,6 +45,7 @@ from .values import (
     safe_stat,
     sqlite_rows_query,
     sqlite_table_columns,
+    sqlite_utc_default_columns,
 )
 
 
@@ -197,6 +199,7 @@ def collect_local_llm_sqlite_prompt_candidates(
             )
             sql = sqlite_rows_query(table_name, (content_column, role_column, created_column))
             try:
+                utc_columns = sqlite_utc_default_columns(connection, table_name)
                 rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted,)).fetchall()
             except sqlite3.Error:
                 continue
@@ -206,6 +209,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                     continue
                 role_hint = optional_text(row[role_column]) if role_column else ""
                 direction = local_llm_prompt_direction(role_hint or content_column)
+                created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
                 emitted += 1
                 yield ArtifactRecord(
                     provider=PROVIDER_NAME,
@@ -224,7 +228,8 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "source_kind": "sqlite-row",
                         "role_hint": role_hint,
                         "direction": direction,
-                        "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
+                        "created_at": created_at,
+                        **created_at_zone(created_at, utc_default=created_column in utc_columns),
                         "content_preview": redact_note_preview(content),
                         "content_sha256": sha256_text(content),
                         "content_length": len(content),

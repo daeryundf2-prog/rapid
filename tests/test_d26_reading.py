@@ -181,8 +181,8 @@ class D26ReadingRunTests(unittest.TestCase):
         }
         self.assertIn("C:\\docs\\draft.txt — 대응 $R 본문 있음: $R000026.txt", summaries["$I000026.txt"])
         self.assertIn("C:\\docs\\missing.txt — 대응 본문 없음", summaries["$I000027.txt"])
-        self.assertIn("휴지통($I) 항목: 2건. 대응 $R 본문 있음 1건, 대응 본문 없음 1건", self.timeline_report)
-        self.assertIn("휴지통($I) 항목: 2건. 대응 $R 본문 있음 1건, 대응 본문 없음 1건", self.run_report)
+        self.assertIn("휴지통 항목: 2건. 대응 본문 있음 1건, 대응 본문 없음 1건", self.timeline_report)
+        self.assertIn("휴지통 항목: 2건. 대응 본문 있음 1건, 대응 본문 없음 1건", self.run_report)
 
 
 class D26BookmarkRecordStateTests(unittest.TestCase):

@@ -11,18 +11,26 @@
  */
 
 import { announce } from "../../a11y";
-import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } from "../../api/reviewTools";
+import {
+  type ExportContext,
+  getExportContext,
+  postTagBatch,
+  requireCsvExport,
+  type TagBatchResult,
+} from "../../api/reviewTools";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
+import { shownSelectedRows } from "../grid/gridCommands/host";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
+import { type MarkPlace, PROPAGATED_UNDO_REASON, recordMark, reserveMark } from "./undoLog";
 
 export const PROPAGATE_COMMAND = "review.tags.propagateByHash";
 export const CSV_COMMAND = "grid.exportSelectionCsv";
@@ -48,7 +56,8 @@ export function viewerGridRow(): GridRow | null {
 /** Rows the propagation acts on. */
 export function propagationRows(from: PropagateFrom): GridRow[] {
   if (from === "selection") {
-    const selected = currentRowSource()?.getSelectedRows() ?? [];
+    const source = currentRowSource();
+    const selected = (source?.getSelectedRows() ?? []).filter((row) => source?.isShown?.(row.rowKey) ?? true);
     if (selected.length) return selected;
   }
   const row = viewerGridRow();
@@ -97,6 +106,34 @@ export function propagateReason(
   return undefined;
 }
 
+async function spreadTags(
+  runId: string,
+  rows: readonly GridRow[],
+  names: readonly string[],
+  place: MarkPlace,
+): Promise<{ result: TagBatchResult; label: string }> {
+  const tags = await loadCaseTags(runId, { force: true });
+  const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
+  const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
+  if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
+  const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
+  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
+  const { result } = await recordMark(
+    { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON, place },
+    async () => {
+      const handle = await tagHandle(runId);
+      const answer = await postTagBatch(handle, runId, targets, {
+        tag_ids: chosen.map((tag) => tag.id),
+        propagate_by_hash: true,
+        reviewer: currentReviewer(),
+      });
+      rememberWrite(runId, { marks: answer.marks });
+      return { result: answer };
+    },
+  );
+  return { result, label };
+}
+
 /** Runs the propagation of `names` (default: the rows' user tags); returns the notice text. */
 export async function propagateTagsByHash(
   runId: string | null,
@@ -106,21 +143,16 @@ export async function propagateTagsByHash(
   if (!runId) throw new Error(NO_CASE);
   const reason = propagateReason(runId, rows, names);
   if (reason) throw new Error(reason);
-  const tags = await loadCaseTags(runId, { force: true });
-  const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
-  const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
-  if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
-  const handle = await tagHandle(runId);
-  const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
-  const result = await postTagBatch(handle, runId, targets, {
-    tag_ids: chosen.map((tag) => tag.id),
-    propagate_by_hash: true,
-    reviewer: currentReviewer(),
-  });
-  rememberWrite(runId, { marks: result.marks });
+  const place = reserveMark(runId, rows);
+  let answer: { result: TagBatchResult; label: string };
+  try {
+    answer = await spreadTags(runId, rows, names, place);
+  } finally {
+    place.cancel();
+  }
+  const { result, label } = answer;
   notifyReviewApplied(runId);
   currentRowSource()?.refetch?.();
-  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
   const hashless = result.propagation?.hashless_targets ?? 0;
   const tail = hashless ? ` (해시가 없는 행 ${hashless.toLocaleString("ko-KR")}건은 그 행에만 적용)` : "";
   return `같은 해시 행 ${result.applied_count.toLocaleString("ko-KR")}건에 태그 ${label}을(를) 전파했습니다${tail}`;
@@ -165,8 +197,10 @@ export function csvReason(host: GridCommandHost): string | undefined {
   if (host.exportIssue) return host.exportIssue;
   if (host.reportDraft) return host.reportDraft.reason || undefined;
   if (!host.runId) return NO_CASE;
-  const rows = host.getSelectedRows();
+  const rows = shownSelectedRows(host);
   if (rows.length === 0) {
+    if (host.getSelectedRows().length > 0)
+      return "선택한 행이 지금 목록에 보이지 않습니다. 조건을 바꾸거나 행을 다시 고르세요.";
     const selected = host.getSelectedCount?.() ?? 0;
     return selected > 0
       ? `선택한 ${selected.toLocaleString("ko-KR")}행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.`
@@ -201,7 +235,8 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   if (host.reportDraft) return host.reportDraft.download();
   const runId = host.runId;
   if (!runId) throw new Error(NO_CASE);
-  const rows = host.getSelectedRows();
+  const rows = shownSelectedRows(host);
+  const hidden = host.getSelectedRows().length - rows.length;
   await requireCsvExport(runId);
   let context: ExportContext | null = null;
   try {
@@ -219,7 +254,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
     rows.length,
   );
   downloadCsv(name, csv);
-  return csvExportNotice(rows.length, host.getSelectedCount?.() ?? rows.length, name);
+  return csvExportNotice(rows.length, (host.getSelectedCount?.() ?? rows.length + hidden) - hidden, name);
 }
 
 export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost }): Command[] {

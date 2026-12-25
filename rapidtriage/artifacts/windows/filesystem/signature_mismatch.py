@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from ....core import collection_index
 from ....core.content_signatures import (
@@ -12,7 +13,7 @@ from ....core.content_signatures import (
     WINDOWS_MEMORY_FILE_NAMES,
     is_swept_recycle_index,
 )
-from ....core.deleted_storage import storage_reuse
+from ....core.deleted_storage import mismatch_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -20,10 +21,13 @@ from ....core.provider_progress import (
     report_provider_progress,
 )
 from ....core.read_ahead import read_ahead
+from ..._coverage import failed_source_record
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
-from .source_files import file_hashes, read_prefix
+from .source_files import HashedPrefix, read_hashed_prefix
+
+SHOWN_UNREADABLE = 5
 
 
 def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -56,8 +60,10 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     }
     by_extension: dict[str, int] = {}
     pending: list[ArtifactRecord] = []
+    refusals: list[ArtifactRecord] = []
+    unreadable: list[Path] = []
     paths = sorted_evidence_files(root)
-    for checked, (path, blob) in enumerate(read_ahead(paths, _scanned_head)):
+    for checked, (path, head) in enumerate(read_ahead(paths, _scanned_head)):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
             # Mismatch rows are buffered until the totals are known: this message is the
             # scan's only progress (about an hour on a full Windows volume).
@@ -73,8 +79,11 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         if skip_counter:
             stats[skip_counter] += 1
             continue
-        memory_file = path.name.lower() in WINDOWS_MEMORY_FILE_NAMES
-        expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
+        expected_kinds = _expected_kinds(path)
+        if head is None:
+            unreadable.append(path)
+            continue
+        blob, hashes, refused = head.source
         if not blob:
             stats["skipped_empty"] += 1
             continue
@@ -82,21 +91,20 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             stats["skipped_recycle_bin_index_or_data"] += 1
             continue
         stats["files_scanned"] += 1
-        content = sniff_content_kind(blob)
-        mismatch_direction = _signature_mismatch_direction(actual_extension, expected_kinds, content)
+        content, mismatch_direction = head.content, head.mismatch_direction
         if not mismatch_direction:
             if expected_kinds is None:
                 stats["skipped_extension_without_rule"] += 1
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        pending.append(
-            _signature_mismatch_record(path, file_hashes(path), blob, content, expected_kinds, mismatch_direction)
-        )
+        pending.append(_signature_mismatch_record(path, hashes, blob, content, expected_kinds, mismatch_direction))
+        refusals += refused
     summary = {
         "scan_bytes_per_file": SIGNATURE_SCAN_LIMIT,
         "file_count_cap": None,
         **stats,
+        "unreadable_files": len(unreadable),
         "mismatch_count_by_extension": dict(sorted(by_extension.items())),
         "checked_extensions": sorted(SIGNATURE_EXPECTED_KINDS_BY_EXTENSION),
         "note": (
@@ -107,12 +115,46 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     for record in pending:
         record.details["signature_scan_summary"] = summary
         yield record
+    yield from refusals
+    if unreadable:
+        # WHY: a running Windows locks many files, so they are one row and not one each.
+        shown = ", ".join(str(path.relative_to(root)) for path in unreadable[:SHOWN_UNREADABLE])
+        more = f" 외 {len(unreadable) - SHOWN_UNREADABLE:,}개" if len(unreadable) > SHOWN_UNREADABLE else ""
+        yield failed_source_record(
+            PROVIDER_NAME, root, f"열 수 없어 확장자와 내용이 맞는지 검사하지 못한 파일 {len(unreadable):,}개가 있습니다: {shown}{more}"
+        )
 
 
-def _scanned_head(path: Path) -> bytes:
-    if _signature_skip_counter(path.name, path.suffix.lower()):
-        return b""
-    return read_prefix(path, SIGNATURE_SCAN_LIMIT)
+def _expected_kinds(path: Path) -> frozenset[str] | None:
+    return None if path.name.lower() in WINDOWS_MEMORY_FILE_NAMES else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(path.suffix.lower())
+
+
+class _Head(NamedTuple):
+    source: HashedPrefix
+    content: Mapping[str, object]
+    mismatch_direction: str
+
+
+def _scanned_head(path: Path) -> _Head | None:
+    """The start of a file to check and what it is, with the hashes of a mismatch from the same open; ``None`` when it cannot be opened."""
+    extension = path.suffix.lower()
+    content: Mapping[str, object] = {}
+    direction = ""
+    if _signature_skip_counter(path.name, extension):
+        return _Head(HashedPrefix(b"", {}, []), content, direction)
+
+    def mismatched(blob: bytes) -> bool:
+        nonlocal content, direction
+        if blob:
+            content = sniff_content_kind(blob)
+            direction = _signature_mismatch_direction(extension, _expected_kinds(path), content)
+        return bool(direction)
+
+    try:
+        source = read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
+    except OSError:
+        return None
+    return _Head(source, content, direction)
 
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:
@@ -158,7 +200,7 @@ def strong_magic_contradicts(detected_kind: str, extension: str) -> bool | None:
     if detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
         return extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset())
     if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
-        return True
+        return extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset())
     return None
 
 
@@ -176,9 +218,9 @@ def _signature_mismatch_record(
     # instead, so a catalog-only mismatch no longer aborts the whole scan.
     stat_result = collection_index.indexed_stat(path)
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
-    # WHY: a deleted file recovered from a cluster that another file uses now starts with the bytes of that file.
-    reused = storage_reuse(path) == "start"
-    mismatch_class = "storage-reused" if reused else signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
+    # WHY: a deleted file recovered from a cluster that another file took since starts with the bytes of that file.
+    reuse_flag, reuse_note = mismatch_reuse(path, detected_kind)
+    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds, path.suffix.lower())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="file-signature-mismatch",
@@ -216,7 +258,9 @@ def _signature_mismatch_record(
                 f"signature-mismatch-class:{mismatch_class}",
                 # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
                 *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+                *([reuse_flag] if reuse_flag else []),
             ],
+            **({"deleted_storage_note": reuse_note} if reuse_note else {}),
             "validation_required": True,
             "validation_guidance": (
                 "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
@@ -305,7 +349,6 @@ SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
     "same-category": "같은 갈래(흔한 혼동)",
     "unidentified-content": "내용 미식별",
     "extension-without-expected-signature": "확장자 기준 없음",
-    "storage-reused": "삭제 파일의 저장 자리를 다른 파일이 씀(위장 근거 아님)",
 }
 
 
@@ -319,8 +362,9 @@ def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] 
     detected_category = CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified")
     if detected_category == "unidentified":
         return "unidentified-content"
-    if detected_kind in SIGNATURE_CONTAINER_KINDS and extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
-        return "cross-category"
+    if extension in SIGNATURE_NEVER_CONTAINER_EXTENSIONS:
+        both_images = detected_category == "image" and extension in _PICTURE_EXTENSIONS
+        return "same-category" if both_images else "cross-category"
     expected_categories = {
         CONTENT_KIND_CATEGORIES.get(kind, "unidentified") for kind in (expected_kinds or ())
     }
@@ -370,10 +414,13 @@ for _extension, _kinds in SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.items():
 # Magic kinds strong enough to flag behind an extension that has no rule.
 SIGNATURE_STRICT_MAGIC_KINDS = frozenset({"windows-pe", "jpeg", "png", "gif", "pdf", "windows-shell-link"})
 # WHY: a renamed Office file or archive is evidence of a disguise ("report.docx" kept as "diary.txt").
-SIGNATURE_CONTAINER_KINDS = frozenset({"ole-cfb", "zip-ooxml", "rar", "7zip", "sqlite", "hwp-v3"})
-SIGNATURE_NEVER_CONTAINER_EXTENSIONS = frozenset(
+SIGNATURE_CONTAINER_KINDS = frozenset(
+    {"ole-cfb", "zip-ooxml", "rar", "7zip", "gzip", "sqlite", "hwp-v3", "windows-registry-hive", "windows-evtx", "windows-minidump"}
+)
+_PICTURE_EXTENSIONS = frozenset({".svg", ".bmp", ".tif", ".tiff"})
+SIGNATURE_NEVER_CONTAINER_EXTENSIONS = _PICTURE_EXTENSIONS | frozenset(
     {
-        ".txt", ".csv", ".log", ".svg", ".bmp", ".tif", ".tiff", ".mp3", ".wav", ".wma", ".flac", ".aac", ".m4a", ".amr",
+        ".txt", ".csv", ".log", ".mp3", ".wav", ".wma", ".flac", ".aac", ".m4a", ".amr",
         ".ogg", ".mp4", ".avi", ".wmv", ".mov", ".mkv", ".mpg", ".mpeg", ".flv", ".3gp", ".one",
     }
 )
@@ -390,4 +437,7 @@ SIGNATURE_TOLERATED_EXTENSIONS: dict[str, frozenset[str]] = {
     "gif": frozenset({".tmp", ".bin", ".dat", ".cache"}),
     "pdf": frozenset({".ai", ".tmp", ".bin", ".dat"}),
     "windows-shell-link": frozenset({".tmp", ".bin", ".dat"}),
+    # WHY: format: servers keep rotated logs and compressed SVG under the plain name; a hive's transaction log starts as the hive does.
+    "gzip": frozenset({".log", ".svg"}),
+    "windows-registry-hive": frozenset({".log"}),
 }

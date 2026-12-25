@@ -1,8 +1,9 @@
-//! LZNT1 decompression with the exact behaviour of `dissect.util.compression.lznt1.decompress`
-//! (the decoder behind dissect.ntfs's compressed streams), including where it stops or fails.
+//! LZNT1 decompression of NTFS compression units; a damaged chunk is told, never guessed.
 
 const COMPRESSED_MASK: u16 = 1 << 15;
-const SIGNATURE_MASK: u16 = 3 << 12;
+/// Three bits ([MS-XCA] 2.5.1.2); every chunk has the value 3 there.
+const SIGNATURE_MASK: u16 = 7 << 12;
+const SIGNATURE: u16 = 3 << 12;
 const SIZE_MASK: u16 = (1 << 12) - 1;
 
 fn displacement(offset: usize) -> u32 {
@@ -15,8 +16,8 @@ fn displacement(offset: usize) -> u32 {
     result
 }
 
-/// `Err` wherever the Python decoder raises (short header, back-reference before the output
-/// start, displacement-table overflow); the caller turns it into the stream's `IOError`.
+/// `Err` for a damaged chunk (short header or reference, back-reference before the output start,
+/// more output than a chunk has).
 pub fn decompress(src: &[u8]) -> Result<Vec<u8>, String> {
     let size = src.len();
     let mut pos = 0usize;
@@ -29,7 +30,7 @@ pub fn decompress(src: &[u8]) -> Result<Vec<u8>, String> {
         }
         let header = u16::from_le_bytes([src[pos], src[pos + 1]]);
         pos += 2;
-        if header & SIGNATURE_MASK != SIGNATURE_MASK {
+        if header & SIGNATURE_MASK != SIGNATURE {
             break;
         }
         let hsize = (header & SIZE_MASK) as usize;
@@ -83,9 +84,52 @@ pub fn decompress(src: &[u8]) -> Result<Vec<u8>, String> {
     Ok(dst)
 }
 
+/// Bytes of one stored chunk after decoding.
+const CHUNK: usize = 4096;
+
+/// Decoded bytes and the ranges of them that could not be decoded (zeros).
+pub type Decoded = (Vec<u8>, Vec<(usize, usize)>);
+
+/// `_decode_unit` of `ntfs_compressed.py`: the first `need` bytes of a compression unit. Each chunk
+/// is decoded by itself, so a damaged one costs its own 4096 bytes and not what follows it.
+pub fn decode_unit(stored: &[u8], need: usize) -> Decoded {
+    let mut out: Vec<u8> = Vec::with_capacity(need + CHUNK);
+    let mut gaps = Vec::new();
+    let mut pos = 0;
+    while out.len() < need {
+        let Some(head) = stored.get(pos..pos + 2) else {
+            break;
+        };
+        let header = u16::from_le_bytes([head[0], head[1]]);
+        let end = pos + (header & SIZE_MASK) as usize + 3;
+        let Some(chunk) = stored.get(pos..end) else {
+            break;
+        };
+        if header & SIGNATURE_MASK != SIGNATURE {
+            break;
+        }
+        let start = out.len();
+        let mut data = decompress(chunk).unwrap_or_default();
+        if data.len() > CHUNK {
+            data.clear();
+        }
+        if data.len() < CHUNK.min(need - start) {
+            gaps.push((start + data.len(), start + CHUNK));
+        }
+        out.extend(data);
+        out.resize(start + CHUNK, 0);
+        pos = end;
+    }
+    if out.len() < need {
+        gaps.push((out.len(), need));
+    }
+    out.resize(need, 0);
+    (out, gaps)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::decompress;
+    use super::{decode_unit, decompress};
 
     #[test]
     fn literal_and_back_reference_chunk() {
@@ -114,5 +158,24 @@ mod tests {
         src.extend_from_slice(&(0xB000u16 | (body.len() as u16 + 2 - 3)).to_le_bytes());
         src.extend_from_slice(&body);
         assert!(decompress(&src).is_err());
+    }
+
+    #[test]
+    fn a_damaged_chunk_costs_only_its_own_bytes() {
+        let raw = |byte: u8| [&0x3FFFu16.to_le_bytes()[..], &[byte; 4096]].concat();
+        // A back-reference before the start of the chunk.
+        let broken = [0x02, 0xB0, 0b0000_0001, 0xFF, 0x0F];
+        let stored = [raw(1), broken.to_vec(), raw(3), vec![0; 100]].concat();
+        let (data, gaps) = decode_unit(&stored, 4 * 4096);
+        assert_eq!(gaps, [(4096, 8192), (12288, 16384)]);
+        assert_eq!(data[..4096], [1; 4096]);
+        assert_eq!(data[4096..8192], [0; 4096]);
+        assert_eq!(data[8192..12288], [3; 4096]);
+        assert_eq!(data[12288..], [0; 4096]);
+        // Overwritten data: the two low bits of the signature alone do not make it a chunk.
+        let (data, gaps) = decode_unit(&[&[0x67, 0x7E][..], &[5; 4096]].concat(), 4096);
+        assert_eq!((data, gaps), (vec![0; 4096], vec![(0, 4096)]));
+        // Bytes the file does not have are no gap.
+        assert_eq!(decode_unit(&raw(1), 10), (vec![1; 10], vec![]));
     }
 }

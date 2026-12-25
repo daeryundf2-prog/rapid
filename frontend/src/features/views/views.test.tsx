@@ -802,6 +802,8 @@ describe("ThumbnailView", () => {
   it("explains an empty node", async () => {
     installFetch({
       "/files": () => jsonResponse({ candidates: [{ path: "C:/a.txt", name: "a.txt" }], total: 1 }),
+      // The run has no media-image output.
+      "/artifacts": () => jsonResponse({ detail: "지원하지 않는 유형입니다: media-image" }, 422),
     });
     renderQ(<ThumbnailView />);
     expect(await screen.findByText("이 노드에는 썸네일로 표시할 이미지가 없습니다.")).toBeTruthy();

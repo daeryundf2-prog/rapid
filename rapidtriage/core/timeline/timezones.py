@@ -9,6 +9,21 @@ from .times import _is_wall_clock, _is_zone_undetermined
 
 # --- timezone disclosure -----------------------------------------------------
 
+# Bump when source text is read as another time, zone or event: an older timeline then says it needs a new run.
+TIME_READING_VERSION = "timeline-times-v2"
+
+
+def outdated_times_notice(timezone_disclosure: Mapping[str, object]) -> str:
+    """That a timeline was made with older time rules, and what fixes it (empty: current rules)."""
+    if timezone_disclosure.get("time_reading_version") == TIME_READING_VERSION:
+        return ""
+    return (
+        "이전 버전이 만든 타임라인이라 일부 시각이 틀릴 수 있습니다: 일/월 순서를 알 수 없는 날짜(03/05/2024)를 "
+        "월/일 순서의 UTC 시각으로 적었고, +09처럼 짧게 적힌 오프셋을 잘못 옮긴 값이 있을 수 있습니다. "
+        "증거를 새 출력 폴더에 다시 처리하면 지금 규칙으로 읽습니다."
+    )
+
+
 TIMEZONE_KEYS: tuple[str, ...] = (
     "evidence_timezone",
     "time_zone_key_name",
@@ -83,6 +98,7 @@ def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, ba
     if basis.undetermined_range:
         note += " 정렬은 UTC 시각 뒤에 벽시계 시각끼리 따로 하며, 범위 판정에 UTC 시각처럼 쓰지 않습니다."
     return {
+        "time_reading_version": TIME_READING_VERSION,
         "storage": storage,
         "display": display,
         **counts,

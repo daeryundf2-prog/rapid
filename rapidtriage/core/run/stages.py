@@ -25,6 +25,7 @@ from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
+from ..link_safe_walk import count_entries
 from ..report_grade import as_mapping
 from ..timeline import (
     EventSpool,
@@ -279,7 +280,10 @@ def _run_artifacts_stage(
         collector_options=options.collector_options,
         reuse_bindings=bindings,
         # WHY: the fingerprint lists the first 5,000 evidence files; a cut list means more than that.
-        large_evidence=bool(as_mapping(proof.fingerprint.get("summary")).get("truncated")),
+        evidence_entries=(
+            count_entries(input_root.root_path)
+            if as_mapping(proof.fingerprint.get("summary")).get("truncated") else 0
+        ),
         memory_cap_bytes=options.effective_memory_cap,
     )
     write_result(scheduler_manifest, paths.scheduler)
@@ -672,15 +676,15 @@ def _run_extract_stage(
         "docs-extract", paths.docs, docs_payload, paths.docs_extract_dir, paths.docs_extract_manifest, "docs",
         kinds=options.profile.docs_extract_kinds,
     )
+    # WHY: the digests of the evidence copies are on disk before the next step can fail.
+    if paths.docs_extract_manifest not in kept_earlier:
+        write_result(docs_extract, paths.docs_extract_manifest)
     files_extract = extract(
         "files-extract", paths.files, files_payload, paths.files_extract_dir, paths.files_extract_manifest, "files",
         categories=options.profile.file_extract_categories,
     )
-    for extract_payload, manifest_path in (
-        (docs_extract, paths.docs_extract_manifest), (files_extract, paths.files_extract_manifest)
-    ):
-        if manifest_path not in kept_earlier:
-            write_result(extract_payload, manifest_path)
+    if paths.files_extract_manifest not in kept_earlier:
+        write_result(files_extract, paths.files_extract_manifest)
     state.finish("extract")
     return docs_extract, files_extract
 
@@ -698,25 +702,36 @@ def _set_aside_earlier_copies(directory: Path, manifest: Path) -> None:
         for number in itertools.count(1)
         if not (path := directory.with_name(f"{directory.name}-previous-{number}")).exists()
     )
+    # WHY: written before the folder moves, so that a full disk leaves the evidence copies and their manifest together.
+    rewritten = directory / f".{manifest.name}.moved"
     try:
+        payload = _moved_manifest(directory, manifest, aside)
+        if payload is not None:
+            write_result(payload, rewritten)
         directory.rename(aside)
     except OSError as exc:
+        rewritten.unlink(missing_ok=True)
         raise RunModeError(
             f"이전 실행이 추출한 사본 폴더를 옮기지 못해 추출하지 않았습니다({exc}). "
             f"폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {directory}"
         ) from exc
-    moved = aside / manifest.name
+    if payload is not None:
+        (aside / rewritten.name).replace(aside / manifest.name)
+
+
+def _moved_manifest(directory: Path, manifest: Path, aside: Path) -> dict[str, object] | None:
+    """The manifest of ``directory`` as it reads after the move to ``aside``; ``None`` without a readable one."""
     try:
-        payload = json.loads(moved.read_text(encoding="utf-8"))
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
-        return
+        return None
     if not isinstance(payload, dict):
-        return
+        return None
     for entry in payload.get("entries") or ():
         if isinstance(entry, dict) and isinstance(entry.get("relative_path"), str):
             entry["extracted_path"] = str(aside / entry["relative_path"])
     payload.update(output_dir=str(aside), moved_from=str(directory), moved_to=str(aside))
-    write_result(payload, moved)
+    return payload
 
 
 def _run_timeline_stage(

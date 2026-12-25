@@ -324,7 +324,7 @@ describe("처리 left panel (8, 9)", () => {
     request: { root: i % 2 ? "C:/ev/evidence" : "C:/qa/BSH.E01" },
   }));
 
-  it("lists 추가 분석 first, then the recent runs with 더 보기, names disambiguated", () => {
+  it("lists 추가 분석 first, then the recent runs with 더 보기, names disambiguated", async () => {
     useAppStore.setState({ runs: many as unknown as RunWithProgress[] });
     setRoute(`#/case/${many[30]?.run_id}/process`);
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
@@ -348,7 +348,7 @@ describe("처리 left panel (8, 9)", () => {
     expect(within(runs).getAllByRole("link")).toHaveLength(42);
     // Accessible names are separated, not "카빙미실행".
     const extra = within(panel).getByRole("list", { name: "추가 분석" });
-    expect(within(extra).getByRole("link", { name: "카빙, 미실행" })).toBeTruthy();
+    expect(await within(extra).findByRole("link", { name: "카빙, 미실행" })).toBeTruthy();
     expect(within(runs).getAllByRole("link")[0]?.getAttribute("aria-label")).toMatch(
       /^BSH\.E01 · .*, 실패, 소요 /,
     );

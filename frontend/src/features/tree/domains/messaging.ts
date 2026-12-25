@@ -213,7 +213,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
     {
       id: "msg-mail-clients",
       // Sorts after 이메일 (its group names the shared email-message / contact / … types first).
-      label: "이메일 클라이언트(Thunderbird·Windows 메일)",
+      label: "이메일 클라이언트(Thunderbird·Windows 메일·Outlook Express)",
       target: a("email-clients", MAIL_CLIENT_EVIDENCE_TYPES),
       typeLabels: MAIL_CLIENT_TYPE_LABELS,
       children: orderGroup([
@@ -258,6 +258,11 @@ export const MESSAGING_DOMAIN: DomainDef = {
           detail: true,
         },
       ]),
+    },
+    {
+      id: "msg-outlook-express-accounts",
+      label: "Outlook Express 계정(레지스트리)",
+      target: a("windows-registry", ["email-client-account"]),
     },
     {
       id: "msg-phone-link",

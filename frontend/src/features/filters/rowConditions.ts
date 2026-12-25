@@ -7,6 +7,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import {
   dateOnlyOf,
   minuteBound,
@@ -16,7 +17,7 @@ import {
   zoneName,
 } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
-import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
+import { inGeoBox, parseGeo, parseHours } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
 
 export { inGeoBox, parseGeo, parseHours };
@@ -221,19 +222,9 @@ export function rowIsPartial(row: GridRow): boolean {
 
 /** WHY: a row timestamp whose zone the evidence does not establish (현지(미확정)) is a written wall clock, not a UTC instant. */
 export function rowWallClock(row: GridRow): string | null {
-  const zone = rowZoneLabel(row);
+  const zone = rowTimeZone(row);
   const day = zone && Object.hasOwn(WALL_CLOCK_ZONES, zone) ? dateOnlyOf(row.timestamp) : null;
   return day ?? wallClockOf(row.timestamp, zone);
-}
-
-/* WHY: the timestamp zone label rule of grid/columns/common rowTimeZone (timeline tsZone, else the artifact's
-   timestamp_timezone); kept here because importing that module pulls the store and React into this pure filter module. */
-function rowZoneLabel(row: GridRow): string | null {
-  const zone = row.fields.tsZone;
-  if (typeof zone === "string" && zone.trim()) return zone.trim();
-  const details = isRecord(row.fields.details) ? row.fields.details : {};
-  const label = details.timestamp_timezone;
-  return typeof label === "string" && label.trim() ? label.trim() : null;
 }
 
 export interface RowConditionFilters extends ClockConditions {

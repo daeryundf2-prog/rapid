@@ -22,6 +22,8 @@ Per user profile (``iter_windows_user_homes``):
   ``*.oeaccount`` account XML (server / address / user name tags only; any
   tag containing ``Password`` is skipped) and ``Mail.MSMessageStore`` (ESE,
   same bounded inventory).
+* **Outlook Express** — every folder with ``.dbx`` stores: names and sizes only (mail folders and newsgroups); the
+  bodies are not read and a collection note says so.
 
 Messages reuse the normalised ``email-message`` / ``email-attachment`` /
 ``contact`` / ``calendar-event`` rows of :mod:`.email_pst`, attributed with

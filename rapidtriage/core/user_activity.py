@@ -381,7 +381,7 @@ def classify_row(
         user_raw=user_raw,
         user_display=user_raw,
         action=category,
-        action_label=ACTION_CATEGORY_LABELS[category],
+        action_label=ACTION_CATEGORY_LABELS[category] + (" (지워진 기록)" if details.get("record_deleted_flag") else ""),
         target=target,
         app=app,
         direct=direct,

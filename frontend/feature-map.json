@@ -1324,6 +1324,18 @@
       "api": [],
       "context": "shell/HelpOverlay.tsx#HelpDialog"
     },
+    "HexView.button.다시 읽기": {
+      "label": "다시 읽기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 읽기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/HexView.tsx#HexView"
+    },
     "HexView.button.문자 열": {
       "label": "문자 열",
       "kind": "action",
@@ -1988,6 +2000,18 @@
       "shortcut": null,
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
+    },
+    "PartialLoadError.button.다시 불러오기": {
+      "label": "다시 불러오기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 불러오기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ViewState.tsx#PartialLoadError"
     },
     "PopoutApp.main.뷰어 창": {
       "label": "뷰어 창",
@@ -10231,6 +10255,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/caseCards.tsx#SnapshotCard"
+    },
+    "snapshot-error": {
+      "label": "snapshot-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "snapshot-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/AnalysisField.tsx#Field"
     },
     "snapshot-loading": {
       "label": "snapshot-loading",

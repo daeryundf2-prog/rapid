@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunWithProgress } from "../../api/runsProgress";
 import { resetCommandRegistry } from "../../commands/registry";
@@ -26,11 +26,11 @@ function openRun(run: Record<string, unknown>) {
   });
 }
 
-function routeDetail(detail: (path: string) => Response) {
+function installRunRoutes() {
   installFetch({
     "/plan": () => jsonResponse({ detail: "not found" }, 404),
     "/summary": () => jsonResponse({ steps: [], warnings: [] }),
-    "/api/runs/": (url) => detail(url.pathname),
+    "/api/runs/": () => jsonResponse({ detail: "not found" }, 404),
   });
 }
 
@@ -47,27 +47,19 @@ afterEach(() => {
 });
 
 describe("ProcessPage error count", () => {
-  it("reads a finished run's error count from the run detail, not the progress-less list row", async () => {
-    routeDetail((path) =>
-      path === "/api/runs/run-failed"
-        ? jsonResponse({ run_id: "run-failed", status: "failed", progress: { error_count: 3 } })
-        : jsonResponse({ detail: "not found" }, 404),
-    );
-    openRun({ run_id: "run-failed", status: "failed" });
+  it.each([
+    ["finished", { run_id: "run-done", status: "completed" }],
+    ["active without a count", { run_id: "run-live", status: "running" }],
+  ])("states no error count for a run that is %s, instead of zero", (_label, run) => {
+    installRunRoutes();
+    openRun(run);
     renderProcessPage();
-    await waitFor(() => expect(screen.getByTestId("process-run-errors").textContent).toBe("3"));
-  });
-
-  it("shows an unknown count as a dash instead of zero", async () => {
-    routeDetail(() => jsonResponse({ detail: "not found" }, 404));
-    openRun({ run_id: "run-done", status: "completed" });
-    renderProcessPage();
-    expect(screen.getByTestId("process-run-errors").textContent).toBe("—");
-    await waitFor(() => expect(screen.getByTestId("process-run-errors").textContent).toBe("—"));
+    expect(screen.getByTestId("process-run-status")).toBeTruthy();
+    expect(screen.queryByTestId("process-run-errors")).toBeNull();
   });
 
   it("keeps the live list-row count for an active run", () => {
-    routeDetail(() => jsonResponse({ detail: "not found" }, 404));
+    installRunRoutes();
     openRun({ run_id: "run-live", status: "running", progress: { error_count: 0 } });
     renderProcessPage();
     expect(screen.getByTestId("process-run-errors").textContent).toBe("0");

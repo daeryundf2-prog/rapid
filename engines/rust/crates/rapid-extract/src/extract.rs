@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::names::{Collision, OutputNames, UninitializedTail};
+use crate::names::{Collision, OutputNames, UndecodedFile, UninitializedTail};
 use crate::ntfs::{Media, Ntfs};
 use cleanup::{discard_new_paths, snapshot};
 use copy::execute;
-use walk::{fatal_message, new_walker, walk_all, JobOutcome};
+use walk::{fatal_message, new_walker, walk_all, Copied, JobOutcome};
 
 mod cleanup;
 mod component;
@@ -42,6 +42,8 @@ pub struct Stats {
     pub short_files: i128,
     /// Files with a valid data length below their size (the copy holds zeros behind it).
     pub uninitialized_tail_files: i128,
+    /// Compressed files with parts that could not be decoded (the copy holds zeros there).
+    pub undecoded_compressed_files: i128,
     pub file_limit: i128,
     /// Files `Options::skip_extensions` kept out of the output tree (never written, never
     /// counted as an error): selective extraction's catalog-only files.
@@ -52,7 +54,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 17] {
+    pub fn pairs(&self) -> [(&'static str, i128); 18] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -70,6 +72,10 @@ impl Stats {
             ("time_restore_skips", self.time_restore_skips),
             ("short_files", self.short_files),
             ("uninitialized_tail_files", self.uninitialized_tail_files),
+            (
+                "undecoded_compressed_files",
+                self.undecoded_compressed_files,
+            ),
             ("file_limit", self.file_limit),
             ("skipped_files", self.skipped_files),
             ("skipped_bytes", self.skipped_bytes),
@@ -167,6 +173,8 @@ pub struct Outcome {
     pub collisions: Vec<Collision>,
     /// Files with bytes that were never written (`uninitialized_tails`, same limit).
     pub uninitialized: Vec<UninitializedTail>,
+    /// Compressed files not decoded in full (`undecoded_compressed`, same limit).
+    pub undecoded: Vec<UndecodedFile>,
     pub walk_seconds: f64,
     pub copy_seconds: f64,
     /// Why the parallel plan could not be used, which made the walk run again sequentially (exact
@@ -231,14 +239,13 @@ pub fn extract<'a, M: Media>(
         match executed {
             Err(collision) => rerun_reason = Some(collision),
             Ok((outcomes, refused_copies)) => {
-                if let Some((bytes, time_restore_skips, short_files)) =
-                    copied_totals(&jobs, &outcomes)
-                {
-                    planner.stats.bytes = bytes;
+                if let Some(copies) = all_copied(&outcomes) {
                     // Every planned file was written: the skips are the copies that kept their
                     // extraction time (the plan only counted records without times).
-                    planner.stats.time_restore_skips = time_restore_skips;
-                    planner.stats.short_files = short_files;
+                    planner.stats.time_restore_skips = 0;
+                    for (job, copied) in jobs.iter().zip(copies) {
+                        planner.count_copied(job.entry, job.size, copied);
+                    }
                     let copy_seconds = copying.elapsed().as_secs_f64();
                     return finish(planner, walk_seconds, copy_seconds, None);
                 }
@@ -284,22 +291,15 @@ pub fn extract<'a, M: Media>(
     finish(walker, walk_seconds, 0.0, rerun_reason)
 }
 
-/// Bytes written, files left without the record's times and files shorter than their record says;
-/// `None` when a copy failed.
-fn copied_totals(jobs: &[Job], outcomes: &[JobOutcome]) -> Option<(i128, i128, i128)> {
-    jobs.iter()
-        .zip(outcomes)
-        .try_fold(
-            (0, 0, 0),
-            |(bytes, skips, short), (job, outcome)| match *outcome {
-                JobOutcome::Copied(copied, restored) => Some((
-                    bytes + copied,
-                    skips + i128::from(!restored),
-                    short + i128::from(copied < job.size),
-                )),
-                JobOutcome::ReadFailed => None,
-            },
-        )
+/// The copies of every job in order; `None` when one failed.
+fn all_copied(outcomes: &[JobOutcome]) -> Option<Vec<Copied>> {
+    outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            JobOutcome::Copied(copied) => Some(*copied),
+            JobOutcome::ReadFailed => None,
+        })
+        .collect()
 }
 
 /// Reports the last progress of a completed walk and takes its results.
@@ -314,6 +314,7 @@ fn finish<M: Media>(
         stats: walker.stats,
         collisions: walker.names.report,
         uninitialized: walker.names.uninitialized,
+        undecoded: walker.names.undecoded,
         walk_seconds,
         copy_seconds,
         rerun_reason,

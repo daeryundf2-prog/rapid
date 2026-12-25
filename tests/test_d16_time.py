@@ -603,6 +603,12 @@ class ShippedConsoleTests(unittest.TestCase):
             "rapidtriage/web/static/v2 is stale: rebuild it with `cd frontend && npm run build` and commit the bundle",
         )
 
+    def test_served_bundle_has_one_react(self) -> None:
+        """With two copies the first hook of the console fails and the page stays an error message."""
+        scripts = (REPO / "rapidtriage" / "web" / "static" / "v2" / "assets").glob("*.js")
+        definitions = sum(len(re.findall(r"\.useEffect=function", script.read_text(encoding="utf-8"))) for script in scripts)
+        self.assertEqual(definitions, 1, "install the packages again with `cd frontend && npm ci` and rebuild")
+
     def test_console_pages_are_revalidated_but_hashed_assets_are_not(self) -> None:
         # A heuristically cached index.html kept serving the previous bundle after an update.
         self.assertEqual(self.client.get("/").headers.get("cache-control"), "no-cache")

@@ -56,7 +56,7 @@ class ExecutableWearingADocumentExtension(Rule):
     selector = select(types={"file-signature-mismatch"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.text("detected_signature_kind") != "windows-pe" or row.text("mismatch_class") == "storage-reused":
+        if row.text("detected_signature_kind") != "windows-pe":
             return None
         suffix = row.text("actual_extension").lower()
         if suffix not in LURE_EXTENSIONS:
@@ -67,6 +67,7 @@ class ExecutableWearingADocumentExtension(Rule):
                 detected=row.text("detected_content_label", "detected_signature_kind"),
                 mismatch_class=row.text("mismatch_class"),
                 signature=row.text("signature_hex"),
+                storage=row.text("deleted_storage_note"),
                 path=row.text("source_path", "path"),
             ),
             note=f"{suffix} 인데 내용은 실행 파일",

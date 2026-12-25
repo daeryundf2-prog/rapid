@@ -28,8 +28,8 @@ from ...core.run.output_check import (
     check_run_output,
     with_deadline,
 )
+from ...core.run.output_claim import holds_run_results
 from ...core.run.plan import PlanTargetError, validate_skip_targets
-from ...core.run_summary_file import RUN_SUMMARY_NAME
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -66,7 +66,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str | Non
 
 def used_output_problem(output_dir: str | None, *, overwrite: bool) -> str | None:
     """Why a new run must not write to ``output_dir``: the results and marks of an earlier run are there."""
-    if overwrite or not output_dir or not (Path(output_dir) / RUN_SUMMARY_NAME).is_file():
+    if overwrite or not output_dir or not holds_run_results(Path(output_dir)):
         return None
     return (
         f"이미 처리 결과가 있는 폴더입니다: {output_dir}. 그대로 쓰면 그 결과와 판정이 지워집니다. "

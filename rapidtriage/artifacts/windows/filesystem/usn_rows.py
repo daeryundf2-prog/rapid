@@ -31,7 +31,7 @@ from .review import (
     ntfs_validation_matrix,
     usn_journal_replay_profile,
 )
-from .source_files import file_hashes, read_prefix
+from .source_files import HashedPrefix, file_hashes, read_hashed_prefix
 from .usn_paths import (
     usn_bounded_mft_path_correlation,
     usn_record_number_from_record,
@@ -50,11 +50,12 @@ def build_usn_journal_inventory_record(
     path: Path,
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
     *,
-    source_hashes: Mapping[str, str] | None = None,
+    source: HashedPrefix | None = None,
 ) -> ArtifactRecord:
-    resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    source = source or read_hashed_prefix(path, NATIVE_SCAN_LIMIT)
+    resolved_source_hashes = dict(source.hashes)
     stat_result = path.stat()
-    blob, scan = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))
+    blob, scan = scan_usn_journal(path, source.data)
     scan["scan_truncated"] = stat_result.st_size > scan["scan_end_offset"]
     if scan["scan_truncated"] and not scan["next_cursor_available"]:
         scan.update(next_cursor_offset=scan["last_scanned_offset"], resume_start_offset=scan["last_scanned_offset"], next_cursor_available=True)

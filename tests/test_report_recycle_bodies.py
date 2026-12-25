@@ -28,9 +28,9 @@ def test_every_recycled_item_is_in_exactly_one_count() -> None:
         counts.add(event)
 
     assert counts.lines()[2:] == [
-        "- 휴지통($I) 항목: 57건. 대응 $R 본문 있음 11건, 대응 본문 없음 7건, $R이 비었음 5건, $R 내용이 전부 0 4건, "
-        "$R 크기가 기록과 다름 3건, $R 저장 자리를 다른 파일이 씀 2건, "
-        "$R 저장 자리 일부를 다른 파일이 씀 1건, 복구한 $R이 원래 내용인지 확인 못 함 2건, $R을 이미지에서 끝까지 꺼내지 못함 3건, 지워진 폴더 안의 파일을 복구함 4건, $R을 읽지 못함 6건, $R이 어느 것인지 알 수 없음 8건, 확인 불가 1건"
+        "- 휴지통 항목: 57건. 대응 본문 있음 11건, 대응 본문 없음 7건, 본문이 비었음 5건, 본문 내용이 전부 0 4건, "
+        "본문 크기가 기록과 다름 3건, 본문 저장 자리를 다른 파일이 씀 2건, "
+        "본문 저장 자리 일부를 다른 파일이 씀 1건, 복구한 본문이 원래 내용인지 확인 못 함 2건, 본문을 이미지에서 끝까지 꺼내지 못함 3건, 지워진 폴더 안의 파일을 복구함 4건, 본문을 읽지 못함 6건, 본문이 어느 것인지 알 수 없음 8건, 확인 불가 1건"
     ]
 
 
@@ -45,7 +45,7 @@ def test_a_reported_item_says_whether_its_content_is_there(tmp_path: Path, statu
 
     assert said.removeprefix("본문 ") in event["summary"]
 
-    assert said in _facts(_report(tmp_path, payload, "/artifacts/0", {}))["$R 파일 상태"]
+    assert said in _facts(_report(tmp_path, payload, "/artifacts/0", {}))["본문 상태"]
 
 
 @pytest.mark.parametrize(("present", "note", "said"), [

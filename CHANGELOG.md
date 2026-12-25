@@ -23,6 +23,18 @@
   (`ChatStorage.sqlite`). Samsung Messages, the Samsung call log and the Samsung recycle bins follow
   the schema ALEAPP documents and were not checked on a Samsung phone; their rows say so. Wi-Fi
   passwords, Bluetooth link keys and account tokens are never written to a row.
+- A browser or other SQLite database that was copied while a write was unfinished is read instead of
+  being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
+  is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제
+  and the report say which, with the row counts that differ. The evidence is not changed.
+- Network and application usage of `SRUDB.dat` (sent and received bytes per program and user) reaches
+  the timeline, the rule for large uploads and the tree. The check for unread evidence covers the whole
+  disk, not its first 20,000 files.
+- `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
+  power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
+  collector processes, and `--docs-index` no longer holds the text of all documents in memory.
+- An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
+  exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
@@ -49,6 +61,24 @@
   the reviewer bundle's SHA-256 is shown where it is made. `GET /api/runs` adds `problem_counts`;
   `failure` is also set for partial and interrupted runs. 처리 문제 counts each item by its own level:
   a failed result check is an error, and notices are no longer counted as warnings.
+- A `$MFT`, `$LogFile`, `$I30`, change journal, Recycle Bin or exported stream file that cannot be opened is an error row, no
+  longer an empty result; files the signature check could not open are counted and named.
+- Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
+  activity and the browser tables; a search is dated by a live record when there is one. Missing or damaged `index.dat`
+  records are reported, and one damaged file no longer ends the file system collection.
+- Image extraction recovers the Recycle Bin, user registries, Internet Explorer history and Outlook Express stores of Windows XP
+  before the file limit is spent, as it does for later versions.
+- Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a
+  result is not complete (time limit, unread documents) next to the number of matches.
+- Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the
+  installation time of Windows XP to 8.1 in the timeline.
+- Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
+  of the computer only and is shown without a time zone.
+- Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
+  the item was restored or removed.
+- Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet
+  Explorer 3 caches, Windows 95-Me registries and `.pwl`), and Chrome or Thunderbird folders at their Windows XP place.
+  Outlook Express folders are listed with their mail folders and newsgroups, not reported as a missing mail client.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
@@ -578,6 +608,8 @@
   나누어 색인합니다. 검색 결과와 출력 행은 이전과 같습니다. 실행, 파일 시스템, 메일 행도 Rust로
   기록합니다(`RAPIDTRIAGE_ROW_ENGINE=python`으로 끔). numpy가 CPU 수만큼 예약하던 메모리는
   스레드 하나 몫으로 줄였습니다(`OPENBLAS_NUM_THREADS`를 정하면 그 값을 씁니다).
+- 진행 파일 `rapidtriage-run-progress.json`을 들여쓰기 없이 한 줄로 씁니다. 내용은 같고, 작은 실행의 CPU
+  시간이 약 4분의 1 줄었습니다.
 - 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
   남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
   실행 중인 작업의 `phase`에 수치를 적습니다.
@@ -1137,6 +1169,70 @@
   the history); on Windows it is then the `browser-history-downloads` aggregate, which the timeline skips beside the
   per-row download records. Chrome 16–25 download end times (Unix seconds) are no longer read as WebKit times (1601
   dates), and a Thunderbird mbox message cut by the read limit is marked `message_truncated`.
+- **Files stored compressed by NTFS could be extracted with a wrong end, and so with a wrong hash, without a warning.**
+  The last part (up to 64 KB) stayed packed when its stored size was equal to the rest of the file; the file size was
+  right. In the NIST "Hacking Case" this hit 212 of 2,203 compressed files. Affected were E01, raw and virtual disk images
+  read by the built-in readers (Rust and Python), deleted files and the on-demand tree included, not images extracted
+  with Sleuth Kit. Process such an image again without `--resume` before you rely on the content or hash of a compressed
+  file. The console says so in the 공개 사항 of runs made before. A part that cannot be decoded (damage, or a deleted file
+  that was overwritten) no longer drops the file or shifts what follows: it reads as zeros, and the report and
+  `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too. A compressed
+  stream whose list of clusters is damaged is left out and counted as an error; the rest of the image is extracted.
+- Windows event logs: group and account management events (4729, 4733, 4799, 4767 and others) name who acted, not the
+  group or account that was changed; lock and unlock (4800, 4801), task registration (106) and Defender detection (1116)
+  rows name their account, 4697 the account the service runs as, and 4740 the calling computer as the workstation instead
+  of as a domain. Event exports in UTF-16 or the Korean code page (CSV, JSON, JSONL) are read.
+- Suspicious commands are found as Windows records them: encoded PowerShell with `.exe`, a path or other options
+  before `-enc` (also `-e`, `-ec`), `IEX(` and `vssadmin.exe`, in event detections and in the typed PowerShell
+  history; the encoded text has to decode. A member added to a universal group (4756, for example Enterprise Admins)
+  is a detection like the other groups.
+- Registry: USB disks that use UASP (most external SSDs) are listed as USB devices with their serial number, and their
+  drive letter where the registry records the device path. A `.reg` string cut at a line break is marked. Autostart
+  commands stored as expandable text in a `.reg` file are shown as text and scored; commands below `RunOnceEx`
+  sections are listed. Windows XP hives give the drive letter of a USB stick, the user of a hive below `Documents and
+  Settings`, the file dialog history and the Search Assistant terms. UserAssist paths of 32-bit Windows show
+  `%PROGRAMFILES%`.
+- Remote Desktop: the computers a user connected to are read from `NTUSER.DAT`, and `.reg` files also give the typed
+  computers and the user name of each server. Older `setupapi.dev.<date>.log` files are read as well.
+- Browsers: WebCache rows lost to damage or limits are reported beside the rows that were read; host entries of the
+  Internet Explorer history name their site; search terms keep `+`, `%` and Korean letters.
+- Mobile exports in the Korean code page or UTF-16 keep their letters, and a mobile, cloud or event export cut inside
+  its last letter is read up to there. Exports that read as UTF-8 and as Korean code page text are marked as
+  uncertain. Use `--resume` to correct the rows of an earlier run.
+- Times that name less than an instant. A document time stored without an offset (LibreOffice, some PDF writers) was shown
+  as UTC, nine hours off in Korea; it now stays the clock the document wrote, also in earlier results. A slash date in an
+  imported event log or Windows Search export (`03/05/2024 10:00:00`) became 5 March UTC in the timeline: an open
+  day/month order is now counted as unreadable, a certain one (`05/25/2024`, `25/05/2024`) is a local time. An offset written as `+09` is applied once.
+  `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
+  of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
+  the others out of order.
+  Times without an offset in remote-control logs, local AI app databases and mailboxes inside a ZIP export, and the local
+  visit time of Internet Explorer, are shown as local instead of UTC; an offset in a log line is applied, and the AnyDesk
+  trace files and columns SQLite fills with `CURRENT_TIMESTAMP` are UTC; TeamViewer log times (`2026/05/14`) reach the
+  timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
+  A recorded day now means the same everywhere: a time range that overlaps the day includes it (also `time:` in the
+  search, when the zone of the day is known), it sorts first among the times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
+  zone of a time from the same declarations, also in earlier results. A timeline made by an earlier version keeps its old
+  times: the run's problem list and `timeline-export` say so, and processing the evidence again applies the new rules. A
+  search index made by an earlier version asks to be rebuilt.
+- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
+  viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash, viewer window
+  closed before the answer) is said instead. The viewer window and the main window no longer take each
+  other's marks for another examiner's. A verdict from the separate viewer window marks
+  only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
+  rows after a filter or sort change. Marks from the viewer menu show in the list at once.
+- Console: messages that name only the other party (Android SMS) are one conversation per person and
+  phone, however the number is written, no longer one conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
+  A known account is no longer matched to a SID of another domain by its last number, and the rebuilt event XML
+  shows the process and account that wrote the record. GPS coordinates keep all their digits, a stored NT hash
+  is not hidden behind a missing LM hash, and an uninstall command is not shown as the install location.
+- Console: changing the case closes the analysis dialog and clears the viewer history of the case before.
+  Unsaved viewer notes are kept when the row changes, a saved search opens its results from the tree, and
+  rebuilding the combined view updates its counts, citation and graph.
+- Console: lists that cannot be read say so, with a retry, where they said "not run", "no steps", "not
+  reviewed" or kept searching: analysis history, processing steps, notable items, pictures, chats, folder and
+  registry branches, hex blocks. File extensions the carving dialog cannot use are named instead of dropped.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
@@ -1144,21 +1240,20 @@
   again). `around:` uses every time of the reference row (and warns past 256 separate windows), `gap:` says
   when more than 500 gaps were cut (`histogram.gaps_truncated`), and `data.<field>:` warns that letters
   outside A-Z keep their case.
-- Case search: every page of a search is cut from the candidates of its first page (the same scanned rows
-  and the same number of matches per source, kept in the cursor), so a page no longer repeats or skips rows
-  of the page before, also past the first 500 rows; the last page says when a source had more matches than
-  can be paged. A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
+- Case search: matches are ranked within every 500 of a source, and every page reads the rows the first page scanned
+  (kept in the cursor), so a page no longer repeats or skips rows of the page before, also past the first 500 rows. In a
+  search by review status, rows marked between two pages still move the pages after them.
+  A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
   documents source as partially searched.
 - Running again into the folder of an earlier run: a rebuilt `docs-extract`/`files-extract` manifest no longer lists every
   file as `destination-exists` and drops the earlier digests; the earlier copies move to `<folder>-previous-<n>` with
   their manifest rewritten to the moved paths (`moved_from`, `moved_to`), and fresh copies are hashed; a run without
   extraction leaves such a folder in place, with a warning, when it cannot be moved. Skipping only one
-  of the two extract tasks no longer copies both. A failed run renames the earlier run's summary, report and audit to
-  `…-previous-<n>`, so the folder
-  is not taken for that run's finished result. Before Sleuth Kit extracts an E01 or raw image into a folder the
-  built-in readers wrote (a failed or blocked attempt that wrote files, an earlier run, or a move that stopped part way;
-  found by its files as well as by the stage record), their files, `_system` entry log, stream copies and map, catalog,
-  reused-deleted list and on-demand tree records move to `native-partial-<n>`; a Sleuth Kit result stays where it is.
+  of the two extract tasks no longer copies both. Before Sleuth Kit extracts an E01 or raw image into a folder that holds
+  files of the built-in readers, these and the records about them move to `native-partial-<n>`; files whose tool no record
+  names move to `earlier-partial-<n>` and are called unknown. A Sleuth Kit result stays where it is.
+- The console refuses a new run into a folder with the results of a run that failed or was killed, as it does for a
+  finished one, unless overwriting is asked for.
   A queued or running job no longer shows the progress and outputs of the earlier run in its folder.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
@@ -1167,15 +1262,29 @@
   Explorer version, volume labels with their serial numbers, and the files that shadow copies and backups
   leave out.
 - A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
-  zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
+  zeros, has another size than recorded, or lies in space that other files have used since. The timeline, the run report and
   the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
   named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
-  A header that belongs to the newer file is not a sign of a disguise. Content that was itself deleted and recovered is
+  Content that was itself deleted and recovered is
   named also for an item still in the bin, and a folder that only recovered files brought back is not called there again.
 - A database page of `Windows.edb`, `WebCacheV01.dat`, `SRUDB.dat` or a Windows Mail store that other data was written
   over is reported as unreadable, and each of them says how many of its pages have no checksum.
 - A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
   it cannot read instead of reporting that `ewfmount` failed.
+- A deleted file whose space a later file took is named. This covers files that were stored compressed, and space of an NTFS volume that a later file used and was then
+  deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
+  Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
+  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of
+  another kind is marked so and stays a sign of a disguise. The file list, the Recycle Bin rows and the picture, sound and
+  video rows say so on each such file. Deleted files that the built-in reader recovered from NTFS are now listed as
+  deleted; the list called them allocated files of unknown state.
+- A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
+  a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
+  wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
+  A picture whose camera wrote zeros for lack of a position is no longer put on the map at 0, 0.
+- A carved ZIP or 7z archive ends where its own directory or header says. It ran on to the carving limit, so its size and hash were
+  not those of the archive and most programs could not open the ZIP.
+- A photo recovered without its end has a thumbnail of the part that is there, and a 16-bit grey picture no longer has a white one.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and

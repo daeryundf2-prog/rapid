@@ -13,6 +13,11 @@ from ..._coverage import isolated_rows
 from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
 from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
 from ..common import collect_user_homes
+from ..legacy_formats import (
+    BROWSER,
+    unread_legacy_notes,
+    unread_xp_folder_notes,
+)
 from ..location_urls import LocationUrlScanner
 from ..web_upload import WebUploadScanner
 from .ai_exports import collect_ai_service_export_artifacts
@@ -33,6 +38,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .firefox import collect_firefox_profile_rows, extract_firefox_history_and_downloads
+from .index_dat import collect_index_dat_artifacts
 from .profile_records import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -51,7 +57,11 @@ class WindowsBrowserArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        self.collection_notes = windows_root_notes(root)
+        self.collection_notes = [
+            *windows_root_notes(root),
+            *unread_legacy_notes(root, BROWSER),
+            *unread_xp_folder_notes(root, [*CHROMIUM_BROWSER_ROOTS, *((name, parts) for name, parts, _ in CHROMIUM_SINGLE_PROFILE_ROOTS)]),
+        ]
         scanner = WebUploadScanner()
         locations = LocationUrlScanner()
         for record in self._collect_rows(root):
@@ -86,6 +96,7 @@ class WindowsBrowserArtifactsProvider:
         )
         for collector in (
             collect_webcachev01_artifacts,
+            collect_index_dat_artifacts,
             collect_desktop_cloud_sync_db_artifacts,
             collect_ai_service_export_artifacts,
         ):

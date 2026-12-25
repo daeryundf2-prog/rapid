@@ -127,6 +127,7 @@ CUT_FIELDS: Mapping[str, str] = {
     "timeline_samples_truncated": "데이터베이스의 시각 예시",
     "unified_contact_call_sms_view_truncated": "연락처·통화·메시지를 상대별로 모은 목록",
     "unified_timeline_truncated": "브라우저 활동 시간순 목록",
+    "url_list_truncated": "index.dat의 리디렉션 주소 목록",
     "value_text_truncated": "웹 저장소 값",
     "value_truncated": "브라우저에 저장된 값",
     "walk_truncated": "백신 로그 읽기",

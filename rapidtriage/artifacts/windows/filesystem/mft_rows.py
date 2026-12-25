@@ -45,7 +45,7 @@ from .review import (
     ntfs_report_grade_assessment,
     ntfs_validation_matrix,
 )
-from .source_files import file_hashes, read_prefix
+from .source_files import HashedPrefix, file_hashes, read_hashed_prefix
 from .values import (
     count_many,
     count_values,
@@ -59,11 +59,12 @@ from .values import (
 def build_mft_inventory_record(
     path: Path,
     *,
-    source_hashes: Mapping[str, str] | None = None,
+    source: HashedPrefix | None = None,
 ) -> ArtifactRecord:
-    resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    source = source or read_hashed_prefix(path, NATIVE_SCAN_LIMIT)
+    resolved_source_hashes = dict(source.hashes)
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
+    blob = source.data
     mft_records = parse_mft_record_headers(blob)
     strings = extract_utf16_strings(repaired_mft_blob(blob, mft_records))
     path_candidates = extract_path_candidates(strings)

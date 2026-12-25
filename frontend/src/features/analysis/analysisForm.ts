@@ -499,8 +499,12 @@ export function validateAnalysisForm(
       case "text": {
         const text = typeof value === "string" ? value.trim() : "";
         if (!text && !field.optional) errors[field.key] = `${field.label}: 값을 입력하세요.`;
-        if (field.key === "ext" && text && !parseExtensions(text).length) {
-          errors[field.key] = `${field.label}: 확장자를 쉼표로 구분해 입력하세요.`;
+        if (field.key === "ext" && text) {
+          const { list, rejected } = splitExtensions(text);
+          if (rejected.length)
+            errors[field.key] =
+              `${field.label}: 쓸 수 없는 확장자가 있습니다(${rejected.join(", ")}). 마지막 점 뒤의 영문·숫자만 입력하세요(예: .gz).`;
+          else if (!list.length) errors[field.key] = `${field.label}: 확장자를 쉼표로 구분해 입력하세요.`;
         }
         break;
       }
@@ -546,17 +550,21 @@ export function firstAnalysisError(errors: AnalysisFormErrors): string | undefin
   return Object.values(errors).find(Boolean);
 }
 
-/** ".bin, dat" → [".bin", ".dat"] (lower-case, leading dot, de-duplicated). */
-export function parseExtensions(text: string): string[] {
-  const out: string[] = [];
+/** ".bin, dat" → [".bin", ".dat"] (lower-case, leading dot, de-duplicated) + the parts that are none. */
+function splitExtensions(text: string): { list: string[]; rejected: string[] } {
+  const list: string[] = [];
+  const rejected: string[] = [];
   for (const part of text.split(/[\s,;]+/)) {
-    const clean = part
-      .trim()
-      .replace(/^\*?\.*/, "")
-      .toLowerCase();
-    if (clean && /^[a-z0-9_-]{1,16}$/.test(clean) && !out.includes(`.${clean}`)) out.push(`.${clean}`);
+    const clean = part.replace(/^\*?\.*/, "").toLowerCase();
+    if (!clean) continue;
+    if (!/^[a-z0-9_-]{1,16}$/.test(clean)) rejected.push(part);
+    else if (!list.includes(`.${clean}`)) list.push(`.${clean}`);
   }
-  return out;
+  return { list, rejected };
+}
+
+export function parseExtensions(text: string): string[] {
+  return splitExtensions(text).list;
 }
 
 /** Exact `options` object for `POST /analyses` (§3.2). */

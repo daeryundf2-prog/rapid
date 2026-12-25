@@ -27,6 +27,7 @@ from .feed_archive import FEED_CHANGED_NOTE, verified_feed_outputs
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof
 from .memory import memory_cap_source
+from .persist import run_before_resume
 from .preview_sandbox import build_preview_sandbox_run_policy_manifest
 from .progress import RUN_PROGRESS_FILE_NAME
 from .receipt import (
@@ -161,6 +162,12 @@ def run_report_stage(
     summary_payload["audit"] = str(paths.audit)
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
+    if options.resume and results.case_db_record.get("status") != "completed":
+        # WHY: the case DB still holds the review marks of the evidence under the run's earlier case and folder. This summary
+        # replaces the one that names them, and the next resume finds them by it.
+        before = run_before_resume(paths.output_dir)
+        summary_payload["case_db"].update(before.pop("case_db", {}))
+        summary_payload.update(before)
     if results.carve is not None:
         if other_builds := results.carve["resume"].get("other_builds"):
             summary_payload["disclosures"]["reused_from_other_builds"]["carve"] = other_builds

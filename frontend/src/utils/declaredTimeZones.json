@@ -1,0 +1,655 @@
+{
+  "email-message": {
+    "sent_at": ""
+  },
+  "cloud-mail": {
+    "timestamp": ""
+  },
+  "macos-knowledgec-event": {
+    "start_at": "UTC",
+    "end_at": "UTC"
+  },
+  "linux-journald-entry": {
+    "timestamp": "UTC"
+  },
+  "linux-auth-log-event": {
+    "timestamp": "UTC"
+  },
+  "linux-auditd-event": {
+    "timestamp": "UTC"
+  },
+  "linux-shell-history": {
+    "timestamp": "UTC"
+  },
+  "linux-package-event": {
+    "timestamp": ["local-unknown"]
+  },
+  "linux-container-config": {
+    "created": "UTC"
+  },
+  "linux-user-profile": {
+    "password_last_changed_on": "UTC",
+    "account_expires_on": "UTC"
+  },
+  "macos-shell-history": {
+    "timestamp": "UTC"
+  },
+  "macos-install-history": {
+    "installed_at": "UTC"
+  },
+  "macos-login-item": {
+    "item_modified_at": "UTC",
+    "target_created_at": "UTC",
+    "executable_modified_at": "UTC"
+  },
+  "macos-tcc-permission": {
+    "last_modified_at": "UTC"
+  },
+  "agent-message": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-tool-call": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-tool-result": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-log": {
+    "timestamp_utc": "UTC"
+  },
+  "macos-unified-log-event": {
+    "timestamp": "UTC"
+  },
+  "agent-lane": {
+    "timestamp_utc": "UTC",
+    "closed_utc": "UTC"
+  },
+  "agent-request": {
+    "timestamp_utc": "UTC",
+    "closed_utc": "UTC"
+  },
+  "agent-hub-event": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-lane-history": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-lane-report": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-lane-checkpoint": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-lane-usage": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-worklog": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-lesson": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-queued-message": {
+    "timestamp_utc": "UTC",
+    "delivery_utc": "UTC"
+  },
+  "agent-messenger-thread": {
+    "timestamp_utc": "UTC",
+    "seen_utc": "UTC"
+  },
+  "agent-review-receipt": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-backlog-item": {
+    "timestamp_utc": "UTC",
+    "closed_utc": "UTC"
+  },
+  "agent-loop-run": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-pause": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-migration": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-terminal-pane": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-pane-spawned": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-pane-exited": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-terminal-event": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-terminal-plugin": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-terminal-update-check": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-bot": {
+    "timestamp_utc": "UTC",
+    "updated_utc": "UTC"
+  },
+  "agent-bot-work": {
+    "timestamp_utc": "UTC",
+    "closed_utc": "UTC"
+  },
+  "agent-bot-item": {
+    "timestamp_utc": "UTC",
+    "updated_utc": "UTC",
+    "closed_utc": "UTC"
+  },
+  "agent-bot-item-event": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-bot-request": {
+    "timestamp_utc": "UTC",
+    "outcome_utc": "UTC"
+  },
+  "agent-bot-dispatch": {
+    "timestamp_utc": "UTC",
+    "updated_utc": "UTC"
+  },
+  "agent-bot-memory-change": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-bot-run": {
+    "timestamp_utc": "UTC",
+    "ended_utc": "UTC"
+  },
+  "agent-bot-suggestion": {
+    "timestamp_utc": "UTC"
+  },
+  "agent-cloud-profile": {
+    "timestamp_utc": "UTC",
+    "last_opened_utc": "UTC",
+    "linked_utc": "UTC"
+  },
+  "agent-secret-file": {
+    "saved_utc": "UTC"
+  },
+  "prefetch-file": {
+    "last_run_times[*]": "UTC",
+    "run_time_1": "UTC",
+    "run_time_2": "UTC",
+    "run_time_3": "UTC",
+    "run_time_4": "UTC",
+    "run_time_5": "UTC",
+    "run_time_6": "UTC",
+    "run_time_7": "UTC",
+    "run_time_8": "UTC",
+    "volume_created_at": "UTC"
+  },
+  "amcache-schema-row": {
+    "key_last_written_at": "UTC",
+    "decoded_values.InstallDate": "local-unknown"
+  },
+  "amcache-entry": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-driver-binary": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-driver-package": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-device-pnp": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-device-container": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-application-shortcut": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-device-census": {
+    "key_last_written_at": "UTC"
+  },
+  "amcache-inventory-row": {
+    "key_last_written_at": "UTC"
+  },
+  "shimcache-schema-entry": {
+    "timestamp": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "shimcache-entry": {
+    "key_last_written_at": "UTC"
+  },
+  "bam-schema-entry": {
+    "timestamp": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "userassist-schema-entry": {
+    "timestamp": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "srum-row-candidate": {
+    "normalized_time": ""
+  },
+  "srum-network-usage": {
+    "timestamp": "UTC"
+  },
+  "srum-app-resource-usage": {
+    "timestamp": "UTC"
+  },
+  "bam-entry": {
+    "timestamp": "UTC"
+  },
+  "mft-record": {
+    "attributes[].standard_information.timestamps.created_at": "UTC",
+    "attributes[].standard_information.timestamps.modified_at": "UTC",
+    "attributes[].standard_information.timestamps.mft_modified_at": "UTC",
+    "attributes[].standard_information.timestamps.accessed_at": "UTC",
+    "attributes[].file_name.timestamps.created_at": "UTC",
+    "attributes[].file_name.timestamps.modified_at": "UTC",
+    "si_created_at": "UTC",
+    "si_modified_at": "UTC",
+    "si_mft_modified_at": "UTC",
+    "si_accessed_at": "UTC",
+    "fn_created_at": "UTC",
+    "fn_modified_at": "UTC"
+  },
+  "usn-record": {
+    "timestamp": "UTC"
+  },
+  "indx-slack-entry": {
+    "fn_created_at": "UTC",
+    "fn_modified_at": "UTC",
+    "fn_mft_modified_at": "UTC",
+    "fn_accessed_at": "UTC"
+  },
+  "indx-allocated-entry": {
+    "fn_created_at": "UTC",
+    "fn_modified_at": "UTC",
+    "fn_mft_modified_at": "UTC",
+    "fn_accessed_at": "UTC"
+  },
+  "registry-deleted-cell-candidate": {
+    "last_written_at": "UTC"
+  },
+  "registry-key-recovery-candidate": {
+    "last_written_at": "UTC"
+  },
+  "registry-user-activity": {
+    "last_written_at": "UTC"
+  },
+  "shellbag-native-candidate": {
+    "key_last_written_at": "UTC"
+  },
+  "shellbag-entry": {
+    "key_last_written_at": "UTC",
+    "item_created_at": "UTC",
+    "item_modified_at": "UTC",
+    "item_accessed_at": "UTC"
+  },
+  "registry-hive": {
+    "native_header.last_written_at": "UTC"
+  },
+  "windows-sam-group-candidate": {
+    "last_written_at": "UTC"
+  },
+  "windows-sam-account-candidate": {
+    "last_written_at": "UTC",
+    "last_logon_at": "UTC",
+    "password_last_set_at": "UTC",
+    "last_failed_logon_at": "UTC",
+    "created_at": "UTC"
+  },
+  "windows-sam-group": {
+    "last_written_at": "UTC"
+  },
+  "registry-persistence-entry": {
+    "key_last_written_at": "UTC"
+  },
+  "windows-installed-program": {
+    "install_date": "local-unknown",
+    "key_last_written_at": "UTC"
+  },
+  "windows-profile-list-entry": {
+    "key_last_written_at": "UTC"
+  },
+  "windows-os-version": {
+    "installed_at": "UTC"
+  },
+  "windows-account-lifecycle": {
+    "last_logon_at": "UTC",
+    "password_last_set_at": "UTC",
+    "created_at": "UTC"
+  },
+  "windows-usb-device": {
+    "first_install_at": "UTC",
+    "last_arrival_at": "UTC",
+    "last_removal_at": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "windows-backup-exclusion": {
+    "key_last_written_at": "UTC"
+  },
+  "windows-mounted-device": {
+    "key_last_written_at": "UTC"
+  },
+  "usb-setupapi-device-install-candidate": {
+    "install_entries[].section_start": "local-unknown"
+  },
+  "usb-setupapi-device": {
+    "first_install_at": "local-unknown",
+    "install_at": "local-unknown"
+  },
+  "windows-service-config": {
+    "key_last_written_at": "UTC"
+  },
+  "registry-network-profile": {
+    "first_connected_at": "local-unknown",
+    "last_connected_at": "local-unknown"
+  },
+  "registry-wlan-profile": {
+    "first_connected_at": "local-unknown",
+    "last_connected_at": "local-unknown",
+    "key_last_written_at": "UTC"
+  },
+  "registry-network-share": {
+    "key_last_written_at": "UTC"
+  },
+  "registry-office-mru": {
+    "last_opened_at": "UTC"
+  },
+  "registry-known-dll": {
+    "key_last_written_at": "UTC"
+  },
+  "registry-default-browser": {
+    "key_last_written_at": "UTC"
+  },
+  "registry-install-state": {
+    "install_date": "local-unknown",
+    "key_last_written_at": "UTC"
+  },
+  "execution-pca": {
+    "last_run_at": "UTC",
+    "event_at": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "execution-feature-usage": {
+    "key_last_written_at": "UTC"
+  },
+  "registry-taskband-pin": {
+    "key_last_written_at": "UTC"
+  },
+  "recent-apps-entry": {
+    "last_run_at": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "recent-apps-item": {
+    "last_accessed_at": "UTC",
+    "key_last_written_at": "UTC"
+  },
+  "linux-utmp": {
+    "timestamp": "UTC"
+  },
+  "linux-wtmp": {
+    "timestamp": "UTC"
+  },
+  "linux-btmp": {
+    "timestamp": "UTC"
+  },
+  "linux-lastlog": {
+    "timestamp": "UTC"
+  },
+  "bitlocker-recovery-key-file": {
+    "key_created_at": "UTC"
+  },
+  "startup-item": {
+    "disabled_at": "UTC",
+    "key_last_written_at": "UTC",
+    "target_created_at": "UTC",
+    "target_modified_at": "UTC"
+  },
+  "registry-logon-banner": {
+    "key_last_written_at": "UTC"
+  },
+  "ssh-known-host": {
+    "key_last_written_at": "UTC"
+  },
+  "ssh-client-session": {
+    "key_last_written_at": "UTC"
+  },
+  "office-identity": {
+    "key_last_written_at": "UTC"
+  },
+  "office-backstage-item": {
+    "modified_at": "UTC"
+  },
+  "desktop-wallpaper": {
+    "key_last_written_at": "UTC"
+  },
+  "vm-config": {
+    "last_state_change_at": "UTC"
+  },
+  "av-detection-log": {
+    "detected_at": ["local-unknown"]
+  },
+  "shell-shortcut": {
+    "target_created_at": "UTC",
+    "target_modified_at": "UTC",
+    "target_accessed_at": "UTC"
+  },
+  "recent-shortcut": {
+    "target_created_at": "UTC",
+    "target_modified_at": "UTC",
+    "target_accessed_at": "UTC"
+  },
+  "jumplist-automatic": {
+    "destinations[].target_created_at": "UTC",
+    "destinations[].target_modified_at": "UTC",
+    "destinations[].target_accessed_at": "UTC",
+    "destinations[].destlist_last_modified_at": "UTC",
+    "destlist_entries[].last_modified_at": "UTC"
+  },
+  "jumplist-entry": {
+    "timestamp": "UTC",
+    "target_created_at": "UTC",
+    "target_modified_at": "UTC",
+    "target_accessed_at": "UTC",
+    "destlist_last_modified_at": "UTC"
+  },
+  "jumplist-custom": {
+    "destinations[].target_created_at": "UTC",
+    "destinations[].target_modified_at": "UTC",
+    "destinations[].target_accessed_at": "UTC"
+  },
+  "recycle-bin-entry": {
+    "deleted_at": "UTC"
+  },
+  "eventlog-logon-session": {
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "wer-report": {
+    "event_time": ""
+  },
+  "crash-dump-indicators": {
+    "dump_time": "UTC",
+    "process_create_time": "UTC"
+  },
+  "memory-minidump": {
+    "dump_time": "UTC",
+    "process_create_time": "UTC"
+  },
+  "notification-row-candidate": {
+    "normalized_time": ""
+  },
+  "webshell-source-candidate": {
+    "normalized_time": ""
+  },
+  "task-scheduler-task": {
+    "task_temporal_profile.registration_date": "local-unknown"
+  },
+  "windows-search-index-entry": {
+    "created_at": "UTC",
+    "modified_at": "UTC",
+    "accessed_at": "UTC"
+  },
+  "usn-journal-inventory": {
+    "timeline_review_candidates[].timestamp": "UTC",
+    "usn_replay_inventory_profile.bounded_state_replay_preview.transitions[].timestamp": "UTC"
+  },
+  "browser-history": {
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "browser-history-downloads": {
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "browser-history-visit": {
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "browser-visit": {
+    "timestamp": "UTC",
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "browser-ai-usage": {
+    "ai_usage[].last_visited_at": "UTC"
+  },
+  "browser-download": {
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "browser-cookie": {
+    "created_at": "UTC",
+    "last_accessed_at": "UTC"
+  },
+  "browser-login": {
+    "date_created": "UTC",
+    "date_last_used": "UTC"
+  },
+  "browser-bookmark": {
+    "created_at": "UTC"
+  },
+  "browser-extension": {
+    "install_time": "UTC"
+  },
+  "macos-browser-history-downloads": {
+    "visited_at": "UTC",
+    "last_visited_at": ["UTC"],
+    "history[].visited_at": "UTC",
+    "history[].last_visited_at": "UTC",
+    "downloads[].started_at": "UTC",
+    "downloads[].ended_at": "UTC",
+    "started_at": "UTC",
+    "ended_at": "UTC"
+  },
+  "macos-quarantine-event": {
+    "timestamp": "UTC"
+  },
+  "cloud-export-archive": {
+    "cloud_archive_manifest.entry_manifest[].modified_at": "local-unknown"
+  },
+  "mobile-call": {
+    "timestamp": ""
+  },
+  "mobile-location": {
+    "timestamp": ""
+  },
+  "mobile-message": {
+    "message_timestamp": "UTC",
+    "sent_at": "UTC",
+    "edited_at": "UTC"
+  },
+  "cloud-message": {
+    "timestamp": ""
+  },
+  "cloud-sync-file": {
+    "viewed_at": "UTC",
+    "shared_with_me_at": "UTC",
+    "disk_created_at": "UTC",
+    "disk_accessed_at": "UTC"
+  },
+  "kakaotalk-message": {
+    "timestamp": "UTC"
+  },
+  "kakaotalk-shared-picture": {
+    "download_time": "local-unknown"
+  },
+  "kakaotalk-memory-message-residue": {
+    "timestamp": "UTC"
+  },
+  "kakaotalk-memory-dump": {
+    "dump_time": "UTC",
+    "process_create_time": "UTC"
+  },
+  "media-image": {
+    "exif_gps_profile.gps_datetime_utc_candidate": "UTC"
+  },
+  "media-image-unreadable": {
+    "exif_gps_profile.gps_datetime_utc_candidate": "UTC"
+  },
+  "sticky-note": {
+    "created_at": "UTC",
+    "updated_at": "UTC"
+  },
+  "p2p-transfer": {
+    "added_at": "UTC",
+    "completed_at": "UTC",
+    "last_seen_complete_at": "UTC"
+  },
+  "p2p-shared-file": {
+    "file_date": "UTC"
+  },
+  "browser-analytics-cookie": {
+    "current_visit_at": "UTC",
+    "previous_visit_at": "UTC",
+    "first_visit_at": "UTC",
+    "campaign_set_at": "UTC"
+  },
+  "phone-link-photo": {
+    "taken_at": "UTC",
+    "updated_at": "UTC"
+  },
+  "registry-network-card": {
+    "key_last_written_at": "UTC"
+  },
+  "email-client-account": {
+    "key_last_written_at": "UTC"
+  },
+  "windows-search-missing-file": {
+    "created_at": "UTC",
+    "modified_at": "UTC"
+  }
+}

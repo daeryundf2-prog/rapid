@@ -112,7 +112,7 @@ class FieldZoneTests(unittest.TestCase):
         self.assertEqual(found, {"message": ("2024-05-05T22:08:10+00:00", "UTC"), "edited": ("2024-05-06T07:30:00", "local-unknown")})
 
     def test_console_knows_every_field_the_timeline_reads_as_a_wall_clock(self) -> None:
-        source = (REPO / "frontend/src/features/grid/columns/common.ts").read_text(encoding="utf-8")
+        source = (REPO / "frontend/src/utils/evidenceZone.ts").read_text(encoding="utf-8")
         listed = set(re.findall(r'"(\w+)"', source.split("WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([")[1].split("]")[0]))
         declared = {
             field.path
@@ -141,6 +141,11 @@ class SearchIndexZoneTests(unittest.TestCase):
             {"timestamp": "2025-05-28T14:00:00", "timezone": "local-unknown", "timestamp_kind": "first-install", "details": source},
             {"timestamp": "2025-05-02T00:00:00", "timezone": "local-unknown", "timestamp_kind": "installed", "details": {**source, "time_precision": "date"}},
         ]
+        rows += [{"artifact_type": "linux-user-profile", "path": "shadow", "details": {"user": name}} for name in ("DAYUSER", "INSTANTUSER")]
+        write_kind(run_dir, "windows-system", rows)
+        for index, stamp, precision in ((1, "2025-05-28T00:00:00+00:00", {"time_precision": "date"}), (2, "2025-05-28T05:00:00+00:00", {})):
+            details = {"source_record": {"output": "artifacts_windows-system", "row_index": index}, **precision}
+            payload["events"].append({"timestamp": stamp, "timezone": "UTC", "timestamp_kind": "password-last-set", "details": details})
         timeline.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         files = Path(summary["outputs"]["files"])
         listing = json.loads(files.read_text(encoding="utf-8"))
@@ -165,13 +170,38 @@ class SearchIndexZoneTests(unittest.TestCase):
         # WHY: the timestamp of 05-02 lies outside this range at every UTC offset; the three of 05-28 do not say.
         for condition, undecided in (
             ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", 3), ("time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3),
-            ("NOT time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3), ("afterhours:true", 4), ("afterhours:false", 4),
+            ("NOT time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3), ("afterhours:true", 5), ("afterhours:false", 5),
         ):
             with self.subTest(condition=condition):
                 result = self.query(f"WALLSTICK {condition}")
                 self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-02"] if condition.startswith("NOT") else [])
                 warnings = result["query"]["parsed"]["warnings"]
                 self.assertTrue(any("시간대를 알 수 없는" in warning and f"{undecided}건" in warning for warning in warnings), warnings)
+
+    def test_a_range_that_overlaps_a_recorded_day_finds_it(self) -> None:
+        for bounds, inside in (
+            ("2025-05-28 .. 2025-05-28", True),
+            ("2025-05-28T04:00Z .. 2025-05-28T06:00Z", True),
+            ("2025-05-28T23:59Z .. ", True),
+            (" .. 2025-05-28T00:00Z", True),
+            ("2025-05-27T20:00Z .. 2025-05-27T23:59Z", False),
+            ("2025-05-29T00:00Z .. 2025-05-29T01:00Z", False),
+        ):
+            with self.subTest(bounds=bounds):
+                for negation in ("", "NOT "):
+                    result = self.query(f"DAYUSER {negation}time:[{bounds}]")
+                    self.assertEqual([(row["ts"], row["ts_wall"], row["ts_zone"]) for row in result["rows"]], [(None, "2025-05-28", "UTC")] if inside != bool(negation) else [])
+        for condition in ("afterhours:true", "afterhours:false"):
+            result = self.query(f"DAYUSER {condition}")
+            self.assertEqual(result["rows"], [])
+            self.assertTrue(any("5건" in warning for warning in result["query"]["parsed"]["warnings"]))
+
+    def test_a_recorded_day_sorts_at_the_start_of_the_day(self) -> None:
+        for sort, order in (("ts", ["2025-05-28", None]), ("-ts", [None, "2025-05-28"])):
+            for collapse in (True, False):
+                request = QueryRequest(q="DAYUSER OR INSTANTUSER", sort=sort, collapse=collapse)
+                rows = run_query(self.index, self.meta, request, budget=Budget(15))["rows"]
+                self.assertEqual([row["ts_wall"] for row in rows], order)
 
     def test_a_range_that_holds_it_in_every_zone_finds_it(self) -> None:
         result = self.query("WALLSTICK time:[2025-05-27 .. 2025-05-30]")
@@ -182,9 +212,9 @@ class SearchIndexZoneTests(unittest.TestCase):
     def test_many_undecided_times_cost_a_search_neither_its_rows_nor_its_time(self) -> None:
         calls = []
 
-        def counted(text: object, *windows: object) -> int | None:
+        def counted(text: object, windows: str) -> int | None:
             calls.append(text)
-            return sql_functions.sx_wall(text, *windows)
+            return sql_functions.sx_wall(text, windows)
 
         many = Path(self.temp.name) / "many.db"
         shutil.copyfile(self.index, many)
@@ -195,21 +225,54 @@ class SearchIndexZoneTests(unittest.TestCase):
                 "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts_wall) VALUES (?, ?, 'files', '/x', ?)",
                 ((first + n, first + n, f"2025-05-28T12:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(20_000)),
             )
-        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", -1, counted)):
-            for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 0), ("time:[2025-05-01 .. 2025-06-30]", 100)):
+        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", 2, counted)):
+            # The one row is the recorded day of a known zone, which overlaps the first range.
+            for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 1), ("time:[2025-05-01 .. 2025-06-30]", 100)):
                 calls.clear()
                 result = run_query(many, self.meta, QueryRequest(q=condition, collapse=False), budget=Budget(15))
                 warnings = [text for text in result["query"]["parsed"]["warnings"] if "시간대를 알 수 없는" in text]
                 self.assertEqual((len(result["rows"]), result["truncated"]), (rows, False))
-                self.assertEqual([("10,000건 이상" in text) for text in warnings], [True] if rows == 0 else [])
+                self.assertEqual([("10,000건 이상" in text) for text in warnings], [True] if rows == 1 else [])
                 self.assertLess(len(calls), 11_000)
             with mock.patch.object(session, "UNDECIDED_COUNT_SECONDS", 0.0), mock.patch.object(session, "PROGRESS_OPCODES", 100):
                 result = run_query(many, self.meta, QueryRequest(q="time:[2025-05-28T21:00 .. 2025-05-28T21:30]"), budget=Budget(15))
             self.assertFalse(result["truncated"])
             self.assertTrue(any("세지 못함" in text for text in result["query"]["parsed"]["warnings"]))
 
+    def test_a_reference_with_many_separate_times_searches_around_each(self) -> None:
+        many = Path(self.temp.name) / "around.db"
+        shutil.copyfile(self.index, many)
+        start = dt.datetime(2025, 5, 1, tzinfo=dt.timezone.utc)
+        with closing(sqlite3.connect(many)) as connection, connection:
+            first = connection.execute("SELECT MAX(doc_id) + 1 FROM search_doc").fetchone()[0]
+            # WHY: SQLite refuses an expression deeper than 1,000 and, before 3.48, a function with over 127 arguments;
+            # one evidence record can carry more times than either allows as a flat condition.
+            connection.executemany(
+                "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts) VALUES (?, ?, 'timeline', '/events/0', ?)",
+                ((first + n, first, int((start + dt.timedelta(hours=n)).timestamp() * 1000)) for n in range(300)),
+            )
+        reads = []
+
+        def counted(text: object, windows: str) -> int | None:
+            reads.append(text)
+            return sql_functions.sx_wall(text, windows)
+
+        register = session.register_functions
+        counting = mock.patch.object(session, "register_functions", lambda connection: (register(connection), connection.create_function("sx_wall", 2, counted)))
+        with counting:
+            run_query(many, self.meta, QueryRequest(q=f"WALLSTICK NOT around:({first}, 5m)", collapse=False), budget=Budget(15))
+        # WHY: each evidence timestamp of unknown zone is read a few times, not once for each of the 256 windows.
+        self.assertLess(len(reads), 100)
+        for query, rows in ((f"around:({first}, 5m)", 256), (f"WALLSTICK NOT around:({first}, 5m)", 1)):
+            with self.subTest(query=query):
+                result = run_query(many, self.meta, QueryRequest(q=query, collapse=False, limit=500), budget=Budget(15))
+                warnings = " ".join(result["query"]["parsed"]["warnings"])
+                self.assertEqual(len(result["rows"]), rows)
+                self.assertIn("256개 구간만", warnings)
+                self.assertIn("시간대를 알 수 없는", warnings)
+
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
-        old = {**self.meta, "index_version": "search-index-v2"}
+        old = {**self.meta, "index_version": "search-index-v3"}
         with self.assertRaisesRegex(QueryError, "다시 만드세요"):
             run_query(self.index, old, QueryRequest(q="WALLSTICK"), budget=Budget(15))
 

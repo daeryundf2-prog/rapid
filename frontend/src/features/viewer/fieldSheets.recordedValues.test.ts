@@ -53,16 +53,17 @@ it.each([
 });
 
 it.each([
-  ["reused", "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)"],
-  ["partly-reused", "대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)"],
-  ["incomplete-copy", "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)"],
-  ["unreadable", "대응 $R 파일을 읽지 못함"],
+  ["possibly-reused", "대응 본문 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)"],
+  ["reused", "대응 본문 파일의 저장 자리를 나중에 다른 파일이 씀(원래 내용 아님)"],
+  ["partly-reused", "대응 본문 파일의 저장 자리 일부를 나중에 다른 파일이 씀(그 부분은 원래 내용 아님)"],
+  ["incomplete-copy", "대응 본문 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)"],
+  ["unreadable", "대응 본문 파일을 읽지 못함"],
   ["ambiguous", "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"],
 ])("says in the list and the record that a recycled file is %s", (status, said) => {
   setCatalog(FALLBACK_CATALOG, "server");
   try {
     const row = rowOf("recycle-bin-entry", { recycle_body_status: status });
-    const entry = recordLayout(row).core.find((candidate) => candidate.label === "$R 파일 상태");
+    const entry = recordLayout(row).core.find((candidate) => candidate.label === "본문 상태");
     expect(entry?.valueLabel).toBe(said);
     const family = FALLBACK_CATALOG.families.find(({ id }) => id === "recycle");
     const def = family?.core_columns.find(({ key }) => key === "recycle_body_status");

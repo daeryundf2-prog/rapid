@@ -34,6 +34,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .case_db.helpers import normalize_path_for_db
 from .case_db.run_attribution import (
     attributed_evidence_source_id,
     unread_import_warning,
@@ -58,6 +59,7 @@ from .search import (
     build_keyword_match_plan,
     build_search_match_metadata,
     compact_json_preview,
+    inventory_match,
     is_known_good_search_match,
     match_keywords,
     normalize_document_extraction_error,
@@ -437,14 +439,14 @@ class OrdinalRows:
     """
 
     def __init__(self, path: Path | None, member: str) -> None:
-        self._rows: Iterator[object] = iter(())
-        if path is not None and path.is_file():
-            self._rows = self._stream(path, member)
+        self._rows = self.stream(path, member)
         self._position = -1
         self._current: Mapping[str, object] | None = None
 
     @staticmethod
-    def _stream(path: Path, member: str) -> Iterator[object]:
+    def stream(path: Path | None, member: str) -> Iterator[Mapping[str, object]]:
+        if path is None or not path.is_file():
+            return
         try:
             for row in iter_array_items(path, member):
                 if isinstance(row, Mapping):
@@ -722,7 +724,7 @@ def _documents(connection: sqlite3.Connection, context: _SearchContext, scan: So
 
 def _docs_result_index(docs_path: Path | None) -> dict[str, int]:
     index: dict[str, int] = {}
-    for position, item in enumerate(OrdinalRows._stream(docs_path, "results") if docs_path and docs_path.is_file() else ()):
+    for position, item in enumerate(OrdinalRows.stream(docs_path, "results")):
         if item.get("path"):
             index.setdefault(str(item.get("path")), position)
     return index
@@ -733,7 +735,7 @@ def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
     if docs_path is None or not docs_path.is_file():
         return []
     errors = []
-    for item in OrdinalRows._stream(docs_path, "extraction_errors"):
+    for item in OrdinalRows.stream(docs_path, "extraction_errors"):
         normalized = normalize_document_extraction_error(item)
         if normalized:
             errors.append(normalized)
@@ -785,6 +787,38 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         )
         if collector.full:
             return
+    if not scan.stopped:
+        _inventory_files(connection, context, scan, filters, filter_params)
+
+
+def _inventory_files(
+    connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, filters: str, filter_params: Sequence[object]
+) -> None:
+    """Files outside the selected categories, by path. The index says whether there is one, files.json has the row."""
+    collector = context.collector
+    fts_from, fts_where, params = _match_clause(connection, context, "file_record_fts")
+    wanted: set[str] | None = None
+    if fts_from or fts_where:
+        sql = (
+            f"SELECT r.normalized_path FROM {fts_from}file_record r{' ON r.id = f.rowid' if fts_from else ''} "
+            f"WHERE {fts_where}r.evidence_source_id = ?{filters}"
+        )
+        rows = _iter_rows(connection, sql, [*params, context.evidence_source_id, *filter_params], scan)
+        wanted = {str(row["normalized_path"]) for row in rows}
+        wanted -= {normalize_path_for_db(str(match["path"])) for match in collector.matches if match["source"] == "files"}
+        if not wanted:
+            return
+    for index, row in enumerate(OrdinalRows.stream(_output_path(context.outputs, "files"), "inventory")):
+        path = str(row.get("path", ""))
+        if wanted is not None and normalize_path_for_db(path) not in wanted:
+            continue
+        if not scan.tick():
+            return
+        match = inventory_match(row, index, context.keywords, search_options=context.search_options, plan=context.plan, scan=scan)
+        if match is not None:
+            collector.add(match)
+            if collector.full:
+                return
 
 
 def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, sources: set[str]) -> None:

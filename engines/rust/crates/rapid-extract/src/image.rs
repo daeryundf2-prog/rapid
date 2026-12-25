@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use rapid_ntfs::namespace::{file_slot, reparse_tag, FileSlot, ReparseHeader};
 
-use crate::ntfs::{Media, Ntfs, Res, Volume};
+use crate::ntfs::{Media, Ntfs, Res, Undecoded, VolRead, Volume};
 
 const CHUNK: usize = 1024 * 1024;
 pub const MAX_FILE_READ: usize = 8 * CHUNK;
@@ -409,7 +409,12 @@ impl ImageIndex {
         let offset = i128::from(offset);
         let requested = (stream.size - offset).clamp(0, length as i128);
         let valid = (initialized - offset).clamp(0, requested);
-        let mut bytes = stream.read(&mut *ntfs.vol.borrow_mut(), offset, valid)?;
+        let mut vol = ntfs.vol.borrow_mut();
+        *vol.undecoded() = Undecoded::default();
+        let mut bytes = stream.read(&mut *vol, offset, valid)?;
+        if vol.undecoded().bytes != 0 {
+            return Err("compressed file data cannot be decoded".into());
+        }
         if bytes.len() as i128 != valid {
             return Err("short file data read".into());
         }

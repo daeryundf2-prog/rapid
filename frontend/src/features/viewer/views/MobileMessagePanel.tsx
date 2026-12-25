@@ -25,6 +25,7 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
     ["대화방", text(fields.conversation_title) ?? text(fields.conversation_id)],
     [explicitRole ? "발신 필드" : "수집 결과의 발신 값", text(fields.sender) ?? fallback],
     [explicitRole ? "수신 필드" : "수집 결과의 수신 값", text(fields.recipient) ?? fallback],
+    ["상대(발신·수신 구분 없이 기록됨)", text(fields.counterpart)],
     ["메시지에 기록된 시각", time],
     ["원본 시각 값", rawTime && rawTime !== time ? rawTime : null],
     ["메시지 ID", text(fields.message_id)],

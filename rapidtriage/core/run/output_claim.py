@@ -39,6 +39,13 @@ class OutputFolderBusy(RuntimeError):
     """Another run is writing into the output folder."""
 
 
+def holds_run_results(output_dir: Path) -> bool:
+    """Whether a run wrote into ``output_dir``, finished or not.
+
+    A run that failed or was killed left no summary; it writes the fingerprint before its first result."""
+    return any((output_dir / name).is_file() for name in (RUN_SUMMARY_NAME, _FINGERPRINT_NAME))
+
+
 def recorded_evidence_path(output_dir: Path) -> str | None:
     """The evidence path of the results in ``output_dir``; ``None`` when no record names it."""
     for name, member in _EVIDENCE_RECORDS:

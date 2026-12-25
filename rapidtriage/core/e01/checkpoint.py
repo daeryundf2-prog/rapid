@@ -14,7 +14,9 @@ from .recovered_root import (
 )
 
 NATIVE_PARTITION_TOOL = "native-mbr-gpt"
-NATIVE_OUTPUT_PENDING = "native_output_pending"
+# WHY: which tool wrote the evidence copies of a folder, as its stage record states it.
+BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN = "built-in", "sleuth-kit", "unknown"
+EARLIER_OUTPUT_PENDING = "earlier_output_pending"
 
 
 def build_tsk_recover_recovery_scope() -> dict[str, object]:
@@ -99,12 +101,18 @@ def tsk_recover_tool_inputs_match(tool_inputs: Mapping[str, object]) -> bool:
     return str(tool_inputs.get("recovery_tool") or "") == "tsk_recover"
 
 
-def records_native_output(checkpoint: Mapping[str, object]) -> bool:
-    """Whether ``checkpoint`` says the folder may hold files the built-in readers wrote (not yet set aside)."""
-    if checkpoint.get(NATIVE_OUTPUT_PENDING):
-        return True
+def recorded_tool(checkpoint: Mapping[str, object]) -> str:
+    """The tool ``checkpoint`` names for the files of its folder, ``TOOL_UNKNOWN`` when it names none."""
+    pending = checkpoint.get(EARLIER_OUTPUT_PENDING)
+    if pending:
+        return str(pending)
     tool_inputs = checkpoint.get("tool_inputs")
-    return isinstance(tool_inputs, Mapping) and tool_inputs.get("partition_tool") == NATIVE_PARTITION_TOOL
+    if isinstance(tool_inputs, Mapping):
+        if tool_inputs.get("partition_tool") == NATIVE_PARTITION_TOOL:
+            return BUILT_IN_READER
+        if tool_inputs.get("recovery_tool") == "tsk_recover":
+            return SLEUTH_KIT
+    return TOOL_UNKNOWN
 
 
 def e01_checkpoint_resume_ready(

@@ -33,9 +33,11 @@ from ..e01 import (
     tsk_recover_tool_inputs_match,
 )
 from ..e01.checkpoint import (
-    NATIVE_OUTPUT_PENDING,
+    BUILT_IN_READER,
+    EARLIER_OUTPUT_PENDING,
+    NATIVE_PARTITION_TOOL,
+    TOOL_UNKNOWN,
     load_e01_stage_checkpoint,
-    records_native_output,
     write_e01_stage_checkpoint,
 )
 from ..e01.contract import CommandRunner, ToolResolver
@@ -49,11 +51,11 @@ from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
 from ..e01.stage_folder import (
     claim_extraction_folder,
+    earlier_output,
     holds_extracted_files,
-    native_output_on_disk,
     refuse_former_default,
     refuse_other_partition,
-    set_aside_native_output,
+    set_aside_earlier_output,
     stage_listing,
 )
 from ..e01.workflow_records import sector_offset_arguments, table_sector_size
@@ -449,10 +451,10 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
-    def start(start_sector: int | None, *, native_output: bool = False) -> None:
+    def start(start_sector: int | None, tool_inputs: Mapping[str, object], earlier: str = "") -> None:
         """Refuse files of another partition; else name the image and partition before the first file is written.
 
-        ``native_output``: the folder holds, or is about to receive, files of the built-in readers.
+        ``tool_inputs`` names the tool about to write, ``earlier`` the one whose files have to leave the folder first.
         """
         try:
             refuse_other_partition(extract_dir, earlier_sector, start_sector)
@@ -466,9 +468,13 @@ def extract_raw_image_to_directory(
                 "requested_start_sector": partition_start_sector,
                 "partition_start_sector": start_sector,
                 "completed": False,
-                **({NATIVE_OUTPUT_PENDING: True} if native_output else {}),
+                "tool_inputs": tool_inputs,
+                **({EARLIER_OUTPUT_PENDING: earlier} if earlier else {}),
             },
         )
+
+    earlier = earlier_output(stage, extract_dir, checkpoint)
+    sleuth_kit_inputs = {"recovery_tool": "tsk_recover"}
 
     # WHY: a record of a partition the examiner named does not say which evidence partition a request without one means.
     same_request = partition_start_sector is not None or checkpoint.get("requested_start_sector", 0) is None
@@ -480,10 +486,12 @@ def extract_raw_image_to_directory(
         return resume()
 
     if missing or is_readable_disc(image_paths):
+        attempted = BUILT_IN_READER if earlier == BUILT_IN_READER or not holds_extracted_files(stage, extract_dir) else TOOL_UNKNOWN
         before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME)
         start(
             native_start_sector(lambda: RawMediaHandle(*contiguous_raw_parts(image_paths)), partition_start_sector),
-            native_output=True,
+            {"partition_tool": NATIVE_PARTITION_TOOL},
+            attempted,
         )
         try:
             native = recover_raw_image(
@@ -511,7 +519,7 @@ def extract_raw_image_to_directory(
                 "recovery_mode": recovery_mode,
                 "recovery_scope": native.recovery_scope,
                 "tool_inputs": {
-                    "partition_tool": "native-mbr-gpt",
+                    "partition_tool": NATIVE_PARTITION_TOOL,
                     "recovery_tool": native.recovery_scope["tool"],
                     "recovery_scope": native.recovery_scope,
                 },
@@ -519,6 +527,8 @@ def extract_raw_image_to_directory(
                 "recovered_root_manifest": native.recovered_manifest,
                 "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
                 "command_history": [native.history],
+                # WHY: evidence copies of an earlier Sleuth Kit run stay in the folder, so its tool stays unknown.
+                **({EARLIER_OUTPUT_PENDING: attempted} if attempted == TOOL_UNKNOWN else {}),
                 "completed": True,
                 "resume_ready": True,
             },
@@ -557,18 +567,16 @@ def extract_raw_image_to_directory(
     )
     if resume_ready and earlier_sector == (start_sector or 0):
         return resume()
-    # WHY: evidence copies the built-in readers left (a finished or failed run, or a set-aside that did not finish) are
-    # moved aside before Sleuth Kit writes into the same folder, after the partition check; the checkpoint keeps the
-    # mark until they are gone, so a retry still finds them.
-    native_output = records_native_output(checkpoint) or native_output_on_disk(stage, extract_dir)
-    start(start_sector, native_output=native_output)
-    native_aside: list[str] = []
-    if native_output:
+    # WHY: evidence copies of the built-in readers, or of an unknown tool, are moved aside before Sleuth Kit writes into the
+    # same folder, after the partition check; the checkpoint names the tool until they are gone, so a retry still finds them.
+    start(start_sector, sleuth_kit_inputs, earlier)
+    set_aside_notes: list[str] = []
+    if earlier:
         try:
-            native_aside = set_aside_native_output(stage, extract_dir)
+            set_aside_notes = set_aside_earlier_output(stage, extract_dir, earlier)
         except E01ExtractionError as exc:
             raise DiskImageExtractionError(str(exc)) from exc
-        start(start_sector)
+        start(start_sector, sleuth_kit_inputs)
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
@@ -647,6 +655,6 @@ def extract_raw_image_to_directory(
         split_set_profile=split_set_profile,
         recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
         command_history=tuple(command_history),
-        warnings=(*native_aside, *_recovery_warnings(partition_table, start_sector), *gap_warnings),
+        warnings=(*set_aside_notes, *_recovery_warnings(partition_table, start_sector), *gap_warnings),
         recovery_scope=recovery_scope,
     )

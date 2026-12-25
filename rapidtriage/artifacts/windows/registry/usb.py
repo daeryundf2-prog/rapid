@@ -1,4 +1,4 @@
-"""USBSTOR, Enum\\USB and MountedDevices rows of the SYSTEM hive."""
+"""USBSTOR, UASP disk, Enum\\USB and MountedDevices rows of the SYSTEM hive."""
 
 from __future__ import annotations
 
@@ -76,6 +76,10 @@ def decode_mounted_device_data(raw: bytes) -> dict[str, object]:
     if text and all(ch.isprintable() for ch in text):
         return {"data_kind": "device-path", "device_path": text}
     return {"data_kind": "unknown", "data_hex": raw[:64].hex()}
+
+
+# WHY: format: Windows gives these ContainerIDs to devices inside the computer and to devices without one; they name no device.
+SHARED_CONTAINER_IDS = frozenset({"{00000000-0000-0000-ffff-ffffffffffff}", "{00000000-0000-0000-0000-000000000000}"})
 
 
 def match_usbstor_to_usb(
@@ -177,30 +181,51 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
     mounted = _mounted_devices(hive, mounted_key)
     interface_times = _device_interface_times(hive, ccs)
     usb_parents = _usb_parents(context, ccs)
-    matched_mounts: dict[str, str] = {}
+    matched_mounts: dict[str, tuple[str, str]] = {}
     usbstor = hive.open_key(f"{ccs}\\Enum\\USBSTOR")
     for device_class in hive.subkeys(usbstor) if usbstor is not None else []:
         for instance in hive.subkeys(device_class):
             serial = str(instance.name)
             # WHY: evidence attribution: an instance ID is unique only below its device ID; cheap devices share serials.
-            needle = f"usbstor#{device_class.name}#{serial}#".lower()
-            mounts = [item for item in mounted if needle in str(item.get("device_path") or "").lower()]
+            needles = [f"usbstor#{device_class.name}#{serial}#".lower()]
+            # WHY: format: Windows XP names the volume of a removable disk by the ParentIdPrefix of the device.
+            if parent_prefix := registry_text(hive.values_dict(instance).get("ParentIdPrefix")).lower():
+                needles.append(f"storage#removablemedia#{parent_prefix}&rm#")
+            mounts = [item for item in mounted if any(needle in str(item.get("device_path") or "").lower() for needle in needles)]
             for item in mounts:
-                matched_mounts[str(item["mount_name"])] = serial
+                matched_mounts[str(item["mount_name"])] = serial, str(device_class.name)
             yield _usbstor_record(
                 context,
                 ccs,
                 str(device_class.name),
                 instance,
                 mounts,
-                sorted({stamp for name, stamps in interface_times.items() if needle in name for stamp in stamps}),
+                sorted({stamp for name, stamps in interface_times.items() if any(needle in name for needle in needles) for stamp in stamps}),
                 usb_parents,
             )
+    for device_class, instance, usb_entries in _uasp_disks(hive, ccs, usb_parents[2]):
+        # WHY: ambiguous evidence: which of several devices with one ContainerID the disk is cannot be told.
+        serial = usb_entries[0]["usb_instance_id"] if len(usb_entries) == 1 else ""
+        needle = f"scsi#{device_class.name}#{instance.name}#".lower()
+        mounts = [item for item in mounted if needle in str(item.get("device_path") or "").lower()]
+        for item in mounts:
+            matched_mounts[str(item["mount_name"])] = serial, str(device_class.name)
+        yield _usbstor_record(
+            context,
+            ccs,
+            str(device_class.name),
+            instance,
+            mounts,
+            sorted({stamp for name, stamps in interface_times.items() if needle in name for stamp in stamps}),
+            usb_parents,
+            uasp_entries=usb_entries,
+        )
     for item in mounted:
         name = str(item["mount_name"])
         device_path = str(item.get("device_path") or "")
         match = re.search(r"USBSTOR#([^#]+)#", device_path, re.IGNORECASE)
-        identity = parse_usbstor_device_class(match.group(1)) if match else {}
+        serial, device_class_id = matched_mounts.get(name, ("", match.group(1) if match else ""))
+        identity = parse_usbstor_device_class(device_class_id) if device_class_id else {}
         yield context.row(
             "windows-mounted-device",
             label="마운트된 장치",
@@ -208,14 +233,30 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
             key=mounted_key,
             fields={
                 **item,
-                "usb_serial_number": matched_mounts.get(name, ""),
+                "usb_serial_number": serial,
                 "usb_vendor": identity.get("vendor", ""),
                 "usb_product": identity.get("product", ""),
-                "removable_usb": "usbstor#" in device_path.lower(),
+                "removable_usb": name in matched_mounts or "usbstor#" in device_path.lower(),
                 "value_name": name,
             },
             raw_preview=f"{name} → {device_path or item.get('partition_guid') or item.get('disk_signature') or ''}",
         )
+
+
+def _uasp_disks(
+    hive: NativeRegistryHive, ccs: str, usb_by_container: Mapping[str, Sequence[Mapping[str, str]]]
+) -> Iterable[tuple[NativeRegistryKey, NativeRegistryKey, list[Mapping[str, str]]]]:
+    """Disks below ``Enum\\SCSI`` that are USB storage, with the Enum\\USB instances they can be.
+
+    A USB Attached SCSI disk (driver ``UASPStor``, most external SSDs) has no USBSTOR key; the ContainerID ties its two keys.
+    """
+    scsi = hive.open_key(f"{ccs}\\Enum\\SCSI")
+    for device_class in hive.subkeys(scsi) if scsi is not None else []:
+        for instance in hive.subkeys(device_class):
+            container = registry_text(hive.values_dict(instance).get("ContainerID")).lower()
+            entries = [entry for entry in usb_by_container.get(container, ()) if entry["usb_service"].lower() == "uaspstor"]
+            if entries:
+                yield device_class, instance, entries
 
 
 def _mounted_devices(hive: NativeRegistryHive, mounted_key: NativeRegistryKey | None) -> list[dict[str, object]]:
@@ -273,7 +314,7 @@ def _usb_parents(
             parent_prefix = registry_text(values.get("ParentIdPrefix")).lower()
             if parent_prefix:
                 by_parent_prefix.setdefault(parent_prefix, entry)
-            if container and "&mi_" not in str(vid_pid.name).lower():
+            if container and container not in SHARED_CONTAINER_IDS and "&mi_" not in str(vid_pid.name).lower():
                 by_container.setdefault(container, []).append(entry)
     return by_serial, by_parent_prefix, by_container
 
@@ -290,20 +331,33 @@ def _usbstor_record(
         Mapping[str, Mapping[str, str]],
         Mapping[str, Sequence[Mapping[str, str]]],
     ],
+    *,
+    uasp_entries: Sequence[Mapping[str, str]] = (),
 ) -> ArtifactRecord:
+    """Row of a USBSTOR instance, or of a UASP disk below ``Enum\\SCSI`` that is one of ``uasp_entries``."""
     hive = context.hive
-    serial = str(instance.name)
     values = hive.values_dict(instance)
     times = usb_device_property_times(hive, instance)
     container_id = registry_text(values.get("ContainerID"))
-    usb, usb_join_method, usb_ambiguous = match_usbstor_to_usb(
-        re.sub(r"&\d+$", "", serial), container_id, *usb_parents, full_serial=serial
-    )
+    serial = str(instance.name)
+    usb: Mapping[str, str]
+    usb_ambiguous: Sequence[Mapping[str, str]]
+    if uasp_entries:
+        # WHY: format: the instance ID of a SCSI disk is made by Windows; only the ContainerID names its USB device.
+        single = len(uasp_entries) == 1
+        usb, usb_join_method, usb_ambiguous = (
+            (uasp_entries[0], "container-id", []) if single else ({}, "ambiguous-container-id", uasp_entries)
+        )
+        serial = usb.get("usb_instance_id", "")
+    else:
+        usb, usb_join_method, usb_ambiguous = match_usbstor_to_usb(
+            re.sub(r"&\d+$", "", serial), container_id, *usb_parents, full_serial=serial
+        )
     friendly = registry_text(values.get("FriendlyName"))
     return context.row(
         "windows-usb-device",
         label="USB 저장장치",
-        relative_key=f"{ccs}\\Enum\\USBSTOR\\{device_class_id}\\{serial}",
+        relative_key=f"{ccs}\\Enum\\{'SCSI' if uasp_entries else 'USBSTOR'}\\{device_class_id}\\{instance.name}",
         key=instance,
         fields={
             **parse_usbstor_device_class(device_class_id),

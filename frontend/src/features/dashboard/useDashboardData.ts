@@ -15,7 +15,7 @@ export type RunDetail = RunJob & { progress?: RunProgressFull | null };
 
 const enc = encodeURIComponent;
 
-export function getRunDetail(runId: string) {
+function getRunDetail(runId: string) {
   return api<RunDetail>(`/api/runs/${enc(runId)}`);
 }
 

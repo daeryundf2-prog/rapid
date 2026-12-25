@@ -13,21 +13,18 @@ import { useDerivedStore } from "./store";
 export function DerivedFeature({ runId }: { runId: string | null }) {
   const queryClient = useQueryClient();
   useEffect(() => registerDerivedCommands(queryClient), [queryClient]);
-  const rebuilding = useDerivedStore((s) => s.rebuilding);
+  const rebuilding = useDerivedStore((s) => (runId ? s.rebuilding[runId] : undefined));
   const { analyses } = useAnalyses(rebuilding ? runId : null);
   useEffect(() => {
     if (!rebuilding || !runId) return;
     const job = analyses.find((item) => item.analysis_id === rebuilding);
     if (!job || isAnalysisActive(job)) return;
-    useDerivedStore.getState().setRebuilding(null);
+    useDerivedStore.getState().setRebuilding(runId, null);
     void queryClient.invalidateQueries({ queryKey: derivedMetaKey(runId) });
     void queryClient.invalidateQueries({ queryKey: ["derived-page", runId] });
     void queryClient.invalidateQueries({ queryKey: ["derived-rows", runId] });
+    void queryClient.invalidateQueries({ queryKey: ["derived-graph", runId] });
     void queryClient.invalidateQueries({ queryKey: ["run-tree", runId] });
   }, [rebuilding, runId, analyses, queryClient]);
-  // A rebuild belongs to its case.
-  useEffect(() => {
-    if (runId === null) useDerivedStore.getState().setRebuilding(null);
-  }, [runId]);
   return null;
 }

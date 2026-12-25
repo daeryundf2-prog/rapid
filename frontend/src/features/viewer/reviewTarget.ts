@@ -70,7 +70,8 @@ export function markDisabledReason(target: ViewerTarget | null, action: MarkActi
 export function targetAsGridRow(target: ViewerTarget): GridRow {
   const pointer = bookmarkPointer(target);
   const targetType = caseDbTargetType(target);
-  const fields: Record<string, unknown> = {};
+  // The target alone does not say how the row was judged before: Z cannot put a mark on it back.
+  const fields: Record<string, unknown> = { reviewStateUnknown: true };
   if (pointer) fields.pointer = pointer;
   if (target.ref.caseDbId !== undefined && targetType) fields.targetType = targetType;
   return {

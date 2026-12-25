@@ -13,11 +13,19 @@ import { type CaseTag, postTagBatch } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
-import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
+import {
+  applyReviewAction,
+  notifyReviewApplied,
+  rememberWrite,
+  reviewTargetOf,
+  storeNotice,
+  verdictLabel,
+} from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
+import { type MarkPlace, recordMark, reserveMark } from "./undoLog";
 
 /** Built-in name of digit n's fallback tag (same as commands/review.ts priorityTag). */
 const priorityTag = (level: number) => `우선순위 ${level}`;
@@ -41,7 +49,7 @@ export function tagKeyReason(runId: string | null, digit: number): string | unde
 }
 
 /** What a digit applies in this run (loads the tags first): the bound tag, or the 우선순위 name. */
-export async function resolveTagKey(runId: string, digit: number): Promise<{ tag?: CaseTag; name: string }> {
+async function resolveTagKey(runId: string, digit: number): Promise<{ tag?: CaseTag; name: string }> {
   let exists = false;
   let bound: CaseTag | undefined;
   try {
@@ -75,7 +83,7 @@ export function captureContextRow(): ContextRow | null {
   return { target, row: state.viewerRow ?? targetAsGridRow(target) };
 }
 
-/** (run, row, tag) toggles in flight: a second press waits for the first instead of racing it. */
+/** (run, row, digit) presses in flight. */
 const inflight = new Set<string>();
 
 /** The tags of `row` after adding / removing `name` (case-insensitive, order kept). */
@@ -86,47 +94,72 @@ export function toggledTags(tags: readonly string[], name: string, add: boolean)
 }
 
 /**
- * Toggle a case tag on `context` (by id; captured when the key was pressed); says and shows the result once. Add or remove is
- * decided from the tags on screen; after the POST those tags are patched at once (viewer row and
- * the list's cached row), so a second press before the refetch lands toggles back correctly. A
- * press for the same row and tag while one is in flight is ignored.
+ * Digit `digit` on `context` (captured when the key was pressed): toggles the case tag bound to it, or
+ * adds 우선순위 n by name before the case has tags; says and shows the result once. The mark takes its
+ * place in the undo line before the bindings load. A press of the same digit on the same row while one
+ * is in flight is ignored.
  */
-export async function toggleCaseTagOnContextRow(
+export async function pressTagKey(
   queryClient: QueryClient | null,
-  tag: CaseTag,
-  { target, row }: ContextRow,
+  digit: number,
+  context: ContextRow,
 ): Promise<void> {
-  const reviewTarget = reviewTargetOf(row);
-  if (!reviewTarget) throw new Error(NO_LOCATOR_REASON);
-  const flightKey = `${target.runId}|${row.rowKey}|${tag.id}`;
+  const { target, row } = context;
+  const { runId } = target;
+  const flightKey = `${runId}|${row.rowKey}|${digit}`;
   if (inflight.has(flightKey)) return;
   inflight.add(flightKey);
+  const place = reserveMark(runId, [row]);
   try {
-    const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
-    const handle = await tagHandle(target.runId);
-    const result = await postTagBatch(handle, target.runId, [reviewTarget], {
+    const { tag, name } = await resolveTagKey(runId, digit);
+    const text = tag
+      ? await toggleCaseTag(tag, runId, row, place)
+      : `태그 '${name}': 1건 처리했습니다${storeNotice(
+          await applyReviewAction(runId, [row], "tag", { tag: name, surface: "shortcut", place }),
+        )}`;
+    announce(text);
+    useAppStore.getState().showNotice(text);
+    await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
+  } finally {
+    place.cancel();
+    inflight.delete(flightKey);
+  }
+}
+
+/**
+ * Add or remove (by id) is decided from the tags on screen at the key press; after the POST those tags
+ * are patched at once (viewer row and the list's cached row), so a second press before the refetch
+ * lands toggles back correctly.
+ */
+async function toggleCaseTag(tag: CaseTag, runId: string, row: GridRow, place: MarkPlace): Promise<string> {
+  const reviewTarget = reviewTargetOf(row);
+  if (!reviewTarget) throw new Error(NO_LOCATOR_REASON);
+  const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
+  const patch = (current: GridRow): GridRow => ({
+    ...current,
+    tags: toggledTags(current.tags, tag.name, !has),
+  });
+  const label = has ? `${verdictLabel("tag", tag.name)} 해제` : verdictLabel("tag", tag.name);
+  await recordMark({ runId, rows: [row], action: "tag", label, patch, place }, async () => {
+    const handle = await tagHandle(runId);
+    const result = await postTagBatch(handle, runId, [reviewTarget], {
       ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
       reviewer: currentReviewer(),
     });
     // The version this write stored: a decision right after it (before the review map reloads)
     // must not conflict with this console's own tag (review P3-2).
-    rememberWrite(target.runId, { marks: result.marks });
-    const patch = (current: GridRow): GridRow => ({
-      ...current,
-      tags: toggledTags(current.tags, tag.name, !has),
-    });
-    const now = useAppStore.getState();
+    const [written] = rememberWrite(runId, { marks: result.marks });
+    return written ? { versions: [written.version] } : {};
+  });
+  const now = useAppStore.getState();
+  // Another case opened meanwhile can show a row with the same key.
+  if (now.route.runId === runId) {
     if (now.viewerRow && now.viewerRow.rowKey === row.rowKey)
       useAppStore.setState({ viewerRow: patch(now.viewerRow) });
     currentRowSource()?.patchRows?.([row.rowKey], patch);
-    notifyReviewApplied(target.runId);
-    const text = has ? `태그 '${tag.name}' 해제: 1건 처리했습니다` : `태그 '${tag.name}': 1건 처리했습니다`;
-    announce(text);
-    useAppStore.getState().showNotice(text);
-    await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(target.runId) });
-  } finally {
-    inflight.delete(flightKey);
   }
+  notifyReviewApplied(runId);
+  return has ? `태그 '${tag.name}' 해제: 1건 처리했습니다` : `태그 '${tag.name}': 1건 처리했습니다`;
 }
 
 /** Tests. */

@@ -293,16 +293,22 @@ class RowIndexDifferentialTests(unittest.TestCase):
         self.assertEqual(first, second, endpoint)
         return first
 
-    def assert_same_pages(self, run: ReviewRun, endpoint: str, queries: list[str]) -> None:
-        old = self.responses(run, endpoint, queries, enabled=False)
+    def assert_same_pages(
+        self, run: ReviewRun, endpoint: str, queries: list[str], old: dict[str, tuple[int, object]] | None = None
+    ) -> dict[str, tuple[int, object]]:
+        """Compare the row index with the full parse (``old``, or asked now); returns the full parse's answers."""
+        old = old or self.responses(run, endpoint, queries, enabled=False)
         new = self.responses(run, endpoint, queries, enabled=True)
         for query in queries:
             self.assertEqual(new[query], old[query], f"{endpoint}?{query}")
         self.assertTrue(any(status == 200 for status, _body in old.values()))
+        return old
 
     def test_every_page_filter_and_sort_matches_the_full_parse(self) -> None:
         events, files = make_events(23), make_files(11)
         layouts = [(False, True), (True, True), (False, False), (True, False)]
+        queries = {"timeline": timeline_queries(len(events)), "files": files_queries(11)}
+        full_parse: dict[str, dict[str, tuple[int, object]]] = {}
         for number, (crlf, final_break) in enumerate(layouts):
             with self.subTest(crlf=crlf, final_break=final_break):
                 run = self.make_run(
@@ -312,8 +318,13 @@ class RowIndexDifferentialTests(unittest.TestCase):
                 )
                 self.assertIsNotNone(JsonRowIndex.build(run.paths["timeline"]))
                 self.assertIsNotNone(JsonRowIndex.build(run.paths["files"]))
-                self.assert_same_pages(run, "timeline", timeline_queries(len(events)))
-                self.assert_same_pages(run, "files", files_queries(11))
+                for endpoint, asked in queries.items():
+                    if endpoint in full_parse:
+                        # The JSON parser drops line breaks, so its answers of the first layout hold for all.
+                        sample = asked[::25]
+                        expected = {query: full_parse[endpoint][query] for query in sample}
+                        self.assertEqual(self.responses(run, endpoint, sample, enabled=False), expected)
+                    full_parse[endpoint] = self.assert_same_pages(run, endpoint, asked, full_parse.get(endpoint))
 
     def test_folder_window_decodes_only_the_selected_physical_rows(self) -> None:
         run = self.make_run(encode({"events": []}), encode(make_files(101)), "window")

@@ -4,7 +4,7 @@
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useCallback, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { runCommand } from "../../commands/registry";
 import { KEY_MAP } from "../../contracts/command";
@@ -85,6 +85,19 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const changeNote = useMemo(() => clockChangeNote(buckets, tz), [buckets, tz]);
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const [drag, setDrag] = useState<{ anchor: number; focus: number } | null>(null);
+  // Released outside the thin bars, a drag still ends (a stuck one followed the pointer).
+  const dragging = useRef(false);
+  const finishDrag = useRef<(() => void) | null>(null);
+  finishDrag.current = null;
+  useEffect(() => {
+    const finish = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      finishDrag.current?.();
+    };
+    window.addEventListener("mouseup", finish);
+    return () => window.removeEventListener("mouseup", finish);
+  }, []);
   const [active, setActive] = useState(0);
   // Phone width: the strip starts folded to its one-line summary (CSS ignores this when wider).
   const [folded, setFolded] = useState(true);
@@ -141,6 +154,13 @@ export function TimelineStrip({ runId }: { runId: string }) {
     const count = buckets.slice(Math.min(a, b), Math.max(a, b) + 1).reduce((sum, x) => sum + x.count, 0);
     openRows(picked.from, picked.to, legacyScope);
     announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
+  };
+
+  finishDrag.current = () => {
+    if (!drag) return;
+    setDrag(null);
+    setKeyAnchor(null);
+    zoomTo(drag.anchor, drag.focus);
   };
 
   const closeKeyRange = (anchor: TimeBucket, end: TimeBucket) => {
@@ -284,10 +304,13 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 onFocus={() => setActive(index)}
                 onKeyDown={(event) => onBarKey(event, index)}
                 onMouseDown={(event) => {
-                  if (event.button === 0) setDrag({ anchor: index, focus: index });
+                  if (event.button !== 0) return;
+                  dragging.current = true;
+                  setDrag({ anchor: index, focus: index });
                 }}
                 onMouseEnter={() => setDrag((d) => (d ? { ...d, focus: index } : d))}
                 onMouseUp={() => {
+                  dragging.current = false;
                   const anchor = drag?.anchor ?? index;
                   setDrag(null);
                   setKeyAnchor(null);

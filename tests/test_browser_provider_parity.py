@@ -1,4 +1,4 @@
-"""Browser provider outputs pinned to the revision before the provider optimization."""
+"""Browser provider outputs pinned to the revision before the provider optimization, with the current parser version."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "url",
                 "visit_time",
                 browser.chromium_history_row_reader,
-                "a2c0fce6d4d575cdd7d9f814326959809325360f64193e33a930dd514be13534",
+                "229cacd7b6038da421f452865475bf22f2667dd59cfe17d117e5f2f9bb68c6b9",
             ),
             (
                 "firefox",
@@ -79,7 +79,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "place_id",
                 "visit_date",
                 browser.firefox_places_reader,
-                "48743aea7d7225fc8003a653368fa890296c1a496538b22bac1c38c943daef0d",
+                "3106b504cced43bc41a0ddc8d4b704956f26ad393caab484fecd2fe4caa9f4e1",
             ),
         ):
             with (
@@ -138,8 +138,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
         domains = [domain for _, domain in ODD_URL_DOMAINS]
         count = len(urls)
         expected_hashes = {  # captured from the unoptimized readers
-            "chromium": "ae722c5cc10e088f2879a997c61e88da1d3b99511e579789e12be816685fda0c",
-            "firefox": "4f4c1844a45c45748e69003e55376ec33746fc864950ffa286a6aaf849a78063",
+            "chromium": "1286ab2047617751705047ce702b31fc719f008e51e958b546de76e13d28c777",
+            "firefox": "ca0ebc34eecf651f36fcf582dabd49b8ae499db9772bc6604452955721b3465c",
         }
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), closing(sqlite3.connect(":memory:")) as db:

@@ -156,10 +156,21 @@ def _request_with_output_dir(job: RunJob) -> RunRequest:
     return job.request if job.request.output_dir or output is None else replace(job.request, output_dir=str(output))
 
 
-def case_link_of(workspace: CaseWorkspace, run_id: str) -> dict[str, object] | None:
-    """The case link of ``run_id`` (``None`` without one); 409 while the workspace case DB cannot tell."""
+def case_link_of(store: RunJobStore, workspace: CaseWorkspace, run_id: str) -> dict[str, object] | None:
+    """The case link of ``run_id``, else of the runs it retries (``None`` without one); 409 while the case DB cannot tell.
+
+    WHY: a retry whose link could not be saved is cancelled; the evidence of the next retry still belongs to the case."""
+    lineage: list[str] = []
     try:
-        return workspace.intake.get_snapshot(run_id)
+        while run_id and run_id not in lineage:
+            linked = workspace.intake.get_snapshot(run_id)
+            if linked is not None:
+                return linked
+            lineage.append(run_id)
+            run_id = store.get(run_id).retry_of_run_id or ""
+        return None
+    except KeyError:
+        return None
     except (CaseDatabaseError, sqlite3.Error, OSError) as exc:
         raise HTTPException(status_code=409, detail=f"처리 작업이 사건에 연결되어 있는지 확인할 수 없습니다: {exc}") from exc
 

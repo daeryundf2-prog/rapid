@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -116,6 +117,34 @@ def _output_root(directory: Path, stats: dict[str, int]) -> Any:
     from rapidtriage.core.e01_native import _OutputNames
 
     return _OutputNames(directory, stats, reserve_deleted_dir=True).root
+
+
+class _SegmentNode:
+    """A file (``data``) or folder (``children``) with an MFT record number of its own."""
+
+    _segments = itertools.count(100)
+    attributes = _RESIDENT_DATA
+
+    def __init__(self, data: bytes | None = None, children: dict | None = None) -> None:
+        self.segment, self._data, self._children = next(self._segments), data, children
+
+    def is_dir(self) -> bool:
+        return self._children is not None
+
+    def is_file(self) -> bool:
+        return self._children is None
+
+    def size(self) -> int:
+        return len(self._data or b"")
+
+    def open(self) -> io.BytesIO:
+        return io.BytesIO(self._data or b"")
+
+    def iterdir(self) -> list[_FakeIndexEntry]:
+        return _fake_index(self._children)
+
+    def get(self, name: str) -> _SegmentNode:
+        return (self._children or {})[name]
 
 
 class RapidTriageE01Tests(unittest.TestCase):
@@ -367,32 +396,7 @@ Units are in 512-byte sectors
     def test_priority_pass_recovers_hives_and_logs_before_the_cap_is_spent_on_program_files(self) -> None:
         from rapidtriage.core.e01_native import _recover_priority_paths, _walk_ntfs_dir
 
-        segments = iter(range(100, 1000))
-
-        class Node:
-            attributes = _RESIDENT_DATA
-
-            def __init__(self, data: bytes | None = None, children: dict | None = None) -> None:
-                self.segment, self._data, self._children = next(segments), data, children
-
-            def is_dir(self) -> bool:
-                return self._children is not None
-
-            def is_file(self) -> bool:
-                return self._children is None
-
-            def size(self) -> int:
-                return len(self._data or b"")
-
-            def open(self) -> io.BytesIO:
-                return io.BytesIO(self._data or b"")
-
-            def iterdir(self) -> list[_FakeIndexEntry]:
-                return _fake_index(self._children)
-
-            def get(self, name: str) -> Node:
-                return (self._children or {})[name]
-
+        Node = _SegmentNode
         # Directory order puts Program Files and Users before Windows, as on a real volume.
         root = Node(children={
             "Program Files": Node(children={f"app{i}.dll": Node(b"x") for i in range(5)}),
@@ -430,6 +434,40 @@ Units are in 512-byte sectors
         self.assertEqual(len(recovered), 4)
         self.assertNotIn("Program Files/app0.dll", recovered)
         self.assertEqual(stats["truncated"], 5)
+
+    def test_priority_pass_recovers_the_user_evidence_of_windows_xp_before_the_cap_is_spent(self) -> None:
+        from rapidtriage.core.e01_native import _recover_priority_paths, _walk_ntfs_dir
+
+        def tree(paths: dict[str, bytes]) -> _SegmentNode:
+            root = _SegmentNode(children={})
+            for path, data in paths.items():
+                *folders, name = path.split("/")
+                node = root
+                for folder in folders:
+                    node = node._children.setdefault(folder, _SegmentNode(children={}))
+                node._children[name] = _SegmentNode(data)
+            return root
+
+        home = "Documents and Settings/kim"
+        evidence = {
+            "RECYCLER/S-1-5-21-1/INFO2",
+            "RECYCLER/S-1-5-21-1/Dc1.exe",
+            f"{home}/NTUSER.DAT",
+            f"{home}/Cookies/index.dat",
+            f"{home}/Local Settings/History/History.IE5/MSHist012004081620040823/index.dat",
+            f"{home}/Local Settings/Temporary Internet Files/Content.IE5/index.dat",
+            f"{home}/Local Settings/Application Data/Identities/{{A}}/Microsoft/Outlook Express/Inbox.dbx",
+        }
+        cached = f"{home}/Local Settings/Temporary Internet Files/Content.IE5/ABCD1234/page[1].htm"
+        root = tree({"Dell/driver.cab": b"x", cached: b"x", **dict.fromkeys(sorted(evidence), b"data")})
+        stats, done = _fresh_walk_stats(), set()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out = Path(tmp_dir)
+            _recover_priority_paths(root, _output_root(out, stats), stats, done=done)
+            _walk_ntfs_dir(root, _output_root(out, stats), stats, limit=1, done=done)
+            recovered = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+        self.assertEqual(evidence, recovered)
+        self.assertEqual(2, stats["truncated"])
 
     def test_deleted_sweep_has_its_own_budget_after_the_allocated_walk_hit_the_cap(self) -> None:
         from rapidtriage.core import e01_native

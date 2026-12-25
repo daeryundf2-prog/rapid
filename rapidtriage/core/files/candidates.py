@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
+from ..deleted_storage import POSSIBLY_REUSED_NOTE, possibly_reused
 from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
@@ -418,6 +419,9 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
             "recovered_size": row.get("recovered_bytes", 0),
         },
     )
+    if possibly_reused(Path(candidate.path)):
+        candidate.recovery["confidence"] = "low"
+        candidate.recovery["limitations"] = [POSSIBLY_REUSED_NOTE, *candidate.recovery.get("limitations", ())]
 
 
 def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
@@ -438,10 +442,10 @@ _DELETED_CONTENT_NOTES = {
     CONTENT_EMPTY: "크기가 0이어서 내용이 없습니다.",
     CONTENT_FREE: "저장 위치는 지금 비어 있습니다. 삭제 뒤 다른 파일이 썼다가 지웠다면 내용이 다를 수 있습니다.",
     CONTENT_PARTLY_REUSED: (
-        "저장 위치 {content_clusters:,}개 클러스터 가운데 {reused_clusters:,}개를 지금 다른 파일이 쓰고 있어 "
+        "저장 위치 {content_clusters:,}개 클러스터 가운데 {reused_clusters:,}개를 나중에 다른 파일이 써서 "
         "그 부분은 이 파일의 내용이 아닙니다."
     ),
-    CONTENT_REUSED: "저장 위치 전체를 지금 다른 파일이 쓰고 있어 추출한 내용은 이 파일의 것이 아닙니다.",
+    CONTENT_REUSED: "저장 위치 전체를 나중에 다른 파일이 써서 추출한 내용은 이 파일의 것이 아닙니다.",
     CONTENT_UNKNOWN: "저장 위치 기록이 온전하지 않아 내용이 이 파일의 것인지 확인하지 못했습니다.",
 }
 _FLS_CONTENT_NOTES = {
@@ -474,6 +478,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
     valid = row.get("valid_size")
     damaged = not written or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
+    possible = written and "possibly_reused_clusters" in row
     candidate.recovery = build_recovery_record(
         CANDIDATE_KIND_PARTIAL_CORRUPT
         if damaged
@@ -481,7 +486,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
         if path_state in _DELETED_PATH_NOTES
         else CANDIDATE_KIND_DELETED_ENTRY,
         subtype=f"content-{content}" if written else "content-not-extracted",
-        confidence="low" if damaged else _DELETED_CONFIDENCE.get(content, "low"),
+        confidence="low" if damaged or possible else _DELETED_CONFIDENCE.get(content, "low"),
         deletion_state=deletion_state_for(True),
         source_id=MFT_DELETED_SOURCE_ID if source == SOURCE_MFT else FLS_DELETED_SOURCE_ID,
         source_path=candidate.path,
@@ -489,6 +494,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
         limitations=[
             "삭제된 파일입니다. "
             + (notes[content].format_map(row) if written else "내용은 추출하지 못했고 이름, 크기, 시각만 있습니다."),
+            POSSIBLY_REUSED_NOTE if possible else "",
             f"파일에 실제로 기록된 것은 앞 {valid:,}바이트뿐입니다. 그 뒤는 Windows에서처럼 0으로 채웠고, 그 자리에 남아 있던 다른 내용은 넣지 않았습니다."
             if written and isinstance(valid, int)
             else "",
@@ -506,7 +512,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
             "original_size": row["size"],
             "recovered_size": candidate.size if written else 0,
             "content_state": content,
-            **{key: row[key] for key in ("content_clusters", "reused_clusters") if key in row},
+            **{key: row[key] for key in ("content_clusters", "reused_clusters", "possibly_reused_clusters", "later_deleted_records") if key in row},
         },
     )
 

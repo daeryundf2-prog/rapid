@@ -327,7 +327,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     const saved = await screen.findByRole("treeitem", { name: /패스워드/ });
     fireEvent.click(saved);
-    expect(window.location.hash).toBe("#/case/r1/explore/search");
+    expect(window.location.hash).toBe("#/case/r1/explore/search?q=password");
   });
 
   it("navigates only visible children with ArrowRight/ArrowLeft during tree search", async () => {

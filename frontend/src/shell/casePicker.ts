@@ -25,6 +25,7 @@ const STATUS_LABEL: Record<string, string> = {
   queued: "대기",
   running: "실행 중",
   completed: "완료",
+  partial: "일부 완료",
   failed: "실패",
   cancelled: "취소됨",
   canceled: "취소됨",

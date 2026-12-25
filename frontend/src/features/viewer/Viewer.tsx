@@ -236,6 +236,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           modes.some((m) => m.mode === "sqlite" && m.available),
         )
       : null;
+  // Counts the openings, so opening the location already open comes back to it.
+  const [openSeq, setOpenSeq] = useState(0);
   const openRecordLocation = (open: RecordOpen) => {
     if (!target) return;
     if (open.kind === "route") {
@@ -248,6 +250,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         : { table: open.table, ...(open.rowid !== undefined ? { rowid: open.rowid } : {}) };
     setViewerTarget({ ...target, highlight }, row);
     selectMode(open.kind);
+    setOpenSeq((n) => n + 1);
   };
   const repeatsTitle =
     isMailMessage(sourceRecord?.row?.artifactType) ||
@@ -393,6 +396,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             mode={activeMode}
             resolving={previewState.status === "loading" && best === null && userChoice === null}
             highlight={highlight}
+            openSeq={openSeq}
             previewState={previewState}
             metadata={metadata}
             metadataError={metaState.status === "error" ? metaState.error : hashError}

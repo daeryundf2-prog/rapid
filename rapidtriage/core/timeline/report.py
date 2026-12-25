@@ -152,16 +152,17 @@ def _event_line(event: Mapping[str, object]) -> str:
 
 
 _OTHER_RECYCLE_BODIES = {
-    "empty": "$R이 비었음",
-    "zero-filled": "$R 내용이 전부 0",
-    "size-mismatch": "$R 크기가 기록과 다름",
-    "reused": "$R 저장 자리를 다른 파일이 씀",
-    "partly-reused": "$R 저장 자리 일부를 다른 파일이 씀",
-    "unconfirmed": "복구한 $R이 원래 내용인지 확인 못 함",
-    "incomplete-copy": "$R을 이미지에서 끝까지 꺼내지 못함",
+    "empty": "본문이 비었음",
+    "zero-filled": "본문 내용이 전부 0",
+    "size-mismatch": "본문 크기가 기록과 다름",
+    "reused": "본문 저장 자리를 다른 파일이 씀",
+    "partly-reused": "본문 저장 자리 일부를 다른 파일이 씀",
+    "possibly-reused": "본문이 덮였을 가능성",
+    "unconfirmed": "복구한 본문이 원래 내용인지 확인 못 함",
+    "incomplete-copy": "본문을 이미지에서 끝까지 꺼내지 못함",
     "folder-files": "지워진 폴더 안의 파일을 복구함",
-    "unreadable": "$R을 읽지 못함",
-    "ambiguous": "$R이 어느 것인지 알 수 없음",
+    "unreadable": "본문을 읽지 못함",
+    "ambiguous": "본문이 어느 것인지 알 수 없음",
 }
 
 
@@ -201,7 +202,7 @@ class ActivityCounts:
         if recycle:
             unknown = sum(count for status, count in recycle.items() if status not in ("present", "missing", *_OTHER_RECYCLE_BODIES))
             lines.append(
-                f"- 휴지통($I) 항목: {sum(recycle.values())}건. 대응 $R 본문 있음 {recycle['present']}건,"
+                f"- 휴지통 항목: {sum(recycle.values())}건. 대응 본문 있음 {recycle['present']}건,"
                 f" 대응 본문 없음 {recycle['missing']}건"
                 + "".join(f", {shown} {recycle[status]}건" for status, shown in _OTHER_RECYCLE_BODIES.items() if recycle[status])
                 + (f", 확인 불가 {unknown}건" if unknown else "")

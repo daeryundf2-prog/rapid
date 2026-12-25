@@ -247,6 +247,8 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(mail_details["gmail_thread_profile"]["profile_version"], "gmail-takeout-thread-profile-v1")
             self.assertEqual(mail_details["gmail_thread_profile"]["thread_link_status"], "single-message-or-root")
             self.assertEqual(mail_details["archive_entry_index"], 4)
+            # WHY: a ZIP entry time is a DOS wall clock (APPNOTE 4.4.6), not the UTC time a missing label would mean.
+            self.assertEqual(mail_details["archive_entry_modified_at_timezone"], "local-unknown")
             self.assertEqual(mail_details["archive_message_index"], 0)
             self.assertIn("provider-archive-embedded-mail", mail_details["risk_flags"])
             self.assertTrue(mail_details["validation_checks"]["archive_embedded_row"])

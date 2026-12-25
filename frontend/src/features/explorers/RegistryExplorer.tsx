@@ -45,12 +45,12 @@ function splitId(id: string): { hive: string; key: string } {
 }
 
 export function keyItem(hive: string, key: RegistryKey): ExplorerTreeItem {
-  const values = key.value_count ?? 0;
+  const values = key.value_count === null ? "값 수 모름" : `값 ${n(key.value_count)}개`;
   return {
     id: keyId(hive, key.key_path),
     label: key.name,
     badge: key.child_count ? n(key.child_count) : undefined,
-    description: `하위 키 ${n(key.child_count)}개, 값 ${n(values)}개${key.last_written_at ? `, 마지막 기록 ${key.last_written_at}` : ""}`,
+    description: `하위 키 ${n(key.child_count)}개, ${values}${key.last_written_at ? `, 마지막 기록 ${key.last_written_at}` : ""}`,
     hasChildren: key.has_children,
     icon: "key",
     title: key.key_path,
@@ -230,7 +230,13 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
         </div>
         <div>
           <dt>값</dt>
-          <dd>{n(data.value_total)}개</dd>
+          <dd>
+            {data.values_status === "names-only"
+              ? data.value_total
+                ? `수집된 이름 ${n(data.value_total)}개`
+                : "알 수 없음"
+              : `${n(data.value_total)}개`}
+          </dd>
         </div>
         <div>
           <dt>하위 키</dt>

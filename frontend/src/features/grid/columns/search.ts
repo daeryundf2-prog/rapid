@@ -164,7 +164,7 @@ function indexRow(raw: RawRow): GridRow {
     parentMail: parentMail(raw),
     namedMail: Boolean(isRecord(raw.fields) && raw.fields.item_kind) || isMailRow(raw.artifact_type),
     typeLabel: indexTypeLabel(raw),
-    ...(wall ? { tsZone: "local-unknown" } : {}),
+    ...(wall ? { tsZone: strOrNull(raw.ts_zone) ?? "local-unknown" } : {}),
   };
   const title =
     strOrNull(raw.matched_attachment) ?? (shownName(str(raw.title), path) || baseName(path) || locator);

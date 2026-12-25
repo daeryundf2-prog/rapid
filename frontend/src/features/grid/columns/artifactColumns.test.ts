@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
+import { TIME_KEYS } from "../../../utils/evidenceZone";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { matchesFilter } from "../gridUtils";
 import { summarizeArtifact } from "./artifactSummary";
-import { artifactColumnsForKind, KIND_COLUMNS, SORT_LIST_REASON, TIME_KEYS } from "./artifacts";
+import { artifactColumnsForKind, KIND_COLUMNS, SORT_LIST_REASON } from "./artifacts";
 import {
   colsToKeys,
   discoverFields,

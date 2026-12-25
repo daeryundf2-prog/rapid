@@ -214,7 +214,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "registry-persistence-entry": (F("key_last_written_at", "last-written"),),
     "windows-installed-program": (F("install_date", "installed", timezone="local-unknown"), F("key_last_written_at", "last-written")),
     "windows-profile-list-entry": (F("key_last_written_at", "last-written"),),
-    "windows-os-version": (F("install_time", "os-installed"),),
+    "windows-os-version": (F("installed_at", "os-installed"),),
     "windows-account-lifecycle": (
         F("last_logon_at", "last-logon"),
         F("password_last_set_at", "password-set"),
@@ -255,6 +255,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "registry-office-mru": (F("last_opened_at", "last-opened"),),
     "registry-known-dll": (F("key_last_written_at", "last-written", scope="key"),),
     "registry-default-browser": (F("key_last_written_at", "last-written"),),
+    "registry-network-card": (F("key_last_written_at", "last-written"),),
+    "email-client-account": (F("key_last_written_at", "last-written"),),
     "registry-install-state": (F("install_date", "installed", timezone="local-unknown"), F("key_last_written_at", "last-written")),
     "execution-pca": (F("last_run_at", "run"), F("event_at", "pca-event"), F("key_last_written_at", "last-written", scope="key")),
     "execution-feature-usage": (F("key_last_written_at", "last-written", scope="key"),),

@@ -46,7 +46,7 @@ inside (``filetime.clock_in_window``). When only some do, the predicate answers 
 the page counts it as ``time_undecided_rows`` if it meets every other condition. The clock
 conditions read its written weekday and hour, never shifted into ``tz`` (the console's
 ``rowWallClock``). A recorded day without a time of day (``time_precision: date``, ``YYYY-MM-DD``) meets a
-weekday but never an hour. The zone of an artifact row's time is ``core.evidence_zone.field_time_zone``. Any other row time without an offset (naive text) is read as UTC -- never in
+weekday but never an hour, and a ``from``/``to`` range that overlaps the day. The zone of an artifact row's time is ``core.evidence_zone.field_time_zone``. Any other row time without an offset (naive text) is read as UTC -- never in
 ``tz`` -- like the console's ``parseInstant``.
 """
 
@@ -234,6 +234,7 @@ _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _WALL_CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$", re.ASCII)
 MAX_OFFSET = dt.timedelta(hours=14)
+DAY = dt.timedelta(days=1)
 WEEKDAY_NAMES: dict[str, int] = {
     **{key: index for index, key in enumerate(WEEKDAYS)},
     **{
@@ -306,7 +307,7 @@ def _wall_clock(value: object, zone: object) -> bool:
     return _WALL_CLOCK.match(value.strip()) is not None or is_date_only(value)
 
 
-def _records_day_only(row: Mapping[str, object], collection: str) -> bool:
+def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     """The row's time (:func:`row_reading`) is a recorded day without a time of day."""
     if collection == "timeline":
         return _details(row).get("time_precision") == "date"
@@ -711,7 +712,8 @@ class RowConditions:
             last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
             return clock_in_window(moment, self.time_from, last, day_only=day_only)
         try:
-            if self.time_from is not None and moment < self.time_from:
+            # WHY: a recorded day is in every range that overlaps it, from its midnight to the next.
+            if self.time_from is not None and (self.time_from - moment >= DAY if day_only else moment < self.time_from):
                 return False
             if self.time_until is not None and moment >= self.time_until:
                 return False
@@ -726,8 +728,8 @@ class RowConditions:
             return False
         if self.uses_time:
             moment, wall_clock = row_reading(row, collection, ntfs_time)
-            midnight = (self.clock or wall_clock) and moment is not None and moment.time() == dt.time.min
-            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and _records_day_only(row, collection))
+            midnight = moment is not None and moment.time() == dt.time.min
+            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and records_day_only(row, collection))
             if in_time is False:
                 return False
         if self.partial and not row_is_partial(row):

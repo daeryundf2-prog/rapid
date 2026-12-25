@@ -227,7 +227,7 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             resume=resume,
             lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
         )
-        linked = case_link_of(workspace, run_id)
+        linked = case_link_of(store, workspace, run_id)
         try:
             job = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request)
         except KeyError:

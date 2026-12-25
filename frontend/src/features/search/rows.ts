@@ -24,8 +24,13 @@ function isRecord(value: unknown): value is RawRow {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Cursor that resumes an index search at a row offset, per run and query. */
-const cursors = new Map<string, Map<number, string>>();
+/** WHY: cursors resume an index search at a row offset, and only the index build that issued them reads them right. */
+interface CursorTrail {
+  build: string | undefined;
+  readonly offsets: Map<number, string>;
+}
+
+const cursors = new Map<string, CursorTrail>();
 
 type Backend = "index" | "scan";
 const firstBackends = new Map<string, Promise<Backend | null>>();
@@ -47,8 +52,9 @@ async function cursorPage(
   const indexRequestedAt = Date.now();
   const key = `${runId}\u0000${q}`;
   // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
-  const known = (query.offset === 0 ? undefined : cursors.get(key)) ?? new Map<number, string>();
-  cursors.set(key, known);
+  const trail = cursors.get(key) ?? { build: undefined, offsets: new Map<number, string>() };
+  if (!cursors.has(key)) cursors.set(key, trail);
+  const known = trail.offsets;
   let position = 0;
   let cursor: string | undefined;
   for (const [offset, value] of known) {
@@ -88,6 +94,11 @@ async function cursorPage(
     known.set(position, cursor);
   }
   const page = await querySearchIndex(runId, { q, limit: query.limit, cursor }, signal);
+  if (query.offset === 0) {
+    // WHY: a refetched first page of the same build keeps the offset cursors; the pages below would walk up again.
+    if (page.indexBuild === undefined || page.indexBuild !== trail.build) known.clear();
+    trail.build = page.indexBuild;
+  }
   const end = query.offset + page.rows.length;
   const hasMore = page.nextCursor !== null && page.rows.length === query.limit;
   if (page.nextCursor) known.set(end, page.nextCursor);
@@ -203,7 +214,7 @@ async function scanPage(
   return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
-function isMissingIndex(error: unknown): error is ApiError {
+export function isMissingIndex(error: unknown): error is ApiError {
   // WHY: search/query also answers 404 / 409 for a missing hash set or an unfinished run; only NO_INDEX and CORRUPT_INDEX (rapidtriage/api/app/search_index_service.py) leave the artifacts to the scan.
   return (
     error instanceof ApiError &&

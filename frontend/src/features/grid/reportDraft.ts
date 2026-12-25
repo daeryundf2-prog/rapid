@@ -1,11 +1,12 @@
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import { citedPath } from "../../state/evidenceView";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { preciseTimeOf } from "../../utils/time";
-import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
+import { type CatalogFamily, columnValueLabel, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
-import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
+import { isRecord, REVIEW_LABELS, rowSourceTicks, sha256Of } from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
 
@@ -161,7 +162,7 @@ const profiles: Record<string, Profile> = {
     name: "삭제 흔적",
     time: "deleted_at",
     who: "sid_hint",
-    what: "original_path deleted_file_size paired_payload_path",
+    what: "original_path deleted_file_size paired_payload_path recycle_body_status",
   },
   mft: {
     name: "파일 시스템",
@@ -262,7 +263,8 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
     .filter(Boolean)
     .map((key) => {
       const c = field(family, key);
-      const value = scalar(reportValue(d, family, key, omitted)?.value);
+      const raw = reportValue(d, family, key, omitted)?.value;
+      const value = (key === "recycle_body_status" && c && columnValueLabel(c, raw)) || scalar(raw);
       return pair(c?.label || key, value.length > 300 ? `${value.slice(0, 300)}… [발췌]` : value);
     })
     .filter(Boolean)

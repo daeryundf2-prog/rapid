@@ -27,6 +27,11 @@ export class TargetHistory {
     this.index = this.entries.length - 1;
   }
 
+  clear(): void {
+    this.entries = [];
+    this.index = -1;
+  }
+
   canBack(): boolean {
     return this.index > 0;
   }

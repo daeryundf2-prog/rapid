@@ -605,6 +605,28 @@ families:
     format: time
     ts_kind: last-written
   rules: []
+- id: network-card
+  label: 네트워크 카드(랜카드)
+  types:
+  - registry-network-card
+  core_columns:
+  - key: card_description
+    semantic: device
+    label: 카드 이름
+  - key: interface_guid
+    label: 인터페이스 GUID
+    format: mono
+  - key: key_last_written_at
+    label: 키 마지막 기록
+    format: time
+    ts_kind: last-written
+  aux_columns:
+  - key: key_path
+    label: 키 경로
+    aliases:
+    - key
+    format: path
+  rules: []
 - id: network-share
   label: 네트워크 공유·매핑 드라이브
   types:

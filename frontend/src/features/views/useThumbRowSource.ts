@@ -6,7 +6,8 @@ import { registerRowSource } from "../review/rowSource";
 
 interface ThumbRowSource {
   selectedRows: GridRow[];
-  cq: CollectionQueryResult;
+  patchRows: CollectionQueryResult["patchRows"];
+  refetch: () => void;
   sorted: GridRow[];
   activeIndex: number;
   canLoadMore: boolean;
@@ -22,8 +23,8 @@ export function useThumbRowSource(source: ThumbRowSource): void {
       registerRowSource({
         getSelectedRows: () => sourceRef.current.selectedRows,
         getFocusedRow: () => sourceRef.current.sorted[sourceRef.current.activeIndex],
-        patchRows: (keys, patch) => sourceRef.current.cq.patchRows(keys, patch),
-        refetch: () => sourceRef.current.cq.refetch(),
+        patchRows: (keys, patch) => sourceRef.current.patchRows(keys, patch),
+        refetch: () => sourceRef.current.refetch(),
         moveFocus: (request) => {
           const { sorted: rows, activeIndex: from, moveTo, canLoadMore } = sourceRef.current;
           const target = rowFocusTarget(request, from, rows.length, (i) => rows[i]);

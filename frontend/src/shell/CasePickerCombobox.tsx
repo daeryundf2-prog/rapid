@@ -124,7 +124,8 @@ export function CasePickerCombobox() {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setActiveId(null);
+            // WHY: the first match by its run ID, so that a run list refreshed at any timestamp does not change what Enter opens.
+            setActiveId(casePickerOptions(runs, timezone, event.target.value)[0]?.runId ?? null);
           }}
           onKeyDown={onInputKeyDown}
         />

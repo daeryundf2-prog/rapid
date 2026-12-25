@@ -20,11 +20,12 @@ from ....core.extraction_failures import (
     iter_recovered_ads_rows,
 )
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_files, isolated_rows
 from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
-from .source_files import file_hashes, read_prefix
+from .source_files import read_hashed_prefix, read_prefix
 
 # WHY: Stream format: HostUrl and ReferrerUrl hold whole URLs and a signed download link alone can pass 4 KiB, so a
 # Zone.Identifier is decoded up to the read limit and any other stream up to the content limit.
@@ -66,33 +67,38 @@ ADS_SUSPICIOUS_STREAM_TERMS = (
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
-    for path in sorted_evidence_files(root):
-        parsed = parse_ads_export_name(path.name)
-        if not parsed:
-            continue
-        stat_result = path.stat()
-        blob = decoded_part(read_prefix(path, ADS_PREFIX_SCAN_LIMIT), parsed["stream_name"])
-        host_path = path.with_name(parsed["host_name"])
-        source_path = str(path.resolve())
-        yield _ads_stream_record(
-            coverage_status="ads-export-file-inventory",
-            source_path=source_path,
-            source_format="ads-export-file",
-            source_hashes=file_hashes(path),
-            source_size=stat_result.st_size,
-            modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            host_path=host_path,
-            host_present=host_path.is_file(),
-            stream_name=parsed["stream_name"],
-            stream_type=parsed["stream_type"],
-            blob=blob,
-            locator_path=source_path,
-            validation_guidance=(
-                "ADS rows are generated from mounted/exported stream files such as name:stream or "
-                "name.Zone.Identifier. Validate native stream existence with the original NTFS image, MFT/USN, "
-                "and extraction logs before reporting concealment or download provenance."
-            ),
-        )
+    yield from isolated_files(
+        PROVIDER_NAME, (path for path in sorted_evidence_files(root) if parse_ads_export_name(path.name)), _ads_export_rows
+    )
+
+
+def _ads_export_rows(path: Path) -> Iterable[ArtifactRecord]:
+    parsed = parse_ads_export_name(path.name)
+    stat_result = path.stat()
+    source = read_hashed_prefix(path, ADS_PREFIX_SCAN_LIMIT)
+    blob = decoded_part(source.data, parsed["stream_name"])
+    host_path = path.with_name(parsed["host_name"])
+    source_path = str(path.resolve())
+    yield _ads_stream_record(
+        coverage_status="ads-export-file-inventory",
+        source_path=source_path,
+        source_format="ads-export-file",
+        source_hashes=source.hashes,
+        source_size=stat_result.st_size,
+        modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+        host_path=host_path,
+        host_present=host_path.is_file(),
+        stream_name=parsed["stream_name"],
+        stream_type=parsed["stream_type"],
+        blob=blob,
+        locator_path=source_path,
+        validation_guidance=(
+            "ADS rows are generated from mounted/exported stream files such as name:stream or "
+            "name.Zone.Identifier. Validate native stream existence with the original NTFS image, MFT/USN, "
+            "and extraction logs before reporting concealment or download provenance."
+        ),
+    )
+    yield from source.refusals
 
 
 def decoded_part(content: bytes, stream_name: str) -> bytes:
@@ -220,88 +226,89 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     ``ads-stream-candidate`` rows. Paths are the original NTFS host paths.
     """
     for row in iter_recovered_ads_rows(root):
-        stream_name = str(row.get("stream_name") or "")
-        content_path = Path(str(row.get("recovered_path")))
-        try:
-            blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
-        except OSError:
-            continue
-        source_id = str(row.get("source_id") or ADS_SOURCE_ID)
-        reader = "native" if source_id == NATIVE_ADS_SOURCE_ID else "icat"
-        host_relative = str(row.get("host_relative_path") or "")
-        host_path = root.joinpath(*[part for part in host_relative.split("/") if part])
-        stream_path = f"{host_path}:{stream_name}"
-        timestamps = mapping_field(row, "timestamps")
-        common = {
-            "parser_version": PARSER_VERSION,
-            "reportability": "triage",
-            "source_path": str(content_path),
-            "source_format": f"{reader}-recovered-ads-stream",
-            "source_id": source_id,
-            "source_hashes": {"sha256": str(row.get("sha256") or "")},
-            "source_size": int(row.get("size") or 0),
-            "listing_size": row.get("listing_size"),
-            "content_status": str(row.get("status") or ""),
-            "mft_ref": row.get("inode"),
-            "attribute_type": row.get("attr_type"),
-            "attribute_id": row.get("attr_id"),
-            "host_file_path": str(host_path),
-            "host_relative_path": host_relative,
-            "host_file_name": host_path.name,
-            "host_timestamps": dict(timestamps),
+        yield from isolated_rows(PROVIDER_NAME, Path(str(row.get("recovered_path"))), lambda row=row: _recovered_ads_rows(root, row))
+
+
+def _recovered_ads_rows(root: Path, row: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+    stream_name = str(row.get("stream_name") or "")
+    content_path = Path(str(row.get("recovered_path")))
+    blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
+    source_id = str(row.get("source_id") or ADS_SOURCE_ID)
+    reader = "native" if source_id == NATIVE_ADS_SOURCE_ID else "icat"
+    host_relative = str(row.get("host_relative_path") or "")
+    host_path = root.joinpath(*[part for part in host_relative.split("/") if part])
+    stream_path = f"{host_path}:{stream_name}"
+    timestamps = mapping_field(row, "timestamps")
+    common = {
+        "parser_version": PARSER_VERSION,
+        "reportability": "triage",
+        "source_path": str(content_path),
+        "source_format": f"{reader}-recovered-ads-stream",
+        "source_id": source_id,
+        "source_hashes": {"sha256": str(row.get("sha256") or "")},
+        "source_size": int(row.get("size") or 0),
+        "listing_size": row.get("listing_size"),
+        "content_status": str(row.get("status") or ""),
+        "mft_ref": row.get("inode"),
+        "attribute_type": row.get("attr_type"),
+        "attribute_id": row.get("attr_id"),
+        "host_file_path": str(host_path),
+        "host_relative_path": host_relative,
+        "host_file_name": host_path.name,
+        "host_timestamps": dict(timestamps),
+        "stream_name": stream_name,
+        "name_lossy": bool(row.get("name_lossy")),
+        "source_locator": {
+            "viewer": "source-hex-range",
+            "path": str(content_path),
+            "byte_offset": 0,
+            "byte_length": len(blob),
             "stream_name": stream_name,
-            "name_lossy": bool(row.get("name_lossy")),
-            "source_locator": {
-                "viewer": "source-hex-range",
-                "path": str(content_path),
-                "byte_offset": 0,
-                "byte_length": len(blob),
-                "stream_name": stream_name,
-            },
-            "validation_required": True,
-            "commercial_grade_ready": False,
-        }
-        if stream_name.lower() == "zone.identifier":
-            zone = parse_zone_identifier(blob)
-            details = {
-                **common,
-                "parser": "windows-zone-identifier",
-                "coverage_status": f"{reader}-recovered-zone-identifier",
-                **{key: value for key, value in zone.items() if key != "fields"},
-                "zone_identifier_fields": zone["fields"],
-                "bounded_preview": ads_text_preview(blob),
-                "validation_guidance": (
-                    "Zone.Identifier recovered by inode-attribute id from the source image. HostUrl/ReferrerUrl "
-                    "are written by the downloading application and can be absent or altered; corroborate with "
-                    "browser history before reporting download provenance."
-                ),
-            }
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type="zone-identifier",
-                path=stream_path,
-                supported=True,
-                details=details,
-            )
-            continue
-        detected = detect_file_signature(blob)
+        },
+        "validation_required": True,
+        "commercial_grade_ready": False,
+    }
+    if stream_name.lower() == "zone.identifier":
+        zone = parse_zone_identifier(blob)
         details = {
             **common,
-            "parser": "windows-ads-stream-inventory",
-            "coverage_status": f"{reader}-recovered-ads-stream",
-            "stream_type": "$DATA",
-            "stream_family": ads_stream_family(stream_name, detected, {}),
-            "detected_signature_kind": detected.get("kind", "") if detected else "",
+            "parser": "windows-zone-identifier",
+            "coverage_status": f"{reader}-recovered-zone-identifier",
+            **{key: value for key, value in zone.items() if key != "fields"},
+            "zone_identifier_fields": zone["fields"],
             "bounded_preview": ads_text_preview(blob),
-            "risk_flags": ads_risk_flags(stream_name, blob, detected, {}, True),
+            "validation_guidance": (
+                "Zone.Identifier recovered by inode-attribute id from the source image. HostUrl/ReferrerUrl "
+                "are written by the downloading application and can be absent or altered; corroborate with "
+                "browser history before reporting download provenance."
+            ),
         }
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
-            artifact_type="ads-stream-candidate",
+            artifact_type="zone-identifier",
             path=stream_path,
             supported=True,
             details=details,
         )
+        return
+    detected = detect_file_signature(blob)
+    details = {
+        **common,
+        "parser": "windows-ads-stream-inventory",
+        "coverage_status": f"{reader}-recovered-ads-stream",
+        "stream_type": "$DATA",
+        "stream_family": ads_stream_family(stream_name, detected, {}),
+        "detected_signature_kind": detected.get("kind", "") if detected else "",
+        "bounded_preview": ads_text_preview(blob),
+        "risk_flags": ads_risk_flags(stream_name, blob, detected, {}, True),
+    }
+    yield ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="ads-stream-candidate",
+        path=stream_path,
+        supported=True,
+        details=details,
+    )
 
 
 class _FindStreamData(ctypes.Structure):

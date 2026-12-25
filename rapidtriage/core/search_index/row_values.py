@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..evidence_zone import field_time_zone
-from ..filetime import is_date_only, is_undetermined_time
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    is_date_only,
+    is_undetermined_time,
+)
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
@@ -98,19 +102,23 @@ def ts_family(label: str) -> str:
 
 
 class DocTime(NamedTuple):
-    """One time of a row: a UTC instant (``millis``), or the text of a time that names none (``wall``)."""
+    """One time of a row: a UTC instant (``millis``), or the text of a time that names none (``wall``);
+    ``day``: the first ms of a recorded day whose zone is known."""
 
     millis: int | None
     label: str
     labels: tuple[str, ...] = ()
     wall: str = ""
+    day: int | None = None
 
 
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
-    time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
+    time of day stay as written: neither is an instant. A range holds a day of a known zone (``DocTime.day``) that it
+    overlaps, and any other of these times only where every zone puts it inside (``sx_wall``)."""
     if day_only or is_date_only(value):
-        return DocTime(None, label, labels, str(value).strip()[:10])
+        day = str(value).strip()[:10]
+        return DocTime(None, label, labels, day, None if zone in LOCAL_TIMEZONE_LABELS else parse_ts_ms(f"{day}T00:00:00Z"))
     if is_undetermined_time(value, zone):
         return DocTime(None, label, labels, str(value).strip())
     millis = parse_ts_ms(value)
@@ -431,6 +439,9 @@ def _detail_times(artifact_type: str, details: Mapping[str, object]) -> list[Doc
         if not isinstance(value, str) or not (key == "timestamp" or key.endswith(("_at", "_time"))):
             continue
         if key.startswith("source_file_") or key in {"generated_at", "indexed_at", "extracted_at"}:
+            continue
+        if value.strip().isdigit():
+            # WHY: "20240115" in a time column is a CPU time or a duration as well; it names no day.
             continue
         label = str(details.get("timestamp_kind") or key) if key == "timestamp" else key.removesuffix("_at").removesuffix("_time")
         time = doc_time(value, field_time_zone(artifact_type, details, key), label.replace("_", "-"))

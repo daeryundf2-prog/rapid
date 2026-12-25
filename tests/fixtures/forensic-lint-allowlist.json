@@ -95,10 +95,6 @@
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
-  "split-open|rapidtriage/artifacts/windows/eventlog/exports.py|collect_csv_events|d8a9c678fbc862603862": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
   "split-open|rapidtriage/artifacts/windows/eventlog/exports.py|collect_json_like_events|185f7f2f61988a49867e": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
@@ -138,34 +134,6 @@
   "split-open|rapidtriage/artifacts/windows/execution/shimcache.py|build_native_shimcache_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/ads.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/indx.py|collect_ntfs_indx_artifacts|90ffd3eba3bceb238e3e": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/logfile.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/mft_rows.py|build_mft_inventory_record|ba221e87593bf62b098f": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/provider.py|collect_native_ntfs_artifacts|ba221e87593bf62b098f": [
-    6,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/recycle_bin.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
-    1,
-    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/usn_rows.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
   "split-open|rapidtriage/artifacts/windows/os_account/sam_candidates.py|collect_sam_hive_candidates|cbbeece60de47abc8502": [
     1,

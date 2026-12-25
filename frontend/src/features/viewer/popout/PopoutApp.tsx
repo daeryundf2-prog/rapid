@@ -22,6 +22,8 @@ import { useShortcuts } from "../../../shortcuts";
 import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
+import { noteWrittenMarks, onOwnWrite } from "../../review/markVersions";
+import { setMarkRelay } from "../../review/undoLog";
 import {
   getViewerRouteMode,
   getViewerRow,
@@ -34,6 +36,7 @@ import { tabId } from "../ModeTabs";
 import { MODE_LABELS, MODE_ORDER } from "../modes";
 import { targetTitle } from "../targetTitle";
 import { Viewer } from "../Viewer";
+import { onViewerMark } from "../viewerMarked";
 import {
   type ChannelLike,
   cloneable,
@@ -108,6 +111,14 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
         run: () => post({ type: "command", id }),
       }),
     ),
+    {
+      id: "review.clear",
+      label: "판정 해제 (메인 창의 같은 행)",
+      group: "review",
+      icon: "close",
+      disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
+      run: () => post({ type: "command", id: "review.clear" }),
+    },
     {
       id: "navigate.rows-for-source",
       label: "같은 출처의 다른 행 (메인 창 목록)",
@@ -235,6 +246,10 @@ export function PopoutApp() {
           window.close();
           return;
         }
+        if (data.type === "written") {
+          noteWrittenMarks(data.runId, data.marks);
+          return;
+        }
         if (tokenReady) apply(data);
         else pending = data;
       };
@@ -274,11 +289,15 @@ export function PopoutApp() {
     };
     document.addEventListener("click", onLinkClick, true);
 
-    const onMarked = (event: Event) => {
-      const runId = (event as CustomEvent<{ runId?: string }>).detail?.runId;
-      if (runId) post({ type: "invalidate", runId });
-    };
-    window.addEventListener("rapidtriage:viewer-marked", onMarked);
+    const offWrites = onOwnWrite((runId, marks) => post({ type: "written", runId, marks: [...marks] }));
+    let markSeq = 0;
+    setMarkRelay((runId) => {
+      markSeq += 1;
+      const seq = markSeq;
+      post({ type: "marking", seq, runId });
+      return (entry) => post({ type: "marked", seq, entry: entry && cloneable(entry) });
+    });
+    const offMarked = onViewerMark((runId) => post({ type: "invalidate", runId }));
 
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
     const onResize = () => {
@@ -302,7 +321,9 @@ export function PopoutApp() {
       clearTimeout(boundsTimer);
       window.removeEventListener("message", onToken);
       document.removeEventListener("click", onLinkClick, true);
-      window.removeEventListener("rapidtriage:viewer-marked", onMarked);
+      setMarkRelay(null);
+      offWrites();
+      offMarked();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("pagehide", onUnload);

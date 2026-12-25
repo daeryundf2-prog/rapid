@@ -98,15 +98,16 @@ export function derivedCommands(queryClient: QueryClient): Command[] {
       group: "case",
       icon: "refresh",
       disabledReason: () => {
-        if (!app().route.runId) return NO_RUN_REASON;
-        return derived().rebuilding ? REBUILDING_REASON : undefined;
+        const runId = app().route.runId;
+        if (!runId) return NO_RUN_REASON;
+        return derived().rebuilding[runId] ? REBUILDING_REASON : undefined;
       },
       run: async () => {
         const runId = app().route.runId;
         if (!runId) return;
         try {
           const created = await startDerivedAnalysis(runId);
-          derived().setRebuilding(created.analysis_id);
+          derived().setRebuilding(runId, created.analysis_id);
           announce("통합 보기를 다시 만들기 시작했습니다. 완료되면 표가 새로 고쳐집니다");
           void queryClient.invalidateQueries({ queryKey: ["analyses", runId] });
         } catch (error) {

@@ -156,7 +156,11 @@ export function StepList({ runId }: { runId: string }) {
       </div>
       {steps.length === 0 ? (
         <p className="analysis-desc">
-          {summary.isLoading ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          {summary.isLoading
+            ? "단계 목록을 불러오는 중…"
+            : summary.isError
+              ? `단계 목록을 불러오지 못했습니다: ${summary.error.message}`
+              : "기록된 처리 단계가 없습니다."}
         </p>
       ) : (
         <>

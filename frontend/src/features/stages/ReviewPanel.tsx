@@ -202,7 +202,9 @@ export function ReviewPanel() {
         <p className="stage-note" data-testid="review-flags-missing">
           {tree.isLoading
             ? "특이사항 요약을 불러오는 중…"
-            : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
+            : tree.isError
+              ? `특이사항 요약을 불러오지 못했습니다: ${tree.error.message}`
+              : (flagsUnavailableReason(tree.data) ?? NO_FLAGS_REASON)}
         </p>
       )}
       <h2 id="review-tags-title">태그·북마크</h2>

@@ -29,8 +29,9 @@ import {
   messageMatches,
   UNRESOLVED_NAME_HINT,
 } from "./chat";
+import { useItemCursor } from "./useItemCursor";
 import { useAutoLoad, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PartialLoadError } from "./ViewState";
 
 /** Rows loaded automatically for the conversation list (then "더 불러오기"). */
 export const CHAT_AUTOLOAD_ROWS = 10_000;
@@ -53,8 +54,13 @@ function Highlighted({ text, terms }: { text: string; terms: readonly string[] }
   );
 }
 
+/** Who a bubble is from: a sent message without a sender name is the device owner's, not unknown. */
+function senderText(message: ChatMessage): string {
+  return message.sender || (message.outgoing ? "기기 사용자(발신)" : "발신자 미상");
+}
+
 function bubbleLabel(message: ChatMessage): string {
-  const parts = [message.sender || "발신자 미상", message.timestamp ?? "시각 없음", message.text];
+  const parts = [senderText(message), message.timestamp ?? "시각 없음", message.text];
   if (message.attachments.length) parts.push(`첨부 ${message.attachments.length}개`);
   const mark = rowMark(message.row);
   if (mark) parts.push(mark.label);
@@ -131,6 +137,8 @@ function ConversationList({
   );
 }
 
+const messageKeyOf = (message: ChatMessage) => message.row.rowKey;
+
 function MessageList({
   conversation,
   terms,
@@ -147,8 +155,7 @@ function MessageList({
   const { target, publishFocusedRow, requestFocus } = useViewerTarget();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const messages = conversation.messages;
-  const [active, setActive] = useState(0);
-  const activeIndex = Math.min(active, Math.max(messages.length - 1, 0));
+  const [activeIndex, setActive] = useItemCursor(messages, messageKeyOf);
   const pendingFocus = useRef<number | null>(null);
   const virtualizer = useVirtualizer({
     count: messages.length,
@@ -266,7 +273,7 @@ function MessageList({
           {items.map((item) => {
             const message = messages[item.index] as ChatMessage;
             const previous = messages[item.index - 1];
-            const showSender = !previous || previous.sender !== message.sender;
+            const showSender = !previous || senderText(previous) !== senderText(message);
             // The grid's verdict (review status, else a 북마크 tag).
             const mark = rowMark(message.row);
             return (
@@ -301,7 +308,7 @@ function MessageList({
                         : undefined
                     }
                   >
-                    {message.sender || "발신자 미상"}
+                    {senderText(message)}
                     {isUnresolvedId(message.sender) ? ` ${UNRESOLVED_NAME_HINT}` : ""}
                   </span>
                 ) : null}
@@ -343,15 +350,28 @@ export function ChatView() {
   const [focusRequest, setFocusRequest] = useState(0);
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const conversation = conversations.find((c) => c.id === selectedId) ?? conversations[0];
+  // Newest first, so a later page can bring a newer conversation: the one on screen stays open.
+  const shownId = conversation?.id ?? null;
+  useEffect(() => {
+    if (shownId !== null) setSelectedId(shownId);
+  }, [shownId]);
 
   if (cq.error && cq.loadedCount === 0) {
     return <ErrorState message={`대화를 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />;
   }
   if (cq.isLoading) return <LoadingCard label="대화를 불러오는 중…" />;
   if (!conversation) {
-    if (cq.isFetching || (cq.canLoadMore && !capped)) {
+    if (cq.isFetching || (cq.canLoadMore && !capped && !cq.error)) {
       return (
         <LoadingCard label={`메시지를 찾는 중… (행 ${cq.loadedCount.toLocaleString("ko-KR")}개 확인)`} />
+      );
+    }
+    if (cq.error) {
+      return (
+        <ErrorState
+          message={`메시지를 끝까지 찾지 못했습니다(행 ${cq.loadedCount.toLocaleString("ko-KR")}개 확인). ${errorText(cq.error)}`}
+          onRetry={cq.refetch}
+        />
       );
     }
     return (
@@ -369,6 +389,7 @@ export function ChatView() {
           대화 {conversations.length.toLocaleString("ko-KR")}개 · 메시지 {rows.length.toLocaleString("ko-KR")}
           개{cq.isFetching ? " · 불러오는 중…" : ""}
         </span>
+        {cq.error ? <PartialLoadError message={errorText(cq.error)} onRetry={cq.refetch} /> : null}
         {capped ? (
           <button type="button" className="view-link" onClick={cq.loadMore}>
             더 불러오기

@@ -149,7 +149,7 @@ class NativeDeletedFileTests(unittest.TestCase):
                     (recovery["content_state"], recovery["candidate_kind"], recovery["confidence"]), (content, kind, confidence)
                 )
                 self.assertIn(text, recovery["limitations"][0])
-        self.assertIn("전체를 지금 다른 파일이 쓰는 것이 1개, 일부를 쓰는 것이 1개", "\n".join(self.result.warnings))
+        self.assertIn("전체를 나중에 다른 파일이 쓴 것이 1개, 일부를 쓴 것이 1개", "\n".join(self.result.warnings))
 
     def test_bytes_past_the_written_part_are_not_the_files(self) -> None:
         recovery = self.row("part-written")["recovery"]

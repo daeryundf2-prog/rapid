@@ -18,6 +18,7 @@ from .values import decode_registry_sz, registry_filetime_from_bytes, registry_t
 WINDOWS_PERSISTENCE_VALUES = ("Load", "Run", "AppInit_DLLs")
 USER_ACTIVITY_KO_LABELS = {
     "wordwheel-query": "탐색기 검색어(WordWheelQuery)",
+    "search-assistant": "윈도우 XP 검색어(ACMru)",
     "recent-document": "최근 문서(RecentDocs)",
     "typed-path": "탐색기 주소 입력(TypedPaths)",
     "typed-url": "IE/Edge 주소 입력(TypedURLs)",
@@ -55,12 +56,14 @@ def ntuser_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecor
                 risk_flags=suspicious_value_flags(command),
             )
     yield from mru_string_records(context, f"{NTUSER_EXPLORER}\\WordWheelQuery", "wordwheel-query", recurse=True)
+    yield from search_assistant_records(context)
     yield from recent_docs_records(context)
     yield from numbered_string_records(context, f"{NTUSER_EXPLORER}\\TypedPaths", "typed-path", prefix="url")
     yield from numbered_string_records(context, r"Software\Microsoft\Internet Explorer\TypedURLs", "typed-url", prefix="url")
     yield from run_mru_records(context)
     yield from open_save_records(context)
     yield from last_visited_records(context)
+    yield from xp_dialog_records(context)
     yield from installed_program_records(context, r"Software\Microsoft\Windows\CurrentVersion\Uninstall")
 
 
@@ -149,6 +152,27 @@ def mru_string_records(
                 mru_position=positions.get(name),
                 extra={"search_scope": str(target.name) if target is not key else ""},
             )
+
+
+def search_assistant_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
+    """``ACMru``: words typed in the search window of Windows XP, a subkey per search field; value ``000`` is the newest."""
+    hive = context.hive
+    relative = r"Software\Microsoft\Search Assistant\ACMru"
+    key = hive.open_key(relative)
+    for field in hive.subkeys(key) if key is not None else []:
+        for value in hive.values(field):
+            name = str(value.name)
+            if name.isdigit():
+                yield activity_row(
+                    context,
+                    category="search-assistant",
+                    relative_key=f"{relative}\\{field.name}",
+                    key=field,
+                    value_name=name,
+                    activity_value=registry_text(hive.value_data(value)),
+                    mru_position=int(name),
+                    extra={"search_scope": str(field.name)},
+                )
 
 
 def recent_docs_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
@@ -287,6 +311,51 @@ def last_visited_records(context: NativeHiveRowContext) -> Iterable[ArtifactReco
             key=key,
             value_name=name,
             activity_value=folder,
+            mru_position=positions.get(name),
+            extra={"program": program},
+        )
+
+
+def xp_dialog_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
+    """``OpenSaveMRU`` and ``LastVisitedMRU`` of Windows XP: paths as text, one letter per value, ordered by ``MRUList``."""
+    hive = context.hive
+    relative = f"{NTUSER_EXPLORER}\\ComDlg32\\OpenSaveMRU"
+    key = hive.open_key(relative)
+    targets = [(relative, key), *((f"{relative}\\{child.name}", child) for child in hive.subkeys(key))] if key is not None else []
+    for target_relative, target in targets:
+        positions = mru_positions(hive, target)
+        for value in hive.values(target):
+            name = str(value.name)
+            if len(name) != 1:
+                continue
+            yield activity_row(
+                context,
+                category="file-dialog-mru",
+                relative_key=target_relative,
+                key=target,
+                value_name=name,
+                activity_value=registry_text(hive.value_data(value)),
+                mru_position=positions.get(name),
+                extra={"extension_scope": str(target.name) if target is not key else ""},
+            )
+    relative = f"{NTUSER_EXPLORER}\\ComDlg32\\LastVisitedMRU"
+    key = hive.open_key(relative)
+    if key is None:
+        return
+    positions = mru_positions(hive, key)
+    for value in hive.values(key):
+        name = str(value.name)
+        if len(name) != 1:
+            continue
+        raw = hive.value_bytes(value)
+        program = decode_registry_sz(raw)
+        yield activity_row(
+            context,
+            category="file-dialog-folder-mru",
+            relative_key=relative,
+            key=key,
+            value_name=name,
+            activity_value=decode_registry_sz(raw[len(program.encode("utf-16-le")) + 2 :]),
             mru_position=positions.get(name),
             extra={"program": program},
         )

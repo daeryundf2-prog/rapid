@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
+from ..._text_encoding import encoding_fields
 from ..constants import MAX_ROWS_PER_SOURCE
 from ..correlation import build_mobile_correlation_summary
 from ..detect import (
@@ -198,6 +199,7 @@ def collect_mobile_export(
                 "artifact_types": sorted(detected_types),
                 "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
+                **({} if snapshot.encoding in ("", "utf-8-sig") else encoding_fields(snapshot.encoding)),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
                 "mobile_vendor_schema_mapper_manifest": mapper_manifest,

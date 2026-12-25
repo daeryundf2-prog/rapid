@@ -33,6 +33,8 @@ from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
 from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups, ntfs_name
+from .cluster_owners import CERTAIN, POSSIBLE, Overlap
+from .deletion_order import later_deleted_owners
 from .media import NativeImageError
 from .ntfs_streams import (
     _DOS_NAMESPACE,
@@ -138,6 +140,10 @@ class _ClusterUse:
             self._stream = None
         self._chunk = lru_cache(maxsize=_BITMAP_CHUNKS)(self._read_chunk)
 
+    @property
+    def volume_clusters(self) -> int:
+        return self._stream.size * 8 if self._stream is not None else 0
+
     def _read_chunk(self, index: int) -> bytes:
         stream = self._stream
         if stream is None:
@@ -184,6 +190,7 @@ class DeletedFiles:
         self.folder = lru_cache(maxsize=PARENT_CACHE_RECORDS)(self._read_folder)
         self._written = dict(scan_deleted_folder(extract_dir))
         self.counts: Counter[str] = Counter()
+        self._others: dict[int, Overlap] = {}
 
     def _records(self) -> Iterator[tuple[int, bytes]]:
         step = max(_COPY_BYTES // self._record_size, 1) * self._record_size
@@ -268,8 +275,24 @@ class DeletedFiles:
                 attributes += record_attributes(other)
         return attributes, whole
 
-    def _content(self, attributes: list[_Attribute], whole: bool) -> dict[str, object]:
-        """Size of the unnamed stream and how many of its clusters another file uses now."""
+    def _run_use(self, number: int, first: int, count: int) -> tuple[int, int] | None:
+        """How many of the ``count`` clusters from ``first`` another file has taken after the deleted file ``number``, and how
+        many of the rest another deleted file may have; ``None`` where the bitmap does not reach."""
+        overlap = self._others.get(number) or Overlap()
+        taken = possible = 0
+        if first < 0:
+            return None
+        for start, length, (state, _) in overlap.states.pieces(first, count):
+            used = length if state == CERTAIN else self._clusters.used(start, length)
+            if used is None:
+                return None
+            taken += used
+            possible += length - used if state == POSSIBLE else 0
+        return taken, possible
+
+    def _content(self, number: int, attributes: list[_Attribute], whole: bool) -> dict[str, object]:
+        """Size of the unnamed stream and how many of its clusters another file has taken since: one that exists, by the
+        ``$Bitmap``, or a later one that was deleted in turn."""
         parts = [a for a in attributes if a.type_code == _ATTR_DATA and not a.named]
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
@@ -286,23 +309,26 @@ class DeletedFiles:
             facts["valid_size"] = valid
         unknown: dict[str, object] = {**facts, "content": CONTENT_UNKNOWN}
         needed = -(-valid // self._volume.cluster_size)
-        vcn = total = used = 0
-        start_reused = False
+        # WHY: format: a compressed stream is stored in units of this many clusters.
+        unit = 1 << parts[0].raw[0x22]
+        stored_end = -(-needed // unit) * unit
+        vcn = total = used = possible = 0
+        start = (0, 0)
         try:
             for part in parts:
                 if int.from_bytes(part.raw[0x10:0x18], "little") != vcn:
                     return unknown
                 for lcn, count in part.runs():
-                    wanted = min(count, needed - vcn)
+                    wanted = min(count, stored_end - vcn)
                     vcn += count
                     if lcn is None or wanted <= 0:
                         continue
-                    in_use = self._clusters.used(lcn, wanted)
+                    in_use = self._run_use(number, lcn, wanted)
                     if in_use is None:
                         return unknown
                     if vcn == count:
-                        start_reused = self._clusters.used(lcn, 1) == 1
-                    total, used = total + wanted, used + in_use
+                        start = self._run_use(number, lcn, 1) or (0, 0)
+                    total, used, possible = total + wanted, used + in_use[0], possible + in_use[1]
         except (NtfsUnallocError, NativeImageError, OSError):
             return unknown
         if not whole or vcn < needed:
@@ -313,12 +339,20 @@ class DeletedFiles:
             "content": state if size else CONTENT_EMPTY,
             "content_clusters": total,
             "reused_clusters": used,
-            "start_reused": start_reused,
+            "start_reused": start[0] == 1,
+            **({"later_deleted_records": sorted(later)[:10]} if (later := self._later(number)) else {}),
+            **({"possibly_reused_clusters": possible, "start_possibly_reused": start[1] == 1} if possible else {}),
         }
+
+    def _later(self, number: int) -> set[int]:
+        overlap = self._others.get(number)
+        return overlap.later if overlap else set()
 
     def rows(self) -> Iterator[dict[str, object]]:
         """A row per deleted file, then one more for each that a stale folder index still leads to."""
         indexed: dict[tuple[int, str], dict[str, object]] = {}
+        if self._written:
+            self._others = later_deleted_owners(self._volume, self._clusters.volume_clusters)
         for number, raw in self._records():
             if raw[0x16] & (_IN_USE | _DIRECTORY):
                 self._on_existing(number, raw)
@@ -331,7 +365,7 @@ class DeletedFiles:
             if not names and number not in self._written:
                 continue
             path, state = self._path(names[0]) if names else (f"(이름 없는 MFT 레코드 {number})", PATH_UNNAMED)
-            content = self._content(attributes, whole)
+            content = self._content(number, attributes, whole)
             written = self._written.get(number)
             leaf = written or f"{number}-{_safe_component(names[0].text)}"
             row: dict[str, object] = {
@@ -358,6 +392,7 @@ class DeletedFiles:
         self.counts[f"path-{row['path_state']}"] += 1
         self.counts[f"content-{row['content']}"] += 1
         self.counts["not-written-whole"] += "valid_size" in row
+        self.counts["possibly-reused"] += "possibly_reused_clusters" in row
 
     def _listed_as_existing(self, path: str, content: dict[str, object], attributes: list[_Attribute]) -> str:
         """The place in the tree of existing files when the file there can only be a copy of this record."""
@@ -398,13 +433,18 @@ def deleted_file_notes(facts: dict[str, object]) -> list[str]:
     reused, partly = number(f"content-{CONTENT_REUSED}"), number(f"content-{CONTENT_PARTLY_REUSED}")
     if reused or partly:
         text += (
-            f" 저장 위치 전체를 지금 다른 파일이 쓰는 것이 {reused:,}개, 일부를 쓰는 것이 {partly:,}개입니다. "
+            f" 저장 위치 전체를 나중에 다른 파일이 쓴 것이 {reused:,}개, 일부를 쓴 것이 {partly:,}개입니다. "
             "그 부분의 내용은 삭제된 파일의 것이 아닙니다."
         )
     if number(f"content-{CONTENT_FREE}"):
         text += (
             f" 저장 위치가 지금 비어 있는 {number(f'content-{CONTENT_FREE}'):,}개도 "
             "그 사이 다른 파일이 썼다가 지웠다면 내용이 다를 수 있습니다."
+        )
+    if number("possibly-reused"):
+        text += (
+            f" {number('possibly-reused'):,}개는 다른 삭제 파일과 저장 위치가 겹치는데 어느 쪽이 나중에 썼는지 확인되지 않아 "
+            "내용이 다른 파일의 것일 수 있습니다."
         )
     if number("not-written-whole"):
         text += (

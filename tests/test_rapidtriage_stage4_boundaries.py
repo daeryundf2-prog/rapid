@@ -28,6 +28,7 @@ from rapidtriage.core.cloud_api import (
     validate_hop_url,
 )
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 HAS_FASTAPI = True
 try:
@@ -97,7 +98,7 @@ class Stage4AuthConflictTests(unittest.TestCase):
     def test_remote_rejects_disable_auth_environment(self) -> None:
         with _clean_token_env(RAPIDTRIAGE_DISABLE_AUTH="1"):
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("0.0.0.0", 8899, remote=True, auth_token="t")
+                run_web_server("0.0.0.0", unused_port(), remote=True, auth_token="t")
         self.assertIn("RAPIDTRIAGE_DISABLE_AUTH", str(raised.exception))
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for create_app checks")
@@ -132,7 +133,7 @@ class Stage4AuthConflictTests(unittest.TestCase):
         with _clean_token_env(), patch.dict(os.environ, roots):
             with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
                 with contextlib.redirect_stderr(io.StringIO()):
-                    result = run_web_server("0.0.0.0", 8899, allow_remote_without_auth=True)
+                    result = run_web_server("0.0.0.0", unused_port(), allow_remote_without_auth=True)
         self.assertEqual(result, 0)
 
 

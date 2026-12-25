@@ -7,9 +7,10 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.evidence_volumes import windows_root_notes
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
-from .._shared import hashed_source_or_refusal, regex_candidates
+from .._shared import file_hashes, hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import (
     collect_user_homes,
@@ -18,6 +19,21 @@ from .common import (
 )
 from .prefetch import prefetch_header_hints
 from .recent_files import parse_lnk_metadata_from_bytes
+from .registry import (
+    NativeRegistryHive,
+    RegistryCollectionContext,
+    candidate_registry_hive_paths,
+    registry_hive_mount,
+    registry_profile_folder,
+)
+from .registry_depth import (
+    HiveKeySource,
+    RegistryValueMap,
+    decode_export_bytes,
+    export_sources,
+)
+from .registry_depth.sources import KeySource
+from .registry_depth.values import text as registry_text
 from .system import (
     IP_RE,
     REMOTE_CONTROL_SCAN_LIMIT,
@@ -25,6 +41,7 @@ from .system import (
     extract_ascii_strings,
     extract_utf16_strings,
     read_prefix,
+    remote_control_log_time,
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,
@@ -32,9 +49,10 @@ from .system import (
     unique_strings,
 )
 
-PARSER_VERSION = "windows-remote-access-v4"
+PARSER_VERSION = "windows-remote-access-v5"
 RDP_CACHE_ROOT = ("AppData", "Local", "Microsoft", "Terminal Server Client", "Cache")
 RDP_DESTINATION_RE = re.compile(r"(?i)\\terminal server client\\(?:default|servers)\\(?P<destination>[^\\\]\"]+)")
+RDP_CLIENT_KEY = r"Software\Microsoft\Terminal Server Client"
 RDP_CACHE_SCAN_LIMIT = 4 * 1024 * 1024
 IMAGE_SIGNATURES = (
     ("png", b"\x89PNG\r\n\x1a\n"),
@@ -60,6 +78,7 @@ class WindowsRemoteAccessProvider:
                 collect_rdp_config_files,
                 collect_rdp_cache_files,
                 collect_rdp_registry_exports,
+                collect_rdp_user_hives,
                 collect_third_party_remote_control_artifacts,
             )
             for record in isolated_rows(self.name, root, lambda collector=collector: collector(root))
@@ -143,23 +162,92 @@ def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
             yield source
             continue
         data, source_hashes = source.read(), source.hashes
-        text = decode_rdp_text(data)
+        text = decode_export_bytes(data)
         if "Terminal Server Client" not in text:
             continue
-        destinations = sorted(set(match.group("destination") for match in RDP_DESTINATION_RE.finditer(text)))
-        for destination in destinations:
-            yield ArtifactRecord(
-                provider=WindowsRemoteAccessProvider.name,
-                artifact_type="rdp-destination",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    **source_details(path, "reg-export", source_hashes=source_hashes),
-                    "destination": destination,
-                    "evidence_strength": "remote-access-destination",
-                    "raw_preview": text[:1000],
-                },
+        rows = [
+            {**row, "user_sid": source.user}
+            for source in export_sources(text.splitlines())
+            if source.hive_kind == "NTUSER"
+            for row in rdp_destinations(source)
+        ]
+        named = {str(row["destination"]).casefold() for row in rows}
+        others = sorted({match.group("destination") for match in RDP_DESTINATION_RE.finditer(text)})
+        rows.extend({"destination": destination} for destination in others if destination.casefold() not in named)
+        for row in sorted(rows, key=lambda item: str(item["destination"])):
+            yield _rdp_destination_record(
+                path, {**source_details(path, "reg-export", source_hashes=source_hashes), **row, "raw_preview": text[:1000]}
             )
+
+
+def collect_rdp_user_hives(root: Path) -> Iterable[ArtifactRecord]:
+    """Computers a user connected to with the Remote Desktop client, from the ``NTUSER.DAT`` of each user."""
+    context = RegistryCollectionContext(root)
+    for path in candidate_registry_hive_paths(root, names={"NTUSER.DAT"}):
+        hive = NativeRegistryHive.open(path)
+        if hive is None:
+            continue
+        try:
+            mount = registry_hive_mount(path, hive, context)
+            for row in rdp_destinations(HiveKeySource(hive, "NTUSER")):
+                yield _rdp_destination_record(
+                    path,
+                    {
+                        **source_details(path, "registry-hive", source_hashes=file_hashes(path)),
+                        **row,
+                        "user": registry_profile_folder(path),
+                        "user_sid": mount["user_sid"],
+                        "key_path": f"{mount['mount']}\\{row['key_path']}",
+                        "raw_preview": row["destination"],
+                    },
+                )
+        finally:
+            hive.close()
+
+
+def rdp_destinations(source: KeySource) -> list[dict[str, object]]:
+    """One row per computer: ``Servers\\<computer>`` with its user name, and the ``Default`` list (``MRU0`` is the newest)."""
+    rows: dict[str, dict[str, object]] = {}
+    servers = source.key(f"{RDP_CLIENT_KEY}\\Servers")
+    for server in source.subkeys(servers) if servers is not None else []:
+        rows[server.name.casefold()] = {
+            "destination": server.name,
+            "username_hint": registry_text(server.values.get("UsernameHint")),
+            "key_path": server.rel,
+            "mru_position": None,
+            "timestamp": server.last_written,
+            "timestamp_label": "last_written" if server.last_written else "",
+        }
+    recent = source.key(f"{RDP_CLIENT_KEY}\\Default")
+    for name, value in (recent.values if recent is not None else RegistryValueMap()).items():
+        slot = re.fullmatch(r"MRU(\d+)", name, re.IGNORECASE)
+        destination = registry_text(value).strip()
+        if slot is None or not destination:
+            continue
+        position = int(slot[1])
+        written = recent.last_written if position == 0 else ""
+        row = rows.setdefault(
+            destination.casefold(),
+            {
+                "destination": destination,
+                "username_hint": "",
+                "key_path": recent.rel,
+                "timestamp": written,
+                "timestamp_label": "last_written_mru_head" if written else "",
+            },
+        )
+        row["mru_position"] = position
+    return list(rows.values())
+
+
+def _rdp_destination_record(path: Path, details: Mapping[str, object]) -> ArtifactRecord:
+    return ArtifactRecord(
+        provider=WindowsRemoteAccessProvider.name,
+        artifact_type="rdp-destination",
+        path=str(path.resolve()),
+        supported=True,
+        details={**details, "evidence_strength": "remote-access-destination"},
+    )
 
 
 REMOTE_CONTROL_TEXT_SUFFIXES = {".log", ".txt", ".trace", ".toml", ".conf", ".ini", ".cfg", ".json", ".xml", ".csv"}
@@ -223,7 +311,8 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             is_text = suffix in REMOTE_CONTROL_TEXT_SUFFIXES
             session_profile = remote_control_session_profile(product, strings, urls, ips) if is_text else empty_profile
             log_times = list(session_profile.get("timestamp_candidates") or [])
-            time_source, time_zone = "remote_control_log_text", "unknown"
+            time_source = "remote_control_log_text"
+            timestamp, time_zone = remote_control_log_time(product, path, log_times[0]) if log_times else ("", "")
             sessions = teamviewer_connection_sessions(path, blob)
             if sessions:
                 session_profile = {
@@ -234,7 +323,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "file_transfer_indicators": [session for session in sessions if session["has_transfer_terms"]],
                 }
                 log_times = [session["timestamp"] for session in sessions]
-                time_source, time_zone = "teamviewer_connection_start", "UTC"
+                time_source, timestamp, time_zone = "teamviewer_connection_start", log_times[0], "UTC"
             details.update(
                 {
                     "artifact_role": "log" if is_text else "binary-file",
@@ -247,11 +336,11 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "string_samples": strings[:40],
                     "url_candidates": urls,
                     "ip_candidates": ips,
-                    # WHY: evidence: log text times carry no offset, so the zone is unknown; TeamViewer lists are UTC.
-                    "timestamp": log_times[0] if log_times else "",
+                    "timestamp": timestamp,
                     "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",
-                    "timezone": time_zone if log_times else "",
+                    "timezone": (time_zone or "unknown") if log_times else "",
+                    **({"timestamp_timezone": time_zone or UNDECLARED_WALL_CLOCK_TIMEZONE} if log_times else {}),
                 }
             )
         details.update(

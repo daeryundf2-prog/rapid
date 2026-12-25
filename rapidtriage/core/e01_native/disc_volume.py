@@ -66,9 +66,9 @@ class DiscVolume(FatFamilyVolume):
         assert isinstance(node, DiscNode)
         return self._content(node)
 
-    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str]:
+    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str, list[tuple[int, int]]]:
         assert isinstance(node, DiscNode)
-        return self._content(node), node.size, "earlier-state-recorded"
+        return self._content(node), node.size, "earlier-state-recorded", []
 
     def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
         return iter(())

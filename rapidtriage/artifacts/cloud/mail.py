@@ -169,6 +169,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
             "archive_entry_crc32",
             "archive_entry_size",
             "archive_entry_modified_at",
+            "archive_entry_modified_at_timezone",
             "archive_message_index",
         )
         if key in row

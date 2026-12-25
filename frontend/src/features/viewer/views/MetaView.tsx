@@ -5,8 +5,9 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { shownPath } from "../../../state/evidenceView";
 import { useTimezone } from "../../../state/hooks";
+import { rowTimeZone } from "../../../utils/evidenceZone";
 import { evidenceTime } from "../../../utils/time";
-import { REVIEW_LABELS, rowTimeZone } from "../../grid/columns/common";
+import { REVIEW_LABELS } from "../../grid/columns/common";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
@@ -183,7 +184,13 @@ export function MetaView({
       <section aria-label="리뷰 상태">
         <h3 className="viewer-subtitle">리뷰</h3>
         <dl className="viewer-dl">
-          <Fact term="상태">{row?.reviewStatus ? REVIEW_LABELS[row.reviewStatus] : "미검토"}</Fact>
+          <Fact term="상태">
+            {!row
+              ? "알 수 없음 — 목록의 행으로 연 항목이 아닙니다"
+              : row.reviewStatus
+                ? REVIEW_LABELS[row.reviewStatus]
+                : "미검토"}
+          </Fact>
           {row?.tags.length ? <Fact term="태그">{row.tags.join(", ")}</Fact> : null}
           {note ? (
             <>

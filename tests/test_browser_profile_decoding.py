@@ -30,7 +30,10 @@ from rapidtriage.artifacts.windows.browser.chromium_history import (
     extract_chromium_history_and_downloads,
 )
 from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
-from rapidtriage.artifacts.windows.browser.urls import search_term
+from rapidtriage.artifacts.windows.browser.urls import (
+    extract_query_hint,
+    search_term,
+)
 
 UNIX_S = 1_700_000_000
 WEBKIT_US = 13_344_473_600_000_000
@@ -481,6 +484,14 @@ class SearchTermTests(unittest.TestCase):
         ):
             with self.subTest(url=url):
                 self.assertEqual(search_term(url), term)
+
+
+class QueryHintTests(unittest.TestCase):
+    def test_the_hint_is_decoded_once_in_the_encoding_of_its_page(self) -> None:
+        """%2B is a typed plus sign and %25 a typed percent sign; EUC-KR 한글 is C7 D1 B1 DB."""
+        for query, hint in (("q=C%2B%2B+tutorial", "C++ tutorial"), ("q=100%2525", "100%25"), ("query=%C7%D1%B1%DB", "한글")):
+            with self.subTest(query=query):
+                self.assertEqual(extract_query_hint(f"https://search.example/search?{query}"), hint)
 
 
 class FirefoxPlacesTests(unittest.TestCase):

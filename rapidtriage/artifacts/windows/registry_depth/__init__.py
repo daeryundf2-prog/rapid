@@ -34,6 +34,12 @@ R5 L2 (:data:`R5_DEPTH_ARTIFACT_TYPES`, plan r5-residual §3 L2):
 * ``desktop-wallpaper`` -- ``Control Panel\\Desktop`` ``WallPaper``/``TranscodedImageCache`` and
   ``Explorer\\Wallpapers`` ``BackgroundHistoryPath<N>``.
 
+Windows XP and older:
+
+* ``registry-network-card`` -- ``NetworkCards\\<n>``: card description and interface GUID.
+* ``email-client-account`` -- Outlook Express accounts (``Internet Account Manager\\Accounts``): servers, user name and
+  address; a saved password is only said to exist.
+
 RecentApps (``Search\\RecentApps``, Windows 10 1607-1709 only):
 
 * ``recent-apps-entry`` -- one GUID subkey per executed program (``AppId``, ``AppPath``,
@@ -65,6 +71,9 @@ from .records import export_depth_records, hive_depth_records
 from .reg_export import (
     decode_export_bytes,
     decode_export_value,
+    export_sources,
+    is_ansi_export,
+    is_cut_string,
     iter_export_keys,
     iter_logical_lines,
     read_export_lines,
@@ -105,9 +114,12 @@ __all__ = [
     "decode_export_bytes",
     "decode_export_value",
     "export_depth_records",
+    "export_sources",
     "hive_depth_records",
     "hive_secret_strings",
     "install_state_rows",
+    "is_ansi_export",
+    "is_cut_string",
     "is_secret_value",
     "iter_depth_rows",
     "iter_export_keys",
