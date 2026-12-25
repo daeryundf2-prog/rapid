@@ -56,7 +56,11 @@ from ..core.run.plan import (
     unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
-from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
+from ..core.run_report import (
+    PLAN_OUTCOME_TEXT,
+    document_index_counts,
+    phone_evidence_unread,
+)
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,
@@ -658,6 +662,8 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
         print(failure_text(partial_result_failure(unfinished_tasks(plan))))
+    for sentence in phone_evidence_unread(payload):
+        print(f"확인할 점: {sentence}")
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(

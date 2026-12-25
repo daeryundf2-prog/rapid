@@ -22,6 +22,10 @@ Signatures (structure/magic based, never absolute-path substrings):
   AXIOM/Magnet.
 * Oxygen Forensic: ``.ofb`` / ``.ofbr`` or a report XML naming Oxygen.
 * MSAB XRY: ``.xry`` / ``.xrep``.
+* iOS file system: path segments ``var/mobile/Library|Containers|Media|Applications`` (the root is the folder above
+  ``private`` or ``var``), or ``Library/SMS/sms.db`` when the examiner chose a folder inside.
+* A Cellebrite or MD-RED report on its own: an XLSX, CSV or TSV with the columns or sheets of that tool (single file).
+* ALEAPP / iLEAPP: the ``_TSV Exports`` folder of a report.
 * Vendor export metadata sidecar (``export-metadata.json`` /
   ``export_manifest.json`` / ``*.export-metadata.json``) whose tool field
   names a known mobile vendor.
@@ -36,6 +40,7 @@ from pathlib import Path, PurePosixPath
 
 from ...core.evidence_json import evidence_json
 from .._shared import JSON_READ_ERRORS
+from .workbooks import is_cellebrite_header, workbook_tool
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
 
@@ -51,7 +56,19 @@ _VENDOR_TOKENS = (
     ("graykey", ("graykey", "grayshift")),
     ("axiom", ("axiom", "magnet")),
     ("oxygen", ("oxygen",)),
+    ("md-red", ("md-red", "mdred", "gmdsoft")),
+    ("leapp", ("aleapp", "ileapp")),
 )
+ANDROID_TREE = "android-data-tree"
+IOS_TREE = "ios-file-system"
+_ANDROID_USER_MOUNTS = frozenset({"sdcard", "media_rw", "user", "runtime", "pass_through", "expand"})
+_IOS_MOBILE_FOLDERS = frozenset({"library", "containers", "media", "applications"})
+# WHY: the top folders of an Android system (system/core/rootdir) and of the mirror that Magisk keeps.
+_ANDROID_TOP_FOLDERS = frozenset({
+    "acct", "apex", "bin", "cache", "config", "d", "data", "data_mirror", "debug_ramdisk", "dev", "efs", "etc", "keydata", "lib", "linkerconfig",
+    "metadata", "mnt", "odm", "odm_dlkm", "oem", "omr", "persist", "postinstall", "prism", "proc", "product", "res", "sbin", "sdcard", "second_stage_resources",
+    "spu", "storage", "sys", "system", "system_ext", "system_root", "vendor", "vendor_dlkm",
+})  # fmt: skip
 _HEAD_BYTES = 8192
 _PACKAGE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$", re.IGNORECASE)
 
@@ -72,6 +89,23 @@ class MobileAcquisitionRoot:
         except ValueError:
             return False
         return True
+
+    def device_file_owner(self, candidate: Path) -> str:
+        """``app`` or ``system`` for a file of the phone's apps or system; empty for one its user stored or an examiner put there."""
+        if self.kind not in (ANDROID_TREE, IOS_TREE) or not self.contains(candidate):
+            return ""
+        parts = [part.lower() for part in candidate.relative_to(self.path).parts]
+        if self.kind == IOS_TREE:
+            if parts[0] not in ("private", "var", "library", "containers", "system", "applications"):
+                return ""
+            if "file provider storage" in parts or "media" in parts and "downloads" in parts:
+                return ""
+            return "app" if "containers" in parts or "applications" in parts[1:] else "system"
+        if parts[0] in ("sdcard", "storage") or parts[:2] == ["data", "media"] or parts[0] == "mnt" and parts[1] in _ANDROID_USER_MOUNTS:
+            return "app" if any(pair in (("android", "data"), ("android", "obb")) for pair in zip(parts, parts[1:], strict=False)) else ""
+        if parts[0] == "data" and parts[1:2] in (["data"], ["user"], ["user_de"]):
+            return "app"
+        return "system" if parts[0] in _ANDROID_TOP_FOLDERS else ""
 
     def relative_hint(self, candidate: Path) -> Path:
         """Root-relative hint path used for token matching (never absolute)."""
@@ -153,6 +187,17 @@ def _android_data_root(relative_parts: Sequence[str], walk_root: Path) -> Path |
     return None
 
 
+def _ios_file_system_root(relative_parts: Sequence[str], walk_root: Path) -> Path | None:
+    lowered = [part.lower() for part in relative_parts]
+    for index in range(len(lowered) - 2):
+        if lowered[index : index + 2] == ["var", "mobile"] and lowered[index + 2] in _IOS_MOBILE_FOLDERS:
+            top = index - 1 if index and lowered[index - 1] == "private" else index
+            return walk_root.joinpath(*relative_parts[:top])
+    if lowered[-3:] == ["library", "sms", "sms.db"]:
+        return walk_root.joinpath(*relative_parts[:-3])
+    return None
+
+
 def _file_signature(path: Path, walk_root: Path) -> MobileAcquisitionRoot | None:
     name = path.name.lower()
     suffix = path.suffix.lower()
@@ -178,6 +223,15 @@ def _file_signature(path: Path, walk_root: Path) -> MobileAcquisitionRoot | None
         vendor = _vendor_from_text(_read_head(path).decode("utf-8", errors="replace"))
         if vendor == "axiom":
             return MobileAcquisitionRoot(parent, "magnet-axiom", "axiom", path.name)
+        return None
+    if suffix == ".xlsx":
+        tool = workbook_tool(path)
+        return MobileAcquisitionRoot(path, f"{tool}-workbook", tool, path.name, single_file=True) if tool else None
+    if suffix == ".tsv" and parent.name.lower() == "_tsv exports":
+        return MobileAcquisitionRoot(parent, "leapp-report", "leapp", parent.name)
+    if suffix in {".csv", ".tsv"}:
+        if is_cellebrite_header(_read_head(path).decode("utf-8", errors="replace").partition("\n")[0]):
+            return MobileAcquisitionRoot(path, "cellebrite-table", "cellebrite", path.name, single_file=True)
         return None
     if suffix == ".xml" and (name == "report.xml" or _vendor_from_text(path.stem)):
         head = _read_head(path).decode("utf-8", errors="replace").lower()
@@ -209,8 +263,11 @@ def detect_mobile_acquisition_roots(walk_root: Path, files: Iterable[Path]) -> l
             relative_parts = path.parts
         android_root = _android_data_root(relative_parts[:-1], walk_root)
         if android_root is not None:
-            key = (str(android_root), "android-data-tree")
-            roots.setdefault(key, MobileAcquisitionRoot(android_root, "android-data-tree", "android-data", "data/data"))
+            key = (str(android_root), ANDROID_TREE)
+            roots.setdefault(key, MobileAcquisitionRoot(android_root, ANDROID_TREE, "android-data", "data/data"))
+        ios_root = _ios_file_system_root(relative_parts, walk_root)
+        if ios_root is not None:
+            roots.setdefault((str(ios_root), IOS_TREE), MobileAcquisitionRoot(ios_root, IOS_TREE, "ios-file-system", "var/mobile"))
         root = _file_signature(path, walk_root)
         if root is not None:
             roots.setdefault((str(root.path), root.kind), root)

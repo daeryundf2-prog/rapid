@@ -330,7 +330,7 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        input_root = resolve_input_root(Path(args.root), kind=args.input_kind)
+        input_root = resolve_input_root(Path(args.root), kind=args.input_kind, allow_packed=True)
         output_dir = resolved_path(args.output_dir)
         try:
             payload = run_bounded_carving(

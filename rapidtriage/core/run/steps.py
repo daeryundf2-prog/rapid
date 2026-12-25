@@ -479,6 +479,7 @@ def apply_cap_disclosures(rows: list[dict[str, object]], payload_by_step: Mappin
 _SILENT_CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("artifact-yield-", "artifacts-"),
     ("parser-errors-", "artifacts-"),
+    ("phone-", "artifacts-mobile-export"),
     ("files-scanned", "files"),
     ("documents-indexed", "docs"),
     ("keyword-search-yield", "docs"),

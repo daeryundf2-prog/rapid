@@ -115,7 +115,7 @@ def build_ios_backup_root_profile(
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
         "is_full_backup": bool(status_metadata.get("is_full_backup")),
-        "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
+        "encrypted_backup_state": "encrypted" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
         "validation_status": "inventory-ready" if not missing_required and validation.get("opened_readonly") else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",

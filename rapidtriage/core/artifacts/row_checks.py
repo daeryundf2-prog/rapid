@@ -98,12 +98,13 @@ def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str
     """Provider self-disclosure set during ``collect()`` (parser-quality r1).
 
     ``collection_notes`` (Korean reasons, e.g. why a provider found nothing),
-    ``export_roots`` / ``acquisition_roots`` (recognized export signatures)
+    ``export_roots`` / ``acquisition_roots`` (recognized export signatures),
+    ``phone_sources`` / ``read_sources`` / ``unread_containers`` (``core.phone_sources``)
     and a row-level ``skipped`` status (missing dependency) surface in the
     kind summary so a 0-row provider explains itself.
     """
     disclosure: dict[str, object] = {}
-    for key in ("collection_notes", "export_roots", "acquisition_roots"):
+    for key in ("collection_notes", "export_roots", "acquisition_roots", "phone_sources", "read_sources", "unread_containers"):
         value = getattr(collector, key, None)
         if isinstance(value, (list, tuple)) and value:
             disclosure[key] = [str(item) for item in value]

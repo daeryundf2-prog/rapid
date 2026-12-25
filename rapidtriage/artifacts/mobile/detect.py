@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -8,25 +9,32 @@ from ...core.report_grade import as_list, as_mapping
 from .._shared import optional_text
 from .constants import (
     ACCOUNT_KEYS,
-    APP_KEYS,
-    BROWSER_KEYS,
     CALL_KEYS,
     CHAT_APP_PROFILES,
     CHAT_KEYS,
-    CONTACT_KEYS,
-    FILE_KEYS,
+    COMMON_WORD_CHAT_ALIASES,
+    COUNTERPART_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
-    MEDIA_KEYS,
+    MESSAGE_ID_KEYS,
     MESSAGE_KEYS,
     MESSAGE_TEXT_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
+    RECIPIENT_KEYS,
     SCREEN_TIME_KEYS,
+    SENDER_KEYS,
+    TIMESTAMP_KEYS,
+    UTC_TIMESTAMP_KEYS,
     VENDOR_HINTS,
 )
 from .helpers import is_whatsapp_jid, mobile_artifact_goal
 
-_HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
+_HINT_WORD_RE = re.compile(r"[^0-9a-z가-힣]+")
+# WHY: MD-RED and Korean reports name their sheets and files in Korean ("통화 기록", "연락처").
+_KOREAN_HINTS = {
+    "통화": "call", "메시지": "message", "문자": "message", "채팅": "chat", "대화": "chat", "연락처": "contact", "계정": "account",
+    "어플리케이션": "app", "애플리케이션": "app", "앱": "app", "브라우저": "browser", "사진": "photo", "동영상": "video", "위치": "location",
+}  # fmt: skip
 
 
 def _hint_words(path: Path) -> set[str]:
@@ -36,30 +44,64 @@ def _hint_words(path: Path) -> set[str]:
     matches ``AppData`` and ``message`` never matches arbitrary substrings.
     """
 
-    return {word for word in _HINT_WORD_RE.split(str(path).lower()) if word}
+    # WHY: macOS stores Hangul in file names as separate jamo (NFD).
+    words = {word for word in _HINT_WORD_RE.split(unicodedata.normalize("NFC", str(path)).lower()) if word}
+    return words | {hint for word in words for korean, hint in _KOREAN_HINTS.items() if word.startswith(korean)}
+
+
+def table_names_evidence(name: Path) -> bool:
+    """Whether the name of a table says that it holds messages, calls, contacts or another kind this reader knows."""
+    return _hint_has(_hint_words(name), ("message", "sms", "chat", "call", "contact", "account", "app", "application", "browser", "location"))
 
 
 def _hint_has(words: set[str], tokens: Iterable[str]) -> bool:
     return any(token in words or f"{token}s" in words for token in tokens)
 
 
+_NUMBER_KEYS = frozenset({
+    "phone", "phonenumber", "number", "remote", "remotephone", "address", "party", "parties", "partner", "caller", "callee",
+    "from", "to", "fromphone", "tophone", "fromid", "toid", "fromphonenumber", "normalizednumber",
+})  # fmt: skip
+_MESSAGE_ROLE_KEYS = frozenset({
+    *SENDER_KEYS, *RECIPIENT_KEYS, *COUNTERPART_KEYS, "party", "parties", "direction", "messagedirection",
+}) - {"number"}  # fmt: skip
+_TIME_KEYS = frozenset({*TIMESTAMP_KEYS, *UTC_TIMESTAMP_KEYS, "lastvisited", "visittime", "dateunixtime", "timestamptime", "timestampdate"})
+_CALL_ONLY_KEYS = frozenset({"calltype", "calldirection", "callduration", "missed", "answered"})
+_PACKAGE_KEYS = frozenset({"package", "packagename", "bundleid", "bundleidentifier"})
+_APP_NAME_KEYS = frozenset({"app", "appname", "application"})
+_APP_FACT_KEYS = frozenset({
+    "version", "versionname", "versioncode", "appversion", "bundleversion", "installed", "installedtime", "installdate",
+    "firstdownload", "lastupdated", "purchasedate", "installreason", "sha256hash",
+})  # fmt: skip
+_VISIT_KEYS = frozenset({"visitcount", "visits", "typedcount", "lastvisited", "visittime", "lastvisittime", "visittimestamp", "browser"})
+_NAME_KEYS = frozenset({"contact", "contactname", "displayname", "fullname", "name"})
+_ADDRESS_KEYS = frozenset({"phone", "phonenumber", "mobile", "email", "emailaddress", "entries"})
+_PATH_KEYS = frozenset({"filepath", "path", "originalpath", "logicalpath", "filename"})
+_FILE_FACT_KEYS = frozenset({
+    "sha1", "sha256", "md5", "hashmd5", "hashsha1", "hashsha256", "mime", "mimetype", "size", "filesize", "created", "modified", "accessed",
+})  # fmt: skip
+_MEDIA_FACT_KEYS = frozenset({"mime", "mimetype", "height", "width", "duration", "thumbnail"})
+
+
 def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     """Classify a normalized row.
 
-    ``path`` must be a hint path relative to the detected acquisition root;
-    path tokens are matched as whole words, never as absolute-path substrings.
+    A kind needs columns that belong together, or a column and the name of its table: ``duration``, ``package`` or ``url``
+    alone also stand in the settings of any program. ``path`` must be a hint path relative to the detected acquisition
+    root; path tokens are matched as whole words, never as absolute-path substrings.
     """
 
     words = _hint_words(path)
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = keys if path.suffix.lower() in (".csv", ".tsv") else {key for key, value in row.items() if value is not None}
+    timed = not filled.isdisjoint(_TIME_KEYS)
     if keys.intersection(MESSAGE_KEYS) and (
-        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        filled.intersection(_MESSAGE_ROLE_KEYS)
         or filled.intersection(CHAT_KEYS)
-        or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
-        or detect_chat_service(row, path)
+        or (timed or not filled.isdisjoint(MESSAGE_ID_KEYS))
+        and (_hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp")) or detect_chat_service(row, path))
     ):
         return "mobile-message"
     # Screen-time classification runs before the generic app branch.
@@ -69,39 +111,57 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or {"app", "usage"} <= words
     ):
         return "mobile-screen-time"
-    if keys.intersection(APP_KEYS) and (
-        keys.intersection({"package", "packagename", "bundleid", "bundleidentifier"})
-        or _hint_has(words, ("app", "application", "installed"))
-    ):
+    app_table = _hint_has(words, ("app", "application", "installed"))
+    named, facts = keys.intersection(_APP_NAME_KEYS), keys.intersection(_APP_FACT_KEYS)
+    if keys.intersection(_PACKAGE_KEYS):
+        if named or facts or app_table or keys.intersection(_NAME_KEYS):
+            return "mobile-app"
+    elif app_table and (named or facts and keys.intersection(("name", "identifier"))):
         return "mobile-app"
-    if keys.intersection(BROWSER_KEYS) and (
-        any(key in filled for key in ("url", "uri", "downloadurl"))
-        or _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
-    ):
+    page_table = _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
+    if any(key in filled for key in ("url", "uri", "downloadurl")):
+        if page_table or timed or filled.intersection(_VISIT_KEYS):
+            return "mobile-browser"
+    elif page_table and "title" in filled and (timed or filled.intersection(_VISIT_KEYS)):
         return "mobile-browser"
-    if keys.intersection(LOCATION_KEYS) and (
-        keys.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
-        or _hint_has(words, ("location", "gps", "geofence", "map"))
-    ):
+    pair = any(filled.issuperset(names) for names in (("latitude", "longitude"), ("latitudee7", "longitudee7"), ("lat", "lon"), ("lat", "lng")))
+    if pair or (timed and filled.intersection(LOCATION_KEYS) and _hint_has(words, ("location", "gps", "geofence", "map"))):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if keys.intersection(CALL_KEYS):
+    call_table = _hint_has(words, ("call",))
+    # WHY: a name with a duration and a time is also how programs log their own jobs.
+    says_call = call_table or keys.intersection(_CALL_ONLY_KEYS)
+    if keys.intersection(CALL_KEYS) and (timed or says_call) and keys.intersection(_NUMBER_KEYS | _NAME_KEYS if says_call else _NUMBER_KEYS):
         return "mobile-call"
-    if keys.intersection(CONTACT_KEYS) and any(key in keys for key in ("phone", "phonenumber", "email", "displayname", "fullname")):
+    if keys.intersection(_ADDRESS_KEYS) and (keys.intersection(_NAME_KEYS) or _hint_has(words, ("contact", "phonebook", "addressbook"))):
         return "mobile-contact"
-    if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
+    if call_table and timed and keys.intersection(_NUMBER_KEYS):
         return "mobile-call"
-    if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
+    # WHY: format of MD-RED: the account table holds the account under "내용" (content) beside the name of its app.
+    if (keys.intersection(ACCOUNT_KEYS) or keys >= {"app", "content"}) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
-    if keys.intersection(MEDIA_KEYS) and (
-        any(key in keys for key in ("mediapath", "mediafilename", "attachment", "mime", "mimetype"))
-        or _hint_has(words, ("media", "photo", "image", "video", "camera", "dcim"))
+    has_path = keys.intersection(_PATH_KEYS)
+    media_table = _hint_has(words, ("media", "photo", "image", "video", "camera", "dcim"))
+    if keys.intersection(("mediapath", "mediafilename")) or (
+        (has_path or keys.intersection(("attachment", "attachmentname", "media")))
+        and (media_table or keys.intersection(_MEDIA_FACT_KEYS))
     ):
         return "mobile-media"
-    if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
+    if has_path and (keys.intersection(_FILE_FACT_KEYS) or timed or _hint_has(words, ("file", "document"))):
         return "mobile-file"
     return ""
+
+
+# WHY: apps keep lists of their screens, links and versions as JSON; only people and what passed between them can be told
+# from such settings by the fields of the row alone.
+_APP_FILE_KINDS = frozenset({"mobile-message", "mobile-contact", "mobile-call"})
+
+
+def detect_app_file_type(row: Mapping[str, object], path: Path) -> str:
+    """:func:`detect_artifact_type` for a JSON row out of an app's own folder on the phone, whose names prove nothing."""
+    kind = detect_artifact_type(row, Path(path.name).with_name(f"row{path.suffix}"))
+    return kind if kind in _APP_FILE_KINDS else ""
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:
@@ -120,19 +180,18 @@ def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False
     return None
 
 
-def _chat_alias_patterns() -> list[tuple[str, re.Pattern[str]]]:
-    patterns: list[tuple[str, re.Pattern[str]]] = []
-    for profile in CHAT_APP_PROFILES:
-        aliases = [str(alias).lower() for alias in profile.get("aliases", ()) if str(alias)]
-        if not aliases:
-            continue
-        # Whole-token matching: "line" must not match "online"/"deadline".
-        alternation = "|".join(re.escape(alias) for alias in aliases)
-        patterns.append((str(profile["service"]), re.compile(rf"(?<![0-9a-z])(?:{alternation})(?![0-9a-z])")))
-    return patterns
+def _chat_alias_pattern(aliases: Iterable[str]) -> re.Pattern[str]:
+    # Whole-token matching: "line" must not match "online"/"deadline".
+    return re.compile(rf"(?<![0-9a-z])(?:{'|'.join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))})(?![0-9a-z])")
 
 
-_CHAT_ALIAS_PATTERNS = _chat_alias_patterns()
+_SERVICE_OF_ALIAS = {
+    str(alias).lower(): str(profile["service"])
+    for profile in reversed(CHAT_APP_PROFILES)
+    for alias in profile.get("aliases", ())  # type: ignore[attr-defined]
+}
+_CHAT_ALIAS_PATTERN = _chat_alias_pattern(_SERVICE_OF_ALIAS)
+_DEVICE_PATH_ALIAS_PATTERN = _chat_alias_pattern(_SERVICE_OF_ALIAS.keys() - COMMON_WORD_CHAT_ALIASES)
 # WHY: a text message about WhatsApp, or a login code whose sender is "Telegram", is no evidence of that app: what people
 # wrote and the names of people and conversations never name the service a record belongs to.
 _NOT_SERVICE_KEYS = frozenset({
@@ -140,7 +199,7 @@ _NOT_SERVICE_KEYS = frozenset({
     "chatname", "chattitle", "conversationname", "conversationtitle", "groupname", "roomname", "threadname",
     "sender", "sendername", "from", "fromname", "fromphone", "author", "recipient", "recipientname", "to", "toname", "tophone",
     "destination", "participants", "members", "contacts", "users", "contact", "contactname", "displayname", "fullname", "name",
-    "username",
+    "username", "party", "parties", *SENDER_KEYS, *RECIPIENT_KEYS, *COUNTERPART_KEYS,
 })  # fmt: skip
 
 
@@ -150,11 +209,9 @@ def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
         if value in (None, "") or (key in _NOT_SERVICE_KEYS and not is_whatsapp_jid(optional_text(value))):
             continue
         haystack_parts.append(optional_text(value).lower())
-    haystack = " ".join(haystack_parts)
-    for service, pattern in _CHAT_ALIAS_PATTERNS:
-        if pattern.search(haystack):
-            return service
-    return ""
+    # WHY: the longest name says most: the package network.loki.messenger is Session, not Messenger.
+    found = max(_CHAT_ALIAS_PATTERN.findall(" ".join(haystack_parts)), key=len, default="")
+    return _SERVICE_OF_ALIAS.get(found, "")
 
 
 def service_family(service: str) -> str:
@@ -302,7 +359,11 @@ def build_mobile_analyst_review_profile(
     }
 
 
-def is_chat_app_database_candidate(path: Path) -> bool:
+def is_chat_app_database_candidate(path: Path, *, device_path: bool = False) -> bool:
+    """Whether the path names a messenger database; ``device_path`` for a file of the phone itself, where a common word
+    such as ``session.db`` belongs to any app."""
     if path.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
         return False
+    if device_path:
+        return bool(_DEVICE_PATH_ALIAS_PATTERN.search(path.as_posix().lower()))
     return bool(detect_chat_service({}, path))

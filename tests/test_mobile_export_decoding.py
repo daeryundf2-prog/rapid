@@ -416,7 +416,7 @@ class IosBackupTests(_Temp):
         self.write("Info.plist", plistlib.dumps({"Device Name": "x"}))
         state = lambda: ios_backup.build_ios_backup_root_profile(manifest, [], {})["encrypted_backup_state"]
         self.assertEqual(state(), "not-indicated")
-        for encrypted, expected in ((True, "encrypted-or-unknown"), (False, "not-indicated")):
+        for encrypted, expected in ((True, "encrypted"), (False, "not-indicated")):
             with self.subTest(encrypted=encrypted):
                 self.write("Manifest.plist", plistlib.dumps({"IsEncrypted": encrypted, "Lockdown": {}}))
                 self.assertEqual(state(), expected)

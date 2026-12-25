@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -91,11 +92,34 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
+# WHY: only words with one meaning in a phone report. Reports of UFED in Korean and of MD-RED were not at hand, so a table
+# with other column names is named as unread instead of guessed at.
+_KOREAN_COLUMNS = {
+    "당사자": "party", "참가자": "participants", "참여자": "participants",
+    "발신자": "sender", "보낸사람": "sender", "수신자": "recipient", "받는사람": "recipient", "받은사람": "recipient",
+    "메시지": "message", "메시지내용": "message", "문자내용": "message", "본문": "body", "내용": "content",
+    "날짜": "date", "일자": "date", "시간": "time", "시각": "time", "일시": "timestamp", "날짜시간": "timestamp", "타임스탬프": "timestamp",
+    "방향": "direction", "상태": "status", "폴더": "folder", "삭제됨": "deleted", "삭제여부": "deleted",
+    "전화번호": "phonenumber", "이름": "name", "이메일": "email",
+    "통화유형": "calltype", "통화종류": "calltype", "통화구분": "calltype", "통화시간": "callduration",
+    "대화방": "chatname", "채팅방": "chatname", "첨부파일": "attachment",
+    "앱": "app", "앱이름": "appname", "애플리케이션": "app", "어플리케이션": "app", "패키지명": "packagename", "패키지이름": "packagename", "버전": "version",
+    "제목": "title", "방문횟수": "visitcount", "위도": "latitude", "경도": "longitude",
+    "파일이름": "filename", "파일명": "filename", "경로": "path", "파일경로": "filepath", "크기": "size",
+}  # fmt: skip
+
+
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
+    """The row under compact lower-case names; a Korean column also under its English name."""
     normalized: dict[str, object] = {}
+    korean: list[tuple[str, object]] = []
     for key, value in row.items():
         canonical = normalize_key(key)
         normalized[canonical] = value
+        if not canonical.isascii() and (english := _KOREAN_COLUMNS.get(unicodedata.normalize("NFC", canonical))):
+            korean.append((english, value))
+    for english, value in korean:
+        normalized.setdefault(english, value)
     return normalized
 
 
@@ -365,6 +389,41 @@ def split_participants(value: object) -> tuple[list[str], bool]:
     return people, comma_open
 
 
+# WHY: format of the Party column of Cellebrite reports: "From: <number> <name>" and "To: ..." on lines of their own, a line
+# break stored as _x000D_ in XLSX, and one more line for each further person.
+_PARTY_LABEL_RE = re.compile(r"(?:^|(?<=\s))(From|To|보낸 사람|발신자?|받는 사람|수신자?)\s*[:：]")
+_PARTY_SENDER_LABELS = {"From", "보낸 사람", "발신", "발신자"}
+_OWNER_MARK_RE = re.compile(r"\s*\(owner\)\s*$", re.IGNORECASE)
+_NUMBER_AND_NAME_RE = re.compile(r"(\+?[\d(][\d\s().-]{1,22}\d|\S+@\S+)\s+(\D.*)")
+
+
+def split_party(value: object) -> tuple[list[str], list[str], list[str]]:
+    """The senders, the recipients and the people without a stated role of a ``Party`` cell."""
+    text = re.sub(r"_x000[dD]_", "\n", optional_text(value))
+    senders: list[str] = []
+    recipients: list[str] = []
+    others: list[str] = []
+    pieces = _PARTY_LABEL_RE.split(text)
+    for people, listed in [(others, pieces[0])] + [
+        (senders if label in _PARTY_SENDER_LABELS else recipients, listed) for label, listed in zip(pieces[1::2], pieces[2::2], strict=True)
+    ]:
+        people.extend(line.strip() for line in listed.splitlines() if line.strip())
+    return senders, recipients, others
+
+
+def without_owner(people: Iterable[str]) -> list[str]:
+    """The people a report does not mark as the owner of the phone."""
+    return [person for person in people if not _OWNER_MARK_RE.search(person)]
+
+
+def number_and_name(person: str) -> tuple[str, str]:
+    """``+8210 Kim`` as its number and its name; one that is only a name has no number."""
+    both = _NUMBER_AND_NAME_RE.fullmatch(person)
+    if both:
+        return both[1], both[2].strip()
+    return (person, "") if _is_address(person) else ("", person)
+
+
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
     for key in keys:
         if key in row and row[key] not in (None, ""):
@@ -458,17 +517,17 @@ _DIRECTION_RE = re.compile(
 
 def message_direction(row: Mapping[str, object]) -> str:
     """The direction column, else a type or status that states one (``Status: Sent``); ``Read`` or ``message`` does not."""
-    direction = optional_text(first_value(row, ("direction",)))
+    direction = optional_text(first_value(row, ("direction", "messagedirection")))
     if direction:
         return direction
-    values = (optional_text(first_value(row, (key,))) for key in ("type", "messagetype", "status"))
+    values = (optional_text(first_value(row, (key,))) for key in ("type", "messagetype", "status", "folder", "box", "messagebox"))
     return next((text for text in values if _DIRECTION_RE.search(text.lower())), "")
 
 
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".csv":
-        return "csv"
+    if suffix in {".csv", ".tsv", ".xlsx"}:
+        return suffix[1:]
     if suffix in {".jsonl", ".ndjson"}:
         return "jsonl"
     return "json"

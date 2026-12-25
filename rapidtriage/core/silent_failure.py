@@ -5,6 +5,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .phone_sources import unread_phone_messages
+
 MAX_TARGET_SCAN_FILES = 20_000
 
 
@@ -75,6 +77,7 @@ def build_silent_failure_report(
     checks.extend(build_core_stage_checks(docs_payload, files_payload, timeline_payload))
     checks.extend(build_artifact_gap_checks(target_inventory, artifact_payloads))
     checks.extend(build_parser_error_checks(artifact_payloads))
+    checks.extend(build_phone_source_checks(artifact_payloads))
     checks.extend(build_extract_gap_checks(docs_extract_payload, files_extract_payload, safety))
     if target_inventory["truncated"]:
         # The target inventory itself is capped: zero-yield checks above only
@@ -229,6 +232,10 @@ def build_parser_error_checks(
                 )
             )
     return checks
+
+
+def build_phone_source_checks(artifact_payloads: Mapping[str, Mapping[str, object]]) -> list[dict[str, object]]:
+    return [make_check(check_id, "warning", check_id, sentence) for check_id, sentence in unread_phone_messages(artifact_payloads)]
 
 
 def build_extract_gap_checks(

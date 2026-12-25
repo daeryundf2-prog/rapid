@@ -48,13 +48,57 @@ class InputRootError(ValueError):
     """Raised when an input root cannot be resolved."""
 
 
-def resolve_input_root(root: InputRoot | PathLike, *, kind: str | None = None) -> InputRoot:
+class PackedInputError(InputRootError):
+    """The evidence path is an archive or a vendor package that has to be unpacked first."""
+
+    code = "packed_input"
+
+
+class SingleFileInputError(InputRootError):
+    """A run was given one file that is no disk image; its stages read folders."""
+
+    code = "single_file_input"
+
+
+PACKED_INPUT_SUFFIXES = (
+    ".zip", ".tar", ".tgz", ".gz", ".bz2", ".tbz2", ".xz", ".txz", ".7z", ".rar", ".alz", ".egg", ".dar", ".ufd", ".ufdx", ".ufdr", ".clbe", ".xry", ".mfdb",
+)  # fmt: skip
+_VENDOR_PACKAGES = {".ufd": "UFED", ".ufdx": "UFED", ".ufdr": "UFED", ".clbe": "Cellebrite", ".xry": "XRY", ".mfdb": "AXIOM"}
+
+
+def refuse_packed_input(root_path: Path) -> None:
+    """Stop before an archive given as the evidence path is taken for a folder and read as nothing."""
+    suffix = root_path.suffix.lower()
+    if suffix in PACKED_INPUT_SUFFIXES:
+        if not root_path.is_file():
+            return
+    elif suffix not in ("", ".bin", ".dat") or not root_path.is_file() or not _is_archive(root_path):
+        return
+    vendor = _VENDOR_PACKAGES.get(suffix)
+    what = f"{vendor} 추출물" if vendor else "압축 파일"
+    then = "같은 폴더의 ZIP이나 TAR를 먼저 풀거나 CSV·XLSX로 내보낸 뒤 그 폴더를 지정하세요." if vendor else "먼저 풀어서 나온 폴더를 지정하세요."
+    raise PackedInputError(f"증거 경로가 {what}입니다: {root_path.name}. 이 파일은 바로 읽지 못합니다. {then}")
+
+
+def _is_archive(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(265)
+    except OSError:
+        return False
+    return head.startswith((b"PK\x03\x04", b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")) or head[257:262] == b"ustar"
+
+
+def resolve_input_root(root: InputRoot | PathLike, *, kind: str | None = None, allow_packed: bool = False) -> InputRoot:
+    """``allow_packed`` for a command that reads the raw bytes of any file."""
     if isinstance(root, InputRoot):
         if kind is not None and kind != root.kind:
             return InputRoot(source_path=root.source_path, root_path=root.root_path, kind=normalize_input_root_kind(kind))
         return root
 
     root_path = Path(root).expanduser().resolve()
+    if not allow_packed:
+        refuse_packed_input(root_path)
     normalized_kind = normalize_input_root_kind(kind) if kind else detect_input_root_kind(root_path)
     return InputRoot(source_path=str(root), root_path=root_path, kind=normalized_kind)
 
