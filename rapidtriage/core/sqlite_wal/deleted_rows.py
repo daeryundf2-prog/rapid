@@ -18,6 +18,7 @@ import mmap
 import re
 import sqlite3
 import struct
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -160,6 +161,8 @@ class _File:
     encoding: str
     short_flags: bool
     """Schema format 4 and later stores 0 and 1 without bytes."""
+    scripts: frozenset[str] | None = None
+    """For UTF-16, in which almost any bytes are text: the scripts of the present rows. ``None`` for UTF-8."""
 
     def page(self, number: int) -> bytes:
         return self.data[(number - 1) * self.page_size : number * self.page_size]
@@ -180,12 +183,23 @@ def _affinity(declared: str) -> str:
 
 
 _AFFINITY_CLASSES = {
+    # WHY: evidence: what a declared type is for; a present row with another type in the column allows that one too.
     "INTEGER": {_INTEGER, _REAL},
     "TEXT": {_TEXT},
-    "BLOB": {_INTEGER, _REAL, _TEXT, _BLOB},
+    "BLOB": {_BLOB},
     "REAL": {_INTEGER, _REAL},
     "NUMERIC": {_INTEGER, _REAL},
 }
+
+
+@cache
+def _script(character: str) -> str:
+    return unicodedata.name(character, "UNNAMED").partition(" ")[0]
+
+
+def _scripts(text: str) -> set[str]:
+    """The scripts of the characters beyond ASCII, by the first word of their Unicode names."""
+    return {_script(character) for character in set(text) if not character.isascii()}
 
 
 def _varint(value: int) -> bytes:
@@ -259,7 +273,7 @@ class _Decoder:
             text = raw.decode(self._file.encoding)
         except UnicodeDecodeError:
             return False, None
-        if "\x00" in text:
+        if "\x00" in text or (self._file.scripts is not None and not _scripts(text) <= self._file.scripts):
             return False, None
         # WHY: format: a column with numeric affinity stores text that reads as a number as that number.
         numeric = column.affinity in ("INTEGER", "REAL", "NUMERIC") and _NUMBER_TEXT.match(text)
@@ -604,6 +618,9 @@ class _DeletedRowReader:
             # WHY: format: an index record read one byte too early gives a cell whose row number equals its length.
             if reader.table.index_like and cell.rowid == cell.payload:
                 anchored = anchored and cell.start in ends
+            # WHY: evidence: a few bytes read as a row of small numbers by chance, so its start needs a neighbour as well.
+            if not self._says_enough(cell):
+                anchored = anchored and cell.start in ends
             if anchored and not self._overwritten(cell, cells, index):
                 kept.append(cell)
             else:
@@ -790,6 +807,8 @@ def _load_tables(connection: sqlite3.Connection, lengths: Mapping[str, set[int]]
                 specs.append(_Column(columns[position], frozenset({_NULL}), affinity, True))
                 continue
             classes = set(_AFFINITY_CLASSES[affinity]) | {str(item[position]) for item in stored}
+            if not row[2]:
+                classes |= {_INTEGER, _REAL, _TEXT}
             if _TIME_TYPE.search(str(row[2] or "")):
                 classes.add(_TEXT)
             classes = classes - {_NULL} if row[3] else classes | {_NULL}
@@ -802,6 +821,15 @@ def _load_tables(connection: sqlite3.Connection, lengths: Mapping[str, set[int]]
             Counter(_value_size(value, encoding) for (value,) in first),
         )
     return tables
+
+
+def _present_scripts(connection: sqlite3.Connection, tables: Mapping[str, _Table]) -> frozenset[str]:
+    found: set[str] = set()
+    for name, table in tables.items():
+        columns = ", ".join(_quoted(column.name) for column in table.columns)
+        for row in connection.execute(f"SELECT {columns} FROM {_quoted(name)} LIMIT {_TYPE_SAMPLE_ROWS}"):
+            found.update(*(_scripts(value) for value in row if isinstance(value, str)))
+    return frozenset(found)
 
 
 def _header_pattern(columns: Iterable[_Column]) -> re.Pattern[bytes]:
@@ -946,6 +974,8 @@ def _read(path: Path, data: mmap.mmap, connection: sqlite3.Connection, result: D
         if tree is not None:
             pages[name], lengths[name] = tree
     tables = _load_tables(connection, lengths, file.encoding)
+    if file.encoding != "utf-8":
+        file = replace(file, scripts=_present_scripts(connection, tables))
     reader = _DeletedRowReader(file, tables, result)
     for name in tables:
         for number in pages[name]:

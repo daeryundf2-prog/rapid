@@ -793,8 +793,8 @@ Checked on 2026-12-25 with the NIST data leakage PC image, which has one shadow 
 
 Checked on 2026-12-25 with databases made for it, whose every former row is known, and with the old `snapshot.db` above:
 
-- **Nothing invented:** 1,200 random databases (six kinds of tables, page sizes of 512 to 4,096 bytes, UTF-8 and UTF-16) gave 61,328 rows. Every one had been stored with exactly the values shown, and none was a row that still existed unchanged. An earlier round of 720 databases found one false row among about 34,000; the reader was made stricter for it.
-- **How much comes back:** where rows were only deleted, 43% of them were found (35,480 of 82,277). The rest had been overwritten or left a choice between two readings. Where rows were also added and changed, fewer remain.
+- **Nothing invented:** 1,600 random databases (six kinds of tables, page sizes of 512 to 4,096 bytes, UTF-8 and UTF-16) gave 69,276 rows. Every one had been stored with exactly the values shown, and none was a row that still existed unchanged. While the reader was being made, earlier rounds of other databases gave about one false row in 30,000, from remains that several later rows had partly overwritten; each led to a stricter check. Such a row stays possible, so an important one should be checked at its file offset.
+- **How much comes back:** where rows were only deleted, 44% of them were found (41,764 of 95,420). The rest had been overwritten or left a choice between two readings. Where rows were also added and changed, fewer remain.
 - **Real database:** `snapshot.db` gives ten deleted rows in six tables. Apart from the two of question 49 they were not compared with another tool.
 
 ## Hash, malware and network capture (NIST Hacking Case)
