@@ -27,6 +27,13 @@ export class TargetHistory {
     this.index = this.entries.length - 1;
   }
 
+  /** Remove the entries that no longer describe what they showed. */
+  drop(stale: (target: ViewerTarget) => boolean): void {
+    const kept = this.entries.slice(0, this.index + 1).filter((target) => !stale(target));
+    this.entries = [...kept, ...this.entries.slice(this.index + 1).filter((target) => !stale(target))];
+    this.index = kept.length - 1;
+  }
+
   canBack(): boolean {
     return this.index > 0;
   }
