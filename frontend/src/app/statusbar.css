@@ -296,13 +296,23 @@
 @media (max-width: 1023.98px) {
   .status-run .status-elapsed,
   .status-run [data-testid="run-plan-open"],
-  .statusbar:has(.status-analysis) :is(.status-actor, .status-actor-sep) {
+  .statusbar:has(.status-analysis) .status-actions .keycap {
     display: none;
   }
 
-  /* 검토자 gives its text to the zone's offset while an analysis runs. */
-  .statusbar:has(.status-analysis) .status-actor-compact {
-    display: inline-flex;
+  /* WHY: 검토자 names who records a verdict and the offset names the zone of every time, so the run action gives its text to both while an analysis runs. */
+  .statusbar:has(.status-analysis) .status-actions .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .statusbar:has(.status-analysis) .status-actions .button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

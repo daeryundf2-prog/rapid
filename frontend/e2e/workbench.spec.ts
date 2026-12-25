@@ -302,6 +302,8 @@ for (const state of RUN_STATES) {
       }
       expect(problems).toEqual([]);
     }
+    // WHY: the runs poll may be inside `route.fetch` when the test ends; the evidence of the bar is checked by then.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 }
 
