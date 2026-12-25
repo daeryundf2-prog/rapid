@@ -75,7 +75,8 @@ MAX_TOTAL_BYTES = 4 << 30
 MAX_SECONDS = 1800
 """No further shadow copy is started after this time."""
 
-DELETED, CHANGED = "deleted", "changed"
+DELETED, CHANGED, UNKNOWN = "deleted", "changed", "unknown"
+"""``UNKNOWN``: the present record of the file is damaged."""
 
 CONTENT_COPIED = "copied"
 CONTENT_NOT_KEPT = "not-kept"
@@ -84,12 +85,15 @@ CONTENT_UNPROVEN = "not-proven"
 CONTENT_REPARSE = "stored-elsewhere"
 CONTENT_DAMAGED = "image-damaged"
 CONTENT_UNREADABLE = "unreadable"
+CONTENT_NOT_WRITTEN = "not-written"
 CONTENT_TOO_LARGE = "too-large"
 CONTENT_LIMIT = "limit"
 CONTENT_NO_SPACE = "no-space"
 
 _IN_USE, _DIRECTORY = 1, 2
 _REPARSE_POINT = 0x400
+_ENCRYPTED = 0x4000
+_ATTR_BITMAP = 0xB0
 _VSS_NAME = str(VSS_IDENTIFIER).encode("utf-16-le")
 # WHY: format: the flags of the catalog entries of Windows Vista and 7 (format documentation, "Catalog entry type 0x02").
 _WHOLE_VOLUME_FLAGS = 0x40
@@ -127,7 +131,8 @@ class _Owners:
 
     def __init__(self, volume: NtfsMetadataStreams) -> None:
         starts, ends, numbers = array("Q"), array("Q"), array("Q")
-        for number, record in volume.iter_records():
+        self.damaged_records: list[int] = []
+        for number, record in volume.iter_records(damaged=self.damaged_records):
             owner = int.from_bytes(record[0x20:0x26], "little") or number
             # WHY: format: the store files hold their data below NTFS, which records no valid data for them.
             store = _VSS_NAME in record.lower()
@@ -164,7 +169,9 @@ def _record(volume: NtfsMetadataStreams, number: int) -> bytes | None:
 def _open_file(volume: NtfsMetadataStreams, number: int) -> _File | None:
     """The file of base record ``number``; ``None`` for a folder, a free record and one without a name."""
     record = _record(volume, number)
-    if record is None or record[0x16] & (_IN_USE | _DIRECTORY) != _IN_USE or any(record[0x20:0x26]):
+    if record is None:
+        raise NativeImageError(f"MFT 레코드 #{number}가 손상되었습니다")
+    if record[0x16] & (_IN_USE | _DIRECTORY) != _IN_USE or any(record[0x20:0x26]):
         return None
     attributes: list[_Attribute] = volume.whole_record(number)
     names = _names(attributes)
@@ -240,18 +247,25 @@ class _Reader:
         counts: Counter[str] = Counter()
         found = []
         for old in shadow.candidates(self.owners):
-            now = self._now(shadow, old)
-            if now is not None and self._same(shadow, old, now):
-                counts["moved" if now.path != old.path else "same"] += 1
-                continue
-            counts[DELETED if now is None else CHANGED] += 1
-            found.append((_priority({"path": old.path}), old, now))
+            now, known = self._now(shadow, old)
+            if now is not None:
+                try:
+                    same = self._same(shadow, old, now)
+                except _READ_ERRORS:
+                    same = None
+                if same or same is None:
+                    counts["uncompared" if same is None else "moved" if now.path != old.path else "same"] += 1
+                    continue
+            status = UNKNOWN if not known else DELETED if now is None else CHANGED
+            counts[status] += 1
+            found.append((_priority({"path": old.path}), status, old, now))
         found.sort(key=lambda item: item[0])
-        for _rank, old, now in found:
+        for _rank, status, old, now in found:
             row = {
-                "status": DELETED if now is None else CHANGED,
+                "status": status,
                 **old.facts(),
                 "attributes": old.attributes,
+                "encrypted": bool(old.attributes & _ENCRYPTED),
                 "current": now.facts() if now is not None else None,
                 **shadow.facts,
             }
@@ -277,41 +291,45 @@ class _Reader:
             self.versions[key] = row
         return counts
 
-    def _now(self, shadow: _Shadow, old: _File) -> _File | None:
-        """The file on the volume now: the same record, or another one that took its name in the same folder."""
+    def _now(self, shadow: _Shadow, old: _File) -> tuple[_File | None, bool]:
+        """The file on the volume now, the same record or another one that took its name in the same folder, and whether its record
+        could be read."""
         with contextlib.suppress(*_READ_ERRORS):
             now = _open_file(self.volume, old.number)
             if now is not None and now.sequence == old.sequence:
-                return now
+                return now, True
             other = shadow.new_names.get((old.parent, old.name))
-            return _open_file(self.volume, other) if other is not None else None
-        return None
+            return _open_file(self.volume, other) if other is not None else None, True
+        return None, False
 
-    def _same(self, shadow: _Shadow, old: _File, now: _File) -> bool:
-        """Whether the content is the same; ``False`` when that cannot be told but the size or the time of change differs."""
+    def _same(self, shadow: _Shadow, old: _File, now: _File) -> bool | None:
+        """Whether the content is the same; ``None`` when that cannot be told and size and time of change are equal."""
         if old.size != now.size:
             return False
         if old.stream is None or now.stream is None or old.stream.content is not None:
             return old.stream == now.stream or (
                 old.stream is not None and now.stream is not None and self._equal(shadow, old.stream, now.stream)
             )
-        if self._reason(shadow, old):
-            return old.times["modified"] == now.times["modified"]
+        unproven = None if old.times["modified"] == now.times["modified"] else False
         if old.stream == now.stream:
-            return all(
-                shadow.volume.read_at(place, size) == self.read(place, size)
-                for start, count in _stored_runs(self.volume, old.stream)
-                for place, size in shadow.volume.kept_pieces(start, count)
-            )
-        if old.size > MAX_FILE_BYTES:
-            return old.times["modified"] == now.times["modified"]
+            whole = not self._reason(shadow, old)
+            for start, count in _stored_runs(self.volume, old.stream):
+                for offset, (kind, place, size) in shadow.volume.kept_pieces(start, count, _COPY_BYTES):
+                    if kind not in (FROM_STORE, FROM_VOLUME):
+                        whole = False
+                    elif shadow.volume.read_at(offset, size) != self.read(offset, size):
+                        damaged = self.damaged()
+                        if not overlap(damaged, place, size) and not overlap(damaged, offset, size):
+                            return False
+                        whole = False
+            return True if whole else unproven
+        if self._reason(shadow, old) or old.size > MAX_FILE_BYTES:
+            return unproven
         return self._equal(shadow, old.stream, now.stream)
 
-    def _equal(self, shadow: _Shadow, old: NtfsStream, now: NtfsStream) -> bool:
-        with contextlib.suppress(*_READ_ERRORS):
-            before = _digest(shadow.files, old)
-            return before is not None and before == _digest(self.volume, now)
-        return False
+    def _equal(self, shadow: _Shadow, old: NtfsStream, now: NtfsStream) -> bool | None:
+        before, after = _digest(shadow.files, old), _digest(self.volume, now)
+        return None if before is None or after is None else before == after
 
     def _digest_or_none(self, shadow: _Shadow, old: _File) -> str | None:
         if old.stream is None or self._reason(shadow, old):
@@ -364,6 +382,11 @@ class _Reader:
             target = target.with_name(_tagged_name(parts[-1], old.number, attempt))
         place = Path(extended_length_path(target))
         try:
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.touch()
+        except (OSError, ValueError) as exc:
+            return {"content": CONTENT_NOT_WRITTEN, "content_error": str(exc)}
+        try:
             entry = shadow.files.copy_stream(old.stream, place)
         except _READ_ERRORS as exc:
             place.unlink(missing_ok=True)
@@ -395,7 +418,26 @@ class _Shadow:
         self._now = volume
         self.unreadable = 0
         self.new_names: dict[tuple[int, str], int] = {}
+        self._in_use = self._records_in_use()
         self._changed = self._changed_records()
+
+    def _records_in_use(self) -> bytes:
+        """The bitmap of the old ``$MFT``: which of its records belong to a file; empty when it cannot be read."""
+        try:
+            parts = [a for a in self.files.whole_record(0) if a.type_code == _ATTR_BITMAP]
+            if len(parts) == 1 and not parts[0].resident:
+                size = min(parts[0].data_size(), self.files.mft_record_count // 8 + 8)
+                return self.files._read_runs(parts[0].runs(), 0, size)
+            return parts[0].value() if len(parts) == 1 else b""
+        except _READ_ERRORS:
+            return b""
+
+    def _lost(self, number: int) -> bool:
+        """Whether the old record ``number``, which cannot be read, belonged to a file or folder."""
+        raw = self.files.read_mft(number * self.files.record_size, self.files.record_size)
+        at = number >> 3
+        listed = at < len(self._in_use) and self._in_use[at] >> (number & 7) & 1
+        return bool(raw) and bool(listed or raw[:4] == b"BAAD" or (raw[:4] == b"FILE" and raw[0x16] & _IN_USE))
 
     def _changed_records(self) -> set[int]:
         """The base records whose old or present record differs; fills ``new_names`` with the present names."""
@@ -404,6 +446,7 @@ class _Shadow:
         changed = set()
         for start in range(0, max(self.files.mft_size, self._now.mft_size), step):
             old, now = self.files.read_mft(start, step), self._now.read_mft(start, step)
+            changed.update((start + at) // size for at in range(0, len(old), size) if old[at : at + 4] != b"FILE")
             if old == now:
                 continue
             for offset in range(0, max(len(old), len(now)), size):
@@ -424,11 +467,14 @@ class _Shadow:
     def candidates(self, owners: _Owners) -> Iterator[_File]:
         """The files of the shadow copy whose record or clusters are not the present ones."""
         cluster = self.files.cluster_size
-        numbers = set(self._changed)
+        numbers = self._changed.union(owners.damaged_records)
         for block in self.volume.listed_blocks():
             numbers |= owners.of(block // cluster, -(-BLOCK_BYTES // cluster))
         for number in sorted(numbers):
             if number < FIRST_USER_RECORD:
+                continue
+            if _record(self.files, number) is None:
+                self.unreadable += self._lost(number)
                 continue
             try:
                 old = _open_file(self.files, number)
@@ -454,24 +500,39 @@ def _damaged_ranges(reader: Any) -> Callable[[], Sequence[tuple[int, int]]]:
 
 
 def write_shadow_files(
-    folder: Path, reader: Any, read: ReadAt, copies: Sequence[CatalogEntry], *, version: int, catalog_whole: bool
+    folder: Path, reader: Any, read: ReadAt, copies: Sequence[CatalogEntry], *, version: int, catalog_whole: bool,
+    catalog_blocks: Sequence[int],
 ) -> dict[str, object]:
     """List and copy the files of every shadow copy in ``copies`` that are gone or different now.
 
-    ``folder``: the VSS folder of the extraction. Returns a summary with one entry per shadow copy."""
+    ``folder``: the VSS folder of the extraction. ``catalog_blocks``: volume offsets of the blocks ``copies`` come from. Returns a summary with one entry per shadow copy."""
     newest_first = sorted(copies, key=lambda entry: entry.creation_filetime, reverse=True)
     states: list[dict[str, object]] = []
     summary: dict[str, object] = {"copies": states}
     if not catalog_whole:
         # WHY: provenance: old content passes through every newer store, and a missing entry of the catalog may be one.
         return {**summary, "error": "카탈로그를 끝까지 읽지 못해 쉐도 복사본의 순서를 확인할 수 없습니다"}
+    damaged = _damaged_ranges(reader)
+
+    def read_lists(offset: int, size: int) -> bytes:
+        data = read(offset, size)
+        # WHY: provenance: a sector the image lacks reads as zeros, which in these lists means "nothing kept here".
+        if overlap(damaged(), offset, size):
+            raise ShadowVolumeError(f"쉐도 복사본의 관리 정보가 이미지에서 손상됐거나 읽지 못한 자리에 있습니다(볼륨 오프셋 {offset})")
+        return data
+
+    try:
+        for block in catalog_blocks:
+            read_lists(block, BLOCK_BYTES)
+    except ShadowVolumeError as exc:
+        return {**summary, "error": str(exc)}
     try:
         volume = NtfsMetadataStreams(reader)
         owners = _Owners(volume)
     except _READ_ERRORS as exc:
         return {**summary, "error": f"지금 볼륨의 파일 목록을 읽지 못해 비교하지 못했습니다: {exc}"}
     guard = ExtractSpaceGuard(folder, native_min_free_bytes())
-    work = _Reader(volume, read, folder, guard, _damaged_ranges(reader), owners)
+    work = _Reader(volume, read, folder, guard, damaged, owners)
     started = time.monotonic()
     for index, entry in enumerate(newest_first):
         created = str(creation_time_fields(entry.creation_filetime)["shadow_copy_created_at"])
@@ -491,7 +552,7 @@ def write_shadow_files(
             # WHY: format: NTFS counts its volume without the last sector.
             if not 0 <= entry.volume_size_bytes - volume._volume_bytes <= BLOCK_BYTES:
                 raise ShadowVolumeError(f"카탈로그에 적힌 볼륨 크기({entry.volume_size_bytes:,})가 이 볼륨과 맞지 않습니다")
-            opened = open_shadow_volume(read, copies, entry, entry.volume_size_bytes)
+            opened = open_shadow_volume(read, copies, entry, entry.volume_size_bytes, read_lists=read_lists)
             shadow = _Shadow(volume, opened, facts, whole=whole)
             moment = created[:19].replace("-", "").replace(":", "") + "Z" if created else "no-time"
             counts = work.copy(shadow, f"{moment}-{entry.store_identifier[:8]}")

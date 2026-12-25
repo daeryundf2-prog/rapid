@@ -166,8 +166,10 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             offset += length
         return found
 
-    def iter_records(self, *, deleted: bool = False) -> Iterator[tuple[int, bytes]]:
-        """``(record number, record)`` of every readable ``FILE`` record in use, or of every ``deleted`` one."""
+    def iter_records(self, *, deleted: bool = False, damaged: list[int] | None = None) -> Iterator[tuple[int, bytes]]:
+        """``(record number, record)`` of every readable ``FILE`` record in use, or of every ``deleted`` one.
+
+        ``damaged`` receives the numbers of those that cannot be read."""
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
@@ -177,6 +179,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                     record = apply_fixups(raw)
                     if record is not None:
                         yield (start + offset) // self.record_size, record
+                    elif damaged is not None:
+                        damaged.append((start + offset) // self.record_size)
 
     def path_of(self, attributes: list[_Attribute]) -> str:
         """Path of a record from its Win32 name up to the root; ``?`` stands for a parent that is gone."""

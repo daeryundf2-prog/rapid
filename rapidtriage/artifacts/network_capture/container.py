@@ -14,6 +14,7 @@ from typing import BinaryIO, NamedTuple
 
 _READ_BYTES = 4 * 1024 * 1024
 _MAX_PACKET_BYTES = 262_144
+_MAX_OPTION_BYTES = 65_536
 _MAX_BLOCK_BYTES = 64 * 1024 * 1024
 _RESYNC_SECONDS = 366 * 86_400
 _NANO = 1_000_000_000
@@ -233,7 +234,13 @@ class CaptureReader:
                 interfaces = []
             kind, length = struct.unpack_from(f"{order}II", source.blob, at)
             whole = length % 4 == 0 and 12 <= length <= _MAX_BLOCK_BYTES
-            if whole and not source.need(length):
+            named = length
+            if not (whole and source.need(length) and struct.unpack_from(f"{order}I", source.blob, source.at + length - 4)[0] == length):
+                length = self._packet_block_length(kind, order) or length
+            if length != named:
+                self.damaged_places += 1
+                whole = True
+            elif whole and not source.need(length):
                 if kind in _BLOCK_TYPES:
                     self.cut_short = True
                     return
@@ -241,7 +248,7 @@ class CaptureReader:
             if not whole or struct.unpack_from(f"{order}I", source.blob, source.at + length - 4)[0] != length:
                 self.damaged_places += 1
                 # WHY: Record format: blocks start at multiples of 4 bytes, but no longer once bytes were lost.
-                end = source.passed + source.at + (length if whole else 0)
+                end = source.passed + source.at + max(length if whole else 0, self._packet_end(kind, order))
                 self._skip(1)
                 self._resync(block_end, 2 * _MAX_PACKET_BYTES, end)
                 continue
@@ -256,6 +263,28 @@ class CaptureReader:
                 yield packet
         if source.left():
             self.cut_short = True
+
+    def _packet_end(self, kind: int, order: str) -> int:
+        """The bytes from the start of the packet block here to the end of its packet, by the length of the packet; 0 when not known."""
+        source = self._source
+        if kind not in (_PACKET, _OLD_PACKET) or not source.need(28):
+            return 0
+        (kept,) = struct.unpack_from(f"{order}I", source.blob, source.at + 20)
+        return 28 + (kept + 3) // 4 * 4 if kept <= _MAX_PACKET_BYTES else 0
+
+    def _packet_block_length(self, kind: int, order: str) -> int:
+        """The length of a packet block whose first length is damaged: the one behind the packet and its options says how far it is
+        from the start of the block. 0 when there is none.
+
+        WHY: Record format: the search starts behind the packet, so a capture file somebody sent is not looked into."""
+        source, at = self._source, self._packet_end(kind, order)
+        if not at:
+            return 0
+        source.need(at + _MAX_OPTION_BYTES)
+        for end in range(at, min(at + _MAX_OPTION_BYTES, source.left() - 3), 4):
+            if struct.unpack_from(f"{order}I", source.blob, source.at + end)[0] == end + 4:
+                return end + 4
+        return 0
 
     def _block(self, kind: int, body: bytes, order: str, interfaces: list[_Interface]) -> Packet | None:
         if kind == _INTERFACE:

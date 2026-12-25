@@ -237,6 +237,7 @@ class VolumeBuilder:
         self.extra_records: dict[int, bytes] = {}
         self.stale_index: list[tuple[int, Link]] = []
         self.broken_fixup: set[int] = set()
+        self.mft_bitmap = False
         self.free_clusters: set[int] = set()
         self._children: dict[int, list[tuple[str, int, bytes]]] | None = None
         self.root = 5
@@ -575,7 +576,12 @@ class VolumeBuilder:
                 flags=1,
             )
 
-        records[0] = system_record(0, [nonresident_attr(0x80, mft_runs, mft_size, instance=2)])
+        in_use = bytearray(_align8(total_records // 8 + 1))
+        for number in (*self.entries, *self.extra_records):
+            if number in self.extra_records or not self.entries[number].deleted:
+                in_use[number // 8] |= 1 << number % 8
+        mft_bitmap = [resident_attr(0xB0, bytes(in_use), instance=3)] if self.mft_bitmap else []
+        records[0] = system_record(0, [nonresident_attr(0x80, mft_runs, mft_size, instance=2), *mft_bitmap])
         records[1] = system_record(1, [nonresident_attr(0x80, [(mirr_lcn, 1)], 4 * RECORD, instance=2)])
         records[2] = system_record(2, [nonresident_attr(0x80, [(log_lcn, 16)], len(logfile), instance=2)])
         volume_info = struct.pack("<QBBH", 0, 3, 1, 0)

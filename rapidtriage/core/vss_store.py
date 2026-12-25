@@ -322,6 +322,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             volume_offset = _u64(data, pos + 32)
             file_offsets[volume_offset] = None if volume_offset in file_offsets else pos
     visited: set[int] = set()
+    lost_entries = False
     offset = 0
     while offset + RECORD_BYTES <= scan_length:
         visited.add(offset)
@@ -340,6 +341,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
         result.block_count += 1
         if _parse_catalog_block(block, offset, result, by_identifier, max_shadow_copies):
             break
+        lost_entries = lost_entries or _has_lost_entries(block, by_identifier)
         next_volume_offset = _u64(block, 40)
         if next_volume_offset == 0:
             # Retain the malformed trailing-header diagnostic, without decoding
@@ -356,9 +358,24 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             result.status = "truncated-linked-block"
             break
         offset = next_offset
+    if result.status == "parsed" and lost_entries:
+        result.status = "lost-entries"
     if result.status == "parsed" and not result.shadow_copies:
         result.status = "no-shadow-copies"
     return result
+
+
+def _has_lost_entries(block: bytes, by_identifier: Mapping[str, CatalogEntry]) -> bool:
+    """Whether zeros stand between the entries of ``block`` (an unused entry has a type of its own), or a store is located that
+    no entry describes: a sector of the catalog is gone."""
+    ended = False
+    for offset in range(RECORD_BYTES, len(block) - RECORD_BYTES + 1, RECORD_BYTES):
+        entry_type = _u64(block, offset)
+        if entry_type == ENTRY_TYPE_EMPTY:
+            ended = True
+        elif ended or (entry_type == ENTRY_TYPE_STORE_LOCATION and _guid(block, offset + 16) not in by_identifier):
+            return True
+    return False
 
 
 def _parse_catalog_block(
@@ -376,7 +393,7 @@ def _parse_catalog_block(
         absolute = block_offset + entry_offset
         entry_offset += RECORD_BYTES
         if entry_type == ENTRY_TYPE_EMPTY:
-            return False  # trailing empty entries: rest of the block is unused
+            continue
         if entry_type == ENTRY_TYPE_UNUSED:
             result.unused_entry_count += 1
             continue

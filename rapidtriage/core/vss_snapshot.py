@@ -105,12 +105,17 @@ def _load_store(read: ReadAt, entry: CatalogEntry, volume_size: int, budget: int
     if not is_store_header(read(entry.store_header_offset, BLOCK_BYTES)):
         raise ShadowVolumeError(f"스토어 머리글이 없습니다(볼륨 오프셋 {entry.store_header_offset})")
     store = _Store()
-    count = 0
+    count, ended = 0, False
     limit = budget // (BLOCK_BYTES // _DESCRIPTOR.size) + 1
     for body in _metadata_blocks(read, entry.store_block_list_offset, RECORD_TYPE_BLOCK_LIST, "스토어의 블록 목록", limit):
         for block, relative, place, flags, sectors in _DESCRIPTOR.iter_unpack(body):
-            if not (block or relative or place or flags):
+            if not (block or relative or place or flags or sectors):
+                ended = True
                 continue
+            if ended:
+                # WHY: format: descriptors follow each other without gaps. Zeros between them are lost evidence, and the blocks
+                # named there would be read from the volume of today.
+                raise ShadowVolumeError("블록 목록 중간에 빈 곳이 있어 목록의 일부가 사라졌습니다(읽지 못한 섹터를 0으로 채운 이미지일 수 있습니다)")
             count += 1
             if count > budget:
                 raise ShadowVolumeError(f"블록 목록이 너무 길어 읽지 않았습니다(상한 {MAX_DESCRIPTORS:,}개)")
@@ -241,11 +246,12 @@ class ShadowVolume:
         """The offsets of all blocks that any of the stores says something about."""
         return {block for store in self._stores for block in (*store.places, *store.overlays)}
 
-    def kept_pieces(self, offset: int, length: int) -> Iterator[tuple[int, int]]:
-        """``(offset, byte count)`` of the parts of a range that are not read from their own place on the volume."""
+    def kept_pieces(self, offset: int, length: int, step: int) -> Iterator[tuple[int, Origin]]:
+        """``(offset, origin)`` of the parts of a range, up to ``step`` bytes each, that are not at their own place on the volume."""
         for kind, place, size in self.origins(offset, length):
             if kind != FROM_VOLUME or place != offset:
-                yield offset, size
+                for at in range(0, size, step):
+                    yield offset + at, (kind, place + at, min(step, size - at))
             offset += size
 
     def read_at(self, offset: int, length: int) -> bytes:
@@ -267,10 +273,14 @@ class ShadowVolume:
         return pieces[0] if len(pieces) == 1 else b"".join(pieces)
 
 
-def open_shadow_volume(read: ReadAt, copies: Sequence[CatalogEntry], wanted: CatalogEntry, volume_size: int) -> ShadowVolume:
+def open_shadow_volume(
+    read: ReadAt, copies: Sequence[CatalogEntry], wanted: CatalogEntry, volume_size: int, *, read_lists: ReadAt | None = None
+) -> ShadowVolume:
     """The volume as it was at the shadow copy ``wanted``; ``copies`` are all entries of its catalog.
 
-    ``read`` gives bytes of the volume as it is now."""
+    ``read`` gives bytes of the volume as it is now. ``read_lists`` reads the headers and lists of the stores instead and raises
+    ``ShadowVolumeError`` for a place the image does not hold."""
+    lists = read_lists or read
     by_time = sorted(copies, key=lambda entry: entry.creation_filetime)
     newer = [entry for entry in by_time if entry.creation_filetime >= wanted.creation_filetime]
     if newer[0] is not wanted or len({entry.creation_filetime for entry in newer}) != len(newer):
@@ -282,11 +292,11 @@ def open_shadow_volume(read: ReadAt, copies: Sequence[CatalogEntry], wanted: Cat
     budget = MAX_DESCRIPTORS
     for entry in newer:
         try:
-            store, used = _load_store(read, entry, volume_size, budget)
+            store, used = _load_store(lists, entry, volume_size, budget)
             if entry is newer[-1]:
                 blocks = -(-volume_size // BLOCK_BYTES)
-                store.unused = _bitmap(read, entry.store_bitmap_offset, blocks)
-                before = _bitmap(read, entry.store_previous_bitmap_offset, blocks)
+                store.unused = _bitmap(lists, entry.store_bitmap_offset, blocks)
+                before = _bitmap(lists, entry.store_previous_bitmap_offset, blocks)
                 if before and store.unused:
                     size = min(len(before), len(store.unused))
                     both = int.from_bytes(before[:size], "little") & int.from_bytes(store.unused[:size], "little")

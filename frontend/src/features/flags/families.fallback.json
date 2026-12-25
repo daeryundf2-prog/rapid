@@ -1,5 +1,5 @@
 {
- "version": "d2fd0a3b7531a59a",
+ "version": "36efcd5dee896e3e",
  "families": [
   {
    "id": "sam-account",
@@ -12555,6 +12555,11 @@
      "format": "number"
     },
     {
+     "key": "shadow_uncompared_file_count",
+     "label": "달라졌는지 알 수 없는 파일 수(목록에 없음)",
+     "format": "number"
+    },
+    {
      "key": "block_remap_status",
      "label": "블록 재매핑",
      "value_labels": {
@@ -12591,7 +12596,8 @@
      "label": "지금 볼륨과 비교",
      "value_labels": {
       "deleted": "지금은 없음",
-      "changed": "내용이 다름"
+      "changed": "내용이 다름",
+      "unknown": "지금 기록이 손상돼 비교 못 함"
      }
     },
     {
@@ -12622,6 +12628,7 @@
       "stored-elsewhere": "내용이 다른 곳에 있음",
       "image-damaged": "이미지 손상",
       "unreadable": "읽지 못함",
+      "not-written": "출력 폴더에 쓰지 못함",
       "too-large": "크기 상한 초과",
       "limit": "전체 크기 상한",
       "no-space": "여유 공간 부족"
@@ -12674,7 +12681,15 @@
     },
     {
      "key": "shadow_content_note",
-     "label": "꺼내지 않은 이유"
+     "label": "옛 내용 참고"
+    },
+    {
+     "key": "shadow_encrypted",
+     "label": "암호화(EFS)",
+     "value_labels": {
+      "true": "암호화됨(사본은 암호문)",
+      "false": "아니오"
+     }
     },
     {
      "key": "extracted_path",
@@ -12728,6 +12743,7 @@
       "corrupt-block-header": "카탈로그 블록 머리말 손상",
       "unexpected-block-record-type": "예상과 다른 블록 레코드 종류",
       "truncated-last-block": "마지막 블록이 잘림",
+      "lost-entries": "항목 일부가 사라짐(중간이 비었거나 짝이 없음)",
       "empty-store-identifier": "스토어 식별자가 비어 있어 중단",
       "catalog-not-read-from-image": "$Boot는 VSS 사용을 확인했으나 카탈로그 파일을 수집하지 않아 목록 미확인",
       "vss-enabled-no-catalog": "VSS는 켜져 있으나 저장된 쉐도 복사본 없음(카탈로그 없음)"

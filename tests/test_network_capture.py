@@ -189,6 +189,32 @@ class NetworkCaptureTests(unittest.TestCase):
                     if case == "cut":
                         self.assertIn("중간에서 끝납니다", rows["network-capture-file"][0]["limits_ko"][0])
 
+    def test_a_broken_block_length_costs_no_other_packet(self) -> None:
+        """The packet length inside the block and the length behind it still tell where it ends."""
+        many = [tcp(REQUEST, 100, client_port=1000 + index) for index in range(12)]
+        whole = pcapng(many)
+        size = (len(whole) - len(pcapng([]))) // 12
+        for length in (0x00FFFFF0, 0x00FFFFF1, 0xFFFFFFFF, 8 * size, 16):
+            with self.subTest(length=length):
+                data = bytearray(whole)
+                struct.pack_into("<I", data, len(pcapng([])) + 2 * size + 4, length)
+                rows = self.rows(bytes(data))
+                self.assertEqual({row["client_port"] for row in rows["network-http-request"]}, {1000 + index for index in range(12)})
+                self.assertIn("손상된 곳", rows["network-capture-file"][0]["limits_ko"][0])
+
+    def test_a_broken_block_length_does_not_open_the_capture_inside(self) -> None:
+        inner = [tcp(REQUEST, 100, client_port=6000 + index) for index in range(8)]
+        frames = [tcp(b"x" * 40, 1, port=8000), tcp(pcapng(inner), 41, port=8000), tcp(b"y" * 40, 9000, port=8000)]
+        whole, at = pcapng(frames), len(pcapng(frames[:1]))
+        for length in (0x00FFFFF0, 0x00FFFFF1, 0xFFFFFFFF, 16):
+            for end in (len(whole), len(whole) - 200):
+                with self.subTest(length=length, end=end):
+                    data = bytearray(whole[:end])
+                    struct.pack_into("<I", data, at + 4, length)
+                    rows = self.rows(bytes(data))
+                    self.assertEqual([row["client_port"] for row in rows["network-conversation"]], [50000])
+                    self.assertNotIn("network-http-request", rows)
+
     def test_a_low_client_port_does_not_hide_the_request(self) -> None:
         for port in (8080, 8000, 81, 80):
             with self.subTest(port=port):

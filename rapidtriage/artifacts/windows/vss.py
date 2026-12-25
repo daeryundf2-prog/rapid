@@ -92,6 +92,11 @@ CONTENT_FROM_VOLUME = "volume-clusters"
 READ_STATUS_DISCOVERY_ONLY = "discovery-only"
 READ_STATUS_COMPARED = "compared"
 
+SHADOW_FILE_STATES = {
+    "deleted": ("삭제됨", "지금 볼륨에는 없습니다"),
+    "changed": ("내용 다름", "지금 볼륨에는 다른 내용으로 있습니다"),
+    "unknown": ("비교 못 함", "지금 볼륨의 기록이 손상되어 지금도 있는지 알 수 없습니다"),
+}
 CONTENT_REASONS = {
     "not-kept": "Windows가 이 자리의 옛 내용을 보관하지 않았습니다",
     "clusters-reused": "파일이 있던 자리를 지금은 다른 파일이 쓰고 있어 옛 내용이라고 할 수 없습니다",
@@ -99,6 +104,7 @@ CONTENT_REASONS = {
     "stored-elsewhere": "내용이 다른 곳에 있는 파일입니다(연결, 클라우드 파일, 시스템 압축 파일)",
     "image-damaged": "이미지에서 이 자리가 손상되어 있습니다",
     "unreadable": "MFT 기록이나 내용을 끝까지 읽지 못했습니다",
+    "not-written": "출력 폴더에 이 이름이나 경로로 쓰지 못했습니다(너무 긴 경로이거나 이름이 같은 폴더·파일이 있음)",
     "too-large": "파일 하나의 크기 상한(1 GiB)을 넘습니다",
     "limit": "꺼내는 전체 크기의 상한(4 GiB)에 닿았습니다",
     "no-space": "출력 드라이브의 여유 공간이 모자랍니다",
@@ -435,10 +441,12 @@ def _contents_state(volume_copy: VssVolumeCopy | None, store_identifier: str) ->
         "block_remap_note": (
             f"지금 볼륨과 비교해 없어진 파일 {counts['deleted']:,}개와 내용이 달라진 파일 {counts['changed']:,}개를 찾았습니다. "
             "이름이나 위치만 바뀐 파일은 넣지 않았습니다."
+            + (f" 지금 기록이 손상돼 비교하지 못한 파일 {counts['unknown']:,}개도 목록에 있습니다." if counts["unknown"] else "")
         ),
         "shadow_deleted_file_count": counts["deleted"],
         "shadow_changed_file_count": counts["changed"],
         "shadow_moved_file_count": counts["moved"],
+        "shadow_uncompared_file_count": counts["uncompared"],
     }
 
 
@@ -468,6 +476,11 @@ def _shadow_file_notes(volume_copy: VssVolumeCopy) -> list[str]:
     for reason, text in CONTENT_REASONS.items():
         if count := counts[f"content-{reason}"]:
             notes.append(f"{prefix}: {count:,}개는 목록에만 있고 내용은 꺼내지 않았습니다. {text}.")
+    if counts["uncompared"]:
+        notes.append(
+            f"{prefix}: 내용이 달라졌는지 알 수 없는 파일 {counts['uncompared']:,}개는 목록에 넣지 않았습니다. "
+            "크기와 수정 시각은 지금과 같지만 옛 내용을 모두 확인할 수 없는 파일입니다."
+        )
     if counts["not-listed"]:
         notes.append(f"{prefix}: 목록 상한을 넘은 {counts['not-listed']:,}개는 목록에도 없습니다. 사용자 파일을 먼저 넣었습니다.")
     return notes
@@ -491,9 +504,11 @@ def _shadow_file_row(folder: Path, log: Path, line: int, row: Mapping[str, objec
     original = "\\" + str(row["path"]).replace("/", "\\")
     now = row["current"] if isinstance(row["current"], Mapping) else {}
     created = str(row["shadow_copy_created_at"])
-    gone = row["status"] == "deleted"
-    state = "지금 볼륨에는 없습니다" if gone else "지금 볼륨에는 다른 내용으로 있습니다"
+    label, state = SHADOW_FILE_STATES[str(row["status"])]
+    encrypted = bool(row["encrypted"])
     reason = "" if copied else CONTENT_REASONS[str(row["content"])]
+    if encrypted and copied:
+        reason = "암호화(EFS)된 파일이라 꺼낸 사본은 암호문입니다. 해시도 암호문의 해시입니다"
     details = _base_details(path, hashes=False)
     details.update(
         {
@@ -509,6 +524,7 @@ def _shadow_file_row(folder: Path, log: Path, line: int, row: Mapping[str, objec
             **{f"old_{name}_at": row[name] for name in ("created", "modified", "changed", "accessed")},
             "shadow_content_status": row["content"],
             "shadow_content_note": reason,
+            "shadow_encrypted": encrypted,
             "extracted_path": str(path) if copied else "",
             "also_in_shadow_copies": row["also_in"],
             "mft_record_number": row["record"],
@@ -518,7 +534,7 @@ def _shadow_file_row(folder: Path, log: Path, line: int, row: Mapping[str, objec
             "current_modified_at": now.get("modified"),
             "label": SHADOW_FILE_LABEL,
             "evidence_note": f"{created}에 만든 쉐도 복사본에 있던 그때의 파일이며 지금의 파일이 아닙니다. {state}.",
-            "raw_preview": f"{'삭제됨' if gone else '내용 다름'} · {original} · 쉐도 복사본 {created}",
+            "raw_preview": f"{label} · {original} · 쉐도 복사본 {created}",
         }
     )
     return make_record(provider, SHADOW_FILE_TYPE, path, details)

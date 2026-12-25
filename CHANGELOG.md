@@ -9,8 +9,10 @@
   and SHA-256 of that moment, the time the shadow copy was made, and the present file beside it. The old content is copied to a
   folder of its own (`_system/vss/files`), never into the tree of present files, and its path is shown with the shadow copy it
   comes from. Its times are not put on the timeline. Content is given only where it is certain that it is the old one: a block
-  that Windows did not keep, or whose place another file uses now, is listed with the reason and without content. A damaged
-  block list leaves that shadow copy and every older one unread, and the run says so. Limits: the newest 64 shadow copies,
+  that Windows did not keep, or whose place another file uses now, is listed with the reason and without content. A block
+  list that is damaged, has a gap or lies on sectors the E01 names as damaged or unread leaves that shadow copy and every older
+  one unread, and the run says so. Damaged file records and files that cannot be compared are counted, and encrypted (EFS) files
+  are marked: their copy is cipher text. Limits: the newest 64 shadow copies,
   20,000 listed files, 1 GiB per file, 4 GiB together. Images extracted by an earlier version need a new output folder.
 - Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
   (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and

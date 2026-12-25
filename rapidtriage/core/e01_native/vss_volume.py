@@ -195,8 +195,11 @@ def _shadow_files(folder: Path, reader: Any, found: _VolumeMetadata) -> dict[str
     if isinstance(reader, _BlkcatReader):
         return {"error": "Sleuth Kit만으로는 쉐도 복사본 안의 파일을 읽지 않습니다. pyewf(libewf-python)를 설치하고 새 출력 폴더로 다시 실행하세요"}
     whole = catalog.status == "parsed" and not catalog.truncated
+    blocks = range(0, len(found.catalog), BLOCK_BYTES)
+    links = [catalog_block_offsets(found.catalog[start : start + BLOCK_BYTES]) for start in blocks]
     return write_shadow_files(
-        folder, reader, _read_at(reader), catalog.shadow_copies, version=found.version, catalog_whole=whole
+        folder, reader, _read_at(reader), catalog.shadow_copies, version=found.version, catalog_whole=whole,
+        catalog_blocks=[link[0] for link in links if link is not None],
     )
 
 

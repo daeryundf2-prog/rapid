@@ -21,17 +21,20 @@ from rapidtriage.artifacts.windows.vss import (
     SHADOW_FILE_TYPE,
     collect_vss_shadow_copies,
 )
+from rapidtriage.core.e01_native import pyewf, shadow_files
 from rapidtriage.core.evidence_display import EvidenceDisplay
 from rapidtriage.core.timeline import iter_artifact_detail_events
 from rapidtriage.core.vss_snapshot import (
     NOT_KEPT,
     UNCLEAR,
+    ShadowVolume,
     ShadowVolumeError,
     open_shadow_volume,
 )
 from rapidtriage.core.vss_store import CatalogEntry, parse_vss_catalog
 from tests import test_vss_volume_copy as image_tests
 from tests import vss_fixtures as fx
+from tests.ewf_writer import ewf_segments
 from tests.ntfs_volume_gen import CLUSTER, VolumeBuilder, encode_runs
 
 BLOCK = fx.BLOCK_BYTES
@@ -45,11 +48,12 @@ def content(tag: str, size: int) -> bytes:
     return (hashlib.sha256(tag.encode()).hexdigest().encode() * (size // 64 + 1))[:size]
 
 
-def volume_at(state: int) -> tuple[bytearray, int]:
+def volume_at(state: int, extra: Callable[[VolumeBuilder, int, int], None] | None = None) -> tuple[bytearray, int]:
     """The volume at point ``state`` (0, 1, 2 = now) and the offset of the area its VSS files use.
 
     The pictures make the index of the folder too large for its record, so a deletion moves nothing else."""
     builder = VolumeBuilder()
+    builder.mft_bitmap = True
     vss = builder.add_dir(builder.root, "System Volume Information")
     builder.add_file(vss, fx.store_file_name(fx.STORE_A), b"AREA".ljust((AREA_BLOCKS + 1) * BLOCK, b"\0"), layout="contiguous")
     home = builder.makedirs("Users", "kim")
@@ -61,6 +65,8 @@ def volume_at(state: int) -> tuple[bytearray, int]:
     builder.add_file(home, "새 파일.txt", content("new", 9_000), deleted=state == 0)
     for number in range(12):
         builder.add_file(home, f"사진 {number:02}.jpg", b"")
+    if extra is not None:
+        extra(builder, home, state)
     volume = bytearray(builder.build_volume())
     volume += bytes(-len(volume) % BLOCK)
     return volume, -(-volume.index(b"AREA") // BLOCK) * BLOCK
@@ -69,15 +75,13 @@ def volume_at(state: int) -> tuple[bytearray, int]:
 class Image:
     """The volume now, with the stores of its shadow copies."""
 
-    def __init__(self, copies: int = 1, *, flags: int = 0x40, change: Callable[[bytearray], None] | None = None) -> None:
-        states = [volume_at(state) for state in range(2 - copies, 3)]
+    def __init__(self, copies: int = 1, *, flags: int = 0x40, extra: Callable[[VolumeBuilder, int, int], None] | None = None) -> None:
+        states = [volume_at(state, extra) for state in range(2 - copies, 3)]
         self.old = [bytes(volume) for volume, _area in states[:-1]]
         now, self.area = states[-1]
         assert {len(old) for old in self.old} == {len(now)}
         gone = self.place(self.old[-1], "gone", 40_000)
         now[gone : gone + 40_000] = content("written later", 40_000)
-        if change is not None:
-            change(now)
         self.bytes = now
         self.next = self.area + BLOCK
         after = [*self.old[1:], bytes(now)]
@@ -120,6 +124,10 @@ class Image:
             fx.catalog_entry_type_3(identifier, header_offset=header, block_list_offset=self.lists[-1], bitmap_offset=bitmap),
         ]
 
+    def old_record(self, name: str) -> int:
+        """Where the store of the only copy keeps the old MFT record of the file ``name``."""
+        return self.bytes.rindex(b"FILE", 0, self.bytes.rindex(name.encode("utf-16-le"), self.area, self.area + AREA_BLOCKS * BLOCK))
+
     def mark_unused(self, at: int) -> None:
         """Take the block at ``at`` out of the newest store and mark it as one that was not in use."""
         body = self.lists[-1] + fx.RECORD_BYTES
@@ -130,15 +138,25 @@ class Image:
         self.bytes[bitmap + at // BLOCK // 8] |= 1 << at // BLOCK % 8
 
 
-def extract(tmp_path: Path, image: Image, engine: str | None = None) -> tuple[list[dict], list[dict], list[str], Path]:
-    """The rows of the old files and of the shadow copies, and the notes, of an extraction of ``image``."""
-    from rapidtriage.core.disk_image import extract_raw_image_to_directory
+def extract(
+    tmp_path: Path, image: Image, engine: str | None = None, *, read_errors: list[tuple[int, int]] | None = None
+) -> tuple[list[dict], list[dict], list[str], Path]:
+    """The rows of the old files and of the shadow copies, and the notes, of an extraction of ``image``.
 
-    disk = tmp_path / "disk.dd"
+    ``read_errors``: make it an E01 that records these (volume offset, sector count) as not read."""
+    from rapidtriage.core.disk_image import extract_raw_image_to_directory
+    from rapidtriage.core.e01 import extract_e01_to_directory
+
     size = len(image.bytes)
-    disk.write_bytes(image_tests.partition_sector(size // 512).ljust(2048 * 512, b"\0") + image.bytes)
+    media = image_tests.partition_sector(size // 512).ljust(2048 * 512, b"\0") + image.bytes
+    disk = tmp_path / ("disk.dd" if read_errors is None else "disk.E01")
+    errors = [(2048 + at // 512, count) for at, count in read_errors or ()]
+    disk.write_bytes(media if read_errors is None else ewf_segments(bytes(media), read_errors=errors)[0])
     with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "0", **({"RAPIDTRIAGE_E01_EXTRACT_ENGINE": engine} if engine else {})}):
-        root = extract_raw_image_to_directory(disk, tmp_path / f"stage-{engine}", tool_resolver=lambda _name: None).extract_dir
+        if read_errors is None:
+            root = extract_raw_image_to_directory(disk, tmp_path / f"stage-{engine}", tool_resolver=lambda _name: None).extract_dir
+        else:
+            root = extract_e01_to_directory(disk, tmp_path / f"stage-{engine}", engine="native").extract_dir
     notes: list[str] = []
     rows = list(collect_vss_shadow_copies(root, "windows-filesystem", notes))
     files, copies = ([r.details for r in rows if r.artifact_type == kind] for kind in (SHADOW_FILE_TYPE, SHADOW_COPY_TYPE))
@@ -217,7 +235,7 @@ def test_clusters_another_file_took_without_a_copy_give_no_content(tmp_path: Pat
     """A store that does not list a block whose cluster a new file has now: the volume holds that file's content."""
     image = Image()
     gone = image.place(image.old[0], "gone", 40_000)
-    kept = image.place(bytes(image.bytes), "new", 9_000)
+    kept = image.bytes.index(content("new", 9_000)[:CLUSTER], image.area + AREA_BLOCKS * BLOCK)
     record = image.bytes.rindex("새 파일.txt".encode("utf-16-le"))
     before, taken = (encode_runs([(at // CLUSTER, 3)]).ljust(8, b"\0") for at in (kept, gone))
     run = image.bytes.index(before, record)
@@ -241,6 +259,140 @@ def test_a_copy_that_may_not_cover_the_volume_gives_only_kept_blocks(tmp_path: P
         else:
             assert row["shadow_content_status"] == "not-proven"
     assert any("볼륨 전체를 담지 않았을 수 있는" in note for note in notes)
+
+
+def assert_nothing_read(files: list[dict], copies: list[dict], notes: list[str], reason: str) -> None:
+    assert files == []
+    assert copies and {copy["block_remap_status"] for copy in copies} == {"not-read"}
+    assert any(reason in note for note in notes), notes
+
+
+def test_a_gap_in_the_block_list_leaves_the_copy_unread(tmp_path: Path) -> None:
+    """A sector the imaging tool filled with zeros: the blocks named there would be read from the volume of today."""
+    image = Image()
+    image.bytes[image.lists[0] + fx.RECORD_BYTES + 64 : image.lists[0] + fx.RECORD_BYTES + 96] = bytes(32)
+    assert_nothing_read(*extract(tmp_path, image)[:3], "빈 곳")
+
+
+@pytest.mark.skipif(pyewf is None, reason="pyewf is not installed")
+@pytest.mark.parametrize("place", ["end of the list", "bitmap", "store header", "catalog"])
+def test_metadata_on_sectors_the_e01_could_not_read_leaves_the_copy_unread(tmp_path: Path, place: str) -> None:
+    image = Image()
+    first = image.lists[0]
+    at = {"end of the list": first + BLOCK - 512, "bitmap": first + BLOCK + 512, "store header": image.area + BLOCK, "catalog": image.area + 1024}[place]
+    if place == "end of the list":
+        used = max(position for position in range(first + fx.RECORD_BYTES, first + BLOCK, 32) if any(image.bytes[position : position + 32]))
+        at = used // 512 * 512
+        image.bytes[max(at, first + fx.RECORD_BYTES) : at + 512] = bytes(min(512, at + 512 - first - fx.RECORD_BYTES))
+    assert_nothing_read(*extract(tmp_path, image, read_errors=[(at, 1)])[:3], "읽지 못한 자리")
+
+
+@pytest.mark.skipif(pyewf is None, reason="pyewf is not installed")
+def test_an_e01_with_errors_elsewhere_is_read(tmp_path: Path) -> None:
+    image = Image()
+    files, _copies, notes, _root = extract(tmp_path, image, read_errors=[(image.next + BLOCK, 1)])
+    assert (len(files), notes) == (3, [])
+
+
+@pytest.mark.parametrize("entries", [(0, 2), (2, 1)])
+def test_a_gap_in_the_catalog_leaves_every_copy_unread(tmp_path: Path, entries: tuple[int, int]) -> None:
+    """The entries of the older copy, and the first of the two entries of the newer one, filled with zeros."""
+    image = Image(2)
+    at = image.area + (1 + entries[0]) * fx.RECORD_BYTES
+    image.bytes[at : at + entries[1] * fx.RECORD_BYTES] = bytes(entries[1] * fx.RECORD_BYTES)
+    assert_nothing_read(*extract(tmp_path, image)[:3], "카탈로그")
+
+
+@pytest.mark.parametrize("damage", ["half", "whole"])
+def test_damaged_old_records_are_counted(tmp_path: Path, damage: str) -> None:
+    image = Image()
+    record = image.old_record(GONE)
+    image.bytes[record + (512 if damage == "half" else 0) : record + 1024] = bytes(512 if damage == "half" else 1024)
+    files, _copies, notes, _root = extract(tmp_path, image)
+    assert set(by_name(files)) == {SAME_SIZE, "메모.txt"}
+    assert [note for note in notes if "MFT 기록 1개" in note]
+
+
+def test_a_damaged_present_record_does_not_make_a_file_deleted(tmp_path: Path) -> None:
+    image = Image()
+    record = image.bytes.rindex(b"FILE", 0, image.bytes.rindex(SAME_SIZE.encode("utf-16-le")))
+    assert not image.in_area(record)
+    image.bytes[record + 512 : record + 1024] = bytes(512)
+    row = by_name(extract(tmp_path, image)[0])[SAME_SIZE]
+    assert (row["shadow_file_status"], row["shadow_content_status"]) == ("unknown", "copied")
+    assert "지금 볼륨에는 없습니다" not in row["evidence_note"]
+
+
+def test_a_path_that_cannot_be_written_costs_only_its_file(tmp_path: Path) -> None:
+    def extra(builder: VolumeBuilder, home: int, state: int) -> None:
+        folder = home
+        for number in range(15):
+            folder = builder.add_dir(folder, f"{number % 10}" * 90)
+        builder.add_file(folder, "깊은 파일.txt", content("deep", 5_000), deleted=state == 2)
+        builder.add_file(home, "자료", content("file", 5_000), deleted=state == 2)
+        builder.add_file(builder.add_dir(home, "자료."), "안.txt", content("inside", 5_000), deleted=state == 2)
+
+    files, copies, notes, _root = extract(tmp_path, Image(extra=extra))
+    rows = by_name(files)
+    assert [copy["shadow_copy_contents_status"] for copy in copies] == ["compared"]
+    assert {name: rows[name]["shadow_content_status"] for name in (GONE, SAME_SIZE, "자료", "안.txt")} == {
+        GONE: "copied", SAME_SIZE: "copied", "자료": "copied", "안.txt": "not-written",
+    }
+    if os.name != "nt":
+        assert rows["깊은 파일.txt"]["shadow_content_status"] == "not-written"
+    assert any("쓰지 못했습니다" in note for note in notes)
+
+
+def ledger_blocks(image: Image) -> list[int]:
+    changed = [struct.unpack_from("<Q", image.bytes, at)[0] for at in range(image.lists[0] + fx.RECORD_BYTES, image.lists[0] + BLOCK, 32)]
+    mark = content("ledger-1", 64)
+    return [at for at in changed if at and mark in image.old[0][at : at + BLOCK]]
+
+
+def test_a_changed_file_with_blocks_that_were_not_kept_is_not_called_the_same(tmp_path: Path) -> None:
+    """The file times are equal here, so only the blocks tell."""
+    image = Image()
+    blocks = ledger_blocks(image)
+    assert len(blocks) > 1
+    image.mark_unused(blocks[-1])
+    row = by_name(extract(tmp_path, image)[0])[SAME_SIZE]
+    assert (row["shadow_file_status"], row["shadow_content_status"]) == ("changed", "not-kept")
+
+
+def test_a_file_that_cannot_be_compared_is_counted(tmp_path: Path) -> None:
+    """Its first block was kept with the content of today and Windows did not keep the others."""
+    image = Image()
+    first, *others = ledger_blocks(image)
+    for block in others:
+        image.mark_unused(block)
+    for at in range(image.lists[0] + fx.RECORD_BYTES, image.lists[0] + BLOCK, 32):
+        block, _relative, kept = struct.unpack_from("<QQQ", image.bytes, at)
+        if block == first:
+            image.bytes[kept : kept + BLOCK] = image.bytes[block : block + BLOCK]
+    files, copies, notes, _root = extract(tmp_path, image)
+    assert SAME_SIZE not in by_name(files)
+    assert copies[0]["shadow_uncompared_file_count"] == 1
+    assert any("달라졌는지 알 수 없는 파일 1개" in note for note in notes)
+
+
+def test_an_encrypted_file_says_that_its_copy_is_cipher_text(tmp_path: Path) -> None:
+    image = Image()
+    record = image.old_record(GONE)
+    first = record + struct.unpack_from("<H", image.bytes, record + 0x14)[0]
+    struct.pack_into("<I", image.bytes, first + 0x18 + 32, 0x4020)
+    rows = by_name(extract(tmp_path, image)[0])
+    assert rows[GONE]["shadow_encrypted"] is True and "암호문" in rows[GONE]["shadow_content_note"]
+    assert rows[SAME_SIZE]["shadow_encrypted"] is False
+
+
+def test_files_are_compared_in_pieces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes = []
+    read_at = ShadowVolume.read_at
+    monkeypatch.setattr(ShadowVolume, "read_at", lambda self, at, size: sizes.append(size) or read_at(self, at, size))
+    monkeypatch.setattr(shadow_files, "_COPY_BYTES", 1024)
+    files, _copies, _notes, _root = extract(tmp_path, Image())
+    assert len(files) == 3
+    assert sizes and max(sizes) <= 1024
 
 
 def test_an_old_file_is_shown_with_its_shadow_copy(tmp_path: Path) -> None:
@@ -303,6 +455,7 @@ def test_a_block_that_came_back_is_not_shown_from_either_place() -> None:
         [(BLOCK + 512, BLOCK, 30 * BLOCK, 0, 0)],
         [(BLOCK, BLOCK, 99 * BLOCK, 0, 0)],
         [(BLOCK, BLOCK, 30 * BLOCK, 0x100, 0)],
+        [(BLOCK, BLOCK, 30 * BLOCK, 0, 0), (0, 0, 0, 0, 0), (2 * BLOCK, BLOCK, 31 * BLOCK, 0, 0)],
     ],
 )
 def test_a_list_that_makes_no_sense_is_refused(descriptors: list[tuple[int, int, int, int, int]]) -> None:
