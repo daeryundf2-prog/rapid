@@ -23,25 +23,18 @@ import { evidenceItemCount, type KeywordRow } from "./model";
 export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNotes | undefined }) {
   const { timezone } = useTimezone();
   const client = useQueryClient();
-  const [examiner, setExaminer] = useState("");
-  const [summary, setSummary] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<{ examiner: string; summary: string } | null>(null);
+  const { examiner, summary } = draft ?? notes ?? { examiner: "", summary: "" };
+  const dirty = draft !== null;
   const examinerId = useId();
   const summaryId = useId();
   const noteStateId = useId();
-
-  useEffect(() => {
-    if (notes && !dirty) {
-      setExaminer(notes.examiner);
-      setSummary(notes.summary);
-    }
-  }, [notes, dirty]);
 
   const save = useMutation<CaseNotes, Error>({
     mutationFn: () => saveCaseNotes(runId, { examiner, summary }),
     onSuccess: (saved) => {
       client.setQueryData(["case-notes", runId], saved);
-      setDirty(false);
+      setDraft(null);
       announce("케이스 요약 노트를 저장했습니다");
     },
     onError: (error: unknown) =>
@@ -64,10 +57,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         value={examiner}
         maxLength={200}
         placeholder="예: 홍길동 (디지털포렌식팀)"
-        onChange={(event) => {
-          setExaminer(event.target.value);
-          setDirty(true);
-        }}
+        onChange={(event) => setDraft({ examiner: event.target.value, summary })}
       />
       <label htmlFor={summaryId}>케이스 요약</label>
       <textarea
@@ -77,10 +67,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         maxLength={20000}
         value={summary}
         placeholder="사건 개요, 분석 목적, 주의할 점을 적어 두면 보고서의 분석 범위에 들어갑니다."
-        onChange={(event) => {
-          setSummary(event.target.value);
-          setDirty(true);
-        }}
+        onChange={(event) => setDraft({ examiner, summary: event.target.value })}
       />
       <div className="dash-notes-foot">
         <button
