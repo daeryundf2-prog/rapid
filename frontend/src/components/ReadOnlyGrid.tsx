@@ -22,7 +22,6 @@ const CELL_PADDING = 18;
 const DIGIT_PX = 7;
 const HANGUL_PX = 13;
 
-/** WHY: "2026-04-24 09:11:00 현지(미확정)" is read whole; a cut mark would leave a time without its zone. */
 function timeWidth(texts: readonly string[], zone: string): number {
   const longest = Math.max(
     ...texts.map((text) =>

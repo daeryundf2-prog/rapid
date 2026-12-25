@@ -113,7 +113,6 @@ export function CaseDashboard({ runId }: { runId: string }) {
         }}
       />
 
-      {/* While the run works, 먼저 할 일 says once that the results come later. */}
       {runFinished ? (
         <>
           <Briefing

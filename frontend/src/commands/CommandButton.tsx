@@ -24,7 +24,6 @@ export interface CommandButtonProps {
   command: string;
   /** Visible text; defaults to the command label. Icon-only when `iconOnly`. */
   label?: string;
-  /** Full name for assistive technology when the row already names what a short `label` acts on. */
   accessibleName?: string;
   iconOnly?: boolean;
   variant?: "default" | "primary" | "ghost" | "danger";

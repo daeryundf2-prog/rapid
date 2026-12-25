@@ -243,13 +243,11 @@ describe("DetailContext", () => {
     const never = overlayReview(baseRow(), buildReviewMap([], true));
     const view = render(<DetailContext row={never} runId="run-1" />);
     expect(button()).toBeNull();
-    // A truncated map, or none yet, cannot say so.
     view.rerender(<DetailContext row={overlayReview(baseRow(), buildReviewMap([], false))} runId="run-1" />);
     expect(button()).toBeTruthy();
     view.rerender(<DetailContext row={baseRow()} runId="run-1" />);
     expect(button()).toBeTruthy();
 
-    // Judged: the button is back before the review map reloads, and stays through 해제 and a new verdict.
     const written = { target_type: "artifact", target_id: "7", locatorKey: "artifacts|browser|/artifacts/3" };
     noteWrittenMarks("run-1", [{ ...written, previous_version: 0, version: 1 }]);
     view.rerender(<DetailContext row={{ ...never }} runId="run-1" />);

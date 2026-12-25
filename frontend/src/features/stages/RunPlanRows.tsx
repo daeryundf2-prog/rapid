@@ -28,7 +28,6 @@ export interface PlanRowProps {
 
 interface PlanRowState {
   rowProps: PlanRowProps;
-  /** A finished plan has no row action, so it has no action column. */
   runActive: boolean;
   busy: boolean;
   send: SendPlanControl;

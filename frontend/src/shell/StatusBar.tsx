@@ -159,7 +159,6 @@ const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
   ["Europe/London", "런던"],
 ];
 
-/** The global display timezone (X4) behind one small menu; the trigger names the zone ("UTC+09:00"). */
 export function TimezoneMenu() {
   const { timezone, setTimezone } = useTimezone();
   const known = TZ_OPTIONS.some(([value]) => value === timezone);

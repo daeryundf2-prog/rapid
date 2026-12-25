@@ -1,13 +1,3 @@
-/**
- * 레코드 요약 (design-viewer-keys F18): the first lines of the detail for a decoded-record row.
- * 대상 · 시각 · 출처 stay open; 증거 · 위치 fold into a single summary line, because the meta view
- * prints the same facts right below (출처 · 파일 · 증거 정보) — folding them here costs no
- * information and gives the content back two lines. The fold state is kept for the session, so an
- * examiner who opens it keeps it open while moving down the rows (J/K).
- * 인용 복사 is gone from here: the ⋯ 메뉴와 명령 팔레트 run the same viewer.cite command.
- * The model is recordHeadModel.ts; this only lays it out and wires 원본 위치 열기.
- */
-
 import { useState } from "react";
 import { DisabledReason } from "../../a11y";
 import { MiddlePath } from "../../components/MiddlePath";

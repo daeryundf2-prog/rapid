@@ -19,7 +19,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The "cannot show here" block: a reason and the 원본 받기 button. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
 describe("ImageView: a format the browser cannot decode", () => {

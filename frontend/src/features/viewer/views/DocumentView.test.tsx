@@ -43,7 +43,6 @@ function show(body: SourcePreview, terms: string[] = []) {
 
 const frame = () => screen.findByTitle("report.pdf PDF 보기");
 const toggle = (name: string) => screen.getByRole("button", { name });
-/** The "cannot show here" block (reason + 원본 받기) that replaces the frame. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
 describe("DocumentView: PDF", () => {

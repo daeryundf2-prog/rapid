@@ -480,7 +480,6 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     offCommands = registerAnalysisCommands(new QueryClient());
     renderWithClient(<AnalysisPane />);
-    // Said once, with what to do next.
     expect((await screen.findByTestId("analysis-empty")).textContent).toMatch(
       /아직 실행하지 않았습니다.*처리 단계/,
     );

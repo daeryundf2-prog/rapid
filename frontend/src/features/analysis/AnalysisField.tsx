@@ -144,7 +144,6 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
   }
   const text = typeof value === "string" ? value : "";
   if (field.type === "int") {
-    // Numbers (review #4): a 120px field (its unit is in the name), not a full-width text box.
     return (
       <div className="case-field analysis-field">
         <label htmlFor={id}>{field.label}</label>

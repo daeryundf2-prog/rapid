@@ -30,7 +30,6 @@ export function hiddenColumnNotes(
 export function gridStatusLines(
   cq: CollectionQueryResult,
   ntfsJoin: ReturnType<typeof ntfsJoinOf>,
-  /** The exact count the toolbar shows (null = not settled): a line with the same number says nothing new. */
   shownCount: number | null,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];

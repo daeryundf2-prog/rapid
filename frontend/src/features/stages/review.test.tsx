@@ -168,7 +168,7 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
       max_carve_bytes: [1, 1024, "50"], // le=1 GiB, DEFAULT_MAX_CARVE_BYTES = 50 MiB
       max_candidates: [1, 100_000, "250"],
     },
-    "vsc-discover": {}, // max_depth has no field: the server's default (1) is also its maximum
+    "vsc-discover": {},
     "vsc-compare": { max_records: [1, 1_000_000, "10000"] },
     "vsc-extract": { max_file_count: [1, 100_000, "1000"], max_total_bytes: [1, 256 * 1024, "2048"] },
     "ntfs-meta": { partition_start_sector: [0, undefined, ""] },

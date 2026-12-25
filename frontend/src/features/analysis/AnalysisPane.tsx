@@ -1,10 +1,3 @@
-/**
- * Analysis results in the 탐색 stage (plan analysis-workbench-p1 §4, console-ia §3): header
- * (label, description, last state, a link to the 처리 row that runs it), run history
- * (select a job to load its rows) and the result rows in the one DataGrid
- * (`collection: analysis`). Running / cancelling lives on the 처리 stage.
- */
-
 import { useMemo } from "react";
 import type { AnalysisState } from "../../api/analyses";
 import { isAnalysisActive } from "../../api/analyses";
@@ -163,7 +156,6 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="analysis-desc">{node.description}</p>
         {/* The header describes the job whose rows are shown: an older selected job (a capped
             compare, say) gets its own summary / truncated reason, and the newest one a short line. */}
-        {/* With no result to show, the empty text below says why and what to do. */}
         {collection ? (
           <p className="analysis-last" data-testid="analysis-last">
             <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />

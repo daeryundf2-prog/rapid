@@ -232,7 +232,6 @@ describe("column header filters (plan analysis-workbench-p1 U-P1-4)", () => {
     const params = new URL(request.url, "http://x").searchParams;
     expect(params.get("path_contains")).toBe("APP1");
     expect(params.getAll("artifact_type")).toEqual(["prefetch-file"]);
-    // Server-side column filters: the server count, never "불러온 m행 기준", and not a second time below.
     await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("5건"));
     expect(screen.queryByTestId("grid-colfilter-status")).toBeNull();
   });

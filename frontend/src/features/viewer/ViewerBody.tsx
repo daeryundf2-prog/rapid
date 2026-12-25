@@ -46,7 +46,6 @@ export interface ViewerBodyProps {
   onOpenHex: (offset: number, length?: number) => void;
   onOpenPath: (path: string) => void;
   onCopy: (text: string, sentence: string) => void;
-  /** Download the original (the viewer's 원본 받기 command): the way out of a view that cannot show the file. */
   onOpenOriginal: () => void;
   onRetry?: () => void;
 }

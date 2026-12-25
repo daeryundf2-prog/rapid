@@ -1,10 +1,3 @@
-/**
- * First screen (visual-polish S10 / U-V6, F29): one primary start (케이스 만들기) with
- * the other ways to start grouped beside it as quieter buttons, then the recent cases — each row
- * leads with the case number and name (never cut), the last activity under it and the evidence
- * path last. Without an API token the same panel shows the brand and asks for the token instead.
- */
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
@@ -249,7 +242,6 @@ export function Landing({
           </>
         ) : (
           <>
-            {/* The top bar shows the brand; the page keeps its heading for screen readers. */}
             <h1 id="landing-title" className="visually-hidden">
               Rapid
             </h1>

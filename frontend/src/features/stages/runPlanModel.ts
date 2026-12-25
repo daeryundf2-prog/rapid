@@ -80,7 +80,6 @@ export function taskAction(task: PlanTask): "cancel" | "skip" | null {
   return null;
 }
 
-/** Disabled reason of a running plan's row × (undefined = it can run). */
 export function rowActionReason(
   action: "cancel" | "skip" | null,
   skippable: boolean | undefined,

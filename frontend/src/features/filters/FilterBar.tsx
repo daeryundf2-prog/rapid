@@ -40,7 +40,6 @@ export type FilterBarVariant = "explore" | "review" | "report";
 export interface ResultCount {
   count: number | null;
   loading: boolean;
-  /** The next page of a list whose count is already known is on its way. */
   loadingMore?: boolean;
   atLeast?: boolean;
 }
@@ -336,8 +335,6 @@ export function FilterBar(props: FilterBarProps) {
             ) : null}
             {display ? <DisplaySection display={display} /> : null}
             {statusText ? <p className="filter-status">{statusText}</p> : null}
-            {/* Sticky footer (review #10): conditions apply as they change (URL stays the
-                source of truth); 닫기 (적용 N) closes with the count, 조건 지우기 on the bar clears them. */}
             <div className="popover-actions filter-popover-footer">
               <button
                 type="button"

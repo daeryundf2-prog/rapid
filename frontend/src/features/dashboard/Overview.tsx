@@ -73,7 +73,6 @@ export function Briefing({
   lines: BriefingLine[];
   /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
   processLines: number;
-  /** Why there is no briefing yet or at all; null once it was read (then an empty one is genuine). */
   notice?: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {

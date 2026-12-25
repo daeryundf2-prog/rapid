@@ -174,7 +174,6 @@ export function MetaView({
               {previewStatus ? (
                 <Fact term="미리보기">{PREVIEW_STATUS[previewStatus] ?? previewStatus}</Fact>
               ) : null}
-              {/* A record with a source path reads its hash, or that none was computed, in 파일 해시 above. */}
               {target.sourcePath ? null : (
                 <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
               )}
@@ -192,7 +191,6 @@ export function MetaView({
           ) : null}
         </details>
       ) : null}
-      {/* The verdict itself is the detail head's line (DetailContext). */}
       {row?.tags.length || note ? (
         <section aria-label="리뷰 상태">
           <h3 className="viewer-subtitle">리뷰</h3>

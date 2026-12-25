@@ -376,7 +376,6 @@ export const unreadableRowsNotice = (rows: number) =>
 export const timeUndecidedNotice = (rows: number, atLeast = false) =>
   `시간대가 기록되지 않아 시간 범위 안인지 정할 수 없는 ${formatCount(rows)}행${atLeast ? " 이상" : ""}을 목록과 건수에서 뺐습니다.`;
 
-/** Limits and partial counts. An exact total is the toolbar's; with nothing else to say there is no strip. */
 export function GridFooter(props: GridFooterProps) {
   const uncounted = props.total === null && !props.failed;
   if (

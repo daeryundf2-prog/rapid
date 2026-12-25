@@ -219,7 +219,6 @@ describe("처리 stage (Q-IA-3)", () => {
     const results = within(card).getByTestId("analysis-results-link");
     expect(results.getAttribute("href")).toBe(`#/case/${RUN}/explore/analysis/carve?id=c1`);
     expect(results.textContent).toContain("7건");
-    // A running row offers 분석 취소 in place of 실행….
     expect(within(card).queryByRole("button", { name: "카빙 실행…" })).toBeNull();
     expect(within(card).getByRole("button", { name: "분석 취소" }).getAttribute("aria-disabled")).toBeNull();
     expect(within(card).getByRole("progressbar", { name: "카빙 진행률" })).toBeTruthy();
@@ -235,7 +234,6 @@ describe("처리 stage (Q-IA-3)", () => {
     );
     // Step ids read in Korean (files → 파일 목록).
     expect(screen.getByTestId("process-quiet-steps").textContent).toContain("파일 목록");
-    // Every analysis has its row.
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 

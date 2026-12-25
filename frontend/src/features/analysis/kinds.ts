@@ -1,12 +1,3 @@
-/**
- * Analysis workbench catalogue (plan analysis-workbench-p1 §2 U-P1-1, §3.2).
- *
- * Analysis nodes (처리 rows `#/case/{run}/process/{node}`, results `#/case/{run}/explore/analysis/{node}`) and the API
- * job kinds they run. One node may run several kinds (볼륨 섀도우 = discover → compare →
- * extract). Jobs run from the 처리 stage; results open in the 탐색 domain tree
- * (console-ia §3). Web logs / web shells are domain nodes (침해사고), not jobs.
- */
-
 import {
   type AnalysisKind,
   type AnalysisState,
@@ -27,9 +18,7 @@ export type AnalysisNodeId =
 export interface AnalysisNodeDef {
   id: AnalysisNodeId;
   label: string;
-  /** What it finds, as one short phrase (추가 분석 list of the 처리 stage). */
   finds: string;
-  /** The full explanation: result pane, opened row of the 처리 stage. */
   description: string;
   /** API kinds this node runs (empty: link node). */
   kinds: AnalysisKind[];

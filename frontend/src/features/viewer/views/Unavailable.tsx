@@ -8,7 +8,6 @@ interface UnavailableProps {
   onOpenOriginal: () => void;
 }
 
-/** A view that cannot show the file here: the reason, then the way out (원본 받기 downloads the original). */
 export function Unavailable({ children, tone = "note", onOpenOriginal }: UnavailableProps) {
   return (
     <div className="viewer-unavailable">
