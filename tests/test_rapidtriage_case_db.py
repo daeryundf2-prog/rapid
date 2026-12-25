@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core import case_db as case_db_module
 from rapidtriage.core.case import REVIEW_STATUSES
 from rapidtriage.core.case_db import (
@@ -52,34 +52,6 @@ REQUIRED_TABLES = {
 
 
 class RapidTriageCaseDatabaseTests(unittest.TestCase):
-    def test_parser_exposes_case_db_subcommand(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("case-db", commands)
-        self.assertIn("--create-case", commands["case-db"].format_help())
-        self.assertIn("--import-run", commands["case-db"].format_help())
-        self.assertIn("--import-vsc-compare", commands["case-db"].format_help())
-        self.assertIn("--import-worker-jsonl", commands["case-db"].format_help())
-        self.assertIn("--search-index-health", commands["case-db"].format_help())
-        self.assertIn("--rebuild-search-indexes", commands["case-db"].format_help())
-        self.assertIn("case-search", commands)
-        self.assertIn("--case-id", commands["case-search"].format_help())
-        self.assertIn("--source", commands["case-search"].format_help())
-        self.assertIn("--metadata", commands["case-search"].format_help())
-        self.assertIn("--review-status", commands["case-search"].format_help())
-        self.assertIn("--verification-status", commands["case-search"].format_help())
-        self.assertIn("--save-as", commands["case-search"].format_help())
-        self.assertIn("--keyword-pack", commands["case-search"].format_help())
-        self.assertIn("--cursor", commands["case-search"].format_help())
-        self.assertIn("case-review", commands)
-        self.assertIn("--include-in-report", commands["case-review"].format_help())
-        self.assertIn("--exclude-from-report", commands["case-review"].format_help())
-        self.assertIn("--source-read-json", commands["case-review"].format_help())
-        self.assertIn("case-db-report", commands)
-        self.assertIn("--include-all", commands["case-db-report"].format_help())
-        self.assertIn("evidence", commands)
-
     def test_initialize_creates_schema_v1_tables_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "case.db"

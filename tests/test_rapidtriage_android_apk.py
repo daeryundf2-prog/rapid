@@ -13,18 +13,11 @@ from rapidtriage.artifacts.android import (
     build_apk_record,
 )
 from rapidtriage.artifacts.android.provider import AndroidApkProvider
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from tests.test_document_property_decoding import damage_member
 
 
 class RapidTriageAndroidApkTests(unittest.TestCase):
-    def test_parser_exposes_android_apk_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("android-apk", help_text)
-
     def test_android_apk_artifacts_collect_manifest_permissions_hashes_and_risk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

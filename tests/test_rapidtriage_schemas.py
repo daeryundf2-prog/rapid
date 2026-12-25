@@ -73,6 +73,8 @@ class RapidTriageSchemaValidationTests(unittest.TestCase):
             validate(json.loads(files_path.read_text(encoding="utf-8")), load_schema("files.schema.json"))
             validate(json.loads(artifacts_path.read_text(encoding="utf-8")), load_schema("artifacts.schema.json"))
             validate(json.loads(indicators_path.read_text(encoding="utf-8")), load_schema("indicators.schema.json"))
+            run_summary = json.loads((root.parent / "run-output" / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+            validate(run_summary, load_schema("run-summary.schema.json"))
             validate(json.loads(extract_path.read_text(encoding="utf-8")), load_schema("extract.schema.json"))
             validate(json.loads(case_path.read_text(encoding="utf-8")), load_schema("case.schema.json"))
 
@@ -136,21 +138,6 @@ class RapidTriageSchemaValidationTests(unittest.TestCase):
         }
 
         validate(payload, schema)
-
-    def test_run_summaries_validate_for_all_modes(self) -> None:
-        schema = load_schema("run-summary.schema.json")
-        for mode in ("seizure", "fraud", "hacking", "recovery"):
-            with self.subTest(mode=mode):
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    root = Path(tmp_dir) / "case-root"
-                    output_dir = Path(tmp_dir) / f"run-{mode}"
-                    root.mkdir(parents=True, exist_ok=True)
-                    build_run_fixture(root)
-
-                    self.assertEqual(main(["run", str(root), "--mode", mode, "--output-dir", str(output_dir)]), 0)
-
-                    summary_path = output_dir / "rapidtriage-run-summary.json"
-                    validate(json.loads(summary_path.read_text(encoding="utf-8")), schema)
 
     def test_artifact_record_v1_schema_accepts_worker_output_contract(self) -> None:
         payload = {

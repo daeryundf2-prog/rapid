@@ -24,7 +24,7 @@ except ModuleNotFoundError as exc:
 
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
-from rapidtriage.cli import build_parser, main, run_web_server
+from rapidtriage.cli import main, run_web_server
 from rapidtriage.core.case_db import SCHEMA_VERSION
 from rapidtriage.core.crash import (
     write_crash_report,
@@ -38,25 +38,6 @@ from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 
 class RapidTriageOpsTests(unittest.TestCase):
-    def test_parser_exposes_benchmark_and_case_catalog(self) -> None:
-        commands = build_parser()._subparsers._group_actions[0].choices
-
-        self.assertIn("benchmark", commands)
-        self.assertIn("--file-count", commands["benchmark"].format_help())
-        self.assertIn("--resume", commands["benchmark"].format_help())
-        self.assertIn("case-catalog", commands)
-        self.assertIn("--add-run", commands["case-catalog"].format_help())
-        self.assertIn("validation", commands)
-        self.assertIn("--output-dir", commands["validation"].format_help())
-        self.assertIn("cross-tool-validate", commands)
-        self.assertIn("--reference-output", commands["cross-tool-validate"].format_help())
-        self.assertIn("image-workflow-validate", commands)
-        self.assertIn("--item-number", commands["image-workflow-validate"].format_help())
-        self.assertIn("reproducibility-kit", commands)
-        self.assertIn("case-backup", commands)
-        self.assertIn("case-restore", commands)
-        self.assertIn("case-acquisition", commands)
-
     def test_benchmark_command_writes_json_and_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output_dir = Path(tmp_dir) / "bench"

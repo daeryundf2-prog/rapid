@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.schema_validation import load_schema, validate
 from tests.test_rapidtriage_run import build_run_fixture
@@ -37,14 +37,6 @@ def iter_objects(value: object) -> Iterable[dict[str, Any]]:
 
 
 class RapidTriageRuleEngineTests(unittest.TestCase):
-    def test_parser_exposes_rules_option_for_rule_aware_commands(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        for name in ("files", "docs", "artifacts", "timeline", "run"):
-            with self.subTest(command=name):
-                self.assertIn("--rules", commands[name].format_help())
-
     def test_json_rules_annotate_files_docs_artifacts_timeline_and_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"

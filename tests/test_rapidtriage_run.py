@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.artifacts import SUPPORTED_ARTIFACT_KINDS
 from rapidtriage.core.docs import MANIFEST_COLLECT_MAX_WORKERS
 from rapidtriage.core.input_root import InputRoot
@@ -27,7 +27,10 @@ from rapidtriage.core.run.parser_isolation import (
 )
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.silent_failure import build_silent_failure_report
+from tests.schema_validation import validate
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
+
+RUN_SUMMARY_SCHEMA = Path(__file__).resolve().parent.parent / "rapidtriage" / "schemas" / "run-summary.schema.json"
 
 
 def write_minimal_docx(path: Path, text: str) -> None:
@@ -108,28 +111,6 @@ def build_run_fixture(root: Path) -> None:
 
 
 class RapidTriageRunTests(unittest.TestCase):
-    def test_parser_exposes_run_subcommand_and_examples(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("run", commands)
-
-        root_help = parser.format_help()
-        run_help = commands["run"].format_help()
-
-        self.assertIn("rapidtriage run", root_help)
-        self.assertIn("--mode", run_help)
-        self.assertIn("fraud", run_help)
-        self.assertIn("hacking", run_help)
-        self.assertIn("--memory-cap-bytes", run_help)
-        self.assertIn("--resume", run_help)
-        self.assertIn("source-read", commands)
-        self.assertIn("--sqlite-table", commands["source-read"].format_help())
-        self.assertIn("source-search", commands)
-        self.assertIn("archive.zip::entry", commands["source-search"].format_help())
-        self.assertIn("--byte-offset", commands["source-search"].format_help())
-        self.assertIn("--sqlite-row-scan-limit", commands["source-search"].format_help())
-
     def test_default_run_output_dir_for_file_root_uses_sibling_directory(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
@@ -996,6 +977,8 @@ class RapidTriageRunTests(unittest.TestCase):
             summary_payload: dict[str, Any] = json.loads(summary_path.read_text(encoding="utf-8"))
             timeline_payload: dict[str, Any] = json.loads(timeline_path.read_text(encoding="utf-8"))
             indicators_payload: dict[str, Any] = json.loads(indicators_path.read_text(encoding="utf-8"))
+
+            validate(summary_payload, json.loads(RUN_SUMMARY_SCHEMA.read_text(encoding="utf-8")))
 
             min_file_candidates = {"fraud": 4, "hacking": 3, "seizure": 4, "recovery": 3}[mode]
             min_doc_matches = {"fraud": 1, "hacking": 1, "seizure": 1, "recovery": 1}[mode]

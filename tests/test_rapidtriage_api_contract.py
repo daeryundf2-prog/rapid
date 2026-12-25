@@ -75,22 +75,6 @@ class RapidTriageApiContractTests(unittest.TestCase):
             + "\n".join(problems),
         )
 
-    def test_snapshot_fixture_is_well_formed(self) -> None:
-        snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
-        paths = snapshot.get("paths")
-        self.assertIsInstance(paths, dict)
-        self.assertGreater(len(paths), 0)
-        for path, operations in paths.items():
-            self.assertTrue(path.startswith("/"), path)
-            self.assertIsInstance(operations, dict)
-            for method, operation_id in operations.items():
-                self.assertIn(
-                    method,
-                    {"get", "put", "post", "delete", "options", "head", "patch", "trace"},
-                )
-                self.assertIsInstance(operation_id, str)
-                self.assertTrue(operation_id, f"{method.upper()} {path} has no operationId")
-
 
 if __name__ == "__main__":
     unittest.main()

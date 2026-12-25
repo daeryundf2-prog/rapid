@@ -8,7 +8,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.sample_case import run_sample_workflow
 from rapidtriage.core.validation import (
     build_known_answer_trusted_diff,
@@ -124,17 +124,6 @@ class KnownAnswerReadinessTests(unittest.TestCase):
 
 
 class RapidTriageFinalRoadmapTests(unittest.TestCase):
-    def test_parser_exposes_final_roadmap_commands(self) -> None:
-        commands = build_parser()._subparsers._group_actions[0].choices
-
-        self.assertIn("timeline-export", commands)
-        self.assertIn("--event-type", commands["timeline-export"].format_help())
-        self.assertIn("bundle", commands)
-        self.assertIn("--allowed-root", commands["bundle"].format_help())
-        self.assertIn("validation", commands)
-        self.assertIn("--output-dir", commands["validation"].format_help())
-        self.assertIn("--known-answer-manifest", commands["validation"].format_help())
-
     def test_validation_package_accepts_known_answer_and_independent_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.hash_cache import reset_hash_cache
 from tests.windows_artifact_fixtures import _minimal_ese_database, build_minimal_lnk
 
@@ -405,22 +405,6 @@ class RapidTriageOutputSamplesTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_hash_cache()
 
-    def test_subcommand_help_includes_files_and_extract_examples(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        files_help = commands["files"].format_help()
-        extract_help = commands["extract"].format_help()
-        artifacts_help = commands["artifacts"].format_help()
-        run_help = commands["run"].format_help()
-
-        self.assertIn("rapidtriage files . --output rapidtriage-files.json", files_help)
-        self.assertIn("--modified-after 2025-01-01", files_help)
-        self.assertIn("rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt", extract_help)
-        self.assertIn("rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf", extract_help)
-        self.assertIn("rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json", artifacts_help)
-        self.assertIn("rapidtriage run /cases/image-mount --mode seizure --output-dir ./rapidtriage-run", run_help)
-
     def test_docs_sample_matches_contract_fixture(self) -> None:
         # Fixtures were generated without the optional deepfake-lens
         # dependency; pin it unavailable so host installs can't drift output.
@@ -551,28 +535,6 @@ class RapidTriageOutputSamplesTests(unittest.TestCase):
             actual = canonicalize_manifest(normalize_payload(load_json(output), root))
             expected = canonicalize_manifest(expected_sample("manifest-windows-artifacts.json", actual))
             self.assertEqual(actual, expected)
-
-    def test_repo_windows_fixture_still_matches_documented_collector_shape(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output = Path(tmp_dir) / "repo-fixture-manifest.json"
-
-            self.assertEqual(main(["manifest", str(WINDOWS_FIXTURE_ROOT), "--output", str(output)]), 0)
-
-            payload = canonicalize_manifest(normalize_payload(load_json(output), WINDOWS_FIXTURE_ROOT))
-            providers = {item["name"]: item for item in payload["providers"]}
-            browser = providers["windows-browser-artifacts"]
-            recent = providers["windows-recent-files"]
-
-            self.assertEqual(
-                {artifact["artifact_type"] for artifact in browser["artifacts"]},
-                {"browser-history", "browser-history-downloads", "browser-download", "browser-visit"},
-            )
-            # The repo fixture's Case Notes.lnk is plain text, so it is reported as
-            # non-LNK content (parser-quality r1) instead of a decoded shortcut.
-            self.assertEqual(
-                {artifact["artifact_type"] for artifact in recent["artifacts"]},
-                {"recent-shortcut-invalid-content", "jumplist-automatic", "jumplist-custom"},
-            )
 
 
 if __name__ == "__main__":

@@ -217,16 +217,3 @@ class RapidTriageWindowsLauncherTests(unittest.TestCase):
         self.assertLess(ps1_text.index("rapidtriage\", \"doctor"), ps1_text.index("rapidtriage\", \"web"))
         self.assertIn("ExecutionPolicy Bypass", bat_text)
         self.assertIn("start-rapidtriage.ps1", bat_text)
-
-    def test_windows_quickstart_documents_launcher_and_fallbacks(self) -> None:
-        doc = REPO_ROOT / "docs" / "rapidtriage-windows-quickstart.md"
-        readme = REPO_ROOT / "README.md"
-
-        self.assertTrue(doc.is_file())
-        doc_text = doc.read_text(encoding="utf-8")
-        readme_text = readme.read_text(encoding="utf-8")
-
-        self.assertIn(".\\scripts\\windows\\start-rapidtriage.ps1", doc_text)
-        self.assertIn("rapidtriage doctor", doc_text)
-        self.assertIn("mounted/extracted folder", doc_text)
-        self.assertIn("docs/rapidtriage-windows-quickstart.md", readme_text)

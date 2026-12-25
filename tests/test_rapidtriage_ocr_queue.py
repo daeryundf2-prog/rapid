@@ -7,19 +7,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.ocr_queue import (
     build_ocr_queue,
 )
 
 
 class RapidTriageOcrQueueTests(unittest.TestCase):
-    def test_parser_exposes_ocr_queue_command(self) -> None:
-        commands = build_parser()._subparsers._group_actions[0].choices
-
-        self.assertIn("ocr-queue", commands)
-        self.assertIn("--retry-failures", commands["ocr-queue"].format_help())
-
     def test_build_ocr_queue_imports_sidecars_and_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

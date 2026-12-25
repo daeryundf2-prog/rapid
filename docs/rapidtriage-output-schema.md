@@ -3,7 +3,7 @@
 `rapidtriage` output is frozen by two artifacts in this repository:
 
 - machine-readable JSON Schema files in `rapidtriage/schemas/*.schema.json`
-- representative samples in `docs/samples/*.sample.json`
+- samples in `docs/rapidtriage-output-samples/`, compared with fresh command output by `tests/test_rapidtriage_output_samples.py`
 
 Any change to command output, nested object layout, field naming, or timestamp/path semantics must update the schema files, sample JSON, README examples, and tests in the same change.
 
@@ -24,15 +24,6 @@ The rule file format and the fields that `--rules` adds are described in `docs/r
 - `rapidtriage/schemas/compare.schema.json`
 - `rapidtriage/schemas/case.schema.json`
 - `rapidtriage/schemas/submission-manifest.schema.json`
-
-## Sample files
-
-- `docs/samples/rapidtriage-manifest.sample.json`
-- `docs/samples/rapidtriage-docs.sample.json`
-- `docs/samples/rapidtriage-files.sample.json`
-- `docs/samples/rapidtriage-extract.sample.json`
-- `docs/samples/rapidtriage-artifacts.sample.json`
-- `docs/samples/rapidtriage-run-summary.sample.json`
 
 ## Command overview
 

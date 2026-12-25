@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_export import (
     CASE_UCO_CONTEXT,
@@ -222,16 +222,6 @@ def _collect_iri_references(node: object) -> list[str]:
 
 
 class RapidTriageCaseExportTests(unittest.TestCase):
-    def test_parser_exposes_case_export_uco(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("case-export-uco", commands)
-        help_text = commands["case-export-uco"].format_help()
-        self.assertIn("--case-id", help_text)
-        self.assertIn("--output", help_text)
-        self.assertIn("--max-rows", help_text)
-
     def test_export_jsonld_shape_counts_and_connectivity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "case.db"

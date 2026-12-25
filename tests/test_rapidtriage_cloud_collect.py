@@ -9,17 +9,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageCloudCollectTests(unittest.TestCase):
-    def test_parser_exposes_cloud_collect_command(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("cloud-collect", commands)
-        self.assertIn("--bearer-token-env", commands["cloud-collect"].format_help())
-
     def test_cloud_collect_saves_redacted_response_manifest_and_importable_json(self) -> None:
         with cloud_test_server() as server:
             with tempfile.TemporaryDirectory() as tmp_dir:

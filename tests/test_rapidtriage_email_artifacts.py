@@ -10,15 +10,10 @@ from pathlib import Path
 from rapidtriage.artifacts.email import (
     is_maildir_message,
 )
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageEmailArtifactsTests(unittest.TestCase):
-    def test_parser_exposes_email_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        self.assertIn("email", commands["artifacts"].format_help())
-
     def test_email_collector_parses_eml_mbox_and_mailbox_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

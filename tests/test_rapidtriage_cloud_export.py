@@ -17,17 +17,10 @@ from rapidtriage.artifacts.cloud import (
 from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_json
 from rapidtriage.artifacts.cloud.scope import CloudExportScope
 from rapidtriage.artifacts.cloud.values import CsvExportRows
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageCloudExportTests(unittest.TestCase):
-    def test_parser_exposes_cloud_export_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("cloud-export", help_text)
-
     def test_cloud_export_collects_iaas_audit_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

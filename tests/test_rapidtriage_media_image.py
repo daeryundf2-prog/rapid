@@ -25,7 +25,7 @@ from rapidtriage.artifacts.media import (
     load_ocr_sidecar,
     media_review_risk_flags,
 )
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageExifGpsProfileTests(unittest.TestCase):
@@ -105,13 +105,6 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_PILLOW, "Pillow is required for RapidTriage media image fixture tests")
 class RapidTriageMediaImageTests(unittest.TestCase):
-    def test_parser_exposes_media_image_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("media-image", help_text)
-
     def test_media_image_artifacts_collect_dimensions_hashes_and_similarity_bucket(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

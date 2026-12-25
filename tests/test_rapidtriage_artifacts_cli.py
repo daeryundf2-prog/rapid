@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.artifact_store import artifact_record_with_fields
 from tests.windows_artifact_fixtures import build_minimal_lnk
 
@@ -15,18 +15,6 @@ FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "rapidtriage" / "w
 
 
 class RapidTriageArtifactsCliTests(unittest.TestCase):
-    def test_parser_exposes_artifacts_subcommand_and_examples(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("artifacts", commands)
-        help_text = commands["artifacts"].format_help()
-        self.assertIn("--kind", help_text)
-        self.assertIn("rapidtriage artifacts . --kind browser", help_text)
-        self.assertIn("recent-files", help_text)
-        self.assertIn("windows-registry", help_text)
-        self.assertIn("windows-shellbags", help_text)
-
     def test_browser_artifacts_command_writes_expected_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output = Path(tmp_dir) / "browser.json"

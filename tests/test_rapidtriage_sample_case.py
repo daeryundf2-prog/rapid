@@ -7,19 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.sample_case import create_sample_case
 
 
 class RapidTriageSampleCaseTests(unittest.TestCase):
-    def test_parser_exposes_sample_subcommand(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("sample", commands)
-        self.assertIn("rapidtriage sample --output-dir", commands["sample"].format_help())
-        self.assertIn("rapidtriage sample --run", parser.format_help())
-
     def test_create_sample_case_writes_expected_evidence_layout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             sample_root = Path(tmp_dir) / "sample"

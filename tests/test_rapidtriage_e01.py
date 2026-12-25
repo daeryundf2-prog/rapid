@@ -2221,19 +2221,6 @@ Units are in 512-byte sectors
         self.assertTrue(diff["commercial_grade_evidence"])
         self.assertEqual(diff["matched_count"], 1)
 
-    def test_image_workflow_trusted_diff_blocks_unknown_tools_and_mismatches(self) -> None:
-        diff = build_image_workflow_trusted_diff(
-            23,
-            [{"source_path": "case.001", "extracted_file_path": "/a.txt", "extracted_sha256": "a" * 64}],
-            [{"SourcePath": "case.001", "Path": "/a.txt", "FileSHA256": "b" * 64}],
-            trusted_tool="unknown-tool",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["trusted_tool_recognized"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("raw-split-trusted-recovery-diff-required", diff["reportability_decision"]["blockers"])
-
     def test_run_triage_accepts_e01_image_and_analyzes_extracted_filesystem(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

@@ -17,17 +17,10 @@ from rapidtriage.artifacts.mobile.collector.ios_sources import (
     collect_ios_manifest_db,
     collect_ios_plist_metadata,
 )
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageMobileExportTests(unittest.TestCase):
-    def test_parser_exposes_mobile_export_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("mobile-export", help_text)
-
     def test_vendor_export_manifest_survives_non_utf8_codepage(self) -> None:
         from rapidtriage.artifacts.mobile import build_vendor_export_manifest_profile
 

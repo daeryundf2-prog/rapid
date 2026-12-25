@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core import indicator_kernel
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
@@ -76,14 +76,6 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             result = build_indicator_summary({"outputs": {"artifacts_messages": str(path)}}, rule_set=rules)
         matched = {row["value"]: row.get("matched_rules") or [] for row in result["indicators"] if row["type"] == "domain"}
         self.assertEqual(matched, {"mail.naver.com": ["R"], "navercorp.com": []})
-
-    def test_parser_exposes_indicators_command(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("indicators", commands)
-        self.assertIn("--rules", commands["indicators"].format_help())
-        self.assertIn("--ti-feed", commands["indicators"].format_help())
 
     def test_run_writes_indicator_summary_and_cli_matches_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

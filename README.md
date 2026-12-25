@@ -405,15 +405,6 @@ sh scripts/smoke-test-rapidtriage.sh --output-dir ../rapid-qc/smoke --venv-dir .
 - [Rule engine sample](docs/samples/rapidtriage-rules.sample.yaml)
 - [Release checklist](docs/rapidtriage-release-checklist.md)
 
-Output contract samples:
-
-- [Manifest sample](docs/samples/rapidtriage-manifest.sample.json)
-- [Docs sample](docs/samples/rapidtriage-docs.sample.json)
-- [Files sample](docs/samples/rapidtriage-files.sample.json)
-- [Extract sample](docs/samples/rapidtriage-extract.sample.json)
-- [Artifacts sample](docs/samples/rapidtriage-artifacts.sample.json)
-- [Run summary sample](docs/samples/rapidtriage-run-summary.sample.json)
-
 Contract maturity:
 
 - Implemented: `manifest`, `docs`, `files`, `extract`, `artifacts`, `timeline`,

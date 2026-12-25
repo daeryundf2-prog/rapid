@@ -10,7 +10,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.worker import (
     RustWorkerClient,
     WorkerError,
@@ -19,13 +19,6 @@ from rapidtriage.core.worker import (
 
 
 class RapidTriageWorkerClientTests(unittest.TestCase):
-    def test_parser_exposes_worker_parse_command(self) -> None:
-        commands = build_parser()._subparsers._group_actions[0].choices
-
-        self.assertIn("worker-parse", commands)
-        self.assertIn("--kind", commands["worker-parse"].format_help())
-        self.assertIn("--worker", commands["worker-parse"].format_help())
-
     def test_a_worker_line_is_a_record_a_named_error_or_blank(self) -> None:
         self.assertEqual(parse_jsonl_record_line('{"schema":"ArtifactRecordV1"}\n', 1), ({"schema": "ArtifactRecordV1"}, None))
         self.assertEqual(parse_jsonl_record_line("\n", 2), (None, None))

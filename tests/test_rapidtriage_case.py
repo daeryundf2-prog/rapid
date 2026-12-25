@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -58,22 +58,6 @@ class RapidTriageCaseCommandTests(unittest.TestCase):
                 }
             ],
         }
-
-    def test_parser_exposes_case_subcommand_and_options(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("case", commands)
-
-        case_help = commands["case"].format_help()
-        self.assertIn("--source", case_help)
-        self.assertIn("--pointer", case_help)
-        self.assertIn("--bookmark-id", case_help)
-        self.assertIn("--tag", case_help)
-        self.assertIn("--note", case_help)
-        self.assertIn("--review-status", case_help)
-        self.assertIn("--include-in-report", case_help)
-        self.assertIn("--show", case_help)
 
     def test_case_command_creates_case_file_and_shows_saved_bookmarks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

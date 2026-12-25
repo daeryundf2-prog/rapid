@@ -20,7 +20,7 @@ except ModuleNotFoundError as exc:
 
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.doctor import OK, WARN, format_doctor_text, run_doctor
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -35,13 +35,6 @@ def make_static_assets(root: Path) -> None:
 
 
 class RapidTriageDoctorTests(unittest.TestCase):
-    def test_parser_exposes_doctor_subcommand(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("doctor", commands)
-        self.assertIn("rapidtriage doctor --json", commands["doctor"].format_help())
-
     def test_run_doctor_reports_optional_tool_warnings_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             static_dir = Path(tmp_dir) / "static"

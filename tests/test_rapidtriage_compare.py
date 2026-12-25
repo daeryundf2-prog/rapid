@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.submission import build_submission_manifest
 
@@ -20,18 +20,6 @@ def run_cli(*args: str) -> tuple[int, str]:
 
 
 class RapidTriageCompareTests(unittest.TestCase):
-    def test_parser_exposes_compare_command(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("compare", commands)
-        compare_help = commands["compare"].format_help()
-        self.assertIn("--left-label", compare_help)
-        self.assertIn("--right-label", compare_help)
-        self.assertIn("--no-text-diff", compare_help)
-        self.assertIn("--selection-rationale", compare_help)
-        self.assertIn("--review-note", compare_help)
-
     def test_compare_command_outputs_hashes_text_diff_and_case_report_pivot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

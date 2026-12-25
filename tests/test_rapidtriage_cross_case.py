@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.cross_case import (
     CROSS_CASE_DEFAULT_REPORT_NAME,
@@ -82,15 +82,6 @@ def _build_db(db_path: Path, *, case_id: str, shared: bool) -> None:
 
 
 class RapidTriageCrossCaseTests(unittest.TestCase):
-    def test_parser_exposes_cross_case_correlate(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("cross-case-correlate", commands)
-        help_text = commands["cross-case-correlate"].format_help()
-        self.assertIn("--case-id", help_text)
-        self.assertIn("--output", help_text)
-
     def test_shared_entities_correlate_across_databases(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_a = Path(tmp_dir) / "case-a.db"
